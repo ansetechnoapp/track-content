@@ -21,13 +21,15 @@ export async function trackAllChannels(): Promise<ScheduleRunSummary> {
 
   for (const tracked of trackedChannels) {
     try {
-      const result = await collectChannel(tracked.channelUrl, { register: false, ownerUserId: tracked.ownerUserId });
-      await markTrackedChannel(tracked.ownerUserId, tracked.channelId);
+      const result = tracked.platform === "tiktok"
+        ? await collectChannel(tracked.channelUrl, { register: false, ownerUserId: tracked.ownerUserId, platform: tracked.platform })
+        : await collectChannel(tracked.channelUrl, { register: false, ownerUserId: tracked.ownerUserId });
+      await markTrackedChannel(tracked.ownerUserId, tracked.channelId, undefined, tracked.platform);
       summary.succeeded += 1;
       summary.channels.push({ channelId: result.channel.channelId, ok: true, message: "capture enregistrée" });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Erreur inconnue";
-      await markTrackedChannel(tracked.ownerUserId, tracked.channelId, message);
+      await markTrackedChannel(tracked.ownerUserId, tracked.channelId, message, tracked.platform);
       summary.failed += 1;
       summary.channels.push({ channelId: tracked.channelId, ok: false, message });
     }

@@ -2,7 +2,7 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "track-content",
   "main": "./worker/index.ts",
-  "compatibility_date": "2026-08-19",
+  "compatibility_date": "2026-05-22",
   "triggers": {
     "crons": ["0 6 * * *"]
   }

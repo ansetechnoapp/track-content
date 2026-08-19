@@ -14,7 +14,9 @@
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .wrangler",
     "db:generate": "drizzle-kit generate",
     "schedule:dev": "wrangler dev --test-scheduled --local",
-    "schedule:types": "wrangler types"
+    "schedule:types": "wrangler types",
+    "studio:prepare": "node tools/studio-prepare.mjs",
+    "studio:render": "node tools/studio-render.mjs"
   },
   "dependencies": {
     "drizzle-orm": "0.45.2",
@@ -34,10 +36,11 @@
     "@vitejs/plugin-rsc": "0.5.26",
     "drizzle-kit": "0.31.10",
     "eslint": "9.39.4",
-    "eslint-plugin-jsx-a11y": "6.10.2",
-    "eslint-plugin-react": "7.37.5",
-    "eslint-plugin-react-hooks": "7.1.1",
-    "globals": "16.4.0",
+      "eslint-plugin-jsx-a11y": "6.10.2",
+      "eslint-plugin-react": "7.37.5",
+      "eslint-plugin-react-hooks": "7.1.1",
+      "ffmpeg-static": "5.3.0",
+      "globals": "16.4.0",
     "react-server-dom-webpack": "19.2.6",
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",

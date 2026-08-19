@@ -1,3 +1,5 @@
+import type { Platform } from "./platform";
+
 export type LinkItem = {
   label: string;
   url: string;
@@ -28,6 +30,7 @@ export type ChannelPerformance = {
 };
 
 export type ChannelData = {
+  platform?: Platform;
   channelId: string;
   url: string;
   name: string;

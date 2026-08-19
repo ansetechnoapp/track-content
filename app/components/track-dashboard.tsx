@@ -1,8 +1,11 @@
 "use client";
 
 import type { FormEvent } from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Video } from "../domain/channel";
+import type { ContentIdea } from "../domain/ideas";
+import type { Platform } from "../domain/platform";
+import type { ChangeEvent } from "../lib/change-events";
 import {
   formatAge,
   formatCompact,
@@ -15,11 +18,16 @@ import { useChannelTracker } from "../features/tracking/use-channel-tracker";
 import NicheLab from "./niche-lab";
 import { VOVO_VIBE_DEFAULT } from "../features/tracking/vovo-vibe-default";
 import InsightWorkspace, { type WorkspaceView } from "./insight-workspace";
+import { fetchAlerts, fetchChannelAudit, type ChannelAuditResponse, markAlertsRead } from "../features/insights/api-client";
 
 export default function TrackDashboard() {
   const { data, history, trackedChannels, channelUrl, setChannelUrl, loading, message, refresh, reloadWatchlist } =
     useChannelTracker(VOVO_VIBE_DEFAULT);
   const [view, setView] = useState<WorkspaceView>("watchlist");
+  const [studioSeed, setStudioSeed] = useState<ContentIdea | null>(null);
+  const activePlatform: Platform = data.platform || "youtube";
+  const [audit, setAudit] = useState<ChannelAuditResponse | null>(null);
+  const [alerts, setAlerts] = useState<ChangeEvent[]>([]);
 
   const chart = useMemo(() => {
     const values = history.length
@@ -37,21 +45,28 @@ export default function TrackDashboard() {
     void refresh(channelUrl);
   }
 
+  useEffect(() => {
+    void fetchChannelAudit(data.channelId, activePlatform).then(setAudit).catch(() => setAudit(null));
+    void fetchAlerts().then(setAlerts).catch(() => setAlerts([]));
+  }, [data.channelId, activePlatform, data.capturedAt]);
+
   return (
     <main className={`app-shell workspace-${view}`}>
       <header className="topbar">
         <div className="brand-lockup"><span className="brand-mark">◒</span><span>TRACK / CONTENT</span></div>
-        <div className="topbar-meta"><span className="status-dot" /> Veille locale <span className="topbar-divider" /> planifiée à 07:00 <span className="topbar-divider" /> sans clé API</div>
+        <div className="topbar-meta"><span className="status-dot" /> Veille YouTube + TikTok <span className="topbar-divider" /> planifiée à 07:00 <span className="topbar-divider" /> sans clé API</div>
       </header>
 
       <nav className="workspace-nav" aria-label="Espaces de travail">
         <WorkspaceTab active={view === "watchlist"} onClick={() => setView("watchlist")}>Watchlist</WorkspaceTab>
         <WorkspaceTab active={view === "compare"} onClick={() => setView("compare")}>Comparaison</WorkspaceTab>
         <WorkspaceTab active={view === "research"} onClick={() => setView("research")}>Recherche</WorkspaceTab>
+        <WorkspaceTab active={view === "ideas"} onClick={() => setView("ideas")}>Idées</WorkspaceTab>
         <WorkspaceTab active={view === "video"} onClick={() => setView("video")}>Laboratoire vidéo</WorkspaceTab>
+        <WorkspaceTab active={view === "studio"} onClick={() => setView("studio")}>Studio</WorkspaceTab>
       </nav>
 
-      {view !== "watchlist" ? <InsightWorkspace view={view} trackedChannels={trackedChannels} /> : null}
+      {view !== "watchlist" ? <InsightWorkspace view={view} trackedChannels={trackedChannels} studioSeed={studioSeed} onUseIdea={(idea) => { setStudioSeed(idea); setView("studio"); }} /> : null}
       <div className="watchlist-workspace">
 
       <section className="hero-grid">
@@ -60,9 +75,9 @@ export default function TrackDashboard() {
           <h1>Comprendre une chaîne, <em>dans le temps.</em></h1>
           <p className="hero-lede">Un poste de veille gratuit pour lire les signaux publics d’une chaîne YouTube, comparer ses publications et garder une trace de sa trajectoire.</p>
           <form className="channel-form" onSubmit={submitChannel}>
-            <label htmlFor="channel-url">Chaîne à analyser</label>
+            <label htmlFor="channel-url">Profil YouTube ou TikTok à analyser</label>
             <div className="input-row">
-              <input id="channel-url" type="url" value={channelUrl} onChange={(event) => setChannelUrl(event.target.value)} placeholder="https://www.youtube.com/@nom-de-chaine" />
+              <input id="channel-url" type="url" value={channelUrl} onChange={(event) => setChannelUrl(event.target.value)} placeholder="https://www.youtube.com/@nom ou https://www.tiktok.com/@nom" />
               <button type="submit" disabled={loading}>{loading ? "Lecture…" : "Actualiser"}</button>
             </div>
           </form>
@@ -74,7 +89,7 @@ export default function TrackDashboard() {
             {/* External YouTube thumbnails stay native to avoid a paid/extra image pipeline. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={data.avatar} alt={`Logo de ${data.name}`} />
-            <div><span className="channel-kicker">CHAÎNE SUIVIE</span><h2>{data.name}</h2><p>{data.handle} · {data.country}</p></div>
+            <div><span className="channel-kicker">PROFIL SUIVI · {activePlatform.toUpperCase()}</span><h2>{data.name}</h2><p>{data.handle} · {data.country}</p></div>
             <a className="external-arrow" href={data.url} target="_blank" rel="noreferrer" aria-label="Ouvrir la chaîne YouTube">↗</a>
           </div>
           <p className="identity-description">{data.description || "Aucune description publique."}</p>
@@ -83,6 +98,8 @@ export default function TrackDashboard() {
       </section>
 
       <WatchlistPanel channels={trackedChannels} activeChannelId={data.channelId} onSelect={(channel) => { setChannelUrl(channel.channelUrl); void refresh(channel.channelUrl); }} onReload={reloadWatchlist} />
+
+      <AlertPanel events={alerts} onRead={async () => { await markAlertsRead(); setAlerts([]); }} />
 
       <section className="metrics-grid" aria-label="Indicateurs principaux">
         <Metric label="Abonnés" value={formatSubscribers(data.subscribers)} detail="compteur public arrondi" accent="lime" />
@@ -102,6 +119,7 @@ export default function TrackDashboard() {
             <PerformanceItem label="Taux de like" value={data.performance.likeRate === null ? "—" : `${data.performance.likeRate.toFixed(1)} %`} tone="green" />
             <PerformanceItem label="Commentaires" value={data.performance.averageComments === null ? "N/D" : formatInteger(data.performance.averageComments)} tone="blue" />
           </div>
+          {audit ? <ChannelAuditPanel audit={audit} /> : null}
           <div className="subsection-heading"><h3>Dernières publications</h3><span>flux RSS public · stats live partielles</span></div>
           <div className="video-list">{data.videos.map((video) => <VideoRow key={video.id} video={video} />)}</div>
           <div className="topics-panel panel">
@@ -137,7 +155,7 @@ function WorkspaceTab({ active, onClick, children }: { active: boolean; onClick:
   return <button className={`workspace-tab ${active ? "active" : ""}`} type="button" onClick={onClick} aria-pressed={active}>{children}</button>;
 }
 
-function WatchlistPanel({ channels, activeChannelId, onSelect, onReload }: { channels: Array<{ channelId: string; channelName: string; channelUrl: string; groupName: string | null; lastTrackedAt: string | null; lastError: string | null; enabled: boolean }>; activeChannelId: string; onSelect: (channel: { channelUrl: string }) => void; onReload: () => Promise<void> }) {
+function WatchlistPanel({ channels, activeChannelId, onSelect, onReload }: { channels: Array<{ platform: Platform; channelId: string; channelName: string; channelUrl: string; groupName: string | null; lastTrackedAt: string | null; lastError: string | null; enabled: boolean }>; activeChannelId: string; onSelect: (channel: { channelUrl: string }) => void; onReload: () => Promise<void> }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [groupName, setGroupName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -151,7 +169,7 @@ function WatchlistPanel({ channels, activeChannelId, onSelect, onReload }: { cha
     } finally { setSaving(false); }
   }
 
-  return <section className="watchlist-panel panel" aria-labelledby="watchlist-title"><div className="section-heading compact-heading"><div><p className="eyebrow">WATCHLIST · 01</p><h3 id="watchlist-title">Chaînes sauvegardées</h3></div><span className="history-count">{channels.length} chaîne{channels.length > 1 ? "s" : ""}</span></div><div className="watchlist-list">{channels.map((channel) => <div key={channel.channelId} className={`watchlist-row ${channel.channelId === activeChannelId ? "active" : ""}`}><button className="watchlist-select" type="button" onClick={() => onSelect(channel)}><span className="watchlist-status" /><span><strong>{channel.channelName}</strong><small>{channel.groupName || "Sans groupe"} · {channel.lastTrackedAt ? `actualisée ${formatTrackedAge(channel.lastTrackedAt)}` : "jamais actualisée"}</small></span><span className="watchlist-error">{channel.lastError || "↗"}</span></button>{editingId === channel.channelId ? <div className="watchlist-edit"><input value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="Groupe" aria-label={`Groupe de ${channel.channelName}`} /><button type="button" onClick={() => void saveGroup(channel.channelId)} disabled={saving}>OK</button></div> : <button className="watchlist-edit-trigger" type="button" onClick={() => { setEditingId(channel.channelId); setGroupName(channel.groupName || ""); }}>Classer</button>}</div>)}</div>{!channels.length ? <p className="muted-copy">Actualisez une chaîne pour l’ajouter à votre espace privé.</p> : null}<button className="text-button" type="button" onClick={() => void onReload()}>Actualiser la watchlist</button></section>;
+  return <section className="watchlist-panel panel" aria-labelledby="watchlist-title"><div className="section-heading compact-heading"><div><p className="eyebrow">WATCHLIST · 01</p><h3 id="watchlist-title">Profils sauvegardés</h3></div><span className="history-count">{channels.length} profil{channels.length > 1 ? "s" : ""}</span></div><div className="watchlist-list">{channels.map((channel) => <div key={`${channel.platform}-${channel.channelId}`} className={`watchlist-row ${channel.channelId === activeChannelId ? "active" : ""}`}><button className="watchlist-select" type="button" onClick={() => onSelect(channel)}><span className="watchlist-status" /><span><strong>{channel.channelName}</strong><small>{channel.platform.toUpperCase()} · {channel.groupName || "Sans groupe"} · {channel.lastTrackedAt ? `actualisée ${formatTrackedAge(channel.lastTrackedAt)}` : "jamais actualisée"}</small></span><span className="watchlist-error">{channel.lastError || "↗"}</span></button>{editingId === channel.channelId ? <div className="watchlist-edit"><input value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="Groupe" aria-label={`Groupe de ${channel.channelName}`} /><button type="button" onClick={() => void saveGroup(channel.channelId)} disabled={saving}>OK</button></div> : <button className="watchlist-edit-trigger" type="button" onClick={() => { setEditingId(channel.channelId); setGroupName(channel.groupName || ""); }}>Classer</button>}</div>)}</div>{!channels.length ? <p className="muted-copy">Analysez un profil pour l’ajouter à votre espace privé.</p> : null}<button className="text-button" type="button" onClick={() => void onReload()}>Actualiser la watchlist</button></section>;
 }
 
 function formatTrackedAge(value: string): string {
@@ -161,6 +179,16 @@ function formatTrackedAge(value: string): string {
 
 function Metric({ label, value, detail, accent }: { label: string; value: string; detail: string; accent: string }) {
   return <article className={`metric-card ${accent}`}><span className="metric-label">{label}</span><strong>{value}</strong><span className="metric-detail">{detail}</span></article>;
+}
+
+function AlertPanel({ events, onRead }: { events: ChangeEvent[]; onRead: () => Promise<void> }) {
+  if (!events.length) return null;
+  return <section className="alert-panel panel" aria-labelledby="alert-panel-title"><div className="section-heading compact-heading"><div><p className="eyebrow">ÉVOLUTION · ALERTES</p><h3 id="alert-panel-title">Nouveaux signaux</h3></div><button className="text-button" type="button" onClick={() => void onRead()}>Marquer comme lues</button></div><div className="alert-list">{events.slice(0, 6).map((event) => <article className="alert-row" key={event.id}><span className={`alert-dot alert-${event.kind}`} /><div><strong>{event.title}</strong><p>{event.profileName} · {event.detail}</p><small>{formatDate(event.createdAt)}</small></div></article>)}</div></section>;
+}
+
+function ChannelAuditPanel({ audit }: { audit: ChannelAuditResponse }) {
+  const data = audit.audit;
+  return <section className="audit-panel panel" aria-labelledby="audit-panel-title"><div className="section-heading compact-heading"><div><p className="eyebrow">AUDIT CONCURRENTIEL · {audit.platform.toUpperCase()}</p><h3 id="audit-panel-title">Lecture de {audit.channelName}</h3></div><span className="fit-badge">{data.shortShare === null ? "formats partiels" : `${data.shortShare}% courts`}</span></div><div className="audit-metric-grid"><span><strong>{data.titleAverageLength ?? "—"}</strong> longueur moyenne des titres</span><span><strong>{data.titleQuestionShare}%</strong> titres en question</span><span><strong>{formatCompact(data.medianViews)}</strong> vues médianes</span><span><strong>{data.viewsPerSubscriber === null ? "—" : `${data.viewsPerSubscriber}%`}</strong> vues / abonnés</span></div><div className="audit-columns"><div><strong>Thèmes et termes</strong><p>{[...data.recentThemes.slice(0, 3), ...data.repeatedTerms.slice(0, 3)].join(" · ") || "À préciser"}</p></div><div><strong>Opportunités</strong>{(data.opportunities || ["Comparer plusieurs périodes avant de conclure."]).map((item) => <p key={item}>{item}</p>)}</div></div><p className="workspace-source">{audit.sourceNote}</p></section>;
 }
 
 function PerformanceItem({ label, value, tone }: { label: string; value: string; tone: string }) {

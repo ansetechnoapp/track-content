@@ -1,4 +1,5 @@
 import type { ChannelData } from "../../domain/channel";
+import type { Platform } from "../../domain/platform";
 import type { TrackedChannel } from "../../lib/tracked-channels";
 import type { Snapshot } from "../../lib/snapshots";
 
@@ -17,8 +18,8 @@ export async function fetchTrackedChannel(url: string): Promise<TrackChannelResp
   return payload as unknown as TrackChannelResponse;
 }
 
-export async function fetchChannelHistory(channelId: string): Promise<Snapshot[]> {
-  const response = await fetch(`/api/history?channelId=${encodeURIComponent(channelId)}`, { cache: "no-store" });
+export async function fetchChannelHistory(channelId: string, platform: Platform = "youtube"): Promise<Snapshot[]> {
+  const response = await fetch(`/api/history?channelId=${encodeURIComponent(channelId)}&platform=${platform}`, { cache: "no-store" });
   const payload = await readJson(response);
   if (!response.ok) throw new Error(readError(payload, "L’historique est indisponible."));
   if (!isRecord(payload) || !Array.isArray(payload.snapshots)) return [];

@@ -34,7 +34,7 @@ export function useChannelTracker(initialChannel: ChannelData) {
       setMessage(`Mis à jour ${formatAgeFromNow(result.channel.capturedAt)} · source publique YouTube`);
 
       try {
-        const remote = await fetchChannelHistory(result.channel.channelId);
+        const remote = await fetchChannelHistory(result.channel.channelId, result.channel.platform || "youtube");
         setHistory(remote.length ? remote : [result.snapshot]);
       } catch {
         setHistory((current) => current.some((item) => item.capturedAt === result.snapshot.capturedAt) ? current : [...current, result.snapshot].slice(-90));
@@ -45,6 +45,7 @@ export function useChannelTracker(initialChannel: ChannelData) {
         setTrackedChannels((current) => current.some((item) => item.channelId === result.channel.channelId) ? current : [...current, {
           id: 0,
           ownerUserId: "local",
+          platform: result.channel.platform || "youtube",
           channelId: result.channel.channelId,
           channelUrl: result.channel.url,
           channelName: result.channel.name,

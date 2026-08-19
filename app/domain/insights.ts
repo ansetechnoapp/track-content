@@ -1,3 +1,5 @@
+import type { Platform } from "./platform";
+
 export type AuditFlag = {
   label: string;
   detail: string;
@@ -5,6 +7,7 @@ export type AuditFlag = {
 };
 
 export type ChannelAudit = {
+  platform?: Platform;
   titleAverageLength: number | null;
   titleQuestionShare: number;
   titleNumberShare: number;
@@ -14,9 +17,14 @@ export type ChannelAudit = {
   recentThemes: string[];
   repeatedTerms: string[];
   flags: AuditFlag[];
+  averageDurationSeconds?: number | null;
+  topPerformers?: string[];
+  underperformers?: string[];
+  opportunities?: string[];
 };
 
 export type ComparisonRow = {
+  platform?: Platform;
   channelId: string;
   channelName: string;
   handle: string;
@@ -29,6 +37,9 @@ export type ComparisonRow = {
   postsLast90Days: number;
   averageDaysBetweenUploads: number | null;
   medianViews: number | null;
+  averageViews?: number | null;
+  averageLikes?: number | null;
+  averageComments?: number | null;
   medianViewsPerSubscriber: number | null;
   likeRate: number | null;
   shortShare: number | null;
@@ -51,10 +62,15 @@ export type KeywordResult = {
   channelCount: number;
   recentFrequency: number;
   trend: "en hausse" | "stable" | "à surveiller";
-  source: "titres" | "descriptions" | "suggestion YouTube";
+  source: "titres" | "descriptions" | "suggestion YouTube" | "hashtags";
+  profileIds?: string[];
+  confidence?: "faible" | "moyenne" | "forte";
+  phraseType?: "sujet" | "format" | "promesse" | "intention" | "hashtag";
 };
 
 export type KeywordResearch = {
+  platform?: Platform;
+  mode?: "keywords" | "trends";
   query: string;
   capturedAt: string;
   results: KeywordResult[];
@@ -62,9 +78,12 @@ export type KeywordResearch = {
   selectedChannelIds: string[];
   googleTrendsUrl: string;
   sourceNote: string;
+  region?: string | null;
+  language?: string | null;
 };
 
 export type VideoAnalysisReport = {
+  platform?: Platform;
   videoId: string;
   videoUrl: string;
   title: string;
@@ -82,5 +101,10 @@ export type VideoAnalysisReport = {
   inspiration: string[];
   caution: string;
   createdAt: string;
+  audience?: string;
+  promise?: string;
+  format?: string;
+  pace?: string;
+  hashtags?: string[];
+  adaptationPlan?: string[];
 };
-

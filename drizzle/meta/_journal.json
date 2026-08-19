@@ -15,6 +15,13 @@
       "when": 1787154326672,
       "tag": "0001_slippery_skreet",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1787165649645,
+      "tag": "0002_abnormal_spencer_smythe",
+      "breakpoints": true
     }
   ]
 }

@@ -1,10 +1,11 @@
 # Track / Content
 
-Plateforme de veille YouTube gratuite pour sauvegarder plusieurs chaînes,
-comparer leur évolution, rechercher des mots-clés et analyser la structure de
-vidéos publiques. Le projet fonctionne sans abonnement et sans clé API
-obligatoire : il utilise les pages publiques, le flux RSS et des analyses
-locales ou relatives.
+Plateforme gratuite d’intelligence concurrentielle YouTube et TikTok pour
+sauvegarder plusieurs profils, comparer leur évolution, rechercher des
+mots-clés et tendances, générer des idées, auditer des chaînes et analyser la
+structure de vidéos publiques. Le projet fonctionne sans abonnement et sans
+clé API obligatoire : il utilise les pages publiques, le flux RSS YouTube et
+des analyses locales ou relatives.
 
 L’architecture et la feuille de route sont documentées dans
 [`ARCHITECTURE.md`](./ARCHITECTURE.md). Les outils vidéo retenus doivent rester
@@ -40,16 +41,30 @@ ChatGPT/Workspace.
 - `app/features/tracking/` : hook, client API, formatage et état client
 - `app/domain/channel.ts` : contrat métier partagé
 - `app/domain/youtube-url.ts` : normalisation et validation des URL de chaîne
+- `app/domain/platform.ts` : contrat commun YouTube/TikTok
 - `app/server/tracking-service.ts` : orchestration serveur de la collecte
 - `app/lib/youtube.ts` : adaptateur de source publique YouTube
+- `app/lib/tiktok.ts` : adaptateur public TikTok à données partielles
+- `app/lib/platform-adapters.ts` : sélection des adaptateurs de plateforme
 - `app/lib/youtube-parsers.ts` : parseurs purs testables hors réseau
 - `app/lib/snapshots.ts` : persistance D1 avec repli mémoire local
 - `app/lib/tracked-channels.ts` : watchlist et état des dernières captures
 - `app/server/scheduler-service.ts` : capture planifiée des chaînes suivies
 - `app/server/public-analysis-service.ts` : comparaison et audit public
 - `app/server/research-service.ts` : mots-clés, suggestions et tendances relatives
+- `app/server/ideas-service.ts` : génération déterministe d’idées originales
 - `app/server/video-analysis-service.ts` : rapport d’inspiration vidéo
+- `app/server/studio-project-service.ts` : bibliothèque privée des plans Studio
 - `db/schema.ts` : schéma Drizzle/D1
+- `CONTENT_METHOD.md` : méthode de transformation, garde-fous et pipeline local
+
+## Limites assumées
+
+Les données sont publiques, datées et parfois partielles, surtout pour TikTok.
+Les métriques privées comme le CTR, la rétention, les impressions et les
+revenus ne sont jamais inventées. Les tendances sont des signaux relatifs à
+l’échantillon suivi, et l’analyse vidéo produit un plan d’adaptation original,
+pas une méthode de duplication.
 
 ## Workspace Auth Headers
 
@@ -110,6 +125,11 @@ or enforce explicit server-side membership or allowlist checks.
 
 Use SIWC for account pages, user-specific dashboards, saved records, and write
 actions tied to the current ChatGPT user. Leave public content anonymous.
+
+During `npm run dev`, requests served from `localhost` use a synthetic local
+development identity so the dashboard can be tested without the hosted
+ChatGPT sign-in flow. This fallback is disabled in production; hosted requests
+still require the injected identity headers above.
 
 ## Useful Commands
 

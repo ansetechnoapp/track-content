@@ -12,6 +12,16 @@ export function normalizeVideoUrl(raw: string): { url: string; videoId: string }
   return { videoId, url: `https://www.youtube.com/watch?v=${videoId}` };
 }
 
+export function isYouTubeUrl(raw: string): boolean {
+  try {
+    const value = raw.trim();
+    const parsed = new URL(/^https?:\/\//i.test(value) ? value : `https://www.youtube.com/${value}`);
+    return YOUTUBE_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeChannelUrl(raw: string): string {
   let value = raw.trim();
   if (!value) throw new Error("Ajoutez une URL YouTube ou un @handle.");
