@@ -1,0 +1,127 @@
+# Track / Content
+
+Plateforme de veille YouTube gratuite pour sauvegarder plusieurs chaînes,
+comparer leur évolution, rechercher des mots-clés et analyser la structure de
+vidéos publiques. Le projet fonctionne sans abonnement et sans clé API
+obligatoire : il utilise les pages publiques, le flux RSS et des analyses
+locales ou relatives.
+
+L’architecture et la feuille de route sont documentées dans
+[`ARCHITECTURE.md`](./ARCHITECTURE.md). Les outils vidéo retenus doivent rester
+compatibles avec le budget de 0 € et sont listés dans
+[`OUTILS_VIDEO_OPEN_SOURCE.md`](./OUTILS_VIDEO_OPEN_SOURCE.md).
+
+## Prerequisites
+
+- Node.js `>=22.13.0`
+
+## Quick Start
+
+```bash
+npm install
+npm run dev
+npm run build
+```
+
+Le projet inclut `wrangler.jsonc` pour le Worker et son déclencheur gratuit
+quotidien. Les bindings déclarés dans `.openai/hosting.json` restent simulés
+localement par `vite.config.ts`, avec un repli mémoire si D1 n’est pas présent.
+
+La collecte automatique s’exécute chaque jour à 06:00 UTC, soit 07:00 en
+Afrique de Porto-Novo. Une analyse manuelle ajoute également la chaîne à la
+watchlist privée de l’utilisateur connecté. Les captures sont conservées
+pendant un an et les chaînes, recherches et rapports sont isolés par identité
+ChatGPT/Workspace.
+
+## Structure principale
+
+- `app/components/track-dashboard.tsx` : watchlist et tableau principal
+- `app/components/insight-workspace.tsx` : comparaison, recherche et laboratoire vidéo
+- `app/features/tracking/` : hook, client API, formatage et état client
+- `app/domain/channel.ts` : contrat métier partagé
+- `app/domain/youtube-url.ts` : normalisation et validation des URL de chaîne
+- `app/server/tracking-service.ts` : orchestration serveur de la collecte
+- `app/lib/youtube.ts` : adaptateur de source publique YouTube
+- `app/lib/youtube-parsers.ts` : parseurs purs testables hors réseau
+- `app/lib/snapshots.ts` : persistance D1 avec repli mémoire local
+- `app/lib/tracked-channels.ts` : watchlist et état des dernières captures
+- `app/server/scheduler-service.ts` : capture planifiée des chaînes suivies
+- `app/server/public-analysis-service.ts` : comparaison et audit public
+- `app/server/research-service.ts` : mots-clés, suggestions et tendances relatives
+- `app/server/video-analysis-service.ts` : rapport d’inspiration vidéo
+- `db/schema.ts` : schéma Drizzle/D1
+
+## Workspace Auth Headers
+
+Signed-in visitors receive both `oai-authenticated-user-id` and `oai-authenticated-user-email`. Private Sites require every visitor to sign in; public Sites may also have anonymous visitors, for whom neither header is present.
+
+The user ID is stable for the same user on the same Site and different across Sites. Email and name are intended for display or contact purposes.
+
+SIWC-authenticated workspace sites may also receive
+`oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty
+`name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by
+`oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
+
+Treat the full name as optional and fall back to email when it is absent:
+
+```tsx
+import { headers } from "next/headers";
+
+export default async function Home() {
+  const requestHeaders = await headers();
+  const userId = requestHeaders.get("oai-authenticated-user-id");
+  const email = requestHeaders.get("oai-authenticated-user-email");
+  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
+  const fullName =
+    encodedFullName &&
+    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
+      "percent-encoded-utf-8"
+      ? decodeURIComponent(encodedFullName)
+      : null;
+
+  const displayName = fullName ?? email;
+  // ...
+}
+```
+
+## Optional Dispatch-Owned ChatGPT Sign-In
+
+Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs
+optional or required ChatGPT sign-in:
+
+- Use `getChatGPTUser()` for optional signed-in UI.
+- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send
+  anonymous visitors through Sign in with ChatGPT.
+- Use `chatGPTSignInPath(returnTo)` and `chatGPTSignOutPath(returnTo)` for
+  browser links or actions.
+- Pass a same-origin relative `returnTo` path for the destination after sign-in
+  or sign-out. The helper validates and safely encodes it.
+- Mark protected pages with `export const dynamic = "force-dynamic"` because
+  they depend on per-request identity headers.
+
+Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the
+OAuth cookies, and identity header injection. Do not implement app routes for
+those reserved paths. Routes that do not import and call the helper remain
+anonymous-compatible.
+
+SIWC establishes identity only; it does not prove workspace membership. Use the
+Sites hosting platform's access policy controls for workspace-wide restrictions,
+or enforce explicit server-side membership or allowlist checks.
+
+Use SIWC for account pages, user-specific dashboards, saved records, and write
+actions tied to the current ChatGPT user. Leave public content anonymous.
+
+## Useful Commands
+
+- `npm run dev`: start local development
+- `npm run build`: verify the vinext build output
+- `npm run typecheck`: vérifier les types TypeScript
+- `npm test`: construire puis exécuter les tests de rendu, API et parsing local
+- `npm run db:generate`: generate Drizzle migrations after schema changes
+- `npm run schedule:dev`: démarrer le Worker local avec le support des événements planifiés
+- `npm run schedule:types`: régénérer les types Wrangler si le binding Cloudflare change
+
+## Learn More
+
+- [vinext Documentation](https://github.com/cloudflare/vinext)
+- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)

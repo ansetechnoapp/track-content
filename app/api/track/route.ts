@@ -1,0 +1,30 @@
+import { collectChannel } from "../../server/tracking-service";
+import { isUnauthorized, requireRequestUser } from "../../server/request-user";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const rawChannelUrl = url.searchParams.get("url") || "";
+
+  try {
+    const user = await requireRequestUser();
+    return Response.json(await collectChannel(rawChannelUrl, { ownerUserId: user.userId }));
+  } catch (error) {
+    if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
+    const message = error instanceof Error ? error.message : "La collecte YouTube a échoué.";
+    return Response.json({ error: message }, { status: 400 });
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const user = await requireRequestUser();
+    const body = (await request.json()) as { url?: string };
+    return Response.json(await collectChannel(body.url || "", { ownerUserId: user.userId }));
+  } catch (error) {
+    if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
+    const message = error instanceof Error ? error.message : "Requête invalide.";
+    return Response.json({ error: message }, { status: 400 });
+  }
+}

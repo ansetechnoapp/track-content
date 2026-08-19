@@ -1,0 +1,17 @@
+import { analyzePublicVideo } from "../../../server/video-analysis-service";
+import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
+
+export const dynamic = "force-dynamic";
+
+export async function POST(request: Request) {
+  try {
+    const user = await requireRequestUser();
+    const body = await request.json() as { url?: unknown };
+    if (typeof body.url !== "string" || !body.url.trim()) return Response.json({ error: "url requis" }, { status: 400 });
+    return Response.json({ report: await analyzePublicVideo(user.userId, body.url) });
+  } catch (error) {
+    if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
+    return Response.json({ error: error instanceof Error ? error.message : "L’analyse vidéo a échoué." }, { status: 400 });
+  }
+}
+
