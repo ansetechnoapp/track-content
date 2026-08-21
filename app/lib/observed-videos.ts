@@ -66,6 +66,10 @@ async function ensureSchema(db: D1Database): Promise<void> {
   const columns = await db.prepare("PRAGMA table_info(observed_videos)").all<{ name: string }>();
   if (!columns.results.some((column) => column.name === "platform")) await db.prepare("ALTER TABLE observed_videos ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube'").run();
   if (!columns.results.some((column) => column.name === "hashtags")) await db.prepare("ALTER TABLE observed_videos ADD COLUMN hashtags TEXT NOT NULL DEFAULT '[]'").run();
+  const uniqueIndexColumns = await db.prepare("PRAGMA index_info('idx_observed_videos_owner_platform_video')").all<{ seqno: number; name: string }>();
+  const expectedColumns = ["owner_user_id", "platform", "video_id"];
+  const actualColumns = uniqueIndexColumns.results.sort((a, b) => a.seqno - b.seqno).map((column) => column.name);
+  if (actualColumns.length && actualColumns.join("|") !== expectedColumns.join("|")) await db.prepare("DROP INDEX IF EXISTS idx_observed_videos_owner_platform_video").run();
   await db.batch([
     db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_observed_videos_owner_platform_video ON observed_videos (owner_user_id, platform, video_id)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_observed_videos_owner_channel ON observed_videos (owner_user_id, platform, channel_id)`),

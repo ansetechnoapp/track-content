@@ -31,11 +31,36 @@ type PlayerResponse = {
   captions?: { playerCaptionsTracklistRenderer?: { captionTracks?: Array<{ baseUrl?: string; languageCode?: string }> } };
 };
 
+type OEmbedResponse = {
+  title?: string;
+  author_name?: string;
+  thumbnail_url?: string;
+};
+
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36";
 
 export async function fetchPublicVideo(rawUrl: string): Promise<PublicVideoData> {
   const normalized = normalizeVideoUrl(rawUrl);
-  const html = await fetchText(normalized.url);
+  let html: string;
+  try {
+    html = await fetchText(normalized.url, 10000);
+  } catch (error) {
+    const fallback = await fetchOEmbed(normalized.url);
+    if (!fallback?.title) throw error;
+    return {
+      videoId: normalized.videoId,
+      url: normalized.url,
+      title: cleanText(fallback.title),
+      description: "",
+      publishedAt: null,
+      durationSeconds: null,
+      thumbnail: fallback.thumbnail_url || `https://i.ytimg.com/vi/${normalized.videoId}/hqdefault.jpg`,
+      views: null,
+      likes: null,
+      channelName: cleanText(fallback.author_name || ""),
+      captions: [],
+    };
+  }
   const player = readObjectAfterKey<PlayerResponse>(html, "ytInitialPlayerResponse =") || readObjectAfterKey<PlayerResponse>(html, "ytInitialPlayerResponse");
   const details = player?.videoDetails;
   if (!details?.videoId) throw new Error("La vidéo n’est pas accessible publiquement ou sa structure n’a pas pu être lue.");
@@ -54,6 +79,20 @@ export async function fetchPublicVideo(rawUrl: string): Promise<PublicVideoData>
     channelName: cleanText(details.author || ""),
     captions,
   };
+}
+
+async function fetchOEmbed(url: string): Promise<OEmbedResponse | null> {
+  try {
+    const endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
+    const response = await fetch(endpoint, {
+      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return null;
+    return await response.json() as OEmbedResponse;
+  } catch {
+    return null;
+  }
 }
 
 async function fetchCaptions(baseUrl?: string): Promise<TranscriptSegment[]> {

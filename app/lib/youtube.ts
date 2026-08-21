@@ -26,7 +26,9 @@ export { normalizeChannelUrl } from "../domain/youtube-url";
 
 export async function trackChannel(rawUrl: string): Promise<ChannelData> {
   const aboutUrl = normalizeChannelUrl(rawUrl);
-  const channelHtml = await fetchText(aboutUrl);
+  const channelPageUrl = new URL(aboutUrl);
+  channelPageUrl.searchParams.set("hl", "en");
+  const channelHtml = await fetchText(channelPageUrl.toString());
   const metadata = readObjectAfterKey<ChannelMetadata>(channelHtml, '"channelMetadataRenderer":');
   const about = readObjectAfterKey<AboutViewModel>(channelHtml, '"aboutChannelViewModel":');
 

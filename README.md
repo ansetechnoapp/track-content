@@ -52,7 +52,8 @@ ChatGPT/Workspace.
 - `app/server/scheduler-service.ts` : capture planifiée des chaînes suivies
 - `app/server/public-analysis-service.ts` : comparaison et audit public
 - `app/server/research-service.ts` : mots-clés, suggestions et tendances relatives
-- `app/server/ideas-service.ts` : génération déterministe d’idées originales
+- `app/server/ideas-service.ts` : génération déterministe et persistance des idées
+- `app/features/ideas/content-library.ts` : bibliothèque initiale de 60 idées séparées par piste éditoriale
 - `app/server/video-analysis-service.ts` : rapport d’inspiration vidéo
 - `app/server/studio-project-service.ts` : bibliothèque privée des plans Studio
 - `db/schema.ts` : schéma Drizzle/D1

@@ -6,7 +6,10 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "dev": "vinext dev",
+    "dev": "node tools/dev-local.mjs",
+    "dev:app": "vinext dev",
+    "video:server": "node tools/video-render-server.mjs",
+    "speech:server": "node tools/speech-removal-server.mjs",
     "build": "vinext build",
     "start": "vinext start",
     "typecheck": "tsc --noEmit",

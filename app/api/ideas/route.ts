@@ -18,13 +18,12 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = await requireRequestUser();
-    const body = await request.json() as { query?: unknown; channelIds?: unknown; platform?: unknown; audience?: unknown };
+    const body = await request.json() as { query?: unknown; channelIds?: unknown; platform?: unknown; audience?: unknown; channelKey?: unknown };
     const platform: Platform = body.platform === "tiktok" ? "tiktok" : "youtube";
     const channelIds = Array.isArray(body.channelIds) ? body.channelIds.filter((value): value is string => typeof value === "string").slice(0, 10) : [];
-    return Response.json({ ideas: await generateIdeas(user.userId, { query: typeof body.query === "string" ? body.query : "", channelIds, platform, audience: typeof body.audience === "string" ? body.audience : undefined }) }, { status: 201 });
+    return Response.json({ ideas: await generateIdeas(user.userId, { query: typeof body.query === "string" ? body.query : "", channelIds, platform, audience: typeof body.audience === "string" ? body.audience : undefined, channelKey: typeof body.channelKey === "string" ? body.channelKey : undefined }) }, { status: 201 });
   } catch (error) {
     if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
     return Response.json({ error: error instanceof Error ? error.message : "La génération d’idées a échoué." }, { status: 400 });
   }
 }
-

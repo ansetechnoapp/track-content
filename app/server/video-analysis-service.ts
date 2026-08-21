@@ -27,7 +27,7 @@ export async function analyzePublicVideo(ownerUserId: string, rawUrl: string): P
     thumbnail: video.thumbnail || "",
     views: video.views,
     likes: video.likes,
-    channelName: null,
+    channelName: video.channelName ?? null,
     transcriptStatus,
     transcriptExcerpt: transcriptText ? transcriptText.slice(0, 700) : null,
     structure,

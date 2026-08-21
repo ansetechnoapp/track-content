@@ -1,11 +1,16 @@
 import type { Platform } from "./platform";
 
 export type IdeaStatus = "new" | "to_test" | "produced" | "published" | "discarded";
+export type ContentRole = "cœur" | "adjacent" | "expérimentation";
 
 export type ContentIdea = {
   id: number | null;
   ownerUserId?: string;
   platform: Platform;
+  channelKey?: string;
+  nicheId?: string;
+  contentRole?: ContentRole;
+  libraryKey?: string;
   title: string;
   angle: string;
   audience: string;
@@ -23,4 +28,3 @@ export type ContentIdea = {
   createdAt: string;
   updatedAt: string;
 };
-

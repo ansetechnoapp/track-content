@@ -1,21 +1,26 @@
 "use client";
 
-import { useState } from "react";
-import type { ContentIdea, IdeaStatus } from "../domain/ideas";
+import { useEffect, useMemo, useState } from "react";
+import type { ContentIdea, ContentRole, IdeaStatus } from "../domain/ideas";
 import type { ChannelComparison, KeywordResearch, VideoAnalysisReport } from "../domain/insights";
 import type { Platform } from "../domain/platform";
 import type { TrackedChannel } from "../lib/tracked-channels";
-import { analyzeVideo, compareChannels, generateContentIdeas, searchKeywords, updateContentIdeaStatus } from "../features/insights/api-client";
+import { analyzeVideo, compareChannels, fetchContentIdeas, generateContentIdeas, searchKeywords, updateContentIdeaStatus } from "../features/insights/api-client";
+import { contentLibraryChannels, contentLibrarySeedCount, type LibraryChannel } from "../features/ideas/content-library";
 import { formatCompact, formatDate } from "../features/tracking/formatters";
 import CreatorStudio from "./creator-studio";
+import SpeechRemover from "./speech-remover";
+import VideoComposer from "./video-composer";
 
-export type WorkspaceView = "watchlist" | "compare" | "research" | "ideas" | "video" | "studio";
+export type WorkspaceView = "watchlist" | "compare" | "research" | "ideas" | "video" | "speech" | "editor" | "studio";
 
 export default function InsightWorkspace({ view, trackedChannels, studioSeed, onUseIdea }: { view: Exclude<WorkspaceView, "watchlist">; trackedChannels: TrackedChannel[]; studioSeed?: ContentIdea | null; onUseIdea?: (idea: ContentIdea) => void }) {
   if (view === "compare") return <ComparisonLab trackedChannels={trackedChannels} />;
   if (view === "research") return <ResearchLab trackedChannels={trackedChannels} />;
   if (view === "ideas") return <IdeasLab trackedChannels={trackedChannels} onUseIdea={onUseIdea} />;
   if (view === "studio") return <CreatorStudio seed={studioSeed} />;
+  if (view === "speech") return <SpeechRemover />;
+  if (view === "editor") return <VideoComposer />;
   return <VideoLab />;
 }
 
@@ -96,23 +101,61 @@ function IdeasLab({ trackedChannels, onUseIdea }: { trackedChannels: TrackedChan
   const [audience, setAudience] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [ideas, setIdeas] = useState<ContentIdea[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [search, setSearch] = useState("");
+  const [lineFilter, setLineFilter] = useState("");
+  const [roleFilter, setRoleFilter] = useState<ContentRole | "all">("all");
+  const [statusFilter, setStatusFilter] = useState<IdeaStatus | "all">("all");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const available = trackedChannels.filter((channel) => channel.platform === platform);
-  function changePlatform(next: Platform) { setPlatform(next); setSelected([]); setIdeas([]); }
+  const selectedLine = contentLibraryChannels.find((line) => line.key === lineFilter);
+  const visibleIdeas = useMemo(() => {
+    const normalizedSearch = search.trim().toLocaleLowerCase();
+    return ideas.filter((idea) => {
+      const searchable = `${idea.title} ${idea.angle} ${idea.keywords.join(" ")}`.toLocaleLowerCase();
+      return (!normalizedSearch || searchable.includes(normalizedSearch))
+        && Boolean(lineFilter && idea.channelKey === lineFilter)
+        && (roleFilter === "all" || idea.contentRole === roleFilter)
+        && (statusFilter === "all" || idea.status === statusFilter);
+    });
+  }, [ideas, lineFilter, roleFilter, search, statusFilter]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchContentIdeas(platform).then((saved) => {
+      if (!cancelled) setIdeas(saved);
+    }).catch((reason) => {
+      if (!cancelled) setError(reason instanceof Error ? reason.message : "La bibliothèque est indisponible.");
+    }).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [platform]);
+
+  function changePlatform(next: Platform) { setLoading(true); setError(null); setPlatform(next); setSelected([]); setLineFilter(""); }
   async function runIdeas() {
     setLoading(true); setError(null);
-    try { setIdeas(await generateContentIdeas(query, selected, platform, audience)); } catch (reason) { setError(reason instanceof Error ? reason.message : "La génération d’idées a échoué."); } finally { setLoading(false); }
+    try {
+      await generateContentIdeas(query, selected, platform, audience, lineFilter || undefined);
+      setIdeas(await fetchContentIdeas(platform));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "La génération d’idées a échoué."); } finally { setLoading(false); }
   }
   async function changeStatus(idea: ContentIdea, status: IdeaStatus) {
     try { const updated = await updateContentIdeaStatus(idea.id || 0, status); setIdeas((current) => current.map((item) => item.id === updated.id ? updated : item)); } catch (reason) { setError(reason instanceof Error ? reason.message : "Le statut n’a pas pu être modifié."); }
   }
-  return <WorkspaceFrame eyebrow="LABORATOIRE D’IDÉES · 06" title="Trouver un angle à vous." intro="Les idées combinent les signaux observés, mais produisent une promesse, une accroche et une structure originales.">
-    <div className="research-form"><PlatformPicker value={platform} onChange={changePlatform} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Sujet ou mot-clé de départ" aria-label="Sujet des idées" /><input value={audience} onChange={(event) => setAudience(event.target.value)} placeholder="Public cible, facultatif" aria-label="Public cible" /><button className="primary-button" type="button" onClick={() => void runIdeas()} disabled={loading || !available.length}>{loading ? "Création…" : "Générer des idées"}</button></div>
+  return <WorkspaceFrame eyebrow="ANALYSE D’UNE CHAÎNE · 06" title="Définir ce qui peut cohabiter sur une chaîne." intro="Choisissez une seule piste éditoriale, puis vérifiez la promesse, le public, les contenus compatibles et les sujets qui brouilleraient la chaîne.">
+    <div className="library-summary"><strong>{selectedLine ? visibleIdeas.length : "—"}</strong><span>{selectedLine ? "idées compatibles visibles" : "choisissez une piste éditoriale"}</span><small>{ideas.length} idées enregistrées · {contentLibrarySeedCount} idées réparties par piste</small></div>
+    <div className="library-filters"><PlatformPicker value={platform} onChange={changePlatform} /><select value={lineFilter} onChange={(event) => setLineFilter(event.target.value)} aria-label="Choisir la piste éditoriale"><option value="">Choisir la piste de cette chaîne…</option>{contentLibraryChannels.map((line) => <option value={line.key} key={line.key}>{line.label}</option>)}</select><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher dans cette piste…" aria-label="Rechercher dans la piste éditoriale" /><select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value as ContentRole | "all")} aria-label="Filtrer par rôle"><option value="all">Tous les rôles</option><option value="cœur">Cœur</option><option value="adjacent">Adjacent</option><option value="expérimentation">Expérimentation</option></select><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as IdeaStatus | "all")} aria-label="Filtrer par statut"><option value="all">Tous les statuts</option><option value="new">Nouvelles</option><option value="to_test">À tester</option><option value="produced">Produites</option><option value="published">Publiées</option><option value="discarded">Abandonnées</option></select></div>
+    {selectedLine ? <EditorialLineGuide line={selectedLine} /> : <div className="library-selection-hint"><strong>Une chaîne à la fois</strong><p>Les idées des autres pistes restent séparées. Sélectionnez la promesse qui correspond à la chaîne que vous êtes en train de concevoir pour ne pas mélanger les publics.</p></div>}
+    <div className="research-form"><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={selectedLine ? "Sujet à ajouter dans cette piste" : "Choisissez d’abord une piste éditoriale"} aria-label="Sujet des nouvelles idées" /><input value={audience} onChange={(event) => setAudience(event.target.value)} placeholder="Public cible, facultatif" aria-label="Public cible" /><button className="primary-button" type="button" onClick={() => void runIdeas()} disabled={loading || !available.length || !selectedLine}>{!selectedLine ? "Choisir une piste" : loading ? "Création…" : "Générer 5 idées"}</button></div>
     <div className="chip-row">{available.map((channel) => <button key={`${channel.platform}-${channel.channelId}`} type="button" className={`filter-chip ${selected.includes(channel.channelId) ? "selected" : ""}`} onClick={() => setSelected((current) => current.includes(channel.channelId) ? current.filter((id) => id !== channel.channelId) : [...current, channel.channelId])}>{channel.channelName}</button>)}</div>
     {error ? <div className="workspace-error" role="alert">{error}</div> : null}
-    {!ideas.length ? <div className="workspace-hint">Choisissez une plateforme et générez des idées à partir des thèmes, formats et signaux de votre watchlist.</div> : <div className="idea-grid">{ideas.map((idea) => <article className="idea-card" key={idea.id || idea.title}><div className="idea-card-top"><span>{idea.format}</span><strong>{idea.competition} concurrence</strong></div><h2>{idea.title}</h2><p>{idea.angle}</p><dl><div><dt>Accroche</dt><dd>{idea.hook}</dd></div><div><dt>Promesse</dt><dd>{idea.promise}</dd></div><div><dt>Public</dt><dd>{idea.audience}</dd></div></dl><div className="idea-structure">{idea.structure.map((step) => <span key={step}>{step}</span>)}</div><p className="idea-reason">{idea.reason}</p><div className="idea-footer"><span>Risque d’originalité : {idea.originalityRisk}</span><select value={idea.status} onChange={(event) => void changeStatus(idea, event.target.value as IdeaStatus)} aria-label={`Statut de ${idea.title}`}><option value="new">Nouvelle</option><option value="to_test">À tester</option><option value="produced">Produite</option><option value="published">Publiée</option><option value="discarded">Abandonnée</option></select></div>{onUseIdea ? <button className="secondary-button idea-studio-button" type="button" onClick={() => onUseIdea(idea)}>Préparer dans le Studio</button> : null}</article>)}</div>}
+    {loading && !ideas.length ? <div className="workspace-hint">Chargement de la bibliothèque…</div> : selectedLine && !visibleIdeas.length ? <div className="workspace-hint">Aucune idée ne correspond à ces filtres dans cette piste. Réinitialisez la recherche ou générez de nouvelles idées.</div> : selectedLine ? <div className="idea-grid">{visibleIdeas.map((idea) => <article className="idea-card" key={idea.id || idea.libraryKey || idea.title}><div className="idea-card-top"><span>{idea.format}</span><strong>{selectedLine.shortLabel}</strong></div><div className="idea-card-context"><span>{idea.contentRole || "générée"}</span><span>{idea.libraryKey ? "bibliothèque" : "watchlist"}</span></div><h2>{idea.title}</h2><p>{idea.angle}</p><dl><div><dt>Accroche</dt><dd>{idea.hook}</dd></div><div><dt>Promesse</dt><dd>{idea.promise}</dd></div><div><dt>Public</dt><dd>{idea.audience}</dd></div></dl><div className="idea-structure">{idea.structure.map((step) => <span key={step}>{step}</span>)}</div><p className="idea-reason">{idea.reason}</p><div className="idea-footer"><span>Risque d’originalité : {idea.originalityRisk}</span><select value={idea.status} onChange={(event) => void changeStatus(idea, event.target.value as IdeaStatus)} aria-label={`Statut de ${idea.title}`}><option value="new">Nouvelle</option><option value="to_test">À tester</option><option value="produced">Produite</option><option value="published">Publiée</option><option value="discarded">Abandonnée</option></select></div>{onUseIdea ? <button className="secondary-button idea-studio-button" type="button" onClick={() => onUseIdea(idea)}>Préparer dans le Studio</button> : null}</article>)}</div> : null}
   </WorkspaceFrame>;
+}
+
+function EditorialLineGuide({ line }: { line: LibraryChannel }) {
+  return <section className="editorial-line-guide" aria-labelledby="editorial-line-title"><div className="editorial-line-heading"><div><p className="eyebrow">PISTE DE LA CHAÎNE</p><h2 id="editorial-line-title">{line.label}</h2><p>{line.promise}</p></div><span>{line.audience}</span></div><div className="editorial-line-rules"><div className="line-rule-core"><strong>Cœur</strong><p>{line.coreContent}</p></div><div className="line-rule-compatible"><strong>Compatible</strong><p>{line.compatibleContent}</p></div><div className="line-rule-avoid"><strong>À éviter</strong><p>{line.avoidContent}</p></div></div><p className="editorial-line-test"><strong>Test de cohérence :</strong> le même spectateur doit comprendre pourquoi cette vidéo appartient à cette chaîne, même si le format change.</p></section>;
 }
 
 function VideoLab() {

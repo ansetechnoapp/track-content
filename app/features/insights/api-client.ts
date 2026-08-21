@@ -17,8 +17,8 @@ export async function searchKeywords(query: string, channelIds: string[], kind: 
   return payload as KeywordResearch;
 }
 
-export async function generateContentIdeas(query: string, channelIds: string[], platform: Platform, audience = ""): Promise<ContentIdea[]> {
-  const response = await fetch("/api/ideas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, channelIds, platform, audience }), cache: "no-store" });
+export async function generateContentIdeas(query: string, channelIds: string[], platform: Platform, audience = "", channelKey?: string): Promise<ContentIdea[]> {
+  const response = await fetch("/api/ideas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, channelIds, platform, audience, channelKey }), cache: "no-store" });
   const payload = await readJson(response);
   if (!response.ok) throw new Error(readError(payload, "La génération d’idées est indisponible."));
   if (!isRecord(payload) || !Array.isArray(payload.ideas)) throw new Error("La réponse des idées est incomplète.");

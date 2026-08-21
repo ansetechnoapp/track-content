@@ -82,6 +82,10 @@ async function ensureSchema(db: D1Database): Promise<void> {
   ]);
   const columns = await db.prepare("PRAGMA table_info(tracked_channels_v2)").all<{ name: string }>();
   if (!columns.results.some((column) => column.name === "platform")) await db.prepare("ALTER TABLE tracked_channels_v2 ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube'").run();
+  const uniqueIndexColumns = await db.prepare("PRAGMA index_info('idx_tracked_channels_v2_owner_platform_channel')").all<{ seqno: number; name: string }>();
+  const expectedColumns = ["owner_user_id", "platform", "channel_id"];
+  const actualColumns = uniqueIndexColumns.results.sort((a, b) => a.seqno - b.seqno).map((column) => column.name);
+  if (actualColumns.length && actualColumns.join("|") !== expectedColumns.join("|")) await db.prepare("DROP INDEX IF EXISTS idx_tracked_channels_v2_owner_platform_channel").run();
   await db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tracked_channels_v2_owner_platform_channel
     ON tracked_channels_v2 (owner_user_id, platform, channel_id)`).run();
   const legacyTables = await db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tracked_channels'`).all<{ name: string }>();

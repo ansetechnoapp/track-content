@@ -49,6 +49,10 @@ async function ensureSchema(db: D1Database): Promise<void> {
   ]);
   const columns = await db.prepare("PRAGMA table_info(channel_snapshots_v2)").all<{ name: string }>();
   if (!columns.results.some((column) => column.name === "platform")) await db.prepare("ALTER TABLE channel_snapshots_v2 ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube'").run();
+  const uniqueIndexColumns = await db.prepare("PRAGMA index_info('idx_channel_snapshots_v2_unique_capture')").all<{ seqno: number; name: string }>();
+  const expectedColumns = ["owner_user_id", "platform", "channel_id", "captured_at"];
+  const actualColumns = uniqueIndexColumns.results.sort((a, b) => a.seqno - b.seqno).map((column) => column.name);
+  if (actualColumns.length && actualColumns.join("|") !== expectedColumns.join("|")) await db.prepare("DROP INDEX IF EXISTS idx_channel_snapshots_v2_unique_capture").run();
   await db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_snapshots_v2_unique_capture
     ON channel_snapshots_v2 (owner_user_id, platform, channel_id, captured_at)`).run();
 }

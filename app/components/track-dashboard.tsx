@@ -61,13 +61,15 @@ export default function TrackDashboard() {
         <WorkspaceTab active={view === "watchlist"} onClick={() => setView("watchlist")}>Watchlist</WorkspaceTab>
         <WorkspaceTab active={view === "compare"} onClick={() => setView("compare")}>Comparaison</WorkspaceTab>
         <WorkspaceTab active={view === "research"} onClick={() => setView("research")}>Recherche</WorkspaceTab>
-        <WorkspaceTab active={view === "ideas"} onClick={() => setView("ideas")}>Idées</WorkspaceTab>
+        <WorkspaceTab active={view === "ideas"} onClick={() => setView("ideas")}>Bibliothèque</WorkspaceTab>
         <WorkspaceTab active={view === "video"} onClick={() => setView("video")}>Laboratoire vidéo</WorkspaceTab>
+        <WorkspaceTab active={view === "speech"} onClick={() => setView("speech")}>Retirer les paroles</WorkspaceTab>
+        <WorkspaceTab active={view === "editor"} onClick={() => setView("editor")}>Éditeur vertical</WorkspaceTab>
         <WorkspaceTab active={view === "studio"} onClick={() => setView("studio")}>Studio</WorkspaceTab>
       </nav>
 
       {view !== "watchlist" ? <InsightWorkspace view={view} trackedChannels={trackedChannels} studioSeed={studioSeed} onUseIdea={(idea) => { setStudioSeed(idea); setView("studio"); }} /> : null}
-      <div className="watchlist-workspace">
+      {view === "watchlist" ? <div className="watchlist-workspace">
 
       <section className="hero-grid">
         <div className="hero-copy">
@@ -146,7 +148,7 @@ export default function TrackDashboard() {
       </section>
 
       <footer className="footer"><span>TRACK / CONTENT · veille YouTube gratuite</span><span>{data.sourceNote}</span></footer>
-      </div>
+      </div> : null}
     </main>
   );
 }

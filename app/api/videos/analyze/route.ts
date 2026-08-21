@@ -11,7 +11,7 @@ export async function POST(request: Request) {
     return Response.json({ report: await analyzePublicVideo(user.userId, body.url) });
   } catch (error) {
     if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
-    return Response.json({ error: error instanceof Error ? error.message : "L’analyse vidéo a échoué." }, { status: 400 });
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || /abort|timeout|timed out/i.test(error.message));
+    return Response.json({ error: timedOut ? "YouTube met trop de temps à répondre. Réessayez dans quelques instants." : error instanceof Error ? error.message : "L’analyse vidéo a échoué." }, { status: timedOut ? 504 : 400 });
   }
 }
-

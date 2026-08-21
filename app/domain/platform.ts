@@ -12,6 +12,7 @@ export type PublicContent = {
   id: string;
   platform: Platform;
   profileId: string;
+  channelName?: string | null;
   title: string;
   description: string;
   publishedAt: string | null;
@@ -57,4 +58,3 @@ export type PlatformAdapter = {
   fetchProfile(rawUrl: string): Promise<PublicProfile>;
   fetchContent(rawUrl: string): Promise<PublicContent & { captions: Array<{ startSeconds: number; text: string }> }>;
 };
-

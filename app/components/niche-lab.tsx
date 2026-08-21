@@ -106,6 +106,22 @@ export default function NicheLab() {
             </div>
           </div>
 
+          <div className="content-mix-block">
+            <div className="subsection-heading"><h4>Idées de contenu compatibles</h4><span>sujets + formats</span></div>
+            <p className="content-mix-intro">Une même chaîne peut varier ses formats si elle garde le même public, la même promesse et le même univers. Voici ce qui peut être publié ensemble.</p>
+            <div className="content-mix-grid">
+              {selected.contentMix.map((mix) => (
+                <article className="content-mix-card" key={mix.label}>
+                  <div className="content-mix-card-top"><strong>{mix.label}</strong><span className={`mix-role ${mixRoleClass(mix.role)}`}>{mix.role}</span></div>
+                  <p>{mix.coherence}</p>
+                  <div className="content-mix-meta"><span>{mix.format}</span><span>{mix.cadence}</span></div>
+                  <ul>{mix.examples.map((example) => <li key={example}>{example}</li>)}</ul>
+                </article>
+              ))}
+            </div>
+            <div className="content-mix-check"><strong>Test anti-contradiction</strong><p>Avant de publier, vérifier : est-ce le même spectateur qui peut apprécier ce sujet ? La vidéo renforce-t-elle la promesse centrale ? Le lien est-il compréhensible en une phrase ?</p></div>
+          </div>
+
           <div className="niche-caution"><strong>Point de vigilance</strong><p>{selected.caution}</p></div>
           <div className="niche-references">
             <div className="niche-references-heading"><span>Références initiales</span><button className="niche-analyze-button" type="button" onClick={() => void analyzeReferences()} disabled={comparisonLoading}>{comparisonLoading ? "Collecte…" : comparison ? "Actualiser les données" : "Analyser les références"}</button></div>
@@ -124,6 +140,12 @@ export default function NicheLab() {
 
 function NicheSummary({ value, label, detail, tone }: { value: string; label: string; detail: string; tone: string }) {
   return <article className={`niche-summary ${tone}`}><strong>{value}</strong><span>{label}</span><small>{detail}</small></article>;
+}
+
+function mixRoleClass(role: string) {
+  if (role === "cœur") return "mix-core";
+  if (role === "adjacent") return "mix-adjacent";
+  return "mix-experiment";
 }
 
 function ReferenceComparisonPanel({ comparison }: { comparison: ReferenceComparison }) {

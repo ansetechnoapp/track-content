@@ -18,6 +18,17 @@ export type CoexistenceOption = {
   reason: string;
 };
 
+export type ContentMixRole = "cœur" | "adjacent" | "expérimentation";
+
+export type ContentMix = {
+  label: string;
+  role: ContentMixRole;
+  format: string;
+  cadence: string;
+  examples: string[];
+  coherence: string;
+};
+
 export type NicheCandidate = {
   id: string;
   label: string;
@@ -31,6 +42,7 @@ export type NicheCandidate = {
   evidence: EvidenceStatus;
   caution: string;
   coexistence: CoexistenceOption[];
+  contentMix: ContentMix[];
 };
 
 /**
@@ -139,6 +151,11 @@ export const nicheCandidates: NicheCandidate[] = [
       { nicheId: "business-creator", score: 72, risk: "modéré", reason: "Le lien est naturel si l’IA sert à lancer ou développer un projet." },
       { nicheId: "code-maths", score: 64, risk: "modéré", reason: "Possible avec un axe commun : apprendre et produire avec la technologie." },
     ],
+    contentMix: [
+      { label: "Workflows IA concrets", role: "cœur", format: "Vidéo longue ou tutoriel", cadence: "1 / semaine", examples: ["Automatiser une tâche répétitive", "Créer un workflow vidéo local"], coherence: "C’est la promesse principale : aider le public à produire quelque chose d’utile." },
+      { label: "Astuces IA rapides", role: "adjacent", format: "Short vertical", cadence: "2 / semaine", examples: ["Une fonction en 30 secondes", "Avant / après d’un workflow"], coherence: "Le format change, mais le problème résolu et le public restent les mêmes." },
+      { label: "Coulisses de création", role: "expérimentation", format: "Short ou journal de projet", cadence: "1 / mois", examples: ["Ce qui a raté dans un test", "Construire un outil sans abonnement"], coherence: "Le récit humanise la chaîne sans remplacer son sujet principal." },
+    ],
   },
   {
     id: "code-maths",
@@ -155,6 +172,11 @@ export const nicheCandidates: NicheCandidate[] = [
     coexistence: [
       { nicheId: "tech-future", score: 78, risk: "faible", reason: "La science et les technologies donnent des cas concrets aux notions enseignées." },
       { nicheId: "ia-creation", score: 64, risk: "modéré", reason: "Compatible si l’IA est traitée comme un outil pédagogique ou professionnel." },
+    ],
+    contentMix: [
+      { label: "Développement par projets", role: "cœur", format: "Vidéo longue (8–20 min)", cadence: "1 / semaine", examples: ["Construire une petite application", "Expliquer une notion avec un projet réel"], coherence: "Le public vient apprendre à coder et retrouve une progression claire d’une vidéo à l’autre." },
+      { label: "Astuces de code", role: "adjacent", format: "Short pédagogique (30–60 s)", cadence: "2 / semaine", examples: ["Une erreur JavaScript expliquée", "Une commande utile en 45 secondes"], coherence: "Le short est une porte d’entrée vers le même apprentissage, pas un sujet différent." },
+      { label: "Motivation du développeur", role: "adjacent", format: "Short texte, voix ou face caméra", cadence: "1 / semaine", examples: ["Comment reprendre le code après une pause", "Pourquoi finir un petit projet", "Leçon après un bug difficile"], coherence: "Compatible si la motivation parle d’apprentissage, de discipline et de construction en code ; la motivation générale sans lien serait contradictoire." },
     ],
   },
   {
@@ -174,6 +196,11 @@ export const nicheCandidates: NicheCandidate[] = [
       { nicheId: "code-maths", score: 78, risk: "faible", reason: "Les concepts peuvent être expliqués par les technologies et les sciences qui les utilisent." },
       { nicheId: "culture-enquete", score: 58, risk: "modéré", reason: "Le décryptage commun aide, mais les attentes de visionnage sont différentes." },
     ],
+    contentMix: [
+      { label: "Décryptages technologiques", role: "cœur", format: "Vidéo longue ou dossier", cadence: "1 / semaine", examples: ["Ce que change une nouvelle technologie", "Test avec limites et preuves"], coherence: "Chaque sujet répond à la même question : comprendre l’impact réel d’une technologie." },
+      { label: "Faits et explications express", role: "adjacent", format: "Short vertical", cadence: "2 / semaine", examples: ["Un concept expliqué en 45 secondes", "Un chiffre remis en contexte"], coherence: "Le short résume une idée du même univers et peut renvoyer vers un dossier long." },
+      { label: "Scénarios prospectifs", role: "expérimentation", format: "Vidéo narrative", cadence: "1 / mois", examples: ["Une journée avec cette technologie", "Ce qui pourrait mal tourner"], coherence: "La fiction sert à rendre l’explication mémorable, sans abandonner la vérification." },
+    ],
   },
   {
     id: "business-creator",
@@ -191,6 +218,11 @@ export const nicheCandidates: NicheCandidate[] = [
       { nicheId: "ia-creation", score: 72, risk: "modéré", reason: "L’IA peut être présentée comme un levier de production, pas comme le sujet unique." },
       { nicheId: "code-maths", score: 61, risk: "modéré", reason: "Le lien existe autour des compétences professionnelles, mais l’intention de visionnage diverge." },
     ],
+    contentMix: [
+      { label: "Construire un projet", role: "cœur", format: "Étude de cas ou vidéo longue", cadence: "1 / semaine", examples: ["Lancer un projet avec 0 €", "Retour transparent sur une expérimentation"], coherence: "La chaîne aide à passer d’une compétence à une réalisation concrète." },
+      { label: "Méthodes actionnables", role: "adjacent", format: "Short conseil", cadence: "2 / semaine", examples: ["Tester une idée en une journée", "Une erreur à éviter au début"], coherence: "Les conseils courts prolongent la méthode sans promettre de résultat garanti." },
+      { label: "Journal de progression", role: "expérimentation", format: "Coulisses ou bilan", cadence: "1 / mois", examples: ["Ce que les chiffres disent vraiment", "Ce que je changerais aujourd’hui"], coherence: "Le récit apporte de la confiance tant qu’il reste relié au projet numérique." },
+    ],
   },
   {
     id: "culture-enquete",
@@ -207,6 +239,11 @@ export const nicheCandidates: NicheCandidate[] = [
     coexistence: [
       { nicheId: "tech-future", score: 58, risk: "modéré", reason: "Le décryptage peut relier les sujets, à condition de garder un ton documentaire." },
       { nicheId: "ia-creation", score: 34, risk: "élevé", reason: "Les motivations de visionnage et les formats attendus sont trop éloignés." },
+    ],
+    contentMix: [
+      { label: "Dossiers racontés", role: "cœur", format: "Vidéo longue documentaire", cadence: "2 / mois", examples: ["L’histoire méconnue d’un sujet", "Enquête en plusieurs actes"], coherence: "Le récit et le décryptage sont la promesse constante de la chaîne." },
+      { label: "Un fait, une histoire", role: "adjacent", format: "Short narratif", cadence: "2 / semaine", examples: ["Un détail qui change le récit", "Une chronologie en 45 secondes"], coherence: "Le format court donne envie de découvrir le dossier complet." },
+      { label: "Réactions documentées", role: "expérimentation", format: "Décryptage court ou direct", cadence: "1 / mois", examples: ["Vérifier une affirmation populaire", "Ce que les sources permettent de dire"], coherence: "La réaction reste dans la ligne si elle s’appuie sur le même travail d’enquête." },
     ],
   },
 ];

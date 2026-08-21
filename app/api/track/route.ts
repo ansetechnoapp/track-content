@@ -13,7 +13,8 @@ export async function GET(request: Request) {
   } catch (error) {
     if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
     const message = error instanceof Error ? error.message : "La collecte YouTube a échoué.";
-    return Response.json({ error: message }, { status: 400 });
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || /abort|timeout|timed out/i.test(error.message));
+    return Response.json({ error: timedOut ? "YouTube met trop de temps à répondre. Réessayez dans quelques instants." : message }, { status: timedOut ? 504 : 400 });
   }
 }
 
@@ -25,6 +26,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
     const message = error instanceof Error ? error.message : "Requête invalide.";
-    return Response.json({ error: message }, { status: 400 });
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || /abort|timeout|timed out/i.test(error.message));
+    return Response.json({ error: timedOut ? "YouTube met trop de temps à répondre. Réessayez dans quelques instants." : message }, { status: timedOut ? 504 : 400 });
   }
 }
