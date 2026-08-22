@@ -10,6 +10,18 @@ const app = process.platform === "win32"
   : spawn("npm", ["run", "dev:app", "--", "--port", appPort], { stdio: "inherit" });
 let shuttingDown = false;
 
+function watchRequiredProcess(child, label) {
+  child.once("error", (error) => {
+    console.error(`[${label}] ${error.message}`);
+    shutdown(1);
+  });
+  child.once("exit", (code, signal) => {
+    if (shuttingDown) return;
+    console.error(`[${label}] processus arrêté (${signal || code || "inconnu"})`);
+    shutdown(code || 1);
+  });
+}
+
 function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -22,5 +34,5 @@ function shutdown(code = 0) {
 process.once("SIGINT", () => shutdown(0));
 process.once("SIGTERM", () => shutdown(0));
 app.once("exit", (code) => shutdown(code || 0));
-renderer.once("error", (error) => { console.error(`[video-render] ${error.message}`); shutdown(1); });
-speech.once("error", (error) => { console.error(`[speech-remove] ${error.message}`); shutdown(1); });
+watchRequiredProcess(renderer, "video-render");
+watchRequiredProcess(speech, "speech-remove");

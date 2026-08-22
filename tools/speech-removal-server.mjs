@@ -8,12 +8,15 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { Readable } from "node:stream";
 import ffmpegStatic from "ffmpeg-static";
+import { normalizeSegments } from "./speech-detection.mjs";
 
 const PORT = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
 const MAX_INPUT_BYTES = 250 * 1024 * 1024;
 
 function resolveFfmpegCommand() {
-  if (ffmpegStatic) return ffmpegStatic;
+  const configured = process.env.FFMPEG_BIN;
+  if (configured && existsSync(configured) && canRun(configured, ["-version"])) return configured;
+  if (ffmpegStatic && existsSync(ffmpegStatic)) return ffmpegStatic;
   if (canRun("ffmpeg", ["-version"])) return "ffmpeg";
   throw new Error("FFmpeg est introuvable. Installez-le localement ou réinstallez les dépendances du projet.");
 }
@@ -26,7 +29,11 @@ function canRun(command, args = ["--help"]) {
 function resolveWhisperCommand() {
   const configured = process.env.WHISPER_CPP_BIN;
   if (configured && canRun(configured)) return configured;
-  for (const candidate of ["whisper-cli", "whisper-cpp", "main"]) {
+  const localCandidates = [
+    path.join(process.cwd(), "tools", "whisper", "Release", process.platform === "win32" ? "whisper-cli.exe" : "whisper-cli"),
+    path.join(process.cwd(), "tools", "whisper", "whisper-cli"),
+  ];
+  for (const candidate of [...localCandidates, "whisper-cli", "whisper-cpp", "main"]) {
     if (canRun(candidate)) return candidate;
   }
   return null;
@@ -45,10 +52,23 @@ function resolveWhisperModel() {
   return null;
 }
 
+function resolveVadModel() {
+  const configured = process.env.WHISPER_VAD_MODEL_PATH;
+  if (configured && existsSync(configured)) return configured;
+  for (const candidate of [
+    path.join(process.cwd(), "models", "ggml-silero-v6.2.0.bin"),
+    path.join(process.cwd(), "models", "ggml-silero-v6.2.0-ggml.bin"),
+  ]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 function engineStatus() {
   const whisperCommand = resolveWhisperCommand();
   const whisperModel = resolveWhisperModel();
-  return { whisperCommand, whisperModel, ready: Boolean(whisperCommand && whisperModel) };
+  const vadModel = resolveVadModel();
+  return { whisperCommand, whisperModel, vadModel, vadReady: Boolean(vadModel), ready: Boolean(whisperCommand && whisperModel) };
 }
 
 function runCommand(command, args, cwd) {
@@ -78,7 +98,18 @@ function addCorsHeaders(response, origin) {
 
 async function health() {
   const status = engineStatus();
-  return Response.json({ service: "speech-removal", ffmpeg: Boolean(ffmpegStatic || canRun("ffmpeg", ["-version"])), ...status, message: status.ready ? "Le moteur local est prêt." : "whisper.cpp et son modèle doivent être configurés." });
+  const configuredFfmpeg = process.env.FFMPEG_BIN;
+  const ffmpegReady = Boolean(
+    (configuredFfmpeg && existsSync(configuredFfmpeg) && canRun(configuredFfmpeg, ["-version"]))
+    || (ffmpegStatic && existsSync(ffmpegStatic))
+    || canRun("ffmpeg", ["-version"]),
+  );
+  const message = !status.ready
+    ? "whisper.cpp et son modèle doivent être configurés."
+    : status.vadReady
+      ? "Le moteur local est prêt avec Silero VAD."
+      : "Le moteur local est prêt, mais le modèle Silero VAD manque encore.";
+  return Response.json({ service: "speech-removal", ffmpeg: ffmpegReady, ...status, message });
 }
 
 async function saveUpload(formData) {
@@ -116,72 +147,42 @@ async function analyzeSpeech(request) {
     const audioPath = path.join(tempDir, "analysis.wav");
     await runCommand(command, ["-hide_banner", "-loglevel", "error", "-y", "-i", saved.inputPath, "-vn", "-ac", "1", "-ar", "" + 16000, "-c:a", "pcm_s16le", audioPath], tempDir);
     const outputPrefix = path.join(tempDir, "transcription");
-    await runCommand(engine.whisperCommand, ["-m", engine.whisperModel, "-f", audioPath, "-oj", "-of", outputPrefix, "-l", "auto"], tempDir);
-    const raw = JSON.parse(await readFile(`${outputPrefix}.json`, "utf8"));
     const sensitivity = String(formData.get("sensitivity") || "prudent");
-    const musicPresent = String(formData.get("musicPresent") || "true") === "true";
+    // This tool has one safety contract: it removes confirmed human speech
+    // moments only. Do not allow a client flag to weaken that protection.
+    const musicPresent = true;
+    const keepAmbiguous = String(formData.get("keepAmbiguous") || "true") === "true";
     const mergeShortGaps = String(formData.get("mergeShortGaps") || "true") === "true";
-    const segments = normalizeSegments(raw, media.duration, sensitivity, musicPresent, mergeShortGaps);
+    // Whisper is used as a speech confirmer, not as a generic sound detector.
+    // Suppressing non-speech tokens and decoder fallback reduces music/ambience
+    // hallucinations before the stricter post-filter runs.
+    const whisperArgs = ["-m", engine.whisperModel, "-f", audioPath, "-ojf", "-of", outputPrefix, "-l", "auto", "-t", String(Math.min(8, Math.max(1, os.cpus().length))), "-np", "-nf", "-sns", "-tp", "0.0", "-nth", musicPresent ? "0.45" : "0.60"];
+    if (engine.vadReady && engine.vadModel) {
+      const vad = getVadSettings(sensitivity, keepAmbiguous);
+      whisperArgs.push("--vad", "-vm", engine.vadModel, "-vt", String(vad.threshold), "-vspd", String(vad.minSpeechDurationMs), "-vsd", String(vad.minSilenceDurationMs), "-vmsd", String(vad.maxSpeechDurationS), "-vp", String(vad.speechPadMs), "-vo", "0.10");
+    }
+    await runCommand(engine.whisperCommand, whisperArgs, tempDir);
+    const raw = JSON.parse(await readFile(`${outputPrefix}.json`, "utf8"));
+    const segments = normalizeSegments(raw, media.duration, sensitivity, musicPresent, keepAmbiguous, mergeShortGaps, engine.vadReady);
     const warnings = [];
-    if (musicPresent) warnings.push("La musique et l’ambiance ne sont supprimées que lorsqu’une parole textuelle est confirmée.");
+    warnings.push("Protection active : la musique, l’ambiance et les bruits ne sont retirés que lorsqu’une parole humaine est confirmée par le VAD et la transcription.");
+    if (!engine.vadReady) warnings.push("Le modèle Silero VAD n’est pas configuré : les activités sonores non confirmées sont conservées par prudence et la précision des limites sera moins bonne.");
     if (!segments.length) warnings.push("Aucune parole confirmée : la vidéo sera conservée telle quelle.");
-    if (segments.some((segment) => (segment.confidence || 0) < 0.65)) warnings.push("Certains segments ont une confiance modérée : vérifiez la timeline avant l’export.");
-    return Response.json({ analysis: { duration: media.duration, segments, warnings, engine: "whisper.cpp + FFmpeg" } });
+    if (segments.some((segment) => (segment.confidence || 0) < 0.65 || segment.confidenceEstimated)) warnings.push("Certains segments ont une confiance estimée ou modérée : vérifiez la timeline avant l’export.");
+    return Response.json({ analysis: { duration: media.duration, segments, warnings, engine: engine.vadReady ? "whisper.cpp + Silero VAD + FFmpeg" : "whisper.cpp + FFmpeg" } });
   } finally {
     if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
-function normalizeSegments(raw, duration, sensitivity, musicPresent, mergeShortGaps) {
-  const source = Array.isArray(raw?.transcription) ? raw.transcription : Array.isArray(raw?.segments) ? raw.segments : [];
-  const pad = sensitivity === "agressif" ? 0.14 : sensitivity === "normal" ? 0.1 : 0.06;
-  const minimumConfidence = sensitivity === "agressif" ? 0.25 : sensitivity === "normal" ? 0.45 : 0.62;
-  const segments = source.map((item) => {
-    const text = cleanText(item.text || item.content || "");
-    const start = readTimestamp(item, "start");
-    const end = readTimestamp(item, "end");
-    const confidence = readConfidence(item);
-    return { start: Math.max(0, start - pad), end: Math.min(duration || end, end + pad), text, confidence };
-  }).filter((segment) => segment.end > segment.start && segment.text.length >= 2 && (!musicPresent || !/^(music|noise|silence|applause|instrumental)$/i.test(segment.text)) && segment.confidence >= minimumConfidence).sort((a, b) => a.start - b.start);
-  const merged = [];
-  for (const segment of segments) {
-    const previous = merged.at(-1);
-    const canMerge = previous && (segment.start <= previous.end || (mergeShortGaps && segment.start - previous.end <= 0.35));
-    if (canMerge) {
-      previous.end = Math.max(previous.end, segment.end);
-      previous.text = `${previous.text} ${segment.text}`.trim();
-      previous.confidence = Math.min(previous.confidence, segment.confidence);
-    } else {
-      merged.push({ ...segment });
-    }
-  }
-  return merged.map((segment) => ({ ...segment, reason: segment.confidence >= 0.75 ? "parole confirmée" : "parole probable" }));
-}
-
-function cleanText(value) {
-  return String(value).replace(/\[[^\]]+\]/g, " ").replace(/\s+/g, " ").trim();
-}
-
-function readTimestamp(item, side) {
-  const direct = item?.timestamps?.[side] ?? item?.[side];
-  if (typeof direct === "number") return direct > 10000 ? direct / 1000 : direct;
-  if (typeof direct === "string") return timestampToSeconds(direct);
-  const offset = item?.offsets?.[side === "start" ? "from" : "to"];
-  return typeof offset === "number" ? offset / 1000 : 0;
-}
-
-function timestampToSeconds(value) {
-  const match = String(value).match(/(\d+):(\d+):(\d+)(?:[,.](\d+))?/);
-  if (!match) return Number.parseFloat(value) || 0;
-  return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) + Number(`0.${match[4] || "0"}`);
-}
-
-function readConfidence(item) {
-  if (typeof item?.confidence === "number") return Math.max(0, Math.min(1, item.confidence));
-  if (typeof item?.no_speech_prob === "number") return Math.max(0, Math.min(1, 1 - item.no_speech_prob));
-  const tokens = Array.isArray(item?.tokens) ? item.tokens.filter((token) => typeof token?.p === "number") : [];
-  if (tokens.length) return tokens.reduce((total, token) => total + token.p, 0) / tokens.length;
-  return 0.75;
+function getVadSettings(sensitivity, keepAmbiguous) {
+  const base = sensitivity === "agressif"
+    ? { threshold: 0.42, minSpeechDurationMs: 180, minSilenceDurationMs: 250, maxSpeechDurationS: 30, speechPadMs: 180 }
+    : sensitivity === "normal"
+      ? { threshold: 0.50, minSpeechDurationMs: 250, minSilenceDurationMs: 350, maxSpeechDurationS: 30, speechPadMs: 140 }
+      : { threshold: 0.60, minSpeechDurationMs: 350, minSilenceDurationMs: 450, maxSpeechDurationS: 30, speechPadMs: 180 };
+  if (!keepAmbiguous) return base;
+  return { ...base, threshold: Math.min(0.75, base.threshold + 0.05), minSpeechDurationMs: base.minSpeechDurationMs + 50 };
 }
 
 async function removeSpeech(request) {

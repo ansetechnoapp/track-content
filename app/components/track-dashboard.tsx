@@ -63,7 +63,7 @@ export default function TrackDashboard() {
         <WorkspaceTab active={view === "research"} onClick={() => setView("research")}>Recherche</WorkspaceTab>
         <WorkspaceTab active={view === "ideas"} onClick={() => setView("ideas")}>Bibliothèque</WorkspaceTab>
         <WorkspaceTab active={view === "video"} onClick={() => setView("video")}>Laboratoire vidéo</WorkspaceTab>
-        <WorkspaceTab active={view === "speech"} onClick={() => setView("speech")}>Retirer les paroles</WorkspaceTab>
+        <WorkspaceTab active={view === "speech"} onClick={() => setView("speech")}>Supprimer les moments parlés</WorkspaceTab>
         <WorkspaceTab active={view === "editor"} onClick={() => setView("editor")}>Éditeur vertical</WorkspaceTab>
         <WorkspaceTab active={view === "studio"} onClick={() => setView("studio")}>Studio</WorkspaceTab>
       </nav>

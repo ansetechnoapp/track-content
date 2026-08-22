@@ -192,6 +192,21 @@ Ces outils restent gratuits et utilisables localement. Ils complètent le workfl
 
 Natron, MKVToolNix et Tesseract OCR peuvent être installés plus tard uniquement si un besoin concret apparaît.
 
+## 3.3 Recherche ciblée pour améliorer le nettoyeur de paroles
+
+Une vérification des projets officiels confirme que les compléments suivants peuvent améliorer la qualité sans abonnement ni envoi des vidéos vers un service distant :
+
+| Outil | Rôle dans le nettoyeur | Décision pour ce projet |
+|---|---|---|
+| **PySceneDetect** | Détecter les changements de plan et produire des timecodes afin d’éviter des raccords peu naturels après suppression d’une parole. | À tester en premier sur les vidéos très découpées ; traitement ponctuel sur CPU. |
+| **MediaInfo** | Contrôler codec, résolution, fréquence, débit, durée et pistes avant l’analyse. | À ajouter comme étape de pré-contrôle pour expliquer les échecs d’import/export. |
+| **FFsubsync** | Recaler un fichier SRT/VTT sur la piste audio pour comparer les timecodes avec les segments reconnus. | Outil de vérification pour les cas ambigus, sans remplacer l’analyse principale. |
+| **Subtitle Edit** | Relire et corriger localement une transcription, voir la waveform et repérer des changements de plan. | À utiliser avant publication lorsque la timeline comporte des segments incertains. |
+| **LosslessCut** | Faire une pré-découpe rapide sans réencodage quand le format le permet. | Option pour retirer les longues zones inutiles avant whisper.cpp et réduire le temps CPU. |
+| **RNNoise** | Réduire certains bruits de fond avant une nouvelle analyse audio. | Secours uniquement pour les prises très bruyantes ; ne pas l’appliquer par défaut, car il peut modifier l’audio. |
+
+Sources officielles consultées : [PySceneDetect](https://www.scenedetect.com/docs/latest/), [MediaInfo](https://mediaarea.net/MediaInfo), [FFsubsync](https://github.com/smacke/ffsubsync), [Subtitle Edit](https://github.com/SubtitleEdit/subtitleedit), [LosslessCut](https://github.com/mifi/lossless-cut) et [RNNoise](https://github.com/xiph/rnnoise). Ces outils restent des compléments manuels pour le moment : l’application ne les installe pas automatiquement et le moteur local actuel reste **whisper.cpp + Silero VAD + FFmpeg**.
+
 Pour Manim, utiliser de préférence un environnement Python 3.12 séparé plutôt que Python 3.14, car certaines dépendances peuvent ne pas encore fonctionner correctement avec Python 3.14.
 
 ## 6. Remotion : point important

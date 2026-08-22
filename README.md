@@ -135,6 +135,9 @@ still require the injected identity headers above.
 ## Useful Commands
 
 - `npm run dev`: start local development
+- `npm run dev` démarre aussi les services locaux FFmpeg/whisper.cpp nécessaires au nettoyeur de paroles sur `127.0.0.1:8789`.
+- `npm run dev:app` démarre uniquement l’interface ; le nettoyeur de paroles restera indisponible tant que `npm run speech:server` n’est pas lancé dans un autre terminal.
+- Le nettoyeur fonctionne en mode « parole uniquement » : Silero VAD et Whisper.cpp doivent confirmer une voix humaine ; musique, ambiance, bruit et transcriptions ambiguës sont conservés.
 - `npm run build`: verify the vinext build output
 - `npm run typecheck`: vérifier les types TypeScript
 - `npm test`: construire puis exécuter les tests de rendu, API et parsing local
