@@ -11,14 +11,16 @@ import { formatCompact, formatDate } from "../features/tracking/formatters";
 import CreatorStudio from "./creator-studio";
 import SpeechRemover from "./speech-remover";
 import VideoComposer from "./video-composer";
+import VideoCapture from "./video-capture";
 
-export type WorkspaceView = "watchlist" | "compare" | "research" | "ideas" | "video" | "speech" | "editor" | "studio";
+export type WorkspaceView = "watchlist" | "compare" | "research" | "ideas" | "video" | "capture" | "speech" | "editor" | "studio";
 
 export default function InsightWorkspace({ view, trackedChannels, studioSeed, onUseIdea }: { view: Exclude<WorkspaceView, "watchlist">; trackedChannels: TrackedChannel[]; studioSeed?: ContentIdea | null; onUseIdea?: (idea: ContentIdea) => void }) {
   if (view === "compare") return <ComparisonLab trackedChannels={trackedChannels} />;
   if (view === "research") return <ResearchLab trackedChannels={trackedChannels} />;
   if (view === "ideas") return <IdeasLab trackedChannels={trackedChannels} onUseIdea={onUseIdea} />;
   if (view === "studio") return <CreatorStudio seed={studioSeed} />;
+  if (view === "capture") return <VideoCapture />;
   if (view === "speech") return <SpeechRemover />;
   if (view === "editor") return <VideoComposer />;
   return <VideoLab />;

@@ -198,14 +198,14 @@ Une vérification des projets officiels confirme que les compléments suivants p
 
 | Outil | Rôle dans le nettoyeur | Décision pour ce projet |
 |---|---|---|
-| **PySceneDetect** | Détecter les changements de plan et produire des timecodes afin d’éviter des raccords peu naturels après suppression d’une parole. | À tester en premier sur les vidéos très découpées ; traitement ponctuel sur CPU. |
-| **MediaInfo** | Contrôler codec, résolution, fréquence, débit, durée et pistes avant l’analyse. | À ajouter comme étape de pré-contrôle pour expliquer les échecs d’import/export. |
-| **FFsubsync** | Recaler un fichier SRT/VTT sur la piste audio pour comparer les timecodes avec les segments reconnus. | Outil de vérification pour les cas ambigus, sans remplacer l’analyse principale. |
+| **PySceneDetect** | Détecter les changements de plan et produire des timecodes afin d’éviter des raccords peu naturels après suppression d’une parole. | Disponible comme assistant du mode **Contrôle renforcé** ; traitement ponctuel sur CPU. |
+| **MediaInfo** | Contrôler codec, résolution, fréquence, débit, durée et pistes avant l’analyse. | Disponible comme assistant du mode **Contrôle renforcé** ; FFmpeg reste le contrôle de secours. |
+| **FFsubsync** | Recaler un fichier SRT/VTT sur la piste audio pour comparer les timecodes avec les segments reconnus. | Disponible pour les cas ambigus lorsqu’un fichier SRT/VTT de référence est fourni. |
 | **Subtitle Edit** | Relire et corriger localement une transcription, voir la waveform et repérer des changements de plan. | À utiliser avant publication lorsque la timeline comporte des segments incertains. |
-| **LosslessCut** | Faire une pré-découpe rapide sans réencodage quand le format le permet. | Option pour retirer les longues zones inutiles avant whisper.cpp et réduire le temps CPU. |
+| **LosslessCut** | Faire une pré-découpe rapide sans réencodage quand le format le permet. | Choix déclaratif dans le mode renforcé : la pré-découpe reste manuelle pour préserver la rapidité et éviter un second réencodage. |
 | **RNNoise** | Réduire certains bruits de fond avant une nouvelle analyse audio. | Secours uniquement pour les prises très bruyantes ; ne pas l’appliquer par défaut, car il peut modifier l’audio. |
 
-Sources officielles consultées : [PySceneDetect](https://www.scenedetect.com/docs/latest/), [MediaInfo](https://mediaarea.net/MediaInfo), [FFsubsync](https://github.com/smacke/ffsubsync), [Subtitle Edit](https://github.com/SubtitleEdit/subtitleedit), [LosslessCut](https://github.com/mifi/lossless-cut) et [RNNoise](https://github.com/xiph/rnnoise). Ces outils restent des compléments manuels pour le moment : l’application ne les installe pas automatiquement et le moteur local actuel reste **whisper.cpp + Silero VAD + FFmpeg**.
+Sources officielles consultées : [PySceneDetect](https://www.scenedetect.com/docs/latest/), [MediaInfo](https://mediaarea.net/MediaInfo), [FFsubsync](https://github.com/smacke/ffsubsync), [Subtitle Edit](https://github.com/SubtitleEdit/subtitleedit), [LosslessCut](https://github.com/mifi/lossless-cut) et [RNNoise](https://github.com/xiph/rnnoise). Dans l’interface, le mode **Rapide** conserve le moteur **whisper.cpp + Silero VAD + FFmpeg** sans assistants supplémentaires. Le mode **Contrôle renforcé** permet d’activer MediaInfo, PySceneDetect, FFsubsync, OpenCV et la déclaration d’une pré-découpe LosslessCut ; chaque assistant renvoie un état utilisé, indisponible ou non sélectionné. Rien ne s’installe automatiquement et aucune vidéo ne quitte l’ordinateur.
 
 Pour Manim, utiliser de préférence un environnement Python 3.12 séparé plutôt que Python 3.14, car certaines dépendances peuvent ne pas encore fonctionner correctement avec Python 3.14.
 

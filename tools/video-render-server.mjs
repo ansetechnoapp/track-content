@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { Readable } from "node:stream";
+import { createContactSheets } from "./contact-sheet-service.mjs";
 
 const PORT = Number.parseInt(process.env.TRACK_VIDEO_PORT || "8788", 10);
 const ALLOWED_DURATIONS = new Set([15, 30, 45, 60]);
@@ -93,6 +94,24 @@ async function render(request) {
   }
 }
 
+async function renderContactSheets(request) {
+  const formData = await request.formData();
+  const uploaded = formData.get("video");
+  if (!(uploaded instanceof File)) return Response.json({ error: "Sélectionnez une vidéo locale." }, { status: 400 });
+  if (uploaded.size > MAX_INPUT_BYTES) return Response.json({ error: "La vidéo doit faire moins de 250 Mo." }, { status: 413 });
+  if (!uploaded.type.startsWith("video/") && !/\.(mp4|mov|m4v|avi|mkv|webm|mpeg|mpg|wmv|ts)$/i.test(String(uploaded.name || ""))) {
+    return Response.json({ error: "Le fichier sélectionné n’est pas une vidéo." }, { status: 400 });
+  }
+  const mode = String(formData.get("mode") || "interval");
+  const intervalSeconds = Number(formData.get("intervalSeconds") || "2");
+  try {
+    const result = await createContactSheets({ input: Buffer.from(await uploaded.arrayBuffer()), mode, intervalSeconds });
+    return Response.json(result, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message.slice(0, 1600) : "La création des captures a échoué." }, { status: 422 });
+  }
+}
+
 function toWebRequest(request) {
   const body = request.method === "GET" || request.method === "HEAD" ? undefined : Readable.toWeb(request);
   return new Request(`http://127.0.0.1:${PORT}${request.url || "/"}`, { method: request.method, headers: request.headers, body, duplex: "half" });
@@ -112,13 +131,18 @@ const server = createServer(async (request, response) => {
     response.end();
     return;
   }
-  if (request.method !== "POST" || request.url !== "/api/video/render") {
+  if (request.method !== "POST" || !["/api/video/render", "/api/video/contact-sheet"].includes(request.url || "")) {
     response.writeHead(404, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ error: "Route vidéo introuvable." }));
     return;
   }
   try {
-    const result = addCorsHeaders(await render(toWebRequest(request)), request.headers.origin);
+    const result = addCorsHeaders(
+      request.url === "/api/video/contact-sheet"
+        ? await renderContactSheets(toWebRequest(request))
+        : await render(toWebRequest(request)),
+      request.headers.origin,
+    );
     response.statusCode = result.status;
     result.headers.forEach((value, key) => response.setHeader(key, value));
     response.end(Buffer.from(await result.arrayBuffer()));

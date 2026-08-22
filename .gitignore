@@ -40,5 +40,6 @@ yarn-error.log*
 /work/
 /models/
 /tools/whisper/
+/.venv-video-tools/
 *.tsbuildinfo
 /track-content-final.png

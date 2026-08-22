@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -24,6 +24,53 @@ function resolveFfmpegCommand() {
 function canRun(command, args = ["--help"]) {
   const result = spawnSync(command, args, { stdio: "ignore", windowsHide: true });
   return !result.error && (result.status === 0 || result.status === 1);
+}
+
+function canRunSuccessfully(command, args = ["--help"]) {
+  const result = spawnSync(command, args, { stdio: "ignore", windowsHide: true });
+  return !result.error && result.status === 0;
+}
+
+function resolveMediaInfoCommand() {
+  const configured = process.env.MEDIAINFO_BIN;
+  for (const candidate of [configured, "MediaInfo", "mediainfo"].filter(Boolean)) {
+    if (canRunSuccessfully(candidate, ["--Version"])) return candidate;
+  }
+  return null;
+}
+
+function resolveSceneRunner() {
+  const configured = process.env.PYSCENEDETECT_BIN;
+  for (const candidate of [configured, "scenedetect"].filter(Boolean)) {
+    if (canRunSuccessfully(candidate, ["--version"])) return { command: candidate, mode: "cli" };
+  }
+  const python = process.env.PYTHON_BIN || "python";
+  if (canRunSuccessfully(python, ["-c", "import scenedetect"])) return { command: python, mode: "python" };
+  return null;
+}
+
+function resolveFfsubsyncRunner() {
+  const configured = process.env.FFSUBSYNC_BIN;
+  for (const candidate of [configured, "ffsubsync"].filter(Boolean)) {
+    if (canRunSuccessfully(candidate, ["--help"])) return { command: candidate, mode: "cli" };
+  }
+  const python = process.env.PYTHON_BIN || "python";
+  if (canRunSuccessfully(python, ["-c", "import ffsubsync"])) return { command: python, mode: "python" };
+  return null;
+}
+
+function resolveOpenCvPython() {
+  const python = process.env.OPENCV_PYTHON || process.env.PYTHON_BIN || "python";
+  return canRunSuccessfully(python, ["-c", "import cv2"]) ? python : null;
+}
+
+function optionalToolStatus() {
+  return {
+    mediaInfo: Boolean(resolveMediaInfoCommand()),
+    sceneDetection: Boolean(resolveSceneRunner()),
+    subtitleSync: Boolean(resolveFfsubsyncRunner()),
+    visualCheck: Boolean(resolveOpenCvPython()),
+  };
 }
 
 function resolveWhisperCommand() {
@@ -109,7 +156,7 @@ async function health() {
     : status.vadReady
       ? "Le moteur local est prêt avec Silero VAD."
       : "Le moteur local est prêt, mais le modèle Silero VAD manque encore.";
-  return Response.json({ service: "speech-removal", ffmpeg: ffmpegReady, ...status, message });
+  return Response.json({ service: "speech-removal", ffmpeg: ffmpegReady, optionalTools: optionalToolStatus(), ...status, message });
 }
 
 async function saveUpload(formData) {
@@ -122,6 +169,196 @@ async function saveUpload(formData) {
   const inputPath = path.join(tempDir, "source-video");
   await writeFile(inputPath, Buffer.from(await uploaded.arrayBuffer()));
   return { tempDir, inputPath };
+}
+
+async function saveReferenceSubtitle(formData, tempDir) {
+  const uploaded = formData.get("referenceSubtitle");
+  if (!(uploaded instanceof File) || uploaded.size === 0) return null;
+  if (uploaded.size > 10 * 1024 * 1024) throw new HttpError("Le fichier de sous-titres doit faire moins de 10 Mo.", 413);
+  if (!/\.(srt|vtt)$/i.test(String(uploaded.name || ""))) throw new HttpError("Le fichier de référence doit être un SRT ou un VTT.", 400);
+  const subtitlePath = path.join(tempDir, "reference-subtitle" + (String(uploaded.name).toLowerCase().endsWith(".vtt") ? ".vtt" : ".srt"));
+  await writeFile(subtitlePath, Buffer.from(await uploaded.arrayBuffer()));
+  return subtitlePath;
+}
+
+function parseAssistantOptions(value) {
+  let parsed = {};
+  try { parsed = JSON.parse(String(value || "{}")); } catch { parsed = {}; }
+  return {
+    mediaInfo: Boolean(parsed?.mediaInfo),
+    sceneDetection: Boolean(parsed?.sceneDetection),
+    subtitleSync: Boolean(parsed?.subtitleSync),
+    visualCheck: Boolean(parsed?.visualCheck),
+    losslessCut: Boolean(parsed?.losslessCut),
+  };
+}
+
+function assistantReport(key, name, status, detail) {
+  return { key, name, status, detail };
+}
+
+async function runOptionalAssistants({ options, inputPath, subtitlePath, tempDir, media }) {
+  const reports = [];
+  let updatedMedia = media;
+  let sceneBoundaries = [];
+  let subtitleSegments = [];
+
+  if (!options.mediaInfo) {
+    reports.push(assistantReport("mediaInfo", "MediaInfo", "not-selected", "Contrôle désactivé pour garder l’analyse rapide."));
+  } else {
+    const command = resolveMediaInfoCommand();
+    if (!command) reports.push(assistantReport("mediaInfo", "MediaInfo", "unavailable", "Commande introuvable ; l’inspection FFmpeg reste utilisée."));
+    else {
+      try {
+        const result = await runCommand(command, ["--Output=JSON", inputPath], tempDir);
+        const summary = parseMediaInfoSummary(JSON.parse(result.stdout));
+        if (summary.duration > 0) updatedMedia = { ...updatedMedia, duration: summary.duration };
+        reports.push(assistantReport("mediaInfo", "MediaInfo", "used", `${summary.width && summary.height ? `${summary.width}×${summary.height}` : "Format vidéo détecté"}${summary.videoCodec ? ` · ${summary.videoCodec}` : ""}${summary.audioCodec ? ` · audio ${summary.audioCodec}` : ""}.`));
+      } catch (error) {
+        reports.push(assistantReport("mediaInfo", "MediaInfo", "unavailable", `Lecture impossible ; FFmpeg reste utilisé (${shortError(error)}).`));
+      }
+    }
+  }
+
+  if (!options.sceneDetection) {
+    reports.push(assistantReport("sceneDetection", "PySceneDetect", "not-selected", "Les raccords restent gérés par la détection de parole standard."));
+  } else {
+    const runner = resolveSceneRunner();
+    if (!runner) reports.push(assistantReport("sceneDetection", "PySceneDetect", "unavailable", "PySceneDetect n’est pas détecté ; l’analyse continue sans ralentissement supplémentaire."));
+    else {
+      try {
+        sceneBoundaries = await detectScenes(inputPath, tempDir, runner);
+        reports.push(assistantReport("sceneDetection", "PySceneDetect", "used", `${sceneBoundaries.length} changement${sceneBoundaries.length > 1 ? "s" : ""} de plan utilisé${sceneBoundaries.length > 1 ? "s" : ""} pour sécuriser les raccords.`));
+      } catch (error) {
+        reports.push(assistantReport("sceneDetection", "PySceneDetect", "unavailable", `Détection impossible ; les limites Whisper sont conservées (${shortError(error)}).`));
+      }
+    }
+  }
+
+  if (!options.subtitleSync) {
+    reports.push(assistantReport("subtitleSync", "FFsubsync", "not-selected", "Aucune vérification de sous-titres demandée."));
+  } else if (!subtitlePath) {
+    reports.push(assistantReport("subtitleSync", "FFsubsync", "unavailable", "Ajoutez un fichier SRT ou VTT pour activer cette vérification."));
+  } else {
+    const runner = resolveFfsubsyncRunner();
+    if (!runner) reports.push(assistantReport("subtitleSync", "FFsubsync", "unavailable", "FFsubsync n’est pas détecté ; la transcription locale reste la référence."));
+    else {
+      try {
+        const syncedPath = path.join(tempDir, "reference-subtitle-synced.srt");
+        const args = runner.mode === "python"
+          ? ["-m", "ffsubsync", inputPath, "-i", subtitlePath, "-o", syncedPath]
+          : [inputPath, "-i", subtitlePath, "-o", syncedPath];
+        await runCommand(runner.command, args, tempDir);
+        subtitleSegments = parseSubtitleSegments(await readFile(syncedPath, "utf8"));
+        reports.push(assistantReport("subtitleSync", "FFsubsync", "used", `${subtitleSegments.length} plage${subtitleSegments.length > 1 ? "s" : ""} synchronisée${subtitleSegments.length > 1 ? "s" : ""} pour contrôler les segments ambigus.`));
+      } catch (error) {
+        reports.push(assistantReport("subtitleSync", "FFsubsync", "unavailable", `Synchronisation impossible ; la transcription locale reste utilisée (${shortError(error)}).`));
+      }
+    }
+  }
+
+  if (!options.visualCheck) {
+    reports.push(assistantReport("visualCheck", "OpenCV", "not-selected", "Contrôle visuel désactivé pour préserver la vitesse."));
+  } else {
+    const python = resolveOpenCvPython();
+    if (!python) reports.push(assistantReport("visualCheck", "OpenCV", "unavailable", "Le module cv2 n’est pas détecté dans Python ; aucun contrôle visuel supplémentaire."));
+    else {
+      try {
+        const result = await runOpenCvCheck(python, inputPath, tempDir);
+        reports.push(assistantReport("visualCheck", "OpenCV", "used", `${result.sampled} images contrôlées${result.darkFrames ? ` · ${result.darkFrames} image${result.darkFrames > 1 ? "s" : ""} très sombre${result.darkFrames > 1 ? "s" : ""}` : ""}.`));
+      } catch (error) {
+        reports.push(assistantReport("visualCheck", "OpenCV", "unavailable", `Contrôle visuel impossible ; l’analyse continue (${shortError(error)}).`));
+      }
+    }
+  }
+
+  reports.push(options.losslessCut
+    ? assistantReport("losslessCut", "LosslessCut", "manual", "Pré-découpe manuelle déclarée ; aucun réencodage automatique n’est ajouté.")
+    : assistantReport("losslessCut", "LosslessCut", "not-selected", "Pré-découpe externe non demandée."));
+
+  return { reports, media: updatedMedia, sceneBoundaries, subtitleSegments };
+}
+
+function parseMediaInfoSummary(payload) {
+  const tracks = Array.isArray(payload?.media?.track) ? payload.media.track : [];
+  const general = tracks.find((track) => track?.["@type"] === "General") || {};
+  const video = tracks.find((track) => track?.["@type"] === "Video") || {};
+  const audio = tracks.find((track) => track?.["@type"] === "Audio") || {};
+  return {
+    duration: Number(general.Duration || 0) / 1000,
+    width: Number(video.Width || 0),
+    height: Number(video.Height || 0),
+    videoCodec: video.CodecID || video.Format || "",
+    audioCodec: audio.Format || "",
+  };
+}
+
+async function detectScenes(inputPath, tempDir, runner) {
+  if (runner.mode === "python") {
+    const script = "import json,sys; from scenedetect import detect, ContentDetector; scenes=detect(sys.argv[1], ContentDetector(), show_progress=False); print(json.dumps([[float(a.get_seconds()), float(b.get_seconds())] for a,b in scenes]))";
+    const result = await runCommand(runner.command, ["-c", script, inputPath], tempDir);
+    return normalizeScenePairs(JSON.parse(result.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1) || "[]"));
+  }
+  const outputDir = path.join(tempDir, "pyscenedetect");
+  await mkdir(outputDir, { recursive: true });
+  await runCommand(runner.command, ["-i", inputPath, "-o", outputDir, "detect-content", "list-scenes"], tempDir);
+  const csvName = (await readdir(outputDir)).find((name) => name.toLowerCase().endsWith(".csv"));
+  if (!csvName) throw new Error("aucune liste de scènes produite");
+  const csv = await readFile(path.join(outputDir, csvName), "utf8");
+  return normalizeScenePairs(csv.split(/\r?\n/).slice(1).map((line) => {
+    const columns = line.split(",");
+    return [Number(columns[3]), Number(columns[6])];
+  }));
+}
+
+function normalizeScenePairs(pairs) {
+  return (Array.isArray(pairs) ? pairs : []).map((pair) => ({ start: Number(pair?.[0]), end: Number(pair?.[1]) })).filter((pair) => Number.isFinite(pair.start) && Number.isFinite(pair.end) && pair.end > pair.start);
+}
+
+function parseSubtitleSegments(value) {
+  const segments = [];
+  const pattern = /(\d{1,2}:\d{2}(?::\d{2})?[,.]\d{3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?[,.]\d{3})/g;
+  for (const match of String(value).matchAll(pattern)) {
+    const start = subtitleTimestampToSeconds(match[1]);
+    const end = subtitleTimestampToSeconds(match[2]);
+    if (end > start) segments.push({ start, end });
+  }
+  return segments;
+}
+
+function subtitleTimestampToSeconds(value) {
+  const parts = String(value).replace(",", ".").split(":").map(Number);
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return parts[0] * 3600 + parts[1] * 60 + parts[2];
+}
+
+async function runOpenCvCheck(python, inputPath, tempDir) {
+  const script = "import cv2,json,sys; cap=cv2.VideoCapture(sys.argv[1]); total=int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0); count=min(24,total); dark=0; sampled=0;\nfor i in range(count):\n pos=int(i*max(total-1,0)/max(count-1,1)); cap.set(cv2.CAP_PROP_POS_FRAMES,pos); ok,frame=cap.read();\n if ok:\n  sampled+=1; dark+=int(float(frame.mean())<12)\ncap.release(); print(json.dumps({'sampled':sampled,'darkFrames':dark}))";
+  const result = await runCommand(python, ["-c", script, inputPath], tempDir);
+  return JSON.parse(result.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1) || "{}");
+}
+
+function snapSpeechSegmentsToScenes(segments, scenes) {
+  const boundaries = scenes.flatMap((scene) => [scene.start, scene.end]);
+  const snap = (value) => {
+    const nearest = boundaries.reduce((best, boundary) => Math.abs(boundary - value) < Math.abs(best - value) ? boundary : best, value);
+    return Math.abs(nearest - value) <= 0.4 ? nearest : value;
+  };
+  return segments.map((segment) => ({ ...segment, start: snap(segment.start), end: snap(segment.end) })).filter((segment) => segment.end > segment.start);
+}
+
+function alignSegmentsWithSubtitles(segments, subtitles) {
+  return segments.filter((segment) => {
+    if ((segment.confidence || 0) >= 0.75 && !segment.confidenceEstimated) return true;
+    return subtitles.some((subtitle) => Math.min(segment.end, subtitle.end) - Math.max(segment.start, subtitle.start) >= 0.2);
+  }).map((segment) => {
+    const match = subtitles.find((subtitle) => Math.min(segment.end, subtitle.end) - Math.max(segment.start, subtitle.start) >= 0.2);
+    return match ? { ...segment, start: Math.min(segment.start, match.start), end: Math.max(segment.end, match.end) } : segment;
+  });
+}
+
+function shortError(error) {
+  return error instanceof Error ? error.message.slice(0, 180) : "erreur inconnue";
 }
 
 async function inspectMedia(inputPath, command) {
@@ -141,8 +378,12 @@ async function analyzeSpeech(request) {
     const command = resolveFfmpegCommand();
     const engine = engineStatus();
     if (!engine.ready) throw new HttpError("Le moteur local n’est pas configuré. Installez whisper.cpp, téléchargez un modèle GGML gratuit, puis définissez WHISPER_CPP_BIN et WHISPER_MODEL_PATH avant de relancer le projet.", 503);
-    const media = await inspectMedia(saved.inputPath, command);
+    let media = await inspectMedia(saved.inputPath, command);
     if (!media.hasAudio) throw new HttpError("Cette vidéo ne contient pas de piste audio exploitable.", 422);
+    const assistantOptions = parseAssistantOptions(formData.get("assistants"));
+    const referenceSubtitle = await saveReferenceSubtitle(formData, tempDir);
+    const assistants = await runOptionalAssistants({ options: assistantOptions, inputPath: saved.inputPath, subtitlePath: referenceSubtitle, tempDir, media });
+    media = assistants.media;
 
     const audioPath = path.join(tempDir, "analysis.wav");
     await runCommand(command, ["-hide_banner", "-loglevel", "error", "-y", "-i", saved.inputPath, "-vn", "-ac", "1", "-ar", "" + 16000, "-c:a", "pcm_s16le", audioPath], tempDir);
@@ -163,13 +404,15 @@ async function analyzeSpeech(request) {
     }
     await runCommand(engine.whisperCommand, whisperArgs, tempDir);
     const raw = JSON.parse(await readFile(`${outputPrefix}.json`, "utf8"));
-    const segments = normalizeSegments(raw, media.duration, sensitivity, musicPresent, keepAmbiguous, mergeShortGaps, engine.vadReady);
+    let segments = normalizeSegments(raw, media.duration, sensitivity, musicPresent, keepAmbiguous, mergeShortGaps, engine.vadReady);
+    if (assistants.sceneBoundaries.length) segments = snapSpeechSegmentsToScenes(segments, assistants.sceneBoundaries);
+    if (assistants.subtitleSegments.length) segments = alignSegmentsWithSubtitles(segments, assistants.subtitleSegments);
     const warnings = [];
     warnings.push("Protection active : la musique, l’ambiance et les bruits ne sont retirés que lorsqu’une parole humaine est confirmée par le VAD et la transcription.");
     if (!engine.vadReady) warnings.push("Le modèle Silero VAD n’est pas configuré : les activités sonores non confirmées sont conservées par prudence et la précision des limites sera moins bonne.");
     if (!segments.length) warnings.push("Aucune parole confirmée : la vidéo sera conservée telle quelle.");
     if (segments.some((segment) => (segment.confidence || 0) < 0.65 || segment.confidenceEstimated)) warnings.push("Certains segments ont une confiance estimée ou modérée : vérifiez la timeline avant l’export.");
-    return Response.json({ analysis: { duration: media.duration, segments, warnings, engine: engine.vadReady ? "whisper.cpp + Silero VAD + FFmpeg" : "whisper.cpp + FFmpeg" } });
+    return Response.json({ analysis: { duration: media.duration, segments, warnings, assistants: assistants.reports, engine: engine.vadReady ? "whisper.cpp + Silero VAD + FFmpeg" : "whisper.cpp + FFmpeg" } });
   } finally {
     if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
   }

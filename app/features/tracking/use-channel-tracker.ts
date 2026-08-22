@@ -1,18 +1,46 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import type { ChannelData } from "../../domain/channel";
 import type { TrackedChannel } from "../../lib/tracked-channels";
 import type { Snapshot } from "../../lib/snapshots";
 import { fetchChannelHistory, fetchTrackedChannel, fetchTrackedChannels } from "./api-client";
 
-export function useChannelTracker(initialChannel: ChannelData) {
-  const [data, setData] = useState<ChannelData>(initialChannel);
+const EMPTY_CHANNEL: ChannelData = {
+  platform: "youtube",
+  channelId: "",
+  url: "",
+  name: "Aucune chaîne sélectionnée",
+  handle: "",
+  description: "Saisissez une URL YouTube ou TikTok pour commencer.",
+  avatar: "",
+  subscribers: "—",
+  subscriberCount: null,
+  videoCount: null,
+  totalViews: null,
+  joinedDate: "",
+  country: "",
+  lastUploadAt: null,
+  postsLast30Days: 0,
+  postsLast90Days: 0,
+  averageDaysBetweenUploads: null,
+  postingFrequency: "—",
+  links: [],
+  themes: [],
+  keywords: [],
+  videos: [],
+  performance: { sampleSize: 0, averageViews: null, averageLikes: null, averageComments: null, likeRate: null },
+  capturedAt: "",
+  sourceNote: "Aucune chaîne analysée.",
+};
+
+export function useChannelTracker() {
+  const [data, setData] = useState<ChannelData>(EMPTY_CHANNEL);
   const [history, setHistory] = useState<Snapshot[]>([]);
   const [trackedChannels, setTrackedChannels] = useState<TrackedChannel[]>([]);
-  const [channelUrl, setChannelUrl] = useState(initialChannel.url);
+  const [channelUrl, setChannelUrl] = useState("");
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState("Données de référence chargées");
+  const [message, setMessage] = useState("Saisissez un lien pour analyser une chaîne");
 
   const reloadWatchlist = useCallback(async () => {
     try { setTrackedChannels(await fetchTrackedChannels()); } catch { /* The current channel can still be used offline. */ }
@@ -65,11 +93,6 @@ export function useChannelTracker(initialChannel: ChannelData) {
       setLoading(false);
     }
   }, [reloadWatchlist]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => { void refresh(initialChannel.url); }, 0);
-    return () => window.clearTimeout(timer);
-  }, [initialChannel.url, refresh]);
 
   return { data, history, trackedChannels, channelUrl, setChannelUrl, loading, message, refresh, reloadWatchlist };
 }

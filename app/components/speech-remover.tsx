@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 type Sensitivity = "prudent" | "normal" | "agressif";
 type AnalysisState = "idle" | "analyzing" | "ready";
 type SpeechServerState = "checking" | "ready" | "offline";
+type ProcessingProfile = "rapide" | "renforce";
+type AssistantKey = "mediaInfo" | "sceneDetection" | "subtitleSync" | "visualCheck" | "losslessCut";
 
 type SpeechSegment = {
   start: number;
@@ -19,6 +21,7 @@ type SpeechAnalysis = {
   duration: number;
   segments: SpeechSegment[];
   warnings: string[];
+  assistants?: ToolReport[];
   engine: string;
 };
 
@@ -27,6 +30,7 @@ type SpeechServerHealth = {
   ready?: boolean;
   vadReady?: boolean;
   whisperModel?: string | null;
+  optionalTools?: Omit<AssistantAvailability, "losslessCut">;
   message?: string;
 };
 
@@ -45,16 +49,22 @@ type ResearchTool = {
   url: string;
 };
 
+type AssistantSelection = Record<AssistantKey, boolean>;
+type AssistantAvailability = { mediaInfo: boolean; sceneDetection: boolean; subtitleSync: boolean; visualCheck: boolean; losslessCut: boolean };
+type ToolReport = { key: string; name: string; status: "used" | "unavailable" | "not-selected" | "manual"; detail: string };
+
 const SPEECH_SERVER = "http://127.0.0.1:8789";
 const SPEECH_SERVER_UNAVAILABLE = "Le serveur local est indisponible. Lancez « npm run dev » (pas « npm run dev:app »), puis vérifiez la connexion.";
 const MAX_INPUT_BYTES = 250 * 1024 * 1024;
+const DEFAULT_ASSISTANTS: AssistantSelection = { mediaInfo: true, sceneDetection: true, subtitleSync: false, visualCheck: false, losslessCut: false };
 
 const RESEARCH_TOOLS: ResearchTool[] = [
   { name: "whisper.cpp", category: "Transcription locale", description: "Confirme les mots prononcés et fournit des timecodes exploitables.", value: "Déjà utilisé pour l’analyse CPU", status: "déjà utilisé", url: "https://github.com/ggml-org/whisper.cpp" },
   { name: "Silero VAD", category: "Limites de parole", description: "Resserre le début et la fin des voix avant la transcription.", value: "Déjà utilisé si le modèle est présent", status: "déjà utilisé", url: "https://github.com/snakers4/silero-vad" },
-  { name: "PySceneDetect", category: "Changements de plan", description: "Repère les coupes de scène pour éviter de créer des raccords maladroits.", value: "À tester sur les vidéos très découpées", status: "à ajouter", url: "https://www.scenedetect.com/docs/latest/" },
-  { name: "MediaInfo", category: "Contrôle média", description: "Vérifie codec, résolution, débit, durée et pistes avant le traitement.", value: "Réduit les échecs d’import et d’export", status: "à ajouter", url: "https://mediaarea.net/MediaInfo" },
-  { name: "FFsubsync", category: "Vérification des timings", description: "Recale un SRT/VTT sur l’audio pour comparer la parole détectée.", value: "Utile pour contrôler les cas ambigus", status: "à ajouter", url: "https://github.com/smacke/ffsubsync" },
+  { name: "PySceneDetect", category: "Changements de plan", description: "Repère les coupes de scène pour éviter de créer des raccords maladroits.", value: "Choix du contrôle renforcé · ponctuel sur CPU", status: "option", url: "https://www.scenedetect.com/docs/latest/" },
+  { name: "MediaInfo", category: "Contrôle média", description: "Vérifie codec, résolution, débit, durée et pistes avant le traitement.", value: "Choix du contrôle renforcé · FFmpeg reste le secours", status: "option", url: "https://mediaarea.net/MediaInfo" },
+  { name: "FFsubsync", category: "Vérification des timings", description: "Recale un SRT/VTT sur l’audio pour comparer la parole détectée.", value: "Choix du contrôle renforcé · fichier de référence requis", status: "option", url: "https://github.com/smacke/ffsubsync" },
+  { name: "OpenCV", category: "Contrôle visuel", description: "Échantillonne quelques images pour repérer des frames très sombres ou illisibles.", value: "Choix du contrôle renforcé · vérification légère", status: "option", url: "https://opencv.org/" },
   { name: "Subtitle Edit", category: "Relecture", description: "Permet de corriger une transcription et d’inspecter la waveform localement.", value: "Contrôle manuel avant publication", status: "à ajouter", url: "https://github.com/SubtitleEdit/subtitleedit" },
   { name: "LosslessCut", category: "Pré-découpe", description: "Retire les longues parties inutiles sans réencodage quand le format le permet.", value: "Gagne du temps et de l’espace disque", status: "option", url: "https://github.com/mifi/lossless-cut" },
   { name: "RNNoise", category: "Bruit audio", description: "Réduit le bruit de fond avant une nouvelle analyse de voix.", value: "À réserver aux prises très bruyantes", status: "option", url: "https://github.com/xiph/rnnoise" },
@@ -74,6 +84,9 @@ export default function SpeechRemover() {
   const [sensitivity, setSensitivity] = useState<Sensitivity>("prudent");
   const [keepAmbiguous, setKeepAmbiguous] = useState(true);
   const [mergeShortGaps, setMergeShortGaps] = useState(true);
+  const [processingProfile, setProcessingProfile] = useState<ProcessingProfile>("rapide");
+  const [assistants, setAssistants] = useState<AssistantSelection>(DEFAULT_ASSISTANTS);
+  const [referenceSubtitle, setReferenceSubtitle] = useState<File | null>(null);
   const [analysis, setAnalysis] = useState<SpeechAnalysis | null>(null);
   const [state, setState] = useState<AnalysisState>("idle");
   const [rendering, setRendering] = useState(false);
@@ -81,6 +94,7 @@ export default function SpeechRemover() {
   const [serverState, setServerState] = useState<SpeechServerState>("checking");
   const [serverMessage, setServerMessage] = useState("Vérification du moteur local…");
   const [serverCapabilities, setServerCapabilities] = useState<SpeechServerCapabilities>({ ffmpeg: false, vad: false, model: null });
+  const [toolAvailability, setToolAvailability] = useState<AssistantAvailability>({ mediaInfo: false, sceneDetection: false, subtitleSync: false, visualCheck: false, losslessCut: true });
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const checkSpeechServer = useCallback(async () => {
@@ -92,6 +106,13 @@ export default function SpeechRemover() {
       const response = await fetch(`${SPEECH_SERVER}/health`, { signal: controller.signal, cache: "no-store" });
       const payload = await response.json().catch(() => null) as SpeechServerHealth | null;
       setServerCapabilities({ ffmpeg: Boolean(payload?.ffmpeg), vad: Boolean(payload?.vadReady), model: payload?.whisperModel || null });
+      setToolAvailability({
+        mediaInfo: Boolean(payload?.optionalTools?.mediaInfo),
+        sceneDetection: Boolean(payload?.optionalTools?.sceneDetection),
+        subtitleSync: Boolean(payload?.optionalTools?.subtitleSync),
+        visualCheck: Boolean(payload?.optionalTools?.visualCheck),
+        losslessCut: true,
+      });
       if (!response.ok || !payload?.ready || !payload.ffmpeg) {
         setServerState("offline");
         setServerMessage(payload?.message || "whisper.cpp et FFmpeg doivent être configurés localement.");
@@ -101,6 +122,7 @@ export default function SpeechRemover() {
       setServerMessage(payload.vadReady ? "whisper.cpp + Silero VAD + FFmpeg sont prêts." : "whisper.cpp + FFmpeg sont prêts ; Silero VAD peut encore améliorer les limites.");
     } catch {
       setServerCapabilities({ ffmpeg: false, vad: false, model: null });
+      setToolAvailability({ mediaInfo: false, sceneDetection: false, subtitleSync: false, visualCheck: false, losslessCut: true });
       setServerState("offline");
       setServerMessage(SPEECH_SERVER_UNAVAILABLE);
     } finally {
@@ -152,6 +174,26 @@ export default function SpeechRemover() {
     void videoRef.current.play().catch(() => undefined);
   }
 
+  function updateAssistant(key: AssistantKey, value: boolean) {
+    setAssistants((current) => ({ ...current, [key]: value }));
+    setAnalysis(null);
+    setOutputUrl(null);
+    setState("idle");
+  }
+
+  function selectReferenceSubtitle(event: ChangeEvent<HTMLInputElement>) {
+    const nextFile = event.target.files?.[0] ?? null;
+    if (nextFile && nextFile.size > 10 * 1024 * 1024) {
+      setError("Le fichier SRT/VTT dépasse la limite locale de 10 Mo.");
+      event.target.value = "";
+      return;
+    }
+    setReferenceSubtitle(nextFile);
+    setAnalysis(null);
+    setOutputUrl(null);
+    setError(null);
+  }
+
   function readDuration(event: ChangeEvent<HTMLVideoElement>) {
     const nextDuration = Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : null;
     setDuration(nextDuration && nextDuration > 0 ? nextDuration : null);
@@ -177,6 +219,9 @@ export default function SpeechRemover() {
       formData.set("sensitivity", sensitivity);
       formData.set("keepAmbiguous", String(keepAmbiguous));
       formData.set("mergeShortGaps", String(mergeShortGaps));
+      const selectedAssistants = processingProfile === "renforce" ? assistants : { mediaInfo: false, sceneDetection: false, subtitleSync: false, visualCheck: false, losslessCut: false };
+      formData.set("assistants", JSON.stringify(selectedAssistants));
+      if (referenceSubtitle) formData.set("referenceSubtitle", referenceSubtitle);
       const response = await fetch(`${SPEECH_SERVER}/api/speech/analyze`, { method: "POST", body: formData });
       const payload = await response.json().catch(() => null) as { error?: string; analysis?: SpeechAnalysis } | null;
       if (!response.ok || !payload?.analysis) throw new Error(payload?.error || "L’analyse locale a échoué.");
@@ -232,6 +277,9 @@ export default function SpeechRemover() {
     setState("idle");
     setDuration(null);
     setSourceUrl(null);
+    setReferenceSubtitle(null);
+    setProcessingProfile("rapide");
+    setAssistants(DEFAULT_ASSISTANTS);
   }
 
   return <section className="workspace-frame speech-remover-space">
@@ -273,12 +321,46 @@ export default function SpeechRemover() {
           <div className="speech-option"><input id="speech-option-gaps" type="checkbox" checked={mergeShortGaps} onChange={(event) => setMergeShortGaps(event.target.checked)} /><label htmlFor="speech-option-gaps"><strong>Fusionner les micro-coupures</strong><small>Évite un montage haché autour des respirations.</small></label></div>
         </div>
 
+        <div className="speech-remover-step"><span>05</span><div><strong>Choisir la vitesse de contrôle</strong><p>Rapide conserve l’automatisation actuelle. Le contrôle renforcé lance uniquement les assistants cochés.</p></div></div>
+        <div className="speech-profile-grid" aria-label="Vitesse de contrôle">
+          <button type="button" className={processingProfile === "rapide" ? "selected" : ""} onClick={() => setProcessingProfile("rapide")} aria-pressed={processingProfile === "rapide"}><strong>Rapide</strong><small>FFmpeg + whisper.cpp + Silero VAD · recommandé</small></button>
+          <button type="button" className={processingProfile === "renforce" ? "selected" : ""} onClick={() => setProcessingProfile("renforce")} aria-pressed={processingProfile === "renforce"}><strong>Contrôle renforcé</strong><small>Assistants facultatifs · plus de vérifications, donc plus lent</small></button>
+        </div>
+        {processingProfile === "renforce" ? <fieldset className="speech-assistant-options">
+          <legend>Assistants facultatifs</legend>
+          <div className="speech-assistant-option">
+            <input id="speech-assistant-mediainfo" type="checkbox" checked={assistants.mediaInfo} onChange={(event) => updateAssistant("mediaInfo", event.target.checked)} />
+            <label htmlFor="speech-assistant-mediainfo"><strong>MediaInfo</strong><small>Contrôle codec, durée, résolution et pistes · {toolAvailability.mediaInfo ? "disponible" : "non détecté par le serveur local"}</small></label>
+          </div>
+          <div className="speech-assistant-option">
+            <input id="speech-assistant-scenes" type="checkbox" checked={assistants.sceneDetection} onChange={(event) => updateAssistant("sceneDetection", event.target.checked)} />
+            <label htmlFor="speech-assistant-scenes"><strong>PySceneDetect</strong><small>Aligne les coupures de parole sur les changements de plan · {toolAvailability.sceneDetection ? "disponible" : "non détecté par le serveur local"}</small></label>
+          </div>
+          <div className="speech-assistant-option">
+            <input id="speech-assistant-visual" type="checkbox" checked={assistants.visualCheck} onChange={(event) => updateAssistant("visualCheck", event.target.checked)} />
+            <label htmlFor="speech-assistant-visual"><strong>OpenCV</strong><small>Vérifie rapidement la lisibilité des images échantillonnées · {toolAvailability.visualCheck ? "disponible" : "non détecté par le serveur local"}</small></label>
+          </div>
+          <div className="speech-assistant-subtitle">
+            <div className="speech-assistant-option">
+              <input id="speech-assistant-subtitle" type="checkbox" checked={assistants.subtitleSync} onChange={(event) => updateAssistant("subtitleSync", event.target.checked)} />
+              <label htmlFor="speech-assistant-subtitle"><strong>FFsubsync</strong><small>Compare les paroles détectées avec un fichier SRT/VTT de référence · {toolAvailability.subtitleSync ? "disponible" : "non détecté par le serveur local"}</small></label>
+            </div>
+            <div className="speech-subtitle-picker"><label htmlFor="speech-reference-subtitle">{referenceSubtitle ? `Référence : ${referenceSubtitle.name}` : "Ajouter un SRT/VTT de référence (facultatif)"}</label><input id="speech-reference-subtitle" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" onChange={selectReferenceSubtitle} /></div>
+          </div>
+          <div className="speech-assistant-option">
+            <input id="speech-assistant-losslesscut" type="checkbox" checked={assistants.losslessCut} onChange={(event) => updateAssistant("losslessCut", event.target.checked)} />
+            <label htmlFor="speech-assistant-losslesscut"><strong>LosslessCut</strong><small>Déclare une pré-découpe manuelle faite avant l’analyse · aucun réencodage automatique ajouté</small></label>
+          </div>
+          <p className="speech-assistant-note">Les outils indisponibles sont signalés dans le rapport sans bloquer l’analyse principale.</p>
+        </fieldset> : null}
+
         <div className="speech-quality-card" aria-live="polite">
           <div><span>RÉGLAGE ACTUEL</span><strong>{sensitivity === "prudent" ? "Prudent · priorité à la conservation" : sensitivity === "normal" ? "Normal · équilibre recommandé" : "Agressif · priorité au retrait"}</strong></div>
           <ul>
             <li className={serverState === "ready" ? "is-ready" : ""}><i aria-hidden="true" />{serverState === "ready" ? `Moteur prêt · ${serverCapabilities.vad ? "VAD Silero actif" : "VAD Silero à configurer"}` : "Moteur local à vérifier"}</li>
             <li className={file ? "is-ready" : ""}><i aria-hidden="true" />{file ? "Vidéo locale contrôlée · aucun upload externe" : "Ajoutez une vidéo pour lancer le contrôle"}</li>
             <li className={keepAmbiguous && mergeShortGaps ? "is-ready" : ""}><i aria-hidden="true" />{keepAmbiguous && mergeShortGaps ? "Protection recommandée contre les faux positifs" : "Protection personnalisée : vérifiez la timeline"}</li>
+            <li className={processingProfile === "rapide" ? "is-ready" : ""}><i aria-hidden="true" />{processingProfile === "rapide" ? "Mode rapide · assistants désactivés" : "Mode renforcé · assistants cochés à vérifier"}</li>
           </ul>
         </div>
 
@@ -319,6 +401,10 @@ function SpeechTimeline({ analysis, duration, keepSegments, keptDuration, speech
     <div className="speech-segment-list">{analysis.segments.length ? analysis.segments.slice(0, 8).map((segment, index) => <button className="speech-segment-row" key={`${segment.start}-${segment.end}-${index}`} type="button" onClick={() => onSeek(segment.start)} disabled={!canSeek}><span className="speech-segment-number">{String(index + 1).padStart(2, "0")}</span><span><strong>{formatDuration(segment.start)} → {formatDuration(segment.end)}</strong><small>{segment.text || "Parole confirmée"}</small></span><b>{segment.confidence ? `${segment.confidenceEstimated ? "≈" : ""}${Math.round(segment.confidence * 100)}%` : "confirmé"}</b><em>{canSeek ? "Revoir" : ""}</em></button>) : <p className="speech-no-segments">Aucune parole confirmée. La vidéo sera conservée telle quelle.</p>}</div>
     {analysis.segments.length > 8 ? <p className="speech-list-more">8 premiers segments affichés · vérifiez aussi la timeline complète ci-dessus.</p> : null}
     {analysis.warnings.map((warning) => <p className="speech-warning" key={warning}>i&nbsp; {warning}</p>)}
+    {analysis.assistants?.length ? <div className="speech-assistant-reports" aria-label="Rapport des assistants">
+      <strong>Rapport des assistants</strong>
+      {analysis.assistants.map((report) => <div className={`speech-assistant-report ${report.status}`} key={report.key}><span><i aria-hidden="true" />{report.name}</span><small>{report.detail}</small></div>)}
+    </div> : null}
     <p className="speech-result-note">{keepSegments.length} partie(s) non parlée(s) seront assemblées dans l’ordre d’origine. La vidéo finale sera donc plus courte dès qu’un moment parlé est détecté.</p>
   </div>;
 }
@@ -327,7 +413,7 @@ function SpeechToolbox() {
   return <section className="speech-toolbox" aria-labelledby="speech-toolbox-title">
     <div className="speech-toolbox-heading"><div><p className="eyebrow">OUTILS GRATUITS · PLAN D’AMÉLIORATION</p><h2 id="speech-toolbox-title">Une chaîne locale pour de meilleurs résultats</h2><p>Les outils ci-dessous sont sans abonnement. Les liens ouvrent leurs pages officielles : rien ne s’installe automatiquement et les vidéos restent sur l’ordinateur.</p></div><span>0 € · local d’abord</span></div>
     <div className="speech-tool-grid">{RESEARCH_TOOLS.map((tool) => <article className={`speech-tool-card ${tool.status === "déjà utilisé" ? "is-active" : ""}`} key={tool.name}><div className="speech-tool-card-top"><span>{tool.category}</span><b className={`speech-tool-status ${tool.status === "déjà utilisé" ? "active" : tool.status === "à ajouter" ? "next" : "later"}`}>{tool.status}</b></div><h3>{tool.name}</h3><p>{tool.description}</p><small>{tool.value}</small><a href={tool.url} target="_blank" rel="noreferrer">Voir la source officielle <span aria-hidden="true">↗</span></a></article>)}</div>
-    <div className="speech-toolbox-note"><strong>Ordre conseillé pour ce projet</strong><span>1. Garder whisper.cpp + Silero VAD · 2. ajouter MediaInfo et PySceneDetect pour le contrôle · 3. utiliser FFsubsync ou Subtitle Edit pour les cas ambigus · 4. garder LosslessCut et RNNoise comme outils de secours.</span></div>
+    <div className="speech-toolbox-note"><strong>Automatisation conservée</strong><span>Le mode Rapide utilise whisper.cpp + Silero VAD + FFmpeg. Passez en Contrôle renforcé seulement pour activer MediaInfo, PySceneDetect, FFsubsync, OpenCV ou déclarer une pré-découpe LosslessCut.</span></div>
   </section>;
 }
 

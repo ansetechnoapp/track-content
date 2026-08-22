@@ -16,18 +16,39 @@ import {
 } from "../features/tracking/formatters";
 import { useChannelTracker } from "../features/tracking/use-channel-tracker";
 import NicheLab from "./niche-lab";
-import { VOVO_VIBE_DEFAULT } from "../features/tracking/vovo-vibe-default";
 import InsightWorkspace, { type WorkspaceView } from "./insight-workspace";
 import { fetchAlerts, fetchChannelAudit, type ChannelAuditResponse, markAlertsRead } from "../features/insights/api-client";
 
 export default function TrackDashboard() {
   const { data, history, trackedChannels, channelUrl, setChannelUrl, loading, message, refresh, reloadWatchlist } =
-    useChannelTracker(VOVO_VIBE_DEFAULT);
+    useChannelTracker();
   const [view, setView] = useState<WorkspaceView>("watchlist");
   const [studioSeed, setStudioSeed] = useState<ContentIdea | null>(null);
   const activePlatform: Platform = data.platform || "youtube";
   const [audit, setAudit] = useState<ChannelAuditResponse | null>(null);
   const [alerts, setAlerts] = useState<ChangeEvent[]>([]);
+
+  useEffect(() => {
+    const syncViewFromUrl = () => {
+      const requestedView = new URLSearchParams(window.location.search).get("view");
+      const validViews: WorkspaceView[] = ["watchlist", "compare", "research", "ideas", "video", "capture", "speech", "editor", "studio"];
+      if (requestedView && validViews.includes(requestedView as WorkspaceView)) {
+        setView(requestedView as WorkspaceView);
+      }
+    };
+
+    syncViewFromUrl();
+    window.addEventListener("popstate", syncViewFromUrl);
+    return () => window.removeEventListener("popstate", syncViewFromUrl);
+  }, []);
+
+  function navigateToView(nextView: WorkspaceView) {
+    setView(nextView);
+    const url = new URL(window.location.href);
+    if (nextView === "watchlist") url.searchParams.delete("view");
+    else url.searchParams.set("view", nextView);
+    window.history.pushState({ view: nextView }, "", `${url.pathname}${url.search}${url.hash}`);
+  }
 
   const chart = useMemo(() => {
     const values = history.length
@@ -46,30 +67,37 @@ export default function TrackDashboard() {
   }
 
   useEffect(() => {
+    if (!data.channelId) return;
     void fetchChannelAudit(data.channelId, activePlatform).then(setAudit).catch(() => setAudit(null));
     void fetchAlerts().then(setAlerts).catch(() => setAlerts([]));
   }, [data.channelId, activePlatform, data.capturedAt]);
 
   return (
     <main className={`app-shell workspace-${view}`}>
-      <header className="topbar">
-        <div className="brand-lockup"><span className="brand-mark">◒</span><span>TRACK / CONTENT</span></div>
-        <div className="topbar-meta"><span className="status-dot" /> Veille YouTube + TikTok <span className="topbar-divider" /> planifiée à 07:00 <span className="topbar-divider" /> sans clé API</div>
-      </header>
+      <aside className="app-sidebar">
+        <header className="topbar">
+          <div className="brand-lockup"><span className="brand-mark">◒</span><span>TRACK / CONTENT</span></div>
+          <div className="topbar-meta"><span className="status-dot" /> Système actif</div>
+        </header>
+        <div className="sidebar-intro"><span className="sidebar-kicker">ESPACE DE TRAVAIL</span><strong>Veille créateur</strong><small>Suivez les signaux publics de vos références.</small></div>
+        <nav className="workspace-nav" aria-label="Espaces de travail">
+          <WorkspaceTab view="watchlist" active={view === "watchlist"} onNavigate={navigateToView}>Watchlist</WorkspaceTab>
+          <WorkspaceTab view="compare" active={view === "compare"} onNavigate={navigateToView}>Comparaison</WorkspaceTab>
+          <WorkspaceTab view="research" active={view === "research"} onNavigate={navigateToView}>Recherche</WorkspaceTab>
+          <WorkspaceTab view="ideas" active={view === "ideas"} onNavigate={navigateToView}>Bibliothèque</WorkspaceTab>
+          <WorkspaceTab view="video" active={view === "video"} onNavigate={navigateToView}>Laboratoire vidéo</WorkspaceTab>
+          <WorkspaceTab view="capture" active={view === "capture"} onNavigate={navigateToView}>Captures vidéo</WorkspaceTab>
+          <WorkspaceTab view="speech" active={view === "speech"} onNavigate={navigateToView}>Nettoyeur audio</WorkspaceTab>
+          <WorkspaceTab view="editor" active={view === "editor"} onNavigate={navigateToView}>Éditeur vertical</WorkspaceTab>
+          <WorkspaceTab view="studio" active={view === "studio"} onNavigate={navigateToView}>Studio</WorkspaceTab>
+        </nav>
+        <div className="sidebar-footer"><span className="status-dot" /> Données publiques uniquement <small>Pas de clé API · local</small></div>
+      </aside>
 
-      <nav className="workspace-nav" aria-label="Espaces de travail">
-        <WorkspaceTab active={view === "watchlist"} onClick={() => setView("watchlist")}>Watchlist</WorkspaceTab>
-        <WorkspaceTab active={view === "compare"} onClick={() => setView("compare")}>Comparaison</WorkspaceTab>
-        <WorkspaceTab active={view === "research"} onClick={() => setView("research")}>Recherche</WorkspaceTab>
-        <WorkspaceTab active={view === "ideas"} onClick={() => setView("ideas")}>Bibliothèque</WorkspaceTab>
-        <WorkspaceTab active={view === "video"} onClick={() => setView("video")}>Laboratoire vidéo</WorkspaceTab>
-        <WorkspaceTab active={view === "speech"} onClick={() => setView("speech")}>Supprimer les moments parlés</WorkspaceTab>
-        <WorkspaceTab active={view === "editor"} onClick={() => setView("editor")}>Éditeur vertical</WorkspaceTab>
-        <WorkspaceTab active={view === "studio"} onClick={() => setView("studio")}>Studio</WorkspaceTab>
-      </nav>
-
-      {view !== "watchlist" ? <InsightWorkspace view={view} trackedChannels={trackedChannels} studioSeed={studioSeed} onUseIdea={(idea) => { setStudioSeed(idea); setView("studio"); }} /> : null}
-      {view === "watchlist" ? <div className="watchlist-workspace">
+      <div className="app-content">
+        <div className="content-topline"><span>TABLEAU DE BORD</span><span className="content-topline-status"><span className="status-dot" /> Actualisation locale · 07:00</span></div>
+        {view !== "watchlist" ? <InsightWorkspace view={view} trackedChannels={trackedChannels} studioSeed={studioSeed} onUseIdea={(idea) => { setStudioSeed(idea); setView("studio"); }} /> : null}
+        {view === "watchlist" ? <div className="watchlist-workspace">
 
       <section className="hero-grid">
         <div className="hero-copy">
@@ -148,13 +176,15 @@ export default function TrackDashboard() {
       </section>
 
       <footer className="footer"><span>TRACK / CONTENT · veille YouTube gratuite</span><span>{data.sourceNote}</span></footer>
-      </div> : null}
+        </div> : null}
+      </div>
     </main>
   );
 }
 
-function WorkspaceTab({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
-  return <button className={`workspace-tab ${active ? "active" : ""}`} type="button" onClick={onClick} aria-pressed={active}>{children}</button>;
+function WorkspaceTab({ view, active, onNavigate, children }: { view: WorkspaceView; active: boolean; onNavigate: (view: WorkspaceView) => void; children: string }) {
+  const href = view === "watchlist" ? "/" : `/?view=${view}`;
+  return <a className={`workspace-tab ${active ? "active" : ""}`} href={href} onClick={(event) => { event.preventDefault(); onNavigate(view); }} aria-current={active ? "page" : undefined}>{children}</a>;
 }
 
 function WatchlistPanel({ channels, activeChannelId, onSelect, onReload }: { channels: Array<{ platform: Platform; channelId: string; channelName: string; channelUrl: string; groupName: string | null; lastTrackedAt: string | null; lastError: string | null; enabled: boolean }>; activeChannelId: string; onSelect: (channel: { channelUrl: string }) => void; onReload: () => Promise<void> }) {
