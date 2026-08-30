@@ -19,7 +19,7 @@
     "start": "vinext start",
     "typecheck": "tsc --noEmit",
     "test": "pnpm run build && node --experimental-strip-types --test tests/*.test.mjs tests/*.test.ts",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .wrangler",
+    "lint": "eslint app db tests tools types worker",
     "db:generate": "drizzle-kit generate",
     "schedule:dev": "wrangler dev --test-scheduled --local",
     "schedule:types": "wrangler types",
