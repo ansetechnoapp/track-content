@@ -205,6 +205,11 @@ function readBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
+function readTimestamp(value: unknown, fallback: string): string {
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return fallback;
+  return value;
+}
+
 function readSafeAssetSrc(value: unknown, fallback: string): string {
   return typeof value === "string" && value.startsWith("/") ? value : fallback;
 }
@@ -288,7 +293,7 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     ].map((key) => [key, readString(value[key], defaults[key as keyof ContentProductionProject] as string)])),
     projectId: value.projectId,
     title: value.title,
-    updatedAt: readString(value.updatedAt, defaults.updatedAt),
+    updatedAt: readTimestamp(value.updatedAt, defaults.updatedAt),
     role: typeof value.role === "string" && PRODUCTION_ROLES.has(value.role as ProductionRole) ? value.role as ProductionRole : defaults.role,
     rights: typeof value.rights === "string" && RIGHTS_CHOICES.has(value.rights as RightsChoice) ? value.rights as RightsChoice : defaults.rights,
     qualityChecks: mergeBooleanRecord(defaults.qualityChecks, value.qualityChecks),

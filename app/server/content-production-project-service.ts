@@ -21,16 +21,19 @@ async function database(): Promise<D1Database | undefined> {
 }
 
 export async function saveContentProductionProject(ownerUserId: string, project: ContentProductionProject): Promise<ContentProductionProject> {
-  const updatedAt = project.updatedAt || new Date().toISOString();
-  const existing = memoryProjects.get(ownerUserId)?.get(project.projectId);
+  const normalizedProject = parseContentProductionProject(project);
+  if (!normalizedProject) throw new Error("Projet de production invalide.");
+  const updatedAt = normalizedProject.updatedAt || new Date().toISOString();
+  const existing = memoryProjects.get(ownerUserId)?.get(normalizedProject.projectId);
+  if (existing && isOlder(updatedAt, existing.updatedAt)) return existing.project;
   const record: ContentProductionProjectRecord = {
     ownerUserId,
-    project: { ...project, updatedAt },
+    project: { ...normalizedProject, updatedAt },
     createdAt: existing?.createdAt || updatedAt,
     updatedAt,
   };
   const ownerProjects = memoryProjects.get(ownerUserId) || new Map<string, ContentProductionProjectRecord>();
-  ownerProjects.set(project.projectId, record);
+  ownerProjects.set(normalizedProject.projectId, record);
   memoryProjects.set(ownerUserId, ownerProjects);
 
   const db = await database();
@@ -45,12 +48,19 @@ export async function saveContentProductionProject(ownerUserId: string, project:
         status = excluded.status,
         niche = excluded.niche,
         content_type = excluded.content_type,
-        updated_at = excluded.updated_at`)
+        updated_at = excluded.updated_at
+        WHERE excluded.updated_at >= content_production_projects.updated_at`)
       .bind(ownerUserId, record.project.projectId, record.project.title, JSON.stringify(record.project), projectStatus(record.project), record.project.niche, record.project.contentType, record.createdAt, record.updatedAt)
       .run();
   }
 
   return record.project;
+}
+
+function isOlder(left: string, right: string): boolean {
+  const leftTime = Date.parse(left);
+  const rightTime = Date.parse(right);
+  return Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime < rightTime;
 }
 
 export async function listContentProductionProjects(ownerUserId: string): Promise<ContentProductionProject[]> {
@@ -91,7 +101,7 @@ export async function getContentProductionProject(ownerUserId: string, projectId
 }
 
 function projectStatus(project: ContentProductionProject): string {
-  return project.stages.find((stage) => stage.done)?.status || project.stages[0]?.status || "idee";
+  return [...project.stages].reverse().find((stage) => stage.done)?.status || project.stages[0]?.status || "idee";
 }
 
 function parseProject(value: string): ContentProductionProject | null {
