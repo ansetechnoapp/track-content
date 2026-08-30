@@ -70,3 +70,18 @@ test("project parser preserves valid archive timestamps and ignores invalid ones
   assert.equal(archived?.archivedAt, "2026-08-30T12:00:00.000Z");
   assert.equal(active?.archivedAt, null);
 });
+
+test("default project migrates legacy PNG asset paths to the optimized references", () => {
+  const project = makeDefaultProductionProject();
+  const parsed = parseContentProductionProject({
+    ...project,
+    assets: project.assets.map((asset) => ({
+      ...asset,
+      fileName: asset.fileName.replace(/\.webp$/i, ".png"),
+      src: asset.src.replace(/\.webp$/i, ".png"),
+    })),
+  });
+
+  assert.equal(parsed?.assets[0]?.fileName, "01_deblaiement_brouette.webp");
+  assert.equal(parsed?.assets[0]?.src, "/production/renovation/01_deblaiement_brouette.webp");
+});

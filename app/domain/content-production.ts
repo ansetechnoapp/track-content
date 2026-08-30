@@ -372,12 +372,13 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     if (seenAssetIds.has(asset.id)) return [];
     seenAssetIds.add(asset.id);
     const fallback = defaultAssets.get(asset.id);
+    const isDefaultProjectAsset = value.projectId === "maison-renovee-verticale" && Boolean(fallback);
     const storedPrompt = typeof asset.prompt === "string" ? asset.prompt : "";
     const shouldUseDefaultTraceability = Boolean(fallback && (!storedPrompt.trim() || storedPrompt.toLocaleLowerCase().includes("prompt exact non enregistré")));
     const status = typeof asset.status === "string" && ASSET_STATUSES.has(asset.status as AssetStatus) ? asset.status as AssetStatus : fallback?.status || "à documenter";
     return [{
       id: asset.id,
-      fileName: asset.fileName,
+      fileName: isDefaultProjectAsset ? fallback?.fileName || asset.fileName : asset.fileName,
       sceneId: readString(asset.sceneId, fallback?.sceneId || ""),
       generator: readString(asset.generator, fallback?.generator || "imagegen"),
       promptType: shouldUseDefaultTraceability ? fallback?.promptType || "prompt vidéo" : readString(asset.promptType, fallback?.promptType || "prompt vidéo"),
@@ -385,7 +386,7 @@ export function parseContentProductionProject(value: unknown): ContentProduction
       prompt: shouldUseDefaultTraceability ? fallback?.prompt || "" : storedPrompt,
       version: shouldUseDefaultTraceability ? fallback?.version || "video-v1" : readString(asset.version, fallback?.version || "video-v1"),
       status: shouldUseDefaultTraceability ? fallback?.status || status : status,
-      src: readSafeAssetSrc(asset.src, fallback?.src || "/production/renovation/07_porte_entree.webp"),
+      src: isDefaultProjectAsset ? fallback?.src || "/production/renovation/07_porte_entree.webp" : readSafeAssetSrc(asset.src, fallback?.src || "/production/renovation/07_porte_entree.webp"),
     }];
   });
   const assets = value.projectId === "maison-renovee-verticale"
