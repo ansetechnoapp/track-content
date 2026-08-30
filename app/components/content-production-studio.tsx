@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import {
-  cloneProductionProject,
+  makeBlankProductionProject,
   makeDefaultProductionProject,
   parseContentProductionProject,
   PRODUCTION_CONTENT_TYPES,
@@ -21,6 +21,7 @@ import {
 } from "../domain/content-production";
 import { nicheCandidates } from "../features/niches/niche-analysis";
 import { contentLibraryChannels } from "../features/ideas/content-library";
+import { useV2ProjectContext } from "./v2-workspace-shell";
 
 const STORAGE_KEY = "track-content-production-studio-v1";
 const CUSTOM_NICHES_KEY = "track-content-production-niches-v1";
@@ -69,15 +70,25 @@ const GRAPH_POSITIONS: Record<ProductionStageId, { x: number; y: number }> = {
   publication: { x: 1990, y: 258 },
 };
 
+async function persistProjectRemotely(project: ContentProductionProject): Promise<void> {
+  const response = await fetch(`/api/content-production/projects/${encodeURIComponent(project.projectId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project }),
+  });
+  if (!response.ok) throw new Error("Sauvegarde indisponible");
+}
+
 export default function ContentProductionStudio() {
   const [projects, setProjects] = useState<ContentProductionProject[]>(() => [makeDefaultProductionProject()]);
   const [activeProjectId, setActiveProjectId] = useState("maison-renovee-verticale");
   const [selectedStageId, setSelectedStageId] = useState<ProductionStageId>("idea");
-  const [selectedAssetId, setSelectedAssetId] = useState("asset-07");
+  const [selectedAssetId, setSelectedAssetId] = useState("asset-01");
   const [customNiches, setCustomNiches] = useState<string[]>([]);
   const [customTypes, setCustomTypes] = useState<string[]>([]);
   const [newLibraryValue, setNewLibraryValue] = useState("");
   const [libraryMode, setLibraryMode] = useState<"niches" | "types">("niches");
+  const [projectQuery, setProjectQuery] = useState("");
   const [pendingConnectionSourceId, setPendingConnectionSourceId] = useState<ProductionStageId | null>(null);
   const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
   const [graphZoom, setGraphZoom] = useState(0.78);
@@ -86,6 +97,7 @@ export default function ContentProductionStudio() {
   const [isSaving, setIsSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const { setProjectContext } = useV2ProjectContext();
 
   useEffect(() => {
     function cancelPendingConnection(event: KeyboardEvent) {
@@ -134,15 +146,24 @@ export default function ContentProductionStudio() {
             const project = parseContentProductionProject(item);
             return project ? [project] : [];
           }) : [];
-          if (remoteProjects.length && !cancelled) {
-            const mergedProjects = mergeProjects(localProjects, remoteProjects);
-            const nextActiveProjectId = mergedProjects.find((item) => item.projectId === "maison-renovee-verticale")?.projectId || mergedProjects[0].projectId;
+          const mergedProjects = mergeProjects(localProjects, remoteProjects);
+          if (mergedProjects.length && !cancelled) {
+            const nextActiveProjectId = localProjects[0]?.projectId || mergedProjects.find((item) => item.projectId === "maison-renovee-verticale")?.projectId || mergedProjects[0].projectId;
             setProjects(mergedProjects);
             setActiveProjectId(nextActiveProjectId);
             setSelectedAssetId((current) => {
               const active = mergedProjects.find((item) => item.projectId === nextActiveProjectId);
               return active?.assets.some((asset) => asset.id === current) ? current : active?.assets[0]?.id || "";
             });
+          }
+          const remoteById = new Map(remoteProjects.map((item) => [item.projectId, item]));
+          const localProjectsToSync = localProjects.filter((local) => {
+            const remote = remoteById.get(local.projectId);
+            return !remote || projectTimestamp(local) > projectTimestamp(remote);
+          });
+          if (localProjectsToSync.length) {
+            const results = await Promise.allSettled(localProjectsToSync.map((local) => persistProjectRemotely(local)));
+            if (results.some((result) => result.status === "rejected")) throw new Error("Synchronisation incomplète");
           }
           if (!cancelled) setPersistenceState("synced");
         } catch {
@@ -171,13 +192,7 @@ export default function ContentProductionStudio() {
     const currentProject = projects.find((item) => item.projectId === activeProjectId);
     if (!currentProject) return;
     const timer = window.setTimeout(() => {
-      void fetch(`/api/content-production/projects/${encodeURIComponent(currentProject.projectId)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project: currentProject }),
-      }).then((response) => {
-        if (!response.ok) throw new Error("Sauvegarde indisponible");
-      }).catch(() => setPersistenceState("local"));
+      void persistProjectRemotely(currentProject).catch(() => setPersistenceState("local"));
     }, 450);
     return () => window.clearTimeout(timer);
   }, [activeProjectId, customNiches, customTypes, hydrated, persistenceState, projects]);
@@ -191,6 +206,18 @@ export default function ContentProductionStudio() {
   const promptCount = project.assets.filter((asset) => isDocumentedPrompt(asset.prompt)).length;
   const libraryNiches = [...new Set([...PRODUCTION_NICHES, ...nicheCandidates.map((niche) => niche.label), ...contentLibraryChannels.map((channel) => channel.label), ...customNiches])];
   const libraryTypes = [...new Set([...PRODUCTION_CONTENT_TYPES, ...customTypes])];
+  const projectSearch = projectQuery.trim().toLocaleLowerCase();
+  const visibleProjects = projects.filter((item) => !projectSearch || `${item.title} ${item.niche} ${item.contentType}`.toLocaleLowerCase().includes(projectSearch));
+  const projectContextName = project?.title || "";
+  const projectContextSourceName = project?.projectId === "maison-renovee-verticale" ? "Projet modèle local" : "Projet personnel";
+
+  useEffect(() => {
+    if (!projectContextName) return;
+    setProjectContext({
+      projectName: projectContextName,
+      sourceName: projectContextSourceName,
+    });
+  }, [projectContextName, projectContextSourceName, setProjectContext]);
 
   function updateProject(patch: Partial<ContentProductionProject>) {
     setProjects((current) => current.map((item) => item.projectId === project.projectId ? reconcileProject({ ...item, ...patch, updatedAt: new Date().toISOString() }) : item));
@@ -227,13 +254,20 @@ export default function ContentProductionStudio() {
     setNewLibraryValue("");
   }
 
+  function selectProject(nextProjectId: string) {
+    const nextProject = projects.find((item) => item.projectId === nextProjectId);
+    if (!nextProject) return;
+    setActiveProjectId(nextProject.projectId);
+    setSelectedStageId("idea");
+    setSelectedAssetId(nextProject.assets[0]?.id || "");
+    setPendingConnectionSourceId(null);
+    setSelectedConnectionId(null);
+  }
+
   function createProject() {
     const name = window.prompt("Nom du nouveau projet", "Nouveau projet vidéo");
     if (!name?.trim()) return;
-    const next = cloneProductionProject(makeDefaultProductionProject());
-    next.projectId = `${slugify(name)}-${Date.now()}`;
-    next.title = name.trim();
-    next.updatedAt = new Date().toISOString();
+    const next = makeBlankProductionProject(`${slugify(name)}-${Date.now()}`, name.trim());
     setProjects((current) => [next, ...current]);
     setActiveProjectId(next.projectId);
     setSelectedStageId("idea");
@@ -245,10 +279,10 @@ export default function ContentProductionStudio() {
 
   function resetProject() {
     if (!window.confirm("Revenir au projet modèle et perdre les modifications locales de ce projet ?")) return;
-    const reset = makeDefaultProductionProject();
+    const reset = project.projectId === "maison-renovee-verticale" ? makeDefaultProductionProject() : makeBlankProductionProject(project.projectId, project.title);
     setProjects((current) => current.map((item) => item.projectId === project.projectId ? { ...reset, projectId: item.projectId, title: item.projectId === "maison-renovee-verticale" ? reset.title : item.title } : item));
     setSelectedStageId("idea");
-    setSelectedAssetId("asset-07");
+    setSelectedAssetId(reset.assets[0]?.id || "");
     setPendingConnectionSourceId(null);
     setSelectedConnectionId(null);
     setNotice("Le projet a été réinitialisé.");
@@ -348,12 +382,7 @@ export default function ContentProductionStudio() {
   async function saveNow() {
     setIsSaving(true);
     try {
-      const response = await fetch(`/api/content-production/projects/${encodeURIComponent(project.projectId)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project }),
-      });
-      if (!response.ok) throw new Error("Sauvegarde indisponible");
+      await persistProjectRemotely(project);
       setPersistenceState("synced");
       setNotice("Projet sauvegardé dans D1.");
     } catch {
@@ -375,7 +404,7 @@ export default function ContentProductionStudio() {
       </div>
       <div className="production-hero-actions">
         <label className="production-project-picker">PROJET ACTIF
-            <select value={project.projectId} onChange={(event) => { const nextProject = projects.find((item) => item.projectId === event.target.value); setActiveProjectId(event.target.value); setSelectedStageId("idea"); setSelectedAssetId(nextProject?.assets[0]?.id || ""); setPendingConnectionSourceId(null); setSelectedConnectionId(null); }} aria-label="Projet actif">
+            <select value={project.projectId} onChange={(event) => selectProject(event.target.value)} aria-label="Projet actif">
             {projects.map((item) => <option key={item.projectId} value={item.projectId}>{item.title}</option>)}
           </select>
         </label>
@@ -383,7 +412,36 @@ export default function ContentProductionStudio() {
       </div>
     </header>
 
-    <div className="production-rule"><span className="production-rule-mark">0 €</span><p><strong>Local d’abord, sauvegarde durable ensuite.</strong> Les images restent dans le projet. Vibes et CapCut sont des passages manuels : aucun abonnement, aucune automatisation de clics.</p><span className="production-local-badge">{persistenceState === "synced" ? "● D1 SYNCHRONISÉ" : persistenceState === "loading" ? "● SYNCHRONISATION…" : "● MODE LOCAL"}</span></div>
+    <section className="production-project-library" aria-labelledby="production-project-library-title">
+      <div className="production-project-library-heading">
+        <div>
+          <span className="production-kicker">BIBLIOTHÈQUE DE PRODUCTION</span>
+          <h2 id="production-project-library-title">Mes projets</h2>
+          <p>Retrouve tous tes espaces de production et ouvre celui sur lequel tu veux travailler.</p>
+        </div>
+        <span className="production-project-count">{projects.length} projet{projects.length > 1 ? "s" : ""}</span>
+      </div>
+      <div className="production-project-library-tools">
+        <span>{persistenceState === "synced" ? "Projets synchronisés dans D1" : persistenceState === "loading" ? "Chargement des projets…" : "Projets conservés localement"}</span>
+        <input value={projectQuery} onChange={(event) => setProjectQuery(event.target.value)} placeholder="Rechercher un projet…" aria-label="Rechercher un projet" />
+      </div>
+      {visibleProjects.length ? <div className="production-project-list">
+        {visibleProjects.map((item) => {
+          const itemCompletion = getStageCompletion(item);
+          const itemReadyCount = item.stages.filter((stage) => itemCompletion[stage.id]).length;
+          const isActive = item.projectId === project.projectId;
+          return <article key={item.projectId} className={`production-project-card ${isActive ? "active" : ""}`}>
+            <button type="button" className="production-project-card-open" onClick={() => selectProject(item.projectId)} aria-pressed={isActive}>
+              <span className="production-project-card-marker" aria-hidden="true">{isActive ? "●" : "○"}</span>
+              <span className="production-project-card-copy"><strong>{item.title}</strong><small>{isActive ? "Projet actif" : "Ouvrir ce projet"}</small></span>
+              <span className="production-project-card-meta"><small>{item.niche || "Niche à définir"} · {item.contentType || "Type à définir"}</small><em>{item.stages.filter((stage) => stage.done).length}/{item.stages.length} validées · {itemReadyCount} prêtes</em></span>
+            </button>
+          </article>;
+        })}
+      </div> : <p className="production-project-library-empty">Aucun projet ne correspond à « {projectQuery} ».</p>}
+    </section>
+
+    <div className="production-rule"><span className="production-rule-mark">0 €</span><p><strong>Local d’abord, sauvegarde durable ensuite.</strong> Les images et les prompts restent dans le projet. L’outil vidéo choisi et CapCut sont des passages manuels : aucun abonnement, aucune automatisation de clics.</p><span className="production-local-badge">{persistenceState === "synced" ? "● D1 SYNCHRONISÉ" : persistenceState === "loading" ? "● SYNCHRONISATION…" : "● MODE LOCAL"}</span></div>
 
     <div className="production-metrics" aria-label="Résumé du projet">
       <Metric value={`${completeCount}/${project.stages.length}`} label="étapes validées" tone="lime" />
@@ -500,7 +558,7 @@ function Inspector({ project, stage, asset, stageReady, nicheOptions, contentTyp
     {stage.id === "script" ? <ScriptInspector project={project} onUpdate={onProjectUpdate} onSceneUpdate={onSceneUpdate} /> : null}
     {stage.id === "prompts" ? <PromptsInspector project={project} asset={asset} onAssetUpdate={onAssetUpdate} onAssetSelect={onAssetSelect} onCopyPrompt={onCopyPrompt} copied={copied} /> : null}
     {stage.id === "images" ? <ImagesInspector project={project} onAssetSelect={onAssetSelect} /> : null}
-    {stage.id === "animation" ? <AnimationInspector project={project} onUpdate={onProjectUpdate} onOpenExternal={onOpenExternal} /> : null}
+    {stage.id === "animation" ? <AnimationInspector project={project} onUpdate={onProjectUpdate} /> : null}
     {stage.id === "voice" ? <VoiceInspector project={project} onUpdate={onProjectUpdate} /> : null}
     {stage.id === "capcut" ? <CapcutInspector project={project} onUpdate={onProjectUpdate} onOpenExternal={onOpenExternal} /> : null}
     {stage.id === "quality" ? <QualityInspector project={project} onUpdate={onProjectUpdate} /> : null}
@@ -536,15 +594,15 @@ function ScriptInspector({ project, onUpdate, onSceneUpdate }: { project: Conten
 
 function PromptsInspector({ project, asset, onAssetUpdate, onAssetSelect, onCopyPrompt, copied }: { project: ContentProductionProject; asset?: ProductionAsset; onAssetUpdate: (assetId: string, patch: Partial<ProductionAsset>) => void; onAssetSelect: (assetId: string) => void; onCopyPrompt: () => void; copied: boolean }) {
   const scene = project.scenes.find((item) => item.id === asset?.sceneId);
-  return <div className="production-inspector-fields"><div className="production-asset-tabs" aria-label="Assets à documenter">{project.assets.map((item) => <button key={item.id} type="button" className={item.id === asset?.id ? "active" : ""} onClick={() => onAssetSelect(item.id)}><span>{item.fileName.replace(".png", "")}</span><small>{item.status}</small></button>)}</div>{asset ? <><div className="production-asset-preview"><Image src={asset.src} alt={`Aperçu de ${asset.fileName}`} width={76} height={100} /><div><strong>{asset.fileName}</strong><small>{scene?.title || "Scène non liée"} · {asset.version}</small></div></div><Field label="Scène liée" value={scene?.title || ""} onChange={() => undefined} readOnly /><Field label="Prompt complet utilisé" value={asset.prompt} onChange={(value) => onAssetUpdate(asset.id, { prompt: value, status: isDocumentedPrompt(value) ? "à vérifier" : "à documenter" })} multiline note="Ne renseigne “validée” qu’après avoir retrouvé le prompt exact et vérifié le résultat." /><div className="production-inline-fields"><Field label="Version" value={asset.version} onChange={(value) => onAssetUpdate(asset.id, { version: value })} /><SelectField label="Statut" value={asset.status} options={ASSET_STATUS_OPTIONS} onChange={(value) => onAssetUpdate(asset.id, { status: value as AssetStatus })} /></div><Field label="Générateur" value={asset.generator} onChange={(value) => onAssetUpdate(asset.id, { generator: value })} /><Field label="Image de référence" value={asset.referenceAssetId} onChange={(value) => onAssetUpdate(asset.id, { referenceAssetId: value })} /><button className="production-button production-button-outline production-wide-button" type="button" onClick={onCopyPrompt}>{copied ? "Prompt copié ✓" : "Copier pour Vibes"}</button></> : <EmptyInspector label="Aucun asset sélectionné." />}</div>;
+  return <div className="production-inspector-fields"><div className="production-asset-tabs" aria-label="Images et prompts vidéo">{project.assets.map((item) => <button key={item.id} type="button" className={item.id === asset?.id ? "active" : ""} onClick={() => onAssetSelect(item.id)}><span>{item.fileName.replace(".png", "")}</span><small>{item.status}</small></button>)}</div>{asset ? <><div className="production-asset-preview"><Image src={asset.src} alt={`Aperçu de ${asset.fileName}`} width={76} height={100} /><div><strong>{asset.fileName}</strong><small>{scene?.title || "Scène non liée"} · {asset.version}</small></div></div><Field label="Scène liée" value={scene?.title || ""} onChange={() => undefined} readOnly /><Field label="Prompt vidéo à copier" value={asset.prompt} onChange={(value) => onAssetUpdate(asset.id, { prompt: value, status: isDocumentedPrompt(value) ? "à vérifier" : "à documenter" })} multiline note="Le prompt est autonome : copie-le avec l’image affichée au-dessus dans ton outil vidéo du navigateur." /><div className="production-inline-fields"><Field label="Version" value={asset.version} onChange={(value) => onAssetUpdate(asset.id, { version: value })} /><SelectField label="Statut" value={asset.status} options={ASSET_STATUS_OPTIONS} onChange={(value) => onAssetUpdate(asset.id, { status: value as AssetStatus })} /></div><Field label="Générateur de l’image" value={asset.generator} onChange={(value) => onAssetUpdate(asset.id, { generator: value })} /><Field label="Image de référence" value={asset.referenceAssetId} onChange={(value) => onAssetUpdate(asset.id, { referenceAssetId: value })} /><button className="production-button production-button-outline production-wide-button" type="button" onClick={onCopyPrompt}>{copied ? "Prompt copié ✓" : "Copier le prompt vidéo"}</button></> : <EmptyInspector label="Aucune image sélectionnée." />}</div>;
 }
 
 function ImagesInspector({ project, onAssetSelect }: { project: ContentProductionProject; onAssetSelect: (assetId: string) => void }) {
   return <div className="production-inspector-fields"><p className="production-inspector-callout"><strong>{project.assets.length} images dans le registre.</strong> La génération est terminée, mais la validation demande une vérification humaine de la cohérence et de la provenance.</p><div className="production-image-list">{project.assets.map((asset) => <button type="button" key={asset.id} onClick={() => onAssetSelect(asset.id)}><Image src={asset.src} alt={`Aperçu de ${asset.fileName}`} width={70} height={90} /><span><strong>{asset.fileName}</strong><small>{asset.status} · {asset.version}</small></span><i>→</i></button>)}</div></div>;
 }
 
-function AnimationInspector({ project, onUpdate, onOpenExternal }: { project: ContentProductionProject; onUpdate: (patch: Partial<ContentProductionProject>) => void; onOpenExternal: (destination: string) => void }) {
-  return <div className="production-inspector-fields"><Field label="Plan d’animation manuelle" value={project.animationNote} onChange={(value) => onUpdate({ animationNote: value })} multiline note="Les clips image-vers-vidéo seront générés quelques secondes à la fois, sans automatiser Vibes." /><div className="production-external-card"><span>VIBES · PASSAGE MANUEL</span><strong>Transférer les images validées</strong><small>Ouvre Vibes dans un onglet séparé. Copie ensuite chaque prompt depuis le registre.</small><button type="button" onClick={() => onOpenExternal("https://vibes.ai/")}>Ouvrir Vibes ↗</button></div></div>;
+function AnimationInspector({ project, onUpdate }: { project: ContentProductionProject; onUpdate: (patch: Partial<ContentProductionProject>) => void }) {
+  return <div className="production-inspector-fields"><Field label="Plan d’animation manuelle" value={project.animationNote} onChange={(value) => onUpdate({ animationNote: value })} multiline note="Les clips image-vers-vidéo seront générés quelques secondes à la fois dans le navigateur, puis contrôlés humainement." /><div className="production-external-card"><span>OUTIL VIDÉO · PASSAGE MANUEL</span><strong>Choisir une image, copier son prompt</strong><small>Retourne dans l’étape « Prompts » pour afficher clairement chaque image et copier le prompt vidéo associé.</small></div></div>;
 }
 
 function VoiceInspector({ project, onUpdate }: { project: ContentProductionProject; onUpdate: (patch: Partial<ContentProductionProject>) => void }) {
@@ -786,5 +844,5 @@ function projectToMarkdown(project: ContentProductionProject) {
   const sceneLines = project.scenes.map((scene) => `| ${scene.order} | ${scene.title} | ${scene.function} | ${scene.duration} |`).join("\n");
   const assetLines = project.assets.map((asset) => `- [${asset.status === "validée" ? "x" : " "}] ${asset.fileName} · ${asset.sceneId} · ${asset.generator} · ${asset.version}\n  - Prompt : ${asset.prompt}\n  - Référence : ${asset.referenceAssetId || "aucune"}`).join("\n");
   const voiceCheckLines = PRODUCTION_VOICE_CHECKS.map((label) => `- [${project.voiceChecks[label] ? "x" : " "}] ${label}`).join("\n");
-  return `# Content Production Studio — ${project.title}\n\n> Projet : ${project.projectId}\n> Format : ${project.format}\n> Mise à jour : ${project.updatedAt}\n\n## Classification\n\n- Niche : ${project.niche}\n- Ligne éditoriale : ${project.editorialLine}\n- Rôle : ${project.role}\n- Type : ${project.contentType}\n- Style : ${project.style}\n- Public : ${project.audience}\n- Promesse : ${project.promise}\n\n## Référence et droits\n\n- Provenance : ${project.referenceUrl}\n- Statut : ${RIGHTS_LABELS[project.rights]}\n- Note : ${project.rightsNote}\n\n## Parcours\n\n${stageLines}\n\n## Script\n\n${project.script}\n\n## Storyboard\n\n${project.storyboardNote}\n\n| # | Scène | Fonction | Durée |\n| --- | --- | --- | --- |\n${sceneLines}\n\n## Registre assets / prompts\n\n${assetLines}\n\n## Passages manuels\n\n- Vibes : ${project.animationNote}\n- Voix et sous-titres : ${project.voiceNote}\n${voiceCheckLines}\n- CapCut : ${project.capcutNote}\n- Publication : ${project.publicationChannel} — ${project.publicationNote}\n`;
+  return `# Content Production Studio — ${project.title}\n\n> Projet : ${project.projectId}\n> Format : ${project.format}\n> Mise à jour : ${project.updatedAt}\n\n## Classification\n\n- Niche : ${project.niche}\n- Ligne éditoriale : ${project.editorialLine}\n- Rôle : ${project.role}\n- Type : ${project.contentType}\n- Style : ${project.style}\n- Public : ${project.audience}\n- Promesse : ${project.promise}\n\n## Référence et droits\n\n- Provenance : ${project.referenceUrl}\n- Statut : ${RIGHTS_LABELS[project.rights]}\n- Note : ${project.rightsNote}\n\n## Parcours\n\n${stageLines}\n\n## Script\n\n${project.script}\n\n## Storyboard\n\n${project.storyboardNote}\n\n| # | Scène | Fonction | Durée |\n| --- | --- | --- | --- |\n${sceneLines}\n\n## Registre assets / prompts\n\n${assetLines}\n\n## Passages manuels\n\n- Animation vidéo : ${project.animationNote}\n- Voix et sous-titres : ${project.voiceNote}\n${voiceCheckLines}\n- CapCut : ${project.capcutNote}\n- Publication : ${project.publicationChannel} — ${project.publicationNote}\n`;
 }

@@ -1,3 +1,5 @@
+import { RENOVATION_VIDEO_ASSETS } from "./renovation-video-prompts.ts";
+
 export type ProductionStageId =
   | "idea"
   | "niche"
@@ -96,7 +98,7 @@ export const PRODUCTION_STAGE_DEFINITIONS: Array<Pick<ProductionStage, "id" | "l
   { id: "script", label: "Script + storyboard", shortLabel: "Écriture", description: "La narration et le découpage des plans.", humanGate: false },
   { id: "prompts", label: "Scènes + prompts", shortLabel: "Prompts", description: "Le registre qui relie chaque scène à son prompt.", humanGate: true },
   { id: "images", label: "Images générées", shortLabel: "Images", description: "Les assets produits, vérifiés et versionnés.", humanGate: true },
-  { id: "animation", label: "Image → vidéo · Vibes", shortLabel: "Vibes", description: "Préparer manuellement les clips image-vers-vidéo.", humanGate: true },
+  { id: "animation", label: "Image → vidéo · Navigateur", shortLabel: "Vidéo IA", description: "Préparer manuellement les clips image-vers-vidéo dans le navigateur.", humanGate: true },
   { id: "voice", label: "Voix + sous-titres", shortLabel: "Voix", description: "La narration, le texte à l’écran et leur relecture.", humanGate: false },
   { id: "capcut", label: "Montage final · CapCut", shortLabel: "CapCut", description: "Le montage reste manuel dans CapCut.", humanGate: true },
   { id: "quality", label: "Contrôle qualité", shortLabel: "Qualité", description: "La vérification humaine avant export.", humanGate: true },
@@ -130,23 +132,21 @@ export const PRODUCTION_VOICE_CHECKS = [
 
 export function makeDefaultProductionProject(): ContentProductionProject {
   const scenes: ProductionScene[] = [
-    { id: "scene-01", order: 1, title: "Déblaiement", function: "accroche", visual: "La maison avant : murs fatigués, gravats et matériaux à retirer.", duration: "0–4 s" },
-    { id: "scene-02", order: 2, title: "Toiture", function: "contexte", visual: "Réparer la couverture et sécuriser la silhouette de la maison.", duration: "4–9 s" },
-    { id: "scene-03", order: 3, title: "Fenêtres", function: "progression", visual: "Poser les fenêtres et retrouver la lumière intérieure.", duration: "9–15 s" },
-    { id: "scene-04", order: 4, title: "Porte", function: "action", visual: "Ajuster la porte d’entrée avec deux personnes au travail.", duration: "15–21 s" },
-    { id: "scene-05", order: 5, title: "Façade", function: "transformation", visual: "Rejointoyer la pierre et faire apparaître la matière d’origine.", duration: "21–29 s" },
-    { id: "scene-06", order: 6, title: "Jardin", function: "progression", visual: "Créer un chemin, une terrasse et un jardin autour de la maison.", duration: "29–38 s" },
-    { id: "scene-07", order: 7, title: "Révélation finale", function: "révélation", visual: "La maison terminée au crépuscule, habitée et cohérente avec son paysage.", duration: "38–48 s" },
+    { id: "scene-01", order: 1, title: "Déblaiement", function: "accroche", visual: "Les ouvriers retirent les planches et les gravats devant la maison abandonnée.", duration: "0–4 s" },
+    { id: "scene-02", order: 2, title: "Retrait du lierre", function: "contexte", visual: "Retirer le lierre et révéler la pierre ancienne de la façade.", duration: "4–8 s" },
+    { id: "scene-03", order: 3, title: "Réparation de la toiture", function: "progression", visual: "Poser une tuile et sécuriser la couverture de la maison.", duration: "8–12 s" },
+    { id: "scene-04", order: 4, title: "Encadrement de fenêtre", function: "progression", visual: "Fixer un nouvel encadrement dans l’ouverture de l’étage.", duration: "12–16 s" },
+    { id: "scene-05", order: 5, title: "Volets verts", function: "progression", visual: "Ajuster les volets verts sur la fenêtre restaurée.", duration: "16–20 s" },
+    { id: "scene-06", order: 6, title: "Fenêtre du rez-de-chaussée", function: "progression", visual: "Maintenir et visser le nouvel encadrement de la fenêtre basse.", duration: "20–24 s" },
+    { id: "scene-07", order: 7, title: "Porte d’entrée", function: "action", visual: "Ajuster la porte d’entrée avec deux personnes au travail.", duration: "24–28 s" },
+    { id: "scene-08", order: 8, title: "Façade à la chaux", function: "transformation", visual: "Réparer la façade et faire apparaître la matière d’origine.", duration: "28–32 s" },
+    { id: "scene-09", order: 9, title: "Intérieur et parquet", function: "transformation", visual: "Réparer l’intérieur et poser un parquet en bois récupéré.", duration: "32–37 s" },
+    { id: "scene-10", order: 10, title: "Escalier en pierre", function: "progression", visual: "Construire les marches en pierre entre la maison et le ruisseau.", duration: "37–42 s" },
+    { id: "scene-11", order: 11, title: "Terrasse et jardin", function: "progression", visual: "Construire la terrasse et planter les premières fleurs.", duration: "42–47 s" },
+    { id: "scene-12", order: 12, title: "Révélation finale", function: "révélation", visual: "La maison terminée au crépuscule, cohérente avec son paysage.", duration: "47–54 s" },
   ];
 
-  const assets: ProductionAsset[] = [
-    { id: "asset-07", fileName: "07_porte_entree.png", sceneId: "scene-04", generator: "imagegen", promptType: "génération d’image", referenceAssetId: "06_fenetre_rez_chaussee.png", prompt: "Prompt exact non enregistré au moment de la génération. À compléter avant de considérer la fiche comme traçable.", version: "v1", status: "à documenter", src: "/production/renovation/07_porte_entree.webp" },
-    { id: "asset-08", fileName: "08_facade_chaux.png", sceneId: "scene-05", generator: "imagegen", promptType: "génération d’image", referenceAssetId: "07_porte_entree.png", prompt: "Prompt exact non enregistré au moment de la génération. À compléter avant de considérer la fiche comme traçable.", version: "v1", status: "à documenter", src: "/production/renovation/08_facade_chaux.webp" },
-    { id: "asset-09", fileName: "09_interieur_parquet.png", sceneId: "scene-05", generator: "imagegen", promptType: "génération d’image", referenceAssetId: "08_facade_chaux.png", prompt: "Prompt exact non enregistré au moment de la génération. À compléter avant de considérer la fiche comme traçable.", version: "v1", status: "à documenter", src: "/production/renovation/09_interieur_parquet.webp" },
-    { id: "asset-10", fileName: "10_escalier_pierre.png", sceneId: "scene-06", generator: "imagegen", promptType: "génération d’image", referenceAssetId: "09_interieur_parquet.png", prompt: "Prompt exact non enregistré au moment de la génération. À compléter avant de considérer la fiche comme traçable.", version: "v1", status: "à documenter", src: "/production/renovation/10_escalier_pierre.webp" },
-    { id: "asset-11", fileName: "11_terrasse_jardin.png", sceneId: "scene-06", generator: "imagegen", promptType: "génération d’image", referenceAssetId: "10_escalier_pierre.png", prompt: "Prompt exact non enregistré au moment de la génération. À compléter avant de considérer la fiche comme traçable.", version: "v1", status: "à documenter", src: "/production/renovation/11_terrasse_jardin.webp" },
-    { id: "asset-12", fileName: "12_revelation_finale.png", sceneId: "scene-07", generator: "imagegen", promptType: "génération d’image", referenceAssetId: "11_terrasse_jardin.png", prompt: "Prompt exact non enregistré au moment de la génération. À compléter avant de considérer la fiche comme traçable.", version: "v1", status: "à documenter", src: "/production/renovation/12_revelation_finale.webp" },
-  ];
+  const assets: ProductionAsset[] = RENOVATION_VIDEO_ASSETS.map((asset) => ({ ...asset }));
 
   const stages: ProductionStage[] = PRODUCTION_STAGE_DEFINITIONS.map((definition) => ({
     ...definition,
@@ -187,10 +187,10 @@ export function makeDefaultProductionProject(): ContentProductionProject {
     promise: "Suivre une transformation lisible, étape par étape, jusqu’à la révélation finale.",
     referenceUrl: "Création originale / aucune référence externe",
     rights: "creation-originale",
-    rightsNote: "Images originales du projet. La fiche doit conserver le prompt exact de chaque génération.",
+    rightsNote: "Images originales du projet. La fiche conserve le prompt vidéo exact associé à chaque image.",
     script: "Une maison abandonnée ne se répare pas en un seul geste.\n\nOn commence par vider, sécuriser et comprendre ce qui peut être sauvé. Puis viennent la toiture, les fenêtres et la porte : chaque étape rend la maison un peu plus habitable.\n\nLa façade révèle enfin sa pierre, le jardin reprend sa place, et la maison retrouve une lumière qui était là depuis le début.",
-    storyboardNote: "Déblaiement → toiture → fenêtres → porte → façade → jardin → révélation finale. Plans courts, raccords de matière et gestes humains visibles.",
-    animationNote: "Exporter manuellement chaque image validée vers Vibes. Générer des clips de 4 à 6 secondes avec un mouvement de caméra lent et cohérent. Aucun clic automatisé.",
+    storyboardNote: "Déblaiement → lierre → toiture → fenêtres → porte → façade → intérieur → escalier → terrasse → révélation finale. Plans courts, raccords de matière et gestes humains visibles.",
+    animationNote: "Utiliser chaque image comme référence dans l’outil vidéo choisi depuis le navigateur. Générer des clips de 4 à 6 secondes avec un mouvement de caméra lent et cohérent. Aucun clic automatisé.",
     voiceNote: "Voix off calme, phrases courtes, sous-titres relus dans CapCut. Utiliser uniquement une musique autorisée.",
     voiceChecks: Object.fromEntries(PRODUCTION_VOICE_CHECKS.map((label) => [label, false])),
     capcutNote: "Assembler les clips image-vers-vidéo dans CapCut en 9:16, ajouter voix, sous-titres et musique sous licence. Export manuel.",
@@ -206,6 +206,44 @@ export function makeDefaultProductionProject(): ContentProductionProject {
     assets,
     stages,
     connections,
+  };
+}
+
+export function makeBlankProductionProject(projectId: string, title: string): ContentProductionProject {
+  const defaults = makeDefaultProductionProject();
+  return {
+    ...defaults,
+    projectId: projectId.trim() || "projet-video",
+    title: title.trim() || "Nouveau projet vidéo",
+    updatedAt: new Date().toISOString(),
+    niche: "",
+    editorialLine: "",
+    contentType: "",
+    format: PRODUCTION_FORMATS[0],
+    style: "",
+    audience: "",
+    promise: "",
+    referenceUrl: "",
+    rights: "unknown",
+    rightsNote: "",
+    script: "",
+    storyboardNote: "",
+    animationNote: "",
+    voiceNote: "",
+    voiceChecks: Object.fromEntries(PRODUCTION_VOICE_CHECKS.map((label) => [label, false])),
+    capcutNote: "",
+    qualityChecks: Object.fromEntries(Object.keys(defaults.qualityChecks).map((label) => [label, false])),
+    publicationChannel: "",
+    publicationNote: "",
+    scenes: [],
+    assets: [],
+    stages: defaults.stages.map((stage) => ({
+      ...stage,
+      status: stage.id === "idea" ? "idee" : stage.id === "brief" ? "brief" : "a-verifier",
+      done: false,
+      humanValidated: false,
+    })),
+    connections: defaults.connections,
   };
 }
 
@@ -323,25 +361,34 @@ export function parseContentProductionProject(value: unknown): ContentProduction
 
   const defaultAssets = new Map(defaults.assets.map((asset) => [asset.id, asset]));
   const seenAssetIds = new Set<string>();
-  const assets = value.assets.filter(isRecord).flatMap((asset): ProductionAsset[] => {
+  const parsedAssets = value.assets.filter(isRecord).flatMap((asset): ProductionAsset[] => {
     if (typeof asset.id !== "string" || !asset.id.trim() || typeof asset.fileName !== "string" || !asset.fileName.trim()) return [];
     if (seenAssetIds.has(asset.id)) return [];
     seenAssetIds.add(asset.id);
     const fallback = defaultAssets.get(asset.id);
+    const storedPrompt = typeof asset.prompt === "string" ? asset.prompt : "";
+    const shouldUseDefaultTraceability = Boolean(fallback && (!storedPrompt.trim() || storedPrompt.toLocaleLowerCase().includes("prompt exact non enregistré")));
     const status = typeof asset.status === "string" && ASSET_STATUSES.has(asset.status as AssetStatus) ? asset.status as AssetStatus : fallback?.status || "à documenter";
     return [{
       id: asset.id,
       fileName: asset.fileName,
       sceneId: readString(asset.sceneId, fallback?.sceneId || ""),
       generator: readString(asset.generator, fallback?.generator || "imagegen"),
-      promptType: readString(asset.promptType, fallback?.promptType || "génération d’image"),
-      referenceAssetId: readString(asset.referenceAssetId, fallback?.referenceAssetId || ""),
-      prompt: readString(asset.prompt, fallback?.prompt || ""),
-      version: readString(asset.version, fallback?.version || "v1"),
-      status,
+      promptType: shouldUseDefaultTraceability ? fallback?.promptType || "prompt vidéo" : readString(asset.promptType, fallback?.promptType || "prompt vidéo"),
+      referenceAssetId: shouldUseDefaultTraceability ? fallback?.referenceAssetId || "" : readString(asset.referenceAssetId, fallback?.referenceAssetId || ""),
+      prompt: shouldUseDefaultTraceability ? fallback?.prompt || "" : storedPrompt,
+      version: shouldUseDefaultTraceability ? fallback?.version || "video-v1" : readString(asset.version, fallback?.version || "video-v1"),
+      status: shouldUseDefaultTraceability ? fallback?.status || status : status,
       src: readSafeAssetSrc(asset.src, fallback?.src || "/production/renovation/07_porte_entree.webp"),
     }];
   });
+  const assets = value.projectId === "maison-renovee-verticale"
+    ? [...parsedAssets, ...defaults.assets.filter((asset) => !seenAssetIds.has(asset.id))]
+    : parsedAssets;
+  if (value.projectId === "maison-renovee-verticale") {
+    const assetOrder = new Map(defaults.assets.map((asset, index) => [asset.id, index]));
+    assets.sort((left, right) => (assetOrder.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (assetOrder.get(right.id) ?? Number.MAX_SAFE_INTEGER));
+  }
 
   return {
     ...defaults,
@@ -357,8 +404,8 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     rights: typeof value.rights === "string" && RIGHTS_CHOICES.has(value.rights as RightsChoice) ? value.rights as RightsChoice : defaults.rights,
     qualityChecks: mergeBooleanRecord(defaults.qualityChecks, value.qualityChecks),
     voiceChecks: mergeBooleanRecord(defaults.voiceChecks, value.voiceChecks),
-    scenes: scenes.length ? scenes : defaults.scenes,
-    assets: assets.length ? assets : defaults.assets,
+    scenes,
+    assets,
     stages,
     connections: parseConnections(value.connections, defaults.connections),
   };

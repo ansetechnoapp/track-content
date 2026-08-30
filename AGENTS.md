@@ -28,3 +28,7 @@
 ## Retour d'expérience — 28 août 2026
 
 12 - Adobe Firefly n'est pas un bon choix pour générer des vidéos gratuitement dans ce projet : les essais ont été instables pour l'import des images, le lancement du rendu et l'export du fichier, avec des limites gratuites peu pratiques. Ne pas le prioriser ; préférer Pika, Google Flow ou une autre option gratuite vérifiée, sans jamais ajouter de carte bancaire.
+
+## Règle d’interface du projet
+
+13 - Pour ce projet, toute image, tout prompt ou tout résultat que l’utilisateur doit consulter, copier ou récupérer doit être disponible depuis l’interface web du projet. L’interface doit afficher clairement l’image concernée, son prompt associé et son nom ou son étape, avec une action de copie ou de téléchargement depuis cette même interface. Ne pas demander à l’utilisateur de retrouver ces éléments dans un dossier local, un fichier temporaire, une autre conversation ou un outil externe. Les outils externes ne servent qu’à l’étape de génération ou de montage après la récupération depuis l’interface.

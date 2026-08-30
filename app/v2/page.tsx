@@ -6,7 +6,7 @@ import { requireChatGPTUser } from "../chatgpt-auth";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Content Production Studio · V2",
-  description: "Canvas local pour relier idée, niche, prompts, assets, Vibes, voix, CapCut et publication.",
+  description: "Canvas local pour relier idée, niche, prompts, assets, animation vidéo, voix, CapCut et publication.",
 };
 
 export default async function V2Home() {

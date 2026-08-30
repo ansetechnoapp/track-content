@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeDefaultProductionProject, parseContentProductionProject } from "../app/domain/content-production.ts";
+import { makeBlankProductionProject, makeDefaultProductionProject, parseContentProductionProject } from "../app/domain/content-production.ts";
 
 test("production graph preserves one-to-many and many-to-one connections", () => {
   const project = makeDefaultProductionProject();
@@ -47,4 +47,16 @@ test("production graph parser repairs duplicate connection ids and unsafe asset 
   assert.equal(parsed.scenes.filter((scene) => scene.id === project.scenes[0]?.id).length, 1);
   assert.equal(parsed.assets.filter((asset) => asset.id === project.assets[0]?.id).length, 1);
   assert.equal(parsed.assets[0]?.src, project.assets[0]?.src);
+});
+
+test("new production projects stay blank after parsing", () => {
+  const project = makeBlankProductionProject("nouveau-projet-1", "Mon nouveau projet");
+  const parsed = parseContentProductionProject(project);
+
+  assert.ok(parsed);
+  assert.equal(parsed.title, "Mon nouveau projet");
+  assert.equal(parsed.scenes.length, 0);
+  assert.equal(parsed.assets.length, 0);
+  assert.equal(parsed.niche, "");
+  assert.equal(parsed.rights, "unknown");
 });
