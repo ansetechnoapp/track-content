@@ -63,6 +63,25 @@ synchronisation automatique n’est attendue.
 - `app/features/studio/api-client.ts` : client navigateur.
 - `app/components/creator-studio.tsx` : interface du pipeline.
 
+## Content Production Studio V2
+
+Le canvas de production est accessible sur `/v2`. Il relie, dans un ordre
+manipulable, l’idée, la niche, le type de contenu, le format, les droits, le
+brief, le script, le storyboard, les scènes, le registre des prompts, les
+images, le passage manuel dans Vibes, la voix, CapCut, le contrôle qualité et
+la publication.
+
+La bibliothèque propose des niches et des types extensibles. Chaque asset
+conserve son fichier, sa scène liée, son générateur, sa version, son image de
+référence, son statut et le prompt exact utilisé. Un prompt non retrouvé reste
+explicitement « à documenter » et ne peut pas valider l’étape des prompts.
+
+Les projets du canvas sont sauvegardés dans D1 par utilisateur via
+`app/api/content-production/projects`. Le navigateur conserve aussi un repli
+local gratuit si l’API n’est pas disponible. La synchronisation est déclenchée
+automatiquement après une modification et peut être forcée avec le bouton
+« Sauvegarder ».
+
 ## Production locale à 0 €
 
 Après validation humaine, le montage peut utiliser les outils recensés dans

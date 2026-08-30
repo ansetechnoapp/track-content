@@ -12,14 +12,14 @@ async function render(pathname = "/v2") {
   );
 }
 
-test("server-renders the CapCut Studio V2", async () => {
+test("server-renders the Content Production Studio V2", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
   const html = await response.text();
-  assert.match(html, /CAPCUT STUDIO/i);
-  assert.match(html, /Repérer les paroles et les humains/i);
-  assert.match(html, /Séparer en trois pistes/i);
+  assert.match(html, /CONTENT PRODUCTION STUDIO/i);
+  assert.match(html, /Du premier angle à la publication/i);
+  assert.match(html, /CANVAS DE PRODUCTION/i);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton|Your site is taking shape/i);
 });
 

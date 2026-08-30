@@ -146,3 +146,18 @@ export const studioProjects = sqliteTable("studio_projects", {
   ownerProject: uniqueIndex("idx_studio_projects_owner_project").on(table.ownerUserId, table.projectId),
   ownerUpdated: index("idx_studio_projects_owner_updated").on(table.ownerUserId, table.updatedAt),
 }));
+
+export const contentProductionProjects = sqliteTable("content_production_projects", {
+  ownerUserId: text("owner_user_id").notNull(),
+  projectId: text("project_id").notNull(),
+  title: text("title").notNull(),
+  projectJson: text("project_json").notNull(),
+  status: text("status").notNull().default("idee"),
+  niche: text("niche").notNull().default(""),
+  contentType: text("content_type").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => ({
+  ownerProject: uniqueIndex("idx_content_production_projects_owner_project").on(table.ownerUserId, table.projectId),
+  ownerUpdated: index("idx_content_production_projects_owner_updated").on(table.ownerUserId, table.updatedAt),
+}));

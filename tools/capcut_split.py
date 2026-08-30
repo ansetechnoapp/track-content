@@ -301,10 +301,14 @@ def project_versions(data: dict[str, Any], candidates: Iterable[TimelineCandidat
 
 def effective_version(data: dict[str, Any], candidates: list[TimelineCandidate]) -> AppVersion | None:
     versions = project_versions(data, candidates)
-    installed = installed_capcut_version()
-    if installed:
-        versions.append(installed)
-    return max(versions) if versions else None
+    # The draft's embedded version identifies the JSON schema we are about to
+    # edit. A newer installed CapCut build must not override it: users can
+    # still have older drafts open, and the adapter contract is intentionally
+    # based on the project format. Fall back to the installed version only for
+    # projects that expose no platform version at all.
+    if versions:
+        return max(versions)
+    return installed_capcut_version()
 
 
 def adapter_decision(

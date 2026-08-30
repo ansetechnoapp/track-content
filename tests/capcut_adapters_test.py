@@ -166,6 +166,16 @@ class CapCutAdapterTests(unittest.TestCase):
             after = {path: path.read_bytes() for path in before}
             self.assertEqual(before, after)
 
+    def test_project_version_wins_over_newer_installed_capcut_version(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project_dir = Path(temporary) / "draft"
+            write_mirrored_project(project_dir, make_project(version="9.2.0"))
+            with patch.object(capcut_split, "installed_capcut_version", return_value=capcut_split.AppVersion(9, 3, 0, 3970)):
+                result = capcut_split.build_split_preflight(project_dir, [3_000_000], None, None, False)
+
+            self.assertTrue(result.ok)
+            self.assertEqual(result.report["adapter"], "capcut-windows-9.2.x")
+
     def test_apply_refuses_divergent_mirrors_before_backup(self):
         with tempfile.TemporaryDirectory() as temporary:
             project_dir = Path(temporary) / "draft"
