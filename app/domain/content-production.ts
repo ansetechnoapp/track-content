@@ -237,7 +237,7 @@ function readTimestamp(value: unknown, fallback: string): string {
 }
 
 function readSafeAssetSrc(value: unknown, fallback: string): string {
-  return typeof value === "string" && value.startsWith("/") ? value : fallback;
+  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") ? value : fallback;
 }
 
 function mergeBooleanRecord(defaults: Record<string, boolean>, value: unknown): Record<string, boolean> {
@@ -249,6 +249,7 @@ function parseConnections(value: unknown, fallback: ProductionConnection[]): Pro
   if (!Array.isArray(value)) return fallback;
   const validStageIds = new Set(PRODUCTION_STAGE_DEFINITIONS.map((stage) => stage.id));
   const seenPairs = new Set<string>();
+  const seenIds = new Set<string>();
   return value.flatMap((connection): ProductionConnection[] => {
     if (!isRecord(connection)) return [];
     const sourceStageId = connection.sourceStageId;
@@ -258,8 +259,13 @@ function parseConnections(value: unknown, fallback: ProductionConnection[]): Pro
     const pair = `${sourceStageId}->${targetStageId}`;
     if (seenPairs.has(pair)) return [];
     seenPairs.add(pair);
+    const baseId = readString(connection.id, `connection-${sourceStageId}-${targetStageId}`);
+    let id = baseId;
+    let suffix = 2;
+    while (seenIds.has(id)) id = `${baseId}-${suffix++}`;
+    seenIds.add(id);
     return [{
-      id: readString(connection.id, `connection-${sourceStageId}-${targetStageId}`),
+      id,
       sourceStageId: sourceStageId as ProductionStageId,
       targetStageId: targetStageId as ProductionStageId,
     }];
@@ -300,8 +306,11 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     if (!seenStageIds.has(fallback.id)) stages.push(fallback);
   }
 
+  const seenSceneIds = new Set<string>();
   const scenes = value.scenes.filter(isRecord).flatMap((scene, index): ProductionScene[] => {
     if (typeof scene.id !== "string" || !scene.id.trim()) return [];
+    if (seenSceneIds.has(scene.id)) return [];
+    seenSceneIds.add(scene.id);
     return [{
       id: scene.id,
       order: typeof scene.order === "number" && Number.isFinite(scene.order) ? scene.order : index + 1,
@@ -313,8 +322,11 @@ export function parseContentProductionProject(value: unknown): ContentProduction
   });
 
   const defaultAssets = new Map(defaults.assets.map((asset) => [asset.id, asset]));
+  const seenAssetIds = new Set<string>();
   const assets = value.assets.filter(isRecord).flatMap((asset): ProductionAsset[] => {
     if (typeof asset.id !== "string" || !asset.id.trim() || typeof asset.fileName !== "string" || !asset.fileName.trim()) return [];
+    if (seenAssetIds.has(asset.id)) return [];
+    seenAssetIds.add(asset.id);
     const fallback = defaultAssets.get(asset.id);
     const status = typeof asset.status === "string" && ASSET_STATUSES.has(asset.status as AssetStatus) ? asset.status as AssetStatus : fallback?.status || "à documenter";
     return [{

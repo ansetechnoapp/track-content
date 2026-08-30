@@ -29,3 +29,22 @@ test("production graph parser rejects invalid edges and keeps valid branches", (
   assert.ok(parsed);
   assert.deepEqual(parsed.connections.map((connection) => connection.id), ["valid-a", "valid-b"]);
 });
+
+test("production graph parser repairs duplicate connection ids and unsafe asset urls", () => {
+  const project = makeDefaultProductionProject();
+  const parsed = parseContentProductionProject({
+    ...project,
+    connections: [
+      { id: "same-id", sourceStageId: "idea", targetStageId: "niche" },
+      { id: "same-id", sourceStageId: "idea", targetStageId: "rights" },
+    ],
+    scenes: [project.scenes[0], project.scenes[0]],
+    assets: [{ ...project.assets[0], src: "//example.com/remote.webp" }, project.assets[0]],
+  });
+
+  assert.ok(parsed);
+  assert.deepEqual(parsed.connections.map((connection) => connection.id), ["same-id", "same-id-2"]);
+  assert.equal(parsed.scenes.filter((scene) => scene.id === project.scenes[0]?.id).length, 1);
+  assert.equal(parsed.assets.filter((asset) => asset.id === project.assets[0]?.id).length, 1);
+  assert.equal(parsed.assets[0]?.src, project.assets[0]?.src);
+});
