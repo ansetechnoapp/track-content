@@ -88,6 +88,16 @@ export default function ContentProductionStudio() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    function cancelPendingConnection(event: KeyboardEvent) {
+      if (event.key !== "Escape" || !pendingConnectionSourceId) return;
+      setPendingConnectionSourceId(null);
+      setNotice("Création de lien annulée.");
+    }
+    window.addEventListener("keydown", cancelPendingConnection);
+    return () => window.removeEventListener("keydown", cancelPendingConnection);
+  }, [pendingConnectionSourceId]);
+
+  useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void (async () => {
@@ -268,6 +278,7 @@ export default function ContentProductionStudio() {
     if (existing) {
       setSelectedConnectionId(existing.id);
       setPendingConnectionSourceId(null);
+      setSelectedStageId(targetStageId);
       setNotice("Cette ligne existe déjà. Elle est sélectionnée pour pouvoir être supprimée.");
       return;
     }
@@ -275,6 +286,7 @@ export default function ContentProductionStudio() {
     const targetLabel = project.stages.find((stage) => stage.id === targetStageId)?.shortLabel || targetStageId;
     updateProject({ connections: [...project.connections, { id: `connection-${pendingConnectionSourceId}-${targetStageId}-${Date.now()}`, sourceStageId: pendingConnectionSourceId, targetStageId }] });
     setPendingConnectionSourceId(null);
+    setSelectedStageId(targetStageId);
     setNotice(`Lien ajouté : ${sourceLabel} → ${targetLabel}.`);
   }
 
@@ -363,7 +375,7 @@ export default function ContentProductionStudio() {
       </div>
       <div className="production-hero-actions">
         <label className="production-project-picker">PROJET ACTIF
-          <select value={project.projectId} onChange={(event) => { const nextProject = projects.find((item) => item.projectId === event.target.value); setActiveProjectId(event.target.value); setSelectedStageId("idea"); setSelectedAssetId(nextProject?.assets[0]?.id || ""); }} aria-label="Projet actif">
+            <select value={project.projectId} onChange={(event) => { const nextProject = projects.find((item) => item.projectId === event.target.value); setActiveProjectId(event.target.value); setSelectedStageId("idea"); setSelectedAssetId(nextProject?.assets[0]?.id || ""); setPendingConnectionSourceId(null); setSelectedConnectionId(null); }} aria-label="Projet actif">
             {projects.map((item) => <option key={item.projectId} value={item.projectId}>{item.title}</option>)}
           </select>
         </label>
@@ -409,7 +421,7 @@ export default function ContentProductionStudio() {
                   const source = project.stages.find((stage) => stage.id === connection.sourceStageId);
                   const target = project.stages.find((stage) => stage.id === connection.targetStageId);
                   if (!source || !target) return null;
-                  const path = graphConnectionPath(connection.sourceStageId, connection.targetStageId);
+                  const path = graphConnectionPath(connection.sourceStageId, connection.targetStageId, project.connections, connection.id);
                   const isSelected = selectedConnectionId === connection.id;
                   return <g key={connection.id} className={`production-connection ${isSelected ? "selected" : ""}`} onClick={() => setSelectedConnectionId(connection.id)} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setSelectedConnectionId(connection.id); }}><title>{source.shortLabel} → {target.shortLabel} · cliquer pour sélectionner</title><path className="production-connection-hit" d={path} /><path className="production-connection-line" d={path} markerEnd="url(#production-arrow)" /></g>;
                 })}
@@ -720,16 +732,26 @@ function projectTimestamp(project: ContentProductionProject): number {
   return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
-function graphConnectionPath(sourceStageId: ProductionStageId, targetStageId: ProductionStageId): string {
+function graphConnectionPath(sourceStageId: ProductionStageId, targetStageId: ProductionStageId, connections: ContentProductionProject["connections"], connectionId: string): string {
   const source = GRAPH_POSITIONS[sourceStageId];
   const target = GRAPH_POSITIONS[targetStageId];
+  const outgoing = connections.filter((connection) => connection.sourceStageId === sourceStageId);
+  const incoming = connections.filter((connection) => connection.targetStageId === targetStageId);
+  const outgoingIndex = Math.max(0, outgoing.findIndex((connection) => connection.id === connectionId));
+  const incomingIndex = Math.max(0, incoming.findIndex((connection) => connection.id === connectionId));
   const startX = source.x + GRAPH_NODE_WIDTH;
-  const startY = source.y + GRAPH_NODE_HEIGHT / 2;
+  const startY = source.y + GRAPH_NODE_HEIGHT / 2 + graphFanOffset(outgoing.length, outgoingIndex);
   const endX = target.x;
-  const endY = target.y + GRAPH_NODE_HEIGHT / 2;
+  const endY = target.y + GRAPH_NODE_HEIGHT / 2 + graphFanOffset(incoming.length, incomingIndex);
   const direction = endX >= startX ? 1 : -1;
   const bend = Math.max(46, Math.min(126, Math.abs(endX - startX) * 0.42));
   return `M ${startX} ${startY} C ${startX + bend * direction} ${startY}, ${endX - bend * direction} ${endY}, ${endX} ${endY}`;
+}
+
+function graphFanOffset(count: number, index: number): number {
+  if (count <= 1 || index < 0) return 0;
+  const spacing = count >= 4 ? 16 : 20;
+  return (index - (count - 1) / 2) * spacing;
 }
 
 function statusForStage(stageId: ProductionStageId): ProductionStage["status"] {
