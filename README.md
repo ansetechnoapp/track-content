@@ -11,18 +11,31 @@ L’architecture et la feuille de route sont documentées dans
 [`ARCHITECTURE.md`](./ARCHITECTURE.md). Les outils vidéo retenus doivent rester
 compatibles avec le budget de 0 € et sont listés dans
 [`OUTILS_VIDEO_OPEN_SOURCE.md`](./OUTILS_VIDEO_OPEN_SOURCE.md).
+La comparaison des logiciels de montage, des formats d’échange et du workflow
+OTIO est conservée dans [`INTEROPERABILITE_MONTAGE_VIDEO.md`](./INTEROPERABILITE_MONTAGE_VIDEO.md).
 
 ## Prerequisites
 
 - Node.js `>=22.13.0`
+- Python `3.13` uniquement pour les outils vidéo isolés (`.venv-otio` et
+  éventuellement `.venv-ina-speech`)
+- FFmpeg local ou le binaire `ffmpeg-static` inclus pour les traitements vidéo locaux
+- Kdenlive ou un éditeur compatible pour le montage final, installé séparément sur Windows
 
 ## Quick Start
 
 ```bash
-npm install
-npm run dev
-npm run build
+pnpm install --frozen-lockfile
+pnpm run video:setup-kdenlive
+pnpm run video:setup-otio
+pnpm run video:check
+pnpm run dev
+pnpm run build
 ```
+
+`video:setup-otio` installe gratuitement OpenTimelineIO dans un environnement
+Python local au projet. Il ne modifie pas le Python global. `video:check`
+vérifie Kdenlive, FFmpeg et OpenTimelineIO avant un export de timeline.
 
 Le projet inclut `wrangler.jsonc` pour le Worker et son déclencheur gratuit
 quotidien. Les bindings déclarés dans `.openai/hosting.json` restent simulés
@@ -127,23 +140,26 @@ or enforce explicit server-side membership or allowlist checks.
 Use SIWC for account pages, user-specific dashboards, saved records, and write
 actions tied to the current ChatGPT user. Leave public content anonymous.
 
-During `npm run dev`, requests served from `localhost` use a synthetic local
+During `pnpm run dev`, requests served from `localhost` use a synthetic local
 development identity so the dashboard can be tested without the hosted
 ChatGPT sign-in flow. This fallback is disabled in production; hosted requests
 still require the injected identity headers above.
 
 ## Useful Commands
 
-- `npm run dev`: start local development
-- `npm run dev` démarre aussi les services locaux FFmpeg/whisper.cpp nécessaires au nettoyeur de paroles sur `127.0.0.1:8789`.
-- `npm run dev:app` démarre uniquement l’interface ; le nettoyeur de paroles restera indisponible tant que `npm run speech:server` n’est pas lancé dans un autre terminal.
-- Le nettoyeur fonctionne en mode « parole uniquement » : Silero VAD et Whisper.cpp doivent confirmer une voix humaine ; musique, ambiance, bruit et transcriptions ambiguës sont conservés.
-- `npm run build`: verify the vinext build output
-- `npm run typecheck`: vérifier les types TypeScript
-- `npm test`: construire puis exécuter les tests de rendu, API et parsing local
-- `npm run db:generate`: generate Drizzle migrations after schema changes
-- `npm run schedule:dev`: démarrer le Worker local avec le support des événements planifiés
-- `npm run schedule:types`: régénérer les types Wrangler si le binding Cloudflare change
+- `pnpm run dev`: start local development
+- `pnpm run dev` démarre aussi les services locaux FFmpeg/inaSpeechSegmenter/whisper.cpp nécessaires au nettoyeur de paroles sur `127.0.0.1:8789`. Si `.venv-ina-speech` n’est pas encore complet, le moteur existant reste utilisable et le filtre INA s’active automatiquement dès que l’environnement Python 3.13 est disponible.
+- `pnpm run dev:app` démarre uniquement l’interface ; le nettoyeur de paroles restera indisponible tant que `pnpm run speech:server` n’est pas lancé dans un autre terminal.
+- `pnpm run speech:setup` prépare l’environnement Python 3.13 CPU de `inaSpeechSegmenter` ; l’installation peut télécharger plusieurs centaines de Mo de dépendances TensorFlow.
+- Le nettoyeur prépare le montage : inaSpeechSegmenter classe parole/musique/bruit, puis Silero VAD et Whisper.cpp confirment les voix à proposer à la suppression ; musique, ambiance, bruit et transcriptions ambiguës restent protégés. L’export produit trois groupes OTIO alignés : version complète segmentée, passages parlés à supprimer et passages sans parole à conserver.
+- Chaque vidéo importée par le nettoyeur devient un projet local indépendant dans `work/speech-projects/<project-id>/` avec sa source, `project.json`, les réglages, l’analyse et les décisions. Le dernier projet actif est restauré après un rechargement ; « Réinitialiser le projet » le retire de la reprise automatique sans supprimer automatiquement les fichiers locaux.
+- Après validation, l’export télécharge un pack `.zip` contenant `timeline-kdenlive.otio`, une timeline OTIO portable, `timeline.otioz`, le média source, un `preview.mp4`, `subtitles.srt`, les décisions, le manifeste et un README. Le MP4 est un aperçu éditorial ; les titres, effets et l’export final restent dans Kdenlive ou l’éditeur choisi.
+- `pnpm run build`: verify the vinext build output
+- `pnpm run typecheck`: vérifier les types TypeScript
+- `pnpm test`: construire puis exécuter les tests de rendu, API et parsing local
+- `pnpm run db:generate`: generate Drizzle migrations after schema changes
+- `pnpm run schedule:dev`: démarrer le Worker local avec le support des événements planifiés
+- `pnpm run schedule:types`: régénérer les types Wrangler si le binding Cloudflare change
 
 ## Learn More
 

@@ -1,0 +1,38 @@
+---
+type: index
+area: ideas
+status: organized
+created: 2026-08-28
+tags:
+  - contenu/idees
+  - provenance/brouillon
+---
+
+# Idées issues des brouillons
+
+Cette page rassemble les pistes extraites de `arbreDePenserBroullion`. Elles restent à sélectionner, vérifier et transformer en concepts originaux avant production.
+
+## Niches et formats
+
+- [[01_IDEES/Idée - Finance simplifiée et storytelling visuel|Finance simplifiée et storytelling visuel]]
+- [[01_IDEES/Idée - Compagnon de nuit et ambiance creepy|Compagnon de nuit et ambiance creepy]]
+- [[01_IDEES/Idée - Bricolage et artisanat|Bricolage et artisanat]]
+- [[01_IDEES/Idée - Actualités célébrités et buzz|Actualités, célébrités et buzz]]
+- [[01_IDEES/Idée - Histoire armée et patriotisme|Histoire, armée et patriotisme]]
+- [[01_IDEES/Idée - Réactions comiques et pop culture|Réactions comiques et pop culture]]
+- [[01_IDEES/Idée - Pères et filles|Pères et filles — Girl Dad]]
+- [[01_IDEES/Idée - Téléréalité pour apprendre le code|Téléréalité pour apprendre le code]]
+- [[01_IDEES/Idée - Mathématiques et futurs métiers|Mathématiques et futurs métiers]]
+
+## Prochaine décision
+
+1. Choisir une seule piste prioritaire.
+2. Vérifier les faits, la demande et les droits des références.
+3. Créer un angle propre puis une fiche dans [[_templates/Template - Idée|le modèle d’idée]].
+4. Passer au script seulement après validation de l’angle.
+
+## Sources classées
+
+- [[03_RECHERCHE/Recherche - Monétisation TikTok et retraits|Monétisation TikTok et retraits]]
+- [[03_RECHERCHE/Recherche - Références vidéo à analyser|Références vidéo à analyser]]
+- [[03_RECHERCHE/Recherche - Chaînes YouTube à surveiller|Chaînes YouTube à surveiller]]

@@ -15,7 +15,7 @@ Ce fichier rassemble l’analyse de la machine et les outils gratuits/open sourc
 ### Logiciels déjà présents
 
 - Node.js 22.23.2
-- npm 11.4.1
+- pnpm 10.25.0 (gestionnaire autorisé pour ce projet)
 - Python 3.14.0
 - Git 2.55.0
 - Docker 29.6.2
@@ -67,12 +67,13 @@ La limite principale est l’absence de carte graphique dédiée. La RAM est suf
 | Besoin | Outils | Utilité |
 |---|---|---|
 | Montage vidéo | **Kdenlive**, Shotcut, OpenShot | Assembler les scènes, couper, ajouter musique et effets |
-| Conversion et export | **FFmpeg**, HandBrake | Convertir, compresser et produire les MP4 |
+| Analyse et contrôle média | **FFmpeg**, FFprobe | Lire les médias, extraire l’audio et contrôler les fichiers avant Kdenlive |
 | Enregistrement d’écran | **OBS Studio** | Capturer l’écran, une webcam ou une présentation |
 | Animation programmée | **Motion Canvas**, Manim Community | Créer des animations avec TypeScript ou Python |
 | Animation React | Remotion | Générer des vidéos avec React ; licence spéciale à respecter |
 | Sous-titres | **Subtitle Edit** | Créer, corriger et synchroniser les sous-titres |
 | Transcription locale | **whisper.cpp**, Vosk | Transformer la voix en texte sans abonnement |
+| Classification audio | **inaSpeechSegmenter** | Classer localement les zones en parole, musique, bruit ou silence avant la confirmation Whisper ; utiliser un environnement Python 3.13 CPU |
 | Voix synthétique | **Piper TTS**, eSpeak NG | Générer une narration locale ; vérifier la licence des voix |
 | Nettoyage audio | **Audacity** | Enregistrer, nettoyer et améliorer la voix |
 | Images et miniatures | **GIMP**, Krita | Retoucher les images et créer les miniatures YouTube |
@@ -92,6 +93,7 @@ Ces outils ne remplacent pas Kdenlive, FFmpeg ou Subtitle Edit. Ils servent surt
 |---|---|---|
 | Découpe rapide | **LosslessCut** | Faire un premier tri, extraire des passages et fusionner des clips sans réencodage dans la plupart des cas ; cela économise du temps, de l’espace disque et évite une perte de qualité. |
 | Suppression des silences | **Auto-Editor CLI** | Détecter et retirer automatiquement les silences ou les passages immobiles ; exporter une timeline compatible avec Kdenlive. Utiliser la version en ligne de commande : l’interface graphique associée n’est pas entièrement open source. |
+| Classification parole/musique/bruit | **inaSpeechSegmenter** | Protéger la musique et l’ambiance avant la confirmation Whisper ; utiliser `.venv-ina-speech` avec Python 3.13 en mode CPU. |
 | Détection des changements de scène | **PySceneDetect** | Repérer les coupes, produire une liste de timecodes et découper une longue vidéo avec FFmpeg ; adapté à un usage CPU ponctuel. |
 | Inspection des fichiers | **MediaInfo** | Vérifier codec, résolution, fréquence d’images, débit, pistes audio et sous-titres avant un montage ou un export. |
 | Traitement d’images par lots | **ImageMagick** | Redimensionner les images, créer plusieurs variantes de miniatures, convertir des formats et préparer des fonds pour les vidéos verticales. |
@@ -106,6 +108,11 @@ Ces outils ne remplacent pas Kdenlive, FFmpeg ou Subtitle Edit. Ils servent surt
 - **À ajouter en premier** : LosslessCut, MediaInfo, PySceneDetect et FFsubsync.
 - **À ajouter ensuite** : Auto-Editor CLI, ImageMagick et QPrompt, selon le type de vidéos produit.
 - **À garder en option** : Natron, MKVToolNix et Tesseract OCR.
+
+`inaSpeechSegmenter` est utilisé comme filtre parole/musique/bruit du nettoyeur
+de paroles, avant `whisper.cpp`. Il ne remplace pas Whisper : une zone classée
+comme parole doit encore être confirmée par le VAD et la transcription avant
+d’être supprimée.
 
 ### Liens officiels
 
@@ -158,12 +165,13 @@ Ces outils restent gratuits et utilisables localement. Ils complètent le workfl
 4. Faire un premier tri rapide avec LosslessCut et, si utile, supprimer les silences avec Auto-Editor CLI.
 5. Créer les animations avec Motion Canvas ou Manim.
 6. Utiliser FFmpeg pour générer les éléments vidéo et PySceneDetect pour repérer les scènes.
-7. Monter la vidéo finale dans Kdenlive.
-8. Enregistrer ou nettoyer la voix avec Audacity.
-9. Générer les sous-titres avec whisper.cpp, les recaler avec FFsubsync si nécessaire, puis les corriger dans Subtitle Edit.
-10. Vérifier les caractéristiques du fichier avec MediaInfo avant l’export final.
-11. Créer la miniature avec GIMP, Inkscape ou ImageMagick.
-12. Publier manuellement sur YouTube et TikTok.
+7. Pour le nettoyeur de paroles, classer l’audio avec inaSpeechSegmenter, confirmer les zones parlées avec Silero VAD + whisper.cpp, puis exporter les décisions dans une timeline OTIO.
+8. Réaliser les coupes, le montage final et l’export MP4 dans Kdenlive.
+9. Enregistrer ou nettoyer la voix avec Audacity.
+10. Générer les sous-titres avec whisper.cpp, les recaler avec FFsubsync si nécessaire, puis les corriger dans Subtitle Edit.
+11. Vérifier les caractéristiques du fichier avec MediaInfo avant l’export final.
+12. Créer la miniature avec GIMP, Inkscape ou ImageMagick.
+13. Publier manuellement sur YouTube et TikTok.
 
 ## 5. Ordre d'installation conseillé
 
@@ -180,15 +188,16 @@ Ces outils restent gratuits et utilisables localement. Ils complètent le workfl
 11. Audacity
 12. Subtitle Edit
 13. whisper.cpp
-14. FFsubsync
-15. PySceneDetect
-16. ImageMagick
-17. Joplin, pour organiser les scripts et les idées
-18. QPrompt, si une narration avec lecture de script est prévue
-19. Auto-Editor CLI, après validation sur de courtes vidéos
-20. Motion Canvas
-21. Manim Community
-22. OpenToonz, uniquement si une animation 2D avancée est nécessaire
+14. inaSpeechSegmenter dans `.venv-ina-speech` avec Python 3.13 CPU
+15. FFsubsync
+16. PySceneDetect
+17. ImageMagick
+18. Joplin, pour organiser les scripts et les idées
+19. QPrompt, si une narration avec lecture de script est prévue
+20. Auto-Editor CLI, après validation sur de courtes vidéos
+21. Motion Canvas
+22. Manim Community
+23. OpenToonz, uniquement si une animation 2D avancée est nécessaire
 
 Natron, MKVToolNix et Tesseract OCR peuvent être installés plus tard uniquement si un besoin concret apparaît.
 
@@ -204,8 +213,9 @@ Une vérification des projets officiels confirme que les compléments suivants p
 | **Subtitle Edit** | Relire et corriger localement une transcription, voir la waveform et repérer des changements de plan. | À utiliser avant publication lorsque la timeline comporte des segments incertains. |
 | **LosslessCut** | Faire une pré-découpe rapide sans réencodage quand le format le permet. | Choix déclaratif dans le mode renforcé : la pré-découpe reste manuelle pour préserver la rapidité et éviter un second réencodage. |
 | **RNNoise** | Réduire certains bruits de fond avant une nouvelle analyse audio. | Secours uniquement pour les prises très bruyantes ; ne pas l’appliquer par défaut, car il peut modifier l’audio. |
+| **inaSpeechSegmenter** | Classer les zones en parole, musique, bruit ou silence avant Whisper. | Filtre actif dès que `.venv-ina-speech` est installé avec Python 3.13 CPU ; les zones non parlées restent protégées. |
 
-Sources officielles consultées : [PySceneDetect](https://www.scenedetect.com/docs/latest/), [MediaInfo](https://mediaarea.net/MediaInfo), [FFsubsync](https://github.com/smacke/ffsubsync), [Subtitle Edit](https://github.com/SubtitleEdit/subtitleedit), [LosslessCut](https://github.com/mifi/lossless-cut) et [RNNoise](https://github.com/xiph/rnnoise). Dans l’interface, le mode **Rapide** conserve le moteur **whisper.cpp + Silero VAD + FFmpeg** sans assistants supplémentaires. Le mode **Contrôle renforcé** permet d’activer MediaInfo, PySceneDetect, FFsubsync, OpenCV et la déclaration d’une pré-découpe LosslessCut ; chaque assistant renvoie un état utilisé, indisponible ou non sélectionné. Rien ne s’installe automatiquement et aucune vidéo ne quitte l’ordinateur.
+Sources officielles consultées : [PySceneDetect](https://www.scenedetect.com/docs/latest/), [MediaInfo](https://mediaarea.net/MediaInfo), [FFsubsync](https://github.com/smacke/ffsubsync), [Subtitle Edit](https://github.com/SubtitleEdit/subtitleedit), [LosslessCut](https://github.com/mifi/lossless-cut), [RNNoise](https://github.com/xiph/rnnoise) et [inaSpeechSegmenter](https://github.com/ina-foss/inaSpeechSegmenter). Dans l’interface, le moteur **inaSpeechSegmenter + whisper.cpp + Silero VAD + FFmpeg** protège les zones classées musique, bruit ou silence avant la suppression. Rien ne s’installe automatiquement et aucune vidéo ne quitte l’ordinateur.
 
 Pour Manim, utiliser de préférence un environnement Python 3.12 séparé plutôt que Python 3.14, car certaines dépendances peuvent ne pas encore fonctionner correctement avec Python 3.14.
 

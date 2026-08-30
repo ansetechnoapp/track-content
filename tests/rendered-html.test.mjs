@@ -2,24 +2,24 @@ import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 import test from "node:test";
 
-async function render() {
+async function render(pathname = "/v2") {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   const { default: worker } = await import(workerUrl.href);
   return worker.fetch(
-    new Request("http://localhost/", { headers: { accept: "text/html", "oai-authenticated-user-id": "test-user", "oai-authenticated-user-email": "test@example.com" } }),
+    new Request(`http://localhost${pathname}`, { headers: { accept: "text/html", "oai-authenticated-user-id": "test-user", "oai-authenticated-user-email": "test@example.com" } }),
     { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
     { waitUntil() {}, passThroughOnException() {} },
   );
 }
 
-test("server-renders the Track / Content dashboard", async () => {
+test("server-renders the Content Production Studio V2", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
   const html = await response.text();
-  assert.match(html, /Track \/ Content/i);
-  assert.match(html, /Vidéos publiées/);
-  assert.match(html, /Chercher une niche/);
+  assert.match(html, /CONTENT PRODUCTION STUDIO/i);
+  assert.match(html, /Du premier angle à la publication/i);
+  assert.match(html, /CANVAS DE PRODUCTION/i);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton|Your site is taking shape/i);
 });
 
@@ -30,7 +30,7 @@ test("starter preview infrastructure is removed from the finished site", async (
     readFile(new URL("../package.json", import.meta.url), "utf8"),
     readFile(new URL("../.openai/hosting.json", import.meta.url), "utf8"),
   ]);
-  assert.match(page, /TrackDashboard/);
+  assert.match(page, /redirect\(["']\/v2["']\)/);
   assert.match(layout, /Track \/ Content/);
   assert.doesNotMatch(page, /SkeletonPreview|codex-preview/);
   assert.doesNotMatch(packageJson, /react-loading-skeleton/);

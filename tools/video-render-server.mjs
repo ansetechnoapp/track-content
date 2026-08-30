@@ -1,29 +1,44 @@
 #!/usr/bin/env node
 
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import ffmpegStatic from "ffmpeg-static";
 import { createContactSheets } from "./contact-sheet-service.mjs";
+import { runLocalCommand } from "./local-process.mjs";
+import { applyLocalCors, isAllowedOrigin, localCorsHeaders } from "./local-security.mjs";
 
 const PORT = Number.parseInt(process.env.TRACK_VIDEO_PORT || "8788", 10);
 const ALLOWED_DURATIONS = new Set([15, 30, 45, 60]);
 const MAX_INPUT_BYTES = 250 * 1024 * 1024;
+const MAX_REQUEST_BYTES = MAX_INPUT_BYTES + 16 * 1024 * 1024;
+const MAX_OUTPUT_BYTES = 400 * 1024 * 1024;
+const COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_VIDEO_TIMEOUT_MS || String(10 * 60 * 1000), 10);
+const OUTPUT_WIDTH = 1080;
+const OUTPUT_HEIGHT = 1920;
+const FOREGROUND_HEIGHT = 608;
+const FOREGROUND_TOP = Math.round((OUTPUT_HEIGHT - FOREGROUND_HEIGHT) / 2);
+let activeJobs = 0;
+let healthCache = { expiresAt: 0, status: 503, body: "" };
 
 function canRun(command) {
-  const result = spawnSync(command, ["-version"], { stdio: "ignore", windowsHide: true });
+  const result = spawnSync(command, ["-version"], { stdio: "ignore", windowsHide: true, timeout: 5000 });
   return !result.error && result.status === 0;
 }
 
 function resolveFfmpegCommand() {
+  if (ffmpegStatic && canRun(ffmpegStatic)) return ffmpegStatic;
   if (canRun("ffmpeg")) return "ffmpeg";
-  throw new Error("FFmpeg est introuvable dans le PATH Windows.");
+  throw new Error("FFmpeg est introuvable. Consultez OUTILS_VIDEO_OPEN_SOURCE.md pour l’installation gratuite et locale.");
 }
 
 function chooseVideoCodec(command) {
-  const result = spawnSync(command, ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true });
+  const result = spawnSync(command, ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true, timeout: 10000 });
   const encoders = `${result.stdout || ""}\n${result.stderr || ""}`;
   if (/\blibx264\b/.test(encoders)) return "libx264";
   if (/\bh264_mf\b/.test(encoders)) return "h264_mf";
@@ -33,20 +48,43 @@ function chooseVideoCodec(command) {
 function buildFilter() {
   return [
     "[0:v]split=2[bgsrc][fgsrc]",
-    "[bgsrc]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,gblur=sigma=24[bg]",
-    "[fgsrc]scale=720:404:force_original_aspect_ratio=decrease,pad=720:405:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[fg]",
-    "[bg][fg]overlay=0:437,drawtext=textfile=hook.txt:fontcolor=white:fontsize=34:borderw=3:bordercolor=black:x=(w-text_w)/2:y=56:enable='between(t,0,3)'[v]",
+    `[bgsrc]scale=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT}:force_original_aspect_ratio=increase,crop=${OUTPUT_WIDTH}:${OUTPUT_HEIGHT},gblur=sigma=30[bg]`,
+    `[fgsrc]scale=${OUTPUT_WIDTH}:${FOREGROUND_HEIGHT}:force_original_aspect_ratio=decrease,pad=${OUTPUT_WIDTH}:${FOREGROUND_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[fg]`,
+    `[bg][fg]overlay=0:${FOREGROUND_TOP},drawtext=textfile=hook.txt:fontcolor=white:fontsize=48:borderw=4:bordercolor=black:x=(w-text_w)/2:y=84:enable='between(t,0,3)'[v]`,
   ].join(";");
 }
 
-function runFfmpeg(command, args, cwd) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
-    let stderr = "";
-    child.stderr.on("data", (chunk) => { stderr = `${stderr}${chunk.toString()}`.slice(-6000); });
-    child.on("error", reject);
-    child.on("exit", (code) => code === 0 ? resolve() : reject(new Error(`FFmpeg a échoué (${code ?? "code inconnu"}). ${stderr.trim()}`)));
+async function runFfmpeg(command, args, cwd) {
+  const result = await runLocalCommand(command, args, { cwd, timeoutMs: COMMAND_TIMEOUT_MS, maxStderrBytes: 6000 });
+  if (result.code !== 0) throw new Error(`FFmpeg a échoué (${result.code ?? "code inconnu"}). ${result.stderr.trim()}`);
+}
+
+function operationErrorStatus(error, fallback) {
+  if (error?.code === "ETIMEDOUT") return 504;
+  if (error?.code === "ABORT_ERR") return 499;
+  return fallback;
+}
+
+async function validateRenderedVideo(command, outputPath) {
+  const probe = spawnSync(command, ["-hide_banner", "-i", outputPath], { encoding: "utf8", windowsHide: true, timeout: 30_000 });
+  if (probe.error) throw new Error(`Le rendu ne peut pas être inspecté : ${probe.error.message}`);
+  const output = `${probe.stdout || ""}\n${probe.stderr || ""}`;
+  const dimensions = output.match(/Video:[^\r\n]*?(\d{3,5})x(\d{3,5})/i);
+  if (!dimensions || Number(dimensions[1]) !== OUTPUT_WIDTH || Number(dimensions[2]) !== OUTPUT_HEIGHT) {
+    throw new Error(`Le rendu produit une résolution inattendue (attendu ${OUTPUT_WIDTH}×${OUTPUT_HEIGHT}).`);
+  }
+  const decoded = await runLocalCommand(command, ["-hide_banner", "-loglevel", "error", "-i", outputPath, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"], {
+    timeoutMs: 30_000,
+    maxStderrBytes: 4000,
   });
+  if (decoded.code !== 0) throw new Error(`Le rendu produit une image illisible : ${decoded.stderr.trim()}`);
+}
+
+function isVideoUpload(uploaded) {
+  return uploaded instanceof File && (
+    uploaded.type.startsWith("video/")
+    || /\.(mp4|mov|m4v|avi|mkv|webm|mpeg|mpg|wmv|ts)$/i.test(String(uploaded.name || ""))
+  );
 }
 
 async function render(request) {
@@ -56,7 +94,7 @@ async function render(request) {
     const uploaded = formData.get("video");
     if (!(uploaded instanceof File)) return Response.json({ error: "Sélectionnez une vidéo locale." }, { status: 400 });
     if (uploaded.size > MAX_INPUT_BYTES) return Response.json({ error: "La vidéo doit faire moins de 250 Mo." }, { status: 413 });
-    if (!uploaded.type.startsWith("video/")) return Response.json({ error: "Le fichier sélectionné n’est pas une vidéo." }, { status: 400 });
+    if (!isVideoUpload(uploaded)) return Response.json({ error: "Le fichier sélectionné n’est pas une vidéo." }, { status: 400 });
 
     const duration = Number.parseInt(String(formData.get("duration") || "45"), 10);
     if (!ALLOWED_DURATIONS.has(duration)) return Response.json({ error: "Durée invalide. Choisissez 15, 30, 45 ou 60 secondes." }, { status: 400 });
@@ -68,16 +106,21 @@ async function render(request) {
     tempDir = await mkdtemp(path.join(os.tmpdir(), "track-content-video-"));
     const inputPath = path.join(tempDir, "source.mp4");
     const outputPath = path.join(tempDir, "vertical.mp4");
-    await writeFile(inputPath, Buffer.from(await uploaded.arrayBuffer()));
+    await pipeline(Readable.fromWeb(uploaded.stream()), createWriteStream(inputPath));
     await writeFile(path.join(tempDir, "hook.txt"), hook, "utf8");
     await runFfmpeg(command, [
       "-hide_banner", "-loglevel", "error", "-y", "-i", inputPath,
       "-filter_complex", buildFilter(),
-      "-map", "[v]", "-map", "0:a?", "-t", String(duration), "-r", "30",
-      "-c:v", codec, "-b:v", codec === "mpeg4" ? "5M" : "8M",
-      ...(codec === "libx264" ? ["-preset", "veryfast"] : []),
-      "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", outputPath,
+      "-map", "[v]", "-map", "0:a:0?", "-t", String(duration), "-r", "30", "-fps_mode", "cfr",
+      "-c:v", codec,
+      ...(codec === "libx264"
+        ? ["-preset", "medium", "-crf", "18", "-maxrate", "16M", "-bufsize", "32M"]
+        : ["-b:v", codec === "mpeg4" ? "8M" : "12M"]),
+      "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", outputPath,
     ], tempDir);
+    const outputStats = await stat(outputPath);
+    if (!outputStats.size || outputStats.size > MAX_OUTPUT_BYTES) throw new Error("Le fichier vidéo produit dépasse la limite autorisée.");
+    await validateRenderedVideo(command, outputPath);
     const output = await readFile(outputPath);
     return new Response(new Uint8Array(output), {
       headers: {
@@ -88,27 +131,33 @@ async function render(request) {
       },
     });
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message.slice(0, 1200) : "Le rendu vidéo a échoué." }, { status: 500 });
+    return Response.json({ error: error instanceof Error ? error.message.slice(0, 1200) : "Le rendu vidéo a échoué." }, { status: operationErrorStatus(error, 500) });
   } finally {
     if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
 async function renderContactSheets(request) {
-  const formData = await request.formData();
-  const uploaded = formData.get("video");
-  if (!(uploaded instanceof File)) return Response.json({ error: "Sélectionnez une vidéo locale." }, { status: 400 });
-  if (uploaded.size > MAX_INPUT_BYTES) return Response.json({ error: "La vidéo doit faire moins de 250 Mo." }, { status: 413 });
-  if (!uploaded.type.startsWith("video/") && !/\.(mp4|mov|m4v|avi|mkv|webm|mpeg|mpg|wmv|ts)$/i.test(String(uploaded.name || ""))) {
-    return Response.json({ error: "Le fichier sélectionné n’est pas une vidéo." }, { status: 400 });
-  }
-  const mode = String(formData.get("mode") || "interval");
-  const intervalSeconds = Number(formData.get("intervalSeconds") || "2");
+  let uploadDirectory = null;
   try {
-    const result = await createContactSheets({ input: Buffer.from(await uploaded.arrayBuffer()), mode, intervalSeconds });
+    const formData = await request.formData();
+    const uploaded = formData.get("video");
+    if (!(uploaded instanceof File)) return Response.json({ error: "Sélectionnez une vidéo locale." }, { status: 400 });
+    if (uploaded.size > MAX_INPUT_BYTES) return Response.json({ error: "La vidéo doit faire moins de 250 Mo." }, { status: 413 });
+    if (!isVideoUpload(uploaded)) return Response.json({ error: "Le fichier sélectionné n’est pas une vidéo." }, { status: 400 });
+    const mode = String(formData.get("mode") || "interval");
+    const intervalSeconds = Number(formData.get("intervalSeconds") || "2");
+    const capturesPerSheet = Number(formData.get("capturesPerSheet") || "6");
+    const sourceName = String(formData.get("sourceName") || uploaded.name || "rush vidéo");
+    uploadDirectory = await mkdtemp(path.join(os.tmpdir(), "track-content-contact-upload-"));
+    const inputPath = path.join(uploadDirectory, "source-video");
+    await pipeline(Readable.fromWeb(uploaded.stream()), createWriteStream(inputPath));
+    const result = await createContactSheets({ inputPath, mode, intervalSeconds, capturesPerSheet, sourceName });
     return Response.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message.slice(0, 1600) : "La création des captures a échoué." }, { status: 422 });
+    return Response.json({ error: error instanceof Error ? error.message.slice(0, 1600) : "La création des captures a échoué." }, { status: operationErrorStatus(error, 422) });
+  } finally {
+    if (uploadDirectory) await rm(uploadDirectory, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -118,27 +167,59 @@ function toWebRequest(request) {
 }
 
 function addCorsHeaders(response, origin) {
-  response.headers.set("Access-Control-Allow-Origin", origin || "*");
-  response.headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
-  response.headers.set("Access-Control-Allow-Headers", "Content-Type");
-  response.headers.set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length");
-  return response;
+  return applyLocalCors(response, { get: (name) => name === "origin" ? origin : null }, "POST, OPTIONS", "Content-Disposition, Content-Length");
 }
 
 const server = createServer(async (request, response) => {
+  if (!isAllowedOrigin(request.headers)) {
+    response.writeHead(403, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "POST, OPTIONS") });
+    response.end(JSON.stringify({ error: "Origine locale non autorisée." }));
+    return;
+  }
   if (request.method === "OPTIONS") {
-    response.writeHead(204, { "Access-Control-Allow-Origin": request.headers.origin || "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" });
+    response.writeHead(204, localCorsHeaders(request.headers, "POST, OPTIONS"));
     response.end();
     return;
   }
-  if (request.method !== "POST" || !["/api/video/render", "/api/video/contact-sheet"].includes(request.url || "")) {
+  const pathname = new URL(request.url || "/", "http://127.0.0.1").pathname;
+  if (request.method === "GET" && pathname === "/health") {
+    if (Date.now() >= healthCache.expiresAt) {
+      let ffmpegReady = false;
+      try { ffmpegReady = Boolean(resolveFfmpegCommand()); } catch { ffmpegReady = false; }
+      healthCache = {
+        expiresAt: Date.now() + 5000,
+        status: ffmpegReady ? 200 : 503,
+        body: JSON.stringify({ service: "video-render", ready: ffmpegReady, output: { width: OUTPUT_WIDTH, height: OUTPUT_HEIGHT, fps: 30 }, activeJobs }),
+      };
+    }
+    const result = addCorsHeaders(new Response(healthCache.body, { status: healthCache.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } }), request.headers.origin);
+    response.statusCode = result.status;
+    result.headers.forEach((value, key) => response.setHeader(key, value));
+    response.end(Buffer.from(await result.arrayBuffer()));
+    return;
+  }
+  if (request.method !== "POST" || !["/api/video/render", "/api/video/contact-sheet"].includes(pathname)) {
     response.writeHead(404, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ error: "Route vidéo introuvable." }));
     return;
   }
+  if (activeJobs >= 1) {
+    const headers = { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "POST, OPTIONS") };
+    response.writeHead(429, headers);
+    response.end(JSON.stringify({ error: "Un autre rendu vidéo est déjà en cours. Réessayez après sa fin." }));
+    return;
+  }
+  const contentLength = Number(request.headers["content-length"] || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
+    const headers = { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "POST, OPTIONS") };
+    response.writeHead(413, headers);
+    response.end(JSON.stringify({ error: "La requête vidéo dépasse la limite de 250 Mo." }));
+    return;
+  }
+  activeJobs += 1;
   try {
     const result = addCorsHeaders(
-      request.url === "/api/video/contact-sheet"
+      pathname === "/api/video/contact-sheet"
         ? await renderContactSheets(toWebRequest(request))
         : await render(toWebRequest(request)),
       request.headers.origin,
@@ -147,8 +228,10 @@ const server = createServer(async (request, response) => {
     result.headers.forEach((value, key) => response.setHeader(key, value));
     response.end(Buffer.from(await result.arrayBuffer()));
   } catch (error) {
-    response.writeHead(500, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": request.headers.origin || "*" });
+    response.writeHead(error?.code === "ETIMEDOUT" ? 504 : 500, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "POST, OPTIONS") });
     response.end(JSON.stringify({ error: error instanceof Error ? error.message : "Le rendu vidéo a échoué." }));
+  } finally {
+    activeJobs -= 1;
   }
 });
 

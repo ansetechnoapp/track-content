@@ -1,5 +1,6 @@
 const NON_SPEECH_LABELS = /^(?:blank[_ ]audio|silence|music|noise|applause|instrumental|inaudible|no speech|background noise|sound effect|♪+|…+)$/i;
 const SPECIAL_TOKEN = /<\|[^>]+\|>/g;
+const SPECIAL_TOKEN_SINGLE = /<\|[^>]+\|>/;
 const WORD = /[\p{L}\p{M}]+(?:['’-][\p{L}\p{M}]+)*/gu;
 
 /**
@@ -10,11 +11,19 @@ const WORD = /[\p{L}\p{M}]+(?:['’-][\p{L}\p{M}]+)*/gu;
 export function normalizeSegments(raw, duration, sensitivity = "prudent", musicPresent = true, keepAmbiguous = true, mergeShortGaps = true, hasVad = false) {
   const source = Array.isArray(raw?.transcription) ? raw.transcription : Array.isArray(raw?.segments) ? raw.segments : [];
   const settings = getSpeechConfirmationSettings(sensitivity, musicPresent, keepAmbiguous, hasVad);
-  const pad = hasVad ? 0 : sensitivity === "agressif" ? 0.10 : sensitivity === "normal" ? 0.07 : 0.04;
   const segments = source.map((item) => {
     const text = cleanText(item?.text || item?.content || "");
-    const start = readTimestamp(item, "start");
-    const end = readTimestamp(item, "end");
+    // With Silero VAD, Whisper's segment timestamps describe the complete VAD
+    // window, not necessarily the words inside it. Those windows can contain
+    // long music/ambience gaps. Use word timestamps when available so only the
+    // actual human speech is removed.
+    const tokenBounds = readTokenBounds(item);
+    // Word timestamps are tighter than the VAD window. Restore a small part
+    // of Silero's speech padding so the first/last syllables are not left in
+    // the exported video.
+    const pad = tokenBounds ? (hasVad ? 0.18 : 0.10) : hasVad ? 0 : sensitivity === "agressif" ? 0.10 : sensitivity === "normal" ? 0.07 : 0.04;
+    const start = tokenBounds?.start ?? readTimestamp(item, "start");
+    const end = tokenBounds?.end ?? readTimestamp(item, "end");
     const measuredConfidence = readSpeechConfidence(item);
     const noSpeechProbability = readNoSpeechProbability(item);
     return {
@@ -46,6 +55,8 @@ export function normalizeSegments(raw, duration, sensitivity = "prudent", musicP
     start: segment.start,
     end: segment.end,
     text: segment.text,
+    kind: "speech",
+    sources: ["speech"],
     confidence: segment.confidence,
     confidenceEstimated: segment.confidenceEstimated,
     reason: segment.confidence >= 0.75 && (segment.noSpeechProbability === null || segment.noSpeechProbability <= 0.35)
@@ -54,12 +65,35 @@ export function normalizeSegments(raw, duration, sensitivity = "prudent", musicP
   }));
 }
 
+/**
+ * Restrict Whisper-confirmed intervals to zones classified as speech by
+ * inaSpeechSegmenter. Music, noise and noEnergy zones can never turn a
+ * transcription hallucination into a cut, while speech over music/noise
+ * remains eligible for removal.
+ */
+export function restrictSegmentsToInaSpeech(segments, inaSegments, padding = 0) {
+  const speechZones = (Array.isArray(inaSegments) ? inaSegments : [])
+    .filter((zone) => ["speech", "male", "female"].includes(String(zone?.label || "").toLowerCase()))
+    .map((zone) => ({
+      start: Math.max(0, Number(zone.start) - padding),
+      end: Number(zone.end) + padding,
+    }))
+    .filter((zone) => zone.end > zone.start)
+    .sort((a, b) => a.start - b.start);
+
+  return (Array.isArray(segments) ? segments : []).flatMap((segment) => speechZones.map((zone) => ({
+    ...segment,
+    start: Math.max(segment.start, zone.start),
+    end: Math.min(segment.end, zone.end),
+  })).filter((candidate) => candidate.end - candidate.start >= 0.08)).sort((a, b) => a.start - b.start);
+}
+
 export function getSpeechConfirmationSettings(sensitivity = "prudent", musicPresent = true, keepAmbiguous = true, hasVad = false) {
   const preset = sensitivity === "agressif"
-    ? { minimumConfidence: 0.58, minimumWords: 1 }
+    ? { minimumConfidence: 0.30, minimumWords: 1 }
     : sensitivity === "normal"
-      ? { minimumConfidence: 0.64, minimumWords: 2 }
-      : { minimumConfidence: 0.70, minimumWords: 2 };
+      ? { minimumConfidence: 0.34, minimumWords: 2 }
+      : { minimumConfidence: 0.38, minimumWords: 2 };
 
   // The protection is intentionally conservative when music/ambience is present:
   // speech text, a low no-speech score and a reliable decoder score are required.
@@ -131,10 +165,35 @@ function timestampToSeconds(value) {
 function readSpeechConfidence(item) {
   if (typeof item?.confidence === "number") return clamp(item.confidence);
   const tokens = Array.isArray(item?.tokens)
-    ? item.tokens.filter((token) => typeof token?.p === "number" && !String(token?.text || "").match(SPECIAL_TOKEN))
+    ? item.tokens.filter((token) => typeof token?.p === "number" && isLexicalToken(token))
     : [];
   if (tokens.length) return tokens.reduce((total, token) => total + token.p, 0) / tokens.length;
   return null;
+}
+
+function isLexicalToken(token) {
+  const text = String(token?.text || "");
+  return Boolean(text.match(/[\p{L}\p{N}]/u)) && !SPECIAL_TOKEN_SINGLE.test(text) && !/^\[[^\]]+\]$/u.test(text);
+}
+
+function readTokenBounds(item) {
+  const tokens = Array.isArray(item?.tokens)
+    ? item.tokens.filter((token) => isSpeechToken(token))
+    : [];
+  const bounds = tokens.map((token) => ({
+    start: readTimestamp(token, "start"),
+    end: readTimestamp(token, "end"),
+  })).filter((token) => token.end > token.start);
+  if (!bounds.length) return null;
+  return {
+    start: Math.min(...bounds.map((token) => token.start)),
+    end: Math.max(...bounds.map((token) => token.end)),
+  };
+}
+
+function isSpeechToken(token) {
+  const text = String(token?.text || "").trim();
+  return Boolean(text) && !SPECIAL_TOKEN_SINGLE.test(text) && !/^\[[^\]]+\]$/u.test(text);
 }
 
 function readNoSpeechProbability(item) {

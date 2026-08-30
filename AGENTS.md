@@ -15,6 +15,16 @@
    - Runway — https://app.runwayml.com/ : 125 crédits gratuits uniques ; watermark sur le forfait gratuit et modèles disponibles variables.
    - Luma Dream Machine — https://dream-machine.lumalabs.ai/ : crédits gratuits limités ; résolution brouillon, watermark et usage non commercial sur l'offre gratuite.
 
-7 - Ordre recommandé sans budget : Pika, puis Adobe Firefly, puis Runway ou Luma pour quelques essais. Ne jamais ajouter de carte bancaire ; si un service demande un paiement, arrêter et choisir une autre option. Les offres gratuites et leurs limites peuvent changer.
+7 - Ordre recommandé sans budget : Pika, puis Google Flow, puis Runway ou Luma pour quelques essais. Adobe Firefly n'est pas retenu comme solution gratuite fiable pour ce projet. Ne jamais ajouter de carte bancaire ; si un service demande un paiement, arrêter et choisir une autre option. Les offres gratuites et leurs limites peuvent changer.
 
-8 - Workflow recommandé : générer 5 à 10 clips image-vers-vidéo de quelques secondes avec les images originales du projet, puis assembler les clips dans Kdenlive/FFmpeg en 9:16. Utiliser uniquement une musique de la bibliothèque TikTok ou une piste dont la licence autorise l'usage.
+8 - Workflow recommandé : générer 5 à 10 clips image-vers-vidéo de quelques secondes avec les images originales du projet, puis réaliser le montage vidéo uniquement dans CapCut en 9:16. FFmpeg peut servir aux conversions ou contrôles techniques, mais pas au montage. Utiliser uniquement une musique de la bibliothèque TikTok ou une piste dont la licence autorise l'usage.
+
+9 - Gestion des dépendances et scripts : ne jamais utiliser `npm` dans ce projet. Les seuls gestionnaires autorisés sont `bun` et `pnpm`.
+
+10 - Éditeur de montage vidéo : utiliser uniquement CapCut. Ne pas proposer Kdenlive ni un autre logiciel comme éditeur de montage pour ce projet.
+
+11 - Les pensées brouillonnes à nettoyer et organiser avec Obsidian se trouvent dans `C:\Users\kevin\Allproject\track_content\arbreDePenserBroullion`. Une fois organisées, les notes doivent être archivées dans `C:\Users\kevin\Allproject\track_content\arbreDePenserBroullion\archived`. Ne pas archiver une note avant sa mise au propre et son organisation.
+
+## Retour d'expérience — 28 août 2026
+
+12 - Adobe Firefly n'est pas un bon choix pour générer des vidéos gratuitement dans ce projet : les essais ont été instables pour l'import des images, le lancement du rendu et l'export du fichier, avec des limites gratuites peu pratiques. Ne pas le prioriser ; préférer Pika, Google Flow ou une autre option gratuite vérifiée, sans jamais ajouter de carte bancaire.

@@ -70,6 +70,7 @@ export type ContentProductionProject = {
   storyboardNote: string;
   animationNote: string;
   voiceNote: string;
+  voiceChecks: Record<string, boolean>;
   capcutNote: string;
   qualityChecks: Record<string, boolean>;
   publicationChannel: string;
@@ -113,6 +114,12 @@ export const PRODUCTION_CONTENT_TYPES = [
 ];
 
 export const PRODUCTION_FORMATS = ["Vidéo verticale 9:16", "Short 9:16", "Vidéo longue 16:9"];
+
+export const PRODUCTION_VOICE_CHECKS = [
+  "La narration suit la durée des scènes",
+  "Les sous-titres sont lisibles en 9:16",
+  "La musique a une licence autorisant la publication",
+] as const;
 
 export function makeDefaultProductionProject(): ContentProductionProject {
   const scenes: ProductionScene[] = [
@@ -160,6 +167,7 @@ export function makeDefaultProductionProject(): ContentProductionProject {
     storyboardNote: "Déblaiement → toiture → fenêtres → porte → façade → jardin → révélation finale. Plans courts, raccords de matière et gestes humains visibles.",
     animationNote: "Exporter manuellement chaque image validée vers Vibes. Générer des clips de 4 à 6 secondes avec un mouvement de caméra lent et cohérent. Aucun clic automatisé.",
     voiceNote: "Voix off calme, phrases courtes, sous-titres relus dans CapCut. Utiliser uniquement une musique autorisée.",
+    voiceChecks: Object.fromEntries(PRODUCTION_VOICE_CHECKS.map((label) => [label, false])),
     capcutNote: "Assembler les clips image-vers-vidéo dans CapCut en 9:16, ajouter voix, sous-titres et musique sous licence. Export manuel.",
     qualityChecks: {
       "Format 9:16 et durée contrôlés": false,
@@ -177,4 +185,120 @@ export function makeDefaultProductionProject(): ContentProductionProject {
 
 export function cloneProductionProject(project: ContentProductionProject): ContentProductionProject {
   return JSON.parse(JSON.stringify(project)) as ContentProductionProject;
+}
+
+const PRODUCTION_STAGE_IDS = new Set(PRODUCTION_STAGE_DEFINITIONS.map((stage) => stage.id));
+const PRODUCTION_STATUSES = new Set<ProductionStatus>(["idee", "brief", "a-generer", "genere", "a-verifier", "valide", "monte", "publie"]);
+const ASSET_STATUSES = new Set<AssetStatus>(["à documenter", "à vérifier", "validée", "rejetée"]);
+const RIGHTS_CHOICES = new Set<RightsChoice>(["creation-originale", "owned", "licensed", "public-domain", "permission-pending", "unknown"]);
+const PRODUCTION_ROLES = new Set<ProductionRole>(["cœur", "adjacent", "expérimentation"]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function readString(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function readBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function readSafeAssetSrc(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.startsWith("/") ? value : fallback;
+}
+
+function mergeBooleanRecord(defaults: Record<string, boolean>, value: unknown): Record<string, boolean> {
+  if (!isRecord(value)) return { ...defaults };
+  return Object.fromEntries(Object.keys(defaults).map((key) => [key, readBoolean(value[key], defaults[key])]));
+}
+
+/**
+ * Parse persisted data defensively so a stale localStorage/D1 payload cannot
+ * crash the canvas. Missing fields from older versions are filled from the
+ * current project model; unknown stages are ignored and the canonical stages
+ * are restored in the saved order.
+ */
+export function parseContentProductionProject(value: unknown): ContentProductionProject | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.projectId !== "string" || !value.projectId.trim() || typeof value.title !== "string") return null;
+  if (!Array.isArray(value.stages) || !Array.isArray(value.scenes) || !Array.isArray(value.assets)) return null;
+
+  const defaults = makeDefaultProductionProject();
+  const defaultStages = new Map(defaults.stages.map((stage) => [stage.id, stage]));
+  const inputStages = value.stages.filter(isRecord);
+  const seenStageIds = new Set<ProductionStageId>();
+  const stages: ProductionStage[] = [];
+  for (const input of inputStages) {
+    const id = input.id;
+    if (typeof id !== "string" || !PRODUCTION_STAGE_IDS.has(id as ProductionStageId) || seenStageIds.has(id as ProductionStageId)) continue;
+    const fallback = defaultStages.get(id as ProductionStageId);
+    if (!fallback) continue;
+    const stageId = id as ProductionStageId;
+    stages.push({
+      ...fallback,
+      status: typeof input.status === "string" && PRODUCTION_STATUSES.has(input.status as ProductionStatus) ? input.status as ProductionStatus : fallback.status,
+      done: readBoolean(input.done, fallback.done),
+      humanValidated: readBoolean(input.humanValidated, fallback.humanValidated),
+    });
+    seenStageIds.add(stageId);
+  }
+  for (const fallback of defaults.stages) {
+    if (!seenStageIds.has(fallback.id)) stages.push(fallback);
+  }
+
+  const scenes = value.scenes.filter(isRecord).flatMap((scene, index): ProductionScene[] => {
+    if (typeof scene.id !== "string" || !scene.id.trim()) return [];
+    return [{
+      id: scene.id,
+      order: typeof scene.order === "number" && Number.isFinite(scene.order) ? scene.order : index + 1,
+      title: readString(scene.title, `Scène ${index + 1}`),
+      function: readString(scene.function, "progression"),
+      visual: readString(scene.visual, ""),
+      duration: readString(scene.duration, ""),
+    }];
+  });
+
+  const defaultAssets = new Map(defaults.assets.map((asset) => [asset.id, asset]));
+  const assets = value.assets.filter(isRecord).flatMap((asset): ProductionAsset[] => {
+    if (typeof asset.id !== "string" || !asset.id.trim() || typeof asset.fileName !== "string" || !asset.fileName.trim()) return [];
+    const fallback = defaultAssets.get(asset.id);
+    const status = typeof asset.status === "string" && ASSET_STATUSES.has(asset.status as AssetStatus) ? asset.status as AssetStatus : fallback?.status || "à documenter";
+    return [{
+      id: asset.id,
+      fileName: asset.fileName,
+      sceneId: readString(asset.sceneId, fallback?.sceneId || ""),
+      generator: readString(asset.generator, fallback?.generator || "imagegen"),
+      promptType: readString(asset.promptType, fallback?.promptType || "génération d’image"),
+      referenceAssetId: readString(asset.referenceAssetId, fallback?.referenceAssetId || ""),
+      prompt: readString(asset.prompt, fallback?.prompt || ""),
+      version: readString(asset.version, fallback?.version || "v1"),
+      status,
+      src: readSafeAssetSrc(asset.src, fallback?.src || "/production/renovation/07_porte_entree.webp"),
+    }];
+  });
+
+  return {
+    ...defaults,
+    ...Object.fromEntries([
+      "niche", "editorialLine", "contentType", "format", "style", "audience", "promise",
+      "referenceUrl", "rightsNote", "script", "storyboardNote", "animationNote", "voiceNote",
+      "capcutNote", "publicationChannel", "publicationNote",
+    ].map((key) => [key, readString(value[key], defaults[key as keyof ContentProductionProject] as string)])),
+    projectId: value.projectId,
+    title: value.title,
+    updatedAt: readString(value.updatedAt, defaults.updatedAt),
+    role: typeof value.role === "string" && PRODUCTION_ROLES.has(value.role as ProductionRole) ? value.role as ProductionRole : defaults.role,
+    rights: typeof value.rights === "string" && RIGHTS_CHOICES.has(value.rights as RightsChoice) ? value.rights as RightsChoice : defaults.rights,
+    qualityChecks: mergeBooleanRecord(defaults.qualityChecks, value.qualityChecks),
+    voiceChecks: mergeBooleanRecord(defaults.voiceChecks, value.voiceChecks),
+    scenes: scenes.length ? scenes : defaults.scenes,
+    assets: assets.length ? assets : defaults.assets,
+    stages,
+  };
+}
+
+export function isContentProductionProject(value: unknown): value is ContentProductionProject {
+  return parseContentProductionProject(value) !== null;
 }

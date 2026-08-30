@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+test("video proxy routes require the authenticated workspace user", async () => {
+  const routes = await Promise.all([
+    readFile(new URL("../app/api/video/render/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/video/contact-sheet/route.ts", import.meta.url), "utf8"),
+  ]);
+  for (const route of routes) {
+    assert.match(route, /requireRequestUser/);
+    assert.match(route, /status: 401/);
+  }
+});
+
+test("local video renderer declares a health endpoint and 1080x1920 output", async () => {
+  const source = await readFile(new URL("../tools/video-render-server.mjs", import.meta.url), "utf8");
+  assert.match(source, /pathname === "\/health"/);
+  assert.match(source, /OUTPUT_WIDTH = 1080/);
+  assert.match(source, /OUTPUT_HEIGHT = 1920/);
+  assert.match(source, /ETIMEDOUT/);
+});

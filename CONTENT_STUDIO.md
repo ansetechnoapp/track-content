@@ -32,6 +32,14 @@ réexportés en Markdown ou en manifeste JSON. D1 est utilisé lorsqu’il est
 disponible ; le repli mémoire permet de tester le parcours local sans service
 payant.
 
+## Pont manuel avec Obsidian
+
+Lorsqu’un plan doit devenir une note éditoriale, exporter le Markdown puis le
+déposer dans `00_PILOTAGE/Inbox`. Après relecture, le classer dans `01_IDEES`,
+`03_RECHERCHE`, `02_SCRIPTS`, `04_PRODUCTION` ou `05_PUBLICATION` selon son
+étape. Le Studio ne modifie pas directement le vault `.obsidian` et aucune
+synchronisation automatique n’est attendue.
+
 ## Statuts des droits
 
 - **Je possède les droits** : fichiers appartenant au projet ou produits par
@@ -55,19 +63,39 @@ payant.
 - `app/features/studio/api-client.ts` : client navigateur.
 - `app/components/creator-studio.tsx` : interface du pipeline.
 
+## Content Production Studio V2
+
+Le canvas de production est accessible sur `/v2`. Il relie, dans un ordre
+manipulable, l’idée, la niche, le type de contenu, le format, les droits, le
+brief, le script, le storyboard, les scènes, le registre des prompts, les
+images, le passage manuel dans Vibes, la voix, CapCut, le contrôle qualité et
+la publication.
+
+La bibliothèque propose des niches et des types extensibles. Chaque asset
+conserve son fichier, sa scène liée, son générateur, sa version, son image de
+référence, son statut et le prompt exact utilisé. Un prompt non retrouvé reste
+explicitement « à documenter » et ne peut pas valider l’étape des prompts.
+
+Les projets du canvas sont sauvegardés dans D1 par utilisateur via
+`app/api/content-production/projects`. Le navigateur conserve aussi un repli
+local gratuit si l’API n’est pas disponible. La synchronisation est déclenchée
+automatiquement après une modification et peut être forcée avec le bouton
+« Sauvegarder ».
+
 ## Production locale à 0 €
 
 Après validation humaine, le montage peut utiliser les outils recensés dans
-`OUTILS_VIDEO_OPEN_SOURCE.md` : Kdenlive, FFmpeg, Audacity, whisper.cpp,
-Subtitle Edit, GIMP et ImageMagick. Le Studio prépare le travail, mais ne
-publie pas automatiquement sur TikTok ou YouTube.
+`OUTILS_VIDEO_OPEN_SOURCE.md` pour les contrôles et traitements autorisés.
+Le montage final du projet se fait uniquement dans CapCut ; FFmpeg reste
+réservé aux conversions et contrôles techniques. Le Studio prépare le travail,
+mais ne publie pas automatiquement sur TikTok ou YouTube.
 
 ## Exécuter un pack localement
 
 Depuis un manifeste JSON exporté par le Studio :
 
 ```bash
-npm run studio:prepare -- --manifest "C:\\chemin\\projet.json" --output "C:\\chemin\\production"
+pnpm run studio:prepare -- --manifest "C:\\chemin\\projet.json" --output "C:\\chemin\\production"
 ```
 
 Cette commande crée les dossiers `00_rights` à `07_export`, le brief, le
@@ -78,10 +106,15 @@ sont pas confirmés.
 Pour produire un premier MP4 vertical avec des assets locaux autorisés :
 
 ```bash
-npm run studio:render -- --manifest "C:\\chemin\\projet.json" --image "C:\\chemin\\fond.png" --audio "C:\\chemin\\voix.wav" --output "C:\\chemin\\sortie.mp4"
+pnpm run studio:render -- --manifest "C:\\chemin\\projet.json" --image "C:\\chemin\\fond.png" --audio "C:\\chemin\\voix.wav" --polish-audio --voice-source generated --voice-pace normal --output "C:\\chemin\\sortie.mp4"
 ```
 
-Le rendu utilise une image, une narration et éventuellement un fichier SRT.
+Le rendu utilise une image, une narration et éventuellement un fichier SRT. Avec
+`--polish-audio`, la narration est nettoyée en local avant l’encodage vidéo ;
+utiliser `--voice-source recorded` pour une prise humaine. Ce profil recherche
+automatiquement une ronflette 50/60 Hz ; `--hum off` la désactive et `--hum 50`
+ou `--hum 60` force une fréquence. `--voice-pace calm` ou `fast` ne fait qu’une
+correction légère de cadence.
 Le projet utilise le binaire local `ffmpeg-static` quand il est disponible,
 avec `ffmpeg` présent dans le PATH comme solution de repli. Il exige un
 manifeste avec un statut `owned`, `licensed` ou `public-domain` et une note de

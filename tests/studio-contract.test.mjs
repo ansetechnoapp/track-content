@@ -52,5 +52,5 @@ test("dashboard exposes the Studio workspace", async () => {
   ]);
   assert.match(dashboard, />Studio</);
   assert.match(workspace, /CreatorStudio/);
-  assert.match(docs, /Kdenlive/);
+  assert.match(docs, /CapCut/);
 });

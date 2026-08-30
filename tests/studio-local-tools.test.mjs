@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { resolveFfmpegCommand } from "../tools/voice-polish-core.mjs";
 
 const execFileAsync = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -63,7 +64,8 @@ test("studio-render exposes a local FFmpeg command and rights gate", async () =>
   const source = await readFile(render, "utf8");
   assert.match(source, /CLEARED_RIGHTS/);
   assert.match(source, /Rendu bloqué/);
-  assert.match(source, /spawn\(command/);
+  assert.match(source, /runLocalCommand\(command/);
+  assert.match(source, /temporaryOutputPath/);
 });
 
 test("studio-render checks rights before requiring an executable", async () => {
@@ -74,4 +76,28 @@ test("studio-render checks rights before requiring an executable", async () => {
     assert.match(error.stderr, /Rendu bloqué/);
     return true;
   });
+});
+
+test("studio-render can polish the narration before encoding", async () => {
+  const temp = await mkdtemp(path.join(tmpdir(), "track-content-render-voice-"));
+  const manifestPath = path.join(temp, "manifest.json");
+  const imagePath = path.join(temp, "background.png");
+  const audioPath = path.join(temp, "voice.wav");
+  const outputPath = path.join(temp, "out.mp4");
+  await writeFile(manifestPath, JSON.stringify(manifest({ status: "owned", note: "Asset de test", blockingReasons: [] })), "utf8");
+  const ffmpeg = resolveFfmpegCommand();
+  await execFileAsync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=640x360", "-frames:v", "1", imagePath]);
+  await execFileAsync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=0.8", "-c:a", "pcm_s16le", audioPath]);
+  await execFileAsync(process.execPath, [
+    render,
+    "--manifest", manifestPath,
+    "--image", imagePath,
+    "--audio", audioPath,
+    "--output", outputPath,
+    "--polish-audio",
+    "--voice-source", "generated",
+    "--force",
+  ]);
+  assert.ok((await stat(outputPath)).size > 0);
+  assert.deepEqual((await readdir(temp)).filter((entry) => entry.includes(".voice.wav")), []);
 });
