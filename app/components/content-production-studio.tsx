@@ -49,6 +49,26 @@ const RIGHTS_LABELS: Record<RightsChoice, string> = {
 const ASSET_STATUS_OPTIONS: AssetStatus[] = ["à documenter", "à vérifier", "validée", "rejetée"];
 type PersistenceState = "loading" | "synced" | "local";
 
+const GRAPH_WIDTH = 2070;
+const GRAPH_HEIGHT = 640;
+const GRAPH_NODE_WIDTH = 176;
+const GRAPH_NODE_HEIGHT = 126;
+const GRAPH_POSITIONS: Record<ProductionStageId, { x: number; y: number }> = {
+  idea: { x: 28, y: 258 },
+  niche: { x: 246, y: 112 },
+  rights: { x: 246, y: 410 },
+  type: { x: 464, y: 112 },
+  brief: { x: 464, y: 410 },
+  script: { x: 682, y: 258 },
+  prompts: { x: 900, y: 112 },
+  images: { x: 1118, y: 112 },
+  animation: { x: 1336, y: 112 },
+  voice: { x: 900, y: 410 },
+  capcut: { x: 1554, y: 258 },
+  quality: { x: 1772, y: 258 },
+  publication: { x: 1990, y: 258 },
+};
+
 export default function ContentProductionStudio() {
   const [projects, setProjects] = useState<ContentProductionProject[]>(() => [makeDefaultProductionProject()]);
   const [activeProjectId, setActiveProjectId] = useState("maison-renovee-verticale");
@@ -58,7 +78,9 @@ export default function ContentProductionStudio() {
   const [customTypes, setCustomTypes] = useState<string[]>([]);
   const [newLibraryValue, setNewLibraryValue] = useState("");
   const [libraryMode, setLibraryMode] = useState<"niches" | "types">("niches");
-  const [draggedStageId, setDraggedStageId] = useState<ProductionStageId | null>(null);
+  const [pendingConnectionSourceId, setPendingConnectionSourceId] = useState<ProductionStageId | null>(null);
+  const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
+  const [graphZoom, setGraphZoom] = useState(0.78);
   const [hydrated, setHydrated] = useState(false);
   const [persistenceState, setPersistenceState] = useState<PersistenceState>("loading");
   const [isSaving, setIsSaving] = useState(false);
@@ -206,6 +228,8 @@ export default function ContentProductionStudio() {
     setActiveProjectId(next.projectId);
     setSelectedStageId("idea");
     setSelectedAssetId(next.assets[0]?.id || "");
+    setPendingConnectionSourceId(null);
+    setSelectedConnectionId(null);
     setNotice("Nouveau projet créé. Il sera synchronisé automatiquement.");
   }
 
@@ -215,20 +239,58 @@ export default function ContentProductionStudio() {
     setProjects((current) => current.map((item) => item.projectId === project.projectId ? { ...reset, projectId: item.projectId, title: item.projectId === "maison-renovee-verticale" ? reset.title : item.title } : item));
     setSelectedStageId("idea");
     setSelectedAssetId("asset-07");
+    setPendingConnectionSourceId(null);
+    setSelectedConnectionId(null);
     setNotice("Le projet a été réinitialisé.");
   }
 
-  function reorderStages(targetId: ProductionStageId) {
-    if (!draggedStageId || draggedStageId === targetId) return;
-    const from = project.stages.findIndex((stage) => stage.id === draggedStageId);
-    const to = project.stages.findIndex((stage) => stage.id === targetId);
-    if (from < 0 || to < 0) return;
-    const reordered = [...project.stages];
-    const [moved] = reordered.splice(from, 1);
-    reordered.splice(to, 0, moved);
-    updateProject({ stages: reordered });
-    setDraggedStageId(null);
-    setNotice("Ordre du canvas enregistré dans le projet.");
+  function selectConnectionSource(stageId: ProductionStageId) {
+    if (pendingConnectionSourceId === stageId) {
+      setPendingConnectionSourceId(null);
+      setNotice("Création de lien annulée.");
+      return;
+    }
+    setPendingConnectionSourceId(stageId);
+    setSelectedConnectionId(null);
+    setNotice("Sortie sélectionnée. Clique maintenant sur l’entrée d’une autre carte.");
+  }
+
+  function connectToStage(targetStageId: ProductionStageId) {
+    if (!pendingConnectionSourceId) {
+      setNotice("Clique d’abord sur la sortie d’une carte pour commencer un lien.");
+      return;
+    }
+    if (pendingConnectionSourceId === targetStageId) {
+      setNotice("Une carte ne peut pas être reliée à elle-même.");
+      return;
+    }
+    const existing = project.connections.find((connection) => connection.sourceStageId === pendingConnectionSourceId && connection.targetStageId === targetStageId);
+    if (existing) {
+      setSelectedConnectionId(existing.id);
+      setPendingConnectionSourceId(null);
+      setNotice("Cette ligne existe déjà. Elle est sélectionnée pour pouvoir être supprimée.");
+      return;
+    }
+    const sourceLabel = project.stages.find((stage) => stage.id === pendingConnectionSourceId)?.shortLabel || pendingConnectionSourceId;
+    const targetLabel = project.stages.find((stage) => stage.id === targetStageId)?.shortLabel || targetStageId;
+    updateProject({ connections: [...project.connections, { id: `connection-${pendingConnectionSourceId}-${targetStageId}-${Date.now()}`, sourceStageId: pendingConnectionSourceId, targetStageId }] });
+    setPendingConnectionSourceId(null);
+    setNotice(`Lien ajouté : ${sourceLabel} → ${targetLabel}.`);
+  }
+
+  function removeSelectedConnection() {
+    if (!selectedConnectionId) return;
+    updateProject({ connections: project.connections.filter((connection) => connection.id !== selectedConnectionId) });
+    setSelectedConnectionId(null);
+    setNotice("Ligne supprimée du graphe.");
+  }
+
+  function resetConnections() {
+    if (!window.confirm("Revenir aux connexions du workflow modèle ?")) return;
+    setPendingConnectionSourceId(null);
+    setSelectedConnectionId(null);
+    updateProject({ connections: makeDefaultProductionProject().connections });
+    setNotice("Connexions du workflow modèle restaurées.");
   }
 
   function validateStage() {
@@ -318,6 +380,13 @@ export default function ContentProductionStudio() {
       <Metric value={`${promptCount}/${project.assets.length}`} label="prompts documentés" tone="peach" />
     </div>
 
+    <WorkflowOverview
+      project={project}
+      stageCompletion={stageCompletion}
+      selectedStageId={selectedStageId}
+      onSelectStage={setSelectedStageId}
+    />
+
     <div className="production-layout">
       <aside className="production-library" aria-label="Bibliothèque éditoriale">
         <div className="production-panel-heading"><div><span className="production-kicker">BIBLIOTHÈQUE</span><h2>Référentiels</h2></div><span className="production-count">extensible</span></div>
@@ -329,17 +398,42 @@ export default function ContentProductionStudio() {
       </aside>
 
       <section className="production-canvas-column" aria-label="Canvas de production">
-        <div className="production-canvas-toolbar"><div><span className="production-kicker">CANVAS DE PRODUCTION</span><h2>Maison rénovée · parcours vertical</h2></div><div className="production-toolbar-actions"><span>{readyCount} blocs prêts</span><button type="button" onClick={resetProject}>Réinitialiser</button><button type="button" className="production-button production-button-violet" onClick={() => downloadPack("json")}>Exporter .json</button></div></div>
-        <div className="production-canvas-note"><span>↕</span><p><strong>Clique un bloc</strong> pour l’inspecter. Glisse-le sur un autre bloc pour modifier l’ordre du parcours. Les connexions suivent le nouvel ordre.</p><span className="production-canvas-note-key"><i className="ready" /> prêt <i className="blocked" /> à compléter</span></div>
-        <div className="production-canvas">
-          {project.stages.map((stage, index) => <div key={stage.id} className="production-stage-wrap" onDragOver={(event) => event.preventDefault()} onDrop={() => reorderStages(stage.id)}>
-            {index > 0 ? <div className="production-connector" aria-hidden="true"><span>↓</span></div> : null}
-            <button type="button" draggable onDragStart={() => setDraggedStageId(stage.id)} onDragEnd={() => setDraggedStageId(null)} onClick={() => setSelectedStageId(stage.id)} className={`production-stage ${selectedStage.id === stage.id ? "selected" : ""} ${stage.done ? "done" : ""} ${stageCompletion[stage.id] ? "ready" : "incomplete"}`}>
-              <span className="production-stage-index">{String(index + 1).padStart(2, "0")}</span><span className="production-stage-copy"><strong>{stage.label}</strong><small>{stage.description}</small></span><span className={`production-stage-status ${stage.done ? "done" : stageCompletion[stage.id] ? "ready" : "incomplete"}`}>{stage.done ? "✓" : stageCompletion[stage.id] ? "●" : "○"} {stage.done ? "validé" : STATUS_LABELS[stage.status]}</span><span className="production-stage-grip" aria-hidden="true">⠿</span>
-            </button>
-          </div>)}
+        <div className="production-canvas-toolbar"><div><span className="production-kicker">CANVAS DE PRODUCTION</span><h2>Maison rénovée · graphe de production</h2></div><div className="production-toolbar-actions"><span>{project.connections.length} liens · {readyCount} blocs prêts</span><button type="button" aria-label="Réduire le zoom" onClick={() => setGraphZoom((current) => Math.max(0.58, Number((current - 0.1).toFixed(2))))}>−</button><span className="production-zoom-value">{Math.round(graphZoom * 100)}%</span><button type="button" aria-label="Augmenter le zoom" onClick={() => setGraphZoom((current) => Math.min(1.1, Number((current + 0.1).toFixed(2))))}>+</button><button type="button" onClick={() => setGraphZoom(0.78)}>Vue d’ensemble</button><button type="button" onClick={resetConnections}>Réinitialiser les liens</button><button type="button" className="production-button production-button-violet" onClick={() => downloadPack("json")}>Exporter .json</button></div></div>
+        <div className="production-canvas-note"><span>⌘</span><p><strong>Graphe libre.</strong> Clique sur la sortie d’une carte puis sur l’entrée d’une autre pour créer une relation. Clique une ligne pour la sélectionner.</p><span className="production-canvas-note-key"><i className="ready" /> prêt <i className="blocked" /> à compléter</span></div>
+        <div className="production-graph-viewport" aria-label="Graphe non linéaire du projet">
+          <div className="production-graph-space" style={{ width: `${GRAPH_WIDTH * graphZoom}px`, height: `${GRAPH_HEIGHT * graphZoom}px` }}>
+            <div className="production-graph-layer" style={{ width: GRAPH_WIDTH, height: GRAPH_HEIGHT, transform: `scale(${graphZoom})` }}>
+              <svg className="production-graph-connections" viewBox={`0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}`} aria-label="Connexions entre les étapes">
+                <defs><marker id="production-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M 0 0 L 8 4 L 0 8 z" /></marker></defs>
+                {project.connections.map((connection) => {
+                  const source = project.stages.find((stage) => stage.id === connection.sourceStageId);
+                  const target = project.stages.find((stage) => stage.id === connection.targetStageId);
+                  if (!source || !target) return null;
+                  const path = graphConnectionPath(connection.sourceStageId, connection.targetStageId);
+                  const isSelected = selectedConnectionId === connection.id;
+                  return <g key={connection.id} className={`production-connection ${isSelected ? "selected" : ""}`} onClick={() => setSelectedConnectionId(connection.id)} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setSelectedConnectionId(connection.id); }}><title>{source.shortLabel} → {target.shortLabel} · cliquer pour sélectionner</title><path className="production-connection-hit" d={path} /><path className="production-connection-line" d={path} markerEnd="url(#production-arrow)" /></g>;
+                })}
+              </svg>
+              {project.stages.map((stage, index) => {
+                const position = GRAPH_POSITIONS[stage.id];
+                const incomingCount = project.connections.filter((connection) => connection.targetStageId === stage.id).length;
+                const outgoingCount = project.connections.filter((connection) => connection.sourceStageId === stage.id).length;
+                const connectionTarget = Boolean(pendingConnectionSourceId && pendingConnectionSourceId !== stage.id);
+                return <div key={stage.id} className={`production-stage-node ${selectedStage.id === stage.id ? "selected" : ""} ${stage.done ? "done" : ""} ${stageCompletion[stage.id] ? "ready" : "incomplete"} ${pendingConnectionSourceId === stage.id ? "connection-source" : ""} ${connectionTarget ? "connection-target" : ""}`} style={{ left: position.x, top: position.y, width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT }}>
+                  <button type="button" className={`production-stage-handle production-stage-input ${connectionTarget ? "target-ready" : ""}`} onClick={() => connectToStage(stage.id)} aria-label={`Créer un lien vers ${stage.label}`}><span>in</span></button>
+                  <button type="button" onClick={() => setSelectedStageId(stage.id)} className="production-stage-card">
+                    <span className="production-stage-card-top"><span className="production-stage-index">{String(index + 1).padStart(2, "0")}</span><span className={`production-stage-status ${stage.done ? "done" : stageCompletion[stage.id] ? "ready" : "incomplete"}`}>{stage.done ? "✓ validé" : stageCompletion[stage.id] ? "● prêt" : `○ ${STATUS_LABELS[stage.status]}`}</span></span>
+                    <span className="production-stage-card-title">{stage.label}</span>
+                    <span className="production-stage-card-description">{stage.description}</span>
+                    <span className="production-stage-card-links"><span>{incomingCount} entrée{incomingCount > 1 ? "s" : ""}</span><span>{outgoingCount} sortie{outgoingCount > 1 ? "s" : ""}</span></span>
+                  </button>
+                  <button type="button" className={`production-stage-handle production-stage-output ${pendingConnectionSourceId === stage.id ? "armed" : ""}`} onClick={() => selectConnectionSource(stage.id)} aria-label={`Créer un lien depuis ${stage.label}`}><span>out</span></button>
+                </div>;
+              })}
+            </div>
+          </div>
         </div>
-        <div className="production-canvas-footer"><span><strong>Flux manuel :</strong> Vibes → voix/sous-titres → CapCut</span><button type="button" onClick={() => downloadPack("md")}>Télécharger le pack .md →</button></div>
+        <div className="production-canvas-footer"><span><strong>{pendingConnectionSourceId ? "Connexion en attente :" : "Graphe libre :"}</strong> {pendingConnectionSourceId ? "choisis une entrée cible" : `${project.connections.length} lignes entre les étapes`} {selectedConnectionId ? " · ligne sélectionnée" : ""}</span><div className="production-canvas-footer-actions">{selectedConnectionId ? <button type="button" onClick={removeSelectedConnection}>Supprimer la ligne ×</button> : null}<button type="button" onClick={() => downloadPack("md")}>Télécharger le pack .md →</button></div></div>
       </section>
 
       <aside className="production-inspector" aria-label="Inspecteur de production">
@@ -473,6 +567,110 @@ function Metric({ value, label, tone }: { value: string; label: string; tone: st
   return <div className={`production-metric ${tone}`}><strong>{value}</strong><span>{label}</span></div>;
 }
 
+type WorkflowOverviewProps = {
+  project: ContentProductionProject;
+  stageCompletion: Record<ProductionStageId, boolean>;
+  selectedStageId: ProductionStageId;
+  onSelectStage: (stageId: ProductionStageId) => void;
+};
+
+type WorkflowMilestone = {
+  id: string;
+  number: string;
+  title: string;
+  description: string;
+  stageId: ProductionStageId;
+  stageIds: ProductionStageId[];
+  tone: "warm" | "lavender" | "blue" | "green" | "peach" | "ink";
+};
+
+const WORKFLOW_MILESTONES: WorkflowMilestone[] = [
+  { id: "reference", number: "01", title: "Vidéo de référence", description: "Lien, fichier et analyse du style", stageId: "rights", stageIds: ["rights"], tone: "warm" },
+  { id: "niche", number: "02", title: "Choix de la niche", description: "Audience, idée et objectif", stageId: "niche", stageIds: ["niche", "type"], tone: "lavender" },
+  { id: "prompts", number: "03", title: "Prompts + références", description: "Consignes éditables et continuité", stageId: "prompts", stageIds: ["brief", "script", "prompts"], tone: "blue" },
+  { id: "images", number: "04", title: "Images générées", description: "Assets, versions et provenance", stageId: "images", stageIds: ["images"], tone: "green" },
+  { id: "animation", number: "05", title: "Images animées", description: "Mouvement, durée et résultat", stageId: "animation", stageIds: ["animation"], tone: "peach" },
+  { id: "montage", number: "06", title: "Montage final", description: "Clips, texte, musique et export", stageId: "capcut", stageIds: ["voice", "capcut", "quality", "publication"], tone: "ink" },
+];
+
+function WorkflowOverview({ project, stageCompletion, selectedStageId, onSelectStage }: WorkflowOverviewProps) {
+  return <section className="production-workflow-overview" aria-labelledby="workflow-overview-title">
+    <div className="production-overview-heading">
+      <div>
+        <span className="production-kicker">VUE PROJET · TRAÇABILITÉ</span>
+        <h2 id="workflow-overview-title">De la référence à l’export.</h2>
+        <p>Une carte lisible pour suivre chaque passage important. Ouvre une étape pour retrouver ses notes, ses fichiers et les prompts qui l’ont produite.</p>
+      </div>
+      <div className="production-trace-chip"><span>CHAÎNE ACTIVE</span><strong>6 repères · {project.assets.length} images liées</strong></div>
+    </div>
+
+    <div className="production-overview-flow">
+      {WORKFLOW_MILESTONES.map((milestone, index) => {
+        const status = getOverviewStatus(milestone, project, stageCompletion);
+        const previewAssets = overviewAssets(milestone.id, project.assets);
+        return <div className="production-overview-flow-item" key={milestone.id}>
+          <button
+            type="button"
+            className={`production-overview-card ${milestone.tone} ${selectedStageId === milestone.stageId ? "selected" : ""}`}
+            onClick={() => onSelectStage(milestone.stageId)}
+            aria-label={`Ouvrir l’étape ${milestone.title}`}
+          >
+            <span className="production-overview-card-head"><span className="production-overview-number">{milestone.number}</span><span className={`production-overview-status ${status.kind}`}>{status.label}</span></span>
+            <span className="production-overview-card-title">{milestone.title}</span>
+            <span className="production-overview-card-description">{milestone.description}</span>
+            <OverviewPreview milestoneId={milestone.id} assets={previewAssets} project={project} />
+            <span className="production-overview-card-foot"><span>{overviewMeta(milestone.id, project)}</span><span className="production-overview-open">ouvrir →</span></span>
+          </button>
+          {index < WORKFLOW_MILESTONES.length - 1 ? <span className="production-overview-connector" aria-hidden="true">→</span> : null}
+        </div>;
+      })}
+    </div>
+
+    <div className="production-trace-footer"><span className="production-trace-path"><i /> référence <b>→</b> idée <b>→</b> prompt <b>→</b> image <b>→</b> animation <b>→</b> montage</span><span>Les liens détaillés restent éditables dans le canvas ci-dessous.</span></div>
+  </section>;
+}
+
+function OverviewPreview({ milestoneId, assets, project }: { milestoneId: string; assets: ProductionAsset[]; project: ContentProductionProject }) {
+  if (milestoneId === "prompts") {
+    return <span className="production-overview-prompt-preview"><i /><i /><i /><small>{truncate(project.assets[0]?.prompt || "Prompt à documenter…", 82)}</small></span>;
+  }
+  if (milestoneId === "niche") {
+    return <span className="production-overview-niche-preview"><b>{project.niche.slice(0, 1).toUpperCase()}</b><span><strong>{project.niche}</strong><small>{project.audience}</small></span></span>;
+  }
+  if (!assets.length) return <span className="production-overview-empty-preview">Aucun asset lié pour l’instant</span>;
+  return <span className={`production-overview-image-preview ${milestoneId}`}>
+    {assets.slice(0, milestoneId === "montage" ? 3 : 2).map((asset) => <Image key={asset.id} src={asset.src} alt="" width={82} height={92} />)}
+    {milestoneId === "animation" ? <span className="production-overview-play" aria-hidden="true">▶</span> : null}
+  </span>;
+}
+
+function getOverviewStatus(milestone: WorkflowMilestone, project: ContentProductionProject, stageCompletion: Record<ProductionStageId, boolean>) {
+  const stages = project.stages.filter((stage) => milestone.stageIds.includes(stage.id));
+  if (stages.length > 0 && stages.every((stage) => stage.done)) return { kind: "done", label: "Validé" };
+  if (stages.length > 0 && stages.every((stage) => stageCompletion[stage.id])) return { kind: "ready", label: "Prêt" };
+  if (stages.some((stage) => stage.done || stageCompletion[stage.id])) return { kind: "progress", label: "En cours" };
+  return { kind: "todo", label: "À faire" };
+}
+
+function overviewAssets(milestoneId: string, assets: ProductionAsset[]) {
+  if (milestoneId === "reference" || milestoneId === "images" || milestoneId === "animation" || milestoneId === "montage") return assets;
+  return [];
+}
+
+function overviewMeta(milestoneId: string, project: ContentProductionProject) {
+  if (milestoneId === "reference") return project.rights === "creation-originale" ? "Création originale" : RIGHTS_LABELS[project.rights];
+  if (milestoneId === "niche") return project.contentType;
+  if (milestoneId === "prompts") return `${project.assets.length} prompts à suivre`;
+  if (milestoneId === "images") return `${project.assets.filter((asset) => asset.status === "validée").length}/${project.assets.length} validées`;
+  if (milestoneId === "animation") return project.animationNote ? "Plan image → vidéo" : "Plan à préparer";
+  return project.format;
+}
+
+function truncate(value: string, length: number) {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  return normalized.length > length ? `${normalized.slice(0, length - 1)}…` : normalized;
+}
+
 function getStageCompletion(project: ContentProductionProject): Record<ProductionStageId, boolean> {
   const promptsReady = project.assets.length > 0 && project.assets.every((asset) => isDocumentedPrompt(asset.prompt) && Boolean(asset.fileName.trim() && asset.sceneId.trim() && asset.generator.trim() && asset.promptType.trim() && asset.version.trim()) && project.scenes.some((scene) => scene.id === asset.sceneId));
   const qualityReady = Object.values(project.qualityChecks).every(Boolean);
@@ -520,6 +718,18 @@ function mergeProjects(localProjects: ContentProductionProject[], remoteProjects
 function projectTimestamp(project: ContentProductionProject): number {
   const timestamp = Date.parse(project.updatedAt);
   return Number.isFinite(timestamp) ? timestamp : 0;
+}
+
+function graphConnectionPath(sourceStageId: ProductionStageId, targetStageId: ProductionStageId): string {
+  const source = GRAPH_POSITIONS[sourceStageId];
+  const target = GRAPH_POSITIONS[targetStageId];
+  const startX = source.x + GRAPH_NODE_WIDTH;
+  const startY = source.y + GRAPH_NODE_HEIGHT / 2;
+  const endX = target.x;
+  const endY = target.y + GRAPH_NODE_HEIGHT / 2;
+  const direction = endX >= startX ? 1 : -1;
+  const bend = Math.max(46, Math.min(126, Math.abs(endX - startX) * 0.42));
+  return `M ${startX} ${startY} C ${startX + bend * direction} ${startY}, ${endX - bend * direction} ${endY}, ${endX} ${endY}`;
 }
 
 function statusForStage(stageId: ProductionStageId): ProductionStage["status"] {

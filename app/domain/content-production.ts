@@ -51,6 +51,12 @@ export type ProductionStage = {
   humanValidated: boolean;
 };
 
+export type ProductionConnection = {
+  id: string;
+  sourceStageId: ProductionStageId;
+  targetStageId: ProductionStageId;
+};
+
 export type ContentProductionProject = {
   projectId: string;
   title: string;
@@ -78,6 +84,7 @@ export type ContentProductionProject = {
   scenes: ProductionScene[];
   assets: ProductionAsset[];
   stages: ProductionStage[];
+  connections: ProductionConnection[];
 };
 
 export const PRODUCTION_STAGE_DEFINITIONS: Array<Pick<ProductionStage, "id" | "label" | "shortLabel" | "description" | "humanGate">> = [
@@ -148,6 +155,24 @@ export function makeDefaultProductionProject(): ContentProductionProject {
     humanValidated: false,
   }));
 
+  const connections: ProductionConnection[] = [
+    { id: "idea-niche", sourceStageId: "idea", targetStageId: "niche" },
+    { id: "idea-rights", sourceStageId: "idea", targetStageId: "rights" },
+    { id: "niche-type", sourceStageId: "niche", targetStageId: "type" },
+    { id: "rights-brief", sourceStageId: "rights", targetStageId: "brief" },
+    { id: "type-brief", sourceStageId: "type", targetStageId: "brief" },
+    { id: "brief-script", sourceStageId: "brief", targetStageId: "script" },
+    { id: "brief-prompts", sourceStageId: "brief", targetStageId: "prompts" },
+    { id: "script-prompts", sourceStageId: "script", targetStageId: "prompts" },
+    { id: "script-voice", sourceStageId: "script", targetStageId: "voice" },
+    { id: "prompts-images", sourceStageId: "prompts", targetStageId: "images" },
+    { id: "images-animation", sourceStageId: "images", targetStageId: "animation" },
+    { id: "animation-capcut", sourceStageId: "animation", targetStageId: "capcut" },
+    { id: "voice-capcut", sourceStageId: "voice", targetStageId: "capcut" },
+    { id: "capcut-quality", sourceStageId: "capcut", targetStageId: "quality" },
+    { id: "quality-publication", sourceStageId: "quality", targetStageId: "publication" },
+  ];
+
   return {
     projectId: "maison-renovee-verticale",
     title: "La maison oubliée reprend vie",
@@ -180,6 +205,7 @@ export function makeDefaultProductionProject(): ContentProductionProject {
     scenes,
     assets,
     stages,
+    connections,
   };
 }
 
@@ -217,6 +243,27 @@ function readSafeAssetSrc(value: unknown, fallback: string): string {
 function mergeBooleanRecord(defaults: Record<string, boolean>, value: unknown): Record<string, boolean> {
   if (!isRecord(value)) return { ...defaults };
   return Object.fromEntries(Object.keys(defaults).map((key) => [key, readBoolean(value[key], defaults[key])]));
+}
+
+function parseConnections(value: unknown, fallback: ProductionConnection[]): ProductionConnection[] {
+  if (!Array.isArray(value)) return fallback;
+  const validStageIds = new Set(PRODUCTION_STAGE_DEFINITIONS.map((stage) => stage.id));
+  const seenPairs = new Set<string>();
+  return value.flatMap((connection): ProductionConnection[] => {
+    if (!isRecord(connection)) return [];
+    const sourceStageId = connection.sourceStageId;
+    const targetStageId = connection.targetStageId;
+    if (typeof sourceStageId !== "string" || typeof targetStageId !== "string") return [];
+    if (!validStageIds.has(sourceStageId as ProductionStageId) || !validStageIds.has(targetStageId as ProductionStageId) || sourceStageId === targetStageId) return [];
+    const pair = `${sourceStageId}->${targetStageId}`;
+    if (seenPairs.has(pair)) return [];
+    seenPairs.add(pair);
+    return [{
+      id: readString(connection.id, `connection-${sourceStageId}-${targetStageId}`),
+      sourceStageId: sourceStageId as ProductionStageId,
+      targetStageId: targetStageId as ProductionStageId,
+    }];
+  });
 }
 
 /**
@@ -301,6 +348,7 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     scenes: scenes.length ? scenes : defaults.scenes,
     assets: assets.length ? assets : defaults.assets,
     stages,
+    connections: parseConnections(value.connections, defaults.connections),
   };
 }
 
