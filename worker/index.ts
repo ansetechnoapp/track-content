@@ -1,7 +1,6 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
-import { trackAllChannels } from "../app/server/scheduler-service";
 
 interface Env {
   ASSETS: AssetFetcher;
@@ -53,6 +52,7 @@ const worker = {
   },
 
   async scheduled(controller: ScheduledController, _env: Env, ctx: ExecutionContext): Promise<void> {
+    const { trackAllChannels } = await import("../app/server/scheduler-service");
     ctx.waitUntil(trackAllChannels().then((summary) => {
       console.log(`[schedule:${controller.cron}] ${summary.succeeded}/${summary.attempted} captures réussies`);
       if (summary.failed) console.error(JSON.stringify(summary.channels.filter((channel) => !channel.ok)));

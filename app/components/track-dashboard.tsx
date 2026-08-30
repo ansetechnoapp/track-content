@@ -19,7 +19,7 @@ import NicheLab from "./niche-lab";
 import InsightWorkspace, { type WorkspaceView } from "./insight-workspace";
 import { fetchAlerts, fetchChannelAudit, type ChannelAuditResponse, markAlertsRead } from "../features/insights/api-client";
 
-export default function TrackDashboard() {
+export default function TrackDashboard({ basePath = "/v1" }: { basePath?: "/v1" | "/v2" }) {
   const { data, history, trackedChannels, channelUrl, setChannelUrl, loading, message, refresh, reloadWatchlist } =
     useChannelTracker();
   const [view, setView] = useState<WorkspaceView>("watchlist");
@@ -77,19 +77,19 @@ export default function TrackDashboard() {
       <aside className="app-sidebar">
         <header className="topbar">
           <div className="brand-lockup"><span className="brand-mark">◒</span><span>TRACK / CONTENT</span></div>
-          <div className="topbar-meta"><span className="status-dot" /> Système actif</div>
+          <div className="topbar-meta"><span className="status-dot" /> Système actif</div><a className="version-switch-button" href="/v2">Ouvrir V2 <span aria-hidden="true">→</span></a>
         </header>
         <div className="sidebar-intro"><span className="sidebar-kicker">ESPACE DE TRAVAIL</span><strong>Veille créateur</strong><small>Suivez les signaux publics de vos références.</small></div>
         <nav className="workspace-nav" aria-label="Espaces de travail">
-          <WorkspaceTab view="watchlist" active={view === "watchlist"} onNavigate={navigateToView}>Watchlist</WorkspaceTab>
-          <WorkspaceTab view="compare" active={view === "compare"} onNavigate={navigateToView}>Comparaison</WorkspaceTab>
-          <WorkspaceTab view="research" active={view === "research"} onNavigate={navigateToView}>Recherche</WorkspaceTab>
-          <WorkspaceTab view="ideas" active={view === "ideas"} onNavigate={navigateToView}>Bibliothèque</WorkspaceTab>
-          <WorkspaceTab view="video" active={view === "video"} onNavigate={navigateToView}>Laboratoire vidéo</WorkspaceTab>
-          <WorkspaceTab view="capture" active={view === "capture"} onNavigate={navigateToView}>Captures vidéo</WorkspaceTab>
-          <WorkspaceTab view="speech" active={view === "speech"} onNavigate={navigateToView}>Nettoyeur audio</WorkspaceTab>
-          <WorkspaceTab view="editor" active={view === "editor"} onNavigate={navigateToView}>Éditeur vertical</WorkspaceTab>
-          <WorkspaceTab view="studio" active={view === "studio"} onNavigate={navigateToView}>Studio</WorkspaceTab>
+          <WorkspaceTab basePath={basePath} view="watchlist" active={view === "watchlist"} onNavigate={navigateToView}>Watchlist</WorkspaceTab>
+          <WorkspaceTab basePath={basePath} view="compare" active={view === "compare"} onNavigate={navigateToView}>Comparaison</WorkspaceTab>
+          <WorkspaceTab basePath={basePath} view="research" active={view === "research"} onNavigate={navigateToView}>Recherche</WorkspaceTab>
+          <WorkspaceTab basePath={basePath} view="ideas" active={view === "ideas"} onNavigate={navigateToView}>Bibliothèque</WorkspaceTab>
+          <WorkspaceTab basePath={basePath} view="video" active={view === "video"} onNavigate={navigateToView}>Laboratoire vidéo</WorkspaceTab>
+          <WorkspaceTab basePath={basePath} view="capture" active={view === "capture"} onNavigate={navigateToView}>Captures vidéo</WorkspaceTab>
+          <WorkspaceTab basePath={basePath} view="speech" active={view === "speech"} onNavigate={navigateToView}>Nettoyeur audio</WorkspaceTab>
+          <WorkspaceTab basePath={basePath} view="editor" active={view === "editor"} onNavigate={navigateToView}>Éditeur vertical</WorkspaceTab>
+          <WorkspaceTab basePath={basePath} view="studio" active={view === "studio"} onNavigate={navigateToView}>Studio</WorkspaceTab>
         </nav>
         <div className="sidebar-footer"><span className="status-dot" /> Données publiques uniquement <small>Pas de clé API · local</small></div>
       </aside>
@@ -117,8 +117,10 @@ export default function TrackDashboard() {
         <div className="channel-identity panel">
           <div className="identity-top">
             {/* External YouTube thumbnails stay native to avoid a paid/extra image pipeline. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={data.avatar} alt={`Logo de ${data.name}`} />
+            {data.avatar ? <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={data.avatar} alt={`Logo de ${data.name}`} />
+            </> : <span className="identity-avatar-placeholder" aria-hidden="true">◒</span>}
             <div><span className="channel-kicker">PROFIL SUIVI · {activePlatform.toUpperCase()}</span><h2>{data.name}</h2><p>{data.handle} · {data.country}</p></div>
             <a className="external-arrow" href={data.url} target="_blank" rel="noreferrer" aria-label="Ouvrir la chaîne YouTube">↗</a>
           </div>
@@ -182,8 +184,8 @@ export default function TrackDashboard() {
   );
 }
 
-function WorkspaceTab({ view, active, onNavigate, children }: { view: WorkspaceView; active: boolean; onNavigate: (view: WorkspaceView) => void; children: string }) {
-  const href = view === "watchlist" ? "/" : `/?view=${view}`;
+function WorkspaceTab({ basePath, view, active, onNavigate, children }: { basePath: "/v1" | "/v2"; view: WorkspaceView; active: boolean; onNavigate: (view: WorkspaceView) => void; children: string }) {
+  const href = view === "watchlist" ? basePath : `${basePath}?view=${view}`;
   return <a className={`workspace-tab ${active ? "active" : ""}`} href={href} onClick={(event) => { event.preventDefault(); onNavigate(view); }} aria-current={active ? "page" : undefined}>{children}</a>;
 }
 
@@ -229,8 +231,10 @@ function PerformanceItem({ label, value, tone }: { label: string; value: string;
 
 function VideoRow({ video }: { video: Video }) {
   return <a className="video-row" href={video.url} target="_blank" rel="noreferrer">
-    {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img src={video.thumbnail} alt="" />
+    {video.thumbnail ? <>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={video.thumbnail} alt="" />
+    </> : <span className="video-thumbnail-placeholder" aria-hidden="true">▶</span>}
     <div className="video-main"><h4>{video.title}</h4><span>{formatDate(video.publishedAt)} · {formatAge(video.publishedAt)}{video.isShort ? " · Short" : ""}{video.durationSeconds ? ` · ${formatDuration(video.durationSeconds)}` : ""}</span></div>
     <div className="video-stat"><strong>{formatCompact(video.views)}</strong><span>vues</span></div>
     <div className="video-stat"><strong>{formatCompact(video.likes)}</strong><span>likes</span></div>

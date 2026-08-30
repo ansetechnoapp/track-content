@@ -2,6 +2,7 @@
   "name": "track-content",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@10.25.0",
   "engines": {
     "node": ">=22.13.0"
   },
@@ -10,16 +11,27 @@
     "dev:app": "vinext dev",
     "video:server": "node tools/video-render-server.mjs",
     "speech:server": "node tools/speech-removal-server.mjs",
+    "speech:setup": "powershell -ExecutionPolicy Bypass -File tools/setup-ina-speech.ps1",
+    "video:setup-kdenlive": "powershell -ExecutionPolicy Bypass -File tools/setup-kdenlive.ps1",
+    "video:setup-otio": "powershell -ExecutionPolicy Bypass -File tools/setup-otio.ps1",
+    "video:check": "powershell -ExecutionPolicy Bypass -File tools/check-video-tools.ps1",
     "build": "vinext build",
     "start": "vinext start",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --experimental-strip-types --test tests/*.test.mjs tests/*.test.ts",
+    "test": "pnpm run build && node --experimental-strip-types --test tests/*.test.mjs tests/*.test.ts",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .wrangler",
     "db:generate": "drizzle-kit generate",
     "schedule:dev": "wrangler dev --test-scheduled --local",
     "schedule:types": "wrangler types",
     "studio:prepare": "node tools/studio-prepare.mjs",
-    "studio:render": "node tools/studio-render.mjs"
+    "studio:render": "node tools/studio-render.mjs",
+    "voice:polish": "node tools/voice-polish.mjs",
+    "capcut:adapters": "python tools/capcut_split.py adapters",
+    "capcut:preflight": "python tools/capcut_split.py preflight",
+    "capcut:inspect": "python tools/capcut_split.py inspect",
+    "capcut:split": "python tools/capcut_split.py split",
+    "capcut:remove": "python tools/capcut_split.py remove",
+    "capcut:test": "python -m unittest discover -s tests -p *_test.py"
   },
   "dependencies": {
     "drizzle-orm": "0.45.2",
@@ -27,7 +39,7 @@
     "react-dom": "19.2.6"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.37.1",
+    "@cloudflare/vite-plugin": "1.54.1",
     "@eslint/js": "9.39.4",
     "@next/eslint-plugin-next": "16.2.6",
     "@openai/sites-vite-plugin": "0.1.0",
@@ -36,7 +48,7 @@
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.0.2",
-    "@vitejs/plugin-rsc": "0.5.26",
+    "@vitejs/plugin-rsc": "0.5.34",
     "drizzle-kit": "0.31.10",
     "eslint": "9.39.4",
       "eslint-plugin-jsx-a11y": "6.10.2",
@@ -48,9 +60,9 @@
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",
     "typescript-eslint": "8.59.3",
-    "vinext": "1.0.0-beta.2",
-    "vite": "8.0.13",
-    "wrangler": "4.92.0"
+    "vinext": "1.0.0-beta.8",
+    "vite": "8.2.2",
+    "wrangler": "4.127.0"
   },
   "type": "module"
 }

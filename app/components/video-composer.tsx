@@ -87,17 +87,17 @@ export default function VideoComposer() {
         </div>
 
         <div className="composer-step"><span>03</span><div><strong>Ajouter une accroche</strong><p>Elle apparaît pendant les 3 premières secondes.</p></div></div>
-        <label className="composer-input-label" htmlFor="video-composer-hook">Texte à l'écran</label>
+        <label className="composer-input-label" htmlFor="video-composer-hook">Texte à l&apos;écran</label>
         <input id="video-composer-hook" className="composer-text-input" value={hook} onChange={(event) => setHook(event.target.value)} maxLength={120} />
         <button className="primary-button composer-submit" type="submit" disabled={rendering}>{rendering ? "Rendu FFmpeg en cours…" : "Créer le format vertical"}</button>
         {error ? <div className="workspace-error" role="alert">{error}</div> : null}
-        <p className="composer-footnote">Le rendu est effectué sur cette machine avec FFmpeg. Aucun compte payant, aucune carte bancaire et aucun service d'IA ne sont nécessaires.</p>
+        <p className="composer-footnote">Le rendu est effectué sur cette machine avec FFmpeg. Aucun compte payant, aucune carte bancaire et aucun service d&apos;IA ne sont nécessaires.</p>
       </form>
 
       <div className="video-composer-preview-column">
         <div className="composer-preview-heading"><div><p className="eyebrow">APERÇU 9:16</p><strong>{outputUrl ? "Vidéo prête à exporter" : "Résultat attendu"}</strong></div><span>{duration} s</span></div>
         <div className="composer-stage">
-          {outputUrl ? <video className="composer-video" src={outputUrl} controls playsInline /> : sourceUrl ? <video className="composer-video composer-source-video" src={sourceUrl} controls playsInline /> : <div className="composer-empty"><span>9:16</span><p>Votre aperçu vertical apparaîtra ici.</p></div>}
+          {outputUrl ? <video className="composer-video" src={outputUrl} controls playsInline><track kind="captions" srcLang="fr" label="Sous-titres" src="data:text/vtt,WEBVTT%0A" /></video> : sourceUrl ? <video className="composer-video composer-source-video" src={sourceUrl} controls playsInline><track kind="captions" srcLang="fr" label="Sous-titres" src="data:text/vtt,WEBVTT%0A" /></video> : <div className="composer-empty"><span>9:16</span><p>Votre aperçu vertical apparaîtra ici.</p></div>}
         </div>
         {outputUrl ? <a className="secondary-button composer-download" href={outputUrl} download={`video-vertical-${duration}s.mp4`}>Télécharger le MP4</a> : <p className="composer-preview-note">Fond flouté en plein écran + vidéo nette au centre + accroche courte.</p>}
       </div>

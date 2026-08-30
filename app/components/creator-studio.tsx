@@ -151,8 +151,10 @@ function StudioPlanView({ plan }: { plan: StudioPlan }) {
   return <div className="studio-plan">
     <div className="studio-plan-top">
       <div className="studio-source-card">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={plan.source.thumbnail} alt="" />
+        {plan.source.thumbnail ? <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={plan.source.thumbnail} alt="" />
+        </> : <div className="studio-source-thumbnail-placeholder" aria-hidden="true">SOURCE</div>}
         <div><p className="eyebrow">SOURCE LUE · {plan.source.captionsAvailable ? "CAPTIONS DISPONIBLES" : "MÉTADONNÉES SEULEMENT"}</p><h2>{plan.source.title}</h2><p>{plan.source.channelName || "Chaîne inconnue"} · {plan.source.durationSeconds === null ? "durée inconnue" : formatDuration(plan.source.durationSeconds)} · {plan.source.publishedAt ? formatDate(plan.source.publishedAt) : "date inconnue"}</p></div>
       </div>
       <span className={`studio-status ${blocked ? "blocked" : "review"}`}>{blocked ? "Droits à confirmer" : "Prêt pour relecture"}</span>
