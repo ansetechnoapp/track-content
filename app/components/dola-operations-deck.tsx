@@ -375,6 +375,7 @@ export default function DolaOperationsDeck({ view }: { view: DolaView }) {
       <a className={view === "matrix" ? "active" : ""} href="/v2/dola/matrice" aria-current={view === "matrix" ? "page" : undefined}>Matrice de production</a>
       <a className={view === "validation" ? "active" : ""} href="/v2/dola/validation" aria-current={view === "validation" ? "page" : undefined}>Laboratoire de validation</a>
       <span className="dola-view-nav-spacer" />
+      <a className="dola-v2-button" href="/v2">← Studio V2</a>
       <span className="dola-manual-badge"><span className="dola-state-dot orange" /> Actions {platform.name} manuelles</span>
     </nav>
 

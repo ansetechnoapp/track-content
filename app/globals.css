@@ -1188,6 +1188,8 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 .dola-view-nav a, .dola-manual-badge { padding: 8px 11px; border: 1px solid transparent; border-radius: 5px; color: var(--dola-muted); font-size: 10px; letter-spacing: .07em; text-transform: uppercase; }
 .dola-view-nav a:hover { border-color: var(--dola-line); color: var(--dola-text); }
 .dola-view-nav a.active { border-color: rgba(70, 215, 255, .55); background: rgba(70, 215, 255, .07); color: var(--dola-cyan); }
+.dola-view-nav a.dola-v2-button { border-color: rgba(70, 215, 255, .55); background: rgba(70, 215, 255, .1); color: var(--dola-cyan); font-weight: 700; }
+.dola-view-nav a.dola-v2-button:hover { border-color: var(--dola-cyan); background: rgba(70, 215, 255, .18); color: var(--dola-text); }
 .dola-view-nav-spacer { flex: 1; }
 .dola-manual-badge { display: inline-flex; gap: 5px; align-items: center; color: var(--dola-orange); font-size: 9px; }
 .dola-manual-badge .dola-state-dot { margin: 0; }
