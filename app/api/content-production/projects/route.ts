@@ -4,10 +4,11 @@ import { isUnauthorized, requireRequestUser } from "../../../server/request-user
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const user = await requireRequestUser();
-    return Response.json({ projects: await listContentProductionProjects(user.userId) });
+    const includeArchived = new URL(request.url).searchParams.get("includeArchived") === "true";
+    return Response.json({ projects: await listContentProductionProjects(user.userId, { includeArchived }) });
   } catch (error) {
     if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
     return Response.json({ error: "Les projets de production sont indisponibles." }, { status: 500 });

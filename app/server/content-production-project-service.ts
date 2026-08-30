@@ -63,12 +63,13 @@ function isOlder(left: string, right: string): boolean {
   return Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime < rightTime;
 }
 
-export async function listContentProductionProjects(ownerUserId: string): Promise<ContentProductionProject[]> {
+export async function listContentProductionProjects(ownerUserId: string, options: { includeArchived?: boolean } = {}): Promise<ContentProductionProject[]> {
+  const includeArchived = options.includeArchived ?? false;
   const db = await database();
   if (db) {
     await ensureSchema(db);
     const result = await db.prepare(`SELECT project_json as projectJson
-      FROM content_production_projects WHERE owner_user_id = ?
+      FROM content_production_projects WHERE owner_user_id = ?${includeArchived ? "" : " AND (json_extract(project_json, '$.archivedAt') IS NULL OR json_extract(project_json, '$.archivedAt') = '')"}
       ORDER BY updated_at DESC LIMIT 50`)
       .bind(ownerUserId)
       .all<{ projectJson: string }>();
@@ -81,6 +82,7 @@ export async function listContentProductionProjects(ownerUserId: string): Promis
   }
 
   return [...(memoryProjects.get(ownerUserId)?.values() || [])]
+    .filter((record) => includeArchived || !record.project.archivedAt)
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
     .slice(0, 50)
     .map((record) => record.project);

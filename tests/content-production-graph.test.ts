@@ -59,4 +59,14 @@ test("new production projects stay blank after parsing", () => {
   assert.equal(parsed.assets.length, 0);
   assert.equal(parsed.niche, "");
   assert.equal(parsed.rights, "unknown");
+  assert.equal(parsed.archivedAt, null);
+});
+
+test("project parser preserves valid archive timestamps and ignores invalid ones", () => {
+  const project = makeBlankProductionProject("archive-test", "Projet archivable");
+  const archived = parseContentProductionProject({ ...project, archivedAt: "2026-08-30T12:00:00.000Z" });
+  const active = parseContentProductionProject({ ...project, archivedAt: "not-a-date" });
+
+  assert.equal(archived?.archivedAt, "2026-08-30T12:00:00.000Z");
+  assert.equal(active?.archivedAt, null);
 });

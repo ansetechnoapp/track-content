@@ -63,6 +63,7 @@ export type ContentProductionProject = {
   projectId: string;
   title: string;
   updatedAt: string;
+  archivedAt: string | null;
   niche: string;
   editorialLine: string;
   role: ProductionRole;
@@ -177,6 +178,7 @@ export function makeDefaultProductionProject(): ContentProductionProject {
     projectId: "maison-renovee-verticale",
     title: "La maison oubliée reprend vie",
     updatedAt: new Date().toISOString(),
+    archivedAt: null,
     niche: "Rénovation et restauration",
     editorialLine: "Bricolage et artisanat",
     role: "cœur",
@@ -272,6 +274,10 @@ function readBoolean(value: unknown, fallback: boolean): boolean {
 function readTimestamp(value: unknown, fallback: string): string {
   if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return fallback;
   return value;
+}
+
+function readNullableTimestamp(value: unknown): string | null {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : null;
 }
 
 function readSafeAssetSrc(value: unknown, fallback: string): string {
@@ -400,6 +406,7 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     projectId: value.projectId,
     title: value.title,
     updatedAt: readTimestamp(value.updatedAt, defaults.updatedAt),
+    archivedAt: readNullableTimestamp(value.archivedAt),
     role: typeof value.role === "string" && PRODUCTION_ROLES.has(value.role as ProductionRole) ? value.role as ProductionRole : defaults.role,
     rights: typeof value.rights === "string" && RIGHTS_CHOICES.has(value.rights as RightsChoice) ? value.rights as RightsChoice : defaults.rights,
     qualityChecks: mergeBooleanRecord(defaults.qualityChecks, value.qualityChecks),

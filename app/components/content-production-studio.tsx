@@ -49,6 +49,7 @@ const RIGHTS_LABELS: Record<RightsChoice, string> = {
 
 const ASSET_STATUS_OPTIONS: AssetStatus[] = ["à documenter", "à vérifier", "validée", "rejetée"];
 type PersistenceState = "loading" | "synced" | "local";
+type ProjectLibraryFilter = "active" | "archived";
 
 const GRAPH_WIDTH = 2070;
 const GRAPH_HEIGHT = 640;
@@ -89,6 +90,7 @@ export default function ContentProductionStudio() {
   const [newLibraryValue, setNewLibraryValue] = useState("");
   const [libraryMode, setLibraryMode] = useState<"niches" | "types">("niches");
   const [projectQuery, setProjectQuery] = useState("");
+  const [projectLibraryFilter, setProjectLibraryFilter] = useState<ProjectLibraryFilter>("active");
   const [pendingConnectionSourceId, setPendingConnectionSourceId] = useState<ProductionStageId | null>(null);
   const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
   const [graphZoom, setGraphZoom] = useState(0.78);
@@ -139,7 +141,7 @@ export default function ContentProductionStudio() {
         }
 
         try {
-          const response = await fetch("/api/content-production/projects", { cache: "no-store" });
+          const response = await fetch("/api/content-production/projects?includeArchived=true", { cache: "no-store" });
           if (!response.ok) throw new Error("API indisponible");
           const data = await response.json() as { projects?: unknown };
           const remoteProjects = Array.isArray(data.projects) ? data.projects.flatMap((item) => {
@@ -207,7 +209,13 @@ export default function ContentProductionStudio() {
   const libraryNiches = [...new Set([...PRODUCTION_NICHES, ...nicheCandidates.map((niche) => niche.label), ...contentLibraryChannels.map((channel) => channel.label), ...customNiches])];
   const libraryTypes = [...new Set([...PRODUCTION_CONTENT_TYPES, ...customTypes])];
   const projectSearch = projectQuery.trim().toLocaleLowerCase();
-  const visibleProjects = projects.filter((item) => !projectSearch || `${item.title} ${item.niche} ${item.contentType}`.toLocaleLowerCase().includes(projectSearch));
+  const activeProjectCount = projects.filter((item) => !item.archivedAt).length;
+  const archivedProjectCount = projects.length - activeProjectCount;
+  const visibleProjects = projects.filter((item) => {
+    const matchesFilter = projectLibraryFilter === "archived" ? Boolean(item.archivedAt) : !item.archivedAt;
+    const matchesSearch = !projectSearch || `${item.title} ${item.niche} ${item.contentType}`.toLocaleLowerCase().includes(projectSearch);
+    return matchesFilter && matchesSearch;
+  });
   const projectContextName = project?.title || "";
   const projectContextSourceName = project?.projectId === "maison-renovee-verticale" ? "Projet modèle local" : "Projet personnel";
 
@@ -264,12 +272,36 @@ export default function ContentProductionStudio() {
     setSelectedConnectionId(null);
   }
 
+  async function toggleProjectArchive(projectId: string) {
+    const target = projects.find((item) => item.projectId === projectId);
+    if (!target) return;
+    const archivedAt = target.archivedAt ? null : new Date().toISOString();
+    const next = { ...target, archivedAt, updatedAt: new Date().toISOString() };
+    setProjects((current) => current.map((item) => item.projectId === projectId ? next : item));
+    if (archivedAt) {
+      const nextActiveProject = projects.find((item) => item.projectId !== projectId && !item.archivedAt);
+      if (target.projectId === project.projectId && nextActiveProject) selectProject(nextActiveProject.projectId);
+      if (target.projectId === project.projectId && !nextActiveProject) setProjectLibraryFilter("archived");
+    } else {
+      setProjectLibraryFilter("active");
+    }
+    try {
+      await persistProjectRemotely(next);
+      setPersistenceState("synced");
+      setNotice(archivedAt ? "Projet archivé. Tu peux le restaurer depuis les archives." : "Projet restauré dans les projets actifs.");
+    } catch {
+      setPersistenceState("local");
+      setNotice("La synchronisation est indisponible : le changement reste conservé localement.");
+    }
+  }
+
   function createProject() {
     const name = window.prompt("Nom du nouveau projet", "Nouveau projet vidéo");
     if (!name?.trim()) return;
     const next = makeBlankProductionProject(`${slugify(name)}-${Date.now()}`, name.trim());
     setProjects((current) => [next, ...current]);
     setActiveProjectId(next.projectId);
+    setProjectLibraryFilter("active");
     setSelectedStageId("idea");
     setSelectedAssetId(next.assets[0]?.id || "");
     setPendingConnectionSourceId(null);
@@ -280,7 +312,7 @@ export default function ContentProductionStudio() {
   function resetProject() {
     if (!window.confirm("Revenir au projet modèle et perdre les modifications locales de ce projet ?")) return;
     const reset = project.projectId === "maison-renovee-verticale" ? makeDefaultProductionProject() : makeBlankProductionProject(project.projectId, project.title);
-    setProjects((current) => current.map((item) => item.projectId === project.projectId ? { ...reset, projectId: item.projectId, title: item.projectId === "maison-renovee-verticale" ? reset.title : item.title } : item));
+    setProjects((current) => current.map((item) => item.projectId === project.projectId ? { ...reset, projectId: item.projectId, title: item.projectId === "maison-renovee-verticale" ? reset.title : item.title, archivedAt: item.archivedAt } : item));
     setSelectedStageId("idea");
     setSelectedAssetId(reset.assets[0]?.id || "");
     setPendingConnectionSourceId(null);
@@ -419,10 +451,16 @@ export default function ContentProductionStudio() {
           <h2 id="production-project-library-title">Mes projets</h2>
           <p>Retrouve tous tes espaces de production et ouvre celui sur lequel tu veux travailler.</p>
         </div>
-        <span className="production-project-count">{projects.length} projet{projects.length > 1 ? "s" : ""}</span>
+        <span className="production-project-count">{activeProjectCount} actif{activeProjectCount > 1 ? "s" : ""} · {archivedProjectCount} archive{archivedProjectCount > 1 ? "s" : ""}</span>
       </div>
       <div className="production-project-library-tools">
-        <span>{persistenceState === "synced" ? "Projets synchronisés dans D1" : persistenceState === "loading" ? "Chargement des projets…" : "Projets conservés localement"}</span>
+        <div className="production-project-library-controls">
+          <span>{persistenceState === "synced" ? "Projets synchronisés dans D1" : persistenceState === "loading" ? "Chargement des projets…" : "Projets conservés localement"}</span>
+          <div className="production-project-library-filter" role="group" aria-label="Filtrer les projets">
+            <button type="button" className={projectLibraryFilter === "active" ? "active" : ""} onClick={() => setProjectLibraryFilter("active")}>Actifs · {activeProjectCount}</button>
+            <button type="button" className={projectLibraryFilter === "archived" ? "active" : ""} onClick={() => setProjectLibraryFilter("archived")}>Archives · {archivedProjectCount}</button>
+          </div>
+        </div>
         <input value={projectQuery} onChange={(event) => setProjectQuery(event.target.value)} placeholder="Rechercher un projet…" aria-label="Rechercher un projet" />
       </div>
       {visibleProjects.length ? <div className="production-project-list">
@@ -431,14 +469,19 @@ export default function ContentProductionStudio() {
           const itemReadyCount = item.stages.filter((stage) => itemCompletion[stage.id]).length;
           const isActive = item.projectId === project.projectId;
           return <article key={item.projectId} className={`production-project-card ${isActive ? "active" : ""}`}>
-            <button type="button" className="production-project-card-open" onClick={() => selectProject(item.projectId)} aria-pressed={isActive}>
-              <span className="production-project-card-marker" aria-hidden="true">{isActive ? "●" : "○"}</span>
-              <span className="production-project-card-copy"><strong>{item.title}</strong><small>{isActive ? "Projet actif" : "Ouvrir ce projet"}</small></span>
-              <span className="production-project-card-meta"><small>{item.niche || "Niche à définir"} · {item.contentType || "Type à définir"}</small><em>{item.stages.filter((stage) => stage.done).length}/{item.stages.length} validées · {itemReadyCount} prêtes</em></span>
-            </button>
+            <div className="production-project-card-row">
+              <button type="button" className="production-project-card-open" onClick={() => selectProject(item.projectId)} aria-pressed={isActive}>
+                <span className="production-project-card-marker" aria-hidden="true">{isActive ? "●" : "○"}</span>
+                <span className="production-project-card-copy"><strong>{item.title}</strong><small>{isActive ? "Projet actif" : "Ouvrir ce projet"}</small></span>
+                <span className="production-project-card-meta"><small>{item.niche || "Niche à définir"} · {item.contentType || "Type à définir"}</small><em>{item.stages.filter((stage) => stage.done).length}/{item.stages.length} validées · {itemReadyCount} prêtes</em></span>
+              </button>
+              <button type="button" className="production-project-card-action" onClick={() => void toggleProjectArchive(item.projectId)} aria-label={`${item.archivedAt ? "Restaurer" : "Archiver"} ${item.title}`}>
+                {item.archivedAt ? "Restaurer" : "Archiver"}
+              </button>
+            </div>
           </article>;
         })}
-      </div> : <p className="production-project-library-empty">Aucun projet ne correspond à « {projectQuery} ».</p>}
+      </div> : <p className="production-project-library-empty">Aucun projet {projectLibraryFilter === "archived" ? "archivé" : "actif"} ne correspond à « {projectQuery} ».</p>}
     </section>
 
     <div className="production-rule"><span className="production-rule-mark">0 €</span><p><strong>Local d’abord, sauvegarde durable ensuite.</strong> Les images et les prompts restent dans le projet. L’outil vidéo choisi et CapCut sont des passages manuels : aucun abonnement, aucune automatisation de clics.</p><span className="production-local-badge">{persistenceState === "synced" ? "● D1 SYNCHRONISÉ" : persistenceState === "loading" ? "● SYNCHRONISATION…" : "● MODE LOCAL"}</span></div>
