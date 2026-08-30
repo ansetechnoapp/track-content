@@ -11,5 +11,5 @@ export const metadata: Metadata = {
 
 export default async function V2Home() {
   await requireChatGPTUser("/v2");
-  return <V2WorkspaceShell activeModule="production" breadcrumb="CONTENT PRODUCTION STUDIO" caption="Relier l’idée, la création visuelle, la validation humaine et le montage final dans un seul parcours." projectName="Maison rénovée · récit vertical" sourceName="Projet modèle local"><ContentProductionStudio /></V2WorkspaceShell>;
+  return <V2WorkspaceShell activeModule="production" breadcrumb="CONTENT PRODUCTION STUDIO" caption="Relier l’idée, la création visuelle, la validation humaine et le montage final dans un seul parcours." projectName="La maison oubliée reprend vie" sourceName="Vidéo originale · rénovation"><ContentProductionStudio /></V2WorkspaceShell>;
 }

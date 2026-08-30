@@ -25,7 +25,7 @@ export default function V2Sidebar({ activeModule, projectName, sourceName, local
   const defaultStatusDetail = localState === "ready" ? "Traitement sans service externe." : localState === "checking" ? "Lecture de la session." : "Lance le projet local.";
   return <aside className="ccs-sidebar">
     <div className="ccs-brand"><span className="ccs-brand-mark">◒</span><div><strong>TRACK / CAPCUT</strong><small>STUDIO V2</small></div></div>
-    <div className="ccs-project-card"><span>ESPACE ACTIF</span><strong>{projectName}</strong><small>{sourceName}</small></div>
+    <div className="ccs-project-card"><span>PROJET VIDÉO ACTIF</span><strong>{projectName}</strong><small>{sourceName}</small></div>
     <nav className="ccs-module-nav" aria-label="Modules du Studio V2">
       <span className="ccs-sidebar-label">MODULES V2</span>
       {modules.map((module) => <a key={module.key} className={`ccs-module-link ${activeModule === module.key ? "active" : ""}`} href={module.href} aria-current={activeModule === module.key ? "page" : undefined}>

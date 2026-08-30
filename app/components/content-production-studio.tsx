@@ -431,11 +431,16 @@ export default function ContentProductionStudio() {
     <header className="production-hero">
       <div>
         <p className="production-eyebrow">CONTENT PRODUCTION STUDIO · V2</p>
+        <div className="production-current-project" aria-label={`Vidéo en cours : ${project.title}`}>
+          <span>VIDÉO EN COURS</span>
+          <strong>{project.title}</strong>
+          <small>{project.format || "Format à définir"} · {project.contentType || "Type à définir"} · {project.niche || "Niche à définir"}</small>
+        </div>
         <h1>Du premier angle à la publication.</h1>
         <p className="production-lede">Un seul parcours pour décider, écrire, générer, vérifier puis monter. Chaque bloc reste manipulable, traçable et soumis à une validation humaine avant le passage important.</p>
       </div>
       <div className="production-hero-actions">
-        <label className="production-project-picker">PROJET ACTIF
+        <label className="production-project-picker">VIDÉO / PROJET ACTIF
             <select value={project.projectId} onChange={(event) => selectProject(event.target.value)} aria-label="Projet actif">
             {projects.map((item) => <option key={item.projectId} value={item.projectId}>{item.title}</option>)}
           </select>
