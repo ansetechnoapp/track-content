@@ -1,0 +1,2405 @@
+#!/usr/bin/env node
+
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createHash, randomUUID } from "node:crypto";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { createReadStream, createWriteStream } from "node:fs";
+import { Readable, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import ffmpegStatic from "ffmpeg-static";
+import { runLocalCommand } from "./local-process.mjs";
+import { applyLocalCors, isAllowedOrigin, localCorsHeaders } from "./local-security.mjs";
+import { normalizeSegments, restrictSegmentsToInaSpeech } from "./speech-detection.mjs";
+import { buildNonSpeechSegments } from "./speech-segment-operations.mjs";
+import { detectVisibleHumanSegments, visualHumanStatus } from "./visual-human-detection.mjs";
+import { buildCompactSrt, buildHandoffReadme, createZip } from "./handoff-export.mjs";
+import { buildPremiereEdl, buildPremiereXml } from "./premiere-handoff-export.mjs";
+import { buildOtioTimeline, buildTimelineDecisions, buildTimelineManifest, OTIO_TIMELINE_VERSION } from "./otio-timeline.mjs";
+import { capcutProjectSummary, discoverCapcutProjects, mapSourceRangesToTimeline, matchSourceToCapcut, normalizePath } from "./capcut-project-service.mjs";
+import { inspectCapcutProject, summarizeCapcutControlAudit } from "./capcut-control-service.mjs";
+import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
+
+const PORT = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
+const MAX_INPUT_BYTES = 250 * 1024 * 1024;
+const MAX_VOICE_INPUT_BYTES = 100 * 1024 * 1024;
+const MAX_REQUEST_BYTES = MAX_INPUT_BYTES + 16 * 1024 * 1024;
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+const MIN_FREE_BYTES_AFTER_UPLOAD = 256 * 1024 * 1024;
+const MAX_PROJECT_JSON_BYTES = 8 * 1024 * 1024;
+const COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_SPEECH_TIMEOUT_MS || String(15 * 60 * 1000), 10);
+const SPEECH_ANALYSIS_VERSION = "word-timecodes-v6-visual-context-speech-only";
+const PROJECTS_ROOT = path.join(process.cwd(), "work", "speech-projects");
+const VOICE_POLISH_ROOT = path.join(process.cwd(), "work", "voice-polish");
+const CAPCUT_CONTROL_ROOT = path.join(process.cwd(), "work", "capcut-control");
+const CAPCUT_CONTROL_HISTORY_FILE = path.join(CAPCUT_CONTROL_ROOT, "history.json");
+const ACTIVE_PROJECT_FILE = path.join(PROJECTS_ROOT, "active-project.json");
+const PROJECT_ID_PATTERN = /^speech-[a-z0-9-]+$/;
+const VOICE_JOB_ID_PATTERN = /^voice-[a-f0-9-]{36}$/;
+const DEFAULT_PROJECT_ASSISTANTS = { mediaInfo: true, sceneDetection: true, visualHuman: true, subtitleSync: false };
+const EXPORT_FORMATS = new Set(["zip", "kdenlive-otio", "portable-otio", "otioz", "premiere-xml", "edl", "preview-mp4", "subtitles-srt", "decisions-json", "manifest-json"]);
+const SENSITIVITIES = new Set(["prudent", "normal", "agressif"]);
+const PROJECT_STATE_KEYS = new Set([
+  "analysis", "editableSegments", "reviewApproved", "sensitivity", "keepAmbiguous", "mergeShortGaps", "processingProfile", "assistants",
+  "referenceSubtitle", "timelineFile", "decisionsFile", "handoffFile", "status", "projectName", "capcutPath", "capcutLastPreflight", "capcutLastRun", "capcutLastRestore", "stateRevision",
+]);
+const projectLocks = new Map();
+const capcutControlLocks = new Map();
+const activeProjectJobs = new Set();
+const projectSizeCache = new Map();
+let healthCache = { expiresAt: 0, status: 503, body: "" };
+let activeProjectPointerWrite = Promise.resolve();
+let capcutControlHistoryWrite = Promise.resolve();
+
+function resolveFfmpegCommand() {
+  const configured = process.env.FFMPEG_BIN;
+  if (configured && existsSync(configured) && canRun(configured, ["-version"])) return configured;
+  if (ffmpegStatic && existsSync(ffmpegStatic)) return ffmpegStatic;
+  if (canRun("ffmpeg", ["-version"])) return "ffmpeg";
+  throw new Error("FFmpeg est introuvable. Installez-le localement ou réinstallez les dépendances du projet.");
+}
+
+function canRun(command, args = ["--help"]) {
+  const result = spawnSync(command, args, { stdio: "ignore", windowsHide: true, timeout: 5000 });
+  return !result.error && (result.status === 0 || result.status === 1);
+}
+
+function resolveInaPython() {
+  const configured = process.env.INA_SPEECH_PYTHON;
+  const localCandidates = [
+    path.join(process.cwd(), ".venv-ina-speech", "Scripts", "python.exe"),
+    path.join(process.cwd(), ".venv-ina-speech", "bin", "python"),
+  ];
+  for (const candidate of [configured, ...localCandidates].filter(Boolean)) {
+    if (existsSync(candidate) && canRunSuccessfully(candidate, ["-c", "import importlib.util,sys; names=('inaSpeechSegmenter','tensorflow','onnxruntime'); sys.exit(0 if all(importlib.util.find_spec(name) for name in names) else 1)"])) return candidate;
+  }
+  return null;
+}
+
+function resolveInaScript() {
+  const script = path.join(process.cwd(), "tools", "ina-speech-segmenter.py");
+  return existsSync(script) ? script : null;
+}
+
+function canRunSuccessfully(command, args = ["--help"]) {
+  const result = spawnSync(command, args, { stdio: "ignore", windowsHide: true, timeout: 5000 });
+  return !result.error && result.status === 0;
+}
+
+function resolveMediaInfoCommand() {
+  const configured = process.env.MEDIAINFO_BIN;
+  for (const candidate of [configured, "MediaInfo", "mediainfo"].filter(Boolean)) {
+    if (canRunSuccessfully(candidate, ["--Version"])) return candidate;
+  }
+  return null;
+}
+
+function resolveSceneRunner() {
+  const configured = process.env.PYSCENEDETECT_BIN;
+  for (const candidate of [configured, "scenedetect"].filter(Boolean)) {
+    if (canRunSuccessfully(candidate, ["--version"])) return { command: candidate, mode: "cli" };
+  }
+  const python = process.env.PYTHON_BIN || "python";
+  if (canRunSuccessfully(python, ["-c", "import scenedetect"])) return { command: python, mode: "python" };
+  return null;
+}
+
+function resolveFfsubsyncRunner() {
+  const configured = process.env.FFSUBSYNC_BIN;
+  for (const candidate of [configured, "ffsubsync"].filter(Boolean)) {
+    if (canRunSuccessfully(candidate, ["--help"])) return { command: candidate, mode: "cli" };
+  }
+  const python = process.env.PYTHON_BIN || "python";
+  if (canRunSuccessfully(python, ["-c", "import ffsubsync"])) return { command: python, mode: "python" };
+  return null;
+}
+
+function resolveCapcutRunner() {
+  const configured = process.env.CAPCUT_PYTHON;
+  const localCandidates = [
+    path.join(process.cwd(), ".venv-video-tools", "Scripts", "python.exe"),
+    path.join(process.cwd(), ".venv-video-tools", "bin", "python"),
+  ];
+  for (const candidate of [configured, ...localCandidates].filter(Boolean)) {
+    if (existsSync(candidate) && canRunSuccessfully(candidate, ["-c", "import sys; print(sys.version)"])) return { command: candidate, prefix: [] };
+  }
+  if (canRunSuccessfully("python", ["-c", "import sys; print(sys.version)"])) return { command: "python", prefix: [] };
+  if (canRunSuccessfully("py", ["-3", "-c", "import sys; print(sys.version)"])) return { command: "py", prefix: ["-3"] };
+  return null;
+}
+
+function resolveCapcutScript() {
+  const script = path.join(process.cwd(), "tools", "capcut_split.py");
+  return existsSync(script) ? script : null;
+}
+
+function optionalToolStatus() {
+  return {
+    mediaInfo: Boolean(resolveMediaInfoCommand()),
+    sceneDetection: Boolean(resolveSceneRunner()),
+    visualHuman: visualHumanStatus().ready,
+    subtitleSync: Boolean(resolveFfsubsyncRunner()),
+  };
+}
+
+function resolveWhisperCommand() {
+  const configured = process.env.WHISPER_CPP_BIN;
+  if (configured && canRun(configured)) return configured;
+  const localCandidates = [
+    path.join(process.cwd(), "tools", "whisper", "Release", process.platform === "win32" ? "whisper-cli.exe" : "whisper-cli"),
+    path.join(process.cwd(), "tools", "whisper", "whisper-cli"),
+  ];
+  for (const candidate of [...localCandidates, "whisper-cli", "whisper-cpp", "main"]) {
+    if (canRun(candidate)) return candidate;
+  }
+  return null;
+}
+
+function resolveWhisperModel() {
+  const configured = process.env.WHISPER_MODEL_PATH;
+  if (configured) return configured;
+  for (const candidate of [
+    path.join(process.cwd(), "models", "ggml-base.bin"),
+    path.join(process.cwd(), "models", "ggml-base.en.bin"),
+    path.join(process.cwd(), "models", "ggml-small.bin"),
+  ]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function resolveVadModel() {
+  const configured = process.env.WHISPER_VAD_MODEL_PATH;
+  if (configured && existsSync(configured)) return configured;
+  for (const candidate of [
+    path.join(process.cwd(), "models", "ggml-silero-v6.2.0.bin"),
+    path.join(process.cwd(), "models", "ggml-silero-v6.2.0-ggml.bin"),
+  ]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function engineStatus() {
+  const whisperCommand = resolveWhisperCommand();
+  const whisperModel = resolveWhisperModel();
+  const vadModel = resolveVadModel();
+  const inaPython = resolveInaPython();
+  const inaScript = resolveInaScript();
+  const inaReady = Boolean(inaPython && inaScript);
+  return { whisperCommand, whisperModel, vadModel, vadReady: Boolean(vadModel), inaPython, inaScript, inaReady, ready: Boolean(whisperCommand && whisperModel) };
+}
+
+async function runCommand(command, args, cwd, options = {}) {
+  const result = await runLocalCommand(command, args, {
+    cwd,
+    timeoutMs: options.timeoutMs || COMMAND_TIMEOUT_MS,
+    signal: options.signal,
+    maxStdoutBytes: 100000,
+    maxStderrBytes: 20000,
+  });
+  if (result.code !== 0) {
+    const error = new Error(`${command} a échoué (${result.code ?? "code inconnu"}). ${result.stderr.trim()}`);
+    error.stdout = result.stdout;
+    error.stderr = result.stderr;
+    error.code = result.code;
+    throw error;
+  }
+  return result;
+}
+
+function toWebRequest(request) {
+  const body = request.method === "GET" || request.method === "HEAD" ? undefined : Readable.toWeb(request);
+  return new Request(`http://127.0.0.1:${PORT}${request.url || "/"}`, { method: request.method, headers: request.headers, body, duplex: "half" });
+}
+
+function addCorsHeaders(response, origin) {
+  return applyLocalCors(response, { get: (name) => name === "origin" ? origin : null }, "GET, POST, OPTIONS", "Content-Disposition, Content-Length, X-Track-Content-Verification, X-Track-Content-Export");
+}
+
+async function health() {
+  if (Date.now() < healthCache.expiresAt) return new Response(healthCache.body, { status: healthCache.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+  const status = engineStatus();
+  const configuredFfmpeg = process.env.FFMPEG_BIN;
+  const ffmpegReady = Boolean(
+    (configuredFfmpeg && existsSync(configuredFfmpeg) && canRun(configuredFfmpeg, ["-version"]))
+    || (ffmpegStatic && existsSync(ffmpegStatic))
+    || canRun("ffmpeg", ["-version"]),
+  );
+  const message = !status.ready
+    ? "whisper.cpp et son modèle doivent être configurés."
+    : status.inaReady
+      ? status.vadReady
+        ? "Le moteur local est prêt avec inaSpeechSegmenter, Silero VAD et Whisper."
+        : "Le moteur local est prêt avec inaSpeechSegmenter et Whisper, mais le modèle Silero VAD manque encore."
+      : status.vadReady
+        ? "Le moteur local est prêt avec Whisper et Silero VAD ; inaSpeechSegmenter sera utilisé dès que son environnement CPU sera disponible."
+        : "Le moteur local est prêt avec Whisper, mais Silero VAD et inaSpeechSegmenter sont à configurer.";
+  const responseStatus = status.ready && ffmpegReady ? 200 : 503;
+  const body = JSON.stringify({ service: "speech-removal", ffmpeg: ffmpegReady, optionalTools: optionalToolStatus(), analysisVersion: SPEECH_ANALYSIS_VERSION, ...status, message });
+  healthCache = { expiresAt: Date.now() + 5000, status: responseStatus, body };
+  return new Response(body, { status: responseStatus, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+function validateUploadedVideo(uploaded) {
+  if (!(uploaded instanceof File)) throw new HttpError("Sélectionnez une vidéo locale.", 400);
+  if (uploaded.size > MAX_INPUT_BYTES) throw new HttpError("La vidéo doit faire moins de 250 Mo.", 413);
+  const hasVideoExtension = /\.(mp4|mov|m4v|avi|mkv|webm|mpeg|mpg|wmv|ts)$/i.test(String(uploaded.name || ""));
+  if (!uploaded.type.startsWith("video/") && !hasVideoExtension) throw new HttpError("Le fichier sélectionné n’est pas une vidéo.", 400);
+}
+
+function validateUploadedAudio(uploaded) {
+  if (!(uploaded instanceof File)) throw new HttpError("Sélectionnez un fichier audio.", 400);
+  if (uploaded.size === 0) throw new HttpError("Le fichier audio est vide.", 400);
+  if (uploaded.size > MAX_VOICE_INPUT_BYTES) throw new HttpError("La voix doit faire moins de 100 Mo.", 413);
+  const hasAudioExtension = /\.(wav|mp3|m4a|mp4|flac|ogg|opus|aac|webm)$/i.test(String(uploaded.name || ""));
+  if (!String(uploaded.type || "").startsWith("audio/") && !hasAudioExtension) throw new HttpError("Le fichier sélectionné n’est pas un audio reconnu.", 400);
+}
+
+function voiceJobDirectory(jobId) {
+  if (!VOICE_JOB_ID_PATTERN.test(jobId)) throw new HttpError("Identifiant de traitement vocal invalide.", 400);
+  return path.join(VOICE_POLISH_ROOT, jobId);
+}
+
+function voiceSource(value) {
+  const source = String(value || "generated");
+  if (!VOICE_SOURCES.has(source)) throw new HttpError("Profil vocal invalide : generated ou recorded.", 400);
+  return source;
+}
+
+function voicePace(value) {
+  const pace = String(value || "normal");
+  if (!VOICE_PACES.has(pace)) throw new HttpError("Cadence invalide : normal, calm ou fast.", 400);
+  return pace;
+}
+
+function voiceHum(value, source) {
+  const hum = String(value || (source === "recorded" ? "auto" : "off"));
+  if (!VOICE_HUMS.has(hum)) throw new HttpError("Réglage de ronflette invalide : auto, 50, 60 ou off.", 400);
+  return hum;
+}
+
+async function polishVoice(request) {
+  const formData = await request.formData();
+  const uploaded = formData.get("audio");
+  validateUploadedAudio(uploaded);
+  const source = voiceSource(formData.get("source"));
+  const pace = voicePace(formData.get("pace"));
+  const hum = voiceHum(formData.get("hum"), source);
+  const declip = String(formData.get("declip") || "false") === "true";
+  const jobId = `voice-${randomUUID()}`;
+  const jobDirectory = voiceJobDirectory(jobId);
+  const inputTempDirectory = await mkdtemp(path.join(os.tmpdir(), "track-content-voice-upload-"));
+  const inputPath = path.join(inputTempDirectory, "source" + (path.extname(String(uploaded.name || "")) || ".audio"));
+  const outputPath = path.join(jobDirectory, "voice-propre.wav");
+  const reportPath = path.join(jobDirectory, "report.json");
+
+  try {
+    await mkdir(jobDirectory, { recursive: true });
+    await pipeline(Readable.fromWeb(uploaded.stream()), createWriteStream(inputPath));
+    const report = await polishVoiceFile({ inputPath, outputPath, source, pace, hum, declip, force: true });
+    const publicReport = { ...report, input: String(uploaded.name || "audio"), output: "voice-propre.wav", ffmpeg: "FFmpeg local" };
+    await writeFile(reportPath, `${JSON.stringify(publicReport, null, 2)}\n`, "utf8");
+    return Response.json({
+      jobId,
+      audioUrl: `/api/speech/voice-polish/${jobId}/audio`,
+      reportUrl: `/api/speech/voice-polish/${jobId}/report`,
+      report: publicReport,
+    });
+  } catch (error) {
+    await rm(jobDirectory, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  } finally {
+    await rm(inputTempDirectory, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+function voicePolishHealth() {
+  try {
+    const command = resolveFfmpegCommand();
+    return Response.json({ ready: true, service: "voice-polish", engine: "FFmpeg local", command: path.basename(command) });
+  } catch (error) {
+    return Response.json({ ready: false, service: "voice-polish", error: error instanceof Error ? error.message : "FFmpeg indisponible." }, { status: 503 });
+  }
+}
+
+function projectDirectory(projectId) {
+  if (!PROJECT_ID_PATTERN.test(projectId)) throw new HttpError("Identifiant de projet invalide.", 400);
+  return path.join(PROJECTS_ROOT, projectId);
+}
+
+async function ensureProjectStore() {
+  await mkdir(PROJECTS_ROOT, { recursive: true });
+}
+
+async function readActiveProjectId() {
+  try {
+    const payload = JSON.parse(await readFile(ACTIVE_PROJECT_FILE, "utf8"));
+    return Object.prototype.hasOwnProperty.call(payload, "projectId") ? payload.projectId : undefined;
+  } catch (error) {
+    if (error?.code === "ENOENT") return undefined;
+    return undefined;
+  }
+}
+
+async function writeActiveProjectId(projectId) {
+  await ensureProjectStore();
+  const write = activeProjectPointerWrite.then(async () => {
+    const temporary = `${ACTIVE_PROJECT_FILE}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, JSON.stringify({ projectId, updatedAt: new Date().toISOString() }, null, 2), "utf8");
+      await rename(temporary, ACTIVE_PROJECT_FILE);
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
+  });
+  activeProjectPointerWrite = write.catch(() => undefined);
+  await write;
+}
+
+async function readProject(projectId) {
+  const directory = projectDirectory(projectId);
+  try {
+    return JSON.parse(await readFile(path.join(directory, "project.json"), "utf8"));
+  } catch (error) {
+    if (error?.code === "ENOENT") throw new HttpError("Projet vidéo introuvable.", 404);
+    throw error;
+  }
+}
+
+async function writeProject(project) {
+  const directory = projectDirectory(project.projectId);
+  const target = path.join(directory, "project.json");
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  const serialized = `${JSON.stringify(project, null, 2)}\n`;
+  if (Buffer.byteLength(serialized, "utf8") > MAX_PROJECT_JSON_BYTES) throw new HttpError("L’état du projet dépasse la taille maximale autorisée.", 413);
+  try {
+    await writeFile(temporary, serialized, "utf8");
+    await rename(temporary, target);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => undefined);
+  }
+  return project;
+}
+
+async function writeFileAtomic(target, data, encoding) {
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, data, encoding);
+    await rename(temporary, target);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => undefined);
+  }
+}
+
+function projectFilePath(projectId, filename) {
+  const root = path.resolve(projectDirectory(projectId));
+  const candidate = path.resolve(root, String(filename || ""));
+  if (candidate !== root && !candidate.startsWith(`${root}${path.sep}`)) throw new HttpError("Chemin de fichier de projet invalide.", 400);
+  return candidate;
+}
+
+function validateProjectChanges(changes) {
+  if (!changes || typeof changes !== "object" || Array.isArray(changes)) throw new HttpError("L’état du projet est invalide.", 400);
+  const unknownKeys = Object.keys(changes).filter((key) => !PROJECT_STATE_KEYS.has(key));
+  if (unknownKeys.length) throw new HttpError(`Champ d’état non autorisé : ${unknownKeys[0]}.`, 400);
+  if (Object.prototype.hasOwnProperty.call(changes, "reviewApproved") && typeof changes.reviewApproved !== "boolean") throw new HttpError("La validation de la timeline est invalide.", 400);
+  if (Object.prototype.hasOwnProperty.call(changes, "stateRevision") && (!Number.isSafeInteger(Number(changes.stateRevision)) || Number(changes.stateRevision) < 0)) throw new HttpError("La version d’état du projet est invalide.", 400);
+  if (Object.prototype.hasOwnProperty.call(changes, "sensitivity") && !SENSITIVITIES.has(String(changes.sensitivity))) throw new HttpError("Le niveau de sensibilité est invalide.", 400);
+  if (Array.isArray(changes.editableSegments) && changes.editableSegments.length > 5000) throw new HttpError("La timeline contient trop de segments.", 413);
+  for (const key of ["analysis", "editableSegments", "assistants", "capcutLastPreflight", "capcutLastRun", "capcutLastRestore"]) {
+    if (Object.prototype.hasOwnProperty.call(changes, key) && changes[key] !== null) {
+      const size = Buffer.byteLength(JSON.stringify(changes[key]), "utf8");
+      if (size > MAX_PROJECT_JSON_BYTES) throw new HttpError(`Le champ ${key} dépasse la taille maximale autorisée.`, 413);
+    }
+  }
+}
+
+function acquireProjectJob(projectId, label) {
+  if (activeProjectJobs.has(projectId)) throw new HttpError(`Une opération ${label} est déjà en cours pour ce projet.`, 409);
+  activeProjectJobs.add(projectId);
+  return () => activeProjectJobs.delete(projectId);
+}
+
+async function withProjectJob(projectId, label, task) {
+  const release = acquireProjectJob(projectId, label);
+  try {
+    return await task();
+  } finally {
+    release();
+  }
+}
+
+function projectNameFromUpload(uploaded) {
+  const sourceName = String(uploaded?.name || "").trim();
+  const parsedName = path.parse(sourceName).name.trim();
+  return (parsedName || "Projet CapCut").slice(0, 120);
+}
+
+async function projectDirectorySize(directory) {
+  let total = 0;
+  let entries = [];
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      total += await projectDirectorySize(entryPath);
+      continue;
+    }
+    try {
+      total += (await stat(entryPath)).size;
+    } catch {
+      // A file can disappear while the local library is being refreshed.
+    }
+  }
+  return total;
+}
+
+function projectWorkflowStatus(project, sourceAvailable) {
+  if (project.status === "reset") return "archived";
+  if (!sourceAvailable) return "missing-source";
+  return project.analysis ? "analyzed" : "imported";
+}
+
+async function projectMetadata(project) {
+  const capcutPath = typeof project.capcutPath === "string" ? project.capcutPath : "";
+  const sourceAvailable = Boolean(project.sourceFile && existsSync(projectFilePath(project.projectId, project.sourceFile)));
+  const cachedSize = projectSizeCache.get(project.projectId);
+  const storageBytes = cachedSize?.updatedAt === project.updatedAt
+    ? cachedSize.bytes
+    : await projectDirectorySize(projectDirectory(project.projectId));
+  if (!cachedSize || cachedSize.updatedAt !== project.updatedAt) projectSizeCache.set(project.projectId, { updatedAt: project.updatedAt, bytes: storageBytes });
+  return {
+    ...project,
+    projectName: project.projectName || projectNameFromUpload({ name: project.sourceName }),
+    capcutPath,
+    sourceAvailable,
+    capcutPathAvailable: Boolean(capcutPath && existsSync(capcutPath)),
+    storageBytes,
+    workflowStatus: projectWorkflowStatus(project, sourceAvailable),
+  };
+}
+
+async function projectSummary(project) {
+  const metadata = await projectMetadata(project);
+  return {
+    projectId: project.projectId,
+    projectName: metadata.projectName,
+    capcutPath: metadata.capcutPath,
+    sourceName: project.sourceName,
+    sourceType: project.sourceType,
+    createdAt: project.createdAt,
+    updatedAt: project.updatedAt,
+    status: project.status,
+    workflowStatus: metadata.workflowStatus,
+    sourceAvailable: metadata.sourceAvailable,
+    capcutPathAvailable: metadata.capcutPathAvailable,
+    storageBytes: metadata.storageBytes,
+    duration: Number(project.analysis?.duration) || 0,
+    segmentCount: Array.isArray(project.analysis?.segments) ? project.analysis.segments.length : 0,
+  };
+}
+
+async function storageSummary(projects) {
+  const usedBytes = projects.reduce((total, project) => total + (Number(project.storageBytes) || 0), 0);
+  let freeBytes = null;
+  try {
+    const filesystem = await statfs(PROJECTS_ROOT);
+    freeBytes = Number(filesystem.bavail) * Number(filesystem.bsize);
+  } catch {
+    // Some filesystems do not expose free-space statistics to Node.
+  }
+  return { usedBytes, freeBytes };
+}
+
+async function withProjectLock(projectId, task) {
+  const previous = projectLocks.get(projectId) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => { release = resolve; });
+  const queue = previous.then(() => current);
+  projectLocks.set(projectId, queue);
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (projectLocks.get(projectId) === queue) projectLocks.delete(projectId);
+  }
+}
+
+function historyEntryFromLastRun(lastRun) {
+  return {
+    id: randomUUID(),
+    type: "apply",
+    operationId: lastRun.operationId || randomUUID(),
+    mode: lastRun.operation === "separate" ? "separate" : "remove",
+    at: lastRun.at || new Date().toISOString(),
+    status: "verified",
+    backup: lastRun.backup || "",
+    timelineFingerprintBefore: lastRun.timelineFingerprintBefore || "",
+    timelineFingerprintAfter: lastRun.timelineFingerprintAfter || "",
+    originalDurationUs: Number(lastRun.originalDurationUs || 0),
+    newDurationUs: Number(lastRun.newDurationUs || 0),
+    markedDurationUs: Number(lastRun.markedDurationUs || lastRun.removedDurationUs || 0),
+    createdTrackCount: Number(lastRun.createdTrackCount || 0),
+    rangeCount: Array.isArray(lastRun.removedRangesUs) ? lastRun.removedRangesUs.length : 0,
+  };
+}
+
+async function updateProject(projectId, changes, { activate = false, restore = false } = {}) {
+  validateProjectChanges(changes);
+  return withProjectLock(projectId, async () => {
+    const project = await readProject(projectId);
+    const requestedRevision = Number(changes.stateRevision);
+    if (Number.isSafeInteger(requestedRevision) && requestedRevision <= Number(project.stateRevision || 0)) return project;
+    if (project.status === "reset" && changes.status !== "reset" && !restore) {
+      throw new HttpError("Ce projet a été réinitialisé. Importez une nouvelle vidéo pour continuer.", 409);
+    }
+    if (changes.capcutLastRun === null && project.capcutLastRun) {
+      const history = Array.isArray(project.capcutHistory) ? project.capcutHistory : [];
+      const operationId = project.capcutLastRun.operationId || "";
+      if (!operationId || !history.some((entry) => entry?.operationId === operationId && entry?.type === "apply")) {
+        project.capcutHistory = [...history, historyEntryFromLastRun(project.capcutLastRun)].slice(-100);
+      }
+    }
+    for (const key of PROJECT_STATE_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(changes, key)) continue;
+      if (key === "referenceSubtitle" && changes[key] && project.referenceSubtitle?.file && !changes[key].file) {
+        project[key] = { ...project.referenceSubtitle, ...changes[key] };
+      } else if (key === "projectName") {
+        project[key] = String(changes[key] || "Projet CapCut").trim().slice(0, 120) || "Projet CapCut";
+      } else if (key === "capcutPath") {
+        project[key] = String(changes[key] || "").trim().slice(0, 500);
+      } else {
+        project[key] = changes[key];
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(changes, "reviewApproved")) {
+      project.reviewApproved = changes.reviewApproved === true;
+      project.reviewFingerprint = project.reviewApproved ? buildDecisionFingerprint(project.editableSegments) : null;
+    }
+    if (Object.prototype.hasOwnProperty.call(changes, "editableSegments") && changes.reviewApproved !== true) {
+      project.reviewApproved = false;
+      project.reviewFingerprint = null;
+    }
+    project.updatedAt = new Date().toISOString();
+    const savedProject = await writeProject(project);
+    if (activate && savedProject.status !== "reset") await writeActiveProjectId(savedProject.projectId);
+    return savedProject;
+  });
+}
+
+async function createVideoProject(formData) {
+  const uploaded = formData.get("video");
+  validateUploadedVideo(uploaded);
+  await ensureProjectStore();
+  let freeBytes = null;
+  try {
+    const filesystem = await statfs(PROJECTS_ROOT);
+    freeBytes = Number(filesystem.bavail) * Number(filesystem.bsize);
+  } catch {
+    // Continue when the filesystem does not expose free-space statistics.
+  }
+  if (freeBytes !== null && freeBytes < uploaded.size + MIN_FREE_BYTES_AFTER_UPLOAD) {
+    throw new HttpError("Espace disque insuffisant pour conserver ce rush et ses exports.", 507);
+  }
+  const requestedName = String(formData.get("projectName") || "").trim();
+  const requestedCapcutPath = String(formData.get("capcutPath") || "").trim().slice(0, 500);
+  const projectId = `speech-${Date.now().toString(36)}-${randomUUID().replaceAll("-", "").slice(0, 10)}`;
+  const directory = projectDirectory(projectId);
+  const extension = path.extname(String(uploaded.name || "")).toLowerCase();
+  const allowedExtensions = new Set([".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".mpeg", ".mpg", ".wmv", ".ts"]);
+  const sourceFile = `source${allowedExtensions.has(extension) ? extension : ".mp4"}`;
+  try {
+    await mkdir(path.join(directory, "output"), { recursive: true });
+    const sourcePath = projectFilePath(projectId, sourceFile);
+    await pipeline(Readable.fromWeb(uploaded.stream()), createWriteStream(sourcePath));
+    const media = await inspectMedia(sourcePath, resolveFfmpegCommand());
+    if (!media.hasVideo || !media.duration) throw new HttpError("Le fichier vidéo ne peut pas être décodé ou sa durée est introuvable.", 422);
+    const now = new Date().toISOString();
+    const project = await writeProject({
+      projectId,
+      projectName: (requestedName || projectNameFromUpload(uploaded)).slice(0, 120),
+      capcutPath: requestedCapcutPath,
+      sourceFile,
+      sourceName: String(uploaded.name || sourceFile),
+      sourceType: String(uploaded.type || "video/mp4").startsWith("video/") ? String(uploaded.type || "video/mp4") : "video/mp4",
+      createdAt: now,
+      updatedAt: now,
+      status: "active",
+      analysis: null,
+      editableSegments: [],
+      reviewApproved: false,
+      reviewFingerprint: null,
+      stateRevision: 0,
+      sensitivity: "normal",
+      keepAmbiguous: false,
+      mergeShortGaps: true,
+      processingProfile: "automatique",
+      assistants: { ...DEFAULT_PROJECT_ASSISTANTS },
+      referenceSubtitle: null,
+      timelineFile: null,
+      decisionsFile: null,
+      handoffFile: null,
+      capcutLastPreflight: null,
+      capcutLastRun: null,
+      capcutLastRestore: null,
+      capcutHistory: [],
+    });
+    await writeActiveProjectId(project.projectId);
+    return project;
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function listProjects({ includeArchived = false } = {}) {
+  await ensureProjectStore();
+  const entries = await readdir(PROJECTS_ROOT, { withFileTypes: true });
+  const allProjects = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !PROJECT_ID_PATTERN.test(entry.name)) continue;
+    try {
+      const project = await readProject(entry.name);
+      allProjects.push(await projectSummary(project));
+    } catch {
+      // Ignore incomplete project folders and keep the local workspace usable.
+    }
+  }
+  allProjects.sort((a, b) => Date.parse(b.updatedAt || "") - Date.parse(a.updatedAt || ""));
+  return { projects: includeArchived ? allProjects : allProjects.filter((project) => project.status !== "reset"), storage: await storageSummary(allProjects) };
+}
+
+async function getProject(projectId) {
+  const project = await readProject(projectId);
+  if (project.status === "reset") return null;
+  return projectMetadata(project);
+}
+
+async function activateProject(projectId) {
+  const project = await getProject(projectId);
+  if (!project) throw new HttpError("Ce projet a été archivé.", 404);
+  await writeActiveProjectId(project.projectId);
+  return project;
+}
+
+async function restoreProject(projectId) {
+  const project = await readProject(projectId);
+  if (project.status !== "reset") return Response.json({ project: await projectMetadata(project) });
+  const restored = await updateProject(projectId, { status: "active" }, { activate: true, restore: true });
+  return Response.json({ project: await projectMetadata(restored) });
+}
+
+async function deleteProject(projectId) {
+  await readProject(projectId);
+  const directory = projectDirectory(projectId);
+  await rm(directory, { recursive: true, force: true });
+  projectSizeCache.delete(projectId);
+  const activeProjectId = await readActiveProjectId();
+  if (activeProjectId === projectId) {
+    const nextProject = await findNewestProject({ excludeProjectId: projectId });
+    await writeActiveProjectId(nextProject?.projectId || null);
+  }
+  return Response.json({ projectId, deleted: true });
+}
+
+async function findNewestProject({ excludeProjectId = null, createdAfter = null } = {}) {
+  const entries = await readdir(PROJECTS_ROOT, { withFileTypes: true });
+  const projects = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !PROJECT_ID_PATTERN.test(entry.name) || entry.name === excludeProjectId) continue;
+    try {
+      const project = await readProject(entry.name);
+      if (project.status === "reset") continue;
+      if (createdAfter !== null && Date.parse(project.createdAt || "") <= createdAfter) continue;
+      projects.push(project);
+    } catch {
+      // Ignore incomplete project folders and keep the local workspace usable.
+    }
+  }
+  projects.sort((a, b) => Date.parse(b.updatedAt || "") - Date.parse(a.updatedAt || ""));
+  return projects[0] || null;
+}
+
+async function getLatestProject() {
+  await ensureProjectStore();
+  const activeProjectId = await readActiveProjectId();
+  if (activeProjectId !== undefined) {
+    if (!activeProjectId) return null;
+    try {
+      const activeProject = await readProject(activeProjectId);
+      return activeProject.status === "reset" ? null : activeProject;
+    } catch {
+      return null;
+    }
+  }
+  const latestProject = await findNewestProject();
+  if (latestProject) await writeActiveProjectId(latestProject.projectId);
+  return latestProject;
+}
+
+async function saveProjectState(request, projectId) {
+  const contentLength = Number(request.headers.get("content-length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_JSON_BYTES) throw new HttpError("L’état du projet dépasse la limite autorisée.", 413);
+  let payload;
+  try {
+    payload = await request.json();
+  } catch {
+    throw new HttpError("L’état du projet est invalide.", 400);
+  }
+  validateProjectChanges(payload);
+  const project = await updateProject(projectId, payload, { activate: true });
+  return Response.json({ project });
+}
+
+async function resetProject(projectId) {
+  await readProject(projectId);
+  const reset = await updateProject(projectId, {
+    status: "reset",
+    analysis: null,
+    editableSegments: [],
+    reviewApproved: false,
+    reviewFingerprint: null,
+    timelineFile: null,
+    decisionsFile: null,
+    handoffFile: null,
+  });
+  const activeProjectId = await readActiveProjectId();
+  if (activeProjectId === projectId || activeProjectId === undefined) {
+    const nextProject = await findNewestProject({ excludeProjectId: projectId });
+    await writeActiveProjectId(nextProject?.projectId || null);
+  }
+  return Response.json({ project: reset });
+}
+
+async function saveProjectReference(request, projectId) {
+  const formData = await request.formData();
+  const uploaded = formData.get("referenceSubtitle");
+  if (!(uploaded instanceof File) || uploaded.size === 0) throw new HttpError("Ajoutez un fichier SRT ou VTT.", 400);
+  if (uploaded.size > 10 * 1024 * 1024) throw new HttpError("Le fichier de référence doit faire moins de 10 Mo.", 413);
+  if (!/\.(srt|vtt)$/i.test(String(uploaded.name || ""))) throw new HttpError("Le fichier de référence doit être un SRT ou un VTT.", 400);
+  const directory = projectDirectory(projectId);
+  const extension = String(uploaded.name).toLowerCase().endsWith(".vtt") ? ".vtt" : ".srt";
+  const referenceFile = `reference-subtitle${extension}`;
+  await pipeline(Readable.fromWeb(uploaded.stream()), createWriteStream(path.join(directory, referenceFile)));
+  const project = await updateProject(projectId, {
+    referenceSubtitle: { name: String(uploaded.name), size: uploaded.size, lastModified: uploaded.lastModified, type: String(uploaded.type || ""), file: referenceFile },
+    status: "active",
+  }, { activate: true });
+  return Response.json({ project });
+}
+
+async function capcutContext(projectId) {
+  const project = await readProject(projectId);
+  if (project.status === "reset") throw new HttpError("Ce projet a été archivé.", 404);
+  const inputPath = projectFilePath(projectId, project.sourceFile);
+  if (!existsSync(inputPath)) throw new HttpError("La vidéo source du projet est introuvable.", 404);
+  const command = resolveFfmpegCommand();
+  const media = await inspectMedia(inputPath, command);
+  const capcutProjects = await discoverCapcutProjects();
+  const match = matchSourceToCapcut({
+    name: project.sourceName,
+    duration: media.duration,
+  }, capcutProjects);
+  return { project, inputPath, media, capcutProjects, match };
+}
+
+function assertCurrentAnalysis(project) {
+  if (!project.analysis || project.analysis.analysisVersion !== SPEECH_ANALYSIS_VERSION) {
+    throw new HttpError("Cette analyse CapCut est ancienne ou absente. Relancez l’analyse avant de continuer.", 409);
+  }
+}
+
+function selectCapcutProject(context, requestedPath) {
+  const requested = normalizePath(requestedPath || context.project.capcutPath);
+  if (requested) {
+    const selected = context.capcutProjects.find((candidate) => normalizePath(candidate.projectPath) === requested);
+    if (!selected) throw new HttpError("Le brouillon CapCut demandé n’a pas été découvert dans le dossier CapCut local.", 409);
+    return selected;
+  }
+  if (context.match.confident && context.match.best?.project) return context.match.best.project;
+  throw new HttpError("Plusieurs brouillons CapCut correspondent ou aucune correspondance fiable n’a été trouvée. Choisissez un brouillon dans la liste locale.", 409);
+}
+
+function selectCapcutMaterial(project, sourceName, sourceDuration, preferredPath = "") {
+  const preferred = normalizePath(preferredPath);
+  const name = String(sourceName || "").toLowerCase();
+  const exact = project.materials.filter((material) => preferred && normalizePath(material.path) === preferred);
+  if (exact.length === 1) return exact[0];
+  const nameMatches = project.materials.filter((material) => normalizePath(material.path).split("\\").at(-1) === name || String(material.name || "").toLowerCase() === name);
+  if (nameMatches.length === 1) return nameMatches[0];
+  const durationMatches = project.materials.filter((material) => Number(material.duration) > 0 && Math.abs(Number(material.duration) - Number(sourceDuration || 0)) <= 1.2);
+  if (durationMatches.length === 1) return durationMatches[0];
+  if (project.materials.length === 1) return project.materials[0];
+  throw new HttpError("Plusieurs médias CapCut correspondent à ce rush. Sélectionnez un brouillon contenant une correspondance exacte.", 409);
+}
+
+function isSpeechSegment(segment) {
+  if (Array.isArray(segment?.sources)) return segment.sources.includes("speech");
+  if (segment?.kind === "speech") return true;
+  return Boolean(String(segment?.text || "").trim());
+}
+
+function projectRemovalSegments(project, duration) {
+  const editable = Array.isArray(project.editableSegments) ? project.editableSegments : [];
+  const analysis = Array.isArray(project.analysis?.segments) ? project.analysis.segments : [];
+  const source = editable.length
+    ? editable.filter((segment) => segment?.review !== "keep" && isSpeechSegment(segment))
+    : analysis.filter(isSpeechSegment);
+  return source.map((segment) => ({
+    start: Math.max(0, Math.min(duration, Number(segment?.start) || 0)),
+    end: Math.max(0, Math.min(duration, Number(segment?.end) || 0)),
+    visualContext: ["human-visible", "non-human-visible", "unknown"].includes(segment?.visualContext) ? segment.visualContext : "unknown",
+  })).filter((segment) => segment.end > segment.start).sort((a, b) => a.start - b.start);
+}
+
+function splitSpeechByVisualContext(speechSegments, visualRanges, duration, visualStatus) {
+  const normalizedSpeech = (Array.isArray(speechSegments) ? speechSegments : [])
+    .map((segment) => ({
+      ...segment,
+      start: Math.max(0, Math.min(duration, Number(segment?.start) || 0)),
+      end: Math.max(0, Math.min(duration, Number(segment?.end) || 0)),
+    }))
+    .filter((segment) => segment.end > segment.start);
+  if (visualStatus !== "used") {
+    return normalizedSpeech.map((segment) => ({
+      ...segment,
+      visualContext: "unknown",
+      reason: "parole confirmée · contexte visuel inconnu",
+    }));
+  }
+  const humanRanges = (Array.isArray(visualRanges) ? visualRanges : [])
+    .map((range) => ({ start: Math.max(0, Math.min(duration, Number(range?.start) || 0)), end: Math.max(0, Math.min(duration, Number(range?.end) || 0)) }))
+    .filter((range) => range.end > range.start);
+  return normalizedSpeech.flatMap((segment) => {
+    const boundaries = [...new Set([
+      segment.start,
+      segment.end,
+      ...humanRanges.flatMap((range) => [range.start, range.end]).filter((point) => point > segment.start && point < segment.end),
+    ])].sort((a, b) => a - b);
+    const pieces = [];
+    for (let index = 0; index < boundaries.length - 1; index += 1) {
+      const start = boundaries[index];
+      const end = boundaries[index + 1];
+      if (end <= start) continue;
+      const humanVisible = humanRanges.some((range) => range.start < end && range.end > start);
+      pieces.push({
+        ...segment,
+        start,
+        end,
+        visualContext: humanVisible ? "human-visible" : "non-human-visible",
+        reason: humanVisible ? "parole détectée + humain visible" : "parole détectée + non humain visible",
+      });
+    }
+    return pieces;
+  });
+}
+
+function capcutCategoryRanges(sourceProject, capcutProject, sourceSegments, materialPath, preferredTrackIndex) {
+  if (!sourceSegments.length) return [];
+  const missingContext = sourceSegments.some((segment) => !["human-visible", "non-human-visible"].includes(segment.visualContext));
+  if (sourceProject.analysis?.visualHuman?.status !== "used" || missingContext) {
+    throw new HttpError("La classification humain visible / non humain visible est indisponible. Relancez l’analyse avec la détection visuelle locale prête avant de séparer en trois pistes.", 409);
+  }
+  return ["human-visible", "non-human-visible"].flatMap((visualContext) => {
+    const category = visualContext === "human-visible" ? "speech-human" : "speech-non-human";
+    const ranges = mapSourceRangesToTimeline(
+      capcutProject,
+      sourceSegments.filter((segment) => segment.visualContext === visualContext),
+      materialPath,
+      preferredTrackIndex,
+    ).ranges;
+    return ranges.map((range) => ({ ...range, category }));
+  });
+}
+
+function capcutSegmentArgument(segments) {
+  return segments.map((segment) => `${segment.start.toFixed(6)}-${segment.end.toFixed(6)}`).join(",");
+}
+
+function capcutOperationMode(value) {
+  return value === "remove" ? "remove" : "separate";
+}
+
+async function runCapcutOperation(operation, projectPath, segments, apply = false, requireCapcutClosed = false, categoryRanges = null) {
+  const runner = resolveCapcutRunner();
+  const script = resolveCapcutScript();
+  if (!runner || !script) throw new HttpError("Python ou l’adaptateur CapCut local est introuvable.", 503);
+  const args = [
+    ...runner.prefix,
+    script,
+    operation,
+    projectPath,
+    "--segments",
+    capcutSegmentArgument(segments),
+    "--json",
+  ];
+  if (Array.isArray(categoryRanges)) args.push("--categories", JSON.stringify(categoryRanges));
+  if (apply) args.push("--apply");
+  if (requireCapcutClosed) args.push("--require-capcut-closed");
+  try {
+    const result = await runCommand(runner.command, args, process.cwd());
+    return JSON.parse(result.stdout);
+  } catch (error) {
+    let details = null;
+    try { details = error?.stdout ? JSON.parse(error.stdout) : null; } catch { details = null; }
+    const failedChecks = Array.isArray(details?.preflight?.checks)
+      ? details.preflight.checks.filter((check) => check && check.passed === false).map((check) => check.detail).slice(0, 3)
+      : [];
+    throw new HttpError(
+      details?.preflight?.ok === false
+        ? `Le preflight CapCut a refusé l’opération. ${failedChecks.join(" ")}`
+        : error instanceof Error ? error.message : "L’opération CapCut locale a échoué.",
+      422,
+      details,
+    );
+  }
+}
+
+async function runCapcutRestore(projectPath, backupPath) {
+  const runner = resolveCapcutRunner();
+  const script = resolveCapcutScript();
+  if (!runner || !script) throw new HttpError("Python ou l’adaptateur CapCut local est introuvable.", 503);
+  const args = [
+    ...runner.prefix,
+    script,
+    "restore",
+    projectPath,
+    "--backup",
+    backupPath,
+    "--apply",
+    "--require-capcut-closed",
+    "--json",
+  ];
+  try {
+    const result = await runCommand(runner.command, args, process.cwd());
+    return JSON.parse(result.stdout);
+  } catch (error) {
+    let details = null;
+    try { details = error?.stdout ? JSON.parse(error.stdout) : null; } catch { details = null; }
+    throw new HttpError(
+      error instanceof Error ? error.message : "La restauration CapCut locale a échoué.",
+      422,
+      details,
+    );
+  }
+}
+
+function resolveCapcutTransitionsScript() {
+  const script = path.join(process.cwd(), "tools", "capcut_transitions_all.py");
+  return existsSync(script) ? script : null;
+}
+
+async function runCapcutTransitionsCommand(command, projectPath, options = {}) {
+  const runner = resolveCapcutRunner();
+  const script = resolveCapcutTransitionsScript();
+  if (!runner || !script) throw new HttpError("Python ou le script des transitions CapCut est introuvable.", 503);
+  try {
+    const args = [...runner.prefix, script, command, projectPath];
+    if (command === "apply" && Array.isArray(options.transitionSequence) && options.transitionSequence.length) {
+      args.push("--transition-sequence", JSON.stringify(options.transitionSequence));
+    } else if (command === "apply" && options.transitionSlug) {
+      args.push("--transition", String(options.transitionSlug));
+    }
+    args.push("--json");
+    const result = await runCommand(runner.command, args, process.cwd());
+    return JSON.parse(result.stdout);
+  } catch (error) {
+    let details = null;
+    try { details = error?.stdout ? JSON.parse(error.stdout) : null; } catch { details = null; }
+    throw new HttpError(
+      details?.error || (error instanceof Error ? error.message : "L’opération des transitions CapCut a échoué."),
+      422,
+      details,
+    );
+  }
+}
+
+async function readCapcutControlHistory() {
+  try {
+    const parsed = JSON.parse(await readFile(CAPCUT_CONTROL_HISTORY_FILE, "utf8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function appendCapcutControlHistory(entry) {
+  const operation = capcutControlHistoryWrite.then(async () => {
+    await mkdir(CAPCUT_CONTROL_ROOT, { recursive: true });
+    const history = await readCapcutControlHistory();
+    const next = [...history, { id: randomUUID(), ...entry }].slice(-100);
+    await writeFile(CAPCUT_CONTROL_HISTORY_FILE, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+    return next.at(-1);
+  });
+  capcutControlHistoryWrite = operation.catch(() => undefined);
+  return operation;
+}
+
+async function withCapcutControlLock(projectPath, callback) {
+  const key = normalizePath(projectPath);
+  const previous = capcutControlLocks.get(key) || Promise.resolve();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const queued = previous.then(() => gate);
+  capcutControlLocks.set(key, queued);
+  await previous;
+  try {
+    return await callback();
+  } finally {
+    release();
+    if (capcutControlLocks.get(key) === queued) capcutControlLocks.delete(key);
+  }
+}
+
+async function managedCapcutProject(projectPath = "") {
+  const projects = await discoverCapcutProjects();
+  const requested = normalizePath(projectPath);
+  const selected = (requested ? projects.find((project) => normalizePath(project.projectPath) === requested) : null)
+    || projects[0];
+  if (!selected) throw new HttpError("Aucun brouillon CapCut local n’a été détecté.", 404);
+  return selected;
+}
+
+async function capcutControlProjects() {
+  const projects = await discoverCapcutProjects();
+  const controls = [];
+  for (const project of projects) {
+    try {
+      controls.push(await inspectCapcutProject(project.projectPath, project));
+    } catch (error) {
+      controls.push({ ...capcutProjectSummary(project), auditError: error instanceof Error ? error.message : "Audit indisponible." });
+    }
+  }
+  return Response.json({ projects: controls, defaultProject: controls[0]?.projectPath || "" });
+}
+
+async function capcutControlAudit(projectPath) {
+  const project = await managedCapcutProject(projectPath);
+  const audit = await inspectCapcutProject(project.projectPath, project);
+  const history = (await readCapcutControlHistory()).filter((entry) => normalizePath(entry.projectPath) === normalizePath(project.projectPath)).slice(-20).reverse();
+  return Response.json({ audit, summary: summarizeCapcutControlAudit(audit), history });
+}
+
+async function capcutControlApply(request) {
+  let payload = {};
+  try { payload = await request.json(); } catch { payload = {}; }
+  if (payload?.confirm !== true) throw new HttpError("Confirmez explicitement l’écriture des transitions dans le brouillon CapCut.", 400);
+  const transitionSlug = String(payload?.transitionSlug || "").trim();
+  const hasTransitionSequence = Array.isArray(payload?.transitionSequence);
+  const transitionSequence = hasTransitionSequence
+    ? payload.transitionSequence.map((slug) => String(slug || "").trim()).filter(Boolean)
+    : [];
+  if (hasTransitionSequence && !transitionSequence.length) throw new HttpError("Le template de transitions est vide.", 400);
+  if (transitionSequence.length > 24) throw new HttpError("Un template ne peut pas contenir plus de 24 étapes.", 400);
+  if (transitionSlug && transitionSequence.length) throw new HttpError("Choisissez une transition unique ou un template, pas les deux.", 400);
+  const project = await managedCapcutProject(payload?.projectPath);
+  return withCapcutControlLock(project.projectPath, async () => {
+    const before = await inspectCapcutProject(project.projectPath, project);
+    if (!before.capcut.detectable) throw new HttpError("La détection du processus CapCut est indisponible; aucune écriture ne sera tentée.", 503);
+    if (before.capcut.open) throw new HttpError("CapCut est encore ouvert; fermez-le avant toute écriture.", 409);
+    if (!before.mirrorsInSync) throw new HttpError("Les miroirs de timeline ne sont pas synchronisés; aucune écriture ne sera tentée.", 409);
+    if (!before.aligned) throw new HttpError("Les deux pistes vidéo ne sont pas alignées; aucune écriture ne sera tentée.", 409);
+    if (before.videoTrackCount !== 2) throw new HttpError("Cette écriture contrôlée exige exactement deux pistes vidéo alignées.", 409);
+    if (before.cutCount < 1) throw new HttpError("Aucun raccord exploitable n’a été détecté dans ce brouillon.", 409);
+    const result = await runCapcutTransitionsCommand("apply", project.projectPath, { transitionSlug, transitionSequence });
+    const audit = await inspectCapcutProject(project.projectPath, project);
+    const operationId = randomUUID();
+    const entry = await appendCapcutControlHistory({
+      operationId,
+      type: "transitions-apply",
+      status: "verified",
+      at: new Date().toISOString(),
+      projectPath: project.projectPath,
+      backup: String(result?.backup || ""),
+      before: summarizeCapcutControlAudit(before),
+      after: summarizeCapcutControlAudit(audit),
+      command: transitionSequence.length
+        ? `capcut_transitions_all.py apply --transition-sequence ${JSON.stringify(transitionSequence)}`
+        : transitionSlug ? `capcut_transitions_all.py apply --transition ${transitionSlug}` : "capcut_transitions_all.py apply",
+    });
+    const history = (await readCapcutControlHistory()).filter((item) => normalizePath(item.projectPath) === normalizePath(project.projectPath)).slice(-20).reverse();
+    return Response.json({ operationId, result, audit, history, historyEntry: entry });
+  });
+}
+
+async function capcutControlRemoveAll(request) {
+  let payload = {};
+  try { payload = await request.json(); } catch { payload = {}; }
+  if (payload?.confirm !== true) throw new HttpError("Confirmez explicitement le retrait de toutes les transitions du brouillon CapCut.", 400);
+  const project = await managedCapcutProject(payload?.projectPath);
+  return withCapcutControlLock(project.projectPath, async () => {
+    const before = await inspectCapcutProject(project.projectPath, project);
+    if (!before.capcut.detectable) throw new HttpError("La détection du processus CapCut est indisponible; aucune écriture ne sera tentée.", 503);
+    if (before.capcut.open) throw new HttpError("CapCut est encore ouvert; fermez-le avant toute écriture.", 409);
+    if (!before.mirrorsInSync) throw new HttpError("Les miroirs de timeline ne sont pas synchronisés; aucune écriture ne sera tentée.", 409);
+    const result = await runCapcutTransitionsCommand("remove-all", project.projectPath);
+    const audit = await inspectCapcutProject(project.projectPath, project);
+    const operationId = randomUUID();
+    const entry = await appendCapcutControlHistory({
+      operationId,
+      type: "transitions-remove-all",
+      status: "verified",
+      at: new Date().toISOString(),
+      projectPath: project.projectPath,
+      backup: String(result?.backup || ""),
+      before: summarizeCapcutControlAudit(before),
+      after: summarizeCapcutControlAudit(audit),
+      command: "capcut_transitions_all.py remove-all",
+    });
+    const history = (await readCapcutControlHistory()).filter((item) => normalizePath(item.projectPath) === normalizePath(project.projectPath)).slice(-20).reverse();
+    return Response.json({ operationId, result, audit, history, historyEntry: entry });
+  });
+}
+
+async function capcutControlRestore(request) {
+  let payload = {};
+  try { payload = await request.json(); } catch { payload = {}; }
+  if (payload?.confirm !== true) throw new HttpError("Confirmez explicitement la restauration du brouillon CapCut.", 400);
+  const project = await managedCapcutProject(payload?.projectPath);
+  const backup = String(payload?.backup || "").trim();
+  if (!backup) throw new HttpError("Sélectionnez une sauvegarde locale à restaurer.", 400);
+  const history = await readCapcutControlHistory();
+  const known = history.some((entry) => normalizePath(entry.projectPath) === normalizePath(project.projectPath) && normalizePath(entry.backup) === normalizePath(backup));
+  if (!known) throw new HttpError("Cette sauvegarde ne fait pas partie de l’historique local du projet.", 403);
+  return withCapcutControlLock(project.projectPath, async () => {
+    const result = await runCapcutRestore(project.projectPath, backup);
+    const audit = await inspectCapcutProject(project.projectPath, project);
+    const operationId = randomUUID();
+    await appendCapcutControlHistory({
+      operationId,
+      type: "transitions-restore",
+      status: "verified",
+      at: new Date().toISOString(),
+      projectPath: project.projectPath,
+      backup,
+      after: summarizeCapcutControlAudit(audit),
+      command: "capcut_split.py restore",
+    });
+    return Response.json({ operationId, result, audit, history: (await readCapcutControlHistory()).filter((item) => normalizePath(item.projectPath) === normalizePath(project.projectPath)).slice(-20).reverse() });
+  });
+}
+
+function capcutTimelineFingerprint(result) {
+  return String(
+    result?.timeline_fingerprint
+      || result?.preflight?.timeline_fingerprint
+      || result?.timeline_fingerprint_before
+      || "",
+  );
+}
+
+function capcutAfterFingerprint(result) {
+  return String(result?.timeline_fingerprint_after || "");
+}
+
+function capcutHistoryEntryFromPreflight({ operationId, mode, projectPath, result, externalChange }) {
+  const plan = result?.preflight?.plan || {};
+  return {
+    type: "preflight",
+    operationId,
+    mode,
+    projectPath,
+    at: new Date().toISOString(),
+    status: result?.preflight?.ok === false ? "rejected" : "ready",
+    externalChange: Boolean(externalChange),
+    timelineFingerprint: capcutTimelineFingerprint(result),
+    markedDurationUs: Number(plan.marked_duration_us || result?.marked_duration_us || 0),
+    categoryLabels: Array.isArray(plan.category_labels) ? plan.category_labels : [],
+    categoryCount: Number(plan.category_count || 0),
+    rangeCount: Array.isArray(plan.removed_ranges_us) ? plan.removed_ranges_us.length : 0,
+  };
+}
+
+function capcutHistoryEntryFromApply({ operationId, mode, projectPath, result }) {
+  return {
+    type: "apply",
+    operationId,
+    mode,
+    projectPath,
+    at: new Date().toISOString(),
+    status: "verified",
+    backup: result?.backup || "",
+    timelineFingerprintBefore: String(result?.timeline_fingerprint_before || result?.preflight?.timeline_fingerprint || ""),
+    timelineFingerprintAfter: capcutAfterFingerprint(result),
+    originalDurationUs: Number(result?.original_duration_us || 0),
+    newDurationUs: Number(result?.new_duration_us || 0),
+    markedDurationUs: Number(result?.marked_duration_us || 0),
+    createdTrackCount: Number(result?.created_track_count || 0),
+    categoryLabels: Array.isArray(result?.category_labels) ? result.category_labels : [],
+    categoryCount: Number(result?.category_count || 0),
+    rangeCount: Array.isArray(result?.removed_ranges_us) ? result.removed_ranges_us.length : 0,
+  };
+}
+
+async function discoverCapcutForProject(projectId) {
+  const context = await capcutContext(projectId);
+  return Response.json({
+    source: { name: context.project.sourceName, duration: context.media.duration },
+    match: {
+      confident: context.match.confident,
+      best: context.match.best ? {
+        projectPath: context.match.best.project.projectPath,
+        name: context.match.best.project.name,
+        score: context.match.best.score,
+        reasons: context.match.best.reasons,
+      } : null,
+      candidates: context.match.candidates.map((candidate) => ({
+        projectPath: candidate.project.projectPath,
+        name: candidate.project.name,
+        duration: candidate.project.duration,
+        appVersion: candidate.project.appVersion,
+        schemaVersion: candidate.project.schemaVersion,
+        score: candidate.score,
+        reasons: candidate.reasons,
+        tracks: candidate.project.tracks,
+      })),
+    },
+    projects: context.capcutProjects.map(capcutProjectSummary),
+  });
+}
+
+async function appendCapcutHistory(projectId, entry) {
+  return withProjectLock(projectId, async () => {
+    const project = await readProject(projectId);
+    const history = Array.isArray(project.capcutHistory) ? project.capcutHistory : [];
+    project.capcutHistory = [
+      ...history,
+      { id: randomUUID(), ...entry },
+    ].slice(-100);
+    project.updatedAt = new Date().toISOString();
+    return writeProject(project);
+  });
+}
+
+async function preflightCapcut(request, projectId) {
+  return withProjectJob(projectId, "de contrôle CapCut", () => preflightCapcutUnlocked(request, projectId));
+}
+
+async function preflightCapcutUnlocked(request, projectId) {
+  let payload = {};
+  try { payload = await request.json(); } catch { payload = {}; }
+  const mode = capcutOperationMode(payload?.mode);
+  const context = await capcutContext(projectId);
+  assertCurrentAnalysis(context.project);
+  const selected = selectCapcutProject(context, payload?.capcutPath);
+  const sourceSegments = projectRemovalSegments(context.project, context.media.duration);
+  if (!sourceSegments.length && mode === "remove") throw new HttpError("Aucun segment parlé à retirer n’est disponible.", 422);
+  const preferredMaterialPath = context.match.best?.project?.projectPath && normalizePath(context.match.best.project.projectPath) === normalizePath(selected.projectPath)
+    ? context.match.best.material?.path || ""
+    : "";
+  const material = selectCapcutMaterial(selected, context.project.sourceName, context.media.duration, preferredMaterialPath);
+  const mapping = mapSourceRangesToTimeline(selected, sourceSegments, material?.path || "");
+  const segments = mapping.ranges;
+  if (!segments.length && (mode === "remove" || sourceSegments.length)) throw new HttpError("Aucun segment parlé de la source ne correspond à la piste vidéo du brouillon CapCut sélectionné.", 422);
+  const categoryRanges = mode === "separate" ? capcutCategoryRanges(context.project, selected, sourceSegments, material?.path || "", mapping.trackIndex) : null;
+  const result = await runCapcutOperation(mode, selected.projectPath, segments, false, true, categoryRanges);
+  const operationId = String(payload?.operationId || randomUUID());
+  const timelineFingerprint = capcutTimelineFingerprint(result);
+  const previousAfterFingerprint = String(context.project.capcutLastRun?.timelineFingerprintAfter || "");
+  const externalChange = Boolean(previousAfterFingerprint && timelineFingerprint && previousAfterFingerprint !== timelineFingerprint);
+  const preflightRecord = {
+    at: new Date().toISOString(),
+    operationId,
+    mode,
+    projectPath: selected.projectPath,
+    timelineFingerprint,
+    externalChange,
+    result,
+  };
+  await updateProject(projectId, {
+    capcutPath: selected.projectPath,
+    capcutLastPreflight: preflightRecord,
+  }, { activate: true });
+  await appendCapcutHistory(projectId, capcutHistoryEntryFromPreflight({ operationId, mode, projectPath: selected.projectPath, result, externalChange }));
+  const state = await readProject(projectId);
+  return Response.json({ mode, operationId, externalChange, project: selected, state, sourceSegments, segments, mapping, result });
+}
+
+async function applyCapcut(request, projectId) {
+  return withProjectJob(projectId, "d’écriture CapCut", () => applyCapcutUnlocked(request, projectId));
+}
+
+async function applyCapcutUnlocked(request, projectId) {
+  let payload = {};
+  try { payload = await request.json(); } catch { payload = {}; }
+  if (payload?.confirm !== true) throw new HttpError("Confirmez explicitement l’écriture dans le brouillon CapCut.", 400);
+  const mode = capcutOperationMode(payload?.mode);
+  const context = await capcutContext(projectId);
+  assertCurrentAnalysis(context.project);
+  const selected = selectCapcutProject(context, payload?.capcutPath);
+  const previousPreflight = context.project.capcutLastPreflight;
+  const operationId = String(payload?.operationId || previousPreflight?.operationId || randomUUID());
+  if (!previousPreflight || previousPreflight.mode !== mode || normalizePath(previousPreflight.projectPath) !== normalizePath(selected.projectPath)) {
+    throw new HttpError("Le contrôle CapCut n’est plus disponible pour ce mode et ce brouillon. Relancez le contrôle avant l’écriture.", 409);
+  }
+  const sourceSegments = projectRemovalSegments(context.project, context.media.duration);
+  if (!sourceSegments.length && mode === "remove") throw new HttpError("Aucun segment parlé à retirer n’est disponible.", 422);
+  const preferredMaterialPath = context.match.best?.project?.projectPath && normalizePath(context.match.best.project.projectPath) === normalizePath(selected.projectPath)
+    ? context.match.best.material?.path || ""
+    : "";
+  const material = selectCapcutMaterial(selected, context.project.sourceName, context.media.duration, preferredMaterialPath);
+  const mapping = mapSourceRangesToTimeline(selected, sourceSegments, material?.path || "");
+  const segments = mapping.ranges;
+  if (!segments.length && (mode === "remove" || sourceSegments.length)) throw new HttpError("Aucun segment parlé de la source ne correspond à la piste vidéo du brouillon CapCut sélectionné.", 422);
+  if (payload?.operationId && String(payload.operationId) !== String(previousPreflight.operationId || "")) {
+    throw new HttpError("Le contrôle CapCut ne correspond plus à cette opération. Relancez le contrôle avant l’écriture.", 409);
+  }
+  const categoryRanges = mode === "separate" ? capcutCategoryRanges(context.project, selected, sourceSegments, material?.path || "", mapping.trackIndex) : null;
+  const currentPreflight = await runCapcutOperation(mode, selected.projectPath, segments, false, true, categoryRanges);
+  const currentFingerprint = capcutTimelineFingerprint(currentPreflight);
+  if (!previousPreflight.timelineFingerprint || !currentFingerprint || previousPreflight.timelineFingerprint !== currentFingerprint) {
+    throw new HttpError("Le projet CapCut a changé depuis le dernier contrôle. Aucun fichier n’a été écrit; relancez le contrôle.", 409, {
+      expectedTimelineFingerprint: previousPreflight.timelineFingerprint || null,
+      currentTimelineFingerprint: currentFingerprint || null,
+    });
+  }
+  const result = await runCapcutOperation(mode, selected.projectPath, segments, true, false, categoryRanges);
+  const lastRun = {
+    at: new Date().toISOString(),
+    operationId,
+    operation: mode === "separate" ? "separate" : "remove-ripple",
+    projectPath: selected.projectPath,
+    backup: result.backup,
+    originalDurationUs: result.original_duration_us,
+    newDurationUs: result.new_duration_us,
+    removedDurationUs: result.removed_duration_us,
+    markedDurationUs: result.marked_duration_us,
+    removedRangesUs: result.removed_ranges_us,
+    createdTrackCount: result.created_track_count,
+    categoryLabels: result.category_labels,
+    categoryCount: result.category_count,
+    categoryDurationUs: result.category_duration_us,
+    timelineFilesUpdated: result.timeline_files_updated,
+    timelineFingerprintBefore: result.timeline_fingerprint_before,
+    timelineFingerprintAfter: result.timeline_fingerprint_after,
+  };
+  await updateProject(projectId, {
+    capcutPath: selected.projectPath,
+    capcutLastRun: lastRun,
+  }, { activate: true });
+  await appendCapcutHistory(projectId, capcutHistoryEntryFromApply({ operationId, mode, projectPath: selected.projectPath, result }));
+  const state = await readProject(projectId);
+  return Response.json({ mode, operationId, project: selected, state, sourceSegments, segments, mapping, result });
+}
+
+function capcutKnownBackups(project) {
+  const values = [
+    project.capcutLastRun?.backup,
+    project.capcutLastRestore?.backup,
+    ...(Array.isArray(project.capcutHistory) ? project.capcutHistory.map((entry) => entry?.backup) : []),
+  ];
+  return new Set(values.filter(Boolean).map((value) => normalizePath(value)));
+}
+
+async function restoreCapcut(request, projectId) {
+  return withProjectJob(projectId, "de restauration CapCut", () => restoreCapcutUnlocked(request, projectId));
+}
+
+async function restoreCapcutUnlocked(request, projectId) {
+  let payload = {};
+  try { payload = await request.json(); } catch { payload = {}; }
+  if (payload?.confirm !== true) throw new HttpError("Confirmez explicitement la restauration de la sauvegarde CapCut.", 400);
+  const project = await readProject(projectId);
+  if (project.status === "reset") throw new HttpError("Ce projet a été archivé.", 404);
+  const capcutPath = String(payload?.capcutPath || project.capcutPath || "").trim();
+  const backup = String(payload?.backup || project.capcutLastRun?.backup || "").trim();
+  if (!capcutPath || !backup) throw new HttpError("Aucune sauvegarde CapCut connue n’est disponible pour ce projet.", 409);
+  if (!capcutKnownBackups(project).has(normalizePath(backup))) {
+    throw new HttpError("Cette sauvegarde ne correspond pas à l’historique local de ce projet.", 403);
+  }
+  const result = await runCapcutRestore(capcutPath, backup);
+  const operationId = randomUUID();
+  const lastRestore = {
+    at: new Date().toISOString(),
+    operationId,
+    projectPath: capcutPath,
+    backup: result.backup,
+    timelineFingerprintBefore: result.timeline_fingerprint_before,
+    timelineFingerprintAfter: result.timeline_fingerprint_after,
+  };
+  await updateProject(projectId, {
+    capcutPath,
+    capcutLastPreflight: null,
+    capcutLastRun: null,
+    capcutLastRestore: lastRestore,
+  }, { activate: true });
+  await appendCapcutHistory(projectId, {
+    type: "restore",
+    operationId,
+    mode: "restore",
+    projectPath: capcutPath,
+    at: new Date().toISOString(),
+    status: "verified",
+    backup: result.backup,
+    timelineFingerprintBefore: result.timeline_fingerprint_before,
+    timelineFingerprintAfter: result.timeline_fingerprint_after,
+  });
+  const state = await readProject(projectId);
+  return Response.json({ operationId, state, result });
+}
+
+async function prepareInput(formData) {
+  const projectId = String(formData.get("projectId") || "").trim();
+  if (!projectId) return { ...(await saveUpload(formData)), projectId: null, project: null };
+  const project = await readProject(projectId);
+  if (project.status === "reset") throw new HttpError("Ce projet a été réinitialisé. Importez une nouvelle vidéo pour continuer.", 409);
+  const inputPath = projectFilePath(projectId, project.sourceFile);
+  if (!existsSync(inputPath)) throw new HttpError("La vidéo source du projet est introuvable.", 404);
+  return { tempDir: await mkdtemp(path.join(os.tmpdir(), "track-content-speech-")), inputPath, projectId, project };
+}
+
+async function saveUpload(formData) {
+  const uploaded = formData.get("video");
+  validateUploadedVideo(uploaded);
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "track-content-speech-"));
+  const inputPath = path.join(tempDir, "source-video");
+  try {
+    await pipeline(Readable.fromWeb(uploaded.stream()), createWriteStream(inputPath));
+    return { tempDir, inputPath };
+  } catch (error) {
+    await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function saveReferenceSubtitle(formData, tempDir, project = null) {
+  const uploaded = formData.get("referenceSubtitle");
+  if (uploaded instanceof File && uploaded.size > 0) {
+    if (uploaded.size > 10 * 1024 * 1024) throw new HttpError("Le fichier de sous-titres doit faire moins de 10 Mo.", 413);
+    if (!/\.(srt|vtt)$/i.test(String(uploaded.name || ""))) throw new HttpError("Le fichier de référence doit être un SRT ou un VTT.", 400);
+    const subtitlePath = path.join(tempDir, "reference-subtitle" + (String(uploaded.name).toLowerCase().endsWith(".vtt") ? ".vtt" : ".srt"));
+    await pipeline(Readable.fromWeb(uploaded.stream()), createWriteStream(subtitlePath));
+    return subtitlePath;
+  }
+  if (project?.referenceSubtitle?.file) {
+    const storedPath = projectFilePath(project.projectId, project.referenceSubtitle.file);
+    if (existsSync(storedPath)) {
+      const subtitlePath = path.join(tempDir, `reference-subtitle${path.extname(storedPath)}`);
+      await copyFile(storedPath, subtitlePath);
+      return subtitlePath;
+    }
+  }
+  return null;
+}
+
+function parseAssistantOptions(value, { subtitleProvided = false } = {}) {
+  let parsed = {};
+  try { parsed = JSON.parse(String(value || "{}")); } catch { parsed = {}; }
+  return {
+    // These checks are part of the automatic analysis contract. The client
+    // cannot disable them; unavailable executables simply fall back safely.
+    mediaInfo: true,
+    sceneDetection: true,
+    visualHuman: true,
+    subtitleSync: subtitleProvided || Boolean(parsed?.subtitleSync),
+  };
+}
+
+function assistantReport(key, name, status, detail) {
+  return { key, name, status, detail };
+}
+
+async function runAutomationAssistants({ options, inputPath, subtitlePath, tempDir, media }) {
+  const reports = [];
+  let updatedMedia = media;
+  let sceneBoundaries = [];
+  let subtitleSegments = [];
+  let visualRanges = [];
+  let visualAnalysis = null;
+
+  if (!options.mediaInfo) {
+    reports.push(assistantReport("mediaInfo", "MediaInfo", "not-selected", "Contrôle désactivé pour garder l’analyse rapide."));
+  } else {
+    const command = resolveMediaInfoCommand();
+    if (!command) reports.push(assistantReport("mediaInfo", "MediaInfo", "unavailable", "Commande introuvable ; l’inspection FFmpeg reste utilisée."));
+    else {
+      try {
+        const result = await runCommand(command, ["--Output=JSON", inputPath], tempDir);
+        const summary = parseMediaInfoSummary(JSON.parse(result.stdout));
+        if (summary.duration > 0) updatedMedia = { ...updatedMedia, duration: summary.duration };
+        reports.push(assistantReport("mediaInfo", "MediaInfo", "used", `${summary.width && summary.height ? `${summary.width}×${summary.height}` : "Format vidéo détecté"}${summary.videoCodec ? ` · ${summary.videoCodec}` : ""}${summary.audioCodec ? ` · audio ${summary.audioCodec}` : ""}.`));
+      } catch (error) {
+        reports.push(assistantReport("mediaInfo", "MediaInfo", "unavailable", `Lecture impossible ; FFmpeg reste utilisé (${shortError(error)}).`));
+      }
+    }
+  }
+
+  if (!options.sceneDetection) {
+    reports.push(assistantReport("sceneDetection", "PySceneDetect", "not-selected", "Les raccords restent gérés par la détection de parole standard."));
+  } else {
+    const runner = resolveSceneRunner();
+    if (!runner) reports.push(assistantReport("sceneDetection", "PySceneDetect", "unavailable", "PySceneDetect n’est pas détecté ; l’analyse continue sans ralentissement supplémentaire."));
+    else {
+      try {
+        sceneBoundaries = await detectScenes(inputPath, tempDir, runner);
+        reports.push(assistantReport("sceneDetection", "PySceneDetect", "used", `${sceneBoundaries.length} changement${sceneBoundaries.length > 1 ? "s" : ""} de plan utilisé${sceneBoundaries.length > 1 ? "s" : ""} pour sécuriser les raccords.`));
+      } catch (error) {
+        reports.push(assistantReport("sceneDetection", "PySceneDetect", "unavailable", `Détection impossible ; les limites Whisper sont conservées (${shortError(error)}).`));
+      }
+    }
+  }
+
+  if (!options.visualHuman) {
+    reports.push(assistantReport("visualHuman", "Détection humaine", "not-selected", "La présence humaine n’est pas recherchée."));
+  } else {
+    try {
+      const sampleFps = Math.max(0.25, Math.min(2, Number(process.env.VISUAL_HUMAN_SAMPLE_FPS || 1)));
+      visualAnalysis = await detectVisibleHumanSegments({
+        inputPath,
+        tempDir,
+        ffmpeg: resolveFfmpegCommand(),
+        sampleFps,
+        confidence: 0.42,
+      });
+      visualRanges = visualAnalysis.ranges || [];
+      if (visualAnalysis.status === "used") {
+        reports.push(assistantReport(
+          "visualHuman",
+          "Détection humaine",
+          "used",
+          `${visualRanges.length} plage${visualRanges.length > 1 ? "s" : ""} où une personne est visible · ${visualAnalysis.sampleCount} images échantillonnées · ${Number(visualAnalysis.elapsedSeconds || 0).toFixed(1)} s.`,
+        ));
+      } else {
+        reports.push(assistantReport("visualHuman", "Détection humaine", "unavailable", "Modèle ONNX ou environnement CPU introuvable ; les seules paroles confirmées seront retirées."));
+      }
+    } catch (error) {
+      reports.push(assistantReport("visualHuman", "Détection humaine", "unavailable", `Détection impossible ; les paroles confirmées restent utilisables (${shortError(error)}).`));
+    }
+  }
+
+  if (!options.subtitleSync) {
+    reports.push(assistantReport("subtitleSync", "FFsubsync", "not-selected", "Aucune vérification de sous-titres demandée."));
+  } else if (!subtitlePath) {
+    reports.push(assistantReport("subtitleSync", "FFsubsync", "unavailable", "Ajoutez un fichier SRT ou VTT pour activer cette vérification."));
+  } else {
+    const runner = resolveFfsubsyncRunner();
+    if (!runner) reports.push(assistantReport("subtitleSync", "FFsubsync", "unavailable", "FFsubsync n’est pas détecté ; la transcription locale reste la référence."));
+    else {
+      try {
+        const syncedPath = path.join(tempDir, "reference-subtitle-synced.srt");
+        const args = runner.mode === "python"
+          ? ["-m", "ffsubsync", inputPath, "-i", subtitlePath, "-o", syncedPath]
+          : [inputPath, "-i", subtitlePath, "-o", syncedPath];
+        await runCommand(runner.command, args, tempDir);
+        subtitleSegments = parseSubtitleSegments(await readFile(syncedPath, "utf8"));
+        reports.push(assistantReport("subtitleSync", "FFsubsync", "used", `${subtitleSegments.length} plage${subtitleSegments.length > 1 ? "s" : ""} synchronisée${subtitleSegments.length > 1 ? "s" : ""} pour contrôler les segments ambigus.`));
+      } catch (error) {
+        reports.push(assistantReport("subtitleSync", "FFsubsync", "unavailable", `Synchronisation impossible ; la transcription locale reste utilisée (${shortError(error)}).`));
+      }
+    }
+  }
+
+  return { reports, media: updatedMedia, sceneBoundaries, subtitleSegments, visualRanges, visualAnalysis };
+}
+
+function parseMediaInfoSummary(payload) {
+  const tracks = Array.isArray(payload?.media?.track) ? payload.media.track : [];
+  const general = tracks.find((track) => track?.["@type"] === "General") || {};
+  const video = tracks.find((track) => track?.["@type"] === "Video") || {};
+  const audio = tracks.find((track) => track?.["@type"] === "Audio") || {};
+  return {
+    // MediaInfo's JSON output reports Duration in seconds (unlike some
+    // MediaInfo API wrappers that expose milliseconds). Keeping the value in
+    // seconds is required because the FFmpeg/Whisper timeline uses seconds.
+    duration: Number(general.Duration || 0),
+    width: Number(video.Width || 0),
+    height: Number(video.Height || 0),
+    videoCodec: video.CodecID || video.Format || "",
+    audioCodec: audio.Format || "",
+  };
+}
+
+async function detectScenes(inputPath, tempDir, runner) {
+  if (runner.mode === "python") {
+    const script = "import json,sys; from scenedetect import detect, ContentDetector; scenes=detect(sys.argv[1], ContentDetector(), show_progress=False); print(json.dumps([[float(a.get_seconds()), float(b.get_seconds())] for a,b in scenes]))";
+    const result = await runCommand(runner.command, ["-c", script, inputPath], tempDir);
+    return normalizeScenePairs(JSON.parse(result.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1) || "[]"));
+  }
+  const outputDir = path.join(tempDir, "pyscenedetect");
+  await mkdir(outputDir, { recursive: true });
+  await runCommand(runner.command, ["-i", inputPath, "-o", outputDir, "detect-content", "list-scenes"], tempDir);
+  const csvName = (await readdir(outputDir)).find((name) => name.toLowerCase().endsWith(".csv"));
+  if (!csvName) throw new Error("aucune liste de scènes produite");
+  const csv = await readFile(path.join(outputDir, csvName), "utf8");
+  return normalizeScenePairs(csv.split(/\r?\n/).slice(1).map((line) => {
+    const columns = line.split(",");
+    return [Number(columns[3]), Number(columns[6])];
+  }));
+}
+
+function normalizeScenePairs(pairs) {
+  return (Array.isArray(pairs) ? pairs : []).map((pair) => ({ start: Number(pair?.[0]), end: Number(pair?.[1]) })).filter((pair) => Number.isFinite(pair.start) && Number.isFinite(pair.end) && pair.end > pair.start);
+}
+
+function parseSubtitleSegments(value) {
+  const segments = [];
+  const pattern = /(\d{1,2}:\d{2}(?::\d{2})?[,.]\d{3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?[,.]\d{3})/g;
+  for (const match of String(value).matchAll(pattern)) {
+    const start = subtitleTimestampToSeconds(match[1]);
+    const end = subtitleTimestampToSeconds(match[2]);
+    if (end > start) segments.push({ start, end });
+  }
+  return segments;
+}
+
+function subtitleTimestampToSeconds(value) {
+  const parts = String(value).replace(",", ".").split(":").map(Number);
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return parts[0] * 3600 + parts[1] * 60 + parts[2];
+}
+
+function snapSpeechSegmentsToScenes(segments, scenes) {
+  const boundaries = scenes.flatMap((scene) => [scene.start, scene.end]);
+  const snap = (value) => {
+    const nearest = boundaries.reduce((best, boundary) => Math.abs(boundary - value) < Math.abs(best - value) ? boundary : best, value);
+    return Math.abs(nearest - value) <= 0.4 ? nearest : value;
+  };
+  return segments.map((segment) => ({ ...segment, start: snap(segment.start), end: snap(segment.end) })).filter((segment) => segment.end > segment.start);
+}
+
+function alignSegmentsWithSubtitles(segments, subtitles) {
+  return segments.filter((segment) => {
+    if ((segment.confidence || 0) >= 0.75 && !segment.confidenceEstimated) return true;
+    return subtitles.some((subtitle) => Math.min(segment.end, subtitle.end) - Math.max(segment.start, subtitle.start) >= 0.2);
+  }).map((segment) => {
+    const match = subtitles.find((subtitle) => Math.min(segment.end, subtitle.end) - Math.max(segment.start, subtitle.start) >= 0.2);
+    return match ? { ...segment, start: Math.min(segment.start, match.start), end: Math.max(segment.end, match.end) } : segment;
+  });
+}
+
+function shortError(error) {
+  return error instanceof Error ? error.message.slice(0, 180) : "erreur inconnue";
+}
+
+async function hashFile(filePath) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+function buildAnalysisFingerprint(sourceHash, settings, engine) {
+  return createHash("sha256")
+    .update(JSON.stringify({ sourceHash, settings, engine, analysisVersion: SPEECH_ANALYSIS_VERSION }))
+    .digest("hex");
+}
+
+function buildDecisionFingerprint(segments) {
+  return createHash("sha256")
+    .update(JSON.stringify((Array.isArray(segments) ? segments : []).map((segment) => ({
+      start: Number(segment?.start) || 0,
+      end: Number(segment?.end) || 0,
+      review: segment?.review === "keep" ? "keep" : "remove",
+    }))))
+    .digest("hex");
+}
+
+function buildRemovalFingerprint(segments) {
+  return createHash("sha256")
+    .update(JSON.stringify((Array.isArray(segments) ? segments : []).map((segment) => ({
+      start: Number(segment?.start) || 0,
+      end: Number(segment?.end) || 0,
+    }))))
+    .digest("hex");
+}
+
+async function inspectMedia(inputPath, command) {
+  const result = spawnSync(command, ["-hide_banner", "-i", inputPath], { encoding: "utf8", windowsHide: true, timeout: 30_000 });
+  const output = `${result.stdout || ""}\n${result.stderr || ""}`;
+  const durationMatch = output.match(/Duration:\s+(\d+):(\d+):(\d+(?:\.\d+)?)/i);
+  const duration = durationMatch ? Number(durationMatch[1]) * 3600 + Number(durationMatch[2]) * 60 + Number(durationMatch[3]) : 0;
+  return { duration, hasVideo: /Video:/i.test(output), hasAudio: /Audio:/i.test(output) };
+}
+
+function choosePreviewCodec(command) {
+  const result = spawnSync(command, ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
+  const encoders = `${result.stdout || ""}\n${result.stderr || ""}`;
+  if (/\blibx264\b/.test(encoders)) return "libx264";
+  if (/\bh264_mf\b/.test(encoders)) return "h264_mf";
+  return "mpeg4";
+}
+
+function finiteNumber(value, fallback = 0) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
+function compactNumber(value) {
+  return Number(finiteNumber(value).toFixed(6));
+}
+
+function buildPreviewFilter(keptSegments, hasAudio) {
+  const intervals = keptSegments.map((segment) => ({ start: compactNumber(segment.start), end: compactNumber(segment.end) }));
+  const videoLabels = [];
+  const audioLabels = [];
+  const chains = [];
+  intervals.forEach((interval, index) => {
+    const videoLabel = `v${index}`;
+    chains.push(`[0:v]trim=start=${interval.start}:end=${interval.end},setpts=PTS-STARTPTS[${videoLabel}]`);
+    videoLabels.push(`[${videoLabel}]`);
+    if (hasAudio) {
+      const audioLabel = `a${index}`;
+      chains.push(`[0:a]atrim=start=${interval.start}:end=${interval.end},asetpts=PTS-STARTPTS[${audioLabel}]`);
+      audioLabels.push(`[${audioLabel}]`);
+    }
+  });
+  const concatInputs = intervals.map((_, index) => `${videoLabels[index]}${hasAudio ? audioLabels[index] : ""}`).join("");
+  chains.push(`${concatInputs}concat=n=${intervals.length}:v=1:a=${hasAudio ? 1 : 0}[vout]${hasAudio ? "[aout]" : ""}`);
+  return chains.join(";");
+}
+
+async function renderHandoffPreview({ command, inputPath, outputPath, keptSegments, hasAudio, cwd }) {
+  if (!keptSegments.length) return false;
+  const codec = choosePreviewCodec(command);
+  const filter = buildPreviewFilter(keptSegments, hasAudio);
+  const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", inputPath, "-filter_complex", filter, "-map", "[vout]"];
+  if (hasAudio) args.push("-map", "[aout]");
+  args.push("-c:v", codec, ...(codec === "libx264" ? ["-crf", "24"] : ["-b:v", "4M"]), "-pix_fmt", "yuv420p");
+  if (codec === "libx264") args.push("-preset", "ultrafast");
+  if (hasAudio) args.push("-c:a", "aac", "-b:a", "128k");
+  args.push("-movflags", "+faststart", outputPath);
+  await runCommand(command, args, cwd);
+  return true;
+}
+
+function bundleMediaName(sourcePath) {
+  const extension = path.extname(sourcePath).toLowerCase() || ".mp4";
+  return `source${extension}`;
+}
+
+async function analyzeSpeech(request) {
+  const formData = await request.formData();
+  const projectId = String(formData.get("projectId") || "").trim();
+  const task = () => analyzeSpeechForm(formData);
+  return projectId ? withProjectJob(projectId, "d’analyse", task) : task();
+}
+
+async function analyzeSpeechForm(formData) {
+  let tempDir = null;
+  try {
+    const saved = await prepareInput(formData);
+    tempDir = saved.tempDir;
+    const command = resolveFfmpegCommand();
+    const engine = engineStatus();
+    if (!engine.ready) throw new HttpError("Le moteur local n’est pas configuré. Vérifiez whisper.cpp, les modèles GGML et l’environnement Python 3.13 de inaSpeechSegmenter avant de relancer le projet.", 503);
+    let media = await inspectMedia(saved.inputPath, command);
+    if (!media.hasAudio) throw new HttpError("Cette vidéo ne contient pas de piste audio exploitable.", 422);
+    const referenceSubtitle = await saveReferenceSubtitle(formData, tempDir, saved.project);
+    const assistantOptions = parseAssistantOptions(formData.get("assistants"), { subtitleProvided: Boolean(referenceSubtitle) });
+    const assistants = await runAutomationAssistants({ options: assistantOptions, inputPath: saved.inputPath, subtitlePath: referenceSubtitle, tempDir, media });
+    media = assistants.media;
+
+    const sensitivity = String(formData.get("sensitivity") || "prudent");
+    if (!SENSITIVITIES.has(sensitivity)) throw new HttpError("Le niveau de sensibilité est invalide.", 400);
+    // The three-track plan classifies confirmed speech by visual context.
+    // Visual-only intervals are not speech and therefore belong to RESTE.
+    const keepAmbiguous = String(formData.get("keepAmbiguous") || "true") === "true";
+    const mergeShortGaps = String(formData.get("mergeShortGaps") || "true") === "true";
+    let speechSegments = await detectSpeechSegments({
+      inputPath: saved.inputPath,
+      tempDir,
+      command,
+      engine,
+      media,
+      sensitivity,
+      keepAmbiguous,
+      mergeShortGaps,
+      suffix: "analysis",
+    });
+    if (assistants.sceneBoundaries.length) speechSegments = snapSpeechSegmentsToScenes(speechSegments, assistants.sceneBoundaries);
+    if (assistants.subtitleSegments.length) speechSegments = alignSegmentsWithSubtitles(speechSegments, assistants.subtitleSegments);
+    const segments = splitSpeechByVisualContext(
+      speechSegments,
+      assistants.visualRanges,
+      media.duration,
+      assistants.visualAnalysis?.status,
+    );
+    const warnings = [];
+    warnings.push(assistants.visualAnalysis?.status === "used"
+      ? "Chaque parole confirmée est classée selon le contexte visuel : humain visible ou absence de détection humaine. Le reste de la vidéo reste dans la troisième piste."
+      : engine.inaReady
+        ? "Détection humaine indisponible : le mode trois pistes restera bloqué jusqu’à une nouvelle analyse visuelle."
+        : "Détection humaine et inaSpeechSegmenter indisponibles : le mode trois pistes restera bloqué jusqu’à une nouvelle analyse visuelle.");
+    if (!engine.vadReady) warnings.push("Le modèle Silero VAD n’est pas configuré : les activités sonores non confirmées sont conservées par prudence et la précision des limites sera moins bonne.");
+    if (assistants.visualAnalysis?.status !== "used") warnings.push("La détection humaine n’a pas pu être exécutée : les plages parlées sont conservées dans l’analyse, mais ne peuvent pas être classées en trois pistes.");
+    if (!segments.length) warnings.push("Aucune parole confirmée : toute la vidéo sera placée dans la piste RESTE.");
+    if (segments.some((segment) => ((segment.confidence || 0) < 0.65 || segment.confidenceEstimated))) warnings.push("Certains segments parlés ont une confiance estimée ou modérée : vérifiez la timeline avant l’export.");
+    const reports = [...assistants.reports, engine.inaReady
+      ? assistantReport("inaSpeechSegmenter", "inaSpeechSegmenter", "used", "Classification parole/musique/bruit utilisée comme filtre avant la décision Whisper.")
+      : assistantReport("inaSpeechSegmenter", "inaSpeechSegmenter", "unavailable", "Environnement Python 3.13 CPU indisponible ; le moteur existant reste utilisé sans ce filtre.")];
+    const engineLabel = engine.inaReady ? "inaSpeechSegmenter (speech/music/noise) + " : "";
+    const vadLabel = engine.vadReady ? "Silero VAD + " : "";
+    const requestSignature = String(formData.get("requestSignature") || "").trim();
+    const sourceHash = await hashFile(saved.inputPath);
+    const analysisFingerprint = buildAnalysisFingerprint(sourceHash, {
+      sensitivity,
+      keepAmbiguous,
+      mergeShortGaps,
+      assistants: assistantOptions,
+    }, {
+      whisperCommand: engine.whisperCommand,
+      whisperModel: engine.whisperModel,
+      vadModel: engine.vadModel,
+      inaPython: engine.inaPython,
+      inaScript: engine.inaScript,
+    });
+    const analysis = {
+      analysisVersion: SPEECH_ANALYSIS_VERSION,
+      ...(requestSignature ? { requestSignature } : {}),
+      sourceHash,
+      analysisFingerprint,
+      duration: media.duration,
+      segments,
+      warnings,
+      assistants: reports,
+      visualHuman: assistants.visualAnalysis ? {
+        status: assistants.visualAnalysis.status,
+        sampleFps: assistants.visualAnalysis.sampleFps || null,
+        sampleCount: assistants.visualAnalysis.sampleCount || 0,
+        positiveCount: assistants.visualAnalysis.positiveCount || 0,
+        rangeCount: assistants.visualRanges.length,
+        elapsedSeconds: assistants.visualAnalysis.elapsedSeconds || 0,
+      } : { status: "unavailable", sampleFps: null, sampleCount: 0, positiveCount: 0, rangeCount: 0, elapsedSeconds: 0 },
+      engine: `${engineLabel}whisper.cpp + ${vadLabel}FFmpeg`,
+    };
+    if (saved.projectId) {
+      await updateProject(saved.projectId, {
+        status: "active",
+        analysis,
+        editableSegments: segments.map((segment) => ({ ...segment, review: "remove" })),
+        reviewApproved: false,
+        sensitivity,
+        keepAmbiguous,
+        mergeShortGaps,
+        assistants: assistantOptions,
+        capcutLastPreflight: null,
+        capcutLastRun: null,
+      });
+    }
+    return Response.json({ analysis });
+  } finally {
+    if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+async function detectInaSegments({ inputPath, tempDir, command, engine, suffix }) {
+  if (!engine.inaReady || !engine.inaPython || !engine.inaScript) {
+    return null;
+  }
+  const outputPath = path.join(tempDir, `${suffix}-ina.json`);
+  try {
+    await runCommand(engine.inaPython, [engine.inaScript, "--input", inputPath, "--output", outputPath, "--ffmpeg", command, "--batch-size", "32"], tempDir);
+    const payload = JSON.parse(await readFile(outputPath, "utf8"));
+    return (Array.isArray(payload?.segments) ? payload.segments : []).map((segment) => ({
+      label: String(segment?.label || ""),
+      start: Number(segment?.start),
+      end: Number(segment?.end),
+    })).filter((segment) => Number.isFinite(segment.start) && Number.isFinite(segment.end) && segment.end > segment.start);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(`inaSpeechSegmenter n’a pas pu analyser l’audio : ${shortError(error)}`, 503);
+  }
+}
+
+async function detectSpeechSegments({ inputPath, tempDir, command, engine, media, sensitivity, keepAmbiguous, mergeShortGaps, suffix }) {
+  if (!media.hasAudio) return [];
+  const audioPath = path.join(tempDir, `${suffix}.wav`);
+  await runCommand(command, ["-hide_banner", "-loglevel", "error", "-y", "-i", inputPath, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "" + 16000, "-c:a", "pcm_s16le", audioPath], tempDir);
+  const inaSegments = await detectInaSegments({ inputPath: audioPath, tempDir, command, engine, suffix });
+  const outputPrefix = path.join(tempDir, `${suffix}-transcription`);
+  const musicPresent = true;
+  await runCommand(engine.whisperCommand, buildWhisperArgs({ engine, audioPath, outputPrefix, sensitivity, keepAmbiguous, musicPresent }), tempDir);
+  const raw = JSON.parse(await readFile(`${outputPrefix}.json`, "utf8"));
+  const confirmedSpeech = normalizeSegments(raw, media.duration, sensitivity, musicPresent, keepAmbiguous, mergeShortGaps, engine.vadReady);
+  return inaSegments ? restrictSegmentsToInaSpeech(confirmedSpeech, inaSegments) : confirmedSpeech;
+}
+
+function buildWhisperArgs({ engine, audioPath, outputPrefix, sensitivity, keepAmbiguous, musicPresent }) {
+  // Whisper is used as a speech confirmer, not as a generic sound detector.
+  // Suppressing non-speech tokens and decoder fallback reduces music/ambience
+  // hallucinations before the stricter post-filter runs.
+  const args = ["-m", engine.whisperModel, "-f", audioPath, "-ojf", "-of", outputPrefix, "-l", "auto", "-t", String(Math.min(8, Math.max(1, os.cpus().length))), "-np", "-nf", "-sns", "-tp", "0.0", "-nth", musicPresent ? "0.45" : "0.60"];
+  if (engine.vadReady && engine.vadModel) {
+    const vad = getVadSettings(sensitivity, keepAmbiguous);
+    args.push("--vad", "-vm", engine.vadModel, "-vt", String(vad.threshold), "-vspd", String(vad.minSpeechDurationMs), "-vsd", String(vad.minSilenceDurationMs), "-vmsd", String(vad.maxSpeechDurationS), "-vp", String(vad.speechPadMs), "-vo", "0.10");
+  }
+  return args;
+}
+
+function getVadSettings(sensitivity, keepAmbiguous) {
+  const base = sensitivity === "agressif"
+    ? { threshold: 0.42, minSpeechDurationMs: 180, minSilenceDurationMs: 250, maxSpeechDurationS: 30, speechPadMs: 180 }
+    : sensitivity === "normal"
+      ? { threshold: 0.50, minSpeechDurationMs: 250, minSilenceDurationMs: 350, maxSpeechDurationS: 30, speechPadMs: 140 }
+      : { threshold: 0.60, minSpeechDurationMs: 350, minSilenceDurationMs: 450, maxSpeechDurationS: 30, speechPadMs: 180 };
+  if (!keepAmbiguous) return base;
+  return { ...base, threshold: Math.min(0.75, base.threshold + 0.05), minSpeechDurationMs: base.minSpeechDurationMs + 50 };
+}
+
+async function exportTimelinePack(request) {
+  const formData = await request.formData();
+  const projectId = String(formData.get("projectId") || "").trim();
+  if (!projectId) throw new HttpError("Un projet local est nécessaire pour exporter le pack de montage.", 400);
+  return withProjectJob(projectId, "d’export", () => exportTimelinePackForm(formData));
+}
+
+async function exportTimelinePackForm(formData) {
+  let tempDir = null;
+  try {
+    const projectId = String(formData.get("projectId") || "").trim();
+    if (!projectId) throw new HttpError("Un projet local est nécessaire pour exporter le pack de montage.", 400);
+    const exportFormat = String(formData.get("exportFormat") || "zip").trim();
+    if (!EXPORT_FORMATS.has(exportFormat)) throw new HttpError("Le format d’export demandé est inconnu.", 400);
+    const saved = await prepareInput(formData);
+    tempDir = saved.tempDir;
+    const project = saved.project;
+    if (!project) throw new HttpError("Le projet vidéo local est introuvable.", 404);
+    const requestedAnalysisVersion = String(formData.get("analysisVersion") || "").trim();
+    if (!project.analysis || requestedAnalysisVersion !== SPEECH_ANALYSIS_VERSION || project.analysis.analysisVersion !== requestedAnalysisVersion) {
+      throw new HttpError("Cette analyse est ancienne ou absente. Relancez l’analyse avant l’export.", 409);
+    }
+    if (String(formData.get("manualReview") || "false") !== "true") {
+      throw new HttpError("Validez la timeline manuellement avant l’export.", 409);
+    }
+    if (project.reviewApproved !== true) throw new HttpError("La validation de la timeline n’est pas enregistrée côté serveur.", 409);
+
+    const command = resolveFfmpegCommand();
+    const media = await inspectMedia(saved.inputPath, command);
+    const duration = media.duration || Number(project.analysis.duration) || 0;
+    if (!duration) throw new HttpError("La durée de la vidéo source est introuvable.", 422);
+
+    const editableValue = String(formData.get("editableSegments") || "");
+    const editableSegments = editableValue
+      ? parseEditableSegments(editableValue, duration)
+      : parseEditableSegments(JSON.stringify(project.editableSegments || []), duration);
+    const analysisFingerprint = String(formData.get("analysisFingerprint") || "").trim();
+    if (!analysisFingerprint || analysisFingerprint !== String(project.analysis.analysisFingerprint || "")) {
+      throw new HttpError("L’analyse affichée ne correspond plus à celle du projet. Relancez l’analyse.", 409);
+    }
+    const sourceHash = await hashFile(saved.inputPath);
+    if (!project.analysis.sourceHash || sourceHash !== project.analysis.sourceHash) {
+      throw new HttpError("Le rush source a changé depuis l’analyse. Relancez l’analyse avant l’export.", 409);
+    }
+    if (!project.reviewFingerprint || buildDecisionFingerprint(editableSegments) !== project.reviewFingerprint) {
+      throw new HttpError("Les décisions exportées ne correspondent pas à la validation enregistrée. Validez à nouveau la timeline.", 409);
+    }
+    const approvedRemovedSegments = editableSegments
+      .filter((segment) => segment.review !== "keep")
+      .map(({ start, end }) => ({ start, end }));
+    const removalValue = String(formData.get("segments") || "");
+    if (removalValue) {
+      const requestedRemovedSegments = parseSegments(removalValue, duration);
+      if (buildRemovalFingerprint(requestedRemovedSegments) !== buildRemovalFingerprint(approvedRemovedSegments)) {
+        throw new HttpError("Les segments à supprimer ne correspondent pas aux décisions validées. Validez à nouveau la timeline.", 409);
+      }
+    }
+    const removedSegments = approvedRemovedSegments;
+    const keptSegments = buildNonSpeechSegments(duration, removedSegments);
+
+    const generatedAt = new Date().toISOString();
+    const sourcePath = saved.inputPath;
+    const sourceName = project.sourceName || path.basename(sourcePath);
+    const timelineFile = "output/timeline.otio";
+    const decisionsFile = "output/decisions.json";
+    const manifestFile = "output/manifest.json";
+    const outputDirectory = path.join(projectDirectory(projectId), "output");
+    const handoffDirectory = path.join(outputDirectory, "handoff");
+    const handoffMediaDirectory = path.join(handoffDirectory, "media");
+    const handoffMediaName = bundleMediaName(sourcePath);
+    const handoffMediaPath = path.join(handoffMediaDirectory, handoffMediaName);
+    const handoffTimelineFile = "output/handoff/timeline.otio";
+    const handoffOtiozFile = "output/handoff/timeline.otioz";
+    const handoffPreviewFile = "output/handoff/preview.mp4";
+    const handoffSubtitlesFile = "output/handoff/subtitles.srt";
+    const handoffZipFile = "output/handoff.zip";
+    const timeline = buildOtioTimeline({
+      projectId,
+      sourcePath,
+      sourceName,
+      duration,
+      hasAudio: media.hasAudio,
+      keptSegments,
+      removedSegments,
+      editableSegments,
+      analysisVersion: requestedAnalysisVersion,
+      generatedAt,
+      timelineLabel: "Kdenlive",
+    });
+    const portableTimeline = buildOtioTimeline({
+      projectId,
+      sourcePath,
+      sourceName,
+      duration,
+      hasAudio: media.hasAudio,
+      keptSegments,
+      removedSegments,
+      editableSegments,
+      analysisVersion: requestedAnalysisVersion,
+      generatedAt,
+      mediaReferencePath: `media/${handoffMediaName}`,
+      timelineLabel: "portable · Resolve · Premiere · Avid",
+    });
+    const decisions = buildTimelineDecisions({
+      projectId,
+      sourcePath,
+      sourceName,
+      duration,
+      hasAudio: media.hasAudio,
+      keptSegments,
+      removedSegments,
+      editableSegments,
+      analysis: project.analysis,
+      generatedAt,
+    });
+    const manifest = buildTimelineManifest({
+      projectId,
+      sourcePath,
+      sourceName,
+      duration,
+      hasAudio: media.hasAudio,
+      analysisVersion: requestedAnalysisVersion,
+      generatedAt,
+      timelineFile,
+      decisionsFile,
+      handoff: {
+        profiles: [
+          { key: "kdenlive", editor: "Kdenlive", timeline_file: timelineFile, media_policy: "chemin absolu local" },
+          { key: "portable-professional", editor: "DaVinci Resolve / Premiere Pro 26.3+ / Avid Media Composer 2025.6+", timeline_file: handoffTimelineFile, otioz_file: handoffOtiozFile, media_policy: "média source inclus dans le dossier handoff/media" },
+          { key: "practical-preview", editor: "Movavi / PowerDirector / VideoStudio / CapCut", preview_file: handoffPreviewFile, subtitles_file: handoffSubtitlesFile, media_policy: "MP4 aplati + SRT" },
+        ],
+      },
+    });
+    await mkdir(outputDirectory, { recursive: true });
+    await mkdir(handoffMediaDirectory, { recursive: true });
+    await copyFile(sourcePath, handoffMediaPath);
+    const timelineBuffer = Buffer.from(`${JSON.stringify(timeline, null, 2)}\n`, "utf8");
+    const portableTimelineBuffer = Buffer.from(`${JSON.stringify(portableTimeline, null, 2)}\n`, "utf8");
+    const decisionsBuffer = Buffer.from(`${JSON.stringify(decisions, null, 2)}\n`, "utf8");
+    const referenceSubtitlePath = project.referenceSubtitle?.file
+      ? projectFilePath(projectId, project.referenceSubtitle.file)
+      : null;
+    const referenceSubtitleContent = referenceSubtitlePath && existsSync(referenceSubtitlePath)
+      ? await readFile(referenceSubtitlePath, "utf8")
+      : "";
+    const subtitlesBuffer = Buffer.from(`${buildCompactSrt({ referenceContent: referenceSubtitleContent, analysisSegments: editableSegments, keptSegments })}\n`, "utf8");
+    const premiereXmlBuffer = Buffer.from(buildPremiereXml({ sourcePath: handoffMediaPath, sourceName: handoffMediaName, duration, keptSegments }), "utf8");
+    const edlBuffer = Buffer.from(buildPremiereEdl({ sourceName: handoffMediaName, keptSegments }), "utf8");
+    const previewPath = projectFilePath(projectId, handoffPreviewFile);
+    await rm(previewPath, { force: true }).catch(() => undefined);
+    const previewTemporaryPath = path.join(handoffDirectory, `preview-${randomUUID()}.mp4`);
+    let previewCreated = false;
+    try {
+      previewCreated = await renderHandoffPreview({
+        command,
+        inputPath: sourcePath,
+        outputPath: previewTemporaryPath,
+        keptSegments,
+        hasAudio: media.hasAudio,
+        cwd: handoffDirectory,
+      });
+      if (previewCreated) await rename(previewTemporaryPath, previewPath);
+    } finally {
+      await rm(previewTemporaryPath, { force: true }).catch(() => undefined);
+    }
+    const handoffManifest = {
+      ...manifest,
+      timeline_file: "timeline.otio",
+      decisions_file: "decisions.json",
+      manifest_file: "manifest.json",
+      handoff: {
+        ...manifest.handoff,
+        pack_root: ".",
+        profiles: [
+          { key: "kdenlive", editor: "Kdenlive", timeline_file: "timeline-kdenlive.otio", media_policy: "chemin absolu local du projet original" },
+          { key: "portable-professional", editor: "DaVinci Resolve / Premiere Pro 26.3+ / Avid Media Composer 2025.6+", timeline_file: "timeline.otio", otioz_file: "timeline.otioz", media_policy: "média source inclus dans media/" },
+          { key: "premiere-legacy", editor: "Premiere Pro 2023 et versions anciennes", xml_file: "timeline-premiere.xml", edl_file: "timeline.edl", media_policy: "XML avec vidéo/audio ; EDL de secours avec coupes A/V" },
+          { key: "practical-preview", editor: "Movavi / PowerDirector / VideoStudio / CapCut", preview_file: previewCreated ? "preview.mp4" : null, subtitles_file: "subtitles.srt", media_policy: "MP4 aplati + SRT" },
+        ],
+        media_file: `media/${handoffMediaName}`,
+        preview_file: previewCreated ? "preview.mp4" : null,
+        subtitles_file: "subtitles.srt",
+        otioz_file: "timeline.otioz",
+        notes: [
+          "timeline.otio est la timeline portable avec média relatif.",
+          "timeline.otioz suit la structure OTIOZ 1.0.0 et contient le média source.",
+          "preview.mp4 est un aperçu des passages conservés ; ajoutez les titres, effets et réglages finaux dans l’éditeur choisi.",
+          referenceSubtitleContent ? "subtitles.srt provient du fichier de référence, recalé sur les passages conservés." : "subtitles.srt est généré à partir des décisions conservées ; il peut être vide si toutes les paroles sont supprimées.",
+        ],
+      },
+    };
+    const handoffManifestBuffer = Buffer.from(`${JSON.stringify(handoffManifest, null, 2)}\n`, "utf8");
+    const readmeBuffer = Buffer.from(buildHandoffReadme({
+      projectId,
+      sourceName,
+      files: [
+        "timeline-kdenlive.otio",
+        "timeline.otio",
+          "timeline.otioz",
+          "timeline-premiere.xml",
+          "timeline.edl",
+        "preview.mp4",
+        "subtitles.srt",
+        "manifest.json",
+        "decisions.json",
+        `media/${handoffMediaName}`,
+      ],
+    }), "utf8");
+    const sourceBuffer = await readFile(handoffMediaPath);
+    const previewBuffer = previewCreated ? await readFile(previewPath) : null;
+    const otiozBuffer = createZip([
+      { name: "version.txt", data: "1.0.0\n" },
+      { name: "content.otio", data: portableTimelineBuffer },
+      { name: `media/${handoffMediaName}`, data: sourceBuffer, compress: false },
+    ]);
+    const handoffZipBuffer = createZip([
+      { name: "timeline-kdenlive.otio", data: timelineBuffer },
+      { name: "timeline.otio", data: portableTimelineBuffer },
+      { name: "timeline.otioz", data: otiozBuffer, compress: false },
+      { name: "timeline-premiere.xml", data: premiereXmlBuffer },
+      { name: "timeline.edl", data: edlBuffer },
+      { name: "decisions.json", data: decisionsBuffer },
+      { name: "manifest.json", data: handoffManifestBuffer },
+      { name: "subtitles.srt", data: subtitlesBuffer },
+      { name: "README.md", data: readmeBuffer },
+      { name: `media/${handoffMediaName}`, data: sourceBuffer, compress: false },
+      ...(previewBuffer ? [{ name: "preview.mp4", data: previewBuffer, compress: false }] : []),
+    ]);
+    await writeFileAtomic(projectFilePath(projectId, timelineFile), timelineBuffer);
+    await writeFileAtomic(projectFilePath(projectId, decisionsFile), decisionsBuffer);
+    await writeFileAtomic(projectFilePath(projectId, manifestFile), `${JSON.stringify({ ...manifest, manifest_file: manifestFile }, null, 2)}\n`, "utf8");
+    await writeFileAtomic(path.join(handoffDirectory, "timeline.otio"), portableTimelineBuffer);
+    await writeFileAtomic(path.join(handoffDirectory, "timeline-kdenlive.otio"), timelineBuffer);
+    await writeFileAtomic(path.join(handoffDirectory, "timeline.otioz"), otiozBuffer);
+    await writeFileAtomic(path.join(handoffDirectory, "timeline-premiere.xml"), premiereXmlBuffer);
+    await writeFileAtomic(path.join(handoffDirectory, "timeline.edl"), edlBuffer);
+    await writeFileAtomic(path.join(handoffDirectory, "decisions.json"), decisionsBuffer);
+    await writeFileAtomic(path.join(handoffDirectory, "manifest.json"), handoffManifestBuffer);
+    await writeFileAtomic(path.join(handoffDirectory, "subtitles.srt"), subtitlesBuffer);
+    await writeFileAtomic(path.join(handoffDirectory, "README.md"), readmeBuffer);
+    await writeFileAtomic(path.join(outputDirectory, "handoff.zip"), handoffZipBuffer);
+    await updateProject(projectId, { status: "active", timelineFile, decisionsFile, handoffFile: handoffZipFile });
+
+    const exportArtifacts = {
+      zip: { data: handoffZipBuffer, contentType: "application/zip", filename: `montage-${projectId}.zip` },
+      "kdenlive-otio": { data: timelineBuffer, contentType: "application/json", filename: `timeline-kdenlive-${projectId}.otio` },
+      "portable-otio": { data: portableTimelineBuffer, contentType: "application/json", filename: `timeline-portable-${projectId}.otio` },
+      otioz: { data: otiozBuffer, contentType: "application/zip", filename: `timeline-${projectId}.otioz` },
+      "premiere-xml": { data: premiereXmlBuffer, contentType: "application/xml", filename: `timeline-premiere-${projectId}.xml` },
+      edl: { data: edlBuffer, contentType: "text/plain; charset=utf-8", filename: `timeline-${projectId}.edl` },
+      "preview-mp4": { data: previewBuffer, contentType: "video/mp4", filename: `preview-${projectId}.mp4` },
+      "subtitles-srt": { data: subtitlesBuffer, contentType: "application/x-subrip; charset=utf-8", filename: `subtitles-${projectId}.srt` },
+      "decisions-json": { data: decisionsBuffer, contentType: "application/json", filename: `decisions-${projectId}.json` },
+      "manifest-json": { data: handoffManifestBuffer, contentType: "application/json", filename: `manifest-${projectId}.json` },
+    }[exportFormat];
+    if (!exportArtifacts?.data) throw new HttpError("L’aperçu MP4 n’a pas pu être généré pour cet export.", 422);
+
+    return new Response(new Uint8Array(exportArtifacts.data), {
+      headers: {
+        "Content-Type": exportArtifacts.contentType,
+        "Content-Length": String(exportArtifacts.data.byteLength),
+        "Content-Disposition": `attachment; filename="${exportArtifacts.filename}"`,
+        "X-Track-Content-Export": OTIO_TIMELINE_VERSION,
+        "Cache-Control": "no-store",
+      },
+    });
+  } finally {
+    if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+function parseSegments(value, duration) {
+  let parsed;
+  try { parsed = JSON.parse(value); } catch { throw new HttpError("La timeline d’analyse est invalide.", 400); }
+  return (Array.isArray(parsed) ? parsed : []).map((segment) => ({ start: Math.max(0, Number(segment.start) || 0), end: Math.min(duration, Number(segment.end) || 0) })).filter((segment) => segment.end > segment.start).sort((a, b) => a.start - b.start);
+}
+
+function parseEditableSegments(value, duration) {
+  let parsed;
+  try { parsed = JSON.parse(value); } catch { throw new HttpError("Les décisions de la timeline sont invalides.", 400); }
+  return (Array.isArray(parsed) ? parsed : [])
+    .map((segment) => ({
+      id: typeof segment?.id === "string" ? segment.id : null,
+      start: Math.max(0, Math.min(duration, Number(segment?.start) || 0)),
+      end: Math.min(duration, Math.max(0, Number(segment?.end) || 0)),
+      text: typeof segment?.text === "string" ? segment.text.slice(0, 500) : "",
+      confidence: Number.isFinite(Number(segment?.confidence)) ? Number(segment.confidence) : null,
+          confidenceEstimated: Boolean(segment?.confidenceEstimated),
+          reason: typeof segment?.reason === "string" ? segment.reason.slice(0, 300) : null,
+          visualContext: ["human-visible", "non-human-visible", "unknown"].includes(segment?.visualContext) ? segment.visualContext : "unknown",
+          review: segment?.review === "keep" ? "keep" : "remove",
+    }))
+    .filter((segment) => segment.end > segment.start)
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+async function serveProjectFile(projectId, request) {
+  const project = await readProject(projectId);
+  const filename = project.sourceFile;
+  const filePath = projectFilePath(projectId, filename);
+  let stats;
+  try {
+    stats = await stat(filePath);
+  } catch (error) {
+    if (error?.code === "ENOENT") throw new HttpError("La vidéo source du projet est introuvable.", 404);
+    throw error;
+  }
+  if (!stats.isFile()) throw new HttpError("Le fichier vidéo du projet est invalide.", 404);
+
+  const rangeHeader = request.headers.get("range");
+  const rangeMatch = rangeHeader?.match(/^bytes=(\d*)-(\d*)$/i);
+  let start = 0;
+  let end = stats.size - 1;
+  let status = 200;
+  if (rangeHeader) {
+    if (!rangeMatch || (!rangeMatch[1] && !rangeMatch[2])) {
+      return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${stats.size}`, "Accept-Ranges": "bytes" } });
+    }
+    if (rangeMatch[1]) {
+      start = Number(rangeMatch[1]);
+      end = rangeMatch[2] ? Number(rangeMatch[2]) : end;
+    } else {
+      const suffixLength = Number(rangeMatch[2]);
+      start = Math.max(0, stats.size - suffixLength);
+    }
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= stats.size || end < start) {
+      return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${stats.size}`, "Accept-Ranges": "bytes" } });
+    }
+    end = Math.min(end, stats.size - 1);
+    status = 206;
+  }
+
+  const contentLength = end - start + 1;
+  const headers = {
+    "Content-Type": /^video\/[a-z0-9.+-]+$/i.test(String(project.sourceType || "")) ? project.sourceType : "video/mp4",
+    "Content-Length": String(contentLength),
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-store",
+    ...(status === 206 ? { "Content-Range": `bytes ${start}-${end}/${stats.size}` } : {}),
+  };
+  if (request.method === "HEAD") return new Response(null, { status, headers });
+  return new Response(Readable.toWeb(createReadStream(filePath, { start, end })), { status, headers });
+}
+
+async function serveVoicePolishJob(jobId, kind, request) {
+  const directory = voiceJobDirectory(jobId);
+  if (kind === "report") {
+    if (request.method !== "GET") return new Response(null, { status: 405 });
+    try {
+      const report = JSON.parse(await readFile(path.join(directory, "report.json"), "utf8"));
+      return Response.json(report, { headers: { "Cache-Control": "no-store" } });
+    } catch (error) {
+      if (error?.code === "ENOENT") throw new HttpError("Le rapport vocal est introuvable.", 404);
+      throw error;
+    }
+  }
+  const filePath = path.join(directory, "voice-propre.wav");
+  let stats;
+  try { stats = await stat(filePath); } catch (error) {
+    if (error?.code === "ENOENT") throw new HttpError("Le résultat vocal est introuvable.", 404);
+    throw error;
+  }
+  if (!stats.isFile()) throw new HttpError("Le résultat vocal est invalide.", 404);
+  return new Response(request.method === "HEAD" ? null : Readable.toWeb(createReadStream(filePath)), {
+    headers: {
+      "Content-Type": "audio/wav",
+      "Content-Length": String(stats.size),
+      "Content-Disposition": "inline; filename=\"voix-propre.wav\"",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+class HttpError extends Error {
+  constructor(message, status, details = null) { super(message); this.status = status; this.details = details; }
+}
+
+const server = createServer(async (request, response) => {
+  if (!isAllowedOrigin(request.headers)) {
+    response.writeHead(403, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "GET, POST, OPTIONS") });
+    response.end(JSON.stringify({ error: "Origine locale non autorisée." }));
+    return;
+  }
+  if (request.method === "OPTIONS") {
+    response.writeHead(204, localCorsHeaders(request.headers, "GET, POST, OPTIONS"));
+    response.end();
+    return;
+  }
+  try {
+    const requestUrl = new URL(request.url || "/", `http://127.0.0.1:${PORT}`);
+    const pathname = requestUrl.pathname;
+    const contentLength = Number(request.headers["content-length"] || 0);
+    const requestIsJson = String(request.headers["content-type"] || "").toLowerCase().includes("application/json");
+    const requestLimit = requestIsJson ? MAX_JSON_BYTES : MAX_REQUEST_BYTES;
+    if (Number.isFinite(contentLength) && contentLength > requestLimit) throw new HttpError("La requête dépasse la limite autorisée.", 413);
+    const webRequest = toWebRequest(request);
+    const projectFileMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/source$/);
+    const voicePolishJobMatch = pathname.match(/^\/api\/speech\/voice-polish\/([^/]+)\/(audio|report)$/);
+    const projectCapcutActionMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/capcut\/(discover|preflight|apply|restore)$/);
+    const capcutControlActionMatch = pathname.match(/^\/api\/capcut\/control\/transitions\/(apply|restore|remove-all)$/);
+    const projectActionMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/(state|reset|reference|restore)$/);
+    const projectActivationMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/activate$/);
+    const projectDetailMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)$/);
+    let result;
+    if (request.method === "GET" && pathname === "/health") result = await health();
+    else if (request.method === "GET" && pathname === "/api/speech/voice-polish/health") result = voicePolishHealth();
+    else if (request.method === "GET" && pathname === "/api/speech/projects") { const library = await listProjects({ includeArchived: requestUrl.searchParams.get("includeArchived") === "true" }); result = Response.json({ ...library, activeProjectId: (await readActiveProjectId()) || null }); }
+    else if (request.method === "GET" && pathname === "/api/capcut/control/projects") result = await capcutControlProjects();
+    else if (request.method === "GET" && pathname === "/api/capcut/control/audit") result = await capcutControlAudit(requestUrl.searchParams.get("projectPath") || "");
+    else if (request.method === "GET" && pathname === "/api/capcut/control/history") {
+      const project = await managedCapcutProject(requestUrl.searchParams.get("projectPath") || "");
+      result = Response.json({ history: (await readCapcutControlHistory()).filter((entry) => normalizePath(entry.projectPath) === normalizePath(project.projectPath)).slice(-20).reverse() });
+    }
+    else if (request.method === "POST" && capcutControlActionMatch && capcutControlActionMatch[1] === "apply") result = await capcutControlApply(webRequest);
+    else if (request.method === "POST" && capcutControlActionMatch && capcutControlActionMatch[1] === "remove-all") result = await capcutControlRemoveAll(webRequest);
+    else if (request.method === "POST" && capcutControlActionMatch && capcutControlActionMatch[1] === "restore") result = await capcutControlRestore(webRequest);
+    else if (request.method === "GET" && pathname === "/api/speech/projects/latest") result = Response.json({ project: await getLatestProject() });
+    else if (request.method === "POST" && pathname === "/api/speech/projects") result = Response.json({ project: await createVideoProject(await webRequest.formData()) });
+    else if (request.method === "POST" && pathname === "/api/speech/voice-polish") result = await polishVoice(webRequest);
+    else if ((request.method === "GET" || request.method === "HEAD") && voicePolishJobMatch) result = await serveVoicePolishJob(decodeURIComponent(voicePolishJobMatch[1]), voicePolishJobMatch[2], webRequest);
+    else if ((request.method === "GET" || request.method === "HEAD") && projectFileMatch) result = await serveProjectFile(decodeURIComponent(projectFileMatch[1]), webRequest);
+    else if (request.method === "GET" && projectDetailMatch) result = Response.json({ project: await getProject(decodeURIComponent(projectDetailMatch[1])) });
+    else if (request.method === "DELETE" && projectDetailMatch) result = await deleteProject(decodeURIComponent(projectDetailMatch[1]));
+    else if (request.method === "POST" && projectActivationMatch) result = Response.json({ project: await activateProject(decodeURIComponent(projectActivationMatch[1])) });
+    else if (request.method === "GET" && projectCapcutActionMatch && projectCapcutActionMatch[2] === "discover") result = await discoverCapcutForProject(decodeURIComponent(projectCapcutActionMatch[1]));
+    else if (request.method === "POST" && projectCapcutActionMatch && projectCapcutActionMatch[2] === "preflight") result = await preflightCapcut(webRequest, decodeURIComponent(projectCapcutActionMatch[1]));
+    else if (request.method === "POST" && projectCapcutActionMatch && projectCapcutActionMatch[2] === "apply") result = await applyCapcut(webRequest, decodeURIComponent(projectCapcutActionMatch[1]));
+    else if (request.method === "POST" && projectCapcutActionMatch && projectCapcutActionMatch[2] === "restore") result = await restoreCapcut(webRequest, decodeURIComponent(projectCapcutActionMatch[1]));
+    else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "state") result = await saveProjectState(webRequest, decodeURIComponent(projectActionMatch[1]));
+    else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "reset") result = await resetProject(decodeURIComponent(projectActionMatch[1]));
+    else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "restore") result = await restoreProject(decodeURIComponent(projectActionMatch[1]));
+    else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "reference") result = await saveProjectReference(webRequest, decodeURIComponent(projectActionMatch[1]));
+    else if (request.method === "POST" && pathname === "/api/speech/analyze") result = await analyzeSpeech(webRequest);
+    else if (request.method === "POST" && pathname === "/api/speech/timeline") result = await exportTimelinePack(webRequest);
+    else result = Response.json({ error: "Route vidéo introuvable." }, { status: 404 });
+    result = addCorsHeaders(result, request.headers.origin);
+    response.statusCode = result.status;
+    result.headers.forEach((value, key) => response.setHeader(key, value));
+    if (!result.body) {
+      response.end();
+    } else {
+      await result.body.pipeTo(Writable.toWeb(response));
+    }
+  } catch (error) {
+    const status = error instanceof HttpError ? error.status : 500;
+    const message = error instanceof Error ? error.message : "Le traitement local a échoué.";
+    if (response.headersSent) {
+      response.destroy();
+      return;
+    }
+    response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "GET, POST, OPTIONS") });
+    response.end(JSON.stringify({ error: message.slice(0, 1600), ...(error instanceof HttpError && error.details ? { details: error.details } : {}) }));
+  }
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  const status = engineStatus();
+  console.log(`[speech-remove] moteur local prêt sur http://127.0.0.1:${PORT} · whisper.cpp ${status.ready ? "configuré" : "à configurer"}`);
+});

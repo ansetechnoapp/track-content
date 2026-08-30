@@ -1,0 +1,18 @@
+import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
+
+export const runtime = "edge";
+export const dynamic = "force-dynamic";
+
+const LOCAL_RENDERER_URL = "http://127.0.0.1:8788/api/video/contact-sheet";
+
+export async function POST(request: Request) {
+  try {
+    await requireRequestUser();
+    const formData = await request.formData();
+    const response = await fetch(LOCAL_RENDERER_URL, { method: "POST", body: formData });
+    return new Response(response.body, { status: response.status, headers: response.headers });
+  } catch (error) {
+    if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
+    return Response.json({ error: "Le moteur vidéo local n’est pas démarré. Lancez le projet avec pnpm run dev." }, { status: 503 });
+  }
+}

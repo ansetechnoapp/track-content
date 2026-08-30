@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
+  <entry>
+    <yt:videoId>abc123</yt:videoId>
+    <title>AI &amp; création de contenu</title>
+    <media:description><![CDATA[Workflow IA &amp; astuces]]></media:description>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=abc123"/>
+    <published>2026-08-18T10:00:00Z</published>
+    <updated>2026-08-18T11:00:00Z</updated>
+    <media:thumbnail url="https://i.ytimg.com/vi/abc123/hqdefault.jpg"/>
+    <media:statistics views="1,234"/>
+    <media:starRating count="56"/>
+  </entry>
+  <entry>
+    <yt:videoId>short456</yt:videoId>
+    <title>Short viral</title>
+    <media:description>Une vidéo courte</media:description>
+    <published>2026-08-15T10:00:00Z</published>
+    <media:thumbnail url="https://i.ytimg.com/vi/short456/hqdefault.jpg"/>
+  </entry>
+</feed>

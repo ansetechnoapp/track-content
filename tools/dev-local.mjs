@@ -1,0 +1,152 @@
+#!/usr/bin/env node
+
+import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { terminateProcessTree } from "./local-process.mjs";
+
+const appPort = process.env.TRACK_APP_PORT || "3100";
+const appPortNumber = Number.parseInt(appPort, 10);
+const videoPort = Number.parseInt(process.env.TRACK_VIDEO_PORT || "8788", 10);
+const speechPort = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
+const appLockPath = path.join(process.cwd(), ".vinext", "dev", "lock.json");
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+function pathsEqual(left, right) {
+  if (!left || !right) return false;
+  const normalizedLeft = path.resolve(left);
+  const normalizedRight = path.resolve(right);
+  return process.platform === "win32"
+    ? normalizedLeft.toLowerCase() === normalizedRight.toLowerCase()
+    : normalizedLeft === normalizedRight;
+}
+
+async function readAppLock() {
+  try {
+    const lock = JSON.parse(await readFile(appLockPath, "utf8"));
+    if (!Number.isInteger(lock?.pid) || !Number.isInteger(lock?.port) || typeof lock?.cwd !== "string") return null;
+    return lock;
+  } catch {
+    return null;
+  }
+}
+
+async function waitForPidToExit(pid, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!isPidAlive(pid)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return !isPidAlive(pid);
+}
+
+async function stopExistingAppServer() {
+  const existing = await readAppLock();
+  if (!existing || existing.pid === process.pid) return;
+  if (existing.port !== appPortNumber || !pathsEqual(existing.cwd, process.cwd())) return;
+  if (!isPidAlive(existing.pid)) return;
+
+  console.log(`[app] arrêt du serveur Vinext existant (PID ${existing.pid})`);
+  terminateProcessTree({ pid: existing.pid });
+  if (!(await waitForPidToExit(existing.pid))) {
+    throw new Error(`[app] impossible d’arrêter le serveur Vinext existant (PID ${existing.pid}).`);
+  }
+}
+
+async function httpServiceIsAvailable(port, pathname, requireReady = false) {
+  const controller = new AbortController();
+  // Le endpoint /health vérifie plusieurs exécutables locaux (Whisper,
+  // Python, FFmpeg et les outils optionnels). Sur cette machine, ce contrôle
+  // peut dépasser cinq secondes même quand le service fonctionne.
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}${pathname}`, { signal: controller.signal, cache: "no-store" });
+    if (!response.ok) return false;
+    if (!requireReady) return true;
+    const payload = await response.json().catch(() => null);
+    return payload?.ready === true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function waitForService(check, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return false;
+}
+
+await stopExistingAppServer();
+
+const rendererAlreadyAvailable = await httpServiceIsAvailable(videoPort, "/health", true);
+const speechAlreadyAvailable = await httpServiceIsAvailable(speechPort, "/health", true);
+const serviceEnv = {
+  ...process.env,
+  TRACK_ALLOWED_ORIGINS: process.env.TRACK_ALLOWED_ORIGINS || `http://localhost:${appPort},http://127.0.0.1:${appPort}`,
+};
+const renderer = rendererAlreadyAvailable
+  ? null
+  : spawn(process.execPath, ["tools/video-render-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+const speech = speechAlreadyAvailable
+  ? null
+  : spawn(process.execPath, ["tools/speech-removal-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+
+if (!renderer) console.log(`[video-render] serveur déjà disponible sur http://127.0.0.1:${videoPort}`);
+if (!speech) console.log(`[speech-remove] serveur déjà disponible sur http://127.0.0.1:${speechPort}`);
+if (renderer && !(await waitForService(() => httpServiceIsAvailable(videoPort, "/health", true)))) {
+  console.error(`[video-render] impossible de démarrer le moteur local sur http://127.0.0.1:${videoPort}`);
+  terminateProcessTree(renderer);
+  process.exit(1);
+}
+if (speech && !(await waitForService(() => httpServiceIsAvailable(speechPort, "/health", true)))) {
+  console.error(`[speech-remove] impossible de démarrer le moteur local sur http://127.0.0.1:${speechPort}`);
+  terminateProcessTree(speech);
+  terminateProcessTree(renderer);
+  process.exit(1);
+}
+const app = process.platform === "win32"
+  ? spawn("cmd.exe", ["/d", "/s", "/c", `bun run dev:app -- --port ${appPort}`], { stdio: "inherit", windowsHide: true, env: serviceEnv })
+  : spawn("bun", ["run", "dev:app", "--", "--port", appPort], { stdio: "inherit", env: serviceEnv });
+let shuttingDown = false;
+
+function watchRequiredProcess(child, label) {
+  if (!child) return;
+  child.once("error", (error) => {
+    console.error(`[${label}] ${error.message}`);
+    shutdown(1);
+  });
+  child.once("exit", (code, signal) => {
+    if (shuttingDown) return;
+    console.error(`[${label}] processus arrêté (${signal || code || "inconnu"})`);
+    shutdown(code || 1);
+  });
+}
+
+function shutdown(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  terminateProcessTree(renderer);
+  terminateProcessTree(speech);
+  terminateProcessTree(app);
+  process.exit(code);
+}
+
+process.once("SIGINT", () => shutdown(0));
+process.once("SIGTERM", () => shutdown(0));
+app.once("exit", (code) => shutdown(code || 0));
+watchRequiredProcess(renderer, "video-render");
+watchRequiredProcess(speech, "speech-remove");

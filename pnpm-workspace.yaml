@@ -1,0 +1,6 @@
+ignoredBuiltDependencies:
+  - esbuild
+  - ffmpeg-static
+
+onlyBuiltDependencies:
+  - workerd
