@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Track / Content — veille YouTube",
-  description: "Tableau de bord gratuit pour analyser et suivre l’évolution publique d’une chaîne YouTube.",
+  title: "Track / Content — Arbre de pensée V3",
+  description: "Espace local pour relier pensées, sources, chaînes, analyses, variantes et production de contenu.",
   icons: { icon: "/favicon.svg", shortcut: "/favicon.svg" },
 };
 

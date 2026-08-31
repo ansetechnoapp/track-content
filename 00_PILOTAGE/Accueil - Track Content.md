@@ -18,6 +18,7 @@ tags:
 - [[00_PILOTAGE/Inbox|Inbox]] — déposer une idée ou une décision non classée.
 - [[00_PILOTAGE/Plan - Remotion et veille créateurs|Plan Remotion et veille créateurs]] — suivre l’apprentissage et la veille.
 - [[00_PILOTAGE/Workflow éditorial|Workflow éditorial]] — faire passer une idée jusqu’à la publication.
+- [[00_PILOTAGE/V3 - Arbre de pensée de contenu - Cadrage CTO|Cadrage V3 — arbre de pensée]] — relier pensées, sources, chaînes, variantes et apprentissages.
 - [[01_IDEES/README - Idées|Idées]] — transformer une observation en sujet original.
 - [[02_SCRIPTS/README - Scripts|Scripts]] — préparer les scripts courts et narrations.
 - [[03_RECHERCHE/README - Recherche|Recherche]] — conserver les sources, angles et analyses.
@@ -46,7 +47,7 @@ tags:
 
 ## Prochaine action
 
-1. Créer une fiche dans [[01_IDEES/README - Idées|Idées]] à partir d’une observation.
+1. Créer une fiche dans [[_templates/Template - Arbre de pensée contenu|l’arbre de pensée]] à partir d’une observation ou d’une pensée brute.
 2. La transformer en script avec [[_templates/Template - Script|le modèle de script]].
 3. Préparer la production dans [[04_PRODUCTION/README - Production|Production]].
 4. Vérifier les droits puis publier depuis [[05_PUBLICATION/README - Publication|Publication]].

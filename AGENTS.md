@@ -32,3 +32,7 @@
 ## Règle d’interface du projet
 
 13 - Pour ce projet, toute image, tout prompt ou tout résultat que l’utilisateur doit consulter, copier ou récupérer doit être disponible depuis l’interface web du projet. L’interface doit afficher clairement l’image concernée, son prompt associé et son nom ou son étape, avec une action de copie ou de téléchargement depuis cette même interface. Ne pas demander à l’utilisateur de retrouver ces éléments dans un dossier local, un fichier temporaire, une autre conversation ou un outil externe. Les outils externes ne servent qu’à l’étape de génération ou de montage après la récupération depuis l’interface.
+
+## Règle de rédaction des prompts vidéo
+
+14 - Tous les prompts vidéo doivent être extrêmement précis et détaillés. Ils doivent décrire clairement la scène de référence, l’identité et la position des personnages, les vêtements et objets à préserver, les actions dans l’ordre avec leur durée et leur rythme, les mouvements de caméra, la continuité entre les images, la physique réaliste et les contraintes de cadrage. Ils doivent aussi préciser les éléments interdits : morphing, visages ou mains déformés, nouveaux personnages ou objets, changements de vêtements ou de décor, mouvements brusques, coupes, texte, logos et rénovations instantanées. Ne jamais utiliser un prompt générique lorsque des détails observables peuvent être indiqués.
