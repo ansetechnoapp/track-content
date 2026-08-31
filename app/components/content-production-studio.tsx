@@ -19,6 +19,7 @@ import {
   type ProductionStageId,
   type RightsChoice,
 } from "../domain/content-production";
+import { RENOVATION_VIDEO_ASSETS, RENOVATION_VIDEO_PROMPT_VERSION } from "../domain/renovation-video-prompts";
 import { nicheCandidates } from "../features/niches/niche-analysis";
 import { contentLibraryChannels } from "../features/ideas/content-library";
 import { useV2ProjectContext } from "./v2-workspace-shell";
@@ -124,7 +125,7 @@ export default function ContentProductionStudio() {
             const parsed = JSON.parse(storedProjects) as unknown;
             if (Array.isArray(parsed)) localProjects = parsed.flatMap((item) => {
               const project = parseContentProductionProject(item);
-              return project ? [project] : [];
+              return project ? [migrateRenovationPromptSet(project)] : [];
             });
           }
           if (localProjects.length && !cancelled) {
@@ -146,7 +147,7 @@ export default function ContentProductionStudio() {
           const data = await response.json() as { projects?: unknown };
           const remoteProjects = Array.isArray(data.projects) ? data.projects.flatMap((item) => {
             const project = parseContentProductionProject(item);
-            return project ? [project] : [];
+            return project ? [migrateRenovationPromptSet(project)] : [];
           }) : [];
           const mergedProjects = mergeProjects(localProjects, remoteProjects);
           if (mergedProjects.length && !cancelled) {
@@ -642,7 +643,7 @@ function ScriptInspector({ project, onUpdate, onSceneUpdate }: { project: Conten
 
 function PromptsInspector({ project, asset, onAssetUpdate, onAssetSelect, onCopyPrompt, copied }: { project: ContentProductionProject; asset?: ProductionAsset; onAssetUpdate: (assetId: string, patch: Partial<ProductionAsset>) => void; onAssetSelect: (assetId: string) => void; onCopyPrompt: () => void; copied: boolean }) {
   const scene = project.scenes.find((item) => item.id === asset?.sceneId);
-  return <div className="production-inspector-fields"><div className="production-asset-tabs" aria-label="Images et prompts vidéo">{project.assets.map((item) => <button key={item.id} type="button" className={item.id === asset?.id ? "active" : ""} onClick={() => onAssetSelect(item.id)}><span>{item.fileName.replace(/\.(?:png|webp)$/i, "")}</span><small>{item.status}</small></button>)}</div>{asset ? <><div className="production-asset-preview"><Image src={asset.src} alt={`Aperçu de ${asset.fileName}`} width={76} height={100} /><div><strong>{asset.fileName}</strong><small>{scene?.title || "Scène non liée"} · {asset.version}</small></div></div><Field label="Scène liée" value={scene?.title || ""} onChange={() => undefined} readOnly /><Field label="Prompt vidéo à copier" value={asset.prompt} onChange={(value) => onAssetUpdate(asset.id, { prompt: value, status: isDocumentedPrompt(value) ? "à vérifier" : "à documenter" })} multiline note="Le prompt est autonome : copie-le avec l’image affichée au-dessus dans ton outil vidéo du navigateur." /><div className="production-inline-fields"><Field label="Version" value={asset.version} onChange={(value) => onAssetUpdate(asset.id, { version: value })} /><SelectField label="Statut" value={asset.status} options={ASSET_STATUS_OPTIONS} onChange={(value) => onAssetUpdate(asset.id, { status: value as AssetStatus })} /></div><Field label="Générateur de l’image" value={asset.generator} onChange={(value) => onAssetUpdate(asset.id, { generator: value })} /><Field label="Image de référence" value={asset.referenceAssetId} onChange={(value) => onAssetUpdate(asset.id, { referenceAssetId: value })} /><button className="production-button production-button-outline production-wide-button" type="button" onClick={onCopyPrompt}>{copied ? "Prompt copié ✓" : "Copier le prompt vidéo"}</button></> : <EmptyInspector label="Aucune image sélectionnée." />}</div>;
+  return <div className="production-inspector-fields"><div className="production-asset-tabs" aria-label="Images et prompts vidéo">{project.assets.map((item) => <button key={item.id} type="button" className={item.id === asset?.id ? "active" : ""} onClick={() => onAssetSelect(item.id)}><span>{item.fileName.replace(/\.(?:png|webp)$/i, "")}</span><small>{item.status}</small></button>)}</div>{asset ? <><div className="production-asset-preview"><Image src={asset.src} alt={`Aperçu de ${asset.fileName}`} width={76} height={100} /><div><strong>{asset.fileName}</strong><small>{scene?.title || "Scène non liée"} · {asset.version}</small></div></div><div className="production-prompt-continuity-note"><strong>CONTINUITÉ ACTIVE</strong><span>Le prompt décrit l’action, la caméra et la transition vers l’image suivante.</span></div><Field label="Scène liée" value={scene?.title || ""} onChange={() => undefined} readOnly /><Field label="Prompt vidéo à copier" value={asset.prompt} onChange={(value) => onAssetUpdate(asset.id, { prompt: value, status: isDocumentedPrompt(value) ? "à vérifier" : "à documenter" })} multiline rows={14} note="Prompt autonome à copier avec l’image affichée. La scène 12 indique une fin propre sans scène suivante." /><div className="production-inline-fields"><Field label="Version" value={asset.version} onChange={(value) => onAssetUpdate(asset.id, { version: value })} /><SelectField label="Statut" value={asset.status} options={ASSET_STATUS_OPTIONS} onChange={(value) => onAssetUpdate(asset.id, { status: value as AssetStatus })} /></div><Field label="Générateur de l’image" value={asset.generator} onChange={(value) => onAssetUpdate(asset.id, { generator: value })} /><Field label="Image de référence" value={asset.referenceAssetId} onChange={(value) => onAssetUpdate(asset.id, { referenceAssetId: value })} /><button className="production-button production-button-outline production-wide-button" type="button" onClick={onCopyPrompt}>{copied ? "Prompt copié ✓" : "Copier le prompt vidéo"}</button></> : <EmptyInspector label="Aucune image sélectionnée." />}</div>;
 }
 
 function ImagesInspector({ project, onAssetSelect }: { project: ContentProductionProject; onAssetSelect: (assetId: string) => void }) {
@@ -669,8 +670,8 @@ function PublicationInspector({ project, onUpdate }: { project: ContentProductio
   return <div className="production-inspector-fields"><Field label="Canal de publication" value={project.publicationChannel} onChange={(value) => onUpdate({ publicationChannel: value })} /><Field label="Note de publication" value={project.publicationNote} onChange={(value) => onUpdate({ publicationNote: value })} multiline note="Publication manuelle après contrôle qualité. Aucun envoi automatique." /></div>;
 }
 
-function Field({ label, value, onChange, multiline = false, note, readOnly = false }: { label: string; value: string; onChange: (value: string) => void; multiline?: boolean; note?: string; readOnly?: boolean }) {
-  return <label className="production-field"><span>{label}</span>{multiline ? <textarea value={value} onChange={(event) => onChange(event.target.value)} readOnly={readOnly} rows={4} /> : <input value={value} onChange={(event) => onChange(event.target.value)} readOnly={readOnly} />}{note ? <small>{note}</small> : null}</label>;
+function Field({ label, value, onChange, multiline = false, note, readOnly = false, rows = 4 }: { label: string; value: string; onChange: (value: string) => void; multiline?: boolean; note?: string; readOnly?: boolean; rows?: number }) {
+  return <label className="production-field"><span>{label}</span>{multiline ? <textarea value={value} onChange={(event) => onChange(event.target.value)} readOnly={readOnly} rows={rows} /> : <input value={value} onChange={(event) => onChange(event.target.value)} readOnly={readOnly} />}{note ? <small>{note}</small> : null}</label>;
 }
 
 function SelectField<T extends string>({ label, value, options, onChange, optionLabels }: { label: string; value: T; options: readonly T[]; onChange: (value: T) => void; optionLabels?: Record<T, string> }) {
@@ -831,6 +832,33 @@ function mergeProjects(localProjects: ContentProductionProject[], remoteProjects
     if (!remote || projectTimestamp(local) > projectTimestamp(remote)) merged.set(local.projectId, local);
   }
   return [...merged.values()].sort((left, right) => projectTimestamp(right) - projectTimestamp(left));
+}
+
+function migrateRenovationPromptSet(project: ContentProductionProject): ContentProductionProject {
+  if (project.projectId !== "maison-renovee-verticale") return project;
+  const templates = new Map(RENOVATION_VIDEO_ASSETS.map((asset) => [asset.id, asset]));
+  let changed = false;
+  const assets = project.assets.map((asset) => {
+    const template = templates.get(asset.id);
+    if (!template || asset.version === RENOVATION_VIDEO_PROMPT_VERSION) return asset;
+    changed = true;
+    return {
+      ...asset,
+      prompt: template.prompt,
+      version: template.version,
+      referenceAssetId: template.referenceAssetId,
+      promptType: template.promptType,
+      status: (asset.status === "rejetée" ? asset.status : "à vérifier") as AssetStatus,
+    };
+  });
+  if (!changed) return project;
+  return {
+    ...project,
+    assets,
+    animationNote: "Chaque clip image-vers-vidéo utilise un prompt autonome très détaillé : scène de référence, identité et position des deux ouvriers, vêtements, objets, actions minutées, caméra, physique et contraintes. Chaque prompt contient aussi une transition sortante vers l’image suivante. Générer manuellement 4 à 6 secondes par image, puis contrôler le raccord dans CapCut. La transition entre deux états peut être un match cut motivé par le mouvement ou un fondu court ; ne jamais demander au générateur de rénover ou de métamorphoser la maison instantanément.",
+    stages: project.stages.map((stage) => stage.id === "prompts" ? { ...stage, done: false, humanValidated: false, status: "a-verifier" } : stage),
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 function projectTimestamp(project: ContentProductionProject): number {
