@@ -1,6 +1,7 @@
+import { ProductionError } from "../domain/production-workflow";
 import { parseContentProductionProject, type ContentProductionProject } from "../domain/content-production";
 
-export class ContentProductionRequestError extends Error {
+export class ContentProductionRequestError extends ProductionError {
   constructor(message = "Projet de production invalide.") {
     super(message);
     this.name = "ContentProductionRequestError";

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Content Atlas V4 · États d'action</title>
+    <style>
+      :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f6f5f2; color: #211f29; }
+      * { box-sizing: border-box; }
+      body { margin: 0; }
+      main { width: min(1540px, calc(100% - 32px)); margin: 24px auto 60px; }
+      header { margin-bottom: 24px; }
+      .eyebrow { margin: 0 0 8px; color: #6b50d8; font-size: 12px; font-weight: 800; letter-spacing: .14em; }
+      h1 { margin: 0; font-size: clamp(30px, 5vw, 56px); letter-spacing: -.05em; }
+      .intro { max-width: 850px; margin: 10px 0 0; color: #66616f; line-height: 1.55; }
+      .grid { display: grid; gap: 22px; }
+      article { overflow: hidden; border: 1px solid #ddd9e3; border-radius: 16px; background: #fff; box-shadow: 0 14px 42px rgba(28, 22, 45, .08); }
+      .card-head { display: flex; align-items: start; justify-content: space-between; gap: 18px; padding: 20px 22px 14px; }
+      .number { color: #6b50d8; font-size: 12px; font-weight: 800; letter-spacing: .12em; }
+      h2 { margin: 5px 0 6px; font-size: 25px; letter-spacing: -.03em; }
+      .description { max-width: 760px; margin: 0; color: #6c6673; line-height: 1.45; }
+      .actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
+      button, a { border: 1px solid #d8d4df; border-radius: 9px; padding: 10px 13px; background: #fff; color: #211f29; font: inherit; font-size: 13px; font-weight: 750; cursor: pointer; text-decoration: none; }
+      .primary { border-color: #6548d5; background: #6548d5; color: #fff; }
+      .image-frame { border-top: 1px solid #ece9ef; border-bottom: 1px solid #ece9ef; background: #f4f3f0; }
+      .image-frame img { display: block; width: 100%; height: auto; }
+      details { padding: 0 22px; }
+      summary { cursor: pointer; padding: 16px 0; color: #5542a4; font-size: 13px; font-weight: 800; }
+      textarea { display: block; width: 100%; min-height: 180px; margin: 0 0 20px; resize: vertical; border: 1px solid #ddd9e3; border-radius: 9px; padding: 12px; background: #faf9fc; color: #37313f; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+      .foot { margin: 20px 0 0; color: #716b79; font-size: 13px; }
+      @media (max-width: 800px) { .card-head { flex-direction: column; } .actions { justify-content: start; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">CONTENT ATLAS · V4 · ÉTATS D'ACTION</p>
+        <h1>Trois moments importants du canvas.</h1>
+        <p class="intro">Même espace de travail, trois états concrets : relier des blocs, contrôler un clip et décider quelle variante poursuivre. Chaque maquette conserve le même contexte spatial pour rendre l'action compréhensible immédiatement.</p>
+      </header>
+
+      <section class="grid" aria-label="Trois maquettes d'action Content Atlas V4">
+        <article>
+          <div class="card-head">
+            <div>
+              <div class="number">ÉTAT 01 · RELATION</div>
+              <h2>Créer un lien entre deux blocs</h2>
+              <p class="description">L’outil de connexion est actif, la relation est prévisualisée et l’utilisateur choisit si elle inspire, produit ou référence.</p>
+            </div>
+            <div class="actions">
+              <button type="button" data-copy="prompt-01">Copier le prompt</button>
+              <a class="primary" href="./action-versions/01-creer-un-lien.png" download>Télécharger l’image</a>
+            </div>
+          </div>
+          <div class="image-frame"><img src="./action-versions/01-creer-un-lien.png" alt="État de création d'un lien dans Content Atlas V4" /></div>
+          <details><summary>Prompt associé</summary><textarea id="prompt-01" readonly>Use case: ui-mockup
+Action state: create a link between "IDÉE CENTRALE — La maison oubliée reprend vie" and "PROMPT VIDÉO — Scène 04".
+Input image: attached Content Atlas V4 interface as style and layout reference only.
+Keep the same top toolbar, left library, infinite canvas, semantic pastel node colors, dotted production group and right inspector. Activate the link tool, show both cards selected, a dashed connector preview and a popover "NOUVEAU LIEN" with "Inspire", "Produit", "Référence". Right inspector: "LIEN EN COURS", source, target, type "Produit", buttons "Créer le lien" and "Annuler". Keep French text, original generic house thumbnails, no logos, no watermark, no payment elements, no mobile layout.</textarea></details>
+        </article>
+
+        <article>
+          <div class="card-head">
+            <div>
+              <div class="number">ÉTAT 02 · CONTRÔLE</div>
+              <h2>Valider un clip vidéo</h2>
+              <p class="description">Le clip sélectionné affiche sa lecture, sa timeline, sa checklist de contrôle et les actions pour valider ou demander une nouvelle vérification.</p>
+            </div>
+            <div class="actions">
+              <button type="button" data-copy="prompt-02">Copier le prompt</button>
+              <a class="primary" href="./action-versions/02-valider-un-clip.png" download>Télécharger l’image</a>
+            </div>
+          </div>
+          <div class="image-frame"><img src="./action-versions/02-valider-un-clip.png" alt="État de validation d'un clip vidéo dans Content Atlas V4" /></div>
+          <details><summary>Prompt associé</summary><textarea id="prompt-02" readonly>Use case: ui-mockup
+Action state: validate the selected media card "CLIP VIDÉO · 00:05" inside "CHAÎNE DE PRODUCTION".
+Input image: attached Content Atlas V4 interface as style and layout reference only.
+Keep the same spatial canvas, node map, top toolbar, left library and right inspector. Select the red clip card with a video preview, play button, timeline at 00:03 and badge "À vérifier". Right inspector: "CLIP VIDÉO · 00:05", status, duration, source, variant, checklist "CONTRÔLE RAPIDE" with continuity, natural movement, faces and hands, no text or logo. Show buttons "Valider le clip", "Marquer à revoir", "Copier le prompt", "Télécharger le clip". Keep the review comment attached to the clip, French text, original generic house thumbnails, no logos, no watermark, no payment elements, no mobile layout.</textarea></details>
+        </article>
+
+        <article>
+          <div class="card-head">
+            <div>
+              <div class="number">ÉTAT 03 · DÉCISION</div>
+              <h2>Comparer et choisir une variante</h2>
+              <p class="description">Le groupe de variantes est sélectionné, un comparateur flottant recommande la variante B et l’inspecteur garde les assets déjà liés.</p>
+            </div>
+            <div class="actions">
+              <button type="button" data-copy="prompt-03">Copier le prompt</button>
+              <a class="primary" href="./action-versions/03-comparer-les-variantes.png" download>Télécharger l’image</a>
+            </div>
+          </div>
+          <div class="image-frame"><img src="./action-versions/03-comparer-les-variantes.png" alt="État de comparaison des variantes dans Content Atlas V4" /></div>
+          <details><summary>Prompt associé</summary><textarea id="prompt-03" readonly>Use case: ui-mockup
+Action state: compare and choose between three original creative directions for "La maison oubliée reprend vie".
+Input image: attached Content Atlas V4 interface as style and layout reference only.
+Keep the same spatial canvas, connected map, semantic pastel cards, left library and right inspector. Select the dotted group "VARIANTES" containing A, B and C. Show a floating panel "COMPARER LES VARIANTES" with thumbnails, scores "Curiosité 8.5", "Clarté 9.0", "Faisabilité 8.0" and highlight B as "RECOMMANDÉE". Right inspector: "VARIANTE B", angle, niche, sous-niche, public, linked assets, decision note, buttons "Choisir la variante B", "Dupliquer la variante", "Créer une nouvelle variante". Keep French text, original generic house thumbnails, no logos, no watermark, no payment elements, no mobile layout.</textarea></details>
+        </article>
+      </section>
+      <p class="foot">Maquettes générées avec l’outil intégré de génération d’images, puis copiées dans le dossier public du projet. Aucun service payant ni carte bancaire.</p>
+    </main>
+    <script>
+      document.querySelectorAll("[data-copy]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const field = document.getElementById(button.dataset.copy);
+          await navigator.clipboard.writeText(field.value);
+          button.textContent = "Prompt copié";
+          window.setTimeout(() => { button.textContent = "Copier le prompt"; }, 1800);
+        });
+      });
+    </script>
+  </body>
+</html>

@@ -1,28 +1,44 @@
-import { listContentProductionProjects, saveContentProductionProject } from "../../../server/content-production-project-service";
-import { isContentProductionRequestError, readContentProductionProjectBody } from "../../../server/content-production-project-request";
-import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
-
+import {
+  listContentProductionProjects,
+  saveContentProductionProject,
+} from "../../../server/content-production-project-service";
+import { readContentProductionProjectBody } from "../../../server/content-production-project-request";
+import { requireRequestUser } from "../../../server/request-user";
+import {
+  productionFailure,
+  productionResponse,
+  readProductionJson,
+} from "../../../server/production-http";
 export const dynamic = "force-dynamic";
-
 export async function GET(request: Request) {
   try {
     const user = await requireRequestUser();
-    const includeArchived = new URL(request.url).searchParams.get("includeArchived") === "true";
-    return Response.json({ projects: await listContentProductionProjects(user.userId, { includeArchived }) });
+    return productionResponse({
+      projects: await listContentProductionProjects(user.userId, {
+        includeArchived:
+          new URL(request.url).searchParams.get("includeArchived") === "true",
+      }),
+      ownerKey: user.userId,
+    });
   } catch (error) {
-    if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
-    return Response.json({ error: "Les projets de production sont indisponibles." }, { status: 500 });
+    return productionFailure(error);
   }
 }
-
 export async function POST(request: Request) {
   try {
     const user = await requireRequestUser();
-    const project = readContentProductionProjectBody(await request.json());
-    return Response.json({ project: await saveContentProductionProject(user.userId, project) }, { status: 201 });
+    const body = await readProductionJson(request);
+    return productionResponse(
+      {
+        project: await saveContentProductionProject(
+          user.userId,
+          readContentProductionProjectBody(body),
+          { requestId: body.requestId },
+        ),
+      },
+      201,
+    );
   } catch (error) {
-    if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
-    if (isContentProductionRequestError(error)) return Response.json({ error: error instanceof Error ? error.message : "Le projet de production est invalide." }, { status: 400 });
-    return Response.json({ error: "Les projets de production sont indisponibles." }, { status: 500 });
+    return productionFailure(error);
   }
 }

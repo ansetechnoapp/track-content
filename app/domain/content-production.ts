@@ -1,4 +1,5 @@
 import { RENOVATION_VIDEO_ASSETS } from "./renovation-video-prompts.ts";
+import { emptyWorkflow, parseWorkflow, parseOrigin, type ProductionWorkflow, type ProjectOrigin } from "./production-workflow.ts";
 
 export type ProductionStageId =
   | "idea"
@@ -60,6 +61,11 @@ export type ProductionConnection = {
 };
 
 export type ContentProductionProject = {
+  schemaVersion: 2;
+  revision: number;
+  origin: ProjectOrigin | null;
+  workflow: ProductionWorkflow;
+  publicationUrl: string;
   projectId: string;
   title: string;
   updatedAt: string;
@@ -175,6 +181,11 @@ export function makeDefaultProductionProject(): ContentProductionProject {
   ];
 
   return {
+    schemaVersion: 2,
+    revision: 0,
+    origin: null,
+    workflow: emptyWorkflow(),
+    publicationUrl: "",
     projectId: "maison-renovee-verticale",
     title: "La maison oubliée reprend vie",
     updatedAt: new Date().toISOString(),
@@ -281,7 +292,7 @@ function readNullableTimestamp(value: unknown): string | null {
 }
 
 function readSafeAssetSrc(value: unknown, fallback: string): string {
-  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") ? value : fallback;
+  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") ? value : fallback;
 }
 
 function mergeBooleanRecord(defaults: Record<string, boolean>, value: unknown): Record<string, boolean> {
@@ -324,6 +335,7 @@ function parseConnections(value: unknown, fallback: ProductionConnection[]): Pro
  */
 export function parseContentProductionProject(value: unknown): ContentProductionProject | null {
   if (!isRecord(value)) return null;
+  if (value.schemaVersion !== undefined && value.schemaVersion !== 1 && value.schemaVersion !== 2) return null;
   if (typeof value.projectId !== "string" || !value.projectId.trim() || typeof value.title !== "string") return null;
   if (!Array.isArray(value.stages) || !Array.isArray(value.scenes) || !Array.isArray(value.assets)) return null;
 
@@ -365,14 +377,14 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     }];
   });
 
-  const defaultAssets = new Map(defaults.assets.map((asset) => [asset.id, asset]));
+  const defaultAssets = new Map((value.schemaVersion === undefined && value.projectId === "maison-renovee-verticale" ? defaults.assets : []).map((asset) => [asset.id, asset]));
   const seenAssetIds = new Set<string>();
   const parsedAssets = value.assets.filter(isRecord).flatMap((asset): ProductionAsset[] => {
     if (typeof asset.id !== "string" || !asset.id.trim() || typeof asset.fileName !== "string" || !asset.fileName.trim()) return [];
     if (seenAssetIds.has(asset.id)) return [];
     seenAssetIds.add(asset.id);
     const fallback = defaultAssets.get(asset.id);
-    const isDefaultProjectAsset = value.projectId === "maison-renovee-verticale" && Boolean(fallback);
+    const isDefaultProjectAsset = false;
     const storedPrompt = typeof asset.prompt === "string" ? asset.prompt : "";
     const shouldUseDefaultTraceability = Boolean(fallback && (!storedPrompt.trim() || storedPrompt.toLocaleLowerCase().includes("prompt exact non enregistré")));
     const status = typeof asset.status === "string" && ASSET_STATUSES.has(asset.status as AssetStatus) ? asset.status as AssetStatus : fallback?.status || "à documenter";
@@ -386,10 +398,10 @@ export function parseContentProductionProject(value: unknown): ContentProduction
       prompt: shouldUseDefaultTraceability ? fallback?.prompt || "" : storedPrompt,
       version: shouldUseDefaultTraceability ? fallback?.version || "video-v1" : readString(asset.version, fallback?.version || "video-v1"),
       status: shouldUseDefaultTraceability ? fallback?.status || status : status,
-      src: isDefaultProjectAsset ? fallback?.src || "/production/renovation/07_porte_entree.webp" : readSafeAssetSrc(asset.src, fallback?.src || "/production/renovation/07_porte_entree.webp"),
+      src: isDefaultProjectAsset ? fallback?.src || "" : readSafeAssetSrc(asset.src, fallback?.src || ""),
     }];
   });
-  const assets = value.projectId === "maison-renovee-verticale"
+  const assets = value.schemaVersion === undefined && value.projectId === "maison-renovee-verticale"
     ? [...parsedAssets, ...defaults.assets.filter((asset) => !seenAssetIds.has(asset.id))]
     : parsedAssets;
   if (value.projectId === "maison-renovee-verticale") {
@@ -399,6 +411,11 @@ export function parseContentProductionProject(value: unknown): ContentProduction
 
   return {
     ...defaults,
+    schemaVersion: 2,
+    revision: Number.isSafeInteger(value.revision) && Number(value.revision) >= 0 ? Number(value.revision) : 0,
+    origin: parseOrigin(value.origin),
+    workflow: parseWorkflow(value.workflow),
+    publicationUrl: typeof value.publicationUrl === "string" && /^https:\/\//.test(value.publicationUrl) ? value.publicationUrl : "",
     ...Object.fromEntries([
       "niche", "editorialLine", "contentType", "format", "style", "audience", "promise",
       "referenceUrl", "rightsNote", "script", "storyboardNote", "animationNote", "voiceNote",

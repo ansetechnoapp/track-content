@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { handleProductionMedia } from "./production-media-service.mjs";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -171,6 +172,7 @@ function addCorsHeaders(response, origin) {
 }
 
 const server = createServer(async (request, response) => {
+  if (await handleProductionMedia(request,response)) return;
   if (!isAllowedOrigin(request.headers)) {
     response.writeHead(403, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "POST, OPTIONS") });
     response.end(JSON.stringify({ error: "Origine locale non autorisée." }));

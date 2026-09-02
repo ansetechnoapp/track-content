@@ -1,0 +1,385 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import {
+  makeDefaultProductionProject,
+  parseContentProductionProject,
+} from "../app/domain/content-production.ts";
+import { initialThoughtTree } from "../app/domain/thought-tree.ts";
+import {
+  applyProductionCommand,
+  acceptedClip,
+  attemptIsCurrent,
+  reconcileProduction,
+  stageReadiness,
+} from "../app/domain/production-workflow.ts";
+import { mergeDocuments } from "../app/features/production/merge-documents.ts";
+import { createProjectRepository } from "../app/server/content-production-project-service.ts";
+import { createThoughtRepository } from "../app/server/thought-tree-service.ts";
+import { readZip, writeZip } from "../tools/production-archive.mjs";
+
+test("le montage final est lié aux clips et consignes réellement contrôlés", () => {
+  let p = accepted();
+  p.scenes = p.scenes.slice(0, 1);
+  p.assets = p.assets.slice(0, 1);
+  p = command(
+    p,
+    {
+      id: "final-import",
+      type: "attach-media",
+      media: {
+        id: "final-file",
+        kind: "final",
+        attemptId: null,
+        fileName: "final.mp4",
+        mimeType: "video/mp4",
+        size: 100,
+        width: 576,
+        height: 1024,
+        durationMs: 5000,
+        sha256: "b".repeat(64),
+        createdAt: now,
+      },
+    },
+    { allowMedia: true },
+  );
+  assert.equal(stageReadiness(p).capcut, true);
+  assert.equal(
+    stageReadiness({ ...p, voiceNote: "Nouvelle narration" }).capcut,
+    false,
+  );
+  const rejected = structuredClone(p);
+  rejected.assets[0].status = "rejetée";
+  assert.equal(acceptedClip(rejected, rejected.scenes[0].id), undefined);
+  assert.equal(stageReadiness(rejected).capcut, false);
+  assert.equal(rejected.workflow.media.length, 2);
+});
+
+test("un identifiant de commande ne peut pas être rejoué avec un autre contenu", () => {
+  const p = makeDefaultProductionProject(),
+    c = { id: "same-command", type: "learning", observation: "A" };
+  const first = command(p, c);
+  assert.equal(command(first, c).workflow.events.length, 1);
+  assert.throws(
+    () => command(first, { ...c, observation: "B" }),
+    (e) => e.status === 409,
+  );
+});
+
+test("les sauvegardes précédentes restent bornées et récupérables", async () => {
+  const { db, sqlite } = database();
+  try {
+    const repo = createProjectRepository(db);
+    let p = await repo.save("alice", makeDefaultProductionProject(), {
+      requestId: "history-start",
+    });
+    for (let i = 0; i < 23; i++)
+      p = await repo.save(
+        "alice",
+        { ...p, title: `Révision ${i}` },
+        { requestId: `history-${i}` },
+      );
+    assert.equal(
+      sqlite
+        .prepare("SELECT count(*) AS n FROM production_document_history")
+        .get().n,
+      20,
+    );
+    const latest = sqlite
+      .prepare(
+        "SELECT document_json FROM production_document_history ORDER BY revision DESC LIMIT 1",
+      )
+      .get();
+    assert.equal(JSON.parse(latest.document_json).title, "Révision 21");
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("la limite du document se mesure en octets avant d’écrire dans D1", async () => {
+  const { db, sqlite } = database();
+  try {
+    const repo = createProjectRepository(db),
+      p = makeDefaultProductionProject();
+    p.script = "é".repeat(800000);
+    await assert.rejects(
+      repo.save("alice", p, { requestId: "oversize" }),
+      (e) => e.status === 413,
+    );
+    assert.equal(await repo.get("alice", p.projectId), null);
+  } finally {
+    sqlite.close();
+  }
+});
+
+function database() {
+  const sqlite = new DatabaseSync(":memory:");
+  const db = {
+    prepare(sql) {
+      let values = [];
+      return {
+        bind(...v) {
+          values = v;
+          return this;
+        },
+        async first() {
+          return sqlite.prepare(sql).get(...values) ?? null;
+        },
+        async all() {
+          return { results: sqlite.prepare(sql).all(...values) };
+        },
+        async run() {
+          return {
+            meta: {
+              changes: Number(sqlite.prepare(sql).run(...values).changes),
+            },
+          };
+        },
+        execute() {
+          return {
+            meta: {
+              changes: Number(sqlite.prepare(sql).run(...values).changes),
+            },
+          };
+        },
+      };
+    },
+    async batch(statements) {
+      sqlite.exec("BEGIN");
+      try {
+        const result = statements.map((s) => s.execute());
+        sqlite.exec("COMMIT");
+        return result;
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return { db, sqlite };
+}
+const now = "2026-08-31T12:00:00.000Z";
+function command(p, c, options = {}) {
+  return applyProductionCommand(p, c, "tester", now, options);
+}
+function prepared() {
+  const p = makeDefaultProductionProject();
+  p.assets[0].status = "validée";
+  return command(p, {
+    id: "attempt-1",
+    type: "prepare-attempt",
+    sceneId: p.scenes[0].id,
+    sourceAssetId: p.assets[0].id,
+    provider: "manual",
+  });
+}
+function imported() {
+  const p = prepared();
+  return command(
+    p,
+    {
+      id: "upload-1",
+      type: "attach-media",
+      media: {
+        id: "media-1",
+        attemptId: "attempt-1",
+        kind: "clip",
+        fileName: "test.mp4",
+        mimeType: "video/mp4",
+        size: 100,
+        width: 576,
+        height: 1024,
+        durationMs: 5000,
+        sha256: "a".repeat(64),
+        createdAt: now,
+      },
+    },
+    { allowMedia: true },
+  );
+}
+function accepted() {
+  return command(imported(), {
+    id: "review-1",
+    type: "review-media",
+    mediaId: "media-1",
+    decision: "accepted",
+    reason: "Contrôles humains terminés",
+    checks: { visual: true, motion: true, rights: true, watermark: true },
+  });
+}
+
+test("un téléchargement ne vaut pas une validation, et les quatre contrôles sont obligatoires", () => {
+  const p = imported();
+  assert.equal(acceptedClip(p, p.scenes[0].id), undefined);
+  assert.throws(() =>
+    command(p, {
+      id: "r",
+      type: "review-media",
+      mediaId: "media-1",
+      decision: "accepted",
+      reason: "ok",
+      checks: { visual: true },
+    }),
+  );
+  assert.equal(acceptedClip(accepted(), p.scenes[0].id)?.id, "media-1");
+  assert.throws(() =>
+    command(prepared(), {
+      id: "r",
+      type: "review-media",
+      mediaId: "media-1",
+      decision: "accepted",
+      reason: "aucun fichier",
+    }),
+  );
+});
+test("réviser le prompt conserve les preuves historiques et invalide leur acceptation actuelle", () => {
+  const p = accepted(),
+    q = structuredClone(p);
+  q.assets[0].prompt += " Modifier la caméra.";
+  const next = reconcileProduction(q, p);
+  assert.equal(next.workflow.media.length, 1);
+  assert.equal(next.workflow.reviews.length, 1);
+  assert.equal(attemptIsCurrent(next, next.workflow.attempts[0]), false);
+  assert.equal(acceptedClip(next, next.scenes[0].id), undefined);
+});
+test("les notes seules ne valident ni animation, ni montage, ni publication", () => {
+  const p = makeDefaultProductionProject();
+  p.animationNote = "fait";
+  p.capcutNote = "fait";
+  p.publicationNote = "fait";
+  const r = stageReadiness(p);
+  assert.equal(r.animation, false);
+  assert.equal(r.capcut, false);
+  assert.equal(r.publication, false);
+});
+test("les actions ne peuvent pas importer des métadonnées sans le service de fichiers", () => {
+  assert.throws(() =>
+    command(prepared(), { id: "fraud", type: "attach-media", media: {} }),
+  );
+  assert.throws(() =>
+    command(prepared(), { id: "pack", type: "record-package", package: {} }),
+  );
+});
+test("le parseur préserve les prompts, sources et versions personnelles", () => {
+  const p = makeDefaultProductionProject();
+  p.assets[0].prompt = "Mon prompt à compléter";
+  p.assets[0].fileName = "personnel.webp";
+  p.assets[0].version = "personnelle";
+  p.assets[0].src = "/production/personnel.webp";
+  p.assets.pop();
+  const q = parseContentProductionProject(p);
+  assert.equal(q.assets.length, p.assets.length);
+  assert.deepEqual(q.assets[0], p.assets[0]);
+  assert.equal(q.revision, 0);
+});
+test("fusion à trois versions : changements indépendants, conflit explicite et suppression", () => {
+  const b = { title: "A", note: "B", revision: 1, items: [{ id: "x", v: 1 }] };
+  let m = mergeDocuments(
+    b,
+    { ...b, title: "local" },
+    { ...b, note: "remote", revision: 2 },
+  );
+  assert.equal(m.conflicts.length, 0);
+  assert.equal(m.merged.title, "local");
+  assert.equal(m.merged.note, "remote");
+  assert.equal(m.merged.revision, 2);
+  m = mergeDocuments(
+    b,
+    { ...b, title: "local" },
+    { ...b, title: "remote", revision: 2 },
+  );
+  assert.equal(m.conflicts[0].path, "title");
+  m = mergeDocuments(b, { ...b, items: [] }, { ...b, note: "remote" });
+  assert.deepEqual(m.merged.items, []);
+});
+test("D1 : révision, isolation par compte, conflits et requêtes rejouées", async () => {
+  const { db, sqlite } = database();
+  try {
+    const repo = createProjectRepository(db),
+      p = makeDefaultProductionProject();
+    const a = await repo.save("alice", p, { requestId: "first" });
+    assert.equal(a.revision, 1);
+    const replay = await repo.save("alice", p, { requestId: "first" });
+    assert.equal(replay.revision, 1);
+    assert.equal(await repo.get("bob", p.projectId), null);
+    assert.deepEqual(await repo.list("bob"), []);
+    await assert.rejects(
+      repo.save("alice", { ...p, title: "modifié" }, { requestId: "first" }),
+      (e) => e.status === 409,
+    );
+    await assert.rejects(
+      repo.save("alice", p, { requestId: "stale" }),
+      (e) => e.status === 409 && e.current.revision === 1,
+    );
+    const results = await Promise.allSettled([
+      repo.save("alice", { ...a, title: "a" }, { requestId: "a" }),
+      repo.save("alice", { ...a, title: "b" }, { requestId: "b" }),
+    ]);
+    assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+    assert.equal((await repo.get("alice", p.projectId)).revision, 2);
+    assert.equal(
+      sqlite
+        .prepare("SELECT count(*) AS n FROM production_document_history")
+        .get().n,
+      1,
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+test("D1 : une écriture de page ne peut pas inventer ni écraser le registre des preuves", async () => {
+  const { db, sqlite } = database();
+  try {
+    const repo = createProjectRepository(db),
+      p = accepted();
+    await assert.rejects(repo.save("alice", p, { requestId: "bad" }));
+    const saved = await repo.save("alice", p, {
+      requestId: "trusted",
+      trustedWorkflow: true,
+    });
+    const edit = {
+      ...saved,
+      title: "nouveau titre",
+      workflow: makeDefaultProductionProject().workflow,
+    };
+    const next = await repo.save("alice", edit, { requestId: "editor" });
+    assert.equal(next.workflow.media.length, 1);
+    assert.equal(next.workflow.reviews.length, 1);
+  } finally {
+    sqlite.close();
+  }
+});
+test("D1 : les arbres utilisent content_ideas avec le même contrôle de concurrence", async () => {
+  const { db, sqlite } = database();
+  try {
+    const repo = createThoughtRepository(db),
+      a = await repo.save("alice", initialThoughtTree, "tree-create");
+    assert.equal(a.revision, 1);
+    assert.equal((await repo.list("alice")).length, 1);
+    assert.equal((await repo.list("bob")).length, 0);
+    await assert.rejects(
+      repo.save("alice", initialThoughtTree, "tree-stale"),
+      (e) => e.status === 409,
+    );
+    const row = sqlite.prepare("SELECT idea_json FROM content_ideas").get();
+    assert.equal(
+      JSON.parse(row.idea_json).tree.ideaId,
+      initialThoughtTree.ideaId,
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+test("ZIP : contenu binaire récupérable, corruption et chemins dangereux refusés", () => {
+  const zip = writeZip([
+      ["manifest.json", Buffer.from('{"ok":true}')],
+      ["media/clip.mp4", Buffer.from([0, 1, 2, 255])],
+    ]),
+    files = readZip(zip);
+  assert.deepEqual([...files.get("media/clip.mp4")], [0, 1, 2, 255]);
+  const bad = Buffer.from(zip);
+  bad[50] ^= 1;
+  assert.throws(() => readZip(bad));
+  assert.throws(() => writeZip([["../secret", Buffer.from("x")]]));
+  assert.throws(() => readZip(Buffer.from("invalid")));
+});

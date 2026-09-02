@@ -46,7 +46,7 @@ test("production graph parser repairs duplicate connection ids and unsafe asset 
   assert.deepEqual(parsed.connections.map((connection) => connection.id), ["same-id", "same-id-2"]);
   assert.equal(parsed.scenes.filter((scene) => scene.id === project.scenes[0]?.id).length, 1);
   assert.equal(parsed.assets.filter((asset) => asset.id === project.assets[0]?.id).length, 1);
-  assert.equal(parsed.assets[0]?.src, project.assets[0]?.src);
+  assert.equal(parsed.assets[0]?.src, ""); // A missing source must not silently become another image.
 });
 
 test("new production projects stay blank after parsing", () => {
@@ -71,7 +71,7 @@ test("project parser preserves valid archive timestamps and ignores invalid ones
   assert.equal(active?.archivedAt, null);
 });
 
-test("default project migrates legacy PNG asset paths to the optimized references", () => {
+test("existing project preserves its chosen PNG files instead of silently replacing them", () => {
   const project = makeDefaultProductionProject();
   const parsed = parseContentProductionProject({
     ...project,
@@ -82,6 +82,6 @@ test("default project migrates legacy PNG asset paths to the optimized reference
     })),
   });
 
-  assert.equal(parsed?.assets[0]?.fileName, "01_deblaiement_brouette.webp");
-  assert.equal(parsed?.assets[0]?.src, "/production/renovation/01_deblaiement_brouette.webp");
+  assert.equal(parsed?.assets[0]?.fileName, "01_deblaiement_brouette.png");
+  assert.equal(parsed?.assets[0]?.src, "/production/renovation/01_deblaiement_brouette.png");
 });

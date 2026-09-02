@@ -10,7 +10,7 @@ declare global {
 
   interface D1Database {
     prepare(query: string): D1PreparedStatement;
-    batch(statements: D1PreparedStatement[]): Promise<unknown>;
+    batch(statements: D1PreparedStatement[]): Promise<Array<{meta:{changes:number};results?:unknown[]}>>;
   }
 }
 

@@ -1,5 +1,23 @@
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
+export const productionDocumentHistory = sqliteTable("production_document_history", {
+  ownerUserId: text("owner_user_id").notNull(),
+  kind: text("kind").notNull(),
+  documentId: text("document_id").notNull(),
+  revision: integer("revision").notNull(),
+  documentJson: text("document_json").notNull(),
+  createdAt: text("created_at").notNull(),
+}, table => ({ identity: uniqueIndex("idx_production_history_identity").on(table.ownerUserId,table.kind,table.documentId,table.revision) }));
+
+export const productionWriteReceipts = sqliteTable("production_write_receipts", {
+  ownerUserId: text("owner_user_id").notNull(),
+  kind: text("kind").notNull(),
+  documentId: text("document_id").notNull(),
+  requestId: text("request_id").notNull(),
+  payloadHash: text("payload_hash").notNull(),
+  createdAt: text("created_at").notNull(),
+}, table => ({ identity: uniqueIndex("idx_production_receipt_identity").on(table.ownerUserId,table.kind,table.documentId,table.requestId) }));
+
 export const channelSnapshots = sqliteTable("channel_snapshots_v2", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   ownerUserId: text("owner_user_id").notNull(),

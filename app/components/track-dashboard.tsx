@@ -85,6 +85,7 @@ export default function TrackDashboard({ basePath = "/v1" }: { basePath?: "/v1" 
           <WorkspaceTab basePath={basePath} view="compare" active={view === "compare"} onNavigate={navigateToView}>Comparaison</WorkspaceTab>
           <WorkspaceTab basePath={basePath} view="research" active={view === "research"} onNavigate={navigateToView}>Recherche</WorkspaceTab>
           <WorkspaceTab basePath={basePath} view="ideas" active={view === "ideas"} onNavigate={navigateToView}>Bibliothèque</WorkspaceTab>
+          <a className="workspace-tab" href="/v3">Arbre de pensée</a>
           <WorkspaceTab basePath={basePath} view="video" active={view === "video"} onNavigate={navigateToView}>Laboratoire vidéo</WorkspaceTab>
           <WorkspaceTab basePath={basePath} view="capture" active={view === "capture"} onNavigate={navigateToView}>Captures vidéo</WorkspaceTab>
           <WorkspaceTab basePath={basePath} view="speech" active={view === "speech"} onNavigate={navigateToView}>Nettoyeur audio</WorkspaceTab>

@@ -1,5 +1,6 @@
 1 - inmportant ,je ne dépenserais aucun sous dans ce projet , tous simplement parce que j'ai pas d'argent
 2 - Le fichier OUTILS_VIDEO_OPEN_SOURCE.md contient l'analyse de la machine et la liste des outils open source utiles au projet vidéo. Il doit être consulté avant de choisir ou d'installer un outil.
+3-  pour réaliser ou généré une video de 5 seconds, il faut 9 images qui illustre chaque détaille et positionnement de la scéne donc pour une video d'une minute, il faut 120 images.
 
 ## Découvertes du projet — 20 août 2026
 

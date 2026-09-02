@@ -32,6 +32,9 @@ export default function V2Sidebar({ activeModule, projectName, sourceName, local
         <span className="ccs-module-link-icon" aria-hidden="true">{module.icon}</span><span><strong>{module.title}</strong><small>{module.detail}</small></span><i aria-hidden="true">{activeModule === module.key ? "●" : ""}</i>
       </a>)}
     </nav>
+    <a className="ccs-module-link" href="/v3"><span className="ccs-module-link-icon" aria-hidden="true">✎</span><span><strong>Arbre de pensée</strong><small>Capturer et organiser les idées</small></span></a>
+    <a className="ccs-module-link" href="/v4"><span className="ccs-module-link-icon" aria-hidden="true">◇</span><span><strong>Content Atlas V4</strong><small>Canvas multimédia spatial</small></span></a>
+    <a className="ccs-module-link" href="/v2/analyse-cto"><span className="ccs-module-link-icon" aria-hidden="true">↔</span><span><strong>Analyse CTO</strong><small>Relier idée, Studio et Deck</small></span></a>
     <div className="ccs-sidebar-spacer" />
     <div className={`ccs-engine-status ${localState}`}><span /><div><strong>{statusTitle || defaultStatusTitle}</strong><small>{statusDetail || defaultStatusDetail}</small></div></div>
     <small className="ccs-sidebar-footnote">Local · gratuit · contrôlé</small>

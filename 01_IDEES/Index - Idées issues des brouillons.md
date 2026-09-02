@@ -14,6 +14,7 @@ Cette page rassemble les pistes extraites de `arbreDePenserBroullion`. Elles res
 
 ## Niches et formats
 
+- [[01_IDEES/Idée - Micro-habitat insolite et transformation visuelle|Micro-habitat insolite et transformation visuelle]]
 - [[01_IDEES/Idée - Finance simplifiée et storytelling visuel|Finance simplifiée et storytelling visuel]]
 - [[01_IDEES/Idée - Compagnon de nuit et ambiance creepy|Compagnon de nuit et ambiance creepy]]
 - [[01_IDEES/Idée - Bricolage et artisanat|Bricolage et artisanat]]

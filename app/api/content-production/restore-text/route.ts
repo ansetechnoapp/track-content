@@ -1,0 +1,110 @@
+import { parseContentProductionProject } from "../../../domain/content-production";
+import { parseThoughtTree } from "../../../domain/thought-tree";
+import {
+  emptyWorkflow,
+  ProductionError,
+} from "../../../domain/production-workflow";
+import { saveContentProductionProject } from "../../../server/content-production-project-service";
+import { thoughtRepository } from "../../../server/thought-tree-service";
+import { requireRequestUser } from "../../../server/request-user";
+import {
+  productionFailure,
+  productionResponse,
+  readProductionJson,
+} from "../../../server/production-http";
+export const dynamic = "force-dynamic";
+export async function POST(request: Request) {
+  try {
+    const user = await requireRequestUser(),
+      body = await readProductionJson(request);
+    const raw: unknown[] = Array.isArray(body.projects)
+      ? body.projects
+      : body.project
+        ? [body.project]
+        : body.projectId
+          ? [body]
+          : [];
+    const rawTrees: unknown[] = Array.isArray(body.trees)
+      ? body.trees
+      : body.ideaId
+        ? [body]
+        : [];
+    if (raw.length + rawTrees.length === 0 || raw.length + rawTrees.length > 50)
+      throw new ProductionError(
+        "Ce JSON doit contenir entre 1 et 50 dossiers.",
+      );
+    // Parse the complete input before creating anything; never overwrite an existing identity.
+    const projects = raw.map((p: unknown) => {
+        const v = parseContentProductionProject(p);
+        if (!v) throw new ProductionError("Projet illisible.");
+        return v;
+      }),
+      trees = rawTrees.map((t: unknown) => parseThoughtTree(t));
+    const idMap = new Map<string, string>(),
+      savedTrees = [];
+    for (const t of trees) {
+      const id = crypto.randomUUID();
+      idMap.set(t.ideaId, id);
+      savedTrees.push(
+        await (
+          await thoughtRepository()
+        ).save(
+          user.userId,
+          {
+            ...t,
+            ideaId: id,
+            revision: 0,
+            ideaTitle: t.ideaTitle + " · secours",
+          },
+          crypto.randomUUID(),
+        ),
+      );
+    }
+    const savedProjects = [];
+    for (const p of projects) {
+      const id = crypto.randomUUID(),
+        origin =
+          p.origin && idMap.has(p.origin.ideaId)
+            ? { ...p.origin, ideaId: idMap.get(p.origin.ideaId)! }
+            : null;
+      const next = {
+        ...p,
+        projectId: id,
+        revision: 0,
+        title: p.title + " · secours textes",
+        origin,
+        archivedAt: null,
+        workflow: emptyWorkflow(),
+        stages: p.stages.map((s) => ({
+          ...s,
+          done: false,
+          humanValidated: false,
+        })),
+        assets: p.assets.map((a) => ({
+          ...a,
+          status: "à documenter" as const,
+        })),
+      };
+      next.workflow.events.push({
+        id: crypto.randomUUID(),
+        type: "text-restored",
+        detail:
+          "Textes restaurés sans fichiers ni validations actives. Réimporter les médias.",
+        actor: user.userId,
+        createdAt: new Date().toISOString(),
+      });
+      savedProjects.push(
+        await saveContentProductionProject(user.userId, next, {
+          requestId: crypto.randomUUID(),
+          trustedWorkflow: true,
+        }),
+      );
+    }
+    return productionResponse(
+      { projects: savedProjects, trees: savedTrees },
+      201,
+    );
+  } catch (error) {
+    return productionFailure(error);
+  }
+}
