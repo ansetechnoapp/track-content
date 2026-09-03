@@ -4,8 +4,9 @@ import {
   useProductionWorkspace,
   downloadTextFile,
 } from "../features/production/workspace-store";
+import type { StudioRoute } from "../features/studio/studio-session";
 
-export default function ProductionSyncStatus() {
+export default function ProductionSyncStatus({ onNavigate, compact = false }: { onNavigate?: (next: Partial<StudioRoute>) => void; compact?: boolean } = {}) {
   const state = useProductionWorkspace();
   const labels = {
     loading: "Ouverture de la base…",
@@ -14,11 +15,8 @@ export default function ProductionSyncStatus() {
     offline: "Sauvegarde en attente",
     conflict: "Versions à comparer",
   };
-  return (
-    <section
-      className="production-sync-panel"
-      aria-label="Sauvegarde du dossier"
-    >
+  const content = (
+    <>
       <div>
         <strong role="status">{labels[state.phase]}</strong>
         <span>
@@ -26,7 +24,7 @@ export default function ProductionSyncStatus() {
             ? ` · ${state.pending} dossier(s) en attente`
             : " · données communes aux trois espaces"}
         </span>{" "}
-        · <a href="/v2/guide">Guide et sauvegardes</a>
+        · {onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "tools", tool: "guide" })}>Guide et sauvegardes</button> : <a href="/v2/guide">Guide et sauvegardes</a>}
       </div>
       {state.error ? <p role="alert">{state.error}</p> : null}
       {state.cacheError ? <p role="alert">{state.cacheError}</p> : null}
@@ -83,6 +81,22 @@ export default function ProductionSyncStatus() {
           </button>
         </details>
       ))}
-    </section>
+    </>
   );
+  if (compact) {
+    return (
+      <details className="studio-sync-center" open={Boolean(state.error || state.cacheError || Object.keys(state.conflicts).length)}>
+        <summary aria-label="Ouvrir le centre de sauvegarde">
+          <span className={`studio-sync-dot studio-sync-${state.phase}`} aria-hidden="true" />
+          <strong>{labels[state.phase]}</strong>
+          <small>{state.pending ? `${state.pending} en attente` : "Données communes"}</small>
+          <span aria-hidden="true">⌄</span>
+        </summary>
+        <section className="production-sync-panel studio-sync-panel-content" aria-label="Sauvegarde du dossier">
+          {content}
+        </section>
+      </details>
+    );
+  }
+  return <section className="production-sync-panel" aria-label="Sauvegarde du dossier">{content}</section>;
 }

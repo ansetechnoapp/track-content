@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
-import DolaOperationsDeck from "../../../components/dola-operations-deck";
-import { requireChatGPTUser } from "../../../chatgpt-auth";
+import { redirectLegacy } from "../../../studio/legacy-redirect";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -8,7 +7,6 @@ export const metadata: Metadata = {
   description: "Comparer deux clips d’une plateforme IA localement, conserver une preuve et préparer un pack CapCut.",
 };
 
-export default async function DolaValidationPage() {
-  await requireChatGPTUser("/v2/dola/validation");
-  return <DolaOperationsDeck view="validation" />;
+export default async function DolaValidationPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  return redirectLegacy("operations", searchParams, { view: "validation" });
 }

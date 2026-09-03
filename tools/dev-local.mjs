@@ -9,6 +9,10 @@ const appPort = process.env.TRACK_APP_PORT || "3100";
 const appPortNumber = Number.parseInt(appPort, 10);
 const videoPort = Number.parseInt(process.env.TRACK_VIDEO_PORT || "8788", 10);
 const speechPort = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
+const serviceStartupTimeoutMs = Math.max(
+  30000,
+  Number.parseInt(process.env.TRACK_SERVICE_STARTUP_TIMEOUT_MS || "90000", 10),
+);
 const appLockPath = path.join(process.cwd(), ".vinext", "dev", "lock.json");
 
 function isPidAlive(pid) {
@@ -107,12 +111,12 @@ const speech = speechAlreadyAvailable
 
 if (!renderer) console.log(`[video-render] serveur déjà disponible sur http://127.0.0.1:${videoPort}`);
 if (!speech) console.log(`[speech-remove] serveur déjà disponible sur http://127.0.0.1:${speechPort}`);
-if (renderer && !(await waitForService(() => httpServiceIsAvailable(videoPort, "/health", true)))) {
+if (renderer && !(await waitForService(() => httpServiceIsAvailable(videoPort, "/health", true), serviceStartupTimeoutMs))) {
   console.error(`[video-render] impossible de démarrer le moteur local sur http://127.0.0.1:${videoPort}`);
   terminateProcessTree(renderer);
   process.exit(1);
 }
-if (speech && !(await waitForService(() => httpServiceIsAvailable(speechPort, "/health", true)))) {
+if (speech && !(await waitForService(() => httpServiceIsAvailable(speechPort, "/health", true), serviceStartupTimeoutMs))) {
   console.error(`[speech-remove] impossible de démarrer le moteur local sur http://127.0.0.1:${speechPort}`);
   terminateProcessTree(speech);
   terminateProcessTree(renderer);

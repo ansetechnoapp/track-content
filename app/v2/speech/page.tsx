@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
-import CapCutSpeechStudio from "../../components/capcut-speech-studio";
-import { requireChatGPTUser } from "../../chatgpt-auth";
+import { redirectLegacy } from "../../studio/legacy-redirect";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -8,7 +7,6 @@ export const metadata: Metadata = {
   description: "Ancien module local pour analyser les paroles et préparer les pistes CapCut.",
 };
 
-export default async function V2SpeechPage() {
-  await requireChatGPTUser("/v2/speech");
-  return <CapCutSpeechStudio />;
+export default async function V2SpeechPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  return redirectLegacy("tools", searchParams, { tool: "speech" });
 }

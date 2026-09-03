@@ -1,5 +1,6 @@
 "use client";
 import { useSearchParams } from "next/navigation";
+import Image from "next/image";
 import { useState } from "react";
 import type {
   ContentProductionProject,
@@ -21,6 +22,7 @@ import {
 } from "../features/production/workspace-store";
 import ProductionSyncStatus from "./production-sync-status";
 import ProductionRecovery from "./production-recovery";
+import type { StudioRoute } from "../features/studio/studio-session";
 
 type View = "cockpit" | "matrix" | "validation" | "matrice";
 const fileUrl = (p: ContentProductionProject, id: string) =>
@@ -35,13 +37,21 @@ async function answer(response: Response) {
 }
 export default function DolaOperationsDeck({
   view = "cockpit",
+  embedded = false,
+  projectId: controlledProjectId = "",
+  onNavigate,
+  showSyncStatus = !embedded,
 }: {
   view?: View;
+  embedded?: boolean;
+  projectId?: string;
+  onNavigate?: (next: Partial<StudioRoute>) => void;
+  showSyncStatus?: boolean;
 }) {
   const workspace = useProductionWorkspace();
   const search = useSearchParams();
   const [chosenProjectId, setProjectId] = useState("");
-  const projectId = chosenProjectId || search.get("projectId") || "";
+  const projectId = controlledProjectId || chosenProjectId || search.get("projectId") || "";
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [partial, setPartial] = useState(false);
@@ -106,14 +116,15 @@ export default function DolaOperationsDeck({
     );
     productionWorkspace.acceptProject(body.project);
     await productionWorkspace.refresh();
-    setProjectId(body.project.projectId);
+    if (onNavigate) onNavigate({ environment: "operations", projectId: body.project.projectId });
+    else setProjectId(body.project.projectId);
     setBackup(null);
     setNotice(
       "Sauvegarde restaurée dans un nouveau projet. Aucun projet existant n’a été remplacé.",
     );
   }
   return (
-    <main className="live-deck">
+    <main className={`live-deck ${embedded ? "live-deck-embedded" : ""}`}>
       <header className="live-deck-header">
         <div>
           <p>PRODUCTION · REGISTRE COMMUN</p>
@@ -122,17 +133,21 @@ export default function DolaOperationsDeck({
             Préparer, générer manuellement, importer, comparer et apprendre.
           </span>
         </div>
-        <a href="/v2/analyse-cto">Analyse CTO</a>
+        {onNavigate ? (
+          <button type="button" onClick={() => onNavigate({ environment: "tools", tool: "analyse-cto" })}>
+            Analyse CTO
+          </button>
+        ) : <a href="/v2/analyse-cto">Analyse CTO</a>}
       </header>
-      <ProductionSyncStatus />
+      {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
       {!project ? (
         <p>
-          Ouvre ou crée un projet depuis <a href="/v2">le Studio</a>.
+          Ouvre ou crée un projet depuis {onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "production" })}>le Studio</button> : <a href="/v2">le Studio</a>}.
         </p>
       ) : (
         <>
-          <div className="live-project-bar">
-            <label>
+          <div className={`live-project-bar ${embedded ? "live-project-bar-embedded" : ""}`}>
+            {!embedded ? <label>
               Projet actif
               <select
                 aria-label="Projet actif du Deck"
@@ -153,16 +168,16 @@ export default function DolaOperationsDeck({
                   </option>
                 ))}
               </select>
-            </label>
-            <a href={`/v2?projectId=${project.projectId}`}>
+            </label> : <span className="live-project-context">Projet actif · {project.title}</span>}
+            {onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "production", projectId: project.projectId })}>
               ← Brief, prompts et étapes
-            </a>
+            </button> : <a href={`/v2?projectId=${project.projectId}`}>← Brief, prompts et étapes</a>}
             {project.origin ? (
-              <a href={`/v3?ideaId=${project.origin.ideaId}`}>
+              onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "idea", projectId: project.projectId, ideaId: project.origin?.ideaId || "" })}>
                 Idée d’origine →
-              </a>
+              </button> : <a href={`/v3?ideaId=${project.origin.ideaId}`}>Idée d’origine →</a>
             ) : (
-              <a href="/v3">Relier une idée</a>
+              onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "idea", projectId: project.projectId })}>Relier une idée</button> : <a href="/v3">Relier une idée</a>
             )}
             <small>Révision {project.revision}</small>
           </div>
@@ -174,13 +189,14 @@ export default function DolaOperationsDeck({
                 ["validation", "/v2/dola/validation", "Validation"],
               ] as const
             ).map(([id, url, label]) => (
-              <a
-                key={id}
-                aria-current={view === id ? "page" : undefined}
-                href={`${url}?projectId=${project.projectId}`}
-              >
-                {label}
-              </a>
+                onNavigate ? <button
+                  key={id}
+                  aria-current={view === id ? "page" : undefined}
+                  type="button"
+                  onClick={() => onNavigate({ environment: "operations", projectId: project.projectId, view: id === "matrix" ? "matrix" : id })}
+                >
+                  {label}
+                </button> : <a key={id} aria-current={view === id ? "page" : undefined} href={`${url}?projectId=${project.projectId}`}>{label}</a>
             ))}
           </nav>
           <ProductionPanel
@@ -685,9 +701,12 @@ function ScenePanel({
           <div className="live-source-grid">
             <div>
               {asset ? (
-                <img
+                <Image
                   className="live-source-image"
                   src={asset.src}
+                  width={720}
+                  height={405}
+                  unoptimized
                   alt={asset.fileName}
                 />
               ) : (

@@ -189,6 +189,7 @@ export function makeLuxuryHouseMaquetteProject(): ContentProductionProject {
     voiceNote: "Voix off calme et courte, enregistrée ou générée localement sans abonnement. Sous-titres relus dans CapCut. Si la vidéo est publiée sans narration, conserver les sons de papier, carton, bois et outils à niveau discret.",
     voiceChecks: Object.fromEntries(PRODUCTION_VOICE_CHECKS.map((label) => [label, false])),
     capcutNote: "Montage final exclusivement dans CapCut : importer les 12 clips, régler la durée totale à 60,0 secondes, ajouter la voix et une musique dont la licence autorise TikTok et YouTube Shorts, puis exporter en 1080×1920 à 30 fps.",
+    comparison: null,
     qualityChecks: {
       "Format 9:16 et durée contrôlés": false,
       "Voix et sous-titres relus": false,

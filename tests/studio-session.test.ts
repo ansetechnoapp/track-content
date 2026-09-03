@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  defaultStudioRoute,
+  normalizeStudioRoute,
+  parseStudioSearch,
+  studioHref,
+  studioSearch,
+} from "../app/features/studio/studio-session.ts";
+
+test("studio route keeps the shared project while changing environments", () => {
+  const route = parseStudioSearch("?environment=operations&projectId=maison-renovee-verticale&ideaId=renovation-thought&view=matrix");
+  assert.equal(route.environment, "operations");
+  assert.equal(route.projectId, "maison-renovee-verticale");
+  assert.equal(route.ideaId, "renovation-thought");
+  assert.equal(route.view, "matrix");
+  assert.equal(studioHref(route), "/studio?environment=operations&projectId=maison-renovee-verticale&ideaId=renovation-thought&view=matrix");
+});
+
+test("invalid session values fall back without throwing", () => {
+  const route = parseStudioSearch("?environment=unknown&view=bad&tool=bad&projectId=p");
+  assert.equal(route.environment, defaultStudioRoute.environment);
+  assert.equal(route.view, defaultStudioRoute.view);
+  assert.equal(route.tool, defaultStudioRoute.tool);
+  assert.equal(studioSearch(route), "?projectId=p");
+});
+
+test("tools and operation subviews are encoded only in their environment", () => {
+  assert.equal(studioSearch({ ...defaultStudioRoute, environment: "tools", tool: "speech", projectId: "p" }), "?environment=tools&projectId=p&tool=speech");
+  assert.equal(studioSearch({ ...defaultStudioRoute, environment: "tools", tool: "guide", projectId: "p" }), "?environment=tools&projectId=p");
+  assert.equal(studioSearch({ ...defaultStudioRoute, environment: "operations", view: "validation", projectId: "p" }), "?environment=operations&projectId=p&view=validation");
+});
+
+test("legacy and browser values are canonicalized before entering the studio", () => {
+  const route = normalizeStudioRoute({
+    environment: "operations",
+    projectId: "project with spaces",
+    view: "matrice" as never,
+    tool: "unknown" as never,
+  });
+  assert.equal(route.view, "cockpit");
+  assert.equal(route.tool, "guide");
+  assert.equal(studioHref(route), "/studio?environment=operations&projectId=project+with+spaces");
+});

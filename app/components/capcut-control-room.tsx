@@ -209,7 +209,12 @@ export default function CapCutControlRoom() {
     return () => window.clearTimeout(timer);
   }, []);
   useEffect(() => {
-    if (customTemplatesLoaded) window.localStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(customTemplates));
+    if (!customTemplatesLoaded) return;
+    try {
+      window.localStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(customTemplates));
+    } catch {
+      // CapCut audit remains usable when browser storage is disabled or full.
+    }
   }, [customTemplates, customTemplatesLoaded]);
 
   const selectedCutData = audit?.cuts.find((cut) => cut.number === selectedCut) || audit?.cuts[0] || null;

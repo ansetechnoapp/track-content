@@ -1,6 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
+import Image from "next/image";
 import type { FormEvent } from "react";
 import { useMemo, useState } from "react";
 import {
@@ -16,6 +17,7 @@ import {
   useProductionWorkspace,
 } from "../features/production/workspace-store";
 import ProductionSyncStatus from "./production-sync-status";
+import type { StudioRoute } from "../features/studio/studio-session";
 
 type V3Tab =
   | "map"
@@ -139,11 +141,23 @@ const branchContent: Record<
   },
 };
 
-export default function ContentThoughtTreeV3() {
+export default function ContentThoughtTreeV3({
+  embedded = false,
+  projectId: controlledProjectId = "",
+  ideaId: controlledIdeaId = "",
+  onNavigate,
+  showSyncStatus = !embedded,
+}: {
+  embedded?: boolean;
+  projectId?: string;
+  ideaId?: string;
+  onNavigate?: (next: Partial<StudioRoute>) => void;
+  showSyncStatus?: boolean;
+} = {}) {
   const workspace = useProductionWorkspace();
   const search = useSearchParams();
   const [chosenIdeaId, setIdeaId] = useState("");
-  const ideaId = chosenIdeaId || search.get("ideaId") || "";
+  const ideaId = controlledIdeaId || chosenIdeaId || search.get("ideaId") || "";
   const state =
     workspace.trees.find((t) => t.ideaId === ideaId) ??
     workspace.trees.find((t) => !t.status.startsWith("Archivée")) ??
@@ -202,7 +216,8 @@ export default function ContentThoughtTreeV3() {
       };
       if (!response.ok) throw new Error(body.error);
       productionWorkspace.acceptProject(body.project);
-      window.location.assign(`/v2?projectId=${body.project.projectId}`);
+      if (onNavigate) onNavigate({ environment: "production", projectId: body.project.projectId });
+      else window.location.assign(`/v2?projectId=${body.project.projectId}`);
     } catch (error) {
       setNotice(
         error instanceof Error ? error.message : "Transfert impossible.",
@@ -365,21 +380,21 @@ export default function ContentThoughtTreeV3() {
     !workspace.trees.some((t) => t.ideaId === ideaId)
   )
     return (
-      <main className="v3-app-shell">
-        <ProductionSyncStatus />
+      <main className={`v3-app-shell ${embedded ? "v3-embedded" : ""}`}>
+        {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
         <p>
-          Idée introuvable. <a href="/v3">Retour à la bibliothèque</a>
+          Idée introuvable. {onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "idea", projectId: controlledProjectId })}>Retour à la bibliothèque</button> : <a href="/v3">Retour à la bibliothèque</a>}
         </p>
       </main>
     );
   if (!workspace.hydrated)
     return (
-      <main className="v3-app-shell">
-        <ProductionSyncStatus />
+      <main className={`v3-app-shell ${embedded ? "v3-embedded" : ""}`}>
+        {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
       </main>
     );
   return (
-    <main className="v3-app-shell">
+    <main className={`v3-app-shell ${embedded ? "v3-embedded" : ""}`}>
       <header className="v3-topbar">
         <a
           className="v3-brand"
@@ -454,7 +469,7 @@ export default function ContentThoughtTreeV3() {
         </aside>
 
         <section className="v3-content">
-          <ProductionSyncStatus />
+          {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
           <div className="production-cross-links">
             <label>
               Idée active{" "}
@@ -463,11 +478,8 @@ export default function ContentThoughtTreeV3() {
                 value={state.ideaId}
                 onChange={(e) => {
                   setIdeaId(e.target.value);
-                  window.history.replaceState(
-                    null,
-                    "",
-                    `/v3?ideaId=${e.target.value}`,
-                  );
+                  if (onNavigate) onNavigate({ environment: "idea", projectId: controlledProjectId, ideaId: e.target.value });
+                  else window.history.replaceState(null, "", `/v3?ideaId=${e.target.value}`);
                 }}
               >
                 {workspace.trees
@@ -490,6 +502,13 @@ export default function ContentThoughtTreeV3() {
                 const tree = newThoughtTree(crypto.randomUUID());
                 setState(tree);
                 setIdeaId(tree.ideaId);
+                if (onNavigate) {
+                  onNavigate({
+                    environment: "idea",
+                    projectId: controlledProjectId,
+                    ideaId: tree.ideaId,
+                  });
+                }
               }}
             >
               Nouvelle idée
@@ -671,6 +690,7 @@ export default function ContentThoughtTreeV3() {
               selectedVariant={selectedVariant}
               onCopy={copyPrompt}
               onExport={(format) => exportTree(format)}
+              onNavigate={onNavigate}
             />
           ) : null}
 
@@ -736,17 +756,21 @@ export default function ContentThoughtTreeV3() {
             <h2>De cette variante à la production</h2>
             {linked ? (
               <>
-                <a href={`/v2?projectId=${linked.projectId}`}>
-                  Ouvrir {linked.title} →
-                </a>
+                {onNavigate ? (
+                  <button type="button" onClick={() => onNavigate({ environment: "production", projectId: linked.projectId })}>
+                    Ouvrir {linked.title} →
+                  </button>
+                ) : <a href={`/v2?projectId=${linked.projectId}`}>Ouvrir {linked.title} →</a>}
                 <p>
                   Origine conservée à la révision {linked.origin?.ideaRevision}.
                   Les changements de l’idée ne remplacent pas le brief déjà
                   travaillé.
                 </p>
-                <a href={`/v2/dola?projectId=${linked.projectId}`}>
-                  Essais et validations →
-                </a>
+                {onNavigate ? (
+                  <button type="button" onClick={() => onNavigate({ environment: "operations", projectId: linked.projectId })}>
+                    Essais et validations →
+                  </button>
+                ) : <a href={`/v2/dola?projectId=${linked.projectId}`}>Essais et validations →</a>}
               </>
             ) : (
               <>
@@ -1140,7 +1164,7 @@ function SourcesView({
             onClick={() => setSelectedSourceId(source.id)}
           >
             {source.image ? (
-              <img src={source.image} alt="" />
+              <Image src={source.image} width={96} height={54} unoptimized alt="" />
             ) : (
               <span className="v3-source-placeholder" aria-hidden="true">
                 ◈
@@ -1411,6 +1435,7 @@ function ProductionView({
   selectedVariant,
   onCopy,
   onExport,
+  onNavigate,
 }: {
   assets: ProductionAsset[];
   projectId?: string;
@@ -1420,6 +1445,7 @@ function ProductionView({
   selectedVariant?: Variant;
   onCopy: () => void;
   onExport: (format: "json" | "md") => void;
+  onNavigate?: (next: Partial<StudioRoute>) => void;
 }) {
   return (
     <div className="v3-production-view">
@@ -1447,12 +1473,22 @@ function ProductionView({
           >
             Exporter .json
           </button>
-          <a
-            className="v3-primary-button"
-            href={projectId ? `/v2?projectId=${projectId}` : "/v2"}
-          >
-            Ouvrir V2 →
-          </a>
+          {onNavigate ? (
+            <button
+              className="v3-primary-button"
+              type="button"
+              onClick={() => onNavigate({ environment: "production", projectId: projectId || undefined })}
+            >
+              Ouvrir Production →
+            </button>
+          ) : (
+            <a
+              className="v3-primary-button"
+              href={projectId ? `/v2?projectId=${projectId}` : "/v2"}
+            >
+              Ouvrir V2 →
+            </a>
+          )}
         </div>
       </div>
       <div className="v3-production-layout">
@@ -1465,7 +1501,7 @@ function ProductionView({
               className={`v3-asset-row ${selectedAssetId === asset.id ? "active" : ""}`}
               onClick={() => onAsset(asset.id)}
             >
-              <img src={asset.src} alt="" />
+              <Image src={asset.src} width={96} height={54} unoptimized alt="" />
               <span>
                 <strong>
                   {asset.fileName.replace(".webp", "").replaceAll("_", " ")}
@@ -1486,8 +1522,11 @@ function ProductionView({
           {selectedAsset ? (
             <>
               <div className="v3-asset-preview">
-                <img
+                <Image
                   src={selectedAsset.src}
+                  width={720}
+                  height={405}
+                  unoptimized
                   alt={`Aperçu de ${selectedAsset.fileName}`}
                 />
               </div>

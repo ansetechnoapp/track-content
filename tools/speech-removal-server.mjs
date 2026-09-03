@@ -1071,15 +1071,10 @@ async function managedCapcutProject(projectPath = "") {
 
 async function capcutControlProjects() {
   const projects = await discoverCapcutProjects();
-  const controls = [];
-  for (const project of projects) {
-    try {
-      controls.push(await inspectCapcutProject(project.projectPath, project));
-    } catch (error) {
-      controls.push({ ...capcutProjectSummary(project), auditError: error instanceof Error ? error.message : "Audit indisponible." });
-    }
-  }
-  return Response.json({ projects: controls, defaultProject: controls[0]?.projectPath || "" });
+  // Keep the picker fast. A full audit hashes every timeline mirror and checks
+  // the CapCut process; that work belongs to /audit for the selected project.
+  const summaries = projects.map(capcutProjectSummary);
+  return Response.json({ projects: summaries, defaultProject: summaries[0]?.projectPath || "" });
 }
 
 async function capcutControlAudit(projectPath) {

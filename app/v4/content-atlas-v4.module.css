@@ -103,8 +103,8 @@
 .leftFooter { display: flex; flex-direction: column; gap: 8px; margin-top: auto; padding: 14px 12px; border-top: 1px solid var(--line); color: #817a89; font-size: 8px; }
 .leftFooter span { display: flex; gap: 6px; align-items: center; color: #5f6f64; font-weight: 700; }
 .leftFooter small { color: #aaa4af; }
-.leftFooter a { color: #7062a0; }
-.leftFooter a:hover { color: var(--purple); }
+.leftFooter a, .leftFooter button { border: 0; padding: 0; background: transparent; color: #7062a0; text-align: left; font: inherit; cursor: pointer; }
+.leftFooter a:hover, .leftFooter button:hover { color: var(--purple); }
 
 .canvasArea { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--canvas); cursor: default; touch-action: none; }
 .canvasGrid { position: absolute; inset: 0; background-color: #f6f5f8; background-image: radial-gradient(#d8d4df 1px, transparent 1px); background-position: 8px 8px; background-size: 16px 16px; opacity: .72; }
@@ -249,4 +249,24 @@
   .localStatus { display: none; }
   .searchButton { width: 34px; justify-content: center; padding: 0; }
   .searchButton span, .searchButton kbd { display: none; }
+}
+
+/* The unified Studio embeds Atlas inside a narrow content column. Keep the
+   original desktop canvas intact, but make the embedded version genuinely
+   usable on phones instead of forcing a 720px horizontal document. */
+@media (max-width: 920px) {
+  .app:global(.atlas-embedded) { min-width: 0; width: 100%; height: auto; min-height: 650px; overflow: visible; }
+  .app:global(.atlas-embedded) .topbar { grid-template-columns: 185px minmax(160px, 1fr) auto; }
+  .app:global(.atlas-embedded) .workspace { grid-template-columns: 175px minmax(0, 1fr); }
+  .app:global(.atlas-embedded) .inspector { display: none; }
+}
+
+@media (max-width: 600px) {
+  .app:global(.atlas-embedded) .topbar { height: auto; min-height: 50px; grid-template-columns: minmax(0, 1fr) auto; }
+  .app:global(.atlas-embedded) .topTools { display: none; }
+  .app:global(.atlas-embedded) .workspace { display: block; }
+  .app:global(.atlas-embedded) .leftPanel { display: none; }
+  .app:global(.atlas-embedded) .canvasArea { min-height: 620px; }
+  .app:global(.atlas-embedded) .inspectorTabs { grid-template-columns: repeat(3, minmax(0, 1fr)) 36px; }
+  :global(.atlas-embedded.atlas-inspector-open) .inspector { position: fixed; z-index: 60; top: 0; right: 0; bottom: 0; display: block; width: min(92vw, 340px); box-shadow: -14px 0 34px #211e2b2b; }
 }

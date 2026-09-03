@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
-import DolaOperationsDeck from "../../components/dola-operations-deck";
-import { requireChatGPTUser } from "../../chatgpt-auth";
+import { redirectLegacy } from "../../studio/legacy-redirect";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -8,7 +7,6 @@ export const metadata: Metadata = {
   description: "Cockpit local pour coordonner manuellement plusieurs plateformes IA et préparer les médias pour CapCut.",
 };
 
-export default async function DolaCockpitPage() {
-  await requireChatGPTUser("/v2/dola");
-  return <DolaOperationsDeck view="cockpit" />;
+export default async function DolaCockpitPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  return redirectLegacy("operations", searchParams, { view: "cockpit" });
 }

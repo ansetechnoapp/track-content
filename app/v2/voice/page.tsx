@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
-import VoicePolishPanel from "../../components/voice-polish-panel";
-import V2WorkspaceShell from "../../components/v2-workspace-shell";
-import { requireChatGPTUser } from "../../chatgpt-auth";
+import { redirectLegacy } from "../../studio/legacy-redirect";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -9,7 +7,6 @@ export const metadata: Metadata = {
   description: "Nettoyer localement une narration avant son utilisation dans CapCut.",
 };
 
-export default async function V2VoicePage() {
-  await requireChatGPTUser("/v2/voice");
-  return <V2WorkspaceShell activeModule="voice" breadcrumb="NETTOYAGE VOIX OFF" caption="Traiter et écouter la narration avant de la placer dans CapCut." projectName="Narration locale" sourceName="Aucun fichier audio sélectionné"><VoicePolishPanel /></V2WorkspaceShell>;
+export default async function V2VoicePage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  return redirectLegacy("tools", searchParams, { tool: "voice" });
 }

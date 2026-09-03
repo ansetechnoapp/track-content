@@ -24,6 +24,11 @@ const OUTPUT_WIDTH = 1080;
 const OUTPUT_HEIGHT = 1920;
 const FOREGROUND_HEIGHT = 608;
 const FOREGROUND_TOP = Math.round((OUTPUT_HEIGHT - FOREGROUND_HEIGHT) / 2);
+const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
+const LOCAL_COMPARISON_SOURCES = Object.freeze({
+  a: "media/Download_tiktok/Watch this incredible transformation as an abandoned concrete structure in the middle of the woods is turned into a cozy, fully-functional off-grid shelter! From framing and insulating the walls to building out a beauti.mp4",
+  b: "media/Download_tiktok/I built Cozy House inside Square Shaped Pipe.mp4",
+});
 let activeJobs = 0;
 let healthCache = { expiresAt: 0, status: 503, body: "" };
 
@@ -171,7 +176,70 @@ function addCorsHeaders(response, origin) {
   return applyLocalCors(response, { get: (name) => name === "origin" ? origin : null }, "POST, OPTIONS", "Content-Disposition, Content-Length");
 }
 
+async function serveLocalComparisonSource(request, response) {
+  const url = new URL(request.url || "/", "http://127.0.0.1");
+  if (url.pathname !== "/api/video/local-source") return false;
+  if (request.method !== "GET") {
+    response.writeHead(405, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ error: "Méthode non prise en charge." }));
+    return true;
+  }
+  if (request.headers.origin || request.headers["sec-fetch-site"] || request.headers["x-track-internal"] !== "production-v1") {
+    response.writeHead(403, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ error: "Accès réservé à l’interface locale du projet." }));
+    return true;
+  }
+
+  const relativePath = LOCAL_COMPARISON_SOURCES[url.searchParams.get("key")];
+  if (!relativePath) {
+    response.writeHead(400, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ error: "Source locale inconnue." }));
+    return true;
+  }
+
+  const filePath = path.resolve(PROJECT_ROOT, relativePath);
+  try {
+    const info = await stat(filePath);
+    let start = 0;
+    let end = info.size - 1;
+    const range = request.headers.range;
+    if (range) {
+      const match = /^bytes=(\d+)-(\d*)$/.exec(range);
+      if (!match) {
+        response.writeHead(416, { "Content-Range": `bytes */${info.size}` });
+        response.end();
+        return true;
+      }
+      start = Number(match[1]);
+      end = match[2] ? Math.min(Number(match[2]), end) : end;
+      if (start > end || start >= info.size) {
+        response.writeHead(416, { "Content-Range": `bytes */${info.size}` });
+        response.end();
+        return true;
+      }
+    }
+    const fileName = path.basename(filePath);
+    response.writeHead(range ? 206 : 200, {
+      "Content-Type": "video/mp4",
+      "Content-Length": String(end - start + 1),
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Disposition": `${url.searchParams.has("download") ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      ...(range ? { "Content-Range": `bytes ${start}-${end}/${info.size}` } : {}),
+    });
+    createReadStream(filePath, { start, end })
+      .on("error", () => response.destroy())
+      .pipe(response);
+  } catch (error) {
+    response.writeHead(error?.code === "ENOENT" ? 404 : 500, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ error: "Le fichier local est introuvable." }));
+  }
+  return true;
+}
+
 const server = createServer(async (request, response) => {
+  if (await serveLocalComparisonSource(request, response)) return;
   if (await handleProductionMedia(request,response)) return;
   if (!isAllowedOrigin(request.headers)) {
     response.writeHead(403, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "POST, OPTIONS") });

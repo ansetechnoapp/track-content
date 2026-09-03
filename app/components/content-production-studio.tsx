@@ -29,6 +29,7 @@ import { nicheCandidates } from "../features/niches/niche-analysis";
 import { contentLibraryChannels } from "../features/ideas/content-library";
 import { useV2ProjectContext } from "./v2-workspace-shell";
 import { LUXURY_HOUSE_PROJECT_ID } from "../domain/luxury-house-maquette";
+import type { StudioRoute } from "../features/studio/studio-session";
 
 const CUSTOM_NICHES_KEY = "track-content-production-niches-v1";
 const CUSTOM_TYPES_KEY = "track-content-production-types-v1";
@@ -81,7 +82,17 @@ const GRAPH_POSITIONS: Record<ProductionStageId, { x: number; y: number }> = {
   publication: { x: 1990, y: 258 },
 };
 
-export default function ContentProductionStudio() {
+export default function ContentProductionStudio({
+  embedded = false,
+  projectId: controlledProjectId = "",
+  onNavigate,
+  showSyncStatus = !embedded,
+}: {
+  embedded?: boolean;
+  projectId?: string;
+  onNavigate?: (next: Partial<StudioRoute>) => void;
+  showSyncStatus?: boolean;
+} = {}) {
   const workspace = useProductionWorkspace();
   const { projects, hydrated } = workspace;
   const setProjects = productionWorkspace.setProjects;
@@ -90,7 +101,7 @@ export default function ContentProductionStudio() {
   const search = useSearchParams();
   const [chosenProjectId, setActiveProjectId] = useState("");
   const activeProjectId =
-    chosenProjectId || search.get("projectId") || LUXURY_HOUSE_PROJECT_ID;
+    controlledProjectId || chosenProjectId || search.get("projectId") || LUXURY_HOUSE_PROJECT_ID;
   const [selectedStageId, setSelectedStageId] =
     useState<ProductionStageId>("idea");
   const [selectedAssetId, setSelectedAssetId] = useState("luxury-asset-01");
@@ -283,11 +294,8 @@ export default function ContentProductionStudio() {
     );
     if (!nextProject) return;
     setActiveProjectId(nextProject.projectId);
-    window.history.replaceState(
-      null,
-      "",
-      `/v2?projectId=${encodeURIComponent(nextProject.projectId)}`,
-    );
+    if (onNavigate) onNavigate({ environment: "production", projectId: nextProject.projectId });
+    else window.history.replaceState(null, "", `/v2?projectId=${encodeURIComponent(nextProject.projectId)}`);
     setSelectedStageId("idea");
     setSelectedAssetId(nextProject.assets[0]?.id || "");
     setPendingConnectionSourceId(null);
@@ -341,6 +349,7 @@ export default function ContentProductionStudio() {
     setSelectedAssetId(next.assets[0]?.id || "");
     setPendingConnectionSourceId(null);
     setSelectedConnectionId(null);
+    onNavigate?.({ environment: "production", projectId: next.projectId });
     setNotice("Nouveau projet créé. Il sera synchronisé automatiquement.");
   }
 
@@ -351,6 +360,7 @@ export default function ContentProductionStudio() {
     );
     setProjects((current) => [reset, ...current]);
     setActiveProjectId(reset.projectId);
+    onNavigate?.({ environment: "production", projectId: reset.projectId });
     setNotice(
       "Un nouveau dossier vide a été créé. Le projet précédent et tous ses fichiers sont conservés.",
     );
@@ -520,38 +530,38 @@ export default function ContentProductionStudio() {
     !projects.some((p) => p.projectId === activeProjectId)
   )
     return (
-      <section className="production-studio">
-        <ProductionSyncStatus />
+      <section className={`production-studio ${embedded ? "production-studio-embedded" : ""}`}>
+        {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
         <p>
-          Ce projet est introuvable. <a href="/v2">Retour à la bibliothèque</a>
+          Ce projet est introuvable. {onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "production" })}>Retour à la bibliothèque</button> : <a href="/v2">Retour à la bibliothèque</a>}
         </p>
       </section>
     );
   if (!hydrated || !projects.length || !selectedStage)
     return (
-      <section className="production-studio">
-        <ProductionSyncStatus />
+      <section className={`production-studio ${embedded ? "production-studio-embedded" : ""}`}>
+        {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
         <p>Chargement des projets enregistrés…</p>
       </section>
     );
 
   return (
-    <section className="production-studio">
-      <ProductionSyncStatus />
+    <section className={`production-studio ${embedded ? "production-studio-embedded" : ""}`}>
+      {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
       <div className="production-cross-links">
         {project.origin ? (
-          <a href={`/v3?ideaId=${project.origin.ideaId}`}>
-            ← Idée d’origine · {project.origin.title}
-          </a>
+          onNavigate ? (
+            <button type="button" onClick={() => onNavigate({ environment: "idea", projectId: project.projectId, ideaId: project.origin?.ideaId || "" })}>
+              ← Idée d’origine · {project.origin.title}
+            </button>
+          ) : <a href={`/v3?ideaId=${project.origin.ideaId}`}>← Idée d’origine · {project.origin.title}</a>
         ) : (
-          <a href="/v3">Relier depuis l’arbre de pensée</a>
+          onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "idea", projectId: project.projectId })}>Relier depuis l’arbre de pensée</button> : <a href="/v3">Relier depuis l’arbre de pensée</a>
         )}
-        <a href={`/v2/dola?projectId=${project.projectId}`}>
-          Produire et valider les clips →
-        </a>
+        {onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "operations", projectId: project.projectId })}>Produire et valider les clips →</button> : <a href={`/v2/dola?projectId=${project.projectId}`}>Produire et valider les clips →</a>}
       </div>
       <header className="production-hero">
-        <div>
+        <div className="production-hero-copy">
           <p className="production-eyebrow">CONTENT PRODUCTION STUDIO · V2</p>
           <div
             className="production-current-project"
@@ -603,6 +613,15 @@ export default function ContentProductionStudio() {
             >
               + Nouveau projet
             </button>
+            {onNavigate ? (
+              <button
+                className="production-button production-button-outline production-comparison-launch"
+                type="button"
+                onClick={() => onNavigate({ environment: "tools", tool: "comparison", projectId: project.projectId })}
+              >
+                Comparer 2 vidéos
+              </button>
+            ) : null}
           </div>
         </div>
       </header>
@@ -1142,6 +1161,7 @@ export default function ContentProductionStudio() {
             onProjectUpdate={updateProject}
             onAssetUpdate={updateAsset}
             onSceneUpdate={updateScene}
+            onNavigate={onNavigate}
             onAssetSelect={(assetId) => {
               setSelectedAssetId(assetId);
               setSelectedStageId("prompts");
@@ -1186,6 +1206,7 @@ function Inspector({
   onProjectUpdate,
   onAssetUpdate,
   onSceneUpdate,
+  onNavigate,
   onAssetSelect,
   onCopyPrompt,
   onValidate,
@@ -1201,6 +1222,7 @@ function Inspector({
   onProjectUpdate: (patch: Partial<ContentProductionProject>) => void;
   onAssetUpdate: (assetId: string, patch: Partial<ProductionAsset>) => void;
   onSceneUpdate: (sceneId: string, patch: Partial<ProductionScene>) => void;
+  onNavigate?: (next: Partial<StudioRoute>) => void;
   onAssetSelect: (assetId: string) => void;
   onCopyPrompt: () => void;
   onValidate: () => void;
@@ -1256,6 +1278,7 @@ function Inspector({
           project={project}
           onUpdate={onProjectUpdate}
           onSceneUpdate={onSceneUpdate}
+          onNavigate={onNavigate}
         />
       ) : null}
       {stage.id === "prompts" ? (
@@ -1474,10 +1497,12 @@ function ScriptInspector({
   project,
   onUpdate,
   onSceneUpdate,
+  onNavigate,
 }: {
   project: ContentProductionProject;
   onUpdate: (patch: Partial<ContentProductionProject>) => void;
   onSceneUpdate: (sceneId: string, patch: Partial<ProductionScene>) => void;
+  onNavigate?: (next: Partial<StudioRoute>) => void;
 }) {
   return (
     <div className="production-inspector-fields">
@@ -1509,12 +1534,22 @@ function ScriptInspector({
           </label>
         ))}
       </div>
-      <a
-        className="production-button"
-        href={`/v2/dola?projectId=${project.projectId}`}
-      >
-        Gérer les scènes, images et essais →
-      </a>
+      {onNavigate ? (
+        <button
+          type="button"
+          className="production-button"
+          onClick={() => onNavigate({ environment: "operations", projectId: project.projectId })}
+        >
+          Gérer les scènes, images et essais →
+        </button>
+      ) : (
+        <a
+          className="production-button"
+          href={`/v2/dola?projectId=${project.projectId}`}
+        >
+          Gérer les scènes, images et essais →
+        </a>
+      )}
     </div>
   );
 }

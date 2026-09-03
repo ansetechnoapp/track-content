@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 import test from "node:test";
 
-async function render(pathname = "/v2") {
+async function render(pathname = "/studio") {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   const { default: worker } = await import(workerUrl.href);
   return worker.fetch(
@@ -12,14 +12,14 @@ async function render(pathname = "/v2") {
   );
 }
 
-test("server-renders the Content Production Studio V2", async () => {
+test("server-renders the unified Track Content Studio", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
   const html = await response.text();
-  assert.match(html, /CONTENT PRODUCTION STUDIO/i);
-  assert.match(html, /Chargement des projets enregistrés/i);
-  assert.match(html, /Sauvegarde du dossier/i);
+  assert.match(html, /TRACK CONTENT/i);
+  assert.match(html, /Ouverture du studio commun/i);
+  assert.match(html, /production|Environnements du studio/i);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton|Your site is taking shape/i);
 });
 
@@ -30,7 +30,7 @@ test("starter preview infrastructure is removed from the finished site", async (
     readFile(new URL("../package.json", import.meta.url), "utf8"),
     readFile(new URL("../.openai/hosting.json", import.meta.url), "utf8"),
   ]);
-  assert.match(page, /redirect\(["']\/v3["']\)/);
+  assert.match(page, /redirect\(["']\/studio["']\)/);
   assert.match(layout, /Track \/ Content/);
   assert.doesNotMatch(page, /SkeletonPreview|codex-preview/);
   assert.doesNotMatch(packageJson, /react-loading-skeleton/);

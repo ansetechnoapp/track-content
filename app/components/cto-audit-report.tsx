@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Image from "next/image";
 import { auditDate, auditSummary, auditTitle, auditToMarkdown, findings, sections, technicalSources } from "../features/analysis/cto-audit";
+import type { StudioRoute } from "../features/studio/studio-session";
 
 const captures = [
   { title: "Arbre de pensée · V3", image: "arbre.png", caption: "L’intention éditoriale et la variante choisie." },
@@ -10,7 +11,7 @@ const captures = [
   { title: "AI Operations Deck", image: "deck.png", caption: "Les six scènes de cabane de la démonstration." }
 ];
 
-export default function CtoAuditReport() {
+export default function CtoAuditReport({ embedded = false, onNavigate }: { embedded?: boolean; onNavigate?: (next: Partial<StudioRoute>) => void } = {}) {
   const [showTarget, setShowTarget] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -35,11 +36,11 @@ export default function CtoAuditReport() {
     setNotice("Téléchargement de l’analyse demandé.");
   }
 
-  return <main className="cto-report" id="cto-top">
-    <header className="cto-topbar"><a href="/v3">← Arbre de pensée</a><nav aria-label="Espaces analysés"><a href="/v2">Studio</a><a href="/v2/dola">Deck</a></nav><span>ANALYSE CTO · {auditDate}</span></header>
+  return <main className={`cto-report ${embedded ? "cto-report-embedded" : ""}`} id="cto-top">
+    <header className="cto-topbar"><>{onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "idea" })}>← Arbre de pensée</button> : <a href="/v3">← Arbre de pensée</a>}</><nav aria-label="Espaces analysés">{onNavigate ? <><button type="button" onClick={() => onNavigate({ environment: "production" })}>Studio</button><button type="button" onClick={() => onNavigate({ environment: "operations" })}>Deck</button></> : <><a href="/v2">Studio</a><a href="/v2/dola">Deck</a></>}</nav><span>ANALYSE CTO · {auditDate}</span></header>
     <div className="cto-heading"><div><p className="cto-eyebrow">ARCHITECTURE & CONTINUITÉ</p><h1>{auditTitle}</h1><p>{auditSummary}</p></div><div className="cto-actions"><button type="button" onClick={copyReport}>Copier l’analyse</button><button className="cto-primary" type="button" onClick={downloadReport}>Télécharger l’analyse .md</button></div></div>
-    <p className="cto-notice" role="status">{notice || "Audit initial conservé ci-dessous · intégration désormais disponible dans les trois espaces · budget 0 €"}</p>
-    <section className="production-editor"><h2>Ce qui est maintenant relié</h2><p>L’arbre prépare un projet identifié ; le Studio et le Deck partagent ses scènes et ses prompts. Les essais conservent leurs entrées exactes. Les clips importés se lisent, se comparent et se valident dans le Deck ; les apprentissages remontent à l’idée.</p><p>La sauvegarde utilise D1 avec révisions et détection des conflits. Les brouillons restent dans le navigateur. Les fichiers sont locaux : le ZIP complet permet de les sauvegarder et de les restaurer. Aucun stockage payant, génération automatique ou montage hors CapCut.</p><p>Le rapport suivant décrit les constats avant travaux. Pour le fonctionnement actuel et les limites, consulte <a href="/v2/guide">le guide du parcours commun</a>.</p><a href="/v3?ideaId=renovation-thought">Ouvrir l’idée de rénovation →</a></section><nav className="cto-index" aria-label="Sommaire de l’analyse"><a href="#constats">10 constats</a><a href="#decision">Architecture</a><a href="#modele">Modèle de données</a><a href="#flux">Parcours cible</a><a href="#migration">Ordre de réalisation</a><a href="#recette">Critères de réussite</a><a href="#portee">Vérifications</a></nav>
+    <p className="cto-notice" role="status">{notice || "Audit initial conservé ci-dessous · parcours unifié disponible · budget 0 €"}</p>
+    <section className="production-editor"><h2>État après intégration</h2><p>Le shell Studio porte désormais l’Arbre, le Production Studio, le Deck, Motion et Atlas dans un même parcours. Le changement d’environnement met à jour l’URL avec l’historique du navigateur, sans rechargement de page ; le projet actif et le centre de synchronisation restent visibles.</p><p>L’Arbre, le Studio et le Deck partagent le projet métier, les scènes, les prompts et les retours via le registre D1. Les environnements Motion et Atlas conservent leurs réglages propres par projet. Les médias binaires restent locaux et ne sont pas inclus dans le registre partagé ; le ZIP et CapCut restent les étapes de sauvegarde et de montage prévues.</p><p>Le rapport ci-dessous conserve les constats de l’audit initial et sert de traçabilité. Pour le fonctionnement actuel et ses limites, consulte {onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "tools", tool: "guide" })}>le guide du parcours commun</button> : <a href="/v2/guide">le guide du parcours commun</a>}.</p>{onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "idea", projectId: "maison-renovee-verticale", ideaId: "renovation-thought" })}>Ouvrir l’idée de rénovation →</button> : <a href="/v3?ideaId=renovation-thought">Ouvrir l’idée de rénovation →</a>}</section><nav className="cto-index" aria-label="Sommaire de l’analyse"><a href="#constats">10 constats</a><a href="#decision">Architecture</a><a href="#modele">Modèle de données</a><a href="#flux">Parcours cible</a><a href="#migration">Ordre de réalisation</a><a href="#recette">Critères de réussite</a><a href="#portee">Vérifications</a></nav>
 
     <section className="cto-flow-panel" aria-labelledby="cto-flow-title">
       <div className="cto-section-heading"><div><p className="cto-eyebrow">LA RUPTURE À RÉPARER</p><h2 id="cto-flow-title">{showTarget ? "Trois vues du même dossier" : "Trois mémoires séparées"}</h2></div><div className="cto-switch" aria-label="Comparer l’état actuel et la cible"><button type="button" aria-pressed={!showTarget} onClick={() => setShowTarget(false)}>Avant intégration</button><button type="button" aria-pressed={showTarget} onClick={() => setShowTarget(true)}>Architecture commune</button></div></div>

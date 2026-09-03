@@ -44,6 +44,13 @@ type MotionDraft = {
   transparent: boolean;
 };
 
+type MotionMediaDraft = {
+  imageFile?: File;
+  audioFile?: File;
+  imageName?: string;
+  audioName?: string;
+};
+
 type MotionProjectSnapshot = {
   version: 1;
   selectedKey: string;
@@ -53,6 +60,7 @@ type MotionProjectSnapshot = {
 };
 
 const MOTION_STORAGE_KEY = "track-content:motion-studio:v1";
+const motionStorageKey = (projectId: string) => projectId ? `track-content:motion-studio:v2:${projectId}` : MOTION_STORAGE_KEY;
 
 const PALETTES: Palette[] = [
   { name: "Spectrum", background: "#080a12", colors: ["#ff385c", "#ff8a00", "#ffd166", "#00d4ff", "#7b61ff"] },
@@ -284,7 +292,13 @@ function iconFor(sequence: Sequence) {
   return "◇";
 }
 
-export default function MotionStudio() {
+export default function MotionStudio({
+  embedded = false,
+  projectId = "",
+}: {
+  embedded?: boolean;
+  projectId?: string;
+} = {}) {
   const [selectedKey, setSelectedKey] = useState("hook");
   const [searchQuery, setSearchQuery] = useState("");
   const [values, setValues] = useState(() => defaultValues(SEQUENCE_MAP.get("hook")!));
@@ -303,6 +317,7 @@ export default function MotionStudio() {
   const [activeTab, setActiveTab] = useState<StudioTab>("editor");
   const [montage, setMontage] = useState(["hook", "chapter", "bar-chart"]);
   const [sceneDrafts, setSceneDrafts] = useState<Record<string, MotionDraft>>({});
+  const [sceneMedia, setSceneMedia] = useState<Record<string, MotionMediaDraft>>({});
   const [previewNonce, setPreviewNonce] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -311,6 +326,7 @@ export default function MotionStudio() {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioName, setAudioName] = useState<string | null>(null);
   const storageReadyRef = useRef(false);
+  const storageKey = motionStorageKey(projectId);
 
   const selectedSequence = SEQUENCE_MAP.get(selectedKey) || SEQUENCES[0];
   const palette = PALETTES[paletteIndex];
@@ -320,7 +336,11 @@ export default function MotionStudio() {
     if (!query) return SEQUENCES;
     return SEQUENCES.filter((sequence) => `${sequence.title} ${sequence.family} ${sequence.description}`.toLocaleLowerCase().includes(query));
   }, [searchQuery]);
-  const totalDuration = montage.reduce((sum, key) => sum + (SEQUENCE_MAP.get(key)?.duration || 0), 0);
+  const totalDuration = montage.reduce((sum, key) => {
+    const sequence = SEQUENCE_MAP.get(key);
+    const draft = key === selectedKey ? currentDraft() : sceneDrafts[key];
+    return sum + (draft?.duration || sequence?.duration || 0);
+  }, 0);
   const items = splitItems(values.items || "Idée\nCréation\nPublication");
 
   function currentDraft(): MotionDraft {
@@ -349,9 +369,10 @@ export default function MotionStudio() {
   }, [duration, isPlaying, previewNonce]);
 
   useEffect(() => {
+    storageReadyRef.current = false;
     const timer = window.setTimeout(() => {
       try {
-        const raw = window.localStorage.getItem(MOTION_STORAGE_KEY);
+        const raw = window.localStorage.getItem(storageKey) || (projectId ? window.localStorage.getItem(MOTION_STORAGE_KEY) : null);
         const snapshot = raw ? normalizeProjectSnapshot(JSON.parse(raw) as unknown) : null;
         if (snapshot) {
           const sequence = SEQUENCE_MAP.get(snapshot.selectedKey) || SEQUENCES[0];
@@ -359,6 +380,7 @@ export default function MotionStudio() {
           setMontage(snapshot.montage);
           setFormat(snapshot.format);
           setSceneDrafts(snapshot.drafts);
+          setSceneMedia({});
           const draft = snapshot.drafts[sequence.key];
           if (draft) {
             setValues(draft.values);
@@ -374,24 +396,44 @@ export default function MotionStudio() {
             setIntensity(draft.intensity);
             setTransparent(draft.transparent);
           }
+        } else {
+          const sequence = SEQUENCE_MAP.get("hook")!;
+          const draft = defaultDraft(sequence);
+          setSelectedKey(sequence.key);
+          setMontage(["hook", "chapter", "bar-chart"]);
+          setFormat("16:9");
+          setSceneDrafts({});
+          setSceneMedia({});
+          setValues(draft.values);
+          setDuration(draft.duration);
+          setStyleVariant(draft.styleVariant);
+          setPaletteIndex(draft.paletteIndex);
+          setFont(draft.font);
+          setBackgroundMode(draft.backgroundMode);
+          setBackgroundColor(draft.backgroundColor);
+          setAccentColor(draft.accentColor);
+          setSecondaryColor(draft.secondaryColor);
+          setAnimationMode(draft.animationMode);
+          setIntensity(draft.intensity);
+          setTransparent(draft.transparent);
         }
       } catch {
-        try { window.localStorage.removeItem(MOTION_STORAGE_KEY); } catch { /* storage is unavailable */ }
+        try { window.localStorage.removeItem(storageKey); } catch { /* storage is unavailable */ }
       } finally {
         storageReadyRef.current = true;
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [projectId, storageKey]);
 
   useEffect(() => {
     if (!storageReadyRef.current) return;
     const drafts = { ...sceneDrafts, [selectedKey]: { values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent } };
     const snapshot: MotionProjectSnapshot = { version: 1, selectedKey, montage, format, drafts };
     try {
-      window.localStorage.setItem(MOTION_STORAGE_KEY, JSON.stringify(snapshot));
+      window.localStorage.setItem(storageKey, JSON.stringify(snapshot));
     } catch { /* localStorage can be disabled or full; JSON export remains available */ }
-  }, [selectedKey, montage, format, values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent, sceneDrafts]);
+  }, [selectedKey, montage, format, values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent, sceneDrafts, storageKey]);
 
   useEffect(() => () => {
     if (imageUrl) URL.revokeObjectURL(imageUrl);
@@ -411,9 +453,10 @@ export default function MotionStudio() {
     setSceneDrafts((current) => ({ ...current, [selectedKey]: currentDraft() }));
     setSelectedKey(key);
     applyDraft(sceneDrafts[key] || defaultDraft(nextSequence));
-    setImageUrl(null);
-    setAudioUrl(null);
-    setAudioName(null);
+    const media = sceneMedia[key];
+    setImageUrl(media?.imageFile ? URL.createObjectURL(media.imageFile) : null);
+    setAudioUrl(media?.audioFile ? URL.createObjectURL(media.audioFile) : null);
+    setAudioName(media?.audioName || null);
     setActiveTab("editor");
     setMessage(`${nextSequence.title} sélectionné`);
   }
@@ -433,6 +476,7 @@ export default function MotionStudio() {
   function selectImage(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
+    setSceneMedia((current) => ({ ...current, [selectedKey]: { ...current[selectedKey], imageFile: file, imageName: file.name } }));
     setImageUrl(URL.createObjectURL(file));
     setMessage(`Image « ${file.name} » chargée localement`);
   }
@@ -440,6 +484,7 @@ export default function MotionStudio() {
   function selectAudio(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
+    setSceneMedia((current) => ({ ...current, [selectedKey]: { ...current[selectedKey], audioFile: file, audioName: file.name } }));
     setAudioUrl(URL.createObjectURL(file));
     setAudioName(file.name);
     setMessage(`Piste « ${file.name} » ajoutée localement`);
@@ -572,7 +617,8 @@ export default function MotionStudio() {
     recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
     const exportEntries = activeTab === "montage" ? montage.map((key) => {
       const sequence = SEQUENCE_MAP.get(key) || SEQUENCES[0];
-      return { sequence, values: key === selectedKey ? values : defaultValues(sequence), duration: Math.max(1.5, Math.min(8, key === selectedKey ? duration : sequence.duration)) };
+      const draft = key === selectedKey ? currentDraft() : sceneDrafts[key] || defaultDraft(sequence);
+      return { sequence, values: draft.values, duration: Math.max(1.5, Math.min(8, draft.duration)) };
     }) : [{ sequence: selectedSequence, values, duration: Math.max(1.5, Math.min(8, duration)) }];
     const elapsedDuration = exportEntries.reduce((sum, entry) => sum + entry.duration, 0);
     const startedAt = performance.now();
@@ -611,9 +657,9 @@ export default function MotionStudio() {
     setMessage("Export WebM terminé · fichier local prêt pour CapCut");
   }
 
-  return <section className="motion-studio" aria-label="Motion Studio" style={{ "--motion-font": `'${font}', Arial, sans-serif` } as CSSProperties}>
-    <header className="motion-appbar">
-      <div className="motion-wordmark"><Link href="/v2" className="motion-back-button">← V2</Link><span className="motion-logo">✦</span><div><strong>Motion Studio</strong><small>Design System</small></div></div>
+  return <section className={`motion-studio ${embedded ? "motion-studio-embedded" : ""}`} aria-label="Motion Studio" style={{ "--motion-font": `'${font}', Arial, sans-serif` } as CSSProperties}>
+    <header className={`motion-appbar ${embedded ? "motion-appbar-embedded" : ""}`}>
+      {!embedded ? <div className="motion-wordmark"><Link href="/v2" className="motion-back-button">← V2</Link><span className="motion-logo">✦</span><div><strong>Motion Studio</strong><small>Design System</small></div></div> : <div className="motion-embedded-label"><span className="motion-logo">✦</span><strong>Motion workspace</strong><small>Configuration locale · liée au projet actif</small></div>}
       <div className="motion-project-title"><strong>{selectedSequence.title}</strong><small>Autosauvegarde locale · il y a quelques secondes</small></div>
       <div className="motion-app-actions"><button type="button" className="motion-add-montage-button" onClick={() => addToMontage()}>+ Montage</button><button type="button" className={`motion-top-montage-button ${activeTab === "montage" ? "active" : ""}`} onClick={() => setActiveTab((current) => current === "montage" ? "editor" : "montage")}>Montage <span>{montage.length}</span></button><div className="motion-format-tabs" aria-label="Format de sortie">{FORMATS.map((option) => <button type="button" className={format === option.value ? "active" : ""} key={option.value} onClick={() => setFormat(option.value)}>{option.label}</button>)}</div><button type="button" className="motion-preview-button" onClick={preview}>{isPlaying ? "Lecture…" : "Prévisualiser"}<span>▶</span></button><span className="motion-local-pill"><i /> LOCAL</span><label className="motion-ghost-button motion-import-label">Importer / exporter<input type="file" accept="application/json,.json" onChange={importConfiguration} /></label><button type="button" className="motion-export-button" onClick={() => void exportWebM()} disabled={exporting}>{exporting ? "Export…" : "Exporter"}<span>↗</span></button></div>
     </header>

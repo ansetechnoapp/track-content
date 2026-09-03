@@ -24,13 +24,14 @@ test("speech analysis always runs the useful automatic assistants", async () => 
 });
 
 test("v2 exposes local CapCut discovery, preflight and separated modules", async () => {
-  const [page, speechPage, component, capturesPage, voicePage, sidebar, captureComponent, voicePanel, server, service, decisions, adapter] = await Promise.all([
+  const [page, speechPage, component, capturesPage, voicePage, sidebar, studioShell, captureComponent, voicePanel, server, service, decisions, adapter] = await Promise.all([
     readFile(new URL("../app/v2/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/v2/speech/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/capcut-speech-studio.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/v2/captures/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/v2/voice/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/v2-sidebar.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/video-capture.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
@@ -38,8 +39,13 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
     readFile(new URL("../DECISIONS_V2_CAPCUT.md", import.meta.url), "utf8"),
     readFile(new URL("../tools/capcut_split.py", import.meta.url), "utf8"),
   ]);
-  assert.match(page, /ContentProductionStudio/);
-  assert.match(speechPage, /CapCutSpeechStudio/);
+  assert.match(page, /redirectLegacy\("production"/);
+  assert.match(speechPage, /redirectLegacy\("tools"/);
+  assert.match(capturesPage, /redirectLegacy\("tools"/);
+  assert.match(voicePage, /redirectLegacy\("tools"/);
+  assert.match(studioShell, /CapCutSpeechStudio/);
+  assert.match(studioShell, /VideoCapture/);
+  assert.match(studioShell, /VoicePolishPanel/);
   assert.match(component, /capcut\/discover/);
   assert.match(component, /capcut\/preflight/);
   assert.match(component, /capcut\/apply/);
@@ -53,8 +59,6 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.match(component, /capcutLastRun/);
   assert.match(component, /capcutHistory/);
   assert.doesNotMatch(component, /VoicePolishPanel|VideoCapture/);
-  assert.match(capturesPage, /VideoCapture/);
-  assert.match(voicePage, /VoicePolishPanel/);
   assert.match(sidebar, /\/v2\/captures/);
   assert.match(sidebar, /\/v2\/voice/);
   assert.match(captureComponent, /capturesPerSheet|recommandé pour la clarté/);

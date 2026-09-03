@@ -17,6 +17,7 @@ import {
 } from "../domain/content-production";
 import { useProductionWorkspace } from "../features/production/workspace-store";
 import styles from "./content-atlas-v4.module.css";
+import type { StudioRoute } from "../features/studio/studio-session";
 
 type ToolKey = "select" | "hand" | "link" | "text" | "card" | "media" | "comment";
 type ResizeDirection = "top-left" | "bottom-right";
@@ -837,11 +838,19 @@ function makeLibraryNode(type: LibraryItem["type"], project: ContentProductionPr
   };
 }
 
-export default function ContentAtlasV4() {
+export default function ContentAtlasV4({
+  embedded = false,
+  projectId: controlledProjectId = "",
+  onNavigate,
+}: {
+  embedded?: boolean;
+  projectId?: string;
+  onNavigate?: (next: Partial<StudioRoute>) => void;
+} = {}) {
   const workspace = useProductionWorkspace();
   const projectOptions = workspace.projects.length ? workspace.projects : [fallbackProject];
   const preferredProject = projectOptions.find((item) => item.title.toLocaleLowerCase().includes("maison oubliée")) || projectOptions[0];
-  const [projectId, setProjectId] = useState(preferredProject?.projectId || fallbackProject.projectId);
+  const [projectId, setProjectId] = useState(controlledProjectId || preferredProject?.projectId || fallbackProject.projectId);
   const project = workspace.projects.find((item) => item.projectId === projectId) || projectOptions[0] || fallbackProject;
   const [nodes, setNodes] = useState<CanvasNode[]>(() => makeCanvasNodes(fallbackProject));
   const [connections, setConnections] = useState<CanvasConnection[]>(DEFAULT_CONNECTIONS);
@@ -862,16 +871,33 @@ export default function ContentAtlasV4() {
   const [clipChecks, setClipChecks] = useState<Record<string, boolean>>({ continuity: true, movement: true, faces: false, text: false });
   const [history, setHistory] = useState<HistoryEvent[]>(DEFAULT_HISTORY);
   const [notice, setNotice] = useState("");
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const canvasRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ id: string; offsetX: number; offsetY: number } | null>(null);
   const resizeRef = useRef<{ id: string; direction: ResizeDirection; startX: number; startY: number; x: number; y: number; width: number; height: number } | null>(null);
   const panRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
   const nodesRef = useRef(nodes);
   const connectionsRef = useRef(connections);
+  const noticeTimerRef = useRef<number | null>(null);
+  const projectRef = useRef(project);
   const [undoStack, setUndoStack] = useState<Array<{ nodes: CanvasNode[]; connections: CanvasConnection[] }>>([]);
   const [redoStack, setRedoStack] = useState<Array<{ nodes: CanvasNode[]; connections: CanvasConnection[] }>>([]);
   const editCheckpointRef = useRef("");
   const storageKey = `content-atlas:${CANVAS_STORAGE_VERSION}:${project.projectId}`;
+
+  useEffect(() => {
+    projectRef.current = project;
+  }, [project]);
+
+  useEffect(() => {
+    if (controlledProjectId && controlledProjectId !== projectId) {
+      const timer = window.setTimeout(() => {
+        setProjectId(controlledProjectId);
+        setCanvasReady(false);
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [controlledProjectId, projectId]);
 
   useEffect(() => {
     nodesRef.current = nodes;
@@ -890,17 +916,26 @@ export default function ContentAtlasV4() {
           ? current
           : saved.nodes.find((node) => node.type === "image")?.id || saved.nodes[0].id);
       } else {
-        setNodes(makeCanvasNodes(project));
+        setNodes(makeCanvasNodes(projectRef.current));
         setConnections(DEFAULT_CONNECTIONS);
         setSelectedId("image-main");
       }
+      setUndoStack([]);
+      setRedoStack([]);
+      setHistory(DEFAULT_HISTORY);
+      setLinkSourceId(null);
+      setLinkTargetId(null);
+      setShowVariantCompare(false);
+      setMobileInspectorOpen(false);
+      setZoom(.78);
+      setPan({ x: 38, y: 18 });
       setCanvasReady(true);
     }, 0);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [storageKey, project]);
+  }, [storageKey]);
 
   useEffect(() => {
     if (!canvasReady) return;
@@ -926,8 +961,16 @@ export default function ContentAtlasV4() {
 
   function showNotice(message: string) {
     setNotice(message);
-    window.setTimeout(() => setNotice(""), 2200);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setNotice("");
+    }, 2200);
   }
+
+  useEffect(() => () => {
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+  }, []);
 
   const canvasPoint = useCallback((event: { clientX: number; clientY: number }) => {
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -1176,10 +1219,10 @@ export default function ContentAtlasV4() {
     }
   }
 
-  function fitCanvas() {
+  const fitCanvas = useCallback(() => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const visibleNodes = nodes.filter((node) => node.type !== "frame");
+    const visibleNodes = nodesRef.current.filter((node) => node.type !== "frame");
     if (!visibleNodes.length) return;
     const minX = Math.min(...visibleNodes.map((node) => node.x));
     const minY = Math.min(...visibleNodes.map((node) => node.y));
@@ -1188,13 +1231,13 @@ export default function ContentAtlasV4() {
     const nextZoom = Math.max(.42, Math.min(.9, Math.min((rect.width - 60) / (maxX - minX), (rect.height - 70) / (maxY - minY))));
     setZoom(nextZoom);
     setPan({ x: (rect.width - (maxX - minX) * nextZoom) / 2 - minX * nextZoom, y: (rect.height - (maxY - minY) * nextZoom) / 2 - minY * nextZoom });
-  }
+  }, []);
 
   useEffect(() => {
     if (!canvasReady) return;
     const frameId = window.requestAnimationFrame(() => fitCanvas());
     return () => window.cancelAnimationFrame(frameId);
-  }, [canvasReady, projectId]);
+  }, [canvasReady, fitCanvas, projectId]);
 
   function resetLinks() {
     checkpoint();
@@ -1280,10 +1323,10 @@ export default function ContentAtlasV4() {
   }
 
   return (
-    <main className={styles.app}>
+    <main className={`${styles.app} ${embedded ? "atlas-embedded" : ""} ${embedded && mobileInspectorOpen ? "atlas-inspector-open" : ""}`}>
       <header className={styles.topbar}>
-        <div className={styles.brand}><span className={styles.brandMark}>⬡</span><span><strong>CONTENT ATLAS · V4</strong><small>CANVAS MULTIMÉDIA LOCAL</small></span></div>
-        <div className={styles.projectSelect}><span>PROJET ACTIF</span><select value={projectId} onChange={(event) => { setProjectId(event.target.value); setCanvasReady(false); }} aria-label="Projet actif">{projectOptions.map((item) => <option key={item.projectId} value={item.projectId}>{item.title}</option>)}</select></div>
+        {!embedded ? <div className={styles.brand}><span className={styles.brandMark}>⬡</span><span><strong>CONTENT ATLAS · V4</strong><small>CANVAS MULTIMÉDIA LOCAL</small></span></div> : <div className="atlas-embedded-label">Canvas lié au projet actif</div>}
+        {!embedded ? <div className={styles.projectSelect}><span>PROJET ACTIF</span><select value={projectId} onChange={(event) => { setProjectId(event.target.value); setCanvasReady(false); onNavigate?.({ environment: "atlas", projectId: event.target.value }); }} aria-label="Projet actif">{projectOptions.map((item) => <option key={item.projectId} value={item.projectId}>{item.title}</option>)}</select></div> : null}
         <div className={styles.topTools} role="toolbar" aria-label="Outils du canvas">{TOOL_OPTIONS.map((option) => <button key={option.key} type="button" className={`${styles.topToolButton} ${tool === option.key ? styles.toolActive : ""}`} title={option.label} aria-label={option.label} aria-pressed={tool === option.key} onClick={() => { setTool(option.key); setLinkSourceId(null); setLinkTargetId(null); }}>{option.icon}</button>)}<span className={styles.toolbarDivider} /><button type="button" className={styles.topToolButton} title="Annuler" aria-label="Annuler" disabled={!undoStack.length} onClick={undoCanvas}>↶</button><button type="button" className={styles.topToolButton} title="Rétablir" aria-label="Rétablir" disabled={!redoStack.length} onClick={redoCanvas}>↷</button><span className={styles.topZoomReadout}>{Math.round(zoom * 100)}%</span></div>
         <nav className={styles.topActions} aria-label="Actions du canvas"><span className={styles.localStatus}><i /> Local · privé</span><button type="button" className={styles.searchButton} onClick={() => showNotice("Recherche locale : utilise les cartes du canvas.")} aria-label="Rechercher">⌕ <span>Rechercher</span><kbd>⌘ K</kbd></button><button type="button" className={styles.helpButton} onClick={() => showNotice("Astuce : utilise l’outil main pour déplacer le canvas.")} aria-label="Aide">?</button><button type="button" className={styles.shareButton} onClick={shareCanvas}>♧ Partager</button></nav>
       </header>
@@ -1300,7 +1343,7 @@ export default function ContentAtlasV4() {
           ) : (
             <div className={styles.libraryPanel}>{LIBRARY_GROUPS.map((group) => <div key={group.title} className={styles.libraryGroup}><div className={styles.libraryGroupTitle}>{group.title}<span>⌄</span></div>{group.items.map((item) => <button key={item.type} type="button" className={styles.libraryItem} onClick={() => addLibraryNode(item.type)}><span className={`${styles.libraryIcon} ${NODE_TONE[item.type]}`}>{item.icon}</span><span>{item.label}</span><small>＋</small></button>)}</div>)}<div className={styles.libraryHint}>Glisse ou clique sur un bloc pour l’ajouter au canvas.</div></div>
           )}
-          <div className={styles.leftFooter}><span><i /> Projet chargé depuis D1</span><small>Canvas enregistré localement · 0 €</small><a href="/v3">← Arbre de pensée V3</a><a href="/v2">← Studio de production V2</a></div>
+          <div className={styles.leftFooter}><span><i /> Projet chargé depuis D1</span><small>Canvas enregistré localement · 0 €</small>{onNavigate ? <><button type="button" onClick={() => onNavigate({ environment: "idea", projectId, ideaId: project.origin?.ideaId || "" })}>← Arbre de pensée V3</button><button type="button" onClick={() => onNavigate({ environment: "production", projectId })}>← Studio de production V2</button></> : <><a href="/v3">← Arbre de pensée V3</a><a href="/v2">← Studio de production V2</a></>}</div>
         </aside>
 
         <section className={styles.canvasArea} ref={canvasRef} onPointerDown={handleCanvasPointerDown} onPointerMove={handleCanvasPointerMove} onPointerUp={handleCanvasPointerUp} onPointerCancel={handleCanvasPointerUp} onWheel={handleWheel} aria-label="Canvas infini Content Atlas V4">
@@ -1316,12 +1359,12 @@ export default function ContentAtlasV4() {
             </svg>
             {nodes.map((node) => <NodeCard key={node.id} node={node} selected={selectedId === node.id} onPointerDown={handleNodePointerDown} onResizeStart={handleNodeResizeStart} onKeyDown={handleNodeKeyDown} onVariantSelect={handleVariantSelect} />)}
           </div>
-          <div className={styles.canvasControls}><MiniMap nodes={nodes} /><div className={styles.zoomControls}><button type="button" onClick={() => setTool("hand")} title="Déplacer le canvas" aria-label="Déplacer le canvas">✋</button><button type="button" onClick={() => setZoom((current) => Math.max(.42, current - .08))} aria-label="Réduire le zoom">−</button><strong>{Math.round(zoom * 100)}%</strong><button type="button" onClick={() => setZoom((current) => Math.min(1.2, current + .08))} aria-label="Augmenter le zoom">＋</button><button type="button" onClick={fitCanvas} title="Ajuster le canvas" aria-label="Ajuster le canvas">⛶</button><button type="button" onClick={resetLinks} title="Réinitialiser les liens" aria-label="Réinitialiser les liens">↻</button></div></div>
+          <div className={styles.canvasControls}><MiniMap nodes={nodes} /><div className={styles.zoomControls}><button type="button" onClick={() => setTool("hand")} title="Déplacer le canvas" aria-label="Déplacer le canvas">✋</button><button type="button" onClick={() => setZoom((current) => Math.max(.42, current - .08))} aria-label="Réduire le zoom">−</button><strong>{Math.round(zoom * 100)}%</strong><button type="button" onClick={() => setZoom((current) => Math.min(1.2, current + .08))} aria-label="Augmenter le zoom">＋</button><button type="button" onClick={fitCanvas} title="Ajuster le canvas" aria-label="Ajuster le canvas">⛶</button><button type="button" onClick={resetLinks} title="Réinitialiser les liens" aria-label="Réinitialiser les liens">↻</button>{embedded ? <button type="button" onClick={() => setMobileInspectorOpen((current) => !current)} title="Afficher l’inspecteur" aria-label={mobileInspectorOpen ? "Fermer l’inspecteur" : "Afficher l’inspecteur"}>{mobileInspectorOpen ? "×" : "⌁"}</button> : null}</div></div>
           <div className={styles.canvasFooter}><span><i /> {nodes.filter((node) => node.type !== "frame").length} cartes · {connections.length} liens</span><span>⌘ K · rechercher</span></div>
         </section>
 
         <aside className={styles.inspector} aria-label="Inspecteur de l’objet sélectionné">
-          <div className={styles.inspectorTabs}><button type="button" className={inspectorTab === "details" ? styles.tabActive : ""} onClick={() => setInspectorTab("details")}>DÉTAILS</button><button type="button" className={inspectorTab === "links" ? styles.tabActive : ""} onClick={() => setInspectorTab("links")}>LIENS <b>{selectedConnections.length}</b></button><button type="button" className={inspectorTab === "history" ? styles.tabActive : ""} onClick={() => setInspectorTab("history")}>HISTORIQUE</button></div>
+          <div className={styles.inspectorTabs}><button type="button" className={inspectorTab === "details" ? styles.tabActive : ""} onClick={() => setInspectorTab("details")}>DÉTAILS</button><button type="button" className={inspectorTab === "links" ? styles.tabActive : ""} onClick={() => setInspectorTab("links")}>LIENS <b>{selectedConnections.length}</b></button><button type="button" className={inspectorTab === "history" ? styles.tabActive : ""} onClick={() => setInspectorTab("history")}>HISTORIQUE</button>{embedded ? <button type="button" onClick={() => setMobileInspectorOpen(false)} aria-label="Fermer l’inspecteur">×</button> : null}</div>
           {selectedNode ? (
             inspectorTab === "details" ? (
               <div className={styles.inspectorContent}>

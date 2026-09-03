@@ -1,5 +1,6 @@
 import { RENOVATION_VIDEO_ASSETS } from "./renovation-video-prompts.ts";
 import { emptyWorkflow, parseWorkflow, parseOrigin, type ProductionWorkflow, type ProjectOrigin } from "./production-workflow.ts";
+import { parseVideoComparisonProject, type VideoComparisonProject } from "./video-comparison.ts";
 
 export type ProductionStageId =
   | "idea"
@@ -87,6 +88,8 @@ export type ContentProductionProject = {
   voiceNote: string;
   voiceChecks: Record<string, boolean>;
   capcutNote: string;
+  /** Optional preparation record for a two-video comparison edited manually in CapCut. */
+  comparison: VideoComparisonProject | null;
   qualityChecks: Record<string, boolean>;
   publicationChannel: string;
   publicationNote: string;
@@ -207,6 +210,7 @@ export function makeDefaultProductionProject(): ContentProductionProject {
     voiceNote: "Voix off calme, phrases courtes, sous-titres relus dans CapCut. Utiliser uniquement une musique autorisée.",
     voiceChecks: Object.fromEntries(PRODUCTION_VOICE_CHECKS.map((label) => [label, false])),
     capcutNote: "Assembler les clips image-vers-vidéo dans CapCut en 9:16, ajouter voix, sous-titres et musique sous licence. Export manuel.",
+    comparison: null,
     qualityChecks: {
       "Format 9:16 et durée contrôlés": false,
       "Voix et sous-titres relus": false,
@@ -245,6 +249,7 @@ export function makeBlankProductionProject(projectId: string, title: string): Co
     voiceNote: "",
     voiceChecks: Object.fromEntries(PRODUCTION_VOICE_CHECKS.map((label) => [label, false])),
     capcutNote: "",
+    comparison: null,
     qualityChecks: Object.fromEntries(Object.keys(defaults.qualityChecks).map((label) => [label, false])),
     publicationChannel: "",
     publicationNote: "",
@@ -429,6 +434,7 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     rights: typeof value.rights === "string" && RIGHTS_CHOICES.has(value.rights as RightsChoice) ? value.rights as RightsChoice : defaults.rights,
     qualityChecks: mergeBooleanRecord(defaults.qualityChecks, value.qualityChecks),
     voiceChecks: mergeBooleanRecord(defaults.voiceChecks, value.voiceChecks),
+    comparison: parseVideoComparisonProject(value.comparison),
     scenes,
     assets,
     stages,

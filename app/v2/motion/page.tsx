@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
-import MotionStudio from "../../components/motion-studio";
-import { requireChatGPTUser } from "../../chatgpt-auth";
+import { redirectLegacy } from "../../studio/legacy-redirect";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -8,10 +7,6 @@ export const metadata: Metadata = {
   description: "Créer, prévisualiser et exporter des animations motion design localement, sans abonnement ni token.",
 };
 
-export default async function V2MotionPage() {
-  await requireChatGPTUser("/v2/motion");
-  // Motion Studio is deliberately a full-screen workspace: the reference tool
-  // has its own chrome, library, canvas and inspector. Keeping the route under
-  // /v2 preserves the product area without wrapping the tool in the V2 shell.
-  return <main className="motion-studio-page"><MotionStudio /></main>;
+export default async function V2MotionPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  return redirectLegacy("motion", searchParams);
 }

@@ -1,6 +1,6 @@
 export const auditTitle = "Trois espaces, une seule chaîne de données";
 export const auditDate = "31 août 2026";
-export const auditSummary = "Conserver l’Arbre de pensée, le Studio et le Deck, mais leur donner des identités, des règles et une sauvegarde communes. Aujourd’hui, ils partagent surtout une intention visuelle et des liens de navigation.";
+export const auditSummary = "Audit initial et suivi de correction : l’Arbre de pensée, le Studio et le Deck partagent désormais le même projet dans un parcours local unifié, avec des règles de sauvegarde communes. Les limites restantes concernent surtout les médias binaires locaux, les générations externes et le montage manuel.";
 
 export const findings = [
   {
@@ -212,7 +212,7 @@ export const sections: AuditSection[] = [
       "Dix tests existants ciblés ont réussi : six sur le domaine/graphe, deux sur les contrats de projets et deux sur la démonstration du Deck. Les tests de contrat vérifient surtout la présence de code et de libellés ; ils ne prouvent pas une communication entre pages.",
       "Cinq comportements ont été reproduits en exécutant les fonctions extraites du code sur des données temporaires en mémoire : animation prête sans vidéo, CapCut prêt sans vidéo, validation animation conservée après changement de script, perte d’un titre dans une fusion concurrente et suppression des nouveaux champs par le parseur.",
       "La route locale du Studio a répondu HTTP 200. Aucun projet métier n’a été modifié pour les vérifications. Pas de test de génération externe, pas de montage CapCut, pas de test de restauration ou de synchronisation distante, pas de parcours navigateur de bout en bout. Les risques de panne, de concurrence et d’isolation sont donc distingués des comportements effectivement reproduits.",
-      "Le livrable ajouté est cette analyse avec ses accès de navigation et ses exports. La mise en commun des données décrite ici reste à réaliser. Aucun service payant, abonnement ou dépendance n’a été ajouté."
+      "Le livrable ajouté est cette analyse avec ses accès de navigation et ses exports. Le raccordement du projet, des scènes, des prompts et des retours est maintenant disponible dans le Studio unifié ; les médias binaires restent locaux et les générations externes ainsi que le montage CapCut restent manuels. Aucun service payant, abonnement ou dépendance n’a été ajouté."
     ]
   }
 ];
