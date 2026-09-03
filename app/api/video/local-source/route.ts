@@ -1,7 +1,6 @@
-import { ProductionError } from "../../../../domain/production-workflow";
-import { localMedia } from "../../../../server/production-media";
-import { requireRequestUser } from "../../../../server/request-user";
-import { productionFailure } from "../../../../server/production-http";
+import { ProductionError } from "../../../domain/production-workflow";
+import { localMedia } from "../../../server/production-media";
+import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +26,8 @@ export async function GET(request: Request) {
       headers: response.headers,
     });
   } catch (error) {
-    return productionFailure(error);
+    if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
+    if (error instanceof ProductionError) return Response.json({ error: error.message }, { status: error.status });
+    return Response.json({ error: "Le fichier local n’est pas disponible. Lancez le projet avec pnpm run dev." }, { status: 503 });
   }
 }

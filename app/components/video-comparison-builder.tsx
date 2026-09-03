@@ -225,6 +225,10 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate }: {
     return `/api/video/local-source?key=${role}`;
   }
 
+  function previewDownloadUrl(value: string): string {
+    return value.startsWith("/api/video/local-source") ? `${value}&download=1` : value;
+  }
+
   function renderSource(role: SourceRole) {
     const source = role === "a" ? currentDraft.sourceA : currentDraft.sourceB;
     const matches = role === "a" ? registryMatches.a : registryMatches.b;
@@ -250,7 +254,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate }: {
         <label>Fichier local / chemin indiqué<textarea value={source.localPath} onChange={(event) => updateSource(role, { localPath: event.target.value })} rows={2} /></label>
         <label className="comparison-file-picker">Charger un aperçu local (optionnel)<input type="file" accept="video/*,.mp4" onChange={(event) => handleFile(role, event.target.files?.[0])} /></label>
         <div className="comparison-source-meta"><span>{source.fileName || "Nom de fichier à renseigner"}</span><span>{source.width && source.height ? `${source.width}×${source.height}` : "dimensions à contrôler"}</span><span>{source.durationSeconds ? `${source.durationSeconds} s` : "durée à contrôler"}</span></div>
-        {previewSource && !previewFailed ? <div className="comparison-source-preview-wrap"><video className="comparison-source-preview" src={previewSource} controls muted playsInline onLoadedMetadata={(event) => updateVideoMetadata(role, event)} onError={() => setPreviewErrors((current) => ({ ...current, [role]: true }))} /><a className="comparison-source-download" href={`${previewSource}&download=1`} download>Ouvrir / télécharger depuis l’interface ↗</a></div> : <div className="comparison-source-empty">{previewFailed ? "L’aperçu local n’a pas pu être ouvert. Choisis le MP4 ci-dessous pour le charger dans le navigateur." : "Choisis le MP4 pour voir l’aperçu ici."}</div>}
+        {previewSource && !previewFailed ? <div className="comparison-source-preview-wrap"><video className="comparison-source-preview" src={previewSource} controls muted playsInline onLoadedMetadata={(event) => updateVideoMetadata(role, event)} onError={() => setPreviewErrors((current) => ({ ...current, [role]: true }))} /><a className="comparison-source-download" href={previewDownloadUrl(previewSource)} download>Ouvrir / télécharger depuis l’interface ↗</a></div> : <div className="comparison-source-empty">{previewFailed ? "L’aperçu local n’a pas pu être ouvert. Choisis le MP4 ci-dessous pour le charger dans le navigateur." : "Choisis le MP4 pour voir l’aperçu ici."}</div>}
         <label>Notes de provenance<textarea value={source.notes} onChange={(event) => updateSource(role, { notes: event.target.value })} rows={2} /></label>
         <div className={`comparison-registry ${matches.length || source.usageStatus !== "à étudier" ? "has-match" : ""}`}>
           <strong>{matches.length ? `Déjà retrouvée dans ${matches.length} projet${matches.length > 1 ? "s" : ""}` : source.usageStatus === "à étudier" ? "Pas encore retrouvée dans un autre projet" : `Statut enregistré : ${source.usageStatus}`}</strong>

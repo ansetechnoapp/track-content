@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 
 import { handleProductionMedia } from "./production-media-service.mjs";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import ffmpegStatic from "ffmpeg-static";
@@ -232,8 +233,12 @@ async function serveLocalComparisonSource(request, response) {
       .on("error", () => response.destroy())
       .pipe(response);
   } catch (error) {
-    response.writeHead(error?.code === "ENOENT" ? 404 : 500, { "Content-Type": "application/json" });
-    response.end(JSON.stringify({ error: "Le fichier local est introuvable." }));
+    if (!response.headersSent) {
+      response.writeHead(error?.code === "ENOENT" ? 404 : 500, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ error: "Le fichier local est introuvable." }));
+    } else {
+      response.destroy();
+    }
   }
   return true;
 }
