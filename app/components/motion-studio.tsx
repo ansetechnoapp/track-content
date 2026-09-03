@@ -46,8 +46,10 @@ type MotionDraft = {
 
 type MotionMediaDraft = {
   imageFile?: File;
+  videoFile?: File;
   audioFile?: File;
   imageName?: string;
+  videoName?: string;
   audioName?: string;
 };
 
@@ -154,6 +156,10 @@ const HOUSE_BEATS: HouseBeat[] = [
 ];
 
 const HOUSE_MOTION_PROMPT = `Vidéo verticale 9:16, durée exacte 5 secondes, 30 fps, motion graphics 2D premium sur fond sombre bleu nuit avec grille discrète et halos cyan / rose. Un pictogramme de maison minimaliste blanc, dans un carré arrondi rose, démarre à gauche à 00:00.00 et se déplace régulièrement vers le centre entre 00:00.80 et 00:01.80 avec une légère inertie réaliste, sans tremblement. À 00:01.80, un pictogramme de femme marche depuis la droite vers la maison entre 00:01.80 et 00:03.00 ; silhouette simple, veste corail, aucun visage détaillé, aucune nouvelle personne. Entre 00:03.00 et 00:04.20, le texte « UNE MAISON » arrive par glissement vertical puis « QUI BOUGE. » s’écrit par révélation mot par mot, blanc cassé avec un mot accentué en cyan. De 00:04.20 à 00:05.00, tous les éléments se stabilisent, la ligne de trajectoire pulse une seule fois et le cadre respire légèrement. Caméra fixe, composition centrée, mouvements propres synchronisés, easing fluide, profondeur légère, lisibilité mobile. Interdit : morphing, mains ou visages déformés, personnages ou objets supplémentaires, changements de vêtements ou de décor, mouvements brusques, coupe, zoom caméra agressif, texte parasite, sous-titres, logo, watermark ou rénovation instantanée.`;
+
+const HOUSE_VIDEO_TEXT_TOP = "LAQUELLE CHOISIRIEZ-VOUS POUR VIVRE ?";
+const HOUSE_VIDEO_TEXT_BOTTOM = "COMBIEN PENSEZ-VOUS QUE CES CONSTRUCTIONS VALENT ?";
+const HOUSE_VIDEO_MOTION_PROMPT = `À partir d’une vidéo source réelle montrant une femme qui compare deux maisons différentes, conserver exactement la vraie femme, son visage naturel, ses mains, ses vêtements, les deux architectures, la piscine, le jardin, le chemin et la lumière originale. Produire une vidéo verticale 9:16 de 5 secondes à 30 fps en utilisant les 5 premières secondes de la source. De 00:00.00 à 00:00.35, laisser apparaître le plan réel avec un léger fondu depuis le noir. De 00:00.35 à 00:02.45, afficher uniquement le texte « LAQUELLE CHOISIRIEZ-VOUS POUR VIVRE ? » dans une zone sombre translucide en haut, avec une entrée par glissement vertical, opacité 0 % vers 100 % et easing doux. De 00:02.45 à 00:02.75, garder la femme et les deux maisons parfaitement lisibles avec une respiration de caméra très légère. De 00:02.75 à 00:05.00, afficher uniquement le texte « COMBIEN PENSEZ-VOUS QUE CES CONSTRUCTIONS VALENT ? » dans une zone sombre translucide en bas, avec une révélation gauche-droite et une stabilisation avant la fin. Masquer proprement les éventuels textes déjà incrustés dans la vidéo source avant d’ajouter ces overlays afin qu’il n’y ait jamais de doublon. Ne modifier ni la femme ni les maisons ; conserver une image réaliste, une perspective stable, des mouvements de caméra très lents, des ombres cohérentes et une excellente lisibilité mobile. Interdit : autre texte, étiquette A/B, prix, logo, watermark, sous-titre, nouveau personnage, nouvelle maison, morphing, visage ou mains déformés, changement de vêtements, changement de décor, zoom agressif, tremblement, coupe brutale, objet ajouté ou disparition artificielle.`;
 
 function defaultValues(sequence: Sequence): Record<string, string> {
   const base: Record<string, string> = {
@@ -304,6 +310,23 @@ function LocalImage({ src, alt, className }: { src: string; alt: string; classNa
   return <img src={src} alt={alt} className={className} />;
 }
 
+async function loadVideoForExport(src: string): Promise<HTMLVideoElement> {
+  const video = document.createElement("video");
+  video.src = src;
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  await new Promise<void>((resolve, reject) => {
+    const onLoaded = () => { video.removeEventListener("error", onError); resolve(); };
+    const onError = () => { video.removeEventListener("loadeddata", onLoaded); reject(new Error("video-load")); };
+    video.addEventListener("loadeddata", onLoaded, { once: true });
+    video.addEventListener("error", onError, { once: true });
+    video.load();
+  });
+  await video.play().catch(() => undefined);
+  return video;
+}
+
 function formatSeconds(value: number) {
   return `${value.toFixed(1)} s`;
 }
@@ -353,6 +376,8 @@ export default function MotionStudio({
   const [exporting, setExporting] = useState(false);
   const [message, setMessage] = useState("Prêt à animer");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoName, setVideoName] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioName, setAudioName] = useState<string | null>(null);
   const storageReadyRef = useRef(false);
@@ -470,6 +495,10 @@ export default function MotionStudio({
   }, [imageUrl]);
 
   useEffect(() => () => {
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+  }, [videoUrl]);
+
+  useEffect(() => () => {
     if (audioUrl) URL.revokeObjectURL(audioUrl);
   }, [audioUrl]);
 
@@ -485,6 +514,8 @@ export default function MotionStudio({
     applyDraft(sceneDrafts[key] || defaultDraft(nextSequence));
     const media = sceneMedia[key];
     setImageUrl(media?.imageFile ? URL.createObjectURL(media.imageFile) : null);
+    setVideoUrl(media?.videoFile ? URL.createObjectURL(media.videoFile) : null);
+    setVideoName(media?.videoName || null);
     setAudioUrl(media?.audioFile ? URL.createObjectURL(media.audioFile) : null);
     setAudioName(media?.audioName || null);
     setActiveTab("editor");
@@ -499,6 +530,8 @@ export default function MotionStudio({
     setFormat("9:16");
     setMontage([nextSequence.key]);
     setImageUrl(null);
+    setVideoUrl(null);
+    setVideoName(null);
     setAudioUrl(null);
     setAudioName(null);
     setActiveTab("editor");
@@ -523,6 +556,26 @@ export default function MotionStudio({
     setSceneMedia((current) => ({ ...current, [selectedKey]: { ...current[selectedKey], imageFile: file, imageName: file.name } }));
     setImageUrl(URL.createObjectURL(file));
     setMessage(`Image « ${file.name} » chargée localement`);
+  }
+
+  function selectVideo(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setSceneMedia((current) => ({ ...current, [selectedKey]: { ...current[selectedKey], videoFile: file, videoName: file.name } }));
+    setVideoUrl(URL.createObjectURL(file));
+    setVideoName(file.name);
+    if (selectedKey === "house-5s-pro") {
+      setDuration(5);
+      setValues((current) => ({
+        ...current,
+        eyebrow: "",
+        headline: `${HOUSE_VIDEO_TEXT_TOP} / ${HOUSE_VIDEO_TEXT_BOTTOM}`,
+        support: "",
+        label: "",
+      }));
+    }
+    setMessage(`Vidéo réelle « ${file.name} » chargée localement`);
   }
 
   function selectAudio(event: ChangeEvent<HTMLInputElement>) {
@@ -552,6 +605,8 @@ export default function MotionStudio({
         setSceneDrafts((current) => ({ ...current, [nextKey]: draft }));
         applyDraft(draft);
         setImageUrl(null);
+        setVideoUrl(null);
+        setVideoName(null);
         setAudioUrl(null);
         setAudioName(null);
         const importedMontage = Array.isArray(payload.montage) ? payload.montage.flatMap((item) => isRecord(item) && typeof item.key === "string" && SEQUENCE_MAP.has(item.key) ? [item.key] : []).slice(0, 100) : [];
@@ -595,7 +650,8 @@ export default function MotionStudio({
       sequence: { ...selectedSequence, values, duration, styleVariant },
       visual: { palette: palette.name, font, backgroundMode, backgroundColor, accentColor, secondaryColor, transparent, animationMode, intensity },
       montage: montage.map((key) => ({ ...SEQUENCE_MAP.get(key), duration: SEQUENCE_MAP.get(key)?.duration })),
-      prompt: selectedKey === "house-5s-pro" ? HOUSE_MOTION_PROMPT : undefined,
+      prompt: selectedKey === "house-5s-pro" ? (videoUrl ? HOUSE_VIDEO_MOTION_PROMPT : HOUSE_MOTION_PROMPT) : undefined,
+      videoFile: videoName,
       audioFile: audioName,
       exportedAt: new Date().toISOString(),
     };
@@ -604,8 +660,9 @@ export default function MotionStudio({
   }
 
   async function copyHouseMotionPrompt() {
+    const prompt = videoUrl ? HOUSE_VIDEO_MOTION_PROMPT : HOUSE_MOTION_PROMPT;
     try {
-      await navigator.clipboard.writeText(HOUSE_MOTION_PROMPT);
+      await navigator.clipboard.writeText(prompt);
       setMessage("Prompt vidéo 5 s copié");
     } catch {
       setMessage("Copie indisponible · utilisez Télécharger le prompt");
@@ -613,7 +670,8 @@ export default function MotionStudio({
   }
 
   function downloadHouseMotionPrompt() {
-    downloadBlob(new Blob([HOUSE_MOTION_PROMPT], { type: "text/plain;charset=utf-8" }), "prompt-maison-motion-5s.txt");
+    const prompt = videoUrl ? HOUSE_VIDEO_MOTION_PROMPT : HOUSE_MOTION_PROMPT;
+    downloadBlob(new Blob([prompt], { type: "text/plain;charset=utf-8" }), "prompt-maison-motion-5s.txt");
     setMessage("Prompt vidéo 5 s téléchargé");
   }
 
@@ -635,6 +693,17 @@ export default function MotionStudio({
       exportConfiguration();
       setMessage("Canvas indisponible · configuration exportée");
       return;
+    }
+    let sourceVideo: HTMLVideoElement | null = null;
+    const exportVideo = activeTab === "editor" && selectedKey === "house-5s-pro" ? videoUrl : null;
+    if (exportVideo) {
+      try {
+        sourceVideo = await loadVideoForExport(exportVideo);
+      } catch {
+        setExporting(false);
+        setMessage("Vidéo réelle illisible · export annulé");
+        return;
+      }
     }
     if (typeof canvas.captureStream !== "function" || (typeof MediaRecorder.isTypeSupported === "function" && !MediaRecorder.isTypeSupported("video/webm"))) {
       setExporting(false);
@@ -703,7 +772,11 @@ export default function MotionStudio({
           cursor += entry.duration;
         }
         const progress = Math.min(1, Math.max(0, (elapsed - cursor) / currentEntry.duration));
-        drawExportFrame(context, canvas.width, canvas.height, progress, currentEntry.sequence, currentEntry.values, palette, accentColor, secondaryColor, font, backgroundMode, backgroundColor, animationMode, intensity, transparent);
+        if (sourceVideo && currentEntry.sequence.key === "house-5s-pro") {
+          drawHouseVideoFrame(context, canvas.width, canvas.height, progress, sourceVideo, accentColor, secondaryColor, font);
+        } else {
+          drawExportFrame(context, canvas.width, canvas.height, progress, currentEntry.sequence, currentEntry.values, palette, accentColor, secondaryColor, font, backgroundMode, backgroundColor, animationMode, intensity, transparent);
+        }
         if (capturedElapsed >= recordingDuration) {
           recorder.stop();
           resolve();
@@ -714,6 +787,7 @@ export default function MotionStudio({
       window.requestAnimationFrame(draw);
     });
     await recorderStopped;
+    sourceVideo?.pause();
     audioElement?.pause();
     await audioContext?.close();
     stream.getTracks().forEach((track) => track.stop());
@@ -747,7 +821,7 @@ export default function MotionStudio({
           <div className={`motion-canvas-wrap format-${format.replace(":", "-")}`}><div className={`motion-canvas motion-background-${backgroundMode} ${isPlaying ? "is-playing" : ""}`} key={previewNonce} style={{ background: transparent ? "transparent" : backgroundMode === "solid" ? backgroundColor : backgroundMode === "gradient" ? `radial-gradient(circle at 72% 35%, ${secondaryColor}55, transparent 38%), radial-gradient(circle at 26% 68%, ${accentColor}45, transparent 44%), ${backgroundColor}` : "transparent" }}>
             {imageUrl ? <LocalImage className="motion-canvas-image" src={imageUrl} alt="Aperçu importé dans la scène" /> : null}
             <div className="motion-canvas-grid" /><div className="motion-orb motion-orb-a" style={{ background: accentColor }} /><div className="motion-orb motion-orb-b" style={{ background: secondaryColor }} />
-            <div className={`motion-art motion-animation-${animationMode} motion-style-${styleVariant}`} style={{ "--motion-accent": accentColor, "--motion-secondary": secondaryColor } as CSSProperties}>{renderPreview(selectedSequence, values, items, accentColor, secondaryColor, imageUrl)}</div>
+            <div className={`motion-art motion-animation-${animationMode} motion-style-${styleVariant}`} style={{ "--motion-accent": accentColor, "--motion-secondary": secondaryColor } as CSSProperties}>{renderPreview(selectedSequence, values, items, accentColor, secondaryColor, imageUrl, videoUrl)}</div>
             <div className="motion-canvas-corner top-left">{format}</div><div className="motion-canvas-corner bottom-right">{selectedSequence.key} · {styleVariant}/6</div>
           </div></div>
           {selectedKey === "house-5s-pro" ? <><HouseMotionTimeline /><HouseMotionPrompt onCopy={() => void copyHouseMotionPrompt()} onDownload={downloadHouseMotionPrompt} /></> : null}
@@ -762,7 +836,7 @@ export default function MotionStudio({
         <section className="motion-inspector-section"><div className="motion-inspector-title"><strong>Style</strong><span>VARIANTE {styleVariant}/6</span></div><div className="motion-style-grid">{[1, 2, 3, 4, 5, 6].map((variant) => <button type="button" key={variant} className={styleVariant === variant ? "active" : ""} onClick={() => setStyleVariant(variant)}><span className={`motion-style-sample sample-${variant}`} /><small>Style {variant}</small></button>)}</div></section>
         <section className="motion-inspector-section"><div className="motion-inspector-title"><strong>Palette</strong><span>{palette.name}</span></div><div className="motion-palette-grid">{PALETTES.map((option, index) => <button type="button" key={option.name} aria-label={`Palette ${option.name}`} className={paletteIndex === index ? "active" : ""} onClick={() => applyPalette(index)}>{option.colors.map((color) => <i key={color} style={{ background: color }} />)}</button>)}</div><div className="motion-color-row"><label>Fond<input type="color" value={backgroundColor} onChange={(event) => setBackgroundColor(event.target.value)} /></label><label>Accent<input type="color" value={accentColor} onChange={(event) => setAccentColor(event.target.value)} /></label><label>Secondaire<input type="color" value={secondaryColor} onChange={(event) => setSecondaryColor(event.target.value)} /></label></div></section>
         <section className="motion-inspector-section"><label className="motion-select-label">Police<select value={font} onChange={(event) => setFont(event.target.value)}>{FONTS.map((option) => <option value={option} key={option}>{option}</option>)}</select></label><label className="motion-select-label">Fond<select value={backgroundMode} onChange={(event) => { const nextMode = event.target.value as BackgroundMode; setBackgroundMode(nextMode); setTransparent(nextMode === "transparent"); }}><option value="gradient">Gradient</option><option value="solid">Couleur pleine</option><option value="transparent">Transparent</option></select></label></section>
-        <section className="motion-inspector-section motion-fields"><div className="motion-inspector-title"><strong>Contenu</strong><span>ÉDITABLE</span></div>{selectedFields.map((field) => <label className="motion-field" key={field.key}><span>{field.label}</span>{field.multiline ? <textarea value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} rows={3} /> : <input value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} />}</label>)}{["house-5s-pro", "image-markers", "before-after", "split-image-text", "card-neon", "card-soft"].includes(selectedKey) ? <label className="motion-upload"><span>▧</span><div><strong>{imageUrl ? "Changer l'image" : "Ajouter une image"}</strong><small>PNG, JPG · traité localement</small></div><input type="file" accept="image/*" onChange={selectImage} /></label> : null}<label className="motion-upload motion-audio-upload"><span>♫</span><div><strong>{audioName || "Ajouter une piste audio"}</strong><small>MP3, WAV · optionnel et local</small></div><input type="file" accept="audio/*" onChange={selectAudio} /></label></section>
+        <section className="motion-inspector-section motion-fields"><div className="motion-inspector-title"><strong>Contenu</strong><span>ÉDITABLE</span></div>{selectedFields.map((field) => <label className="motion-field" key={field.key}><span>{field.label}</span>{field.multiline ? <textarea value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} rows={3} /> : <input value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} />}</label>)}{selectedKey === "house-5s-pro" ? <label className="motion-upload motion-video-upload"><span>▣</span><div><strong>{videoName || "Importer la vidéo réelle"}</strong><small>MP4, WebM · traité localement · 5 s utilisés</small></div><input type="file" accept="video/*" onChange={selectVideo} /></label> : null}{["house-5s-pro", "image-markers", "before-after", "split-image-text", "card-neon", "card-soft"].includes(selectedKey) ? <label className="motion-upload"><span>▧</span><div><strong>{imageUrl ? "Changer l'image" : "Ajouter une image"}</strong><small>PNG, JPG · traité localement</small></div><input type="file" accept="image/*" onChange={selectImage} /></label> : null}<label className="motion-upload motion-audio-upload"><span>♫</span><div><strong>{audioName || "Ajouter une piste audio"}</strong><small>MP3, WAV · optionnel et local</small></div><input type="file" accept="audio/*" onChange={selectAudio} /></label></section>
         <section className="motion-inspector-section"><div className="motion-range-heading"><strong>Durée</strong><output>{formatSeconds(duration)}</output></div><input className="motion-range" type="range" min="1" max="8" step="0.1" value={duration} onChange={(event) => setDuration(Number(event.target.value))} /><div className="motion-range-heading"><strong>Intensité</strong><output>{intensity}%</output></div><input className="motion-range" type="range" min="10" max="100" value={intensity} onChange={(event) => setIntensity(Number(event.target.value))} /><label className="motion-select-label">Mouvement<select value={animationMode} onChange={(event) => setAnimationMode(event.target.value as AnimationMode)}><option value="smooth">Fluide</option><option value="spring">Ressort</option><option value="snappy">Percutant</option><option value="glitch">Glitch</option><option value="reveal">Révélation</option></select></label></section>
         <label className="motion-check-row"><input type="checkbox" checked={transparent} onChange={(event) => { const nextTransparent = event.target.checked; setTransparent(nextTransparent); if (nextTransparent) setBackgroundMode("transparent"); else if (backgroundMode === "transparent") setBackgroundMode("gradient"); }} /><span>Exporter avec fond transparent</span></label>
         <button type="button" className="motion-inspector-export" onClick={() => void exportWebM()} disabled={exporting}>{exporting ? "Création du WebM…" : "Exporter cette séquence"}<span>↗</span></button>
@@ -772,9 +846,11 @@ export default function MotionStudio({
   </section>;
 }
 
-function renderPreview(sequence: Sequence, values: Record<string, string>, items: string[], accent: string, secondary: string, imageUrl: string | null): ReactNode {
+function renderPreview(sequence: Sequence, values: Record<string, string>, items: string[], accent: string, secondary: string, imageUrl: string | null, videoUrl: string | null): ReactNode {
   const key = sequence.key;
-  if (key === "house-5s-pro") return <HouseMotionPreview values={values} accent={accent} secondary={secondary} imageUrl={imageUrl} />;
+  if (key === "house-5s-pro") return videoUrl
+    ? <HouseMotionVideoPreview videoUrl={videoUrl} />
+    : <HouseMotionPreview values={values} accent={accent} secondary={secondary} imageUrl={imageUrl} />;
   if (["versus", "versus-split"].includes(key)) return <div className="motion-versus"><span className="motion-preview-eyebrow">{values.eyebrow}</span><div className="motion-versus-row"><div><b>{values.left}</b><strong>{values.leftValue}</strong></div><span>VS</span><div><b>{values.right}</b><strong>{values.rightValue}</strong></div></div><p>{values.support}</p></div>;
   if (["bar-chart", "line-chart", "stats-chain"].includes(key)) return <div className="motion-data"><span className="motion-preview-eyebrow">{values.eyebrow}</span><strong>{values.headline}</strong><div className={`motion-chart ${key === "line-chart" ? "line" : ""}`}>{[38, 62, 48, 82, 70, 94].map((height, index) => <i key={index} style={{ height: `${height}%`, background: index % 2 ? secondary : accent }} />)}</div><small>{values.support}</small></div>;
   if (["steps", "steps-timeline", "journey", "agenda", "revealed-list", "checklist"].includes(key)) return <div className="motion-steps"><span className="motion-preview-eyebrow">{values.eyebrow}</span><strong>{values.headline}</strong><div className="motion-step-list">{items.map((item, index) => <div key={`${item}-${index}`}><b>{String(index + 1).padStart(2, "0")}</b><span>{item}</span><i style={{ background: index % 2 ? secondary : accent }} /></div>)}</div></div>;
@@ -807,6 +883,16 @@ function HouseMotionPreview({ values, accent, secondary, imageUrl }: { values: R
     </div>
     <div className="motion-house-badge"><span>{values.label}</span><b>00:05</b></div>
     <div className="motion-house-bottom"><span>TRACK / MOTION</span><i /><small>30 FPS · 9:16</small></div>
+  </div>;
+}
+
+function HouseMotionVideoPreview({ videoUrl }: { videoUrl: string }) {
+  return <div className="motion-house-video-preview">
+    <video src={videoUrl} autoPlay loop muted playsInline aria-label="Vidéo réelle des deux maisons et de la femme" />
+    <div className="motion-house-video-scrim motion-house-video-scrim-top" />
+    <div className="motion-house-video-scrim motion-house-video-scrim-bottom" />
+    <p className="motion-house-video-question motion-house-video-question-top">LAQUELLE CHOISIRIEZ-VOUS<br />POUR VIVRE&nbsp;?</p>
+    <p className="motion-house-video-question motion-house-video-question-bottom">COMBIEN PENSEZ-VOUS QUE<br />CES CONSTRUCTIONS VALENT&nbsp;?</p>
   </div>;
 }
 
@@ -850,6 +936,64 @@ function drawExportFrame(context: CanvasRenderingContext2D, width: number, heigh
   context.arc(width * .5, height * .5, Math.min(width, height) * (.26 + intensity / 1000), -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
   context.stroke();
   context.globalAlpha = 1;
+}
+
+function drawHouseVideoFrame(context: CanvasRenderingContext2D, width: number, height: number, progress: number, video: HTMLVideoElement, accent: string, secondary: string, font: string) {
+  context.clearRect(0, 0, width, height);
+  if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+    const scale = Math.max(width / video.videoWidth, height / video.videoHeight);
+    const sourceWidth = width / scale;
+    const sourceHeight = height / scale;
+    const sourceX = (video.videoWidth - sourceWidth) / 2;
+    const sourceY = (video.videoHeight - sourceHeight) / 2;
+    context.drawImage(video, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, width, height);
+  } else {
+    context.fillStyle = "#0b1727";
+    context.fillRect(0, 0, width, height);
+  }
+
+  const topScrim = context.createLinearGradient(0, 0, 0, height * .24);
+  topScrim.addColorStop(0, "rgba(5, 16, 32, .92)");
+  topScrim.addColorStop(.72, "rgba(5, 16, 32, .7)");
+  topScrim.addColorStop(1, "rgba(5, 16, 32, 0)");
+  context.fillStyle = topScrim;
+  context.fillRect(0, 0, width, height * .24);
+
+  const bottomScrim = context.createLinearGradient(0, height * .75, 0, height);
+  bottomScrim.addColorStop(0, "rgba(5, 16, 32, 0)");
+  bottomScrim.addColorStop(.28, "rgba(5, 16, 32, .68)");
+  bottomScrim.addColorStop(1, "rgba(5, 16, 32, .94)");
+  context.fillStyle = bottomScrim;
+  context.fillRect(0, height * .75, width, height * .25);
+
+  const easeOut = (value: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, value)), 3);
+  const topIn = easeOut((progress - .04) / .16);
+  const topOut = 1 - easeOut((progress - .48) / .1);
+  const topAlpha = Math.min(topIn, topOut);
+  const bottomAlpha = easeOut((progress - .52) / .16);
+  const drawQuestion = (lines: string[], y: number, alpha: number, offsetY: number, size: number) => {
+    if (alpha <= 0) return;
+    context.save();
+    context.globalAlpha = Math.min(1, alpha);
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillStyle = "#ffffff";
+    context.shadowColor = "rgba(0, 0, 0, .3)";
+    context.shadowBlur = Math.max(3, width * .008);
+    context.font = `850 ${size}px ${font}`;
+    lines.forEach((line, index) => context.fillText(line, width / 2, y + offsetY + index * size * 1.08));
+    context.restore();
+  };
+  drawQuestion(["LAQUELLE CHOISIRIEZ-VOUS", "POUR VIVRE ?"], height * .075, topAlpha, (1 - topIn) * -height * .025, Math.max(23, width * .05));
+  drawQuestion(["COMBIEN PENSEZ-VOUS QUE", "CES CONSTRUCTIONS VALENT ?"], height * .87, bottomAlpha, (1 - bottomAlpha) * height * .03, Math.max(20, width * .043));
+
+  context.save();
+  context.globalAlpha = .82;
+  context.fillStyle = accent;
+  context.fillRect(width * .08, height * .205, width * .18 * topAlpha, Math.max(3, width * .006));
+  context.fillStyle = secondary;
+  context.fillRect(width * .08, height * .79, width * .18 * bottomAlpha, Math.max(3, width * .006));
+  context.restore();
 }
 
 function drawHouseExportFrame(context: CanvasRenderingContext2D, width: number, height: number, progress: number, values: Record<string, string>, accent: string, secondary: string, font: string, intensity: number) {

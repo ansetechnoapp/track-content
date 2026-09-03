@@ -1383,6 +1383,16 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 .motion-house-badge { position: absolute; z-index: 5; top: 8%; left: 9%; display: flex; gap: 8px; align-items: center; padding: 5px 7px; border: 1px solid rgba(245, 248, 255, .18); border-radius: 4px; background: rgba(8, 11, 20, .55); color: #bac3d2; font-size: 7px; font-weight: 800; letter-spacing: .08em; }
 .motion-house-badge span { color: var(--house-accent); }.motion-house-badge b { color: #eef1f7; font-variant-numeric: tabular-nums; }
 .motion-house-bottom { position: absolute; right: 9%; bottom: 6%; left: 9%; display: flex; gap: 8px; align-items: center; color: #6d7890; font-size: 7px; font-weight: 850; letter-spacing: .12em; }.motion-house-bottom i { height: 1px; flex: 1; background: linear-gradient(90deg, var(--house-accent), transparent); }.motion-house-bottom small { color: #8290a8; font-size: 7px; font-weight: 700; letter-spacing: .08em; }
+.motion-house-video-preview { position: relative; width: 100%; aspect-ratio: 9 / 16; overflow: hidden; background: #071321; }
+.motion-house-video-preview video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.motion-house-video-scrim { position: absolute; right: 0; left: 0; pointer-events: none; }
+.motion-house-video-scrim-top { top: 0; height: 25%; background: linear-gradient(to bottom, rgba(5, 16, 32, .94), rgba(5, 16, 32, .72) 62%, transparent); }
+.motion-house-video-scrim-bottom { bottom: 0; height: 27%; background: linear-gradient(to top, rgba(5, 16, 32, .96), rgba(5, 16, 32, .7) 62%, transparent); }
+.motion-house-video-question { position: absolute; right: 5%; left: 5%; margin: 0; color: #fff; font-family: var(--motion-font); font-size: clamp(11px, 3.1vw, 23px); font-weight: 850; line-height: 1.08; text-align: center; text-shadow: 0 4px 12px rgba(0, 0, 0, .42); }
+.motion-house-video-question-top { top: 5.5%; animation: motion-video-question-top 5s cubic-bezier(.2, .8, .25, 1) both; }
+.motion-house-video-question-bottom { bottom: 5%; font-size: clamp(10px, 2.7vw, 20px); animation: motion-video-question-bottom 5s cubic-bezier(.2, .8, .25, 1) both; }
+.motion-video-upload { border-color: rgba(92, 227, 255, .5); background: rgba(92, 227, 255, .06); }
+.motion-video-upload strong { color: #c5f5ff; }
 .motion-canvas.is-playing .motion-house-object-home { animation: motion-house-travel 5s cubic-bezier(.22, .85, .28, 1) both; }
 .motion-canvas.is-playing .motion-house-object-person { animation: motion-person-walk 5s cubic-bezier(.22, .85, .28, 1) both; }
 .motion-canvas.is-playing .motion-house-copy { animation: motion-house-copy-in 5s cubic-bezier(.2, .8, .25, 1) both; }
@@ -1396,6 +1406,8 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 @keyframes motion-person-walk { 0%, 28% { transform: translateX(18%) translateY(9px); opacity: 0; } 42% { opacity: 1; } 63% { transform: translateX(-28%) translateY(-3px); } 72% { transform: translateX(-34%) translateY(2px); } 82%, 100% { transform: translateX(-42%) translateY(0); } }
 @keyframes motion-house-copy-in { 0%, 51% { transform: translateY(18px); opacity: 0; } 66% { transform: translateY(-3px); opacity: 1; } 76%, 100% { transform: translateY(0); opacity: 1; } }
 @keyframes motion-house-dot { 0%, 35% { transform: scale(.4); opacity: .25; } 64% { transform: scale(1.5); opacity: 1; } 78%, 100% { transform: scale(1); opacity: .8; } }
+@keyframes motion-video-question-top { 0%, 5% { transform: translateY(-22px) scale(.96); opacity: 0; } 14%, 48% { transform: translateY(0) scale(1); opacity: 1; } 58%, 100% { transform: translateY(-5px) scale(.99); opacity: 0; } }
+@keyframes motion-video-question-bottom { 0%, 50% { transform: translateY(22px) scale(.96); opacity: 0; } 64%, 100% { transform: translateY(0) scale(1); opacity: 1; } }
 
 /* The Motion Studio route keeps the V2 URL, but owns the complete viewport like
    the reference product. No V2 sidebar, white shell or card framing belongs
