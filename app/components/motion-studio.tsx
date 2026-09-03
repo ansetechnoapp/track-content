@@ -157,9 +157,9 @@ const HOUSE_BEATS: HouseBeat[] = [
 
 const HOUSE_MOTION_PROMPT = `Vidéo verticale 9:16, durée exacte 5 secondes, 30 fps, motion graphics 2D premium sur fond sombre bleu nuit avec grille discrète et halos cyan / rose. Un pictogramme de maison minimaliste blanc, dans un carré arrondi rose, démarre à gauche à 00:00.00 et se déplace régulièrement vers le centre entre 00:00.80 et 00:01.80 avec une légère inertie réaliste, sans tremblement. À 00:01.80, un pictogramme de femme marche depuis la droite vers la maison entre 00:01.80 et 00:03.00 ; silhouette simple, veste corail, aucun visage détaillé, aucune nouvelle personne. Entre 00:03.00 et 00:04.20, le texte « UNE MAISON » arrive par glissement vertical puis « QUI BOUGE. » s’écrit par révélation mot par mot, blanc cassé avec un mot accentué en cyan. De 00:04.20 à 00:05.00, tous les éléments se stabilisent, la ligne de trajectoire pulse une seule fois et le cadre respire légèrement. Caméra fixe, composition centrée, mouvements propres synchronisés, easing fluide, profondeur légère, lisibilité mobile. Interdit : morphing, mains ou visages déformés, personnages ou objets supplémentaires, changements de vêtements ou de décor, mouvements brusques, coupe, zoom caméra agressif, texte parasite, sous-titres, logo, watermark ou rénovation instantanée.`;
 
-const HOUSE_VIDEO_TEXT_TOP = "LAQUELLE CHOISIRIEZ-VOUS POUR VIVRE ?";
-const HOUSE_VIDEO_TEXT_BOTTOM = "COMBIEN PENSEZ-VOUS QUE CES CONSTRUCTIONS VALENT ?";
-const HOUSE_VIDEO_MOTION_PROMPT = `À partir d’une vidéo source réelle montrant une femme qui compare deux maisons différentes, conserver exactement la vraie femme, son visage naturel, ses mains, ses vêtements, les deux architectures, la piscine, le jardin, le chemin et la lumière originale. Produire une vidéo verticale 9:16 de 5 secondes à 30 fps en utilisant les 5 premières secondes de la source. De 00:00.00 à 00:00.35, laisser apparaître le plan réel avec un léger fondu depuis le noir. De 00:00.35 à 00:02.45, afficher uniquement le texte « LAQUELLE CHOISIRIEZ-VOUS POUR VIVRE ? » dans une zone sombre translucide en haut, avec une entrée par glissement vertical, opacité 0 % vers 100 % et easing doux. De 00:02.45 à 00:02.75, garder la femme et les deux maisons parfaitement lisibles avec une respiration de caméra très légère. De 00:02.75 à 00:05.00, afficher uniquement le texte « COMBIEN PENSEZ-VOUS QUE CES CONSTRUCTIONS VALENT ? » dans une zone sombre translucide en bas, avec une révélation gauche-droite et une stabilisation avant la fin. Masquer proprement les éventuels textes déjà incrustés dans la vidéo source avant d’ajouter ces overlays afin qu’il n’y ait jamais de doublon. Ne modifier ni la femme ni les maisons ; conserver une image réaliste, une perspective stable, des mouvements de caméra très lents, des ombres cohérentes et une excellente lisibilité mobile. Interdit : autre texte, étiquette A/B, prix, logo, watermark, sous-titre, nouveau personnage, nouvelle maison, morphing, visage ou mains déformés, changement de vêtements, changement de décor, zoom agressif, tremblement, coupe brutale, objet ajouté ou disparition artificielle.`;
+const HOUSE_VIDEO_TEXT_TOP = "Laquelle choisiriez-vous pour vivre ?";
+const HOUSE_VIDEO_TEXT_BOTTOM = "Combien pensez-vous que ces constructions valent ?";
+const HOUSE_VIDEO_MOTION_PROMPT = `À partir d’une vidéo source réelle montrant une femme qui compare deux maisons différentes, conserver exactement la vraie femme, son visage naturel, ses mains, ses vêtements, les deux architectures, la piscine, le jardin, le chemin et la lumière originale. Produire une vidéo verticale 9:16 de 5 secondes à 30 fps en utilisant les 5 premières secondes de la source. De 00:00.00 à 00:00.35, laisser apparaître le plan réel avec un léger fondu depuis le noir. De 00:00.35 à 00:02.45, afficher uniquement le texte « Laquelle choisiriez-vous pour vivre ? » dans une zone sombre translucide en haut, avec une entrée par glissement vertical, opacité 0 % vers 100 % et easing doux. De 00:02.45 à 00:02.75, garder la femme et les deux maisons parfaitement lisibles avec une respiration de caméra très légère. De 00:02.75 à 00:05.00, afficher uniquement le texte « Combien pensez-vous que ces constructions valent ? » dans une zone sombre translucide en bas, avec une révélation gauche-droite et une stabilisation avant la fin. Masquer proprement les éventuels textes déjà incrustés dans la vidéo source avant d’ajouter ces overlays afin qu’il n’y ait jamais de doublon. Ne modifier ni la femme ni les maisons ; conserver une image réaliste, une perspective stable, des mouvements de caméra très lents, des ombres cohérentes et une excellente lisibilité mobile. Interdit : autre texte, étiquette A/B, prix, logo, watermark, sous-titre, nouveau personnage, nouvelle maison, morphing, visage ou mains déformés, changement de vêtements, changement de décor, zoom agressif, tremblement, coupe brutale, objet ajouté ou disparition artificielle.`;
 
 function defaultValues(sequence: Sequence): Record<string, string> {
   const base: Record<string, string> = {
@@ -891,8 +891,8 @@ function HouseMotionVideoPreview({ videoUrl }: { videoUrl: string }) {
     <video src={videoUrl} autoPlay loop muted playsInline aria-label="Vidéo réelle des deux maisons et de la femme" />
     <div className="motion-house-video-scrim motion-house-video-scrim-top" />
     <div className="motion-house-video-scrim motion-house-video-scrim-bottom" />
-    <p className="motion-house-video-question motion-house-video-question-top">LAQUELLE CHOISIRIEZ-VOUS<br />POUR VIVRE&nbsp;?</p>
-    <p className="motion-house-video-question motion-house-video-question-bottom">COMBIEN PENSEZ-VOUS QUE<br />CES CONSTRUCTIONS VALENT&nbsp;?</p>
+    <p className="motion-house-video-question motion-house-video-question-top">Laquelle choisiriez-vous<br />pour vivre&nbsp;?</p>
+    <p className="motion-house-video-question motion-house-video-question-bottom">Combien pensez-vous que<br />ces constructions valent&nbsp;?</p>
   </div>;
 }
 
@@ -953,16 +953,16 @@ function drawHouseVideoFrame(context: CanvasRenderingContext2D, width: number, h
   }
 
   const topScrim = context.createLinearGradient(0, 0, 0, height * .24);
-  topScrim.addColorStop(0, "rgba(5, 16, 32, .985)");
-  topScrim.addColorStop(.72, "rgba(5, 16, 32, .9)");
-  topScrim.addColorStop(1, "rgba(5, 16, 32, .38)");
+  topScrim.addColorStop(0, "rgba(5, 16, 32, 1)");
+  topScrim.addColorStop(.72, "rgba(5, 16, 32, .98)");
+  topScrim.addColorStop(1, "rgba(5, 16, 32, .86)");
   context.fillStyle = topScrim;
   context.fillRect(0, 0, width, height * .24);
 
   const bottomScrim = context.createLinearGradient(0, height * .75, 0, height);
-  bottomScrim.addColorStop(0, "rgba(5, 16, 32, .42)");
-  bottomScrim.addColorStop(.28, "rgba(5, 16, 32, .92)");
-  bottomScrim.addColorStop(1, "rgba(5, 16, 32, .99)");
+  bottomScrim.addColorStop(0, "rgba(5, 16, 32, .86)");
+  bottomScrim.addColorStop(.28, "rgba(5, 16, 32, .98)");
+  bottomScrim.addColorStop(1, "rgba(5, 16, 32, 1)");
   context.fillStyle = bottomScrim;
   context.fillRect(0, height * .75, width, height * .25);
 
@@ -984,8 +984,8 @@ function drawHouseVideoFrame(context: CanvasRenderingContext2D, width: number, h
     lines.forEach((line, index) => context.fillText(line, width / 2, y + offsetY + index * size * 1.08));
     context.restore();
   };
-  drawQuestion(["LAQUELLE CHOISIRIEZ-VOUS", "POUR VIVRE ?"], height * .075, topAlpha, (1 - topIn) * -height * .025, Math.max(20, width * .044));
-  drawQuestion(["COMBIEN PENSEZ-VOUS QUE", "CES CONSTRUCTIONS VALENT ?"], height * .87, bottomAlpha, (1 - bottomAlpha) * height * .03, Math.max(18, width * .037));
+  drawQuestion(["Laquelle choisiriez-vous", "pour vivre ?"], height * .075, topAlpha, (1 - topIn) * -height * .025, Math.max(20, width * .044));
+  drawQuestion(["Combien pensez-vous que", "ces constructions valent ?"], height * .87, bottomAlpha, (1 - bottomAlpha) * height * .03, Math.max(18, width * .037));
 
   context.save();
   context.globalAlpha = .82;
