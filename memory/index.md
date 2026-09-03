@@ -19,6 +19,7 @@ Le dossier `memory/` ne contient aucun autre fichier directement à sa racine. L
 |---|---|---|---|
 | 2026-09-03 | CapCut / comparatif A-B | Taille affichée `0.0B`, ouverture impossible, chemins longs, entrée d’index incomplète, doublon et miniature héritée du modèle ; nouveau rythme 61 s avec alternance toutes les 3 s, accroche protégée par une piste basse réellement vide, migration sûre et invalidation des anciens brouillons. | [Compte rendu CapCut du 3 septembre 2026](./2026-09-03/01-capcut-comparatif.md) |
 | 2026-09-03 | Motion design / export local | Ajout du preset maison 5 s avec texte cinétique, trajectoires maison/personnage, timeline de battements, prompt copiable/téléchargeable et marge de capture calibrée ; contrôle FFprobe à 4,962 s sur 5 s visées. | [Compte rendu CapCut du 3 septembre 2026](./2026-09-03/01-capcut-comparatif.md) |
+| 2026-09-04 | Motion design / vidéo réelle | Remplacement de la scène synthétique par la vidéo locale d’une femme comparant deux maisons, masquage des textes gravés, deux questions exactes animées et export WebM 720×1280 contrôlé à 4,981 s. | [Compte rendu vidéo réelle du 4 septembre 2026](./2026-09-04/01-video-reelle-femme-maisons.md) |
 
 ## Format obligatoire d’un compte rendu quotidien
 
