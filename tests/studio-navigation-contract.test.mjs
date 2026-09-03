@@ -16,7 +16,6 @@ test("legacy environment URLs redirect into the unified studio", async () => {
     ["../app/v2/voice/page.tsx", 'tool: "voice"'],
     ["../app/v2/capcut/page.tsx", 'tool: "capcut"'],
     ["../app/v2/guide/page.tsx", 'tool: "guide"'],
-    ["../app/v2/analyse-cto/page.tsx", 'tool: "analyse-cto"'],
   ];
   for (const [path, marker] of paths) {
     const source = await readFile(new URL(path, import.meta.url), "utf8");
@@ -27,7 +26,7 @@ test("legacy environment URLs redirect into the unified studio", async () => {
 
 test("the unified shell owns every environment and keeps the existing tools mounted", async () => {
   const source = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
-  for (const marker of ["ContentThoughtTreeV3", "ContentProductionStudio", "DolaOperationsDeck", "MotionStudio", "ContentAtlasV4", "CapCutSpeechStudio", "VideoCapture", "VoicePolishPanel", "CapCutControlRoom", "CtoAuditReport"]) {
+  for (const marker of ["ContentThoughtTreeV3", "ContentProductionStudio", "DolaOperationsDeck", "MotionStudio", "ContentAtlasV4", "CapCutSpeechStudio", "VideoCapture", "VoicePolishPanel", "CapCutControlRoom"]) {
     assert.match(source, new RegExp(marker));
   }
   assert.match(source, /history\[replace \? "replaceState" : "pushState"\]/);
@@ -35,4 +34,17 @@ test("the unified shell owns every environment and keeps the existing tools moun
   assert.match(source, /visitedTools/);
   assert.match(source, /studio-tool-environments/);
   assert.match(source, /key=\{activeProjectId\}/);
+});
+
+test("the retired CTO analysis is no longer exposed by navigation", async () => {
+  const paths = [
+    "../app/components/unified-studio-shell.tsx",
+    "../app/components/v2-sidebar.tsx",
+    "../app/components/dola-operations-deck.tsx",
+    "../app/components/content-thought-tree-v3.tsx",
+  ];
+  for (const path of paths) {
+    const source = await readFile(new URL(path, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /href="\/v2\/analyse-cto"|label: "Analyse CTO"|tool: "analyse-cto"/);
+  }
 });

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  blankVideoComparisonProject,
   canonicalizeTikTokUrl,
   comparisonToCapCutMarkdown,
   defaultVideoComparisonProject,
@@ -14,6 +15,35 @@ test("le comparateur conserve les deux identifiants TikTok fournis", () => {
   assert.equal(comparison.sourceB.videoId, "7669927547811024141");
   assert.equal(comparison.sourceA.placement, "top");
   assert.equal(comparison.sourceB.placement, "bottom");
+});
+
+test("la timeline par défaut reprend le montage CapCut observé", () => {
+  const comparison = defaultVideoComparisonProject();
+  assert.equal(comparison.targetDurationSeconds, 61);
+  assert.deepEqual(comparison.timeline.map((item) => [item.startSeconds, item.endSeconds, item.layout]), [
+    [0, 5, "text-only"],
+    [5, 8, "split"],
+    [8, 11, "source-a-full"],
+    [11, 14, "split"],
+    [14, 17, "source-b-full"],
+    [17, 20, "split"],
+    [20, 23, "source-a-full"],
+    [23, 26, "split"],
+    [26, 29, "source-b-full"],
+    [29, 32, "split"],
+    [32, 35, "source-a-full"],
+    [35, 38, "split"],
+    [38, 41, "source-b-full"],
+    [41, 44, "split"],
+    [44, 47, "source-a-full"],
+    [47, 50, "split"],
+    [50, 53, "source-b-full"],
+    [53, 61, "text-only"],
+  ]);
+  assert.deepEqual(comparison.timeline.slice(1, -1).map((item) => [item.sourceAStartSeconds, item.sourceBStartSeconds]), [
+    [0, 0], [3, 3], [6, 6], [9, 9], [12, 12], [15, 15], [18, 18], [21, 21],
+    [24, 24], [27, 27], [30, 30], [33, 33], [36, 36], [39, 39], [42, 42], [45, 45],
+  ]);
 });
 
 test("les URLs TikTok sont canoniques et servent de clé de recherche", () => {
@@ -30,6 +60,62 @@ test("la fiche est sérialisable et produit un plan CapCut copiable", () => {
   assert.ok(parsed);
   const markdown = comparisonToCapCutMarkdown(parsed, "Comparatif test");
   assert.match(markdown, /A en haut/);
-  assert.match(markdown, /Checklist manuelle/);
+  assert.match(markdown, /Contrôles après création automatique/);
   assert.match(markdown, /7669927547811024141/);
+});
+
+test("un nouveau comparatif ne réutilise pas accidentellement les sources précédentes", () => {
+  const comparison = blankVideoComparisonProject();
+  assert.equal(comparison.sourceA.canonicalUrl, "");
+  assert.equal(comparison.sourceB.canonicalUrl, "");
+  assert.equal(comparison.sourceA.placement, "top");
+  assert.equal(comparison.sourceB.placement, "bottom");
+  assert.equal(comparison.timeline.length, defaultVideoComparisonProject().timeline.length);
+});
+
+test("les anciennes timelines de référence sont migrées sans toucher aux timelines personnalisées", () => {
+  const legacy = defaultVideoComparisonProject();
+  legacy.targetDurationSeconds = 40;
+  legacy.planStatus = "monté dans CapCut";
+  legacy.capcutProjectPath = "C:\\ancien-brouillon";
+  legacy.capcutDraftId = "ancien-draft";
+  legacy.capcutCreatedAt = "2026-09-02T00:00:00.000Z";
+  legacy.timeline = [
+    { id: "comparison-segment-01", startSeconds: 0, endSeconds: 5, layout: "split", caption: "Accroche · choisir avant la révélation", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "" },
+    { id: "comparison-segment-02", startSeconds: 5, endSeconds: 18, layout: "split", caption: "Comparer les gestes et les contraintes", sourceAStartSeconds: 8, sourceBStartSeconds: 8, note: "" },
+    { id: "comparison-segment-03", startSeconds: 18, endSeconds: 25, layout: "source-a-full", caption: "Plan fort maison A", sourceAStartSeconds: 36, sourceBStartSeconds: 0, note: "" },
+    { id: "comparison-segment-04", startSeconds: 25, endSeconds: 32, layout: "source-b-full", caption: "Plan fort maison B", sourceAStartSeconds: 0, sourceBStartSeconds: 51, note: "" },
+    { id: "comparison-segment-05", startSeconds: 32, endSeconds: 40, layout: "split", caption: "Révélation des estimations", sourceAStartSeconds: 46, sourceBStartSeconds: 66, note: "" },
+  ];
+  const migrated = parseVideoComparisonProject(JSON.parse(JSON.stringify(legacy)));
+  assert.ok(migrated);
+  assert.equal(migrated.targetDurationSeconds, 61);
+  assert.equal(migrated.timeline[0].layout, "text-only");
+  assert.equal(migrated.planStatus, "brouillon");
+  assert.equal(migrated.capcutProjectPath, "");
+  assert.equal(migrated.capcutDraftId, "");
+  assert.equal(migrated.capcutCreatedAt, "");
+
+  legacy.timeline[0].caption = "Personnalisé";
+  const preserved = parseVideoComparisonProject(JSON.parse(JSON.stringify(legacy)));
+  assert.ok(preserved);
+  assert.equal(preserved.targetDurationSeconds, 40);
+  assert.equal(preserved.timeline[0].caption, "Personnalisé");
+
+  const previous = defaultVideoComparisonProject();
+  previous.targetDurationSeconds = 50.833333;
+  previous.timeline = [
+    { id: "comparison-segment-01", startSeconds: 0, endSeconds: 5, layout: "text-only", caption: "Accroche · choisir avant la révélation", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "" },
+    { id: "comparison-segment-02", startSeconds: 5, endSeconds: 10, layout: "split", caption: "Première comparaison", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "" },
+    { id: "comparison-segment-03", startSeconds: 10, endSeconds: 23, layout: "split", caption: "Comparer les gestes et les contraintes", sourceAStartSeconds: 8, sourceBStartSeconds: 8, note: "" },
+    { id: "comparison-segment-04", startSeconds: 23, endSeconds: 30, layout: "source-a-full", caption: "Plan fort maison A", sourceAStartSeconds: 36, sourceBStartSeconds: 0, note: "" },
+    { id: "comparison-segment-05", startSeconds: 30, endSeconds: 37, layout: "source-a-overlay-on-b-full", caption: "A incrustée sur B plein écran", sourceAStartSeconds: 46, sourceBStartSeconds: 51, note: "" },
+    { id: "comparison-segment-06", startSeconds: 37, endSeconds: 38, layout: "source-a-full", caption: "Dernier détail maison A", sourceAStartSeconds: 53, sourceBStartSeconds: 0, note: "" },
+    { id: "comparison-segment-07", startSeconds: 38, endSeconds: 46, layout: "source-b-full", caption: "Dernier détail maison B", sourceAStartSeconds: 0, sourceBStartSeconds: 66, note: "" },
+    { id: "comparison-segment-08", startSeconds: 46, endSeconds: 50.833333, layout: "text-only", caption: "Révélation et appel à l’action", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "" },
+  ];
+  const migratedPrevious = parseVideoComparisonProject(JSON.parse(JSON.stringify(previous)));
+  assert.ok(migratedPrevious);
+  assert.equal(migratedPrevious.targetDurationSeconds, 61);
+  assert.deepEqual(migratedPrevious.timeline.slice(1, 5).map((item) => item.layout), ["split", "source-a-full", "split", "source-b-full"]);
 });

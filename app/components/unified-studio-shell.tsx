@@ -32,7 +32,6 @@ const loadVideoCapture = () => import("./video-capture");
 const loadVoicePolishPanel = () => import("./voice-polish-panel");
 const loadCapCutControlRoom = () => import("./capcut-control-room");
 const loadCapCutSpeechStudio = () => import("./capcut-speech-studio");
-const loadCtoAuditReport = () => import("./cto-audit-report");
 const loadVideoComparisonBuilder = () => import("./video-comparison-builder");
 
 const ContentThoughtTreeV3 = dynamic(loadContentThoughtTreeV3, { ssr: false, loading: StudioModuleLoading });
@@ -44,7 +43,6 @@ const VideoCapture = dynamic(loadVideoCapture, { ssr: false, loading: StudioModu
 const VoicePolishPanel = dynamic(loadVoicePolishPanel, { ssr: false, loading: StudioModuleLoading });
 const CapCutControlRoom = dynamic(loadCapCutControlRoom, { ssr: false, loading: StudioModuleLoading });
 const CapCutSpeechStudio = dynamic(loadCapCutSpeechStudio, { ssr: false, loading: StudioModuleLoading });
-const CtoAuditReport = dynamic(loadCtoAuditReport, { ssr: false, loading: StudioModuleLoading });
 const VideoComparisonBuilder = dynamic(loadVideoComparisonBuilder, { ssr: false, loading: StudioModuleLoading });
 
 type EnvironmentMeta = {
@@ -114,7 +112,6 @@ const TOOL_OPTIONS: Array<{ key: StudioTool; label: string; detail: string }> = 
   { key: "voice", label: "Nettoyage voix off", detail: "Préparer la narration" },
   { key: "capcut", label: "Control Room CapCut", detail: "Piloter le montage manuel" },
   { key: "guide", label: "Guide du parcours", detail: "Comprendre les règles" },
-  { key: "analyse-cto", label: "Analyse CTO", detail: "Audit local du système" },
   { key: "comparison", label: "Comparateur 2 vidéos", detail: "Préparer A/B et planifier CapCut" },
 ];
 
@@ -162,7 +159,6 @@ export default function UnifiedStudioShell() {
         loadVoicePolishPanel(),
         loadCapCutControlRoom(),
         loadCapCutSpeechStudio(),
-        loadCtoAuditReport(),
         loadVideoComparisonBuilder(),
       ]);
     }, 900);
@@ -193,6 +189,11 @@ export default function UnifiedStudioShell() {
             ? "Enregistré dans D1"
             : "Ouverture du registre…";
   const statusClass = localOnlyEnvironment ? "studio-sync-local" : `studio-sync-${workspace.phase}`;
+
+  useEffect(() => {
+    if (search.get("tool") !== "analyse-cto") return;
+    window.history.replaceState(null, "", studioHref({ ...initialRoute, tool: "guide" }));
+  }, [initialRoute, search]);
 
   useEffect(() => {
     const saved = readStudioSession();
@@ -287,8 +288,6 @@ export default function UnifiedStudioShell() {
         return <VoicePolishPanel />;
       case "capcut":
         return <CapCutControlRoom />;
-      case "analyse-cto":
-        return <CtoAuditReport embedded onNavigate={navigate} />;
       case "comparison":
         return <VideoComparisonBuilder projectId={activeProjectId} onNavigate={navigate} />;
       case "guide":

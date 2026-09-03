@@ -37,3 +37,11 @@
 ## Règle de rédaction des prompts vidéo
 
 14 - Tous les prompts vidéo doivent être extrêmement précis et détaillés. Ils doivent décrire clairement la scène de référence, l’identité et la position des personnages, les vêtements et objets à préserver, les actions dans l’ordre avec leur durée et leur rythme, les mouvements de caméra, la continuité entre les images, la physique réaliste et les contraintes de cadrage. Ils doivent aussi préciser les éléments interdits : morphing, visages ou mains déformés, nouveaux personnages ou objets, changements de vêtements ou de décor, mouvements brusques, coupes, texte, logos et rénovations instantanées. Ne jamais utiliser un prompt générique lorsque des détails observables peuvent être indiqués.
+
+## Mémoire opérationnelle obligatoire
+
+15 - La mémoire durable du projet est organisée dans `memory/`. Le seul fichier autorisé directement à la racine de ce dossier est `memory/index.md` ; il constitue le point d’entrée obligatoire pour tout agent. Avant toute action concernant CapCut, l’automatisation vidéo, l’interface de production ou une erreur déjà rencontrée, lire `memory/index.md`, puis le ou les comptes rendus pertinents dans le dossier daté indiqué par l’index.
+
+16 - Les comptes rendus suivent la convention `memory/YYYY-MM-DD/<slug>.md`. Ils doivent consigner les faits observés, la cause confirmée, la résolution appliquée, la prévention à conserver et la validation réalisée. Après une résolution importante, mettre à jour le compte rendu du jour et ajouter une ligne synthétique dans `memory/index.md`. Ne pas créer de nouvelle mémoire à la racine du projet et ne pas réutiliser l’ancien fichier `MEMOIRE_CAPCUT_COMPARATIF.md`.
+
+17 - Quand une mémoire est utile à l’utilisateur, l’interface web doit pointer vers `memory/index.md` et permettre de copier ou télécharger son contenu. Les outils externes et les fichiers locaux servent à l’exécution, mais ne remplacent pas cette mémoire accessible depuis l’interface.

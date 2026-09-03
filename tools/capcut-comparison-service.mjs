@@ -1,0 +1,813 @@
+import { existsSync } from "node:fs";
+import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import ffmpegStatic from "ffmpeg-static";
+
+import { capcutRunning } from "./capcut-control-service.mjs";
+import { defaultCapcutRoots, discoverCapcutProjects, normalizePath } from "./capcut-project-service.mjs";
+
+const TIMELINE_NAMES = new Set(["draft_content.json", "template-2.tmp"]);
+const CAPCUT_ROOT = defaultCapcutRoots()[0] || "";
+const COMPARISON_MEDIA_ROOT = path.join(process.cwd(), "work", "comparison-media");
+const COMPARISON_BACKUP_ROOT = path.join(process.cwd(), "work", "capcut-comparison-backups");
+const CAPCUT_EXECUTABLE_CANDIDATES = [
+  path.join(process.env.LOCALAPPDATA || "", "CapCut", "Apps", "CapCut.exe"),
+  path.join(process.env.LOCALAPPDATA || "", "CapCut", "Apps", "9.3.0.3970", "CapCut.exe"),
+  path.join(process.env.LOCALAPPDATA || "", "CapCut", "Apps", "9.2.0.3931", "CapCut.exe"),
+];
+
+let creationLock = Promise.resolve();
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function finiteNumber(value, fallback = 0) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function inspectVideo(filePath) {
+  const command = process.env.FFMPEG_BIN || ffmpegStatic || "ffmpeg";
+  const result = spawnSync(command, ["-hide_banner", "-i", filePath], { encoding: "utf8", windowsHide: true, timeout: 30_000 });
+  const output = `${result.stdout || ""}\n${result.stderr || ""}`;
+  const durationMatch = output.match(/Duration:\s+(\d+):(\d+):(\d+(?:\.\d+)?)/i);
+  const videoMatch = output.match(/Video:.*?(\d{2,5})x(\d{2,5})/is);
+  const duration = durationMatch ? Number(durationMatch[1]) * 3600 + Number(durationMatch[2]) * 60 + Number(durationMatch[3]) : 0;
+  const media = { duration, width: videoMatch ? Number(videoMatch[1]) : 0, height: videoMatch ? Number(videoMatch[2]) : 0, hasVideo: /Video:/i.test(output), hasAudio: /Audio:/i.test(output) };
+  if (!media.hasVideo || !media.duration) throw new Error(`La vidéo locale ne peut pas être analysée par FFmpeg : ${filePath}`);
+  return media;
+}
+
+function inspectAudio(filePath) {
+  const command = process.env.FFMPEG_BIN || ffmpegStatic || "ffmpeg";
+  const result = spawnSync(command, ["-hide_banner", "-i", filePath], { encoding: "utf8", windowsHide: true, timeout: 30_000 });
+  const output = `${result.stdout || ""}\n${result.stderr || ""}`;
+  const durationMatch = output.match(/Duration:\s+(\d+):(\d+):(\d+(?:\.\d+)?)/i);
+  const duration = durationMatch ? Number(durationMatch[1]) * 3600 + Number(durationMatch[2]) * 60 + Number(durationMatch[3]) : 0;
+  const media = { duration, width: 0, height: 0, hasVideo: /Video:/i.test(output), hasAudio: /Audio:/i.test(output) };
+  if (!media.hasAudio || !media.duration) throw new Error(`Le fichier audio local ne peut pas être analysé par FFmpeg : ${filePath}`);
+  return media;
+}
+
+function microseconds(seconds) {
+  return Math.max(0, Math.round(finiteNumber(seconds) * 1_000_000));
+}
+
+function sourceFilePath(source) {
+  const raw = String(source?.localPath || "").trim();
+  if (!raw || raw.startsWith("Fichier choisi dans le navigateur")) {
+    throw new Error(`Le chemin local de ${source?.label || "la source"} est manquant. Charge le fichier dans l’interface ou renseigne son chemin complet.`);
+  }
+  const resolved = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(process.cwd(), raw);
+  if (!path.extname(resolved)) throw new Error(`Le chemin local de ${source?.label || "la source"} ne désigne pas un fichier vidéo.`);
+  return resolved;
+}
+
+async function requireVideoFile(source) {
+  const filePath = sourceFilePath(source);
+  let info;
+  try { info = await stat(filePath); } catch { throw new Error(`La vidéo locale est introuvable : ${filePath}`); }
+  if (!info.isFile()) throw new Error(`Le chemin local n’est pas un fichier : ${filePath}`);
+  return filePath;
+}
+
+async function requireAudioFile(audio) {
+  const raw = String(audio?.localPath || "").trim();
+  if (!raw || raw.startsWith("Fichier choisi dans le navigateur")) throw new Error("Le chemin local du fichier audio est manquant.");
+  const filePath = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(process.cwd(), raw);
+  let info;
+  try { info = await stat(filePath); } catch { throw new Error(`Le fichier audio local est introuvable : ${filePath}`); }
+  if (!info.isFile()) throw new Error(`Le chemin audio local n’est pas un fichier : ${filePath}`);
+  if (!path.extname(filePath)) throw new Error("Le chemin audio local ne désigne pas un fichier audio.");
+  return filePath;
+}
+
+function capcutNeedsShortPath(filePath) {
+  const value = String(filePath || "");
+  return value.length > 220 || path.basename(value).length > 100 || /[^\x20-\x7e]/.test(value);
+}
+
+async function stageCapcutMedia(sourceMedia, audioMedia = null) {
+  const entries = [
+    ...sourceMedia.map((media, index) => ({ media, name: index === 0 ? "source-a" : "source-b" })),
+    ...(audioMedia ? [{ media: audioMedia, name: "audio" }] : []),
+  ];
+  if (!entries.some(({ media }) => capcutNeedsShortPath(media?.path))) {
+    return { sourceMedia, audioMedia, directory: "" };
+  }
+
+  const directory = path.join(
+    COMPARISON_MEDIA_ROOT,
+    `capcut-${Date.now()}-${randomUUID().slice(0, 8)}`,
+  );
+  await mkdir(directory, { recursive: true });
+  try {
+    const staged = [];
+    for (const { media, name } of entries) {
+      const extension = path.extname(String(media.path || "")) || ".bin";
+      const target = path.join(directory, `${name}${extension.toLowerCase()}`);
+      await cp(media.path, target);
+      staged.push({ ...media, path: target });
+    }
+    return {
+      sourceMedia: staged.slice(0, sourceMedia.length),
+      audioMedia: audioMedia ? staged.at(-1) : null,
+      directory,
+    };
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+function createComparisonCover(projectPath, sourceMedia) {
+  const coverPath = path.join(projectPath, "draft_cover.jpg");
+  const first = sourceMedia?.[0];
+  const second = sourceMedia?.[1];
+  if (!first?.path || !second?.path) return false;
+  const firstTime = Math.max(0, finiteNumber(first.duration) - 8).toFixed(3);
+  const secondTime = Math.max(0, finiteNumber(second.duration) - 3).toFixed(3);
+  const command = process.env.FFMPEG_BIN || ffmpegStatic || "ffmpeg";
+  const filter = [
+    "[0:v]scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setsar=1[top]",
+    "[1:v]scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setsar=1[bottom]",
+    "[top][bottom]vstack=inputs=2,drawbox=y=935:h=50:color=white@0.95:t=fill",
+  ].join(";");
+  const result = spawnSync(command, [
+    "-y", "-ss", firstTime, "-i", first.path,
+    "-ss", secondTime, "-i", second.path,
+    "-filter_complex", filter,
+    "-frames:v", "1", "-q:v", "2", "-update", "1", coverPath,
+  ], { encoding: "utf8", windowsHide: true, timeout: 30_000 });
+  return !result.error && result.status === 0 && existsSync(coverPath);
+}
+
+async function readJson(filePath) {
+  try { return JSON.parse(await readFile(filePath, "utf8")); } catch { return null; }
+}
+
+async function writeJsonAtomic(filePath, value) {
+  const temporary = `${filePath}.track-content-${process.pid}-${Date.now()}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(value)}\n`, "utf8");
+  try {
+    await rename(temporary, filePath);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function timelineFiles(directory) {
+  const files = [];
+  async function visit(current, depth = 0) {
+    if (depth > 4) return;
+    let entries = [];
+    try { entries = await readdir(current, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const candidate = path.join(current, entry.name);
+      if (entry.isDirectory()) await visit(candidate, depth + 1);
+      else if (TIMELINE_NAMES.has(entry.name) && await readJson(candidate)) files.push(candidate);
+    }
+  }
+  await visit(directory);
+  return files;
+}
+
+function videoTracks(data) {
+  return (Array.isArray(data?.tracks) ? data.tracks : []).filter((track) => track && track.type === "video");
+}
+
+function chooseTemplate(projects) {
+  const ranked = projects.map((project) => ({ project, score: 0 })).filter(({ project }) => project.schemaVersion === 360000 && project.appSource === "cc" && project.operatingSystem.toLowerCase() === "windows");
+  for (const item of ranked) {
+    const data = item.project._data;
+    const canvas = data?.canvas_config || {};
+    const tracks = videoTracks(data);
+    if (canvas.width === 1080 && canvas.height === 1920) item.score += 50;
+    if (tracks.length === 2) item.score += 50;
+    if (tracks.every((track) => Array.isArray(track.segments) && track.segments.length > 0)) item.score += 10;
+    if (!item.project.projectPath.includes(".locked")) item.score += 1;
+  }
+  ranked.sort((left, right) => right.score - left.score || left.project.name.localeCompare(right.project.name, "fr"));
+  const selected = ranked[0];
+  if (!selected || selected.score < 100) {
+    throw new Error("Aucun modèle CapCut vertical avec deux pistes vidéo n’a été trouvé. Crée une seule fois un brouillon 1080×1920 à deux pistes, puis relance.");
+  }
+  return selected.project;
+}
+
+function emptyMaterialGroups(materials) {
+  return Object.fromEntries(Object.entries(materials || {}).map(([key, value]) => [key, Array.isArray(value) ? [] : clone(value)]));
+}
+
+function videoMaterial(prototype, source, media, index) {
+  const material = clone(prototype || { type: "video", crop: { upper_left_x: 0, upper_left_y: 0, upper_right_x: 1, upper_right_y: 0, lower_left_x: 0, lower_left_y: 1, lower_right_x: 1, lower_right_y: 1 } });
+  const id = randomUUID().toUpperCase();
+  return {
+    ...material,
+    id,
+    unique_id: "",
+    type: "video",
+    duration: microseconds(media.duration),
+    path: source.path,
+    media_path: "",
+    material_name: source.fileName || path.basename(source.path),
+    width: media.width || source.width || 0,
+    height: media.height || source.height || 0,
+    has_audio: Boolean(media.hasAudio),
+    local_id: "",
+    material_id: "",
+    source: 0,
+    is_copyright: false,
+    request_id: "",
+    is_ai_generate_content: false,
+    aigc_type: 0,
+    index,
+  };
+}
+
+function cleanClip(prototype, layout, role) {
+  const clip = clone(prototype?.clip || {});
+  const split = layout === "split";
+  const sourceAOverlay = layout === "source-a-overlay-on-b-full" && role === "a";
+  clip.scale = split ? { x: 1, y: 0.5 } : sourceAOverlay ? { x: 0.5, y: 0.5 } : { x: 1, y: 1 };
+  clip.rotation = 0;
+  clip.transform = split
+    ? { x: 0, y: role === "a" ? 0.5 : -0.5 }
+    : sourceAOverlay
+      ? { x: 0, y: 0.5 }
+    : { x: 0, y: 0 };
+  clip.flip = { vertical: false, horizontal: false };
+  clip.alpha = 1;
+  return clip;
+}
+
+function videoSegment(prototype, source, sourceMedia, item, role, materialId, trackRenderIndex, muteSourceAudio = true) {
+  const startUs = microseconds(item.startSeconds);
+  const durationUs = microseconds(item.endSeconds - item.startSeconds);
+  const sourceStartUs = microseconds(role === "a" ? item.sourceAStartSeconds : item.sourceBStartSeconds);
+  const sourceDuration = finiteNumber(sourceMedia.duration || source.durationSeconds);
+  if (sourceStartUs / 1_000_000 + durationUs / 1_000_000 > sourceDuration + 0.1) {
+    throw new Error(`Le plan « ${item.caption || "sans nom"} » dépasse la durée de ${source.label || `la source ${role.toUpperCase()}`}.`);
+  }
+  const split = item.layout === "split";
+  const sourceAOverlay = item.layout === "source-a-overlay-on-b-full" && role === "a";
+  const segment = clone(prototype || {});
+  return {
+    ...segment,
+    id: randomUUID().toUpperCase(),
+    source_timerange: { start: sourceStartUs, duration: durationUs },
+    target_timerange: { start: startUs, duration: durationUs },
+    render_timerange: { start: 0, duration: 0 },
+    speed: 1,
+    volume: muteSourceAudio ? 0 : 1,
+    last_nonzero_volume: 1,
+    material_id: materialId,
+    extra_material_refs: [],
+    keyframe_refs: [],
+    common_keyframes: [],
+    lyric_keyframes: null,
+    clip: cleanClip(prototype, item.layout, role),
+    uniform_scale: {
+      on: !split,
+      value: split || sourceAOverlay ? 0.5 : 1,
+    },
+    visible: true,
+    render_index: 10000 + trackRenderIndex,
+    track_render_index: trackRenderIndex,
+    enable_lut: false,
+    enable_adjust: false,
+    enable_hsl: false,
+    enable_color_curves: false,
+    enable_hsl_curves: false,
+    enable_color_wheels: false,
+    enable_smart_color_adjust: false,
+    enable_color_match_adjust: false,
+    enable_color_correct_adjust: false,
+    enable_adjust_mask: false,
+    enable_video_mask: false,
+    source: "segmentsourcenormal",
+  };
+}
+
+function audioMaterial(prototype, audio, media) {
+  const material = clone(prototype || {});
+  return {
+    ...material,
+    id: randomUUID().toUpperCase(),
+    unique_id: "",
+    type: "audio",
+    duration: microseconds(media.duration),
+    path: media.path,
+    media_path: "",
+    material_name: audio.fileName || path.basename(media.path),
+    name: audio.label || audio.fileName || path.basename(media.path),
+    has_audio: true,
+    volume: Math.min(1, Math.max(0, finiteNumber(audio.volume, 0.75))),
+    local_id: "",
+    material_id: "",
+    source: 0,
+    is_copyright: false,
+  };
+}
+
+function audioSegment(prototype, materialId, audio, media, projectDurationUs, trackRenderIndex = 3) {
+  const startUs = microseconds(audio.startSeconds);
+  const availableUs = Math.max(0, microseconds(media.duration) - startUs);
+  const durationUs = Math.min(availableUs, Math.max(0, projectDurationUs - startUs));
+  if (!durationUs) return null;
+  const segment = clone(prototype || {});
+  const volume = Math.min(1, Math.max(0, finiteNumber(audio.volume, 0.75)));
+  return {
+    ...segment,
+    id: randomUUID().toUpperCase(),
+    source_timerange: { start: 0, duration: durationUs },
+    target_timerange: { start: startUs, duration: durationUs },
+    render_timerange: { start: 0, duration: 0 },
+    speed: 1,
+    volume,
+    last_nonzero_volume: volume || 1,
+    material_id: materialId,
+    extra_material_refs: [],
+    keyframe_refs: [],
+    common_keyframes: [],
+    visible: true,
+    render_index: 12000,
+    track_render_index: trackRenderIndex,
+    fade_in_duration: microseconds(audio.fadeInSeconds),
+    fade_out_duration: microseconds(audio.fadeOutSeconds),
+  };
+}
+
+function makeAudioTrack(prototype, segment, trackRenderIndex = 3) {
+  if (!segment) return null;
+  const track = clone(prototype || { type: "audio", segments: [] });
+  track.id = randomUUID().toUpperCase();
+  track.type = "audio";
+  track.name = "AUDIO · VOIX OFF / MUSIQUE";
+  track.segments = [segment];
+  track.track_render_index = trackRenderIndex;
+  return track;
+}
+
+function makeTrack(prototype, role, segments) {
+  const track = clone(prototype || { type: "video", segments: [] });
+  track.id = randomUUID().toUpperCase();
+  track.type = "video";
+  track.name = role === "a" ? "COMPARATIF · A EN HAUT / PLEIN ÉCRAN" : "COMPARATIF · B EN BAS / PLEIN ÉCRAN";
+  track.segments = segments;
+  track.track_render_index = role === "a" ? 1 : 2;
+  return track;
+}
+
+function makeEmptyVideoTrack(prototype) {
+  const track = clone(prototype || { type: "video", segments: [] });
+  track.id = randomUUID().toUpperCase();
+  track.type = "video";
+  track.segments = [];
+  track.track_render_index = 0;
+  return track;
+}
+
+function textContent(rawText, existingContent = "") {
+  const text = String(rawText || "").trim();
+  let content;
+  try { content = JSON.parse(existingContent); } catch { content = null; }
+  if (!content || typeof content !== "object" || Array.isArray(content)) content = {};
+  content.text = text;
+  content.styles = Array.isArray(content.styles) && content.styles.length
+    ? content.styles.map((style) => ({ ...style, range: [0, text.length] }))
+    : [{ fill: { content: { render_type: "solid", solid: { color: [1, 1, 1] } } }, size: 8, bold: true, range: [0, text.length] }];
+  return JSON.stringify(content);
+}
+
+function makeTextMaterial(prototype, text) {
+  const material = clone(prototype || { type: "text", font_size: 8, text_color: "#FFFFFF", text_alpha: 1, alignment: 1, line_feed: 1 });
+  material.id = randomUUID().toUpperCase();
+  material.type = "text";
+  material.content = textContent(text, material.content);
+  material.base_content = "";
+  material.name = "";
+  material.text_color = "#FFFFFF";
+  material.text_alpha = 1;
+  material.font_size = 8;
+  material.alignment = 1;
+  material.global_alpha = 1;
+  material.is_rich_text = false;
+  return material;
+}
+
+function makeTextSegment(prototype, materialId, animationId, start, duration, renderIndex, trackRenderIndex) {
+  const segment = clone(prototype || { type: "text", clip: {} });
+  segment.id = randomUUID().toUpperCase();
+  segment.source_timerange = null;
+  segment.target_timerange = { start, duration };
+  segment.material_id = materialId;
+  segment.extra_material_refs = animationId ? [animationId] : [];
+  segment.render_index = renderIndex;
+  segment.track_render_index = trackRenderIndex;
+  segment.volume = 1;
+  segment.visible = true;
+  segment.clip = { scale: { x: 1, y: 1 }, rotation: 0, transform: { x: 0, y: 0 }, flip: { vertical: false, horizontal: false }, alpha: 1 };
+  return segment;
+}
+
+function textRanges(comparison, durationUs) {
+  const timeline = Array.isArray(comparison?.timeline) ? comparison.timeline : [];
+  const first = timeline[0];
+  const last = timeline.at(-1);
+  const finalTextSegment = [...timeline].reverse().find((item) => item.layout === "text-only") || last;
+  const hookEnd = Math.min(durationUs, microseconds(first?.endSeconds || 5));
+  const revealStart = Math.min(durationUs, microseconds(finalTextSegment?.startSeconds || Math.max(0, comparison?.targetDurationSeconds - 8)));
+  const revealDuration = Math.min(microseconds(4), Math.max(0, durationUs - revealStart));
+  const ctaStart = Math.min(durationUs, revealStart + revealDuration);
+  return [
+    { text: comparison.hook, start: 0, duration: hookEnd, track: "hook-cta", renderIndex: 14000 },
+    { text: comparison.reveal, start: revealStart, duration: revealDuration, track: "reveal", renderIndex: 14001 },
+    { text: comparison.cta, start: ctaStart, duration: Math.min(microseconds(4), Math.max(0, durationUs - ctaStart)), track: "hook-cta", renderIndex: 14002 },
+  ].filter((item) => item.text && item.duration > 0);
+}
+
+function replacePriceTokens(text, price, label) {
+  const min = price?.min === null || price?.min === undefined ? "à chiffrer" : String(price.min);
+  const max = price?.max === null || price?.max === undefined ? "à chiffrer" : String(price.max);
+  return String(text || "")
+    .replaceAll(`[prix ${label} min]`, min)
+    .replaceAll(`[prix ${label} max]`, max)
+    .replaceAll(`[prix ${label}]`, `${min}–${max} ${price?.currency || "EUR"}`);
+}
+
+function resolvedTexts(comparison) {
+  return {
+    ...comparison,
+    hook: replacePriceTokens(comparison.hook, comparison.priceA, "A"),
+    reveal: replacePriceTokens(replacePriceTokens(comparison.reveal, comparison.priceA, "A"), comparison.priceB, "B"),
+    cta: replacePriceTokens(replacePriceTokens(comparison.cta, comparison.priceA, "A"), comparison.priceB, "B"),
+  };
+}
+
+function findTextPrototype(projects) {
+  return projects.find((project) => project._data?.materials?.texts?.length && project._data?.tracks?.some((track) => track.type === "text" && track.segments?.length))?._data || null;
+}
+
+function findAudioPrototype(projects) {
+  for (const project of projects) {
+    const material = project._data?.materials?.audios?.[0] || null;
+    const track = project._data?.tracks?.find((item) => item.type === "audio" && item.segments?.length) || null;
+    if (material || track) return { material, track };
+  }
+  return { material: null, track: null };
+}
+
+function updateProjectMetadata(metadata, projectPath, timelineId, draftId, title, durationUs, capcutRoot = CAPCUT_ROOT, mediaSizeBytes = 0) {
+  const next = clone(metadata || {});
+  next.draft_name = title;
+  next.draft_id = draftId;
+  next.draft_fold_path = projectPath.replaceAll("\\", "/");
+  next.draft_json_file = `${projectPath.replaceAll("\\", "/")}/draft_content.json`;
+  next.draft_cover = "draft_cover.jpg";
+  next.draft_root_path = capcutRoot.replaceAll("\\", "/");
+  next.tm_duration = durationUs;
+  next.tm_draft_removed = 0;
+  next.tm_draft_modified = Date.now() * 1000;
+  next.tm_draft_create = next.tm_draft_create || Date.now() * 1000;
+  // CapCut displays the project size from the underscored field.  Leaving this
+  // at zero makes a generated draft appear as `0.0B` on the home screen and
+  // prevents CapCut from treating the imported media as ready to open.
+  const normalizedMediaSize = Math.max(0, Math.round(finiteNumber(mediaSizeBytes)));
+  // The project metadata and the home-screen index use different spellings
+  // across CapCut versions, so keep both in sync.
+  next.draft_timeline_materials_size_ = normalizedMediaSize;
+  next.draft_timeline_materials_size = normalizedMediaSize;
+  return next;
+}
+
+async function mediaSizeBytes(mediaEntries) {
+  let total = 0;
+  for (const media of mediaEntries) {
+    try {
+      const info = await stat(media.path);
+      if (info.isFile()) total += info.size;
+    } catch { /* CapCut will report the missing media separately. */ }
+  }
+  return total;
+}
+
+function draftMaterialEntry(source, media, metetype = "video") {
+  const now = Math.floor(Date.now() / 1000);
+  const mediaPath = String(media?.path || source?.localPath || "");
+  return {
+    ai_group_type: "",
+    create_time: now,
+    duration: microseconds(media.duration),
+    enter_from: 0,
+    extra_info: source.fileName || path.basename(mediaPath),
+    file_Path: mediaPath.replaceAll("\\", "/"),
+    height: media.height || source.height || 0,
+    id: randomUUID(),
+    import_time: now,
+    import_time_ms: Date.now() * 1000,
+    item_source: 1,
+    material_color_tag: "",
+    md5: "",
+    metetype,
+    roughcut_time_range: { duration: microseconds(media.duration), start: 0 },
+    sub_time_range: { duration: -1, start: -1 },
+    type: 0,
+    width: media.width || source.width || 0,
+  };
+}
+
+async function patchCompanionMetadata(projectPath, timelineId, trackIds, title) {
+  const layoutPath = path.join(projectPath, "timeline_layout.json");
+  const layout = await readJson(layoutPath);
+  if (layout) {
+    layout.dockItems = [{ dockIndex: 0, ratio: 1, timelineIds: [timelineId], timelineNames: [title] }];
+    await writeJsonAtomic(layoutPath, layout);
+  }
+  const bizPath = path.join(projectPath, "draft_biz_config.json");
+  const biz = await readJson(bizPath);
+  if (biz) {
+    biz.timeline_settings = { [timelineId]: { linkage_enabled: true } };
+    biz.track_settings = Object.fromEntries(trackIds.map((id) => [id, { height: 85.5 }]));
+    await writeJsonAtomic(bizPath, biz);
+  }
+  const settingsPath = path.join(projectPath, "draft_settings");
+  try {
+    const settings = await readFile(settingsPath, "utf8");
+    await writeFile(settingsPath, settings.replace(/draft_last_edit_time=.*/i, `draft_last_edit_time=${Math.floor(Date.now() / 1000)}`), "utf8");
+  } catch { /* optional */ }
+}
+
+async function rootMetadataBackup(root, backupRoot = COMPARISON_BACKUP_ROOT) {
+  await mkdir(backupRoot, { recursive: true });
+  const backup = path.join(backupRoot, `root-meta-${Date.now()}.json`);
+  const source = path.join(root, "root_meta_info.json");
+  try { await cp(source, backup); } catch { await writeFile(backup, `${JSON.stringify({ all_draft_store: [], draft_ids: 0, root_path: root })}\n`, "utf8"); }
+  return backup;
+}
+
+async function launchCapcut(projectPath = "") {
+  // The top-level CapCut.exe is only a bootstrapper and drops command-line
+  // arguments. Launch the installed version directly so the draft path is
+  // actually opened instead of showing only the home screen.
+  const executable = CAPCUT_EXECUTABLE_CANDIDATES.slice(1).find((candidate) => candidate && existsSync(candidate))
+    || CAPCUT_EXECUTABLE_CANDIDATES.find((candidate) => candidate && existsSync(candidate));
+  if (!executable) return { launched: false, executable: "" };
+  const child = spawn(executable, projectPath ? [projectPath] : [], { detached: true, stdio: "ignore", windowsHide: false });
+  child.unref();
+  return { launched: true, executable };
+}
+
+function normalizeComparison(comparison) {
+  const timeline = (Array.isArray(comparison?.timeline) ? comparison.timeline : []).map((item) => ({
+    ...item,
+    startSeconds: Math.max(0, finiteNumber(item.startSeconds)),
+    endSeconds: Math.max(0, finiteNumber(item.endSeconds)),
+    sourceAStartSeconds: Math.max(0, finiteNumber(item.sourceAStartSeconds)),
+    sourceBStartSeconds: Math.max(0, finiteNumber(item.sourceBStartSeconds)),
+    layout: ["text-only", "split", "source-a-full", "source-b-full", "source-a-overlay-on-b-full"].includes(item.layout) ? item.layout : "split",
+  })).sort((a, b) => a.startSeconds - b.startSeconds);
+  if (!timeline.length) throw new Error("La timeline du comparatif est vide.");
+  let previousEnd = 0;
+  for (const item of timeline) {
+    if (item.endSeconds <= item.startSeconds) throw new Error("Un plan CapCut a une durée nulle ou négative.");
+    if (item.startSeconds < previousEnd - 0.001) throw new Error("Les plans CapCut se chevauchent. Corrige la timeline avant la génération.");
+    previousEnd = item.endSeconds;
+  }
+  return { ...comparison, timeline, targetDurationSeconds: Math.max(previousEnd, finiteNumber(comparison.targetDurationSeconds, previousEnd)) };
+}
+
+async function createComparisonUnlocked({ comparison, title, launch = true, capcutRoot = CAPCUT_ROOT, backupRoot = COMPARISON_BACKUP_ROOT, sourceMedia: sourceMediaOverride = null, audioMedia: audioMediaOverride = null, templateProjectPath = "" }) {
+  if (!capcutRoot) throw new Error("Le dossier local des projets CapCut est introuvable.");
+  const capcut = capcutRunning();
+  if (capcut.open) throw new Error("CapCut est ouvert. Ferme-le avant de générer le brouillon automatique, afin d’éviter qu’il écrase le nouveau projet.");
+  const normalized = normalizeComparison(comparison);
+  const sourceAPath = await requireVideoFile(normalized.sourceA);
+  const sourceBPath = await requireVideoFile(normalized.sourceB);
+  if (normalizePath(sourceAPath) === normalizePath(sourceBPath)) throw new Error("Les deux sources doivent être différentes.");
+
+  const discovered = await discoverCapcutProjects([capcutRoot]);
+  const projectsWithData = [];
+  for (const project of discovered) {
+    project._data = await readJson(project.draftPath);
+    if (project._data) projectsWithData.push(project);
+  }
+  const template = templateProjectPath
+    ? projectsWithData.find((project) => normalizePath(project.projectPath) === normalizePath(templateProjectPath))
+    : chooseTemplate(projectsWithData);
+  if (!template) throw new Error("Le modèle CapCut demandé est introuvable dans les brouillons locaux.");
+  const templateData = clone(template._data);
+  const templateVideos = Array.isArray(templateData.materials?.videos) ? templateData.materials.videos : [];
+  const templateTextData = findTextPrototype(projectsWithData);
+  const audioPrototypeData = findAudioPrototype(projectsWithData);
+  const textPrototype = templateTextData?.materials?.texts?.[0] || null;
+  const textTrackPrototype = templateTextData?.tracks?.find((track) => track.type === "text" && track.segments?.length) || null;
+  const animationPrototype = templateTextData?.materials?.material_animations?.[0] || null;
+  const settings = normalized.capcutSettings || {};
+  const audioEnabled = Boolean(normalized.audio?.enabled);
+  const audioPath = audioEnabled ? await requireAudioFile(normalized.audio) : "";
+  const originalSourceMedia = sourceMediaOverride || [
+    { path: sourceAPath, ...inspectVideo(sourceAPath) },
+    { path: sourceBPath, ...inspectVideo(sourceBPath) },
+  ];
+  const originalAudioMedia = audioEnabled
+    ? (audioMediaOverride || { path: audioPath, ...inspectAudio(audioPath) })
+    : null;
+  const stagedMedia = await stageCapcutMedia(originalSourceMedia, originalAudioMedia);
+  const sourceMedia = stagedMedia.sourceMedia;
+  const audioMedia = stagedMedia.audioMedia;
+  const stagingDirectory = stagedMedia.directory;
+  const importedMediaSize = await mediaSizeBytes([
+    ...sourceMedia,
+    ...(audioMedia ? [audioMedia] : []),
+  ]);
+  const tracks = videoTracks(templateData);
+  const used = [];
+  const videoMaterials = [];
+  const makeRoleSegments = (role, trackPrototype, trackRenderIndex) => normalized.timeline.flatMap((item) => {
+    const active = item.layout === "split"
+      || (role === "a" && ["source-a-full", "source-a-overlay-on-b-full"].includes(item.layout))
+      || (role === "b" && ["source-b-full", "source-a-overlay-on-b-full"].includes(item.layout));
+    if (!active) return [];
+    const source = role === "a" ? normalized.sourceA : normalized.sourceB;
+    const media = sourceMedia[role === "a" ? 0 : 1];
+    const prototypeMaterial = templateVideos[used.length % Math.max(1, templateVideos.length)] || templateVideos[0];
+    const material = videoMaterial(prototypeMaterial, { ...source, path: media.path }, media, videoMaterials.length);
+    videoMaterials.push(material);
+    used.push(material.id);
+    return [videoSegment(trackPrototype?.segments?.[0], source, media, item, role, material.id, trackRenderIndex, settings.sourceAudioMuted !== false)];
+  });
+  // CapCut keeps the leading gap only when the bottom/base video lane is
+  // genuinely empty. Never add a transparent or muted clip as a spacer:
+  // CapCut can normalize that clip to time zero after reopening the draft.
+  const emptyVideoTrack = makeEmptyVideoTrack(tracks[0]);
+  const sourceATrack = makeTrack(tracks[0], "a", makeRoleSegments("a", tracks[0], 1));
+  const sourceBTrack = makeTrack(tracks[1], "b", makeRoleSegments("b", tracks[1], 2));
+  const durationUs = microseconds(Math.max(...normalized.timeline.map((item) => item.endSeconds)));
+  const resolved = resolvedTexts(normalized);
+  const textMaterials = [];
+  const textAnimations = [];
+  const textRangesByTrack = [
+    textRanges(resolved, durationUs).filter((item) => item.track === "reveal"),
+    textRanges(resolved, durationUs).filter((item) => item.track === "hook-cta"),
+  ];
+  const textTracks = settings.addTextOverlays === false ? [] : textRangesByTrack.map((items, trackIndex) => {
+    const trackRenderIndex = (audioMedia ? 4 : 3) + trackIndex;
+    const textSegments = items.map((item) => {
+      const material = makeTextMaterial(textPrototype, item.text);
+      textMaterials.push(material);
+      let animationId = "";
+      if (animationPrototype) {
+        const animation = clone(animationPrototype);
+        animation.id = randomUUID().toUpperCase();
+        textAnimations.push(animation);
+        animationId = animation.id;
+      }
+      return makeTextSegment(textTrackPrototype?.segments?.[0], material.id, animationId, item.start, item.duration, item.renderIndex, trackRenderIndex);
+    });
+    if (!textSegments.length) return null;
+    return {
+      ...(clone(textTrackPrototype) || { type: "text", segments: [] }),
+      id: randomUUID().toUpperCase(), type: "text", name: "TEXTE · ACCROCHE / PRIX / CTA", segments: textSegments,
+      track_render_index: trackRenderIndex,
+    };
+  }).filter(Boolean);
+  const textSegmentCount = textTracks.reduce((sum, track) => sum + track.segments.length, 0);
+  const audioMaterialValue = audioMedia ? audioMaterial(audioPrototypeData.material, normalized.audio, audioMedia) : null;
+  const audioSegmentValue = audioMaterialValue ? audioSegment(audioPrototypeData.track?.segments?.[0], audioMaterialValue.id, normalized.audio, audioMedia, durationUs, 3) : null;
+  const audioTrack = makeAudioTrack(audioPrototypeData.track, audioSegmentValue, 3);
+  const next = clone(templateData);
+  // CapCut desktop uses a stable local timeline identifier inside each draft
+  // (the current Windows template exposes it as `data.id`). The draft itself
+  // still receives a fresh draft_id below. Generating a new timeline id makes
+  // CapCut create an empty 83099... timeline on open and skip the real one.
+  next.id = String(templateData.id || "83099CD4-65B7-468a-BF08-5F52072AD1CC");
+  next.name = title;
+  next.duration = durationUs;
+  next.fps = finiteNumber(settings.frameRate, finiteNumber(normalized.frameRate, 30));
+  next.canvas_config = { ...(next.canvas_config || {}), ratio: "9:16", width: finiteNumber(settings.width, finiteNumber(normalized.width, 1080)), height: finiteNumber(settings.height, finiteNumber(normalized.height, 1920)), background: null };
+  next.config = { ...(next.config || {}), video_mute: settings.sourceAudioMuted !== false };
+  next.update_time = Math.floor(Date.now() / 1000);
+  next.platform = { ...(next.platform || {}), app_source: "cc", os: "windows", app_version: template.appVersion || "9.2.0" };
+  next.last_modified_platform = clone(next.platform);
+  next.tracks = [emptyVideoTrack, sourceATrack, sourceBTrack, ...(audioTrack ? [audioTrack] : []), ...textTracks];
+  next.materials = emptyMaterialGroups(next.materials);
+  next.materials.videos = videoMaterials;
+  next.materials.audios = audioMaterialValue ? [audioMaterialValue] : [];
+  next.materials.texts = textMaterials;
+  next.materials.material_animations = textAnimations;
+
+  const safeTitle = String(title || "comparatif-constructions").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "comparatif-constructions";
+  const projectPath = path.join(capcutRoot, `${safeTitle}-${Date.now()}`);
+  const timelineId = next.id;
+  const draftId = randomUUID().toUpperCase();
+  const nestedTimelinePath = path.join(projectPath, "Timelines", timelineId);
+  let rootBackup = "";
+  try {
+    await cp(template.projectPath, projectPath, { recursive: true, force: false, filter: (source) => path.basename(source).toLowerCase() !== ".locked" });
+    createComparisonCover(projectPath, sourceMedia);
+    const files = await timelineFiles(projectPath);
+    if (!files.length) throw new Error("Le modèle CapCut copié ne contient aucune timeline exploitable.");
+    for (const file of files) await writeJsonAtomic(file, next);
+    const oldNested = (await readdir(path.join(projectPath, "Timelines"), { withFileTypes: true })).find((entry) => entry.isDirectory());
+    if (oldNested && path.join(projectPath, "Timelines", oldNested.name) !== nestedTimelinePath) {
+      await rename(path.join(projectPath, "Timelines", oldNested.name), nestedTimelinePath);
+      const nestedFiles = await timelineFiles(nestedTimelinePath);
+      for (const file of nestedFiles) await writeJsonAtomic(file, next);
+    }
+    const draftMetaPath = path.join(projectPath, "draft_meta_info.json");
+    const draftMeta = await readJson(draftMetaPath);
+    const nextDraftMeta = updateProjectMetadata(draftMeta, projectPath, timelineId, draftId, title, durationUs, capcutRoot, importedMediaSize);
+    const materialEntries = [
+      draftMaterialEntry(normalized.sourceA, sourceMedia[0]),
+      draftMaterialEntry(normalized.sourceB, sourceMedia[1]),
+      ...(audioMedia ? [draftMaterialEntry(normalized.audio, audioMedia, "audio")] : []),
+    ];
+    const existingMaterialGroups = Array.isArray(nextDraftMeta?.draft_materials) ? nextDraftMeta.draft_materials : [];
+    nextDraftMeta.draft_materials = existingMaterialGroups.length
+      ? existingMaterialGroups.map((group, index) => index === 0 ? { ...group, type: 0, value: materialEntries } : group)
+      : [{ type: 0, value: materialEntries }];
+    await writeJsonAtomic(draftMetaPath, nextDraftMeta);
+    await patchCompanionMetadata(projectPath, timelineId, [emptyVideoTrack.id, sourceATrack.id, sourceBTrack.id, ...textTracks.map((track) => track.id)], title);
+    const rootMetaPath = path.join(capcutRoot, "root_meta_info.json");
+    const rootMeta = (await readJson(rootMetaPath)) || { all_draft_store: [], draft_ids: 0, root_path: capcutRoot.replaceAll("\\", "/") };
+    rootBackup = await rootMetadataBackup(capcutRoot, backupRoot);
+    const templateRootEntry = (Array.isArray(rootMeta.all_draft_store) ? rootMeta.all_draft_store : [])
+      .find((item) => normalizePath(item.draft_fold_path) === normalizePath(template.projectPath))
+      || rootMeta.all_draft_store?.[0]
+      || {};
+    const entry = updateProjectMetadata(templateRootEntry, projectPath, timelineId, draftId, title, durationUs, capcutRoot, importedMediaSize);
+    entry.draft_root_path = capcutRoot.replaceAll("\\", "/");
+    // CapCut's Windows home index writes these two file references with a
+    // backslash separator even though draft_fold_path uses forward slashes.
+    const rootProjectPath = projectPath.replaceAll("\\", "/");
+    entry.draft_cover = `${rootProjectPath}\\draft_cover.jpg`;
+    entry.draft_json_file = `${rootProjectPath}\\draft_content.json`;
+    entry.streaming_edit_draft_ready = true;
+    rootMeta.all_draft_store = [...(Array.isArray(rootMeta.all_draft_store) ? rootMeta.all_draft_store : []), entry];
+    rootMeta.draft_ids = Math.max(finiteNumber(rootMeta.draft_ids), 0) + 1;
+    rootMeta.root_path = capcutRoot.replaceAll("\\", "/");
+    await writeJsonAtomic(rootMetaPath, rootMeta);
+    const launched = launch && settings.openAfterCreate !== false ? await launchCapcut(projectPath) : { launched: false, executable: "" };
+    return {
+      projectPath,
+      draftId,
+      timelineId,
+      templateProjectPath: template.projectPath,
+      templateName: template.name,
+      durationSeconds: durationUs / 1_000_000,
+      videoTrackCount: 2,
+      audioTrackCount: audioTrack ? 1 : 0,
+      textSegmentCount,
+      textTrackCount: textTracks.length,
+      timelineSegmentCount: normalized.timeline.length,
+      timelineProfile: "alternating-3s-v1",
+      emptyVideoTrackCount: 1,
+      rootMetadataBackup: rootBackup,
+      launched: launched.launched,
+      executable: launched.executable,
+    };
+  } catch (error) {
+    await rm(projectPath, { recursive: true, force: true }).catch(() => undefined);
+    if (stagingDirectory) await rm(stagingDirectory, { recursive: true, force: true }).catch(() => undefined);
+    if (rootBackup) {
+      const rootMetaPath = path.join(capcutRoot, "root_meta_info.json");
+      await cp(rootBackup, rootMetaPath, { force: true }).catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+export async function createComparisonCapcutProject(options) {
+  const previous = creationLock;
+  let release;
+  creationLock = new Promise((resolve) => { release = resolve; });
+  await previous;
+  try { return await createComparisonUnlocked(options); } finally { release(); }
+}
+
+export async function importComparisonSource(file, role) {
+  if (!file || typeof file.stream !== "function") throw new Error("Fichier vidéo manquant.");
+  if (!/^(a|b)$/.test(String(role))) throw new Error("Rôle de source invalide.");
+  return importComparisonAsset(file, role, `source-${role}.mp4`);
+}
+
+async function importComparisonAsset(file, role, fallbackName) {
+  const originalName = String(file.name || fallbackName).replace(/[^a-zA-Z0-9._-]+/g, "-");
+  const targetDirectory = path.join(COMPARISON_MEDIA_ROOT, role);
+  await mkdir(targetDirectory, { recursive: true });
+  const targetPath = path.join(targetDirectory, `${Date.now()}-${originalName || fallbackName}`);
+  const { createWriteStream } = await import("node:fs");
+  const { pipeline } = await import("node:stream/promises");
+  await pipeline(file.stream(), createWriteStream(targetPath));
+  return { path: targetPath, fileName: originalName, size: file.size || 0 };
+}
+
+export async function importComparisonAudio(file) {
+  if (!file || typeof file.stream !== "function") throw new Error("Fichier audio manquant.");
+  return importComparisonAsset(file, "audio", "audio.mp3");
+}

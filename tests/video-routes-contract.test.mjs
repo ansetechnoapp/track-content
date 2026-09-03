@@ -22,6 +22,20 @@ test("local comparison preview is limited to the two registered source keys", as
   assert.match(source, /x-track-internal/);
 });
 
+test("CapCut comparison automation exposes source import and draft creation", async () => {
+  const service = await readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8");
+  const compiler = await readFile(new URL("../tools/capcut-comparison-service.mjs", import.meta.url), "utf8");
+  assert.match(service, /capcutComparisonActionMatch/);
+  assert.match(service, /importCapcutComparisonSource/);
+  assert.match(service, /importCapcutComparisonAudio/);
+  assert.match(service, /createCapcutComparison/);
+  assert.match(compiler, /videoTrackCount: 2/);
+  assert.match(compiler, /canvas_config/);
+  assert.match(compiler, /root_meta_info\.json/);
+  assert.match(compiler, /launchCapcut/);
+  assert.match(compiler, /audioTrackCount/);
+});
+
 test("local video renderer declares a health endpoint and 1080x1920 output", async () => {
   const source = await readFile(new URL("../tools/video-render-server.mjs", import.meta.url), "utf8");
   assert.match(source, /pathname === "\/health"/);

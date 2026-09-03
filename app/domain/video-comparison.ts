@@ -1,4 +1,4 @@
-export type ComparisonLayout = "split" | "source-a-full" | "source-b-full";
+export type ComparisonLayout = "text-only" | "split" | "source-a-full" | "source-b-full" | "source-a-overlay-on-b-full";
 export type ComparisonUsageStatus = "à étudier" | "étudiée" | "utilisée" | "publiée";
 export type ComparisonRightsStatus = "inconnu" | "à demander" | "autorisé" | "original";
 export type ComparisonConfidence = "inconnue" | "faible" | "moyenne" | "élevée";
@@ -34,6 +34,30 @@ export type ComparisonPrice = {
   excludes: string;
 };
 
+export type ComparisonAudio = {
+  enabled: boolean;
+  label: string;
+  localPath: string;
+  fileName: string;
+  durationSeconds: number | null;
+  startSeconds: number;
+  volume: number;
+  fadeInSeconds: number;
+  fadeOutSeconds: number;
+  rightsStatus: ComparisonRightsStatus;
+  notes: string;
+};
+
+export type ComparisonCapcutSettings = {
+  width: number;
+  height: number;
+  frameRate: number;
+  splitLayout: "a-top-b-bottom";
+  sourceAudioMuted: boolean;
+  addTextOverlays: boolean;
+  openAfterCreate: boolean;
+};
+
 export type ComparisonSegment = {
   id: string;
   startSeconds: number;
@@ -45,6 +69,8 @@ export type ComparisonSegment = {
   note: string;
 };
 
+export const COMPARISON_TIMELINE_PROFILE = "alternating-3s-v1" as const;
+
 export type VideoComparisonProject = {
   enabled: boolean;
   targetDurationSeconds: number;
@@ -55,6 +81,8 @@ export type VideoComparisonProject = {
   sourceB: ComparisonSource;
   priceA: ComparisonPrice;
   priceB: ComparisonPrice;
+  audio: ComparisonAudio;
+  capcutSettings: ComparisonCapcutSettings;
   hook: string;
   reveal: string;
   cta: string;
@@ -62,6 +90,10 @@ export type VideoComparisonProject = {
   musicNote: string;
   timeline: ComparisonSegment[];
   planStatus: "brouillon" | "prêt pour CapCut" | "monté dans CapCut";
+  capcutProjectPath?: string;
+  capcutDraftId?: string;
+  capcutCreatedAt?: string;
+  capcutTimelineProfile?: typeof COMPARISON_TIMELINE_PROFILE;
   updatedAt: string;
 };
 
@@ -139,20 +171,100 @@ export function defaultComparisonPrice(): ComparisonPrice {
   };
 }
 
+export function defaultComparisonAudio(): ComparisonAudio {
+  return {
+    enabled: false,
+    label: "Musique ou voix off",
+    localPath: "",
+    fileName: "",
+    durationSeconds: null,
+    startSeconds: 0,
+    volume: 0.75,
+    fadeInSeconds: 0.2,
+    fadeOutSeconds: 0.5,
+    rightsStatus: "inconnu",
+    notes: "Facultatif. Utiliser une voix personnelle ou une musique dont la licence autorise la publication.",
+  };
+}
+
+export function defaultComparisonCapcutSettings(): ComparisonCapcutSettings {
+  return {
+    width: 1080,
+    height: 1920,
+    frameRate: 30,
+    splitLayout: "a-top-b-bottom",
+    sourceAudioMuted: true,
+    addTextOverlays: true,
+    openAfterCreate: true,
+  };
+}
+
+export function blankComparisonSource(role: "a" | "b"): ComparisonSource {
+  return {
+    sourceId: `comparison-source-${role}`,
+    label: `Maison ${role.toUpperCase()}`,
+    placement: role === "a" ? "top" : "bottom",
+    platform: "TikTok",
+    canonicalUrl: "",
+    videoId: "",
+    creator: "",
+    title: "",
+    localPath: "",
+    fileName: "",
+    durationSeconds: null,
+    width: null,
+    height: null,
+    sha256: "",
+    usageStatus: "à étudier",
+    rightsStatus: "inconnu",
+    notes: "",
+  };
+}
+
 export function defaultComparisonTimeline(): ComparisonSegment[] {
-  return [
-    { id: "comparison-segment-01", startSeconds: 0, endSeconds: 5, layout: "split", caption: "Accroche · choisir avant la révélation", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "Les deux constructions sont visibles sans associer de prix." },
-    { id: "comparison-segment-02", startSeconds: 5, endSeconds: 18, layout: "split", caption: "Comparer les gestes et les contraintes", sourceAStartSeconds: 8, sourceBStartSeconds: 8, note: "Rythme lisible, sans audio original." },
-    { id: "comparison-segment-03", startSeconds: 18, endSeconds: 25, layout: "source-a-full", caption: "Plan fort maison A", sourceAStartSeconds: 36, sourceBStartSeconds: 0, note: "Plan plein écran bref pour montrer le détail." },
-    { id: "comparison-segment-04", startSeconds: 25, endSeconds: 32, layout: "source-b-full", caption: "Plan fort maison B", sourceAStartSeconds: 0, sourceBStartSeconds: 51, note: "Plan plein écran bref pour montrer le détail." },
-    { id: "comparison-segment-05", startSeconds: 32, endSeconds: 40, layout: "split", caption: "Révélation des estimations", sourceAStartSeconds: 47, sourceBStartSeconds: 66, note: "Afficher les hypothèses avec le prix, puis demander si le choix change." },
+  const timeline: ComparisonSegment[] = [
+    { id: "comparison-segment-01", startSeconds: 0, endSeconds: 5, layout: "text-only", caption: "Accroche · choisir avant la révélation", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "Aucune vidéo pendant l’accroche : le texte CapCut occupe les cinq premières secondes." },
   ];
+  const videoBlockCount = 16;
+  for (let index = 0; index < videoBlockCount; index += 1) {
+    const startSeconds = 5 + index * 3;
+    const endSeconds = startSeconds + 3;
+    const cyclePosition = index % 4;
+    const layout: ComparisonLayout = cyclePosition === 0 || cyclePosition === 2
+      ? "split"
+      : cyclePosition === 1
+        ? "source-a-full"
+        : "source-b-full";
+    const blockNumber = String(index + 1).padStart(2, "0");
+    const caption = layout === "split"
+      ? `Vue partagée · séquence ${blockNumber}`
+      : layout === "source-a-full"
+        ? `A plein écran · séquence ${blockNumber}`
+        : `B plein écran · séquence ${blockNumber}`;
+    const note = layout === "split"
+      ? "A en haut et B en bas pendant trois secondes ; les deux sources avancent ensemble dans leur chronologie."
+      : layout === "source-a-full"
+        ? "A occupe tout le cadre pendant trois secondes ; B avance en parallèle sans être affichée."
+        : "B occupe tout le cadre pendant trois secondes ; A avance en parallèle sans être affichée.";
+    timeline.push({
+      id: `comparison-segment-${String(index + 2).padStart(2, "0")}`,
+      startSeconds,
+      endSeconds,
+      layout,
+      caption,
+      sourceAStartSeconds: index * 3,
+      sourceBStartSeconds: index * 3,
+      note,
+    });
+  }
+  timeline.push({ id: "comparison-segment-18", startSeconds: 53, endSeconds: 61, layout: "text-only", caption: "Révélation et appel à l’action", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "Aucune vidéo : révélation du prix puis appel à l’action à la fin de la timeline." });
+  return timeline;
 }
 
 export function defaultVideoComparisonProject(): VideoComparisonProject {
   return {
     enabled: true,
-    targetDurationSeconds: 40,
+    targetDurationSeconds: 61,
     width: 1080,
     height: 1920,
     frameRate: 30,
@@ -160,6 +272,8 @@ export function defaultVideoComparisonProject(): VideoComparisonProject {
     sourceB: defaultComparisonSourceB(),
     priceA: defaultComparisonPrice(),
     priceB: defaultComparisonPrice(),
+    audio: defaultComparisonAudio(),
+    capcutSettings: defaultComparisonCapcutSettings(),
     hook: "Vous avez 5 secondes pour choisir la construction qui vous plaît le plus… sans connaître son prix. A ou B ?",
     reveal: "La maison A est estimée entre [prix A min] et [prix A max], la maison B entre [prix B min] et [prix B max]. Ton choix change-t-il ?",
     cta: "Écris A ou B en commentaire avant la révélation, puis dis-nous si le prix a changé ton choix.",
@@ -167,6 +281,16 @@ export function defaultVideoComparisonProject(): VideoComparisonProject {
     musicNote: "Ajouter dans CapCut une musique de la bibliothèque TikTok ou une piste dont la licence autorise la publication.",
     timeline: defaultComparisonTimeline(),
     planStatus: "brouillon",
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function blankVideoComparisonProject(): VideoComparisonProject {
+  const defaults = defaultVideoComparisonProject();
+  return {
+    ...defaults,
+    sourceA: blankComparisonSource("a"),
+    sourceB: blankComparisonSource("b"),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -227,11 +351,86 @@ function price(value: unknown, fallback: ComparisonPrice): ComparisonPrice {
   };
 }
 
+function comparisonAudio(value: unknown, fallback: ComparisonAudio): ComparisonAudio {
+  if (!isRecord(value)) return fallback;
+  const rightsStatus: ComparisonRightsStatus = ["inconnu", "à demander", "autorisé", "original"].includes(String(value.rightsStatus)) ? value.rightsStatus as ComparisonRightsStatus : fallback.rightsStatus;
+  return {
+    ...fallback,
+    enabled: typeof value.enabled === "boolean" ? value.enabled : fallback.enabled,
+    label: stringValue(value.label, fallback.label),
+    localPath: stringValue(value.localPath, fallback.localPath),
+    fileName: stringValue(value.fileName, fallback.fileName),
+    durationSeconds: nullableNumber(value.durationSeconds, fallback.durationSeconds),
+    startSeconds: Math.max(0, nullableNumber(value.startSeconds, fallback.startSeconds) || 0),
+    volume: Math.min(1, Math.max(0, nullableNumber(value.volume, fallback.volume) ?? fallback.volume)),
+    fadeInSeconds: Math.max(0, nullableNumber(value.fadeInSeconds, fallback.fadeInSeconds) || 0),
+    fadeOutSeconds: Math.max(0, nullableNumber(value.fadeOutSeconds, fallback.fadeOutSeconds) || 0),
+    rightsStatus,
+    notes: stringValue(value.notes, fallback.notes),
+  };
+}
+
+function capcutSettings(value: unknown, fallback: ComparisonCapcutSettings): ComparisonCapcutSettings {
+  if (!isRecord(value)) return fallback;
+  return {
+    ...fallback,
+    width: Math.max(1, nullableNumber(value.width, fallback.width) || fallback.width),
+    height: Math.max(1, nullableNumber(value.height, fallback.height) || fallback.height),
+    frameRate: Math.max(1, nullableNumber(value.frameRate, fallback.frameRate) || fallback.frameRate),
+    splitLayout: "a-top-b-bottom",
+    sourceAudioMuted: typeof value.sourceAudioMuted === "boolean" ? value.sourceAudioMuted : fallback.sourceAudioMuted,
+    addTextOverlays: typeof value.addTextOverlays === "boolean" ? value.addTextOverlays : fallback.addTextOverlays,
+    openAfterCreate: typeof value.openAfterCreate === "boolean" ? value.openAfterCreate : fallback.openAfterCreate,
+  };
+}
+
+function matchesReferenceTimeline(value: unknown, expected: readonly (readonly [string, number, number, ComparisonLayout, string])[]): boolean {
+  if (!Array.isArray(value) || value.length !== expected.length) return false;
+  const comparableText = (text: unknown) => String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
+  return value.every((item, index) => {
+    if (!isRecord(item)) return false;
+    const [id, start, end, layout, caption] = expected[index];
+    return item.id === id && item.startSeconds === start && item.endSeconds === end && item.layout === layout && comparableText(item.caption) === comparableText(caption);
+  });
+}
+
+function isLegacyReferenceTimeline(value: unknown): boolean {
+  return matchesReferenceTimeline(value, [
+    ["comparison-segment-01", 0, 5, "split", "Accroche · choisir avant la révélation"],
+    ["comparison-segment-02", 5, 18, "split", "Comparer les gestes et les contraintes"],
+    ["comparison-segment-03", 18, 25, "source-a-full", "Plan fort maison A"],
+    ["comparison-segment-04", 25, 32, "source-b-full", "Plan fort maison B"],
+    ["comparison-segment-05", 32, 40, "split", "Révélation des estimations"],
+  ]);
+}
+
+function isPreviousReferenceTimeline(value: unknown): boolean {
+  return matchesReferenceTimeline(value, [
+    ["comparison-segment-01", 0, 5, "text-only", "Accroche · choisir avant la révélation"],
+    ["comparison-segment-02", 5, 10, "split", "Première comparaison"],
+    ["comparison-segment-03", 10, 23, "split", "Comparer les gestes et les contraintes"],
+    ["comparison-segment-04", 23, 30, "source-a-full", "Plan fort maison A"],
+    ["comparison-segment-05", 30, 37, "source-a-overlay-on-b-full", "A incrustée sur B plein écran"],
+    ["comparison-segment-06", 37, 38, "source-a-full", "Dernier détail maison A"],
+    ["comparison-segment-07", 38, 46, "source-b-full", "Dernier détail maison B"],
+    ["comparison-segment-08", 46, 50.833333, "text-only", "Révélation et appel à l’action"],
+  ]);
+}
+
 export function parseVideoComparisonProject(value: unknown): VideoComparisonProject | null {
   if (!isRecord(value)) return null;
   const defaults = defaultVideoComparisonProject();
-  const layoutValues: ComparisonLayout[] = ["split", "source-a-full", "source-b-full"];
-  const timeline = Array.isArray(value.timeline)
+  const layoutValues: ComparisonLayout[] = ["text-only", "split", "source-a-full", "source-b-full", "source-a-overlay-on-b-full"];
+  const numericTargetDuration = Number(value.targetDurationSeconds);
+  const migrateLegacyTimeline = (isLegacyReferenceTimeline(value.timeline) && numericTargetDuration === 40)
+    || (isPreviousReferenceTimeline(value.timeline) && Math.abs(numericTargetDuration - 50.833333) < 0.001);
+  const hasUnversionedCapcutDraft = value.planStatus === "monté dans CapCut"
+    && Boolean(stringValue(value.capcutProjectPath, ""))
+    && stringValue(value.capcutTimelineProfile, "") !== COMPARISON_TIMELINE_PROFILE;
+  const resetCapcutDraft = migrateLegacyTimeline || hasUnversionedCapcutDraft;
+  const timeline = migrateLegacyTimeline
+    ? defaults.timeline
+    : Array.isArray(value.timeline)
     ? value.timeline.filter(isRecord).map((item, index) => ({
       id: stringValue(item.id, `comparison-segment-${String(index + 1).padStart(2, "0")}`),
       startSeconds: Math.max(0, nullableNumber(item.startSeconds, index ? index * 5 : 0) || 0),
@@ -243,11 +442,15 @@ export function parseVideoComparisonProject(value: unknown): VideoComparisonProj
       note: stringValue(item.note, ""),
     }))
     : defaults.timeline;
-  const planStatus = value.planStatus === "prêt pour CapCut" || value.planStatus === "monté dans CapCut" ? value.planStatus : "brouillon";
+  const planStatus = resetCapcutDraft
+    ? "brouillon"
+    : value.planStatus === "prêt pour CapCut" || value.planStatus === "monté dans CapCut" ? value.planStatus : "brouillon";
   return {
     ...defaults,
     enabled: typeof value.enabled === "boolean" ? value.enabled : defaults.enabled,
-    targetDurationSeconds: Math.max(5, nullableNumber(value.targetDurationSeconds, defaults.targetDurationSeconds) || defaults.targetDurationSeconds),
+    targetDurationSeconds: migrateLegacyTimeline
+      ? defaults.targetDurationSeconds
+      : Math.max(5, nullableNumber(value.targetDurationSeconds, defaults.targetDurationSeconds) || defaults.targetDurationSeconds),
     width: Math.max(1, nullableNumber(value.width, defaults.width) || defaults.width),
     height: Math.max(1, nullableNumber(value.height, defaults.height) || defaults.height),
     frameRate: Math.max(1, nullableNumber(value.frameRate, defaults.frameRate) || defaults.frameRate),
@@ -255,6 +458,8 @@ export function parseVideoComparisonProject(value: unknown): VideoComparisonProj
     sourceB: source(value.sourceB, defaults.sourceB),
     priceA: price(value.priceA, defaults.priceA),
     priceB: price(value.priceB, defaults.priceB),
+    audio: comparisonAudio(value.audio, defaults.audio),
+    capcutSettings: capcutSettings(value.capcutSettings, defaults.capcutSettings),
     hook: stringValue(value.hook, defaults.hook),
     reveal: stringValue(value.reveal, defaults.reveal),
     cta: stringValue(value.cta, defaults.cta),
@@ -262,6 +467,10 @@ export function parseVideoComparisonProject(value: unknown): VideoComparisonProj
     musicNote: stringValue(value.musicNote, defaults.musicNote),
     timeline,
     planStatus,
+    capcutProjectPath: resetCapcutDraft ? "" : stringValue(value.capcutProjectPath, ""),
+    capcutDraftId: resetCapcutDraft ? "" : stringValue(value.capcutDraftId, ""),
+    capcutCreatedAt: resetCapcutDraft ? "" : stringValue(value.capcutCreatedAt, ""),
+    capcutTimelineProfile: resetCapcutDraft || stringValue(value.capcutTimelineProfile, "") !== COMPARISON_TIMELINE_PROFILE ? undefined : COMPARISON_TIMELINE_PROFILE,
     updatedAt: stringValue(value.updatedAt, defaults.updatedAt),
   };
 }
@@ -270,5 +479,62 @@ export function comparisonToCapCutMarkdown(comparison: VideoComparisonProject, p
   const money = (price: ComparisonPrice) => price.min === null && price.max === null
     ? "À compléter"
     : `${price.min ?? "?"}–${price.max ?? "?"} ${price.currency}`;
-  return `# Plan CapCut · ${projectTitle}\n\n## Projet\n- Format : ${comparison.width}×${comparison.height} · ${comparison.frameRate} fps\n- Durée cible : ${comparison.targetDurationSeconds} s\n- Édition finale : manuelle dans CapCut\n\n## Sources tracées\n- A · ${comparison.sourceA.label}\n  - URL : ${comparison.sourceA.canonicalUrl}\n  - Fichier : ${comparison.sourceA.fileName}\n  - Chemin indiqué : ${comparison.sourceA.localPath}\n  - Statut d’utilisation : ${comparison.sourceA.usageStatus}\n  - Droits : ${comparison.sourceA.rightsStatus}\n- B · ${comparison.sourceB.label}\n  - URL : ${comparison.sourceB.canonicalUrl}\n  - Fichier : ${comparison.sourceB.fileName}\n  - Chemin indiqué : ${comparison.sourceB.localPath}\n  - Statut d’utilisation : ${comparison.sourceB.usageStatus}\n  - Droits : ${comparison.sourceB.rightsStatus}\n\n## Estimations à afficher\n- Maison A : ${money(comparison.priceA)} · ${comparison.priceA.region} · confiance ${comparison.priceA.confidence}\n  - Hypothèses : ${comparison.priceA.assumptions}\n- Maison B : ${money(comparison.priceB)} · ${comparison.priceB.region} · confiance ${comparison.priceB.confidence}\n  - Hypothèses : ${comparison.priceB.assumptions}\n\n## Texte\n### Accroche (0–5 s)\n${comparison.hook}\n\n### Révélation\n${comparison.reveal}\n\n### Appel à l’action\n${comparison.cta}\n\n## Timeline CapCut\n${comparison.timeline.map((segment) => `- ${segment.startSeconds}–${segment.endSeconds} s · ${segment.layout} · ${segment.caption}\n  - Source A : ${segment.sourceAStartSeconds} s · Source B : ${segment.sourceBStartSeconds} s\n  - Note : ${segment.note}`).join("\n")}\n\n## Checklist manuelle\n1. Créer un projet CapCut 1080×1920, 30 fps.\n2. Importer les deux MP4 et placer A en haut, B en bas pour les segments split.\n3. Utiliser un recadrage centré avec fond flou pour garder les vidéos verticales lisibles dans chaque demi-écran.\n4. Passer brièvement en plein écran selon la timeline.\n5. Couper l’audio original des deux sources.\n6. Ajouter la voix off et une musique autorisée, puis relire les sous-titres.\n7. Exporter et contrôler le fichier final avant publication.\n\n${comparison.voiceOverNote}\n${comparison.musicNote}\n`;
+  const sourceBlock = (role: string, source: ComparisonSource) => [
+    `- ${role} · ${source.label}`,
+    `  - URL : ${source.canonicalUrl}`,
+    `  - Fichier : ${source.fileName}`,
+    `  - Chemin indiqué : ${source.localPath}`,
+    `  - Statut d’utilisation : ${source.usageStatus}`,
+    `  - Droits : ${source.rightsStatus}`,
+  ].join("\n");
+  const timeline = comparison.timeline.map((segment) => [
+    `- ${segment.startSeconds}–${segment.endSeconds} s · ${segment.layout} · ${segment.caption}`,
+    `  - Source A : ${segment.sourceAStartSeconds} s · Source B : ${segment.sourceBStartSeconds} s`,
+    `  - Note : ${segment.note}`,
+  ].join("\n")).join("\n");
+  return [
+    `# Plan CapCut · ${projectTitle}`,
+    "",
+    "## Projet",
+    `- Format : ${comparison.width}×${comparison.height} · ${comparison.frameRate} fps`,
+    `- Durée cible : ${comparison.targetDurationSeconds} s`,
+    "- Compilation : automatique dans un nouveau brouillon CapCut local",
+    "- Structure : piste vidéo basse réellement vide de 0 à 5 s ; A et B sont placées sur les pistes supérieures",
+    `- Paramètres CapCut : ${comparison.capcutSettings.width}×${comparison.capcutSettings.height} · ${comparison.capcutSettings.frameRate} fps · A en haut / B en bas`,
+    `- Audio : ${comparison.audio.enabled ? `${comparison.audio.fileName || "fichier local"} · volume ${comparison.audio.volume}` : "aucun fichier audio activé"}`,
+    "",
+    "## Sources tracées",
+    sourceBlock("A", comparison.sourceA),
+    sourceBlock("B", comparison.sourceB),
+    "",
+    "## Estimations à afficher",
+    `- Maison A : ${money(comparison.priceA)} · ${comparison.priceA.region} · confiance ${comparison.priceA.confidence}`,
+    `  - Hypothèses : ${comparison.priceA.assumptions}`,
+    `- Maison B : ${money(comparison.priceB)} · ${comparison.priceB.region} · confiance ${comparison.priceB.confidence}`,
+    `  - Hypothèses : ${comparison.priceB.assumptions}`,
+    "",
+    "## Texte",
+    "### Accroche (0–5 s)",
+    comparison.hook,
+    "",
+    "### Révélation",
+    comparison.reveal,
+    "",
+    "### Appel à l’action",
+    comparison.cta,
+    "",
+    "## Timeline CapCut",
+    timeline,
+    "",
+    "## Contrôles après création automatique",
+    "1. Vérifier que le nouveau brouillon CapCut est bien visible dans les projets locaux.",
+    "2. Vérifier A en haut et B en bas sur les plans split, puis les passages plein écran.",
+    "3. Vérifier les trois textes : accroche, révélation et appel à l’action.",
+    "4. Ajouter la voix off et une musique autorisée, puis relire le rendu.",
+    "5. Exporter et contrôler le fichier final avant publication.",
+    "",
+    comparison.voiceOverNote,
+    comparison.musicNote,
+    "",
+  ].join("\n");
 }

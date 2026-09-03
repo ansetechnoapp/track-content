@@ -1,6 +1,6 @@
 # Production commune — 31 août 2026
 
-L’interface de référence est /v2/guide. L’audit initial /v2/analyse-cto est conservé comme état avant intégration.
+L’interface de référence est /v2/guide. L’ancien audit technique a été retiré de l’interface et ne fait plus partie du parcours utilisateur.
 
 ## Contrats et responsabilités
 

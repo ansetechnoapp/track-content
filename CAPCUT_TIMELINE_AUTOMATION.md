@@ -6,12 +6,68 @@
 > Les décisions durables sont conservées dans
 > [`DECISIONS_V2_CAPCUT.md`](./DECISIONS_V2_CAPCUT.md).
 
+Le dépannage reproductible du comparatif A/B est conservé dans
+[`memory/index.md`](./memory/index.md), avec le compte rendu détaillé du jour :
+[`memory/2026-09-03/01-capcut-comparatif.md`](./memory/2026-09-03/01-capcut-comparatif.md).
+Il couvre les tailles `0.0B`, les chemins longs, l’index Windows, l’identifiant
+de timeline, les doublons et les miniatures.
+
 Le script `tools/capcut_split.py` modifie les brouillons locaux de CapCut
 Desktop afin que les séparations apparaissent dans la timeline à la prochaine
 ouverture du projet.
 
+## Profil du montage de référence « Comparatif constructions A ou B »
+
+La dernière référence observée dans CapCut est verticale en 1080×1920, 9:16,
+30 fps et dure 61 s. Les 5 premières secondes restent réservées au texte
+d’introduction. Ensuite, le montage vidéo alterne un bloc de 3 s en vue
+partagée, un bloc de 3 s sur A en plein écran, un bloc de 3 s en vue partagée,
+puis un bloc de 3 s sur B en plein écran. Ce cycle recommence jusqu’à 53 s.
+Pour conserver cette accroche sans cacher une vidéo, la piste vidéo basse doit
+rester réellement vide de 0 à 5 s ; A et B sont placées sur les deux pistes
+supérieures. Un clip transparent, muet ou masqué n’est pas un espaceur valide.
+
+| Temps | Composition CapCut | Chronologie source |
+|---|---|---|
+| 0–5 s | Texte seul | Accroche |
+| 5–8 s | A en haut / B en bas | A 0–3 s, B 0–3 s |
+| 8–11 s | A plein écran | A 3–6 s, B avance 3–6 s |
+| 11–14 s | A en haut / B en bas | A 6–9 s, B 6–9 s |
+| 14–17 s | B plein écran | A avance 9–12 s, B 9–12 s |
+| … | Même cycle toutes les 3 s | A et B avancent ensemble |
+| 50–53 s | B plein écran | A 45–48 s, B 45–48 s |
+| 53–57 s | Texte seul | Révélation de l’estimation |
+| 57–61 s | Texte seul | Appel à l’action |
+
+Sur les plans partagés, les deux vidéos occupent chacune environ 1080×960 :
+la mise à l’échelle CapCut est proche de `x=1, y=0,5`, avec A translatée vers
+le haut et B vers le bas. Les vidéos sources restent muettes ; une voix off ou
+une musique autorisée est une piste séparée et facultative. Le comparateur web
+reprend ce rythme dans sa timeline et son aperçu avant de créer le brouillon
+local.
+
 Il ne nécessite aucun abonnement, aucun service en ligne et aucun paquet Python
 externe.
+
+## Comparatif A/B : création automatique d’un nouveau brouillon
+
+L’outil `Comparateur de deux constructions` appelle le service local et utilise
+`tools/capcut-comparison-service.mjs`. Le bouton **Créer et ouvrir dans CapCut**
+
+- contrôle les deux fichiers MP4 avec FFmpeg local ;
+- choisit un brouillon CapCut vertical 1080×1920 / 30 fps avec deux pistes comme modèle ;
+- crée un nouveau dossier de projet sans modifier les brouillons existants ;
+- libère la piste vidéo basse de 0 à 5 s, puis place A et B sur les pistes supérieures ;
+- place A en haut et B en bas sur les plans `split`, puis passe chaque source en plein écran quand la timeline le demande ;
+- coupe l’audio original et ajoute l’accroche, la révélation et le CTA comme textes CapCut ;
+- met à jour les miroirs de timeline et l’index `root_meta_info.json` ;
+- ouvre CapCut après la génération, si CapCut était fermé.
+
+CapCut doit être fermé pendant l’écriture. La voix off et la musique restent à
+ajouter dans CapCut tant que leurs fichiers autorisés ne sont pas fournis à
+l’interface. Si aucun modèle vertical à deux pistes n’est détecté, il faut en
+créer un seul manuellement ; les générations suivantes sont ensuite
+automatiques.
 
 ## Périmètre actuel
 

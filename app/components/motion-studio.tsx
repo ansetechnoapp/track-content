@@ -59,6 +59,15 @@ type MotionProjectSnapshot = {
   drafts: Record<string, MotionDraft>;
 };
 
+type HouseBeat = {
+  label: string;
+  detail: string;
+  start: string;
+  end: string;
+  width: string;
+  tone: "pink" | "cyan" | "lime" | "violet" | "white";
+};
+
 const MOTION_STORAGE_KEY = "track-content:motion-studio:v1";
 const motionStorageKey = (projectId: string) => projectId ? `track-content:motion-studio:v2:${projectId}` : MOTION_STORAGE_KEY;
 
@@ -78,6 +87,7 @@ const FORMATS: Array<{ value: CanvasFormat; label: string; note: string }> = [
 ];
 
 const SEQUENCES: Sequence[] = [
+  { key: "house-5s-pro", title: "Maison · 5 s pro", family: "Templates pro", duration: 5, description: "Maison, personnage et texte cinétique sur une trajectoire de 5 secondes." },
   { key: "intro", title: "Intro titre", family: "Intros", duration: 3.2, description: "Faire apparaître un titre fort." },
   { key: "logo-sting", title: "Logo sting", family: "Intros", duration: 2.8, description: "Révéler un logo avec impact." },
   { key: "hook", title: "Hook d'ouverture", family: "Intros", duration: 3.5, description: "Accroche courte pour les premières secondes." },
@@ -132,8 +142,18 @@ const SEQUENCES: Sequence[] = [
   { key: "split-image-text", title: "Split image / texte", family: "Bonus", duration: 5.2, description: "Associer une image à un texte avec zoom lent." },
 ];
 
-const FAMILY_ORDER = ["Intros", "Structure", "Texte", "Overlays", "Transitions", "Cartes", "Explications", "Data", "Outils créateur", "Bonus"];
+const FAMILY_ORDER = ["Templates pro", "Intros", "Structure", "Texte", "Overlays", "Transitions", "Cartes", "Explications", "Data", "Outils créateur", "Bonus"];
 const SEQUENCE_MAP = new Map(SEQUENCES.map((sequence) => [sequence.key, sequence]));
+
+const HOUSE_BEATS: HouseBeat[] = [
+  { label: "Accroche", detail: "Texte + flash d'entrée", start: "00.0", end: "00.8", width: "16%", tone: "pink" },
+  { label: "Maison", detail: "Icône sur trajectoire", start: "00.8", end: "01.8", width: "20%", tone: "cyan" },
+  { label: "Personnage", detail: "Arrivée + pas", start: "01.8", end: "03.0", width: "24%", tone: "lime" },
+  { label: "Message", detail: "Typo cinétique", start: "03.0", end: "04.2", width: "24%", tone: "violet" },
+  { label: "Sortie", detail: "Accent + respiration", start: "04.2", end: "05.0", width: "16%", tone: "white" },
+];
+
+const HOUSE_MOTION_PROMPT = `Vidéo verticale 9:16, durée exacte 5 secondes, 30 fps, motion graphics 2D premium sur fond sombre bleu nuit avec grille discrète et halos cyan / rose. Un pictogramme de maison minimaliste blanc, dans un carré arrondi rose, démarre à gauche à 00:00.00 et se déplace régulièrement vers le centre entre 00:00.80 et 00:01.80 avec une légère inertie réaliste, sans tremblement. À 00:01.80, un pictogramme de femme marche depuis la droite vers la maison entre 00:01.80 et 00:03.00 ; silhouette simple, veste corail, aucun visage détaillé, aucune nouvelle personne. Entre 00:03.00 et 00:04.20, le texte « UNE MAISON » arrive par glissement vertical puis « QUI BOUGE. » s’écrit par révélation mot par mot, blanc cassé avec un mot accentué en cyan. De 00:04.20 à 00:05.00, tous les éléments se stabilisent, la ligne de trajectoire pulse une seule fois et le cadre respire légèrement. Caméra fixe, composition centrée, mouvements propres synchronisés, easing fluide, profondeur légère, lisibilité mobile. Interdit : morphing, mains ou visages déformés, personnages ou objets supplémentaires, changements de vêtements ou de décor, mouvements brusques, coupe, zoom caméra agressif, texte parasite, sous-titres, logo, watermark ou rénovation instantanée.`;
 
 function defaultValues(sequence: Sequence): Record<string, string> {
   const base: Record<string, string> = {
@@ -150,8 +170,16 @@ function defaultValues(sequence: Sequence): Record<string, string> {
     cta: "S'abonner",
     handle: "@trackcontent",
     author: "Kevin · créateur",
+    character: "👩",
   };
 
+  if (sequence.key === "house-5s-pro") {
+    base.eyebrow = "PROJET MAISON · 5 S";
+    base.headline = "UNE MAISON / QUI BOUGE.";
+    base.support = "De l'idée à la visite, en un mouvement.";
+    base.label = "TRAJECTOIRE 01";
+    base.character = "👩";
+  }
   if (sequence.key === "quote") base.headline = "LE BON OUTIL CHANGE TOUT.";
   if (sequence.key === "kinetic" || sequence.key === "impact" || sequence.key === "stacked") base.headline = "MOTION DESIGN";
   if (sequence.key === "typewriter") base.headline = "Créer plus vite.";
@@ -252,6 +280,7 @@ function fieldsFor(sequence: Sequence): FieldConfig[] {
     { key: "headline", label: "Titre principal", placeholder: "Votre texte" },
     { key: "support", label: "Sous-titre", placeholder: "Une précision courte" },
   ];
+  if (sequence.key === "house-5s-pro") fields.push({ key: "label", label: "Badge de scène" }, { key: "character", label: "Personnage · emoji ou nom", placeholder: "👩" });
   if (["steps", "steps-timeline", "revealed-list", "checklist", "agenda", "journey"].includes(sequence.key)) fields.push({ key: "items", label: "Éléments · un par ligne", multiline: true, placeholder: "Idée\nCréation\nPublication" });
   if (["versus", "versus-split"].includes(sequence.key)) fields.push({ key: "left", label: "Libellé gauche" }, { key: "right", label: "Libellé droite" }, { key: "leftValue", label: "Valeur gauche" }, { key: "rightValue", label: "Valeur droite" });
   if (["animated-stat", "stats-chain", "followers", "goal", "retention", "countdown", "suspense", "drumroll"].includes(sequence.key)) fields.push({ key: "value", label: "Valeur / chiffre" }, { key: "label", label: "Légende" });
@@ -284,6 +313,7 @@ function splitItems(value: string) {
 }
 
 function iconFor(sequence: Sequence) {
+  if (sequence.key === "house-5s-pro") return "⌂";
   if (sequence.family === "Data") return "▥";
   if (sequence.family === "Transitions") return "◒";
   if (sequence.family === "Texte") return "T";
@@ -299,23 +329,23 @@ export default function MotionStudio({
   embedded?: boolean;
   projectId?: string;
 } = {}) {
-  const [selectedKey, setSelectedKey] = useState("hook");
+  const [selectedKey, setSelectedKey] = useState("house-5s-pro");
   const [searchQuery, setSearchQuery] = useState("");
-  const [values, setValues] = useState(() => defaultValues(SEQUENCE_MAP.get("hook")!));
+  const [values, setValues] = useState(() => defaultValues(SEQUENCE_MAP.get("house-5s-pro")!));
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [font, setFont] = useState(FONTS[0]);
-  const [format, setFormat] = useState<CanvasFormat>("16:9");
+  const [format, setFormat] = useState<CanvasFormat>("9:16");
   const [backgroundMode, setBackgroundMode] = useState<BackgroundMode>("gradient");
   const [backgroundColor, setBackgroundColor] = useState("#080a12");
   const [accentColor, setAccentColor] = useState(PALETTES[0].colors[0]);
   const [secondaryColor, setSecondaryColor] = useState(PALETTES[0].colors[3]);
   const [animationMode, setAnimationMode] = useState<AnimationMode>("smooth");
   const [intensity, setIntensity] = useState(72);
-  const [duration, setDuration] = useState(SEQUENCE_MAP.get("hook")!.duration);
+  const [duration, setDuration] = useState(SEQUENCE_MAP.get("house-5s-pro")!.duration);
   const [styleVariant, setStyleVariant] = useState(1);
   const [transparent, setTransparent] = useState(false);
   const [activeTab, setActiveTab] = useState<StudioTab>("editor");
-  const [montage, setMontage] = useState(["hook", "chapter", "bar-chart"]);
+  const [montage, setMontage] = useState(["house-5s-pro"]);
   const [sceneDrafts, setSceneDrafts] = useState<Record<string, MotionDraft>>({});
   const [sceneMedia, setSceneMedia] = useState<Record<string, MotionMediaDraft>>({});
   const [previewNonce, setPreviewNonce] = useState(0);
@@ -397,11 +427,11 @@ export default function MotionStudio({
             setTransparent(draft.transparent);
           }
         } else {
-          const sequence = SEQUENCE_MAP.get("hook")!;
+          const sequence = SEQUENCE_MAP.get("house-5s-pro")!;
           const draft = defaultDraft(sequence);
           setSelectedKey(sequence.key);
-          setMontage(["hook", "chapter", "bar-chart"]);
-          setFormat("16:9");
+          setMontage(["house-5s-pro"]);
+          setFormat("9:16");
           setSceneDrafts({});
           setSceneMedia({});
           setValues(draft.values);
@@ -459,6 +489,20 @@ export default function MotionStudio({
     setAudioName(media?.audioName || null);
     setActiveTab("editor");
     setMessage(`${nextSequence.title} sélectionné`);
+  }
+
+  function activateHousePro() {
+    const nextSequence = SEQUENCE_MAP.get("house-5s-pro")!;
+    setSceneDrafts((current) => ({ ...current, [selectedKey]: currentDraft() }));
+    setSelectedKey(nextSequence.key);
+    applyDraft(sceneDrafts[nextSequence.key] || defaultDraft(nextSequence));
+    setFormat("9:16");
+    setMontage([nextSequence.key]);
+    setImageUrl(null);
+    setAudioUrl(null);
+    setAudioName(null);
+    setActiveTab("editor");
+    setMessage("Preset Maison · 5 s pro activé");
   }
 
   function updateValue(key: string, value: string) {
@@ -551,11 +595,26 @@ export default function MotionStudio({
       sequence: { ...selectedSequence, values, duration, styleVariant },
       visual: { palette: palette.name, font, backgroundMode, backgroundColor, accentColor, secondaryColor, transparent, animationMode, intensity },
       montage: montage.map((key) => ({ ...SEQUENCE_MAP.get(key), duration: SEQUENCE_MAP.get(key)?.duration })),
+      prompt: selectedKey === "house-5s-pro" ? HOUSE_MOTION_PROMPT : undefined,
       audioFile: audioName,
       exportedAt: new Date().toISOString(),
     };
     downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), "motion-studio-projet.json");
     setMessage("Configuration .json exportée localement");
+  }
+
+  async function copyHouseMotionPrompt() {
+    try {
+      await navigator.clipboard.writeText(HOUSE_MOTION_PROMPT);
+      setMessage("Prompt vidéo 5 s copié");
+    } catch {
+      setMessage("Copie indisponible · utilisez Télécharger le prompt");
+    }
+  }
+
+  function downloadHouseMotionPrompt() {
+    downloadBlob(new Blob([HOUSE_MOTION_PROMPT], { type: "text/plain;charset=utf-8" }), "prompt-maison-motion-5s.txt");
+    setMessage("Prompt vidéo 5 s téléchargé");
   }
 
   async function exportWebM() {
@@ -621,13 +680,19 @@ export default function MotionStudio({
       return { sequence, values: draft.values, duration: Math.max(1.5, Math.min(8, draft.duration)) };
     }) : [{ sequence: selectedSequence, values, duration: Math.max(1.5, Math.min(8, duration)) }];
     const elapsedDuration = exportEntries.reduce((sum, entry) => sum + entry.duration, 0);
+    // Chromium peut omettre la première tranche de capture lorsque le premier
+    // frame arrive après MediaRecorder.start(). Une petite marge de capture
+    // garde la durée utile à 5,0 s (ou à la durée totale du montage) sans
+    // changer le timing visuel de la séquence.
+    const recordingDuration = elapsedDuration + 0.085;
     const startedAt = performance.now();
     const recorderStopped = new Promise<void>((resolve) => { recorder.onstop = () => resolve(); });
     recorder.start();
     if (audioElement) await audioElement.play().catch(() => undefined);
     await new Promise<void>((resolve) => {
       const draw = (now: number) => {
-        const elapsed = Math.min(elapsedDuration, (now - startedAt) / 1000);
+        const capturedElapsed = (now - startedAt) / 1000;
+        const elapsed = Math.min(elapsedDuration, capturedElapsed);
         let cursor = 0;
         let currentEntry = exportEntries[exportEntries.length - 1];
         for (const entry of exportEntries) {
@@ -639,7 +704,7 @@ export default function MotionStudio({
         }
         const progress = Math.min(1, Math.max(0, (elapsed - cursor) / currentEntry.duration));
         drawExportFrame(context, canvas.width, canvas.height, progress, currentEntry.sequence, currentEntry.values, palette, accentColor, secondaryColor, font, backgroundMode, backgroundColor, animationMode, intensity, transparent);
-        if (elapsed >= elapsedDuration) {
+        if (capturedElapsed >= recordingDuration) {
           recorder.stop();
           resolve();
           return;
@@ -661,7 +726,7 @@ export default function MotionStudio({
     <header className={`motion-appbar ${embedded ? "motion-appbar-embedded" : ""}`}>
       {!embedded ? <div className="motion-wordmark"><Link href="/v2" className="motion-back-button">← V2</Link><span className="motion-logo">✦</span><div><strong>Motion Studio</strong><small>Design System</small></div></div> : <div className="motion-embedded-label"><span className="motion-logo">✦</span><strong>Motion workspace</strong><small>Configuration locale · liée au projet actif</small></div>}
       <div className="motion-project-title"><strong>{selectedSequence.title}</strong><small>Autosauvegarde locale · il y a quelques secondes</small></div>
-      <div className="motion-app-actions"><button type="button" className="motion-add-montage-button" onClick={() => addToMontage()}>+ Montage</button><button type="button" className={`motion-top-montage-button ${activeTab === "montage" ? "active" : ""}`} onClick={() => setActiveTab((current) => current === "montage" ? "editor" : "montage")}>Montage <span>{montage.length}</span></button><div className="motion-format-tabs" aria-label="Format de sortie">{FORMATS.map((option) => <button type="button" className={format === option.value ? "active" : ""} key={option.value} onClick={() => setFormat(option.value)}>{option.label}</button>)}</div><button type="button" className="motion-preview-button" onClick={preview}>{isPlaying ? "Lecture…" : "Prévisualiser"}<span>▶</span></button><span className="motion-local-pill"><i /> LOCAL</span><label className="motion-ghost-button motion-import-label">Importer / exporter<input type="file" accept="application/json,.json" onChange={importConfiguration} /></label><button type="button" className="motion-export-button" onClick={() => void exportWebM()} disabled={exporting}>{exporting ? "Export…" : "Exporter"}<span>↗</span></button></div>
+      <div className="motion-app-actions"><button type="button" className="motion-pro-button" onClick={activateHousePro}><span>5 s</span>Preset pro</button><button type="button" className="motion-add-montage-button" onClick={() => addToMontage()}>+ Montage</button><button type="button" className={`motion-top-montage-button ${activeTab === "montage" ? "active" : ""}`} onClick={() => setActiveTab((current) => current === "montage" ? "editor" : "montage")}>Montage <span>{montage.length}</span></button><div className="motion-format-tabs" aria-label="Format de sortie">{FORMATS.map((option) => <button type="button" className={format === option.value ? "active" : ""} key={option.value} onClick={() => setFormat(option.value)}>{option.label}</button>)}</div><button type="button" className="motion-preview-button" onClick={preview}>{isPlaying ? "Lecture…" : "Prévisualiser"}<span>▶</span></button><span className="motion-local-pill"><i /> LOCAL</span><label className="motion-ghost-button motion-import-label">Importer / exporter<input type="file" accept="application/json,.json" onChange={importConfiguration} /></label><button type="button" className="motion-export-button" onClick={() => void exportWebM()} disabled={exporting}>{exporting ? "Export…" : "Exporter"}<span>↗</span></button></div>
     </header>
 
     <div className="motion-workspace">
@@ -674,7 +739,7 @@ export default function MotionStudio({
             {visibleSequences.filter((sequence) => sequence.family === family).map((sequence) => <button type="button" className={`motion-sequence-link ${selectedKey === sequence.key ? "active" : ""}`} key={sequence.key} onClick={() => selectSequence(sequence.key)}><span className="motion-sequence-icon">{iconFor(sequence)}</span><span>{sequence.title}</span>{selectedKey === sequence.key ? <i>●</i> : null}</button>)}
           </div>)}
         </div>
-        <div className="motion-library-foot"><span className="motion-status-dot" /><div><strong>Bibliothèque locale</strong><small>50 séquences + 2 bonus</small></div></div>
+        <div className="motion-library-foot"><span className="motion-status-dot" /><div><strong>Bibliothèque locale</strong><small>53 séquences · 1 preset pro</small></div></div>
       </aside>
 
       <main className="motion-editor">
@@ -685,6 +750,7 @@ export default function MotionStudio({
             <div className={`motion-art motion-animation-${animationMode} motion-style-${styleVariant}`} style={{ "--motion-accent": accentColor, "--motion-secondary": secondaryColor } as CSSProperties}>{renderPreview(selectedSequence, values, items, accentColor, secondaryColor, imageUrl)}</div>
             <div className="motion-canvas-corner top-left">{format}</div><div className="motion-canvas-corner bottom-right">{selectedSequence.key} · {styleVariant}/6</div>
           </div></div>
+          {selectedKey === "house-5s-pro" ? <><HouseMotionTimeline /><HouseMotionPrompt onCopy={() => void copyHouseMotionPrompt()} onDownload={downloadHouseMotionPrompt} /></> : null}
           <div className="motion-transport"><button type="button" aria-label="Rejouer la séquence" onClick={preview}>↺</button><button type="button" aria-label={isPlaying ? "Pause" : "Lire"} onClick={() => setIsPlaying((current) => !current)}>{isPlaying ? "Ⅱ" : "▶"}</button><div className="motion-transport-track"><span style={{ width: isPlaying ? "72%" : "18%" }} /></div><span>{isPlaying ? formatSeconds(duration) : "00:00"}</span><span>{formatSeconds(duration)}</span></div>
         </> : <MontageView montage={montage} totalDuration={totalDuration} selectedKey={selectedKey} onSelect={selectSequence} onAdd={() => addToMontage()} onMove={moveMontage} onRemove={removeFromMontage} />}
         <div className="motion-editor-note"><span>ⓘ</span><p>Chaque séquence est indépendante : modifiez-la, ajoutez-la au montage, puis exportez le fichier local pour CapCut.</p><button type="button" onClick={() => setMessage("Utilisez Prévisualiser pour lire la scène et Exporter pour créer le fichier local.")}>Aide</button></div>
@@ -696,7 +762,7 @@ export default function MotionStudio({
         <section className="motion-inspector-section"><div className="motion-inspector-title"><strong>Style</strong><span>VARIANTE {styleVariant}/6</span></div><div className="motion-style-grid">{[1, 2, 3, 4, 5, 6].map((variant) => <button type="button" key={variant} className={styleVariant === variant ? "active" : ""} onClick={() => setStyleVariant(variant)}><span className={`motion-style-sample sample-${variant}`} /><small>Style {variant}</small></button>)}</div></section>
         <section className="motion-inspector-section"><div className="motion-inspector-title"><strong>Palette</strong><span>{palette.name}</span></div><div className="motion-palette-grid">{PALETTES.map((option, index) => <button type="button" key={option.name} aria-label={`Palette ${option.name}`} className={paletteIndex === index ? "active" : ""} onClick={() => applyPalette(index)}>{option.colors.map((color) => <i key={color} style={{ background: color }} />)}</button>)}</div><div className="motion-color-row"><label>Fond<input type="color" value={backgroundColor} onChange={(event) => setBackgroundColor(event.target.value)} /></label><label>Accent<input type="color" value={accentColor} onChange={(event) => setAccentColor(event.target.value)} /></label><label>Secondaire<input type="color" value={secondaryColor} onChange={(event) => setSecondaryColor(event.target.value)} /></label></div></section>
         <section className="motion-inspector-section"><label className="motion-select-label">Police<select value={font} onChange={(event) => setFont(event.target.value)}>{FONTS.map((option) => <option value={option} key={option}>{option}</option>)}</select></label><label className="motion-select-label">Fond<select value={backgroundMode} onChange={(event) => { const nextMode = event.target.value as BackgroundMode; setBackgroundMode(nextMode); setTransparent(nextMode === "transparent"); }}><option value="gradient">Gradient</option><option value="solid">Couleur pleine</option><option value="transparent">Transparent</option></select></label></section>
-        <section className="motion-inspector-section motion-fields"><div className="motion-inspector-title"><strong>Contenu</strong><span>ÉDITABLE</span></div>{selectedFields.map((field) => <label className="motion-field" key={field.key}><span>{field.label}</span>{field.multiline ? <textarea value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} rows={3} /> : <input value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} />}</label>)}{["image-markers", "before-after", "split-image-text", "card-neon", "card-soft"].includes(selectedKey) ? <label className="motion-upload"><span>▧</span><div><strong>{imageUrl ? "Changer l'image" : "Ajouter une image"}</strong><small>PNG, JPG · traité localement</small></div><input type="file" accept="image/*" onChange={selectImage} /></label> : null}<label className="motion-upload motion-audio-upload"><span>♫</span><div><strong>{audioName || "Ajouter une piste audio"}</strong><small>MP3, WAV · optionnel et local</small></div><input type="file" accept="audio/*" onChange={selectAudio} /></label></section>
+        <section className="motion-inspector-section motion-fields"><div className="motion-inspector-title"><strong>Contenu</strong><span>ÉDITABLE</span></div>{selectedFields.map((field) => <label className="motion-field" key={field.key}><span>{field.label}</span>{field.multiline ? <textarea value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} rows={3} /> : <input value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} />}</label>)}{["house-5s-pro", "image-markers", "before-after", "split-image-text", "card-neon", "card-soft"].includes(selectedKey) ? <label className="motion-upload"><span>▧</span><div><strong>{imageUrl ? "Changer l'image" : "Ajouter une image"}</strong><small>PNG, JPG · traité localement</small></div><input type="file" accept="image/*" onChange={selectImage} /></label> : null}<label className="motion-upload motion-audio-upload"><span>♫</span><div><strong>{audioName || "Ajouter une piste audio"}</strong><small>MP3, WAV · optionnel et local</small></div><input type="file" accept="audio/*" onChange={selectAudio} /></label></section>
         <section className="motion-inspector-section"><div className="motion-range-heading"><strong>Durée</strong><output>{formatSeconds(duration)}</output></div><input className="motion-range" type="range" min="1" max="8" step="0.1" value={duration} onChange={(event) => setDuration(Number(event.target.value))} /><div className="motion-range-heading"><strong>Intensité</strong><output>{intensity}%</output></div><input className="motion-range" type="range" min="10" max="100" value={intensity} onChange={(event) => setIntensity(Number(event.target.value))} /><label className="motion-select-label">Mouvement<select value={animationMode} onChange={(event) => setAnimationMode(event.target.value as AnimationMode)}><option value="smooth">Fluide</option><option value="spring">Ressort</option><option value="snappy">Percutant</option><option value="glitch">Glitch</option><option value="reveal">Révélation</option></select></label></section>
         <label className="motion-check-row"><input type="checkbox" checked={transparent} onChange={(event) => { const nextTransparent = event.target.checked; setTransparent(nextTransparent); if (nextTransparent) setBackgroundMode("transparent"); else if (backgroundMode === "transparent") setBackgroundMode("gradient"); }} /><span>Exporter avec fond transparent</span></label>
         <button type="button" className="motion-inspector-export" onClick={() => void exportWebM()} disabled={exporting}>{exporting ? "Création du WebM…" : "Exporter cette séquence"}<span>↗</span></button>
@@ -708,6 +774,7 @@ export default function MotionStudio({
 
 function renderPreview(sequence: Sequence, values: Record<string, string>, items: string[], accent: string, secondary: string, imageUrl: string | null): ReactNode {
   const key = sequence.key;
+  if (key === "house-5s-pro") return <HouseMotionPreview values={values} accent={accent} secondary={secondary} imageUrl={imageUrl} />;
   if (["versus", "versus-split"].includes(key)) return <div className="motion-versus"><span className="motion-preview-eyebrow">{values.eyebrow}</span><div className="motion-versus-row"><div><b>{values.left}</b><strong>{values.leftValue}</strong></div><span>VS</span><div><b>{values.right}</b><strong>{values.rightValue}</strong></div></div><p>{values.support}</p></div>;
   if (["bar-chart", "line-chart", "stats-chain"].includes(key)) return <div className="motion-data"><span className="motion-preview-eyebrow">{values.eyebrow}</span><strong>{values.headline}</strong><div className={`motion-chart ${key === "line-chart" ? "line" : ""}`}>{[38, 62, 48, 82, 70, 94].map((height, index) => <i key={index} style={{ height: `${height}%`, background: index % 2 ? secondary : accent }} />)}</div><small>{values.support}</small></div>;
   if (["steps", "steps-timeline", "journey", "agenda", "revealed-list", "checklist"].includes(key)) return <div className="motion-steps"><span className="motion-preview-eyebrow">{values.eyebrow}</span><strong>{values.headline}</strong><div className="motion-step-list">{items.map((item, index) => <div key={`${item}-${index}`}><b>{String(index + 1).padStart(2, "0")}</b><span>{item}</span><i style={{ background: index % 2 ? secondary : accent }} /></div>)}</div></div>;
@@ -721,6 +788,28 @@ function renderPreview(sequence: Sequence, values: Record<string, string>, items
   return <div className="motion-default-art"><span className="motion-preview-eyebrow">{values.eyebrow}</span><strong>{values.headline}</strong><p>{values.support}</p>{key === "logo-sting" ? <div className="motion-logo-mark" style={{ borderColor: accent, color: accent }}>✦</div> : key === "wipe" || key === "circle-wipe" || key === "vertical-blinds" ? <div className="motion-transition-shape" style={{ background: `linear-gradient(135deg, ${accent}, ${secondary})` }} /> : <div className="motion-default-underline" style={{ background: `linear-gradient(90deg, ${accent}, ${secondary})` }} />}</div>;
 }
 
+function HouseMotionPreview({ values, accent, secondary, imageUrl }: { values: Record<string, string>; accent: string; secondary: string; imageUrl: string | null }) {
+  const headlineParts = (values.headline || "UNE MAISON / QUI BOUGE.").split("/").map((part) => part.trim()).filter(Boolean);
+  const headlineTop = headlineParts[0] || "UNE MAISON";
+  const headlineBottom = headlineParts[1] || "QUI BOUGE.";
+  return <div className="motion-house-scene" style={{ "--house-accent": accent, "--house-secondary": secondary } as CSSProperties}>
+    {imageUrl ? <LocalImage className="motion-house-reference-image" src={imageUrl} alt="Image de référence de la maison" /> : null}
+    <div className="motion-house-vignette" />
+    <div className="motion-house-grid" />
+    <div className="motion-house-sun" />
+    <div className="motion-house-route"><span /><i /><b>TRAJECTOIRE</b></div>
+    <div className="motion-house-object motion-house-object-home"><span>⌂</span><small>MAISON</small></div>
+    <div className="motion-house-object motion-house-object-person"><span>{values.character || "👩"}</span><small>VISITE</small></div>
+    <div className="motion-house-copy">
+      <span className="motion-house-eyebrow">{values.eyebrow}</span>
+      <strong><span>{headlineTop}</span><em>{headlineBottom}</em></strong>
+      <p>{values.support}</p>
+    </div>
+    <div className="motion-house-badge"><span>{values.label}</span><b>00:05</b></div>
+    <div className="motion-house-bottom"><span>TRACK / MOTION</span><i /><small>30 FPS · 9:16</small></div>
+  </div>;
+}
+
 function drawExportFrame(context: CanvasRenderingContext2D, width: number, height: number, progress: number, sequence: Sequence, values: Record<string, string>, palette: Palette, accent: string, secondary: string, font: string, backgroundMode: BackgroundMode, backgroundColor: string, animationMode: AnimationMode, intensity: number, transparent: boolean) {
   context.clearRect(0, 0, width, height);
   if (backgroundMode !== "transparent" && !transparent) {
@@ -731,6 +820,10 @@ function drawExportFrame(context: CanvasRenderingContext2D, width: number, heigh
     glow.addColorStop(1, `${palette.background}00`);
     context.fillStyle = glow;
     context.fillRect(0, 0, width, height);
+  }
+  if (sequence.key === "house-5s-pro") {
+    drawHouseExportFrame(context, width, height, progress, values, accent, secondary, font, intensity);
+    return;
   }
   const eased = animationMode === "snappy" ? Math.min(1, progress * 1.7) : animationMode === "spring" ? Math.min(1, progress * 1.2) : progress;
   const scale = .86 + eased * .14;
@@ -757,6 +850,84 @@ function drawExportFrame(context: CanvasRenderingContext2D, width: number, heigh
   context.arc(width * .5, height * .5, Math.min(width, height) * (.26 + intensity / 1000), -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
   context.stroke();
   context.globalAlpha = 1;
+}
+
+function drawHouseExportFrame(context: CanvasRenderingContext2D, width: number, height: number, progress: number, values: Record<string, string>, accent: string, secondary: string, font: string, intensity: number) {
+  const ease = progress < .5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+  const homeX = width * (.17 + ease * .38);
+  const personX = width * (.82 - ease * .29);
+  const baseline = height * .42;
+  context.save();
+  context.globalAlpha = .2;
+  context.strokeStyle = secondary;
+  context.lineWidth = Math.max(2, width * .003);
+  context.setLineDash([width * .012, width * .01]);
+  context.beginPath();
+  context.moveTo(width * .11, baseline + height * .07);
+  context.lineTo(width * .86, baseline + height * .07);
+  context.stroke();
+  context.setLineDash([]);
+
+  context.globalAlpha = Math.min(1, .25 + progress * 1.2);
+  context.strokeStyle = accent;
+  context.lineWidth = Math.max(2, width * .006);
+  context.beginPath();
+  context.arc(homeX, baseline, width * .105, 0, Math.PI * 2);
+  context.stroke();
+  context.fillStyle = "#f8fafc";
+  context.font = `800 ${Math.max(42, width * .14)}px ${font}`;
+  context.textAlign = "center";
+  context.fillText("⌂", homeX, baseline + height * .045);
+  context.font = `800 ${Math.max(12, width * .018)}px ${font}`;
+  context.fillStyle = accent;
+  context.fillText("MAISON", homeX, baseline + height * .14);
+
+  context.font = `800 ${Math.max(28, width * .085)}px "Segoe UI Emoji", ${font}`;
+  context.fillStyle = secondary;
+  context.fillText(values.character || "👩", personX, baseline + height * .06);
+  context.font = `800 ${Math.max(11, width * .017)}px ${font}`;
+  context.fillStyle = secondary;
+  context.fillText("VISITE", personX, baseline + height * .14);
+
+  const textProgress = Math.min(1, Math.max(0, (progress - .34) / .25));
+  context.globalAlpha = textProgress;
+  context.textAlign = "left";
+  context.fillStyle = "#f8fafc";
+  context.font = `850 ${Math.max(28, width * .075)}px ${font}`;
+  const headlineParts = (values.headline || "UNE MAISON / QUI BOUGE.").split("/").map((part) => part.trim()).filter(Boolean);
+  context.fillText((headlineParts[0] || "UNE MAISON").slice(0, 22), width * .1, height * .62 + (1 - textProgress) * height * .04);
+  context.fillStyle = secondary;
+  context.fillText((headlineParts[1] || "QUI BOUGE.").slice(0, 22), width * .1, height * .7 + (1 - textProgress) * height * .04);
+  context.font = `500 ${Math.max(13, width * .022)}px ${font}`;
+  context.fillStyle = "#cbd1df";
+  context.fillText((values.support || "De l'idée à la visite").slice(0, 42), width * .1, height * .77);
+  context.globalAlpha = Math.min(1, .35 + progress);
+  context.font = `800 ${Math.max(12, width * .018)}px ${font}`;
+  context.fillStyle = accent;
+  context.fillText((values.eyebrow || "PROJET MAISON").slice(0, 26), width * .1, height * .16);
+  context.globalAlpha = .75;
+  context.strokeStyle = secondary;
+  context.lineWidth = Math.max(2, width * .004);
+  context.beginPath();
+  context.arc(width * .1, height * .86, Math.min(width, height) * (.025 + intensity / 3500), -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+  context.stroke();
+  context.restore();
+}
+
+function HouseMotionTimeline() {
+  return <section className="motion-pro-timeline" aria-label="Découpage de la scène Maison 5 secondes">
+    <div className="motion-pro-section-heading"><div><span className="motion-kicker">DÉCOUPAGE · 5 SECONDES</span><strong>Une vraie micro-séquence</strong></div><span className="motion-pro-spec">9:16 · 30 FPS · 5.0 S</span></div>
+    <div className="motion-pro-beat-bar">{HOUSE_BEATS.map((beat) => <div className={`motion-pro-beat motion-pro-beat-${beat.tone}`} key={beat.label} style={{ width: beat.width }}><strong>{beat.label}</strong><small>{beat.start}–{beat.end}</small></div>)}</div>
+    <div className="motion-pro-beat-list">{HOUSE_BEATS.map((beat, index) => <div key={beat.label}><span>{String(index + 1).padStart(2, "0")}</span><div><strong>{beat.label}</strong><small>{beat.detail}</small></div><b>{beat.start} — {beat.end} s</b></div>)}</div>
+  </section>;
+}
+
+function HouseMotionPrompt({ onCopy, onDownload }: { onCopy: () => void; onDownload: () => void }) {
+  return <section className="motion-pro-prompt" aria-label="Prompt vidéo Maison 5 secondes">
+    <div className="motion-pro-section-heading"><div><span className="motion-kicker">PROMPT · PRÊT À REPRENDRE</span><strong>Continuité de scène</strong></div><span className="motion-pro-prompt-status"><i /> ORIGINAL · LOCAL</span></div>
+    <p>{HOUSE_MOTION_PROMPT}</p>
+    <div className="motion-pro-prompt-actions"><button type="button" onClick={onCopy}>Copier le prompt</button><button type="button" onClick={onDownload}>Télécharger .txt</button></div>
+  </section>;
 }
 
 function MontageView({ montage, totalDuration, selectedKey, onSelect, onAdd, onMove, onRemove }: { montage: string[]; totalDuration: number; selectedKey: string; onSelect: (key: string) => void; onAdd: () => void; onMove: (index: number, direction: -1 | 1) => void; onRemove: (index: number) => void }) {

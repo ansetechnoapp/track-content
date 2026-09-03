@@ -12,7 +12,6 @@ export type StudioTool =
   | "voice"
   | "capcut"
   | "guide"
-  | "analyse-cto"
   | "comparison";
 
 export type StudioView = "cockpit" | "matrix" | "validation";
@@ -43,7 +42,6 @@ const tools = new Set<StudioTool>([
   "voice",
   "capcut",
   "guide",
-  "analyse-cto",
   "comparison",
 ]);
 const views = new Set<StudioView>(["cockpit", "matrix", "validation"]);

@@ -133,11 +133,6 @@ export default function DolaOperationsDeck({
             Préparer, générer manuellement, importer, comparer et apprendre.
           </span>
         </div>
-        {onNavigate ? (
-          <button type="button" onClick={() => onNavigate({ environment: "tools", tool: "analyse-cto" })}>
-            Analyse CTO
-          </button>
-        ) : <a href="/v2/analyse-cto">Analyse CTO</a>}
       </header>
       {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
       {!project ? (

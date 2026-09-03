@@ -415,7 +415,6 @@ export default function ContentThoughtTreeV3({
           </span>
           <a href="/v1">V1 Veille</a>
           <a href="/v2">V2 Production</a>
-          <a href="/v2/analyse-cto">Analyse CTO</a>
         </div>
       </header>
 
