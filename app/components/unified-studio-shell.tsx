@@ -290,7 +290,7 @@ export default function UnifiedStudioShell() {
       case "analyse-cto":
         return <CtoAuditReport embedded onNavigate={navigate} />;
       case "comparison":
-        return <VideoComparisonBuilder projectId={activeProjectId} />;
+        return <VideoComparisonBuilder projectId={activeProjectId} onNavigate={navigate} />;
       case "guide":
       default:
         return <ProductionGuideContent />;
