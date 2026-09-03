@@ -953,16 +953,16 @@ function drawHouseVideoFrame(context: CanvasRenderingContext2D, width: number, h
   }
 
   const topScrim = context.createLinearGradient(0, 0, 0, height * .24);
-  topScrim.addColorStop(0, "rgba(5, 16, 32, .92)");
-  topScrim.addColorStop(.72, "rgba(5, 16, 32, .7)");
-  topScrim.addColorStop(1, "rgba(5, 16, 32, 0)");
+  topScrim.addColorStop(0, "rgba(5, 16, 32, .985)");
+  topScrim.addColorStop(.72, "rgba(5, 16, 32, .9)");
+  topScrim.addColorStop(1, "rgba(5, 16, 32, .38)");
   context.fillStyle = topScrim;
   context.fillRect(0, 0, width, height * .24);
 
   const bottomScrim = context.createLinearGradient(0, height * .75, 0, height);
-  bottomScrim.addColorStop(0, "rgba(5, 16, 32, 0)");
-  bottomScrim.addColorStop(.28, "rgba(5, 16, 32, .68)");
-  bottomScrim.addColorStop(1, "rgba(5, 16, 32, .94)");
+  bottomScrim.addColorStop(0, "rgba(5, 16, 32, .42)");
+  bottomScrim.addColorStop(.28, "rgba(5, 16, 32, .92)");
+  bottomScrim.addColorStop(1, "rgba(5, 16, 32, .99)");
   context.fillStyle = bottomScrim;
   context.fillRect(0, height * .75, width, height * .25);
 
@@ -984,8 +984,8 @@ function drawHouseVideoFrame(context: CanvasRenderingContext2D, width: number, h
     lines.forEach((line, index) => context.fillText(line, width / 2, y + offsetY + index * size * 1.08));
     context.restore();
   };
-  drawQuestion(["LAQUELLE CHOISIRIEZ-VOUS", "POUR VIVRE ?"], height * .075, topAlpha, (1 - topIn) * -height * .025, Math.max(23, width * .05));
-  drawQuestion(["COMBIEN PENSEZ-VOUS QUE", "CES CONSTRUCTIONS VALENT ?"], height * .87, bottomAlpha, (1 - bottomAlpha) * height * .03, Math.max(20, width * .043));
+  drawQuestion(["LAQUELLE CHOISIRIEZ-VOUS", "POUR VIVRE ?"], height * .075, topAlpha, (1 - topIn) * -height * .025, Math.max(20, width * .044));
+  drawQuestion(["COMBIEN PENSEZ-VOUS QUE", "CES CONSTRUCTIONS VALENT ?"], height * .87, bottomAlpha, (1 - bottomAlpha) * height * .03, Math.max(18, width * .037));
 
   context.save();
   context.globalAlpha = .82;
