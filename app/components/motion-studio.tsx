@@ -824,7 +824,7 @@ export default function MotionStudio({
             <div className={`motion-art motion-animation-${animationMode} motion-style-${styleVariant}`} style={{ "--motion-accent": accentColor, "--motion-secondary": secondaryColor } as CSSProperties}>{renderPreview(selectedSequence, values, items, accentColor, secondaryColor, imageUrl, videoUrl)}</div>
             <div className="motion-canvas-corner top-left">{format}</div><div className="motion-canvas-corner bottom-right">{selectedSequence.key} · {styleVariant}/6</div>
           </div></div>
-          {selectedKey === "house-5s-pro" ? <><HouseMotionTimeline /><HouseMotionPrompt onCopy={() => void copyHouseMotionPrompt()} onDownload={downloadHouseMotionPrompt} /></> : null}
+          {selectedKey === "house-5s-pro" ? <><HouseMotionTimeline /><HouseMotionPrompt prompt={videoUrl ? HOUSE_VIDEO_MOTION_PROMPT : HOUSE_MOTION_PROMPT} onCopy={() => void copyHouseMotionPrompt()} onDownload={downloadHouseMotionPrompt} /></> : null}
           <div className="motion-transport"><button type="button" aria-label="Rejouer la séquence" onClick={preview}>↺</button><button type="button" aria-label={isPlaying ? "Pause" : "Lire"} onClick={() => setIsPlaying((current) => !current)}>{isPlaying ? "Ⅱ" : "▶"}</button><div className="motion-transport-track"><span style={{ width: isPlaying ? "72%" : "18%" }} /></div><span>{isPlaying ? formatSeconds(duration) : "00:00"}</span><span>{formatSeconds(duration)}</span></div>
         </> : <MontageView montage={montage} totalDuration={totalDuration} selectedKey={selectedKey} onSelect={selectSequence} onAdd={() => addToMontage()} onMove={moveMontage} onRemove={removeFromMontage} />}
         <div className="motion-editor-note"><span>ⓘ</span><p>Chaque séquence est indépendante : modifiez-la, ajoutez-la au montage, puis exportez le fichier local pour CapCut.</p><button type="button" onClick={() => setMessage("Utilisez Prévisualiser pour lire la scène et Exporter pour créer le fichier local.")}>Aide</button></div>
@@ -1066,10 +1066,10 @@ function HouseMotionTimeline() {
   </section>;
 }
 
-function HouseMotionPrompt({ onCopy, onDownload }: { onCopy: () => void; onDownload: () => void }) {
+function HouseMotionPrompt({ prompt, onCopy, onDownload }: { prompt: string; onCopy: () => void; onDownload: () => void }) {
   return <section className="motion-pro-prompt" aria-label="Prompt vidéo Maison 5 secondes">
     <div className="motion-pro-section-heading"><div><span className="motion-kicker">PROMPT · PRÊT À REPRENDRE</span><strong>Continuité de scène</strong></div><span className="motion-pro-prompt-status"><i /> ORIGINAL · LOCAL</span></div>
-    <p>{HOUSE_MOTION_PROMPT}</p>
+    <p>{prompt}</p>
     <div className="motion-pro-prompt-actions"><button type="button" onClick={onCopy}>Copier le prompt</button><button type="button" onClick={onDownload}>Télécharger .txt</button></div>
   </section>;
 }
