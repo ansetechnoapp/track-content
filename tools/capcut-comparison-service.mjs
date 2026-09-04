@@ -90,13 +90,14 @@ function capcutNeedsShortPath(filePath) {
   return value.length > 220 || path.basename(value).length > 100 || /[^\x20-\x7e]/.test(value);
 }
 
-async function stageCapcutMedia(sourceMedia, audioMedia = null) {
+async function stageCapcutMedia(sourceMedia, audioMedia = null, introMotionMedia = null) {
   const entries = [
-    ...sourceMedia.map((media, index) => ({ media, name: index === 0 ? "source-a" : "source-b" })),
-    ...(audioMedia ? [{ media: audioMedia, name: "audio" }] : []),
+    ...sourceMedia.map((media, index) => ({ media, name: index === 0 ? "source-a" : "source-b", kind: "source" })),
+    ...(audioMedia ? [{ media: audioMedia, name: "audio", kind: "audio" }] : []),
+    ...(introMotionMedia ? [{ media: introMotionMedia, name: "intro-motion", kind: "intro" }] : []),
   ];
   if (!entries.some(({ media }) => capcutNeedsShortPath(media?.path))) {
-    return { sourceMedia, audioMedia, directory: "" };
+    return { sourceMedia, audioMedia, introMotionMedia, directory: "" };
   }
 
   const directory = path.join(
@@ -114,7 +115,8 @@ async function stageCapcutMedia(sourceMedia, audioMedia = null) {
     }
     return {
       sourceMedia: staged.slice(0, sourceMedia.length),
-      audioMedia: audioMedia ? staged.at(-1) : null,
+      audioMedia: audioMedia ? staged[sourceMedia.length] : null,
+      introMotionMedia: introMotionMedia ? staged[sourceMedia.length + (audioMedia ? 1 : 0)] : null,
       directory,
     };
   } catch (error) {
@@ -372,6 +374,16 @@ function makeEmptyVideoTrack(prototype) {
   return track;
 }
 
+function makeIntroVideoTrack(prototype, segment) {
+  const track = clone(prototype || { type: "video", segments: [] });
+  track.id = randomUUID().toUpperCase();
+  track.type = "video";
+  track.name = "INTRO · MOTION FEMME / DEUX MAISONS";
+  track.segments = [segment];
+  track.track_render_index = 0;
+  return track;
+}
+
 function textContent(rawText, existingContent = "") {
   const text = String(rawText || "").trim();
   let content;
@@ -581,7 +593,7 @@ function normalizeComparison(comparison) {
   return { ...comparison, timeline, targetDurationSeconds: Math.max(previousEnd, finiteNumber(comparison.targetDurationSeconds, previousEnd)) };
 }
 
-async function createComparisonUnlocked({ comparison, title, launch = true, capcutRoot = CAPCUT_ROOT, backupRoot = COMPARISON_BACKUP_ROOT, sourceMedia: sourceMediaOverride = null, audioMedia: audioMediaOverride = null, templateProjectPath = "" }) {
+async function createComparisonUnlocked({ comparison, title, launch = true, capcutRoot = CAPCUT_ROOT, backupRoot = COMPARISON_BACKUP_ROOT, sourceMedia: sourceMediaOverride = null, audioMedia: audioMediaOverride = null, introMotionMedia: introMotionMediaOverride = null, templateProjectPath = "" }) {
   if (!capcutRoot) throw new Error("Le dossier local des projets CapCut est introuvable.");
   const capcut = capcutRunning();
   if (capcut.open) throw new Error("CapCut est ouvert. Ferme-le avant de générer le brouillon automatique, afin d’éviter qu’il écrase le nouveau projet.");
@@ -610,6 +622,8 @@ async function createComparisonUnlocked({ comparison, title, launch = true, capc
   const settings = normalized.capcutSettings || {};
   const audioEnabled = Boolean(normalized.audio?.enabled);
   const audioPath = audioEnabled ? await requireAudioFile(normalized.audio) : "";
+  const introMotionEnabled = Boolean(normalized.introMotion?.enabled);
+  const introMotionPath = introMotionEnabled ? await requireVideoFile({ label: "l’intro motion", localPath: normalized.introMotion.localPath }) : "";
   const originalSourceMedia = sourceMediaOverride || [
     { path: sourceAPath, ...inspectVideo(sourceAPath) },
     { path: sourceBPath, ...inspectVideo(sourceBPath) },
@@ -617,17 +631,47 @@ async function createComparisonUnlocked({ comparison, title, launch = true, capc
   const originalAudioMedia = audioEnabled
     ? (audioMediaOverride || { path: audioPath, ...inspectAudio(audioPath) })
     : null;
-  const stagedMedia = await stageCapcutMedia(originalSourceMedia, originalAudioMedia);
+  const originalIntroMotionMedia = introMotionEnabled
+    ? (introMotionMediaOverride || { path: introMotionPath, ...inspectVideo(introMotionPath) })
+    : null;
+  const stagedMedia = await stageCapcutMedia(originalSourceMedia, originalAudioMedia, originalIntroMotionMedia);
   const sourceMedia = stagedMedia.sourceMedia;
   const audioMedia = stagedMedia.audioMedia;
+  const introMotionMedia = stagedMedia.introMotionMedia;
   const stagingDirectory = stagedMedia.directory;
   const importedMediaSize = await mediaSizeBytes([
     ...sourceMedia,
     ...(audioMedia ? [audioMedia] : []),
+    ...(introMotionMedia ? [introMotionMedia] : []),
   ]);
   const tracks = videoTracks(templateData);
   const used = [];
   const videoMaterials = [];
+  const introMotionSource = introMotionEnabled && introMotionMedia
+    ? {
+      label: normalized.introMotion.label || "Intro motion · femme entre deux maisons",
+      fileName: normalized.introMotion.fileName || path.basename(introMotionMedia.path),
+      path: introMotionMedia.path,
+      width: introMotionMedia.width,
+      height: introMotionMedia.height,
+    }
+    : null;
+  const introMotionMaterial = introMotionSource
+    ? videoMaterial(templateVideos[0], introMotionSource, introMotionMedia, videoMaterials.length)
+    : null;
+  if (introMotionMaterial) videoMaterials.push(introMotionMaterial);
+  const introMotionSegment = introMotionSource && introMotionMedia
+    ? videoSegment(
+      tracks[0]?.segments?.[0],
+      introMotionSource,
+      introMotionMedia,
+      { startSeconds: 0, endSeconds: 5, sourceAStartSeconds: 0, sourceBStartSeconds: 0, layout: "source-a-full", caption: "Intro motion réelle · femme entre deux maisons" },
+      "a",
+      introMotionMaterial.id,
+      0,
+      settings.sourceAudioMuted !== false,
+    )
+    : null;
   const makeRoleSegments = (role, trackPrototype, trackRenderIndex) => normalized.timeline.flatMap((item) => {
     const active = item.layout === "split"
       || (role === "a" && ["source-a-full", "source-a-overlay-on-b-full"].includes(item.layout))
@@ -644,16 +688,17 @@ async function createComparisonUnlocked({ comparison, title, launch = true, capc
   // CapCut keeps the leading gap only when the bottom/base video lane is
   // genuinely empty. Never add a transparent or muted clip as a spacer:
   // CapCut can normalize that clip to time zero after reopening the draft.
-  const emptyVideoTrack = makeEmptyVideoTrack(tracks[0]);
+  const emptyVideoTrack = introMotionSegment ? makeIntroVideoTrack(tracks[0], introMotionSegment) : makeEmptyVideoTrack(tracks[0]);
   const sourceATrack = makeTrack(tracks[0], "a", makeRoleSegments("a", tracks[0], 1));
   const sourceBTrack = makeTrack(tracks[1], "b", makeRoleSegments("b", tracks[1], 2));
   const durationUs = microseconds(Math.max(...normalized.timeline.map((item) => item.endSeconds)));
   const resolved = resolvedTexts(normalized);
   const textMaterials = [];
   const textAnimations = [];
+  const textRangesForCapcut = textRanges(resolved, durationUs).filter((item) => !(introMotionSegment && item.track === "hook-cta" && item.start === 0));
   const textRangesByTrack = [
-    textRanges(resolved, durationUs).filter((item) => item.track === "reveal"),
-    textRanges(resolved, durationUs).filter((item) => item.track === "hook-cta"),
+    textRangesForCapcut.filter((item) => item.track === "reveal"),
+    textRangesForCapcut.filter((item) => item.track === "hook-cta"),
   ];
   const textTracks = settings.addTextOverlays === false ? [] : textRangesByTrack.map((items, trackIndex) => {
     const trackRenderIndex = (audioMedia ? 4 : 3) + trackIndex;
@@ -725,6 +770,7 @@ async function createComparisonUnlocked({ comparison, title, launch = true, capc
     const materialEntries = [
       draftMaterialEntry(normalized.sourceA, sourceMedia[0]),
       draftMaterialEntry(normalized.sourceB, sourceMedia[1]),
+      ...(introMotionMedia ? [draftMaterialEntry(normalized.introMotion, introMotionMedia)] : []),
       ...(audioMedia ? [draftMaterialEntry(normalized.audio, audioMedia, "audio")] : []),
     ];
     const existingMaterialGroups = Array.isArray(nextDraftMeta?.draft_materials) ? nextDraftMeta.draft_materials : [];
@@ -760,13 +806,13 @@ async function createComparisonUnlocked({ comparison, title, launch = true, capc
       templateProjectPath: template.projectPath,
       templateName: template.name,
       durationSeconds: durationUs / 1_000_000,
-      videoTrackCount: 2,
+      videoTrackCount: introMotionSegment ? 3 : 2,
       audioTrackCount: audioTrack ? 1 : 0,
       textSegmentCount,
       textTrackCount: textTracks.length,
       timelineSegmentCount: normalized.timeline.length,
       timelineProfile: "alternating-3s-v1",
-      emptyVideoTrackCount: 1,
+      emptyVideoTrackCount: introMotionSegment ? 0 : 1,
       rootMetadataBackup: rootBackup,
       launched: launched.launched,
       executable: launched.executable,
@@ -810,4 +856,9 @@ async function importComparisonAsset(file, role, fallbackName) {
 export async function importComparisonAudio(file) {
   if (!file || typeof file.stream !== "function") throw new Error("Fichier audio manquant.");
   return importComparisonAsset(file, "audio", "audio.mp3");
+}
+
+export async function importComparisonIntroMotion(file) {
+  if (!file || typeof file.stream !== "function") throw new Error("Fichier d’intro motion manquant.");
+  return importComparisonAsset(file, "intro-motion", "intro-motion.webm");
 }

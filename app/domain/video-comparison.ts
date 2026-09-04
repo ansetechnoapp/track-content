@@ -48,6 +48,17 @@ export type ComparisonAudio = {
   notes: string;
 };
 
+export type ComparisonIntroMotion = {
+  enabled: boolean;
+  label: string;
+  localPath: string;
+  fileName: string;
+  durationSeconds: number | null;
+  width: number | null;
+  height: number | null;
+  notes: string;
+};
+
 export type ComparisonCapcutSettings = {
   width: number;
   height: number;
@@ -82,6 +93,7 @@ export type VideoComparisonProject = {
   priceA: ComparisonPrice;
   priceB: ComparisonPrice;
   audio: ComparisonAudio;
+  introMotion: ComparisonIntroMotion;
   capcutSettings: ComparisonCapcutSettings;
   hook: string;
   reveal: string;
@@ -187,6 +199,19 @@ export function defaultComparisonAudio(): ComparisonAudio {
   };
 }
 
+export function defaultComparisonIntroMotion(): ComparisonIntroMotion {
+  return {
+    enabled: false,
+    label: "Intro motion · femme entre deux maisons",
+    localPath: "",
+    fileName: "",
+    durationSeconds: null,
+    width: null,
+    height: null,
+    notes: "Facultatif. Cette vidéo couvre les 0 à 5 s et porte déjà les deux textes de l’introduction.",
+  };
+}
+
 export function defaultComparisonCapcutSettings(): ComparisonCapcutSettings {
   return {
     width: 1080,
@@ -273,6 +298,7 @@ export function defaultVideoComparisonProject(): VideoComparisonProject {
     priceA: defaultComparisonPrice(),
     priceB: defaultComparisonPrice(),
     audio: defaultComparisonAudio(),
+    introMotion: defaultComparisonIntroMotion(),
     capcutSettings: defaultComparisonCapcutSettings(),
     hook: "Vous avez 5 secondes pour choisir la construction qui vous plaît le plus… sans connaître son prix. A ou B ?",
     reveal: "La maison A est estimée entre [prix A min] et [prix A max], la maison B entre [prix B min] et [prix B max]. Ton choix change-t-il ?",
@@ -370,6 +396,21 @@ function comparisonAudio(value: unknown, fallback: ComparisonAudio): ComparisonA
   };
 }
 
+function comparisonIntroMotion(value: unknown, fallback: ComparisonIntroMotion): ComparisonIntroMotion {
+  if (!isRecord(value)) return fallback;
+  return {
+    ...fallback,
+    enabled: typeof value.enabled === "boolean" ? value.enabled : fallback.enabled,
+    label: stringValue(value.label, fallback.label),
+    localPath: stringValue(value.localPath, fallback.localPath),
+    fileName: stringValue(value.fileName, fallback.fileName),
+    durationSeconds: nullableNumber(value.durationSeconds, fallback.durationSeconds),
+    width: nullableNumber(value.width, fallback.width),
+    height: nullableNumber(value.height, fallback.height),
+    notes: stringValue(value.notes, fallback.notes),
+  };
+}
+
 function capcutSettings(value: unknown, fallback: ComparisonCapcutSettings): ComparisonCapcutSettings {
   if (!isRecord(value)) return fallback;
   return {
@@ -459,6 +500,7 @@ export function parseVideoComparisonProject(value: unknown): VideoComparisonProj
     priceA: price(value.priceA, defaults.priceA),
     priceB: price(value.priceB, defaults.priceB),
     audio: comparisonAudio(value.audio, defaults.audio),
+    introMotion: comparisonIntroMotion(value.introMotion, defaults.introMotion),
     capcutSettings: capcutSettings(value.capcutSettings, defaults.capcutSettings),
     hook: stringValue(value.hook, defaults.hook),
     reveal: stringValue(value.reveal, defaults.reveal),
@@ -499,8 +541,9 @@ export function comparisonToCapCutMarkdown(comparison: VideoComparisonProject, p
     `- Format : ${comparison.width}×${comparison.height} · ${comparison.frameRate} fps`,
     `- Durée cible : ${comparison.targetDurationSeconds} s`,
     "- Compilation : automatique dans un nouveau brouillon CapCut local",
-    "- Structure : piste vidéo basse réellement vide de 0 à 5 s ; A et B sont placées sur les pistes supérieures",
+    `- Structure : ${comparison.introMotion.enabled ? "intro motion réelle sur la piste basse de 0 à 5 s ; A et B sont placées sur les pistes supérieures à partir de 5 s" : "piste vidéo basse réellement vide de 0 à 5 s ; A et B sont placées sur les pistes supérieures"}`,
     `- Paramètres CapCut : ${comparison.capcutSettings.width}×${comparison.capcutSettings.height} · ${comparison.capcutSettings.frameRate} fps · A en haut / B en bas`,
+    `- Intro motion 0–5 s : ${comparison.introMotion.enabled ? `${comparison.introMotion.fileName || "vidéo locale"} · ${comparison.introMotion.localPath}` : "désactivée ; texte CapCut seul"}`,
     `- Audio : ${comparison.audio.enabled ? `${comparison.audio.fileName || "fichier local"} · volume ${comparison.audio.volume}` : "aucun fichier audio activé"}`,
     "",
     "## Sources tracées",

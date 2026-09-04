@@ -21,7 +21,7 @@ import { buildPremiereEdl, buildPremiereXml } from "./premiere-handoff-export.mj
 import { buildOtioTimeline, buildTimelineDecisions, buildTimelineManifest, OTIO_TIMELINE_VERSION } from "./otio-timeline.mjs";
 import { capcutProjectSummary, discoverCapcutProjects, mapSourceRangesToTimeline, matchSourceToCapcut, normalizePath } from "./capcut-project-service.mjs";
 import { inspectCapcutProject, summarizeCapcutControlAudit } from "./capcut-control-service.mjs";
-import { createComparisonCapcutProject, importComparisonAudio, importComparisonSource } from "./capcut-comparison-service.mjs";
+import { createComparisonCapcutProject, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
 
 const PORT = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
@@ -1206,6 +1206,17 @@ async function importCapcutComparisonAudio(request) {
   return Response.json({ audio: { ...imported, durationSeconds: media.duration, hasAudio: media.hasAudio } });
 }
 
+async function importCapcutComparisonIntroMotion(request) {
+  const formData = await request.formData();
+  const uploaded = formData.get("file");
+  validateUploadedVideo(uploaded);
+  if (uploaded.size === 0) throw new HttpError("La vidéo d’intro motion est vide.", 400);
+  const imported = await importComparisonIntroMotion(uploaded);
+  const media = await inspectMedia(imported.path, resolveFfmpegCommand());
+  if (!media.hasVideo || !media.duration) throw new HttpError("La vidéo d’intro motion ne peut pas être décodée ou sa durée est introuvable.", 422);
+  return Response.json({ introMotion: { ...imported, durationSeconds: media.duration, width: media.width, height: media.height, hasAudio: media.hasAudio } });
+}
+
 async function createCapcutComparison(request) {
   let payload = {};
   try { payload = await request.json(); } catch { payload = {}; }
@@ -2375,7 +2386,7 @@ const server = createServer(async (request, response) => {
     const voicePolishJobMatch = pathname.match(/^\/api\/speech\/voice-polish\/([^/]+)\/(audio|report)$/);
     const projectCapcutActionMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/capcut\/(discover|preflight|apply|restore)$/);
     const capcutControlActionMatch = pathname.match(/^\/api\/capcut\/control\/transitions\/(apply|restore|remove-all)$/);
-    const capcutComparisonActionMatch = pathname.match(/^\/api\/capcut\/comparison\/(create|source|audio)$/);
+    const capcutComparisonActionMatch = pathname.match(/^\/api\/capcut\/comparison\/(create|source|audio|intro-motion)$/);
     const projectActionMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/(state|reset|reference|restore)$/);
     const projectActivationMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/activate$/);
     const projectDetailMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)$/);
@@ -2394,6 +2405,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "POST" && capcutControlActionMatch && capcutControlActionMatch[1] === "restore") result = await capcutControlRestore(webRequest);
     else if (request.method === "POST" && capcutComparisonActionMatch && capcutComparisonActionMatch[1] === "source") result = await importCapcutComparisonSource(webRequest);
     else if (request.method === "POST" && capcutComparisonActionMatch && capcutComparisonActionMatch[1] === "audio") result = await importCapcutComparisonAudio(webRequest);
+    else if (request.method === "POST" && capcutComparisonActionMatch && capcutComparisonActionMatch[1] === "intro-motion") result = await importCapcutComparisonIntroMotion(webRequest);
     else if (request.method === "POST" && capcutComparisonActionMatch && capcutComparisonActionMatch[1] === "create") result = await createCapcutComparison(webRequest);
     else if (request.method === "GET" && pathname === "/api/speech/projects/latest") result = Response.json({ project: await getLatestProject() });
     else if (request.method === "POST" && pathname === "/api/speech/projects") result = Response.json({ project: await createVideoProject(await webRequest.formData()) });

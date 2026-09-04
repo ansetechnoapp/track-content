@@ -2656,7 +2656,10 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 .comparison-section-heading { display: flex; justify-content: space-between; gap: 20px; align-items: end; margin-bottom: 18px; }
 .comparison-section-heading > p { max-width: 540px; margin: 0; }
 .comparison-source-grid, .comparison-price-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.comparison-intro-motion-grid { margin-top: 16px; }
+.comparison-intro-motion-card { border-color: #b8a7e9; background: linear-gradient(145deg, #fffdfa 0%, #f6f1ff 100%); }
 .comparison-source-card, .comparison-price-card { min-width: 0; padding: 17px; border: 1px solid #ded8e9; border-radius: 11px; background: #fffdfa; }
+.comparison-intro-motion-card { border-color: #b8a7e9; background: linear-gradient(145deg, #fffdfa 0%, #f6f1ff 100%); }
 .comparison-source-heading, .comparison-card-heading { display: flex; justify-content: space-between; gap: 12px; align-items: start; margin-bottom: 14px; }
 .comparison-placement, .comparison-confidence { flex: 0 0 auto; border-radius: 999px; padding: 5px 8px; background: #eef4df; color: #5b813b; font-size: 10px; font-weight: 800; }
 .comparison-placement-bottom { background: #e9e2ff; color: #644fa0; }

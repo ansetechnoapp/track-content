@@ -64,6 +64,19 @@ test("la fiche est sérialisable et produit un plan CapCut copiable", () => {
   assert.match(markdown, /7669927547811024141/);
 });
 
+test("la fiche conserve une intro motion réelle sans l’activer par défaut", () => {
+  const original = defaultVideoComparisonProject();
+  assert.equal(original.introMotion.enabled, false);
+  const parsed = parseVideoComparisonProject({
+    ...original,
+    introMotion: { ...original.introMotion, enabled: true, fileName: "intro-motion.webm", localPath: "C:\\media\\intro-motion.webm", durationSeconds: 4.98, width: 720, height: 1280 },
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.introMotion.enabled, true);
+  assert.match(comparisonToCapCutMarkdown(parsed, "Comparatif test"), /intro-motion\.webm/);
+  assert.match(comparisonToCapCutMarkdown(parsed, "Comparatif test"), /intro motion réelle sur la piste basse/);
+});
+
 test("un nouveau comparatif ne réutilise pas accidentellement les sources précédentes", () => {
   const comparison = blankVideoComparisonProject();
   assert.equal(comparison.sourceA.canonicalUrl, "");

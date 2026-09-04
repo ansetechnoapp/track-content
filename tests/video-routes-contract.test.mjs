@@ -28,8 +28,9 @@ test("CapCut comparison automation exposes source import and draft creation", as
   assert.match(service, /capcutComparisonActionMatch/);
   assert.match(service, /importCapcutComparisonSource/);
   assert.match(service, /importCapcutComparisonAudio/);
+  assert.match(service, /importCapcutComparisonIntroMotion/);
   assert.match(service, /createCapcutComparison/);
-  assert.match(compiler, /videoTrackCount: 2/);
+  assert.match(compiler, /videoTrackCount: introMotionSegment \? 3 : 2/);
   assert.match(compiler, /canvas_config/);
   assert.match(compiler, /root_meta_info\.json/);
   assert.match(compiler, /launchCapcut/);

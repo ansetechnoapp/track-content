@@ -144,3 +144,47 @@ test("compile un comparatif en nouveau brouillon CapCut à deux pistes actives e
   assert.equal((await readdir(backupRoot)).length, 1);
   assert.equal((await stat(result.projectPath)).isDirectory(), true);
 });
+
+test("place l’intro motion réelle sur la piste basse et évite le texte hook dupliqué", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "track-content-capcut-intro-motion-"));
+  const templatePath = path.join(root, "template");
+  const timelinePath = path.join(templatePath, "Timelines", "TEMPLATE-TIMELINE");
+  const backupRoot = path.join(root, "backups");
+  await mkdir(timelinePath, { recursive: true });
+  await writeFile(path.join(root, "root_meta_info.json"), JSON.stringify({ all_draft_store: [], draft_ids: 1, root_path: root }), "utf8");
+  await writeFile(path.join(templatePath, "draft_content.json"), JSON.stringify(draft()), "utf8");
+  await writeFile(path.join(templatePath, "draft_meta_info.json"), JSON.stringify({ draft_name: "template", draft_id: "DRAFT-TEMPLATE", draft_fold_path: templatePath }), "utf8");
+  await writeFile(path.join(templatePath, "timeline_layout.json"), JSON.stringify({ dockItems: [] }), "utf8");
+  await writeFile(path.join(templatePath, "draft_biz_config.json"), JSON.stringify({ timeline_settings: {}, track_settings: {} }), "utf8");
+  await writeFile(path.join(templatePath, "draft_settings"), "draft_last_edit_time=1\n", "utf8");
+  for (const name of ["draft_content.json", "template-2.tmp"]) await writeFile(path.join(timelinePath, name), JSON.stringify(draft()), "utf8");
+  const sourceA = path.join(root, "a.mp4");
+  const sourceB = path.join(root, "b.mp4");
+  await writeFile(sourceA, "source-a", "utf8");
+  await writeFile(sourceB, "source-b", "utf8");
+  const intro = { enabled: true, label: "Intro motion réelle", localPath: sourceA, fileName: "intro-motion.webm", durationSeconds: 4.98, width: 720, height: 1280, notes: "" };
+
+  const result = await createComparisonCapcutProject({
+    capcutRoot: root,
+    backupRoot,
+    launch: false,
+    title: "Comparatif intro motion",
+    comparison: { ...comparison(sourceA, sourceB), introMotion: intro },
+    sourceMedia: [
+      { path: sourceA, duration: 20, width: 576, height: 1024, hasAudio: true },
+      { path: sourceB, duration: 20, width: 720, height: 1280, hasAudio: true },
+    ],
+    introMotionMedia: { path: sourceA, duration: 4.98, width: 720, height: 1280, hasAudio: false },
+  });
+
+  const generated = JSON.parse(await readFile(path.join(result.projectPath, "draft_content.json"), "utf8"));
+  const videoTracks = generated.tracks.filter((track) => track.type === "video");
+  assert.equal(result.videoTrackCount, 3);
+  assert.equal(result.emptyVideoTrackCount, 0);
+  assert.equal(videoTracks[0].name, "INTRO · MOTION FEMME / DEUX MAISONS");
+  assert.equal(videoTracks[0].segments[0].target_timerange.start, 0);
+  assert.equal(videoTracks[0].segments[0].target_timerange.duration, 5_000_000);
+  assert.equal(videoTracks[1].segments[0].target_timerange.start, 5_000_000);
+  assert.equal(result.textSegmentCount, 2);
+  assert.ok(generated.materials.videos.some((material) => material.material_name === "intro-motion.webm"));
+});
