@@ -227,9 +227,9 @@ export function defaultComparisonCapcutSettings(): ComparisonCapcutSettings {
 export function blankComparisonSource(role: "a" | "b"): ComparisonSource {
   return {
     sourceId: `comparison-source-${role}`,
-    label: `Maison ${role.toUpperCase()}`,
+    label: `Vidéo ${role.toUpperCase()}`,
     placement: role === "a" ? "top" : "bottom",
-    platform: "TikTok",
+    platform: "Autre",
     canonicalUrl: "",
     videoId: "",
     creator: "",
@@ -317,6 +317,28 @@ export function blankVideoComparisonProject(): VideoComparisonProject {
     ...defaults,
     sourceA: blankComparisonSource("a"),
     sourceB: blankComparisonSource("b"),
+    priceA: {
+      ...defaults.priceA,
+      assumptions: "Décrire la donnée, son unité, son périmètre et ses hypothèses avant de la présenter.",
+    },
+    priceB: {
+      ...defaults.priceB,
+      assumptions: "Décrire la donnée, son unité, son périmètre et ses hypothèses avant de la présenter.",
+    },
+    introMotion: {
+      ...defaults.introMotion,
+      label: "Intro motion optionnelle",
+      notes: "Facultatif. Cette vidéo couvre les 0 à 5 s et peut porter les textes d’introduction.",
+    },
+    hook: "Donne envie de comparer les deux vidéos avant la révélation. A ou B ?",
+    reveal: "Présente le résultat de la comparaison entre A et B à partir des données préparées.",
+    cta: "Indique ton choix ou ton observation après la révélation.",
+    voiceOverNote: "Facultatif. Utiliser une voix personnelle ; les vidéos sources peuvent rester muettes.",
+    musicNote: "Ajouter uniquement une musique dont la licence autorise la publication.",
+    timeline: defaults.timeline.map((segment) => ({
+      ...segment,
+      note: segment.note.replace("révélation du prix", "révélation de la donnée comparative"),
+    })),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -534,6 +556,8 @@ export function comparisonToCapCutMarkdown(comparison: VideoComparisonProject, p
     `  - Source A : ${segment.sourceAStartSeconds} s · Source B : ${segment.sourceBStartSeconds} s`,
     `  - Note : ${segment.note}`,
   ].join("\n")).join("\n");
+  const firstSegment = comparison.timeline[0];
+  const introductionEndSeconds = firstSegment?.startSeconds === 0 && firstSegment.layout === "text-only" && firstSegment.endSeconds > 0 ? firstSegment.endSeconds : 5;
   return [
     `# Plan CapCut · ${projectTitle}`,
     "",
@@ -541,19 +565,19 @@ export function comparisonToCapCutMarkdown(comparison: VideoComparisonProject, p
     `- Format : ${comparison.width}×${comparison.height} · ${comparison.frameRate} fps`,
     `- Durée cible : ${comparison.targetDurationSeconds} s`,
     "- Compilation : automatique dans un nouveau brouillon CapCut local",
-    `- Structure : ${comparison.introMotion.enabled ? "intro motion réelle sur la piste basse de 0 à 5 s ; A et B sont placées sur les pistes supérieures à partir de 5 s" : "piste vidéo basse réellement vide de 0 à 5 s ; A et B sont placées sur les pistes supérieures"}`,
+    `- Structure : ${comparison.introMotion.enabled ? `intro motion réelle sur la piste basse de 0 à ${introductionEndSeconds} s ; A et B sont placées sur les pistes supérieures à partir de ${introductionEndSeconds} s` : `piste vidéo basse réellement vide de 0 à ${introductionEndSeconds} s ; A et B sont placées sur les pistes supérieures`}`,
     `- Paramètres CapCut : ${comparison.capcutSettings.width}×${comparison.capcutSettings.height} · ${comparison.capcutSettings.frameRate} fps · A en haut / B en bas`,
-    `- Intro motion 0–5 s : ${comparison.introMotion.enabled ? `${comparison.introMotion.fileName || "vidéo locale"} · ${comparison.introMotion.localPath}` : "désactivée ; texte CapCut seul"}`,
+    `- Intro motion 0–${introductionEndSeconds} s : ${comparison.introMotion.enabled ? `${comparison.introMotion.fileName || "vidéo locale"} · ${comparison.introMotion.localPath}` : "désactivée ; texte CapCut seul"}`,
     `- Audio : ${comparison.audio.enabled ? `${comparison.audio.fileName || "fichier local"} · volume ${comparison.audio.volume}` : "aucun fichier audio activé"}`,
     "",
     "## Sources tracées",
     sourceBlock("A", comparison.sourceA),
     sourceBlock("B", comparison.sourceB),
     "",
-    "## Estimations à afficher",
-    `- Maison A : ${money(comparison.priceA)} · ${comparison.priceA.region} · confiance ${comparison.priceA.confidence}`,
+    "## Données comparatives à afficher",
+    `- Donnée A : ${money(comparison.priceA)} · ${comparison.priceA.region} · confiance ${comparison.priceA.confidence}`,
     `  - Hypothèses : ${comparison.priceA.assumptions}`,
-    `- Maison B : ${money(comparison.priceB)} · ${comparison.priceB.region} · confiance ${comparison.priceB.confidence}`,
+    `- Donnée B : ${money(comparison.priceB)} · ${comparison.priceB.region} · confiance ${comparison.priceB.confidence}`,
     `  - Hypothèses : ${comparison.priceB.assumptions}`,
     "",
     "## Texte",

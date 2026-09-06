@@ -666,7 +666,7 @@ export default function SpeechRemover() {
           <div><span>RÉGLAGE ACTUEL</span><strong>{sensitivity === "prudent" ? "Prudent · priorité à la conservation" : sensitivity === "normal" ? "Normal · équilibre recommandé" : "Agressif · priorité au retrait"}</strong></div>
           <ul>
             <li className={serverState === "ready" ? "is-ready" : ""}><i aria-hidden="true" />{serverState === "ready" ? `Moteur prêt · ${serverCapabilities.ina ? "INA musique/parole actif" : "INA à configurer"} · ${serverCapabilities.vad ? "VAD Silero actif" : "VAD Silero à configurer"}` : "Moteur local à vérifier"}</li>
-            <li className={hasVideo ? "is-ready" : ""}><i aria-hidden="true" />{hasVideo ? "Vidéo locale contrôlée · aucun upload externe" : "Ajoutez une vidéo pour lancer le contrôle"}</li>
+            <li className={hasVideo ? "is-ready" : ""}><i aria-hidden="true" />{hasVideo ? "Vidéo locale contrôlée · Médias traités localement" : "Ajoutez une vidéo pour lancer le contrôle"}</li>
             <li className={!keepAmbiguous && mergeShortGaps ? "is-ready" : ""}><i aria-hidden="true" />{!keepAmbiguous && mergeShortGaps ? "Priorité au retrait des paroles restantes" : "Protection personnalisée : vérifiez la timeline"}</li>
             <li className="is-ready"><i aria-hidden="true" />Contrôles automatiques · média, plans et SRT si fourni</li>
           </ul>

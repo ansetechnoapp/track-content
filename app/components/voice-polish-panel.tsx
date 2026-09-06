@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
+import { StudioContextBarSurface } from "./studio-context-bar";
 
 type VoiceSource = "generated" | "recorded";
 type VoicePace = "normal" | "calm" | "fast";
@@ -33,7 +34,7 @@ type VoiceResult = {
 const SPEECH_SERVER = "http://127.0.0.1:8789";
 const MAX_INPUT_BYTES = 100 * 1024 * 1024;
 
-export default function VoicePolishPanel() {
+export default function VoicePolishPanel({ embedded = false }: { embedded?: boolean } = {}) {
   const [file, setFile] = useState<File | null>(null);
   const [source, setSource] = useState<VoiceSource>("generated");
   const [pace, setPace] = useState<VoicePace>("normal");
@@ -85,8 +86,8 @@ export default function VoicePolishPanel() {
     setInputUrl(URL.createObjectURL(nextFile));
   }
 
-  async function processVoice(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function processVoice(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
     if (!file) {
       setMessage("Choisis un fichier audio avant le traitement.");
       return;
@@ -113,8 +114,20 @@ export default function VoicePolishPanel() {
     }
   }
 
-  return <section className="ccs-voice-panel" aria-labelledby="ccs-voice-title">
-    <div className="ccs-voice-heading"><div><p className="ccs-eyebrow">MODULE LOCAL · VOIX OFF</p><h2 id="ccs-voice-title">Nettoyer la narration avant CapCut.</h2><p>Importe un fichier déjà généré ou ta propre prise. Aucun enregistrement en direct et aucun envoi vers un service distant.</p></div><span className={`ccs-inline-state ${status}`}>{status === "processing" ? "TRAITEMENT" : status === "ready" ? "PRÊT À ÉCOUTER" : status === "error" ? "À VÉRIFIER" : "FICHIER À CHOISIR"}</span></div>
+  return <section className={`ccs-voice-panel ${embedded ? "ccs-voice-embedded" : ""}`} aria-labelledby="ccs-voice-title">
+    {embedded ? <StudioContextBarSurface surface="tool:voice">
+      <span className="studio-contextbar-label"><small>OUTIL ACTIF</small><strong>Nettoyage voix off</strong></span>
+      <div className="studio-contextbar-linear studio-contextbar-grow">
+        <span className="studio-contextbar-step">1</span>
+        <label className="studio-contextbar-action studio-contextbar-primary studio-contextbar-file" htmlFor="ccs-voice-file">{file ? "Changer la voix" : "Importer une voix"}</label>
+        <span className="studio-contextbar-arrow" aria-hidden="true">→</span>
+        <span className="studio-contextbar-step">2</span>
+        <button type="button" className="studio-contextbar-action" onClick={() => void processVoice()} disabled={!canProcess}>{status === "processing" ? "Nettoyage…" : "Nettoyer la voix"}</button>
+      </div>
+      <span className="studio-contextbar-spacer" />
+      <span className="studio-contextbar-note">{voiceServerState === "ready" ? file?.name || "Aucun fichier sélectionné" : voiceServerState === "checking" ? "Moteur local en vérification" : "Moteur local hors ligne"}</span>
+    </StudioContextBarSurface> : null}
+    <div className="ccs-voice-heading"><div><p className="ccs-eyebrow">MODULE LOCAL · VOIX OFF</p><h1 id="ccs-voice-title">Nettoyer la narration avant CapCut.</h1><p>Importe un fichier déjà généré ou ta propre prise. Aucun enregistrement en direct. Médias traités localement.</p></div><span className={`ccs-inline-state ${status}`}>{status === "processing" ? "TRAITEMENT" : status === "ready" ? "PRÊT À ÉCOUTER" : status === "error" ? "À VÉRIFIER" : "FICHIER À CHOISIR"}</span></div>
     <div className="ccs-voice-layout">
       <form className="ccs-voice-controls" onSubmit={processVoice}>
         <label className="ccs-file-picker ccs-voice-file-picker" htmlFor="ccs-voice-file"><span>{file ? "Changer la voix" : "Importer une voix"}</span><small>{file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} Mo` : "WAV, MP3, M4A, FLAC, OGG ou WEBM · 100 Mo maximum"}</small></label>

@@ -101,17 +101,24 @@ function capcutOpenStatus() {
   return { open: processes.length > 0, processes, detectable: !result.error };
 }
 
-function timelineSegment(segment, index) {
+function timelineSegment(segment, index, materialPaths) {
+  const materialId = String(segment?.material_id || "");
   return {
     index,
+    materialId,
+    materialPath: materialPaths.get(materialId) || "",
     start: seconds(segment?.target_timerange?.start),
     duration: seconds(segment?.target_timerange?.duration),
     end: seconds(segment?.target_timerange?.start) + seconds(segment?.target_timerange?.duration),
+    sourceStart: seconds(segment?.source_timerange?.start),
+    sourceDuration: seconds(segment?.source_timerange?.duration),
     refs: Array.isArray(segment?.extra_material_refs) ? segment.extra_material_refs.map(String) : [],
   };
 }
 
 function videoTracks(data) {
+  const materialPaths = new Map((Array.isArray(data?.materials?.videos) ? data.materials.videos : [])
+    .map((material) => [String(material?.id || ""), String(material?.path || material?.media_path || "")]));
   return (Array.isArray(data?.tracks) ? data.tracks : [])
     .map((track, index) => ({ track, index }))
     .filter(({ track }) => String(track?.type || "") === "video")
@@ -119,8 +126,30 @@ function videoTracks(data) {
       index,
       id: String(track?.id || index),
       name: String(track?.name || `Piste vidéo ${index + 1}`),
-      segments: (Array.isArray(track?.segments) ? track.segments : []).map(timelineSegment).filter((segment) => segment.duration > 0),
+      segments: (Array.isArray(track?.segments) ? track.segments : []).map((segment, segmentIndex) => timelineSegment(segment, segmentIndex, materialPaths)).filter((segment) => segment.duration > 0),
     }));
+}
+
+export async function resolveCapcutCutPreview(projectPath, cutNumber, side, requestedTrackIndex = null) {
+  const directory = String(projectPath || "").trim();
+  const data = await readJson(path.join(directory, "draft_content.json"));
+  if (!data || !Array.isArray(data.tracks)) throw new Error("Le brouillon CapCut est introuvable ou illisible.");
+  const boundary = Number.parseInt(String(cutNumber || ""), 10);
+  if (!Number.isInteger(boundary) || boundary < 1) throw new Error("Le numéro de raccord est invalide.");
+  if (side !== "before" && side !== "after") throw new Error("Le côté de l’aperçu est invalide.");
+
+  const candidates = videoTracks(data)
+    .filter((track) => track.segments[boundary - 1]?.materialPath && track.segments[boundary]?.materialPath)
+    .sort((left, right) => right.segments.length - left.segments.length || left.index - right.index);
+  if (!candidates.length) throw new Error("Aucun média local n’est disponible autour de ce raccord.");
+
+  const requested = Number.parseInt(String(requestedTrackIndex ?? ""), 10);
+  const track = candidates.find((candidate) => candidate.index === requested) || candidates[0];
+  const segment = side === "before" ? track.segments[boundary - 1] : track.segments[boundary];
+  const sourceDuration = Math.max(0, segment.sourceDuration || segment.duration || 0);
+  const inset = Math.min(0.08, sourceDuration / 4);
+  const timestamp = segment.sourceStart + (side === "before" ? Math.max(0, sourceDuration - inset) : inset);
+  return { filePath: segment.materialPath, timestamp, trackIndex: track.index, boundary, side };
 }
 
 function transitionMaterials(data) {
@@ -134,6 +163,7 @@ function transitionMaterials(data) {
       path: String(material.path || ""),
       resourceId: String(material.resource_id || material.effect_id || ""),
       local: Boolean(material.path),
+      overlap: material.is_overlap === true,
     }))
     .filter((material) => material.id);
 }

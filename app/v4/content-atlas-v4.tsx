@@ -18,6 +18,7 @@ import {
 import { useProductionWorkspace } from "../features/production/workspace-store";
 import styles from "./content-atlas-v4.module.css";
 import type { StudioRoute } from "../features/studio/studio-session";
+import { StudioContextBarSurface } from "../components/studio-context-bar";
 
 type ToolKey = "select" | "hand" | "link" | "text" | "card" | "media" | "comment";
 type ResizeDirection = "top-left" | "bottom-right";
@@ -676,7 +677,6 @@ function NodeCard({
           <span>{node.title}</span>
           {node.status && <small>{node.status}</small>}
         </div>
-        {selected && <span className={styles.nodeMenu} aria-hidden="true">⋮</span>}
       </div>
 
       {node.type === "variants" && node.variants ? (
@@ -1240,6 +1240,7 @@ export default function ContentAtlasV4({
   }, [canvasReady, fitCanvas, projectId]);
 
   function resetLinks() {
+    if (!window.confirm("Réinitialiser toutes les relations du canvas ? Les liens ajoutés ou retirés seront remplacés par les relations initiales.")) return;
     checkpoint();
     setConnections(DEFAULT_CONNECTIONS);
     setLinkSourceId(null);
@@ -1324,11 +1325,28 @@ export default function ContentAtlasV4({
 
   return (
     <main className={`${styles.app} ${embedded ? "atlas-embedded" : ""} ${embedded && mobileInspectorOpen ? "atlas-inspector-open" : ""}`}>
+      {embedded ? (
+        <StudioContextBarSurface surface="atlas">
+          <span className="studio-contextbar-label"><small>CANVAS ACTIF</small><strong>Idée · sources · clips</strong></span>
+          <div className="studio-contextbar-toolset" aria-label="Outils du canvas">{TOOL_OPTIONS.map((option) => <button key={option.key} type="button" className={tool === option.key ? "active" : ""} onClick={() => { setTool(option.key); setLinkSourceId(null); setLinkTargetId(null); }} aria-label={option.label} aria-pressed={tool === option.key}>{option.icon}</button>)}</div>
+          <button type="button" className="studio-contextbar-icon" aria-label="Annuler" disabled={!undoStack.length} onClick={undoCanvas}>↶</button>
+          <button type="button" className="studio-contextbar-icon" aria-label="Rétablir" disabled={!redoStack.length} onClick={redoCanvas}>↷</button>
+          <span className="studio-contextbar-zoom">{Math.round(zoom * 100)}%</span>
+          <button type="button" className="studio-contextbar-icon" onClick={fitCanvas} aria-label="Ajuster le canvas">⛶</button>
+          <span className="studio-contextbar-spacer" />
+          <button type="button" className="studio-contextbar-action" onClick={() => showNotice("Recherche locale : utilise les cartes du canvas.")}>Rechercher</button>
+          <button type="button" className="studio-contextbar-action" onClick={shareCanvas}>Partager</button>
+          <details className="studio-contextbar-menu">
+            <summary className="studio-contextbar-action" aria-label="Plus d’actions">Actions <span aria-hidden="true">⌄</span></summary>
+            <div className="studio-contextbar-menu-panel"><button type="button" className="studio-contextbar-menu-action studio-contextbar-danger" onClick={resetLinks}>Réinitialiser les liens</button></div>
+          </details>
+        </StudioContextBarSurface>
+      ) : null}
       <header className={styles.topbar}>
         {!embedded ? <div className={styles.brand}><span className={styles.brandMark}>⬡</span><span><strong>CONTENT ATLAS · V4</strong><small>CANVAS MULTIMÉDIA LOCAL</small></span></div> : <div className="atlas-embedded-label">Canvas lié au projet actif</div>}
         {!embedded ? <div className={styles.projectSelect}><span>PROJET ACTIF</span><select value={projectId} onChange={(event) => { setProjectId(event.target.value); setCanvasReady(false); onNavigate?.({ environment: "atlas", projectId: event.target.value }); }} aria-label="Projet actif">{projectOptions.map((item) => <option key={item.projectId} value={item.projectId}>{item.title}</option>)}</select></div> : null}
         <div className={styles.topTools} role="toolbar" aria-label="Outils du canvas">{TOOL_OPTIONS.map((option) => <button key={option.key} type="button" className={`${styles.topToolButton} ${tool === option.key ? styles.toolActive : ""}`} title={option.label} aria-label={option.label} aria-pressed={tool === option.key} onClick={() => { setTool(option.key); setLinkSourceId(null); setLinkTargetId(null); }}>{option.icon}</button>)}<span className={styles.toolbarDivider} /><button type="button" className={styles.topToolButton} title="Annuler" aria-label="Annuler" disabled={!undoStack.length} onClick={undoCanvas}>↶</button><button type="button" className={styles.topToolButton} title="Rétablir" aria-label="Rétablir" disabled={!redoStack.length} onClick={redoCanvas}>↷</button><span className={styles.topZoomReadout}>{Math.round(zoom * 100)}%</span></div>
-        <nav className={styles.topActions} aria-label="Actions du canvas"><span className={styles.localStatus}><i /> Local · privé</span><button type="button" className={styles.searchButton} onClick={() => showNotice("Recherche locale : utilise les cartes du canvas.")} aria-label="Rechercher">⌕ <span>Rechercher</span><kbd>⌘ K</kbd></button><button type="button" className={styles.helpButton} onClick={() => showNotice("Astuce : utilise l’outil main pour déplacer le canvas.")} aria-label="Aide">?</button><button type="button" className={styles.shareButton} onClick={shareCanvas}>♧ Partager</button></nav>
+        <nav className={styles.topActions} aria-label="Actions du canvas"><span className={styles.localStatus}><i /> Médias locaux · projet actif</span><button type="button" className={styles.searchButton} onClick={() => showNotice("Recherche locale : utilise les cartes du canvas.")} aria-label="Rechercher">⌕ <span>Rechercher</span><kbd>⌘ K</kbd></button><button type="button" className={styles.helpButton} onClick={() => showNotice("Astuce : utilise l’outil main pour déplacer le canvas.")} aria-label="Aide">?</button><button type="button" className={styles.shareButton} onClick={shareCanvas}>♧ Partager</button></nav>
       </header>
 
       <section className={styles.workspace}>
@@ -1368,7 +1386,7 @@ export default function ContentAtlasV4({
           {selectedNode ? (
             inspectorTab === "details" ? (
               <div className={styles.inspectorContent}>
-                <div className={styles.inspectorHeading}>{linkSourceId ? <><span className={styles.historyGlyph}>⌁</span><div><span>LIEN EN COURS</span><h2>{linkTargetId ? "Relation à créer" : "Choisir une destination"}</h2></div></> : <><NodeIcon type={selectedNode.type} /><div><span>{NODE_LABEL[selectedNode.type].toUpperCase()} · SÉLECTIONNÉ</span><h2>{selectedNode.type === "variants" ? selectedVariant : selectedNode.title}</h2></div></>}<button type="button" className={styles.moreButton} aria-label="Plus d’options">⋮</button></div>
+                <div className={styles.inspectorHeading}>{linkSourceId ? <><span className={styles.historyGlyph}>⌁</span><div><span>LIEN EN COURS</span><h2>{linkTargetId ? "Relation à créer" : "Choisir une destination"}</h2></div></> : <><NodeIcon type={selectedNode.type} /><div><span>{NODE_LABEL[selectedNode.type].toUpperCase()} · SÉLECTIONNÉ</span><h2>{selectedNode.type === "variants" ? selectedVariant : selectedNode.title}</h2></div></>}</div>
                 {linkSourceId && <div className={styles.activeLinkPanel}><div className={styles.activeLinkHeader}><strong>⌁ LIEN EN COURS</strong><small>Relie deux cartes du canvas avec une relation éditoriale.</small></div><div className={styles.linkEndpoints}><span>{nodeMap.get(linkSourceId)?.title || "Carte source"}</span><b>→</b><span className={linkTargetId ? styles.linkEndpointReady : ""}>{linkTargetId ? nodeMap.get(linkTargetId)?.title || "Destination" : "Sélectionne une destination"}</span></div><label>TYPE DE RELATION<select value={linkRelation} onChange={(event) => setLinkRelation(event.target.value as LinkRelation)} aria-label="Type de relation"><option>Inspire</option><option>Produit</option><option>Référence</option></select></label><button type="button" className={styles.primarySmall} disabled={!linkTargetId} onClick={createPendingLink}>Créer le lien</button><button type="button" onClick={() => { setLinkSourceId(null); setLinkTargetId(null); setTool("select"); showNotice("Création du lien annulée."); }}>Annuler</button></div>}
                 {linkSourceId && <div className={styles.linkSelectedLabel}>ÉLÉMENT SÉLECTIONNÉ</div>}
                 {selectedNode.type !== "video" && selectedNode.type !== "variants" && <InspectorPreview node={selectedNode} />}
@@ -1379,7 +1397,7 @@ export default function ContentAtlasV4({
                   <details className={styles.advancedEditor}><summary>ÉDITION AVANCÉE</summary><label className={styles.inspectorLabel}>NOM DE LA CARTE<input value={selectedNode.title} onChange={(event) => updateSelected({ title: event.target.value })} /></label><label className={styles.inspectorLabel}>CONTENU<textarea value={selectedNode.body} onChange={(event) => updateSelected({ body: event.target.value })} rows={3} /></label><label className={styles.inspectorLabel}>FICHIER<input value={selectedNode.image?.split("/").pop() || "Aucun fichier"} readOnly /></label></details>
                   <div className={styles.promptBlock}><span>PROMPT ASSOCIÉ</span><textarea aria-label="Prompt associé" placeholder="Aucun prompt associé à cette carte." value={documentedPrompt} onChange={(event) => updateSelected({ prompt: event.target.value })} rows={8} /><div className={styles.promptActions}><button type="button" disabled={!documentedPrompt.trim()} onClick={copyPrompt}>▣ Copier le prompt</button>{selectedNode.image && <button type="button" className={styles.primarySmall} onClick={downloadImage}>↓ {selectedNode.type === "video" ? "Image source" : "Télécharger l’image"}</button>}</div></div>
                   <div className={styles.relationsBlock}><div className={styles.inspectorSubhead}><span>RELATIONS</span><button type="button" onClick={() => { setTool("link"); setLinkSourceId(selectedNode.id); setLinkTargetId(null); showNotice("Sélectionne une carte de destination."); }}>＋</button></div><div className={styles.relationChips}>{(selectedNode.relations || selectedConnections.map((connection) => nodeMap.get(connection.sourceId === selectedNode.id ? connection.targetId : connection.sourceId)?.title).filter((value): value is string => Boolean(value))).map((relation) => <span key={relation}>{relation}</span>)}{!selectedNode.relations?.length && !selectedConnections.length && <small>Aucun lien documenté.</small>}</div></div>
-                  <div className={styles.metadata}><span>MÉTADONNÉES</span><dl><div><dt>Format</dt><dd>{selectedNode.type === "video" ? "MP4" : selectedNode.image ? "JPG / WEBP" : "Texte éditable"}</dd></div><div><dt>Dimensions</dt><dd>{selectedNode.image ? "1920 × 1080" : "—"}</dd></div><div><dt>Taille</dt><dd>{selectedNode.image ? "1.2 Mo" : "—"}</dd></div><div><dt>Créée le</dt><dd>02 sept. 2026 · 09:41</dd></div><div><dt>Créée par</dt><dd>Projet local</dd></div><div><dt>Position</dt><dd>{Math.round(selectedNode.x)} × {Math.round(selectedNode.y)}</dd></div></dl><div className={styles.provenance}><strong>PROVENANCE</strong><span>Création originale · aucun envoi externe</span></div></div>
+                  <div className={styles.metadata}><span>MÉTADONNÉES</span><dl><div><dt>Format</dt><dd>{selectedNode.type === "video" ? "MP4" : selectedNode.image ? "JPG / WEBP" : "Texte éditable"}</dd></div><div><dt>Dimensions</dt><dd>{selectedNode.image ? "1920 × 1080" : "—"}</dd></div><div><dt>Taille</dt><dd>{selectedNode.image ? "1.2 Mo" : "—"}</dd></div><div><dt>Créée le</dt><dd>02 sept. 2026 · 09:41</dd></div><div><dt>Créée par</dt><dd>Projet local</dd></div><div><dt>Position</dt><dd>{Math.round(selectedNode.x)} × {Math.round(selectedNode.y)}</dd></div></dl><div className={styles.provenance}><strong>PROVENANCE</strong><span>Création originale · Médias traités localement</span></div></div>
               </div>
             ) : inspectorTab === "links" ? (
               <div className={styles.inspectorContent}><div className={styles.inspectorHeading}><NodeIcon type={selectedNode.type} /><div><span>RELATIONS DE LA CARTE</span><h2>{selectedNode.title}</h2></div></div><p className={styles.inspectorIntro}>Chaque lien garde une relation éditable entre une pensée, un asset et une étape de production.</p><div className={styles.connectionList}>{selectedConnections.map((connection) => { const otherId = connection.sourceId === selectedNode.id ? connection.targetId : connection.sourceId; const other = nodeMap.get(otherId); if (!other) return null; return <button type="button" key={connection.id} onClick={() => setSelectedId(other.id)}><span className={styles.connectionDirection}>{connection.sourceId === selectedNode.id ? "→" : "←"}</span><span><strong>{other.title}</strong><small>{connection.relation || "Référence"} · {other.body}</small></span><b>ouvrir</b></button>; })}{!selectedConnections.length && <div className={styles.emptyState}>Aucun lien sur cette carte. Active l’outil lien puis sélectionne une carte source et une destination.</div>}</div><button type="button" className={styles.outlineAction} onClick={() => { setTool("link"); showNotice("Sélectionne une carte source puis une destination."); }}>⌁ Créer un nouveau lien</button></div>

@@ -2,6 +2,7 @@
 
 import type { ChangeEvent, FormEvent } from "react";
 import { useState } from "react";
+import { StudioContextBarSurface } from "./studio-context-bar";
 
 type CaptureMode = "interval" | "scene";
 type CapturesPerSheet = 4 | 6 | 9;
@@ -42,12 +43,13 @@ type VideoCaptureProps = {
   sourceFile?: File | null;
   sourceUrl?: string | null;
   sourceName?: string | null;
+  embedded?: boolean;
 };
 
 const MAX_FILE_SIZE = 250 * 1024 * 1024;
 const AI_BATCH_LIMIT = 9;
 
-export default function VideoCapture({ sourceFile = null, sourceUrl = null, sourceName = null }: VideoCaptureProps = {}) {
+export default function VideoCapture({ sourceFile = null, sourceUrl = null, sourceName = null, embedded = false }: VideoCaptureProps = {}) {
   const [localFile, setLocalFile] = useState<File | null>(null);
   const [mode, setMode] = useState<CaptureMode>("interval");
   const [intervalSeconds, setIntervalSeconds] = useState("2");
@@ -76,8 +78,8 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
     return new File([blob], activeSourceName || "rush-video.mp4", { type: blob.type || "video/mp4" });
   }
 
-  async function createCaptures(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function createCaptures(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
     setProcessing(true);
     setError(null);
     setResult(null);
@@ -117,19 +119,30 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
     }
   }
 
-  return <section className="workspace-frame video-capture-space" aria-labelledby="video-capture-title">
+  return <section className={`workspace-frame video-capture-space ${embedded ? "video-capture-embedded" : ""}`} aria-labelledby="video-capture-title">
+    {embedded ? <StudioContextBarSurface surface="tool:captures">
+      <span className="studio-contextbar-label"><small>OUTIL ACTIF</small><strong>Capture vidéo source</strong></span>
+      <div className="studio-contextbar-linear studio-contextbar-grow">
+        <span className="studio-contextbar-step">1</span>
+        <label className="studio-contextbar-action studio-contextbar-primary studio-contextbar-file" htmlFor="video-capture-file">{activeSourceName ? "Changer le rush" : "Importer une vidéo"}</label>
+        <span className="studio-contextbar-arrow" aria-hidden="true">→</span>
+        <span className="studio-contextbar-step">2</span>
+        <button type="button" className="studio-contextbar-action" onClick={() => void createCaptures()} disabled={processing || (!activeFile && !sourceUrl)}>{processing ? "Analyse…" : "Créer les planches IA"}</button>
+      </div>
+      <span className="studio-contextbar-note">{activeSourceName || "En attente du rush"}</span>
+    </StudioContextBarSurface> : null}
     <div className="workspace-heading">
       <div>
         <p className="eyebrow">CAPTURES VISUELLES · IA · LOCAL</p>
         <h1 id="video-capture-title">Trouver l’idée forte du rush.</h1>
         <p>Regroupe les instants clés dans de grandes planches lisibles pour aider l’IA à trouver un angle, un rythme et une expérience à faire vivre — pas à décrire chaque détail.</p>
       </div>
-      <span className="workspace-zero">0 € · aucun upload externe</span>
+      <span className="workspace-zero">0 € · Médias traités localement</span>
     </div>
 
     <div className="video-capture-layout">
       <form className="video-capture-controls" onSubmit={createCaptures}>
-        <div className="composer-step"><span>01</span><div><strong>Choisir le rush source</strong><p>{activeSourceName ? "Le rush actif sera traité localement ; tu peux le remplacer ci-dessous." : "Le fichier reste sur cette machine et n’est envoyé à aucun service externe."}</p></div></div>
+        <div className="composer-step"><span>01</span><div><strong>Choisir le rush source</strong><p>{activeSourceName ? "Le rush actif sera traité localement ; tu peux le remplacer ci-dessous." : "Le fichier sera traité localement dans le studio."}</p></div></div>
         <label className="composer-file-picker" htmlFor="video-capture-file">
           <span>{activeFile ? "Changer le rush" : activeSourceName ? "Utiliser le rush actif" : "Importer une vidéo"}</span>
           <small>{activeSourceName ? `${activeSourceName} · ${activeFile ? `${(activeFile.size / 1024 / 1024).toFixed(1)} Mo` : "projet local"}` : "MP4, MOV, WebM · 250 Mo maximum"}</small>

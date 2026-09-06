@@ -17,6 +17,13 @@ test("studio route keeps the shared project while changing environments", () => 
   assert.equal(studioHref(route), "/studio?environment=operations&projectId=maison-renovee-verticale&ideaId=renovation-thought&view=matrix");
 });
 
+test("inbox route carries a draft id and is the default for new sessions", () => {
+  assert.equal(defaultStudioRoute.environment, "inbox");
+  const route = parseStudioSearch("?environment=inbox&draftId=draft-123");
+  assert.equal(route.draftId, "draft-123");
+  assert.equal(studioHref(route), "/studio?draftId=draft-123");
+});
+
 test("invalid session values fall back without throwing", () => {
   const route = parseStudioSearch("?environment=unknown&view=bad&tool=bad&projectId=p");
   assert.equal(route.environment, defaultStudioRoute.environment);
@@ -26,8 +33,8 @@ test("invalid session values fall back without throwing", () => {
 });
 
 test("tools and operation subviews are encoded only in their environment", () => {
-  assert.equal(studioSearch({ ...defaultStudioRoute, environment: "tools", tool: "speech", projectId: "p" }), "?environment=tools&projectId=p&tool=speech");
-  assert.equal(studioSearch({ ...defaultStudioRoute, environment: "tools", tool: "guide", projectId: "p" }), "?environment=tools&projectId=p");
+  assert.equal(studioSearch({ ...defaultStudioRoute, environment: "tools", tool: "speech", projectId: "p" }), "?environment=tools&projectId=p");
+  assert.equal(studioSearch({ ...defaultStudioRoute, environment: "tools", tool: "comparison", projectId: "p" }), "?environment=tools&projectId=p&tool=comparison");
   assert.equal(studioSearch({ ...defaultStudioRoute, environment: "operations", view: "validation", projectId: "p" }), "?environment=operations&projectId=p&view=validation");
 });
 
@@ -39,6 +46,6 @@ test("legacy and browser values are canonicalized before entering the studio", (
     tool: "unknown" as never,
   });
   assert.equal(route.view, "cockpit");
-  assert.equal(route.tool, "guide");
+  assert.equal(route.tool, "speech");
   assert.equal(studioHref(route), "/studio?environment=operations&projectId=project+with+spaces");
 });

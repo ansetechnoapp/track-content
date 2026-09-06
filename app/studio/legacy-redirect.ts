@@ -14,8 +14,9 @@ export async function redirectLegacy(
     environment,
     projectId: first(source.projectId) || extra.projectId || "",
     ideaId: first(source.ideaId) || extra.ideaId || "",
+    draftId: first(source.draftId) || extra.draftId || "",
     view: (first(source.view) || extra.view || "cockpit") as StudioRoute["view"],
-    tool: (first(source.tool) || extra.tool || "guide") as StudioRoute["tool"],
+    tool: (first(source.tool) || extra.tool || "speech") as StudioRoute["tool"],
   } satisfies Partial<StudioRoute>);
   redirect(`/studio${studioSearch(route)}`);
 }

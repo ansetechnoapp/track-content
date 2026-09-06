@@ -23,6 +23,7 @@ import {
 import ProductionSyncStatus from "./production-sync-status";
 import ProductionRecovery from "./production-recovery";
 import type { StudioRoute } from "../features/studio/studio-session";
+import { StudioContextBarSurface } from "./studio-context-bar";
 
 type View = "cockpit" | "matrix" | "validation" | "matrice";
 const fileUrl = (p: ContentProductionProject, id: string) =>
@@ -128,19 +129,40 @@ export default function DolaOperationsDeck({
       <header className="live-deck-header">
         <div>
           <p>PRODUCTION · REGISTRE COMMUN</p>
-          <h1>AI Operations Deck</h1>
+          <h2>AI Operations Deck</h2>
           <span>
             Préparer, générer manuellement, importer, comparer et apprendre.
           </span>
         </div>
       </header>
-      {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
+      {showSyncStatus ? <ProductionSyncStatus /> : null}
       {!project ? (
         <p>
           Ouvre ou crée un projet depuis {onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "production" })}>le Studio</button> : <a href="/v2">le Studio</a>}.
         </p>
       ) : (
         <>
+          {embedded ? (
+            <StudioContextBarSurface surface="operations">
+              <span className="studio-contextbar-label"><small>OPÉRATIONS</small><strong>{project.origin?.title || "Aucune idée reliée"}</strong></span>
+              {onNavigate ? <button type="button" className="studio-contextbar-action studio-contextbar-quiet" onClick={() => onNavigate({ environment: "production", projectId: project.projectId })}>← Production</button> : null}
+              {project.origin ? (
+                onNavigate ? <button type="button" className="studio-contextbar-action" onClick={() => onNavigate({ environment: "idea", projectId: project.projectId, ideaId: project.origin?.ideaId || "" })}>Idée d’origine →</button> : null
+              ) : (
+                onNavigate ? <button type="button" className="studio-contextbar-action" onClick={() => onNavigate({ environment: "idea", projectId: project.projectId })}>Relier une idée</button> : null
+              )}
+              <div className="studio-contextbar-tabs studio-contextbar-grow" aria-label="Vues des opérations">
+                {(["cockpit", "matrix", "validation"] as const).map((id) => <button key={id} type="button" className={view === id ? "active" : ""} onClick={() => onNavigate?.({ environment: "operations", projectId: project.projectId, view: id })}>{id === "cockpit" ? "Cockpit" : id === "matrix" ? "Matrice" : "Validation"}</button>)}
+              </div>
+              <details className="studio-contextbar-menu">
+                <summary className="studio-contextbar-action">Exporter ▾</summary>
+                <div className="studio-contextbar-menu-panel">
+                  <button type="button" className="studio-contextbar-menu-action" disabled={busy} onClick={() => void run(() => archive("capcut"))}>Pack CapCut</button>
+                  <button type="button" className="studio-contextbar-menu-action" disabled={busy} onClick={() => void run(() => archive("backup"))}>Sauvegarde ZIP</button>
+                </div>
+              </details>
+            </StudioContextBarSurface>
+          ) : null}
           <div className={`live-project-bar ${embedded ? "live-project-bar-embedded" : ""}`}>
             {!embedded ? <label>
               Projet actif

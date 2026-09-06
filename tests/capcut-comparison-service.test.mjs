@@ -3,9 +3,12 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
+import ffmpegStatic from "ffmpeg-static";
 
-import { createComparisonCapcutProject } from "../tools/capcut-comparison-service.mjs";
+import { createComparisonCapcutProject, createSpeechCapcutProject } from "../tools/capcut-comparison-service.mjs";
+import { discoverCapcutProjects } from "../tools/capcut-project-service.mjs";
 
 function segment(id = "SEGMENT") {
   return {
@@ -181,10 +184,62 @@ test("place l’intro motion réelle sur la piste basse et évite le texte hook 
   const videoTracks = generated.tracks.filter((track) => track.type === "video");
   assert.equal(result.videoTrackCount, 3);
   assert.equal(result.emptyVideoTrackCount, 0);
-  assert.equal(videoTracks[0].name, "INTRO · MOTION FEMME / DEUX MAISONS");
+  assert.equal(videoTracks[0].name, "INTRO · MOTION OPTIONNELLE");
   assert.equal(videoTracks[0].segments[0].target_timerange.start, 0);
   assert.equal(videoTracks[0].segments[0].target_timerange.duration, 5_000_000);
   assert.equal(videoTracks[1].segments[0].target_timerange.start, 5_000_000);
   assert.equal(result.textSegmentCount, 2);
   assert.ok(generated.materials.videos.some((material) => material.material_name === "intro-motion.webm"));
+});
+
+test("crée un brouillon CapCut réel depuis un rush et le retrouve par draftId", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "track-content-capcut-speech-create-"));
+  const templatePath = path.join(root, "template");
+  const timelinePath = path.join(templatePath, "Timelines", "TEMPLATE-TIMELINE");
+  const backupRoot = path.join(root, "backups");
+  await mkdir(timelinePath, { recursive: true });
+  await writeFile(path.join(root, "root_meta_info.json"), JSON.stringify({ all_draft_store: [], draft_ids: 1, root_path: root }), "utf8");
+  await writeFile(path.join(templatePath, "draft_content.json"), JSON.stringify(draft()), "utf8");
+  await writeFile(path.join(templatePath, "draft_meta_info.json"), JSON.stringify({ draft_name: "template", draft_id: "DRAFT-TEMPLATE", draft_fold_path: templatePath }), "utf8");
+  for (const name of ["draft_content.json", "template-2.tmp"]) await writeFile(path.join(timelinePath, name), JSON.stringify(draft()), "utf8");
+  const source = path.join(root, "rush.mp4");
+  const generated = spawnSync(ffmpegStatic, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=576x1024:r=30", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "1", "-pix_fmt", "yuv420p", "-c:v", "mpeg4", "-c:a", "aac", source], { windowsHide: true });
+  assert.equal(generated.status, 0, generated.stderr?.toString());
+
+  const result = await createSpeechCapcutProject({ capcutRoot: root, backupRoot, launch: false, title: "Rush paroles" , sourcePath: source });
+  assert.ok(result.draftId);
+  assert.equal(result.videoTrackCount, 1);
+  assert.equal(result.audioTrackCount, 0);
+  assert.equal(await stat(result.projectPath).then((info) => info.isDirectory()), true);
+  assert.equal(await stat(result.sourcePath).then((info) => info.isFile()), true);
+  const inventory = await discoverCapcutProjects([root]);
+  const selected = inventory.find((project) => project.draftId === result.draftId);
+  assert.ok(selected, "le brouillon créé doit être détectable avec son draftId");
+  assert.equal(selected.projectPath, result.projectPath);
+  const timeline = JSON.parse(await readFile(path.join(result.projectPath, "draft_content.json"), "utf8"));
+  assert.equal(timeline.tracks.filter((track) => track.type === "video").length, 1);
+  assert.equal(timeline.materials.videos.length, 1);
+});
+
+test("annule la création speech et restaure l’index si la sauvegarde atomique échoue", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "track-content-capcut-speech-rollback-"));
+  const templatePath = path.join(root, "template");
+  const timelinePath = path.join(templatePath, "Timelines", "TEMPLATE-TIMELINE");
+  await mkdir(timelinePath, { recursive: true });
+  const rootMetadata = JSON.stringify({ all_draft_store: [], draft_ids: 1, root_path: root });
+  await writeFile(path.join(root, "root_meta_info.json"), rootMetadata, "utf8");
+  await writeFile(path.join(templatePath, "draft_content.json"), JSON.stringify(draft()), "utf8");
+  await writeFile(path.join(templatePath, "draft_meta_info.json"), JSON.stringify({ draft_name: "template", draft_id: "DRAFT-TEMPLATE", draft_fold_path: templatePath }), "utf8");
+  for (const name of ["draft_content.json", "template-2.tmp"]) await writeFile(path.join(timelinePath, name), JSON.stringify(draft()), "utf8");
+  const source = path.join(root, "rush.mp4");
+  const generated = spawnSync(ffmpegStatic, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=576x1024:r=30", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "1", "-pix_fmt", "yuv420p", "-c:v", "mpeg4", "-c:a", "aac", source], { windowsHide: true });
+  assert.equal(generated.status, 0, generated.stderr?.toString());
+  const backupFile = path.join(root, "backup-file");
+  await writeFile(backupFile, "not a directory", "utf8");
+
+  await assert.rejects(createSpeechCapcutProject({ capcutRoot: root, backupRoot: backupFile, launch: false, title: "Rush rollback", sourcePath: source }));
+  assert.equal(await readFile(path.join(root, "root_meta_info.json"), "utf8"), rootMetadata);
+  const inventory = await discoverCapcutProjects([root]);
+  assert.equal(inventory.length, 1, "le dossier partiellement créé doit être supprimé");
+  assert.equal(inventory[0].projectPath, templatePath);
 });

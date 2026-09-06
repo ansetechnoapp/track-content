@@ -69,7 +69,7 @@ export default function VideoComposer() {
         <h1>Transformer un 16:9 en vidéo TikTok lisible.</h1>
         <p>Importez votre rush, gardez l’image nette au centre et générez automatiquement un arrière-plan vertical flouté.</p>
       </div>
-      <span className="workspace-zero">0 € · aucun upload externe</span>
+      <span className="workspace-zero">0 € · Médias traités localement</span>
     </div>
 
     <div className="video-composer-layout">

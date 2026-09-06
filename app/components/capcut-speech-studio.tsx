@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import V2Sidebar from "./v2-sidebar";
+import { StudioContextBarSurface } from "./studio-context-bar";
 
 type LocalState = "checking" | "ready" | "offline";
 type ProjectState = "idle" | "creating" | "ready" | "error";
@@ -27,57 +28,59 @@ type SpeechAnalysis = {
   visualHuman?: { status?: string; sampleFps?: number | null; sampleCount?: number; positiveCount?: number; rangeCount?: number; elapsedSeconds?: number };
 };
 
-type SpeechProjectSummary = {
+type SpeechProject = {
   projectId: string;
   projectName: string;
   capcutPath: string;
   sourceName: string;
-  createdAt: string;
-  updatedAt: string;
-  status: string;
-  workflowStatus: "imported" | "analyzed" | "missing-source" | "archived";
-  sourceAvailable: boolean;
-  capcutPathAvailable: boolean;
-  storageBytes: number;
-  duration: number;
-  segmentCount: number;
-  stateRevision?: number;
-};
-
-type SpeechProject = SpeechProjectSummary & {
   sourceType: string;
+  sourceAvailable?: boolean;
   analysis: SpeechAnalysis | null;
   editableSegments: SpeechSegment[];
   reviewApproved: boolean;
   sensitivity: Sensitivity;
   keepAmbiguous: boolean;
   mergeShortGaps: boolean;
+  stateRevision?: number;
   capcutHistory?: CapCutHistoryEntry[];
   capcutLastRun?: CapCutLastRun | null;
   capcutLastRestore?: { at?: string; operationId?: string; projectPath?: string; backup?: string; timelineFingerprintBefore?: string; timelineFingerprintAfter?: string } | null;
   capcutLastPreflight?: { at?: string; operationId?: string; mode?: CapCutWriteMode; projectPath?: string; timelineFingerprint?: string; externalChange?: boolean; result?: CapCutOperationResult | null } | null;
 };
 
-type ProjectWorkspace = {
-  projects: SpeechProjectSummary[];
-  activeProjectId: string | null;
-  storage: { usedBytes: number; freeBytes: number | null };
+type CapCutSpeechStateResponse = {
+  project: CapCutLibraryProject;
+  state: Omit<SpeechProject, "projectId" | "projectName" | "capcutPath" | "sourceName" | "sourceType"> & { draftId: string; projectPath: string; projectName: string; sourcePath?: string; sourceName?: string };
 };
 
-type CapCutCandidate = {
+type CapCutSpeechSummary = CapCutLibraryProject & {
+  speechStatus?: "untouched" | "analyzed" | "modified";
+  speechStateAvailable?: boolean;
+  speechOperationCount?: number;
+  speechLastOperationAt?: string | null;
+  speechLastOperationMode?: CapCutWriteMode | null;
+};
+
+type CapCutLibraryProject = {
   projectPath: string;
   name: string;
-  duration: number;
-  appVersion: string;
-  schemaVersion: number;
-  score: number;
-  reasons: string[];
-  tracks: Array<{ index: number; id: string; type: string; segments: number }>;
+  draftId?: string;
+  schemaVersion?: number;
+  appVersion?: string;
+  duration?: number;
+  fps?: number;
+  tracks?: Array<{ index: number; id: string; type: string; segments: number }>;
+  materials?: Array<{ path: string; name: string; duration: number; width: number; height: number }>;
+  speechStatus?: "untouched" | "analyzed" | "modified";
+  speechStateAvailable?: boolean;
+  speechOperationCount?: number;
+  speechLastOperationAt?: string | null;
+  speechLastOperationMode?: CapCutWriteMode | null;
 };
 
-type CapCutDiscovery = {
-  source: { name: string; duration: number };
-  match: { confident: boolean; best: CapCutCandidate | null; candidates: CapCutCandidate[] };
+type CapCutLibraryResponse = {
+  projects: CapCutLibraryProject[];
+  defaultProject?: string;
 };
 
 type CapCutOperationResult = {
@@ -147,10 +150,10 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
   const uploadAbortRef = useRef<AbortController | null>(null);
   const stateRevisionRef = useRef(0);
   const [file, setFile] = useState<File | null>(null);
-  const [projects, setProjects] = useState<SpeechProjectSummary[]>([]);
+  const [capcutProjects, setCapcutProjects] = useState<CapCutSpeechSummary[]>([]);
   const [activeProject, setActiveProject] = useState<SpeechProject | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
-  const [projectName, setProjectName] = useState("Nouveau projet CapCut");
+  const [projectName, setProjectName] = useState("Projet CapCut");
   const [projectPath, setProjectPath] = useState(DEFAULT_CAPCUT_PATH);
   const [localState, setLocalState] = useState<LocalState>("checking");
   const [projectState, setProjectState] = useState<ProjectState>("idle");
@@ -161,15 +164,14 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
   const [analysis, setAnalysis] = useState<SpeechAnalysis | null>(null);
   const [sourceDuration, setSourceDuration] = useState(0);
   const [sourceVideoError, setSourceVideoError] = useState(false);
-  const [workspaceLoading, setWorkspaceLoading] = useState(true);
-  const [showArchived, setShowArchived] = useState(false);
+  const [capcutLibraryLoading, setCapcutLibraryLoading] = useState(true);
+  const [capcutLibraryError, setCapcutLibraryError] = useState<string | null>(null);
   const [projectQuery, setProjectQuery] = useState("");
-  const [storage, setStorage] = useState<ProjectWorkspace["storage"]>({ usedBytes: 0, freeBytes: null });
+  const [speechFilter, setSpeechFilter] = useState<"all" | "modified" | "untouched">("all");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [capcutCandidates, setCapcutCandidates] = useState<CapCutCandidate[]>([]);
-  const [capcutMatch, setCapcutMatch] = useState<CapCutCandidate | null>(null);
+  const [capcutMatch, setCapcutMatch] = useState<CapCutLibraryProject | null>(null);
   const [capcutWriteMode, setCapcutWriteMode] = useState<CapCutWriteMode>("separate");
   const [capcutOperationId, setCapcutOperationId] = useState<string | null>(null);
   const [capcutAutomationState, setCapcutAutomationState] = useState<CapCutAutomationState>("idle");
@@ -180,22 +182,25 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
 
     async function restoreWorkspace() {
       try {
-        const [healthResponse, workspaceResponse] = await Promise.all([
+        const [healthResponse, capcutResponse] = await Promise.all([
           fetch(`${SPEECH_SERVER}/health`, { cache: "no-store" }),
-          fetch(`${SPEECH_SERVER}/api/speech/projects`, { cache: "no-store" }),
+          fetch(`${SPEECH_SERVER}/api/capcut/control/projects`, { cache: "no-store" }),
         ]);
         const health = await healthResponse.json().catch(() => null) as { ready?: boolean } | null;
-        const workspace = await workspaceResponse.json().catch(() => null) as Partial<ProjectWorkspace> | null;
+        const capcutLibrary = await capcutResponse.json().catch(() => null) as Partial<CapCutLibraryResponse> | null;
         if (cancelled) return;
         setLocalState(healthResponse.ok && health?.ready ? "ready" : "offline");
-        if (!workspaceResponse.ok || !Array.isArray(workspace?.projects)) throw new Error("La bibliothèque CapCut est indisponible.");
-        setProjects(workspace.projects);
-        setStorage(workspace.storage || { usedBytes: 0, freeBytes: null });
-        setWorkspaceLoading(false);
-        if (workspace.activeProjectId) await openProject(workspace.activeProjectId, false, false);
+        if (capcutResponse.ok && Array.isArray(capcutLibrary?.projects)) {
+          setCapcutProjects(capcutLibrary.projects as CapCutSpeechSummary[]);
+          setCapcutLibraryError(null);
+        } else {
+          setCapcutLibraryError("Les brouillons CapCut réels ne sont pas accessibles pour le moment.");
+        }
+        setCapcutLibraryLoading(false);
+        if (!capcutResponse.ok) throw new Error("Les brouillons CapCut locaux sont indisponibles.");
       } catch (reason) {
         if (cancelled) return;
-        setWorkspaceLoading(false);
+        setCapcutLibraryLoading(false);
         setLocalState("offline");
         if (reason instanceof TypeError) return;
         setError(reason instanceof Error ? reason.message : "La bibliothèque CapCut est indisponible.");
@@ -209,7 +214,7 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
   const duration = analysis?.duration || sourceDuration || 0;
   const sourceUrl = useMemo(() => {
     if (file) return URL.createObjectURL(file);
-    return projectId ? `${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(projectId)}/source` : null;
+    return projectId ? `${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(projectId)}/speech/source` : null;
   }, [file, projectId]);
   const segments = useMemo(() => analysis?.segments || [], [analysis]);
 
@@ -221,11 +226,14 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
   const splitPoints = useMemo(() => [...new Set(segments.flatMap((segment) => [segment.start, segment.end]).map((point) => point.toFixed(3)))].map(Number).sort((a, b) => a - b), [segments]);
   const capcutCommand = `python .\\tools\\capcut_split.py remove "${projectPath}" --segments ${segments.map((segment) => `${formatTimecode(segment.start)}-${formatTimecode(segment.end)}`).join(",")} --require-capcut-closed --json`;
   const activeProjectName = activeProject?.projectName || projectName;
-  const visibleProjects = useMemo(() => {
+  const visibleCapcutProjects = useMemo(() => {
     const query = projectQuery.trim().toLocaleLowerCase();
-    if (!query) return projects;
-    return projects.filter((project) => [project.projectName, project.sourceName, project.capcutPath].some((value) => value.toLocaleLowerCase().includes(query)));
-  }, [projectQuery, projects]);
+    return capcutProjects.filter((project) => {
+      const matchesQuery = !query || [project.name, project.projectPath, project.draftId].some((value) => String(value || "").toLocaleLowerCase().includes(query));
+      const matchesFilter = speechFilter === "all" || (speechFilter === "modified" ? project.speechStatus === "modified" : project.speechStatus !== "modified");
+      return matchesQuery && matchesFilter;
+    });
+  }, [capcutProjects, projectQuery, speechFilter]);
   const capcutOriginalSeconds = (capcutAutomationResult?.original_duration_us || 0) / 1_000_000;
   const capcutNewSeconds = (capcutAutomationResult?.new_duration_us || 0) / 1_000_000;
   const capcutIsSeparate = capcutAutomationResult?.operation === "separate";
@@ -233,40 +241,42 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
   const capcutMarkedSeconds = (capcutAutomationResult?.marked_duration_us || capcutAutomationResult?.removed_duration_us || Math.max(0, (capcutAutomationResult?.original_duration_us || 0) - (capcutAutomationResult?.new_duration_us || 0))) / 1_000_000;
   const capcutAppliedRangeCount = capcutAutomationResult?.removed_ranges_us?.length || 0;
 
-  async function refreshProjects(includeArchived = showArchived): Promise<ProjectWorkspace | null> {
-    const response = await fetch(`${SPEECH_SERVER}/api/speech/projects${includeArchived ? "?includeArchived=true" : ""}`, { cache: "no-store" });
-    const payload = await response.json().catch(() => null) as Partial<ProjectWorkspace> | null;
-    if (!response.ok || !Array.isArray(payload?.projects)) throw new Error("La bibliothèque CapCut est indisponible.");
-    const workspace = { projects: payload.projects, activeProjectId: payload.activeProjectId || null, storage: payload.storage || { usedBytes: 0, freeBytes: null } };
-    setProjects(workspace.projects);
-    setStorage(workspace.storage);
-    return workspace;
-  }
-
-  async function toggleArchivedProjects() {
-    const nextValue = !showArchived;
-    setShowArchived(nextValue);
-    setWorkspaceLoading(true);
+  async function refreshCapcutProjects() {
+    setCapcutLibraryLoading(true);
     try {
-      await refreshProjects(nextValue);
+      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects`, { cache: "no-store" });
+      const payload = await response.json().catch(() => null) as Partial<CapCutLibraryResponse> | null;
+      if (!response.ok || !Array.isArray(payload?.projects)) throw new Error("Les brouillons CapCut réels ne sont pas accessibles pour le moment.");
+      setCapcutProjects(payload.projects as CapCutSpeechSummary[]);
+      setCapcutLibraryError(null);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "La bibliothèque CapCut est indisponible.");
+      setCapcutLibraryError(reason instanceof Error ? reason.message : "Les brouillons CapCut réels ne sont pas accessibles pour le moment.");
     } finally {
-      setWorkspaceLoading(false);
+      setCapcutLibraryLoading(false);
     }
   }
 
-  async function openProject(nextProjectId: string, activate = true, announce = true) {
+  function hydrateProject(project: CapCutLibraryProject, state: CapCutSpeechStateResponse["state"]): SpeechProject {
+    const lastRun = state.capcutLastRun;
+    const sourceName = state.sourceName || project.materials?.find((material) => material.path)?.name || project.name;
+    return {
+      ...state,
+      projectId: project.draftId || "",
+      projectName: project.name,
+      capcutPath: project.projectPath,
+      sourceName,
+      sourceType: "video/mp4",
+      capcutLastRun: lastRun || null,
+    };
+  }
+
+  async function openProject(nextProjectId: string, announce = true) {
     setError(null);
     try {
-      if (activate) {
-        const activationResponse = await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(nextProjectId)}/activate`, { method: "POST" });
-        if (!activationResponse.ok) throw new Error("Ce projet CapCut ne peut pas être activé.");
-      }
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(nextProjectId)}`, { cache: "no-store" });
-      const payload = await response.json().catch(() => null) as { project?: SpeechProject | null; error?: string } | null;
-      if (!response.ok || !payload?.project) throw new Error(payload?.error || "Le projet CapCut est introuvable.");
-      const project = payload.project;
+      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(nextProjectId)}/speech`, { cache: "no-store" });
+      const payload = await response.json().catch(() => null) as CapCutSpeechStateResponse & { error?: string } | null;
+      if (!response.ok || !payload?.project || !payload.state) throw new Error(payload?.error || "Le projet CapCut est introuvable.");
+      const project = hydrateProject(payload.project, payload.state);
       const persistedRemovedRanges = project.capcutLastRun?.removedRangesUs || project.capcutLastPreflight?.result?.removed_ranges_us;
       const persistedCapcutRun = project.capcutLastRun
         ? {
@@ -290,11 +300,10 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
         : null;
       setActiveProject(project);
       stateRevisionRef.current = Number(project.stateRevision || 0);
-      setProjectId(project.projectId);
-      setProjectName(project.projectName || project.sourceName.replace(/\.[^.]+$/, ""));
-      setProjectPath(project.capcutPath || DEFAULT_CAPCUT_PATH);
-      setCapcutCandidates([]);
-      setCapcutMatch(null);
+      setProjectId(payload.project.draftId || "");
+      setProjectName(project.projectName);
+      setProjectPath(payload.project.projectPath);
+      setCapcutMatch(payload.project);
       setCapcutWriteMode(project.capcutLastRun?.operation === "remove-ripple" || project.capcutLastPreflight?.mode === "remove" ? "remove" : "separate");
       setCapcutOperationId(project.capcutLastRun?.operationId || project.capcutLastPreflight?.operationId || null);
       setCapcutAutomationState(persistedCapcutRun?.new_duration_us ? "applied" : "idle");
@@ -311,7 +320,7 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
       setLocalState("ready");
       if (announce) setMessage(persistedCapcutRun
         ? `Dernière opération CapCut confirmée : ${formatDuration((persistedCapcutRun.new_duration_us || 0) / 1_000_000)} après coupe.`
-        : `Projet « ${project.projectName} » actif.`);
+        : `Projet CapCut « ${project.projectName} » sélectionné.`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Le projet CapCut est introuvable.");
     }
@@ -324,9 +333,8 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
     setFile(null);
     setActiveProject(null);
     setProjectId(null);
-    setProjectName("Nouveau projet CapCut");
+    setProjectName("Projet CapCut");
     setProjectPath(DEFAULT_CAPCUT_PATH);
-      setCapcutCandidates([]);
       setCapcutMatch(null);
       setCapcutWriteMode("separate");
     setCapcutOperationId(null);
@@ -337,13 +345,12 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
     setSourceDuration(0);
     setSourceVideoError(false);
     setAnalysisState("idle");
-    setMessage("Nouveau projet prêt. Importe un rush pour l’ajouter à la bibliothèque.");
+    setMessage("Choisis un projet CapCut existant ou importe un rush pour créer un brouillon CapCut.");
     setError(null);
   }
 
   function selectFile(event: ChangeEvent<HTMLInputElement>) {
     const nextFile = event.target.files?.[0] || null;
-    const wasProjectActive = Boolean(activeProject);
     setError(null);
     setMessage(null);
     setAnalysis(null);
@@ -365,42 +372,42 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
     uploadAbortRef.current?.abort();
     setFile(nextFile);
     const nextProjectName = removeExtension(nextFile.name) || "Projet CapCut";
-    const nextProjectPath = wasProjectActive ? DEFAULT_CAPCUT_PATH : projectPath;
     setProjectName(nextProjectName);
-    setProjectPath(nextProjectPath);
+    setProjectPath(DEFAULT_CAPCUT_PATH);
     setSourceDuration(0);
-    void createProject(nextFile, nextProjectName, nextProjectPath, requestId);
+    void createProject(nextFile, nextProjectName, requestId);
   }
 
-  async function createProject(nextFile: File, nameOverride = projectName, pathOverride = projectPath, requestId = projectRequestRef.current) {
+  async function createProject(nextFile: File, nameOverride = projectName, requestId = projectRequestRef.current) {
     const controller = new AbortController();
     uploadAbortRef.current = controller;
     setProjectState("creating");
     try {
       const formData = new FormData();
       formData.set("video", nextFile);
-      formData.set("projectName", nameOverride.trim() && nameOverride.trim() !== "Nouveau projet CapCut" ? nameOverride.trim() : "");
-      formData.set("capcutPath", pathOverride.trim());
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/projects`, { method: "POST", body: formData, signal: controller.signal });
-      const payload = await response.json().catch(() => null) as { error?: string; project?: SpeechProject } | null;
-      if (!response.ok || !payload?.project) throw new Error(payload?.error || "Le projet local n’a pas pu être préparé.");
+      formData.set("projectName", nameOverride.trim() && nameOverride.trim() !== "Projet CapCut" ? nameOverride.trim() : removeExtension(nextFile.name));
+      formData.set("launch", "false");
+      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/speech-create`, { method: "POST", body: formData, signal: controller.signal });
+      const payload = await response.json().catch(() => null) as { error?: string; project?: CapCutLibraryProject; state?: CapCutSpeechStateResponse["state"] } | null;
+      if (!response.ok || !payload?.project || !payload.state) throw new Error(payload?.error || "Le brouillon CapCut n’a pas pu être créé.");
       if (requestId !== projectRequestRef.current) return;
-      setActiveProject(payload.project);
-      stateRevisionRef.current = Number(payload.project.stateRevision || 0);
-      setProjectId(payload.project.projectId);
-      setProjectName(payload.project.projectName);
-      setProjectPath(payload.project.capcutPath || DEFAULT_CAPCUT_PATH);
-    setCapcutCandidates([]);
-    setCapcutMatch(null);
-    setCapcutWriteMode("separate");
+      const nextProject = hydrateProject(payload.project, payload.state);
+      setActiveProject(nextProject);
+      stateRevisionRef.current = Number(nextProject.stateRevision || 0);
+      setProjectId(payload.project.draftId || "");
+      setProjectName(nextProject.projectName);
+      setProjectPath(nextProject.capcutPath);
+      setCapcutMatch(payload.project);
+      setCapcutWriteMode("separate");
       setCapcutOperationId(null);
       setCapcutAutomationState("idle");
       setCapcutAutomationResult(null);
       setProjectState("ready");
+      setFile(null);
       setLocalState("ready");
-      await refreshProjects();
+      await refreshCapcutProjects();
       if (requestId !== projectRequestRef.current) return;
-      setMessage(`Projet « ${payload.project.projectName} » ajouté à la bibliothèque.`);
+      setMessage(`Brouillon CapCut « ${nextProject.projectName} » créé et sélectionné.`);
     } catch (reason) {
       if (requestId !== projectRequestRef.current || controller.signal.aborted) return;
       setProjectState("error");
@@ -415,16 +422,16 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
     const revision = stateRevisionRef.current + 1;
     stateRevisionRef.current = revision;
     try {
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(projectId)}/state`, {
+      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(projectId)}/speech/state`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...changes, stateRevision: revision }),
       });
-      const payload = await response.json().catch(() => null) as { project?: SpeechProject; error?: string } | null;
-      if (!response.ok || !payload?.project) throw new Error(payload?.error || "Les réglages du projet n’ont pas été sauvegardés.");
+      const payload = await response.json().catch(() => null) as { project?: CapCutLibraryProject; state?: CapCutSpeechStateResponse["state"]; error?: string } | null;
+      if (!response.ok || !payload?.project || !payload.state) throw new Error(payload?.error || "Les réglages du projet n’ont pas été sauvegardés.");
       if (targetProjectId !== projectId || revision !== stateRevisionRef.current) return;
-      setActiveProject(payload.project);
-      await refreshProjects();
+      setActiveProject(hydrateProject(payload.project, payload.state));
+      await refreshCapcutProjects();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Les réglages du projet n’ont pas été sauvegardés.");
     }
@@ -460,7 +467,7 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
     setMessage(null);
     try {
       const formData = new FormData();
-      formData.set("projectId", projectId);
+      formData.set("draftId", projectId);
       formData.set("sensitivity", sensitivity);
       formData.set("keepAmbiguous", String(keepAmbiguous));
       formData.set("mergeShortGaps", String(mergeShortGaps));
@@ -470,7 +477,7 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
       if (!response.ok || !payload?.analysis) throw new Error(payload?.error || "L’analyse de la parole a échoué.");
       setAnalysis(payload.analysis);
       setAnalysisState("ready");
-      await refreshProjects();
+      await refreshCapcutProjects();
       setMessage("Analyse terminée : les limites de coupe sont prêtes pour CapCut.");
     } catch (reason) {
       setAnalysisState("idle");
@@ -491,32 +498,6 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
     }
   }
 
-  async function discoverCapcutProjects(): Promise<CapCutDiscovery | null> {
-    if (!projectId) {
-      setError("Choisis d’abord un rush vidéo.");
-      return null;
-    }
-    setCapcutAutomationState("discovering");
-    setError(null);
-    try {
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(projectId)}/capcut/discover`, { cache: "no-store" });
-      const payload = await response.json().catch(() => null) as CapCutDiscovery & { error?: string } | null;
-      if (!response.ok || !payload?.match) throw new Error(payload?.error || "Les brouillons CapCut locaux sont introuvables.");
-      setCapcutCandidates(payload.match.candidates || []);
-      setCapcutMatch(payload.match.best || null);
-      if (payload.match.confident && payload.match.best) setProjectPath(payload.match.best.projectPath);
-      setCapcutAutomationState("idle");
-      setMessage(payload.match.confident && payload.match.best
-        ? `Brouillon CapCut trouvé : « ${payload.match.best.name} » (${payload.match.best.score} %).`
-        : "Plusieurs brouillons CapCut correspondent : sélectionne le bon projet.");
-      return payload;
-    } catch (reason) {
-      setCapcutAutomationState("error");
-      setError(reason instanceof Error ? reason.message : "La découverte CapCut a échoué.");
-      return null;
-    }
-  }
-
   async function preflightCapcut() {
     if (!projectId || !analysis) {
       setError("Analyse d’abord le rush avant de préparer CapCut.");
@@ -525,24 +506,21 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
     setCapcutAutomationState("preflighting");
     setError(null);
     try {
-      let selectedPath = projectPath.trim();
-      if (!selectedPath) {
-        const discovery = await discoverCapcutProjects();
-        selectedPath = discovery?.match.confident && discovery.match.best ? discovery.match.best.projectPath : "";
-      }
+      const selectedPath = projectPath.trim();
       if (!selectedPath) throw new Error("Sélectionne un brouillon CapCut local avant le preflight.");
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(projectId)}/capcut/preflight`, {
+      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(projectId)}/speech/preflight`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ capcutPath: selectedPath, mode: capcutWriteMode }),
       });
-      const payload = await response.json().catch(() => null) as { error?: string; project?: CapCutCandidate; state?: SpeechProject; operationId?: string; externalChange?: boolean } | null;
+      const payload = await response.json().catch(() => null) as { error?: string; project?: CapCutLibraryProject; state?: CapCutSpeechStateResponse["state"]; operationId?: string; externalChange?: boolean } | null;
       if (!response.ok || !payload?.project) throw new Error(payload?.error || "Le preflight CapCut a échoué.");
       setProjectPath(payload.project.projectPath);
       setCapcutMatch(payload.project);
       setCapcutOperationId(payload.operationId || null);
-      if (payload.state) setActiveProject(payload.state);
+      if (payload.state && payload.project) setActiveProject(hydrateProject(payload.project, payload.state));
       setCapcutAutomationState("ready");
+      await refreshCapcutProjects();
       setMessage(payload.externalChange
         ? "CapCut a changé depuis la dernière opération. Le nouveau contrôle est validé; vérifie le plan avant d’écrire."
         : capcutWriteMode === "separate"
@@ -562,17 +540,18 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
     setCapcutAutomationState("applying");
     setError(null);
     try {
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(projectId)}/capcut/apply`, {
+      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(projectId)}/speech/apply`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ capcutPath: projectPath.trim(), mode: capcutWriteMode, operationId: capcutOperationId, confirm: true }),
       });
-      const payload = await response.json().catch(() => null) as { error?: string; result?: CapCutOperationResult; state?: SpeechProject; operationId?: string } | null;
+      const payload = await response.json().catch(() => null) as { error?: string; result?: CapCutOperationResult; project?: CapCutLibraryProject; state?: CapCutSpeechStateResponse["state"]; operationId?: string } | null;
       if (!response.ok || !payload?.result) throw new Error(payload?.error || "L’application CapCut a échoué.");
       setCapcutOperationId(payload.operationId || capcutOperationId);
       setCapcutAutomationResult({ ...payload.result, operationId: payload.operationId || capcutOperationId || undefined });
-      if (payload.state) setActiveProject(payload.state);
+      if (payload.state && payload.project) setActiveProject(hydrateProject(payload.project, payload.state));
       setCapcutAutomationState("applied");
+      await refreshCapcutProjects();
       setMessage(capcutWriteMode === "separate"
         ? "Séparation CapCut appliquée et vérifiée. La sauvegarde est disponible."
         : "Modification CapCut appliquée et vérifiée. La sauvegarde est disponible.");
@@ -590,14 +569,15 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
     }
     if (!window.confirm("CapCut doit être fermé. Restaurer la dernière sauvegarde et annuler l’opération actuelle ?")) return;
     try {
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(projectId)}/capcut/restore`, {
+      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(projectId)}/speech/restore`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ capcutPath: projectPath.trim(), backup, confirm: true }),
       });
-      const payload = await response.json().catch(() => null) as { error?: string; state?: SpeechProject } | null;
-      if (!response.ok || !payload?.state) throw new Error(payload?.error || "La restauration CapCut a échoué.");
-      setActiveProject(payload.state);
+      const payload = await response.json().catch(() => null) as { error?: string; project?: CapCutLibraryProject; state?: CapCutSpeechStateResponse["state"] } | null;
+      if (!response.ok || !payload?.state || !payload.project) throw new Error(payload?.error || "La restauration CapCut a échoué.");
+      setActiveProject(hydrateProject(payload.project, payload.state));
+      await refreshCapcutProjects();
       setCapcutOperationId(null);
       setCapcutAutomationResult(null);
       setCapcutAutomationState("idle");
@@ -607,54 +587,14 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
     }
   }
 
-  async function resetProject() {
-    if (!projectId) return;
-    if (!window.confirm(`Archiver le projet « ${activeProjectName} » ? Il restera restaurable depuis les archives.`)) return;
-    try {
-      const previousProjectId = projectId;
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(projectId)}/reset`, { method: "POST" });
-      if (!response.ok) throw new Error("Le projet n’a pas pu être archivé.");
-      const workspace = await refreshProjects();
-      const nextProjectId = workspace?.activeProjectId && workspace.activeProjectId !== previousProjectId ? workspace.activeProjectId : null;
-      if (nextProjectId) {
-        await openProject(nextProjectId, false, false);
-        setMessage("Projet archivé. Le projet suivant est maintenant actif.");
-      } else {
-        startNewProject();
-        setMessage("Projet archivé. Tu peux en créer un nouveau.");
-      }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Le projet n’a pas pu être archivé.");
-    }
-  }
-
-  async function restoreArchivedProject(nextProjectId: string) {
-    try {
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(nextProjectId)}/restore`, { method: "POST" });
-      const payload = await response.json().catch(() => null) as { error?: string } | null;
-      if (!response.ok) throw new Error(payload?.error || "Le projet n’a pas pu être restauré.");
-      await refreshProjects(true);
-      await openProject(nextProjectId, false, false);
-      setMessage("Projet restauré et activé.");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Le projet n’a pas pu être restauré.");
-    }
-  }
-
-  async function deleteArchivedProject(nextProjectId: string, nextProjectName: string) {
-    if (!window.confirm(`Supprimer définitivement « ${nextProjectName} » et son rush local ? Cette action est irréversible.`)) return;
-    try {
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(nextProjectId)}`, { method: "DELETE" });
-      const payload = await response.json().catch(() => null) as { error?: string } | null;
-      if (!response.ok) throw new Error(payload?.error || "Le projet n’a pas pu être supprimé.");
-      await refreshProjects(true);
-      setMessage("Projet supprimé définitivement.");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Le projet n’a pas pu être supprimé.");
-    }
-  }
-
   return <main className={`ccs-shell ${embedded ? "ccs-embedded" : ""}`}>
+    {embedded ? <StudioContextBarSurface surface="tool:speech">
+      <span className="studio-contextbar-label"><small>OUTIL ACTIF</small><strong>{activeProjectName}</strong></span>
+      <span className="studio-contextbar-select studio-contextbar-grow" aria-label="Brouillon CapCut actif">{activeProject ? `${activeProject.projectName} · ${activeProject.capcutPath}` : "Aucun brouillon CapCut sélectionné"}</span>
+      <span className="studio-contextbar-status">{analysis ? `${segments.length} plages détectées` : activeProject ? "Prêt à analyser" : "Sélectionne ou crée un brouillon CapCut"}</span>
+      <span className="studio-contextbar-spacer" />
+      <button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={startNewProject}>＋ Créer un brouillon CapCut</button>
+    </StudioContextBarSurface> : null}
     {!embedded ? <V2Sidebar activeModule="speech" projectName={activeProjectName} sourceName={activeProject ? activeProject.sourceName : "Aucun rush sélectionné"} localState={localState} /> : null}
 
     <section className="ccs-content">
@@ -663,11 +603,23 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
         <section className="ccs-hero"><div><p className="ccs-eyebrow">OUTIL CAPCUT · VERSION 2</p><h1>Repérer les paroles et les humains.</h1><p>Repère les moments parlés et les plans où une personne est visible, puis prépare leur suppression dans ta timeline CapCut.</p></div><div className={`ccs-hero-status ${capcutAutomationState === "applied" ? "applied" : ""}`}><span className="ccs-status-ring" /><div><strong>{capcutAutomationState === "applied" ? capcutIsSeparate ? "Séparation CapCut terminée" : "Opération CapCut terminée" : analysis ? "Analyse prête" : activeProject ? "Projet actif" : "Projet en préparation"}</strong><small>{capcutAutomationState === "applied" ? `${formatOperationDuration(capcutOriginalSeconds)} → ${formatOperationDuration(capcutNewSeconds)} · sauvegarde créée` : analysis ? `${segments.length} plages à vérifier` : activeProject ? activeProject.sourceName : "Importe un rush pour commencer"}</small></div></div></section>
 
         <section className="ccs-project-library" aria-labelledby="ccs-project-library-title">
-          <div className="ccs-project-library-heading"><div><p className="ccs-eyebrow">BIBLIOTHÈQUE LOCALE</p><h2 id="ccs-project-library-title">Tous tes projets CapCut</h2></div><div className="ccs-project-library-actions"><span>{workspaceLoading ? "Chargement…" : `${projects.length} projet${projects.length > 1 ? "s" : ""}`}</span><button type="button" className="ccs-new-project-button" onClick={startNewProject}>+ Nouveau projet</button></div></div>
-          <div className="ccs-project-library-tools"><button type="button" className="ccs-library-toggle" onClick={() => void toggleArchivedProjects()}>{showArchived ? "Masquer les archives" : "Afficher les archives"}</button>{projects.length > 10 ? <input className="ccs-project-search" value={projectQuery} onChange={(event) => setProjectQuery(event.target.value)} placeholder="Rechercher un projet…" aria-label="Rechercher un projet" /> : null}</div>
-          {storage.usedBytes > 0 || storage.freeBytes !== null ? <p className={`ccs-storage-note ${storage.freeBytes !== null && storage.freeBytes < 5 * 1024 * 1024 * 1024 ? "warning" : ""}`}>Stockage des projets : <strong>{formatBytes(storage.usedBytes)}</strong>{storage.freeBytes !== null ? ` · ${formatBytes(storage.freeBytes)} libres` : ""}</p> : null}
-          {!workspaceLoading && !visibleProjects.length ? <p className="ccs-project-library-empty">{showArchived ? "Aucun projet ne correspond à cette recherche." : "Aucun projet enregistré. Importe un rush pour créer le premier espace de travail."}</p> : null}
-          {visibleProjects.length ? <div className="ccs-project-list">{visibleProjects.map((project) => { const archived = project.workflowStatus === "archived"; const status = projectStatusLabel(project.workflowStatus); return <article key={project.projectId} className={`ccs-project-list-item ${project.projectId === projectId ? "selected" : ""} ${archived ? "archived" : ""}`}><button type="button" className="ccs-project-list-open" onClick={() => archived ? void restoreArchivedProject(project.projectId) : void openProject(project.projectId)}><span className="ccs-project-list-icon">{project.projectId === projectId ? "●" : "○"}</span><span className="ccs-project-list-copy"><strong>{project.projectName}</strong><small>{project.sourceName} · {status}</small></span><span className="ccs-project-list-meta"><small>{project.capcutPath ? `${project.capcutPath} · ${project.capcutPathAvailable ? "dossier trouvé" : "chemin à vérifier"}` : "Dossier CapCut à définir"}</small><em>{formatBytes(project.storageBytes)} · {project.segmentCount ? `${project.segmentCount} segments` : "Pas encore analysé"}</em></span></button>{archived ? <div className="ccs-project-list-actions"><button type="button" onClick={() => void restoreArchivedProject(project.projectId)}>Restaurer</button><button type="button" onClick={() => void deleteArchivedProject(project.projectId, project.projectName)}>Supprimer</button></div> : null}</article>; })}</div> : null}
+          <div className="ccs-project-library-heading">
+            <div>
+              <p className="ccs-eyebrow">SÉLECTION CAPCUT</p>
+              <h2 id="ccs-project-library-title">Choisir un brouillon</h2>
+            </div>
+            <div className="ccs-project-library-actions"><span>{capcutLibraryLoading ? "Détection…" : `${capcutProjects.length} disponible${capcutProjects.length > 1 ? "s" : ""}`}</span></div>
+          </div>
+          <div className="ccs-project-library-tools"><div className="ccs-library-tool-actions"><button type="button" className={`ccs-library-toggle ${speechFilter === "all" ? "active" : ""}`} onClick={() => setSpeechFilter("all")}>Tous</button><button type="button" className={`ccs-library-toggle ${speechFilter === "modified" ? "active" : ""}`} onClick={() => setSpeechFilter("modified")}>Traités</button><button type="button" className={`ccs-library-toggle ${speechFilter === "untouched" ? "active" : ""}`} onClick={() => setSpeechFilter("untouched")}>Non traités</button><button type="button" className="ccs-library-refresh" onClick={() => void refreshCapcutProjects()} disabled={capcutLibraryLoading}>↻ Actualiser</button></div><input className="ccs-project-search" value={projectQuery} onChange={(event) => setProjectQuery(event.target.value)} placeholder="Rechercher un brouillon…" aria-label="Rechercher un brouillon CapCut" /></div>
+          {capcutLibraryError ? <p className="ccs-library-error" role="status">{capcutLibraryError} <button type="button" onClick={() => void refreshCapcutProjects()}>Réessayer</button></p> : null}
+          <section className="ccs-library-group" aria-labelledby="ccs-capcut-real-title">
+            <div className="ccs-library-group-heading"><div><p className="ccs-card-kicker">BROUILLONS RÉELS</p><h3 id="ccs-capcut-real-title">Sélectionner</h3></div><strong aria-label={`${visibleCapcutProjects.length} brouillons affichés`}>{visibleCapcutProjects.length}</strong></div>
+            {capcutLibraryLoading ? <p className="ccs-project-library-empty">Recherche des dossiers CapCut locaux…</p> : !visibleCapcutProjects.length ? <p className="ccs-project-library-empty">Aucun brouillon CapCut ne correspond à ce filtre.</p> : <div className="ccs-capcut-library-grid">{visibleCapcutProjects.map((project) => { const selected = projectId === project.draftId; const treated = project.speechStatus === "modified"; return <article key={project.draftId || project.projectPath} className={`ccs-capcut-library-card ${selected ? "selected" : ""}`}>
+              <div className="ccs-capcut-card-badges"><span className="ccs-project-badge real">CAPCUT RÉEL</span>{treated ? <span className="ccs-project-badge modified">TRAITÉ PAR PAROLES &amp; HUMAINS</span> : null}{project.speechStatus === "analyzed" ? <span className="ccs-project-badge">ANALYSE PRÊTE</span> : null}</div>
+              <div className="ccs-capcut-card-copy"><h4 title={`${project.name} · ${project.projectPath}`}>{project.name}</h4><p className="ccs-capcut-card-meta">{formatDuration(Number(project.duration || 0))} · {project.tracks?.length || 0} piste{project.tracks?.length === 1 ? "" : "s"} · {project.fps || 30} fps</p></div>
+              <button type="button" className="ccs-capcut-select-button" aria-label={selected ? "Projet sélectionné" : `Sélectionner ce projet : ${project.name}`} onClick={() => void openProject(project.draftId || "")}>{selected ? "Sélectionné" : "Sélectionner"}<span aria-hidden="true">→</span></button>
+            </article>; })}</div>}
+          </section>
         </section>
 
         <section className="ccs-flow" aria-label="Parcours du nettoyeur"><FlowStep number="01" title="Importer" active={projectState !== "idle"} /><span className="ccs-flow-line" /><FlowStep number="02" title="Analyser" active={analysisState === "analyzing" || analysisState === "ready"} /><span className="ccs-flow-line" /><FlowStep number="03" title={capcutAutomationState === "applied" ? "Appliqué" : "Préparer CapCut"} active={analysisState === "ready"} completed={capcutAutomationState === "applied"} /></section>
@@ -675,9 +627,8 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
         <div className="ccs-workspace-grid">
           <form className="ccs-controls" onSubmit={(event) => { event.preventDefault(); void analyzeSpeech(); }}>
             <div className="ccs-card-heading"><div><span className="ccs-card-kicker">01 · SOURCE</span><h2>Choisir le rush</h2></div><span className={`ccs-inline-state ${projectState}`}>{projectState === "ready" ? "PRÊT" : projectState === "creating" ? "PRÉPARATION" : projectState === "error" ? "ERREUR" : "À FAIRE"}</span></div>
-            <label className="ccs-file-picker" htmlFor="ccs-video-file"><span>{file ? "Changer le rush vidéo" : activeProject ? "Importer un nouveau projet" : "Importer un rush vidéo"}</span><small>{file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} Mo` : activeProject ? `${activeProject.sourceName} · ${activeProject.sourceAvailable ? "projet conservé dans la bibliothèque" : "source introuvable, importe-la à nouveau"}` : "MP4, MOV ou autre format vidéo · 250 Mo maximum"}</small></label>
+            <label className="ccs-file-picker" htmlFor="ccs-video-file"><span>{file ? "Changer le rush du nouveau brouillon" : "Créer un projet CapCut depuis un rush"}</span><small>{file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} Mo` : activeProject ? `${activeProject.sourceName} · média lié au brouillon CapCut ; un nouvel import créera un nouveau brouillon` : "MP4, MOV ou autre format vidéo · 250 Mo maximum"}</small></label>
             <input id="ccs-video-file" className="sr-only" type="file" accept="video/*" onChange={selectFile} />
-            {activeProject ? <button type="button" className="ccs-reset-button" onClick={() => void resetProject()}>Archiver ce projet</button> : null}
 
             <div className="ccs-card-heading ccs-card-heading-spaced"><div><span className="ccs-card-kicker">02 · PRÉCISION</span><h2>Régler la détection</h2></div></div>
             <div className="ccs-choice-grid" aria-label="Précision de la détection">{([{ value: "prudent", label: "Préserver", note: "garde les zones ambiguës" }, { value: "normal", label: "Équilibré", note: "réglage recommandé" }, { value: "agressif", label: "Nettoyer plus", note: "retire davantage de parole" }] as Array<{ value: Sensitivity; label: string; note: string }>).map((option) => <button key={option.value} type="button" className={sensitivity === option.value ? "selected" : ""} onClick={() => { setSensitivity(option.value); updateDetection({ sensitivity: option.value }); }} aria-pressed={sensitivity === option.value}><strong>{option.label}</strong><small>{option.note}</small></button>)}</div>
@@ -690,12 +641,10 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
             </div>
             {capcutWriteMode === "separate" ? <small className="ccs-field-note">« Non humain visible » signifie qu’aucun humain n’a été détecté par le modèle visuel local. Toute portion sans parole confirmée va dans RESTE.</small> : null}
 
-            <div className="ccs-card-heading ccs-card-heading-spaced"><div><span className="ccs-card-kicker">04 · DESTINATION</span><h2>Projet CapCut</h2></div></div>
-            <label className="ccs-field-label" htmlFor="ccs-project-name">Nom du projet</label><input id="ccs-project-name" className="ccs-text-input" value={projectName} onChange={(event) => setProjectName(event.target.value)} onBlur={() => { const nextName = projectName.trim() || "Projet CapCut"; setProjectName(nextName); void persistProjectState({ projectName: nextName }); }} />
-            <label className="ccs-field-label" htmlFor="ccs-project-path">Dossier CapCut détecté</label><input id="ccs-project-path" className="ccs-text-input" value={projectPath || "Recherche automatique…"} readOnly /><small className="ccs-field-note">La v2 recherche les brouillons CapCut locaux et vérifie le bon média avant toute écriture.</small>
+            <div className="ccs-card-heading ccs-card-heading-spaced"><div><span className="ccs-card-kicker">04 · BROUILLON CAPCUT</span><h2>Projet sélectionné</h2></div></div>
+            <label className="ccs-field-label" htmlFor="ccs-project-name">Nom du brouillon CapCut</label><input id="ccs-project-name" className="ccs-text-input" value={activeProject?.projectName || projectName} readOnly />
+            <label className="ccs-field-label" htmlFor="ccs-project-path">Chemin actuel du brouillon</label><input id="ccs-project-path" className="ccs-text-input" value={projectPath || "Sélectionne un brouillon CapCut…"} readOnly /><small className="ccs-field-note">L’identité est le <code>draftId</code>. Le chemin indique seulement l’emplacement local actuel et ne sert jamais à rattacher automatiquement un projet.</small>
             <button className="ccs-primary-button ccs-full-button" type="submit" disabled={analysisState === "analyzing" || projectState === "creating" || !projectId}>{analysisState === "analyzing" ? "Analyse audio + visuelle…" : analysis ? "Actualiser l’analyse" : "Analyser parole + humain"}<span>→</span></button>
-            {analysis ? <button className="ccs-secondary-button ccs-full-button" type="button" onClick={() => void discoverCapcutProjects()} disabled={capcutAutomationState === "discovering"}>{capcutAutomationState === "discovering" ? "Recherche des brouillons…" : "Trouver le projet CapCut"}<span>⌕</span></button> : null}
-            {capcutCandidates.length > 1 ? <div className="ccs-capcut-candidates"><strong>Choisir le brouillon</strong>{capcutCandidates.slice(0, 6).map((candidate) => <button key={candidate.projectPath} type="button" className={projectPath === candidate.projectPath ? "selected" : ""} onClick={() => { setProjectPath(candidate.projectPath); setCapcutMatch(candidate); setCapcutAutomationState("idle"); }}><span>{candidate.name}</span><small>{candidate.score}% · {candidate.appVersion || "version inconnue"}</small></button>)}</div> : null}
             {analysis && capcutAutomationState !== "applied" ? <button className="ccs-secondary-button ccs-full-button" type="button" onClick={() => void preflightCapcut()} disabled={capcutAutomationState === "preflighting" || capcutAutomationState === "applying"}>{capcutAutomationState === "preflighting" ? "Contrôle CapCut…" : capcutWriteMode === "separate" ? "Contrôler la séparation avant écriture" : "Contrôler les coupes avant écriture"}<span>✓</span></button> : null}
             {capcutAutomationState === "ready" ? <button className="ccs-primary-button ccs-full-button" type="button" onClick={() => void applyCapcut()}>{capcutWriteMode === "separate" ? "Écrire les trois pistes dans CapCut avec sauvegarde" : "Écrire les coupes dans CapCut avec sauvegarde"}<span>→</span></button> : null}
             {capcutAutomationState === "applied" ? <div className="ccs-applied-inline" role="status"><strong>{capcutIsSeparate ? "SÉPARATION ÉCRITE DANS CAPCUT" : "MODIFICATION ÉCRITE DANS CAPCUT"}</strong><span>{capcutAppliedRangeCount} plages {capcutIsSeparate ? "classées sur trois pistes" : "retirées"} · {formatOperationDuration(capcutMarkedSeconds)} {capcutIsSeparate ? "classées" : "supprimées"} · sauvegarde créée</span>{capcutAutomationResult?.backup ? <button type="button" onClick={() => void restoreCapcutBackup()}>Restaurer la sauvegarde</button> : null}</div> : null}
@@ -706,6 +655,7 @@ export default function CapCutSpeechStudio({ embedded = false }: { embedded?: bo
         </div>
 
         <section className="ccs-script-panel"><div className="ccs-script-heading"><div><p className="ccs-eyebrow">AUTOMATISATION CAPCUT</p><h2>{capcutAutomationState === "applied" ? capcutIsSeparate ? "Séparation CapCut terminée." : "Opération CapCut terminée." : "L’action CapCut est prête."}</h2><p>{analysis ? capcutWriteMode === "separate" ? "Le serveur local prépare trois pistes synchronisées : PAROLE DÉTECTÉE + HUMAIN VISIBLE, PAROLE DÉTECTÉE + NON HUMAIN VISIBLE et RESTE." : "Le serveur local découvre le brouillon, contrôle la compatibilité et applique le retrait avec sauvegarde." : "Après l’analyse, le serveur local préparera automatiquement CapCut."}</p></div><span className={`ccs-script-badge ${capcutAutomationState === "applied" ? "applied" : ""}`}>{capcutAutomationState === "applied" ? "ÉCRIT ET VÉRIFIÉ" : analysis ? `${segments.length} segments` : "en attente"}</span></div><div className="ccs-script-body">{capcutAutomationState === "applied" && capcutAutomationResult ? <div className="ccs-operation-proof" role="status"><div className="ccs-operation-proof-title"><strong>PREUVE DE L’OPÉRATION</strong><span>Projet : {capcutMatch?.name || activeProject?.projectName || "CapCut"}</span></div><p className="ccs-operation-proof-copy">{capcutIsSeparate ? "Les paroles avec humain visible, les paroles sans humain détecté et le reste ont été séparés sur trois pistes CapCut distinctes." : "Les découpes que tu vois dans CapCut peuvent déjà exister dans ton travail initial. La comparaison ci-dessous montre ce que cette opération a réellement changé."}</p><div className="ccs-operation-proof-grid"><ResultStat value={formatOperationDuration(capcutOriginalSeconds)} label="avant opération" /><ResultStat value={formatOperationDuration(capcutNewSeconds)} label="après opération" /><ResultStat value={formatOperationDuration(capcutMarkedSeconds)} label={capcutIsSeparate ? "durée classée" : "durée retirée"} /><ResultStat value={String(capcutAppliedRangeCount)} label={capcutIsSeparate ? "plages séparées" : "plages écrites"} /></div>{capcutIsSeparate && capcutAutomationResult.created_track_count ? <p className="ccs-operation-proof-path"><strong>Pistes créées :</strong> {capcutAutomationResult.created_track_count} ({capcutAutomationResult.created_track_count / (capcutAutomationResult.category_count || 3)} d’origine × {capcutAutomationResult.category_count || 3} catégories)</p> : null}{capcutIsSeparate && capcutAutomationResult.category_labels?.length ? <p className="ccs-operation-proof-path"><strong>Catégories :</strong> {capcutAutomationResult.category_labels.join(" · ")}</p> : null}<p className="ccs-operation-proof-path"><strong>Sauvegarde :</strong> {capcutAutomationResult.backup || "créée, chemin non retourné"}</p>{activeProject?.capcutHistory?.length ? <p className="ccs-operation-proof-path"><strong>Historique local :</strong> {activeProject.capcutHistory.length} événement{activeProject.capcutHistory.length > 1 ? "s" : ""} conservé{activeProject.capcutHistory.length > 1 ? "s" : ""}</p> : null}{capcutExternalChange ? <p className="ccs-warning"><strong>Modification externe détectée :</strong> CapCut avait changé depuis l’opération précédente. Le plan actuel a été recalculé avant écriture.</p> : null}</div> : <pre>{analysis ? (capcutMatch ? `${capcutMatch.name}\n${capcutMatch.projectPath}` : "Brouillon CapCut non sélectionné : lance la découverte automatique.") : "Analyse un rush pour préparer CapCut…"}</pre>}<div className="ccs-script-note"><span>!</span><p><strong>Contrôle local.</strong> L’écriture est bloquée si CapCut est ouvert, si les miroirs divergent ou si la version n’est pas compatible. Une double séparation est bloquée et les changements externes sont signalés. Après l’écriture, ferme puis rouvre CapCut pour recharger le brouillon.</p></div></div></section>
+        {activeProject?.capcutHistory?.length ? <section className="ccs-history-panel" aria-labelledby="ccs-history-title"><div className="ccs-history-heading"><div><p className="ccs-eyebrow">HISTORIQUE DU BROUILLON</p><h2 id="ccs-history-title">Opérations Paroles &amp; humains</h2><p>Les événements restent attachés à ce <code>draftId</code>. Une analyse seule n’est jamais considérée comme une modification.</p></div><strong>{activeProject.capcutHistory.length}</strong></div><div className="ccs-history-list">{activeProject.capcutHistory.slice(-12).reverse().map((entry) => <article key={entry.id || `${entry.type}-${entry.operationId}-${entry.at}`}><span className={`ccs-history-type ccs-history-${entry.type || "preflight"}`}>{capcutHistoryLabel(entry)}</span><div><strong>{entry.mode === "restore" || entry.type === "restore" ? "Sauvegarde restaurée" : entry.type === "apply" ? "Écriture CapCut vérifiée" : "Preflight validé"}</strong><small>{entry.at ? formatDate(entry.at) : "date inconnue"}{entry.operationId ? ` · ${entry.operationId}` : ""}</small></div><span>{entry.rangeCount ? `${entry.rangeCount} plage${entry.rangeCount > 1 ? "s" : ""}` : entry.backup ? "sauvegarde locale" : "contrôle"}</span></article>)}</div></section> : null}
         {message ? <div className="ccs-message" role="status">{message}</div> : null}{error ? <div className="ccs-error" role="alert">{error}</div> : null}
       </div>
     </section>
@@ -729,18 +679,17 @@ function removeExtension(filename: string): string {
   return filename.replace(/\.[^.]+$/, "").trim();
 }
 
-function formatBytes(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return "0 o";
-  const units = ["o", "Ko", "Mo", "Go", "To"];
-  const exponent = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
-  return `${(value / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
+function formatDate(value: string | null | undefined): string {
+  if (!value) return "date inconnue";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "date inconnue";
+  return new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(parsed);
 }
 
-function projectStatusLabel(status: SpeechProjectSummary["workflowStatus"] | undefined): string {
-  if (status === "analyzed") return "analyse prête";
-  if (status === "missing-source") return "source introuvable";
-  if (status === "archived") return "archivé";
-  return "importé";
+function capcutHistoryLabel(entry: CapCutHistoryEntry): string {
+  if (entry.type === "apply") return "ÉCRITURE";
+  if (entry.type === "restore") return "RESTAURATION";
+  return "PREFLIGHT";
 }
 
 function formatTimecode(seconds: number): string {

@@ -16,10 +16,11 @@ test("content production project routes are private and owner-scoped", async () 
 });
 
 test("content production projects persist the complete editable graph", async () => {
-  const [service, schema, component] = await Promise.all([
+  const [service, schema, component, manager] = await Promise.all([
     readFile(new URL("../app/server/content-production-project-service.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/components/content-production-studio.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-project-manager.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(service, /content_production_projects/);
   assert.match(service, /JSON\.stringify\(next\)/);
@@ -31,6 +32,7 @@ test("content production projects persist the complete editable graph", async ()
   assert.match(component, /useProductionWorkspace/);
   assert.match(component, /D1 SYNCHRONISÉ/);
   assert.match(component, /Sauvegarder/);
-  assert.match(component, /toggleProjectArchive/);
-  assert.match(component, /Archives/);
+  assert.doesNotMatch(component, /production-project-library|toggleProjectArchive/);
+  assert.match(manager, /toggleArchive/);
+  assert.match(manager, /Archives/);
 });

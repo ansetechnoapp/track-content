@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import type { ContentProductionProject } from "../domain/content-production";
 import {
   parseStudioSearch,
@@ -11,11 +12,9 @@ import {
   type StudioEnvironment,
   type StudioRoute,
   type StudioTool,
-  type StudioView,
   writeStudioSession,
 } from "../features/studio/studio-session";
 import { useProductionWorkspace } from "../features/production/workspace-store";
-import ProductionGuideContent from "./production-guide-content";
 import ProductionSyncStatus from "./production-sync-status";
 import StudioProjectManager from "./studio-project-manager";
 
@@ -24,6 +23,7 @@ function StudioModuleLoading() {
 }
 
 const loadContentThoughtTreeV3 = () => import("./content-thought-tree-v3");
+const loadIdeaDraftsInbox = () => import("./idea-drafts-inbox");
 const loadContentProductionStudio = () => import("./content-production-studio");
 const loadDolaOperationsDeck = () => import("./dola-operations-deck");
 const loadMotionStudio = () => import("./motion-studio");
@@ -35,6 +35,7 @@ const loadCapCutSpeechStudio = () => import("./capcut-speech-studio");
 const loadVideoComparisonBuilder = () => import("./video-comparison-builder");
 
 const ContentThoughtTreeV3 = dynamic(loadContentThoughtTreeV3, { ssr: false, loading: StudioModuleLoading });
+const IdeaDraftsInbox = dynamic(loadIdeaDraftsInbox, { ssr: false, loading: StudioModuleLoading });
 const ContentProductionStudio = dynamic(loadContentProductionStudio, { ssr: false, loading: StudioModuleLoading });
 const DolaOperationsDeck = dynamic(loadDolaOperationsDeck, { ssr: false, loading: StudioModuleLoading });
 const MotionStudio = dynamic(loadMotionStudio, { ssr: false, loading: StudioModuleLoading });
@@ -53,7 +54,19 @@ type EnvironmentMeta = {
   color: string;
 };
 
+type StudioTheme = "light" | "dark";
+
 const ENVIRONMENTS: Array<{ key: StudioEnvironment; meta: EnvironmentMeta }> = [
+  {
+    key: "inbox",
+    meta: {
+      label: "Brouillons",
+      eyebrow: "00 · CAPTURER",
+      title: "Écrire avant de choisir le bon angle.",
+      description: "Pensées libres, sources et textes longs avant la structuration de l’idée.",
+      color: "violet",
+    },
+  },
   {
     key: "idea",
     meta: {
@@ -107,30 +120,130 @@ const ENVIRONMENTS: Array<{ key: StudioEnvironment; meta: EnvironmentMeta }> = [
 ];
 
 const TOOL_OPTIONS: Array<{ key: StudioTool; label: string; detail: string }> = [
-  { key: "speech", label: "Paroles + humains", detail: "Nettoyer une transcription" },
-  { key: "captures", label: "Brief vidéo IA", detail: "Capturer une vidéo source" },
-  { key: "voice", label: "Nettoyage voix off", detail: "Préparer la narration" },
-  { key: "capcut", label: "Control Room CapCut", detail: "Piloter le montage manuel" },
-  { key: "guide", label: "Guide du parcours", detail: "Comprendre les règles" },
-  { key: "comparison", label: "Comparateur 2 vidéos", detail: "Préparer A/B et planifier CapCut" },
+  { key: "speech", label: "Paroles et transcription", detail: "Nettoyer et relire une transcription" },
+  { key: "captures", label: "Capture vidéo source", detail: "Importer et documenter une source" },
+  { key: "voice", label: "Nettoyage voix off", detail: "Préparer une narration claire" },
+  { key: "capcut", label: "Transitions CapCut", detail: "Auditer et appliquer les transitions" },
+  { key: "comparison", label: "Assembler deux vidéos", detail: "Créer une séquence A/B paramétrable" },
 ];
 
-const TOOL_LABELS = new Map(TOOL_OPTIONS.map((item) => [item.key, item.label]));
+type SidebarStatusTone = "local" | "saving" | "offline" | "conflict" | "remote";
 
-function projectSource(project: ContentProductionProject | undefined): string {
-  if (!project) return "Projet local";
-  if (project.origin?.title) return project.origin.title;
-  return "Création originale · registre local";
+type SidebarStatus = {
+  title: string;
+  detail: string;
+  tone: SidebarStatusTone;
+};
+
+function hasUnresolvedRemoteComparisonSource(project: ContentProductionProject | undefined): boolean {
+  const comparison = project?.comparison;
+  if (!comparison?.enabled) return false;
+  return [comparison.sourceA, comparison.sourceB].some((source) =>
+    /^https?:\/\//i.test(source.canonicalUrl.trim()) && !source.localPath.trim(),
+  );
+}
+
+function sidebarStatus(project: ContentProductionProject | undefined, phase: string): SidebarStatus {
+  if (hasUnresolvedRemoteComparisonSource(project)) {
+    return {
+      title: "Source distante détectée",
+      detail: "Vérification requise avant utilisation",
+      tone: "remote",
+    };
+  }
+  if (phase === "saving") {
+    return {
+      title: "Sauvegarde en cours",
+      detail: "Les modifications restent locales",
+      tone: "saving",
+    };
+  }
+  if (phase === "offline") {
+    return {
+      title: "Traitement local",
+      detail: "Hors ligne · brouillon conservé",
+      tone: "offline",
+    };
+  }
+  if (phase === "conflict") {
+    return {
+      title: "Synchronisation à vérifier",
+      detail: "Le brouillon local est conservé",
+      tone: "conflict",
+    };
+  }
+  return {
+    title: "Médias locaux · projet actif",
+    detail: "Médias traités localement",
+    tone: "local",
+  };
 }
 
 function environmentMeta(environment: StudioEnvironment): EnvironmentMeta {
   return ENVIRONMENTS.find((item) => item.key === environment)?.meta || {
     label: "Outils",
     eyebrow: "OUTILS",
-    title: "Les outils du studio.",
+    title: "Outils",
     description: "Modules complémentaires du même espace de travail.",
     color: "slate",
   };
+}
+
+function projectInitials(title: string): string {
+  const initials = title
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join("")
+    .toUpperCase();
+  return initials || "P";
+}
+
+type StudioPageHeaderProps = {
+  meta: EnvironmentMeta;
+  completedStages: number;
+  totalStages: number;
+  assetCount: number;
+  inbox?: boolean;
+};
+
+function StudioPageHeader({
+  meta,
+  completedStages,
+  totalStages,
+  assetCount,
+  inbox = false,
+}: StudioPageHeaderProps) {
+  const progressClass = completedStages === 0
+    ? "is-empty"
+    : completedStages === totalStages && totalStages > 0
+      ? "is-complete"
+      : "is-progress";
+
+  return (
+    <header className={`studio-environment-header studio-header-${meta.color}`}>
+      <div>
+        <span>{meta.eyebrow}</span>
+        <h1>{meta.title}</h1>
+        <p>{meta.description}</p>
+      </div>
+      {inbox ? <div className="studio-context-summary is-progress studio-context-summary-inbox">
+        <span>ESPACE DE CAPTURE</span>
+        <strong>Cartes globales · projets facultatifs</strong>
+        <small>Texte et fichiers gardés localement</small>
+      </div> : <div className={`studio-context-summary ${progressClass}`}>
+        <span>PROGRESSION DU PROJET</span>
+        <strong>{completedStages}/{totalStages} étapes validées</strong>
+        <small>{assetCount} assets · étapes métier réelles</small>
+      </div>}
+    </header>
+  );
+}
+
+function StudioToolHeader({ children }: { children: ReactNode }) {
+  return <div className="studio-tool-header">{children}</div>;
 }
 
 export default function UnifiedStudioShell() {
@@ -138,7 +251,7 @@ export default function UnifiedStudioShell() {
   const workspace = useProductionWorkspace();
   const initialRoute = useMemo(() => parseStudioSearch(search.toString()), [search]);
   const [route, setRoute] = useState<StudioRoute>(initialRoute);
-  const [visited, setVisited] = useState<Set<StudioEnvironment>>(
+  const [mountedEnvironments, setMountedEnvironments] = useState<Set<StudioEnvironment>>(
     () => new Set([initialRoute.environment]),
   );
   const [visitedTools, setVisitedTools] = useState<Set<StudioTool>>(
@@ -146,24 +259,15 @@ export default function UnifiedStudioShell() {
   );
   const [toolsOpen, setToolsOpen] = useState(initialRoute.environment === "tools");
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void Promise.all([
-        loadContentThoughtTreeV3(),
-        loadContentProductionStudio(),
-        loadDolaOperationsDeck(),
-        loadMotionStudio(),
-        loadContentAtlasV4(),
-        loadVideoCapture(),
-        loadVoicePolishPanel(),
-        loadCapCutControlRoom(),
-        loadCapCutSpeechStudio(),
-        loadVideoComparisonBuilder(),
-      ]);
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const [theme, setTheme] = useState<StudioTheme>(() => {
+    if (typeof window === "undefined") return "light";
+    try {
+      const saved = window.localStorage.getItem("track-content:studio-theme:v1");
+      return saved === "dark" || saved === "light" ? saved : "light";
+    } catch {
+      return "light";
+    }
+  });
 
   const activeProject = useMemo(() => {
     const requested = workspace.projects.find((item) => item.projectId === route.projectId);
@@ -176,23 +280,25 @@ export default function UnifiedStudioShell() {
     return "";
   }, [activeProject, route.ideaId, workspace.trees]);
   const meta = environmentMeta(route.environment);
-  const localOnlyEnvironment = route.environment === "motion" || route.environment === "atlas" || route.environment === "tools";
-  const statusLabel = localOnlyEnvironment
-    ? "Local · projet actif"
-    : workspace.phase === "saving"
-      ? "Sauvegarde en cours"
-      : workspace.phase === "offline"
-        ? "Hors ligne · brouillon local"
-        : workspace.phase === "conflict"
-          ? "Conflit à arbitrer"
-          : workspace.hydrated
-            ? "Enregistré dans D1"
-            : "Ouverture du registre…";
-  const statusClass = localOnlyEnvironment ? "studio-sync-local" : `studio-sync-${workspace.phase}`;
+  const localStatus = sidebarStatus(activeProject, workspace.phase);
+  const completedStages = activeProject?.stages.filter((stage) => stage.done).length || 0;
+  const totalStages = activeProject?.stages.length || 0;
+  const assetCount = activeProject?.assets.length || 0;
+  const activeSurface = route.environment === "tools" ? `tool:${route.tool}` : route.environment;
+  const activeSurfaceClass = `studio-contextbar-active-${activeSurface.replace(":", "-")}`;
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("track-content:studio-theme:v1", theme);
+    } catch {
+      // The theme toggle remains usable without local persistence.
+    }
+    document.documentElement.style.colorScheme = theme;
+  }, [theme]);
 
   useEffect(() => {
     if (search.get("tool") !== "analyse-cto") return;
-    window.history.replaceState(null, "", studioHref({ ...initialRoute, tool: "guide" }));
+    window.history.replaceState(null, "", studioHref({ ...initialRoute, tool: "speech" }));
   }, [initialRoute, search]);
 
   useEffect(() => {
@@ -200,7 +306,7 @@ export default function UnifiedStudioShell() {
     if (!window.location.search && saved) {
       const timer = window.setTimeout(() => {
         setRoute(saved);
-        setVisited(new Set([saved.environment]));
+        setMountedEnvironments(new Set([saved.environment]));
         if (saved.environment === "tools") setVisitedTools(new Set([saved.tool]));
         setToolsOpen(saved.environment === "tools");
         window.history.replaceState(null, "", studioHref(saved));
@@ -208,7 +314,7 @@ export default function UnifiedStudioShell() {
       const onPopState = () => {
         const next = parseStudioSearch(window.location.search);
         setRoute(next);
-        setVisited((current) => new Set(current).add(next.environment));
+        setMountedEnvironments((current) => new Set(current).add(next.environment));
         if (next.environment === "tools") setVisitedTools((current) => new Set(current).add(next.tool));
         setToolsOpen(next.environment === "tools");
       };
@@ -221,7 +327,7 @@ export default function UnifiedStudioShell() {
     const onPopState = () => {
       const next = parseStudioSearch(window.location.search);
       setRoute(next);
-      setVisited((current) => new Set(current).add(next.environment));
+      setMountedEnvironments((current) => new Set(current).add(next.environment));
       if (next.environment === "tools") setVisitedTools((current) => new Set(current).add(next.tool));
       setToolsOpen(next.environment === "tools");
     };
@@ -251,7 +357,7 @@ export default function UnifiedStudioShell() {
     const next = { ...route, ...patch };
     setToolsOpen(next.environment === "tools");
     setRoute(next);
-    setVisited((current) => new Set(current).add(next.environment));
+    setMountedEnvironments((current) => new Set(current).add(next.environment));
     if (next.environment === "tools") setVisitedTools((current) => new Set(current).add(next.tool));
     window.history[replace ? "replaceState" : "pushState"](null, "", studioHref(next));
   }
@@ -283,25 +389,47 @@ export default function UnifiedStudioShell() {
       case "speech":
         return <CapCutSpeechStudio embedded />;
       case "captures":
-        return <VideoCapture />;
+        return <VideoCapture embedded />;
       case "voice":
-        return <VoicePolishPanel />;
+        return <VoicePolishPanel embedded />;
       case "capcut":
-        return <CapCutControlRoom />;
+        return <CapCutControlRoom embedded />;
       case "comparison":
-        return <VideoComparisonBuilder projectId={activeProjectId} onNavigate={navigate} />;
-      case "guide":
+        return <VideoComparisonBuilder embedded projectId={activeProjectId} onNavigate={navigate} />;
       default:
-        return <ProductionGuideContent />;
+        return <CapCutSpeechStudio embedded />;
     }
   }
 
   function renderTools() {
-    return <div className="studio-tool-environments">{[...visitedTools].map((tool) => <section key={tool} className={`studio-tool-environment ${route.tool === tool ? "is-active" : "is-hidden"}`} aria-hidden={route.tool !== tool}>{renderTool(tool)}</section>)}</div>;
+    return <div className="studio-tool-environments">{[...visitedTools].map((tool) => <section key={tool} className={`studio-tool-environment ${route.tool === tool ? "is-active" : "is-hidden"}`} aria-hidden={route.tool !== tool}><StudioToolHeader>{renderTool(tool)}</StudioToolHeader></section>)}</div>;
+  }
+
+  function renderToolContextNavigation() {
+    const activeTool = TOOL_OPTIONS.find((item) => item.key === route.tool) || TOOL_OPTIONS[0];
+    return (
+      <div className="studio-contextbar-surface studio-contextbar-tool-surface" data-context-source="fallback" data-surface={activeSurface}>
+        <span className="studio-contextbar-label"><small>OUTIL ACTIF</small><strong>{activeTool.label}</strong></span>
+        <select
+          className="studio-contextbar-select"
+          aria-label="Changer d’outil"
+          value={route.tool}
+          onChange={(event) => navigate({ environment: "tools", tool: event.target.value as StudioTool })}
+        >
+          {TOOL_OPTIONS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+        </select>
+        <button type="button" className="studio-contextbar-action" onClick={() => navigate({ environment: "operations" })}>Opérations</button>
+        <button type="button" className="studio-contextbar-action" onClick={() => navigate({ environment: "production", projectId: activeProjectId })}>Production</button>
+        <span className="studio-contextbar-note">{activeTool.detail}</span>
+      </div>
+    );
   }
 
   function renderEnvironment(environment: StudioEnvironment) {
     if (environment === "tools") return renderTools();
+    if (environment === "inbox") {
+      return <IdeaDraftsInbox key={activeProjectId || "global"} embedded draftId={route.draftId} onNavigate={navigate} />;
+    }
     if (environment === "idea") {
       return <ContentThoughtTreeV3 key={`${activeProjectId}:${activeIdeaId}`} embedded projectId={activeProjectId} ideaId={activeIdeaId} onNavigate={navigate} />;
     }
@@ -315,68 +443,70 @@ export default function UnifiedStudioShell() {
     return <ContentAtlasV4 embedded projectId={activeProjectId} onNavigate={navigate} />;
   }
 
+  const capcutToolActive = route.environment === "tools" && route.tool === "capcut";
+
   return (
-    <main className="studio-shell">
-      <aside className="studio-sidebar" aria-label="Environnements du studio">
+    <main className={`studio-shell ${capcutToolActive ? "studio-shell-capcut" : ""}`} data-studio-theme={theme}>
+      <aside className="studio-sidebar" aria-label="Navigation du studio">
         <div className="studio-brand">
           <span className="studio-brand-mark" aria-hidden="true">◉</span>
           <span><strong>TRACK / CAPCUT</strong><small>STUDIO LOCAL</small></span>
         </div>
-        <button type="button" className="studio-project-card" onClick={() => setProjectManagerOpen(true)} aria-haspopup="dialog" aria-expanded={projectManagerOpen}>
-          <span>PROJET VIDÉO ACTIF</span>
-          <strong>{activeProject?.title || "Chargement du projet…"}</strong>
-          <small>{activeProject ? `${activeProject.format || "9:16"} · ${projectSource(activeProject)}` : "Données communes D1"}</small>
-          <span className="studio-project-card-action">Gérer les projets <b aria-hidden="true">↗</b></span>
-        </button>
-        <nav className="studio-environment-nav" aria-label="Parcours vidéo">
+        <nav className="studio-environment-nav" aria-label="Parcours du studio">
           <span className="studio-nav-label">PARCOURS DU CONTENU</span>
           {ENVIRONMENTS.map(({ key, meta: item }) => (
-            <button key={key} type="button" className={`studio-nav-item ${route.environment === key ? "active" : ""}`} onClick={() => selectEnvironment(key)}>
-              <span className={`studio-nav-icon studio-tone-${item.color}`} aria-hidden="true">{key === "idea" ? "✦" : key === "production" ? "⌘" : key === "operations" ? "▣" : key === "motion" ? "✧" : "◈"}</span>
-              <span><strong>{item.label}</strong><small>{key === "idea" ? "Arbre de pensée" : key === "production" ? "Brief · étapes · assets" : key === "operations" ? "Essais · validations" : key === "motion" ? "Séquences · overlays" : "Canvas multimédia"}</small></span>
+            <button key={key} type="button" className={`studio-nav-item ${route.environment === key ? "active" : ""}`} onClick={() => selectEnvironment(key)} aria-current={route.environment === key ? "page" : undefined}>
+              <span className={`studio-nav-icon studio-tone-${item.color}`} aria-hidden="true">{key === "inbox" ? "✎" : key === "idea" ? "✦" : key === "production" ? "⌘" : key === "operations" ? "▣" : key === "motion" ? "✧" : "◈"}</span>
+              <span><strong>{item.label}</strong><small>{key === "inbox" ? "Capture libre · cartes" : key === "idea" ? "Arbre de pensée" : key === "production" ? "Brief · étapes · assets" : key === "operations" ? "Essais · validations" : key === "motion" ? "Séquences · overlays" : "Canvas multimédia"}</small></span>
               {route.environment === key ? <i aria-hidden="true">●</i> : null}
             </button>
           ))}
           <span className="studio-nav-label studio-tools-label">OUTILS</span>
-          <button type="button" className={`studio-nav-item studio-tools-trigger ${route.environment === "tools" ? "active" : ""}`} onClick={toggleTools} aria-expanded={toolsOpen}>
+          <button id="studio-tools-toggle" type="button" className={`studio-nav-item studio-tools-trigger ${toolsOpen ? "is-open" : ""} ${route.environment === "tools" ? "has-active-tool" : ""}`} onClick={toggleTools} aria-expanded={toolsOpen} aria-controls={toolsOpen ? "studio-tools-menu" : undefined}>
             <span className="studio-nav-icon studio-tone-slate" aria-hidden="true">◌</span><span><strong>Outils</strong><small>Modules complémentaires</small></span><span aria-hidden="true">{toolsOpen ? "⌃" : "⌄"}</span>
           </button>
-          {toolsOpen ? <div className="studio-tools-menu">{TOOL_OPTIONS.map((item) => <button key={item.key} type="button" className={route.environment === "tools" && route.tool === item.key ? "active" : ""} onClick={() => navigate({ environment: "tools", tool: item.key })}><strong>{item.label}</strong><small>{item.detail}</small></button>)}</div> : null}
+          {toolsOpen ? <div id="studio-tools-menu" className="studio-tools-menu" aria-label="Outils complémentaires">{TOOL_OPTIONS.map((item) => <button key={item.key} type="button" className={route.environment === "tools" && route.tool === item.key ? "active" : ""} onClick={() => navigate({ environment: "tools", tool: item.key })} aria-current={route.environment === "tools" && route.tool === item.key ? "page" : undefined}><strong>{item.label}</strong><small>{item.detail}</small></button>)}</div> : null}
         </nav>
         <div className="studio-sidebar-spacer" />
-        <div className="studio-sidebar-status"><span className={workspace.phase === "offline" ? "offline" : ""} /><div><strong>Traitement local</strong><small>Aucun envoi externe</small></div></div>
+        <div className={`studio-sidebar-status studio-status-${localStatus.tone}`} role="status" aria-live="polite"><span aria-hidden="true" /><div><strong>{localStatus.title}</strong><small>{localStatus.detail}</small></div></div>
         <small className="studio-sidebar-footnote">0 € · médias conservés sur cette machine</small>
       </aside>
 
-      <section className="studio-main">
+      <section className={`studio-main ${route.environment === "atlas" ? "studio-main-atlas" : ""}`}>
         <header className="studio-globalbar">
-          <div className="studio-breadcrumb"><span>TRACK CONTENT</span><b>/</b><strong>{meta.label}</strong><small>{meta.description}</small></div>
+          <div className="studio-breadcrumb"><span>TRACK CONTENT</span><b>/</b><strong>{meta.label}</strong></div>
           <div className="studio-global-actions">
-            <button type="button" className="studio-project-launcher" onClick={() => setProjectManagerOpen(true)} aria-haspopup="dialog" aria-expanded={projectManagerOpen}>
+            <button type="button" className="studio-project-launcher" onClick={() => setProjectManagerOpen(true)} aria-haspopup="dialog" aria-expanded={projectManagerOpen} aria-label={activeProject ? `Projet actif : ${activeProject.title}. Ouvrir le gestionnaire de projets` : "Ouvrir le gestionnaire de projets"}>
+              <span className="studio-project-launcher-mark" aria-hidden="true">{projectInitials(activeProject?.title || "Projet")}</span>
               <span className="studio-project-launcher-copy">
-                <span>PROJET ACTIF</span>
-                <strong>{activeProject?.title || "Chargement du projet…"}</strong>
+                <span className="studio-project-launcher-kicker"><i aria-hidden="true" />Projet actif</span>
+                <strong title={activeProject?.title || "Chargement du projet…"}>{activeProject?.title || "Chargement du projet…"}</strong>
                 <small>{activeProject ? `${activeProject.format || "Format à définir"} · ${activeProject.niche || "Niche à définir"}` : "Ouverture du registre…"}</small>
               </span>
               <span className="studio-project-launcher-chevron" aria-hidden="true">⌄</span>
             </button>
-            <span className={`studio-sync-status ${statusClass}`}><i />{statusLabel}</span>
+            {localStatus.tone === "remote" ? <span className="studio-sync-status studio-sync-remote"><i />Source distante à vérifier</span> : null}
+            <ProductionSyncStatus compact inline />
+            <button
+              type="button"
+              className="studio-theme-toggle"
+              onClick={() => setTheme((current) => current === "light" ? "dark" : "light")}
+              aria-label={theme === "light" ? "Activer le mode sombre" : "Activer le mode clair"}
+              aria-pressed={theme === "dark"}
+              title={theme === "light" ? "Mode sombre" : "Mode clair"}
+            >
+              <span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span>
+              <small>{theme === "light" ? "Sombre" : "Clair"}</small>
+            </button>
             <span className="studio-avatar">K</span>
           </div>
         </header>
-        <ProductionSyncStatus compact onNavigate={navigate} />
-        <nav className="studio-journey" aria-label="Étapes du studio">
-          {ENVIRONMENTS.map(({ key, meta: item }, index) => <button key={key} type="button" className={route.environment === key ? "active" : visited.has(key) ? "visited" : ""} onClick={() => selectEnvironment(key)}><span>{String(index + 1).padStart(2, "0")}</span><strong>{item.label}</strong>{index < ENVIRONMENTS.length - 1 ? <i aria-hidden="true">→</i> : null}</button>)}
-          <button type="button" className={route.environment === "tools" ? "active" : ""} onClick={() => selectEnvironment("tools")}><span>＋</span><strong>Outils</strong></button>
+        <nav id="studio-context-nav" className={`studio-contextbar ${activeSurfaceClass}`} aria-label={`Actions de ${meta.label}`}>
+          {route.environment === "tools" ? renderToolContextNavigation() : route.environment === "inbox" ? <div className="studio-contextbar-surface studio-contextbar-inbox-fallback" data-context-source="fallback" data-surface="inbox"><span className="studio-contextbar-label"><small>CAPTURE LIBRE</small><strong>Boîte de brouillons</strong></span><span className="studio-contextbar-spacer" /><button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={() => navigate({ environment: "inbox", draftId: "" })}>+ Nouvelle carte</button><span className="studio-contextbar-note">Écris sans choisir l’angle</span></div> : null}
         </nav>
-        <div className={`studio-environment-header studio-header-${meta.color}`}>
-          <div><span>{meta.eyebrow}</span><h1>{meta.title}</h1><p>{meta.description}</p></div>
-          <div className="studio-context-summary"><span>PROJET EN COURS</span><strong>{activeProject?.title || "Chargement…"}</strong><small>{activeProject?.stages.filter((stage) => stage.done).length || 0}/{activeProject?.stages.length || 0} étapes validées · {activeProject?.assets.length || 0} assets</small></div>
-          {route.environment === "operations" ? <div className="studio-view-switch" aria-label="Vue des opérations">{(["cockpit", "matrix", "validation"] as StudioView[]).map((view) => <button key={view} type="button" className={route.view === view ? "active" : ""} onClick={() => navigate({ environment: "operations", view })}>{view === "cockpit" ? "Cockpit" : view === "matrix" ? "Matrice" : "Validation"}</button>)}</div> : null}
-          {route.environment === "tools" ? <span className="studio-tool-label">{TOOL_LABELS.get(route.tool)}</span> : null}
-        </div>
+        {route.environment !== "tools" ? <StudioPageHeader meta={meta} completedStages={completedStages} totalStages={totalStages} assetCount={assetCount} inbox={route.environment === "inbox"} /> : null}
         <div className="studio-environments" aria-live="polite">
-          {[...visited].map((environment) => <section key={environment} className={`studio-environment studio-environment-${environment} ${route.environment === environment ? "is-active" : "is-hidden"}`} aria-hidden={route.environment !== environment}>{renderEnvironment(environment)}</section>)}
+          {[...mountedEnvironments].map((environment) => <section key={environment} className={`studio-environment studio-environment-${environment} ${route.environment === environment ? "is-active" : "is-hidden"}`} aria-hidden={route.environment !== environment}>{renderEnvironment(environment)}</section>)}
         </div>
       </section>
       <StudioProjectManager

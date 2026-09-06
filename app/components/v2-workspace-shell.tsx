@@ -37,7 +37,7 @@ export default function V2WorkspaceShell({ activeModule, breadcrumb, caption, pr
 
   return <V2ProjectContext.Provider value={contextValue}>
     <main className="ccs-shell">
-      <V2Sidebar activeModule={activeModule} projectName={activeProject.projectName} sourceName={activeProject.sourceName} statusTitle="Traitement local" statusDetail="Aucun envoi externe." />
+    <V2Sidebar activeModule={activeModule} projectName={activeProject.projectName} sourceName={activeProject.sourceName} statusTitle="Traitement local" statusDetail="Médias traités localement" />
       <section className="ccs-content">
         <header className="ccs-topbar"><div><span className="ccs-breadcrumb">STUDIO V2 <b>/</b> {breadcrumb}</span><small>{caption}</small></div><div className="ccs-topbar-right"><span className="ccs-version-pill">V2 · LOCAL</span><a className="ccs-version-switch-button" href="/v1">Ouvrir V1 <span aria-hidden="true">←</span></a><span className="ccs-avatar">K</span></div></header>
         <div className="ccs-page">{children}</div>

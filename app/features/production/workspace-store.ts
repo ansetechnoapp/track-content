@@ -17,7 +17,11 @@ import {
 } from "../../domain/thought-tree";
 import { reconcileProduction } from "../../domain/production-workflow";
 import { mergeDocuments, type MergeConflict } from "./merge-documents";
-import { readDraftRecord, writeDraftRecord } from "./browser-drafts";
+import {
+  readDraftRecord,
+  resetDraftStorageConnection,
+  writeDraftRecord,
+} from "./browser-drafts";
 
 type ApiResult = {
   error?: string;
@@ -52,6 +56,7 @@ type WorkspaceState = {
   phase: "loading" | "synced" | "saving" | "offline" | "conflict";
   error: string;
   cacheError: string;
+  cacheRepairing: boolean;
   pending: number;
   conflicts: Record<string, Conflict>;
   migrationNote: string;
@@ -64,6 +69,7 @@ const initial: WorkspaceState = {
   phase: "loading",
   error: "",
   cacheError: "",
+  cacheRepairing: false,
   pending: 0,
   conflicts: {},
   migrationNote: "",
@@ -74,6 +80,46 @@ const drafts = new Map<string, Draft>();
 const key = (kind: Kind, id: string) => `${kind}:${id}`;
 const docId = (doc: Document) =>
   "projectId" in doc ? doc.projectId : doc.ideaId;
+
+function migrationFingerprint(document: Document): string {
+  const comparable = JSON.parse(JSON.stringify(document)) as Record<string, unknown>;
+  for (const field of ["projectId", "ideaId", "updatedAt", "revision", "archivedAt"])
+    delete comparable[field];
+  if (typeof comparable.title === "string")
+    comparable.title = comparable.title.replace(/\s+· copie locale récupérée$/, "");
+  return JSON.stringify(sortMigrationValue(comparable));
+}
+
+function sortMigrationValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortMigrationValue);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      .map(([key, nested]) => [key, sortMigrationValue(nested)]),
+  );
+}
+
+function stableMigrationHash(value: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function recoveryId(kind: Kind, document: Document, fingerprint: string): string {
+  const base = kind === "project"
+    ? `${docId(document)}-recup-${stableMigrationHash(fingerprint)}`
+    : `recup-${stableMigrationHash(fingerprint)}`;
+  let candidate = base;
+  let suffix = 2;
+  while (listFor(kind).some((item) => docId(item) === candidate))
+    candidate = `${base}-${suffix++}`;
+  return candidate;
+}
+
 let started: Promise<void> | undefined;
 let running: Promise<void> | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -81,11 +127,56 @@ let channel: BroadcastChannel | undefined;
 let migrated = false;
 let refreshing = false;
 let savingCache = Promise.resolve();
+let cacheRepairTimer: ReturnType<typeof setTimeout> | undefined;
+let cacheRepairAttempt = 0;
+const CACHE_REPAIR_DELAYS = [2000, 7000, 20000] as const;
 
 function emit(patch: Partial<WorkspaceState>) {
   state = { ...state, ...patch, pending: drafts.size };
   for (const fn of listeners) fn();
 }
+
+function clearCacheRepairTimer() {
+  if (!cacheRepairTimer) return;
+  clearTimeout(cacheRepairTimer);
+  cacheRepairTimer = undefined;
+}
+
+function cacheFailureMessage(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim();
+  return "La copie locale du navigateur est momentanément indisponible. Les données D1 restent accessibles.";
+}
+
+function scheduleCacheRepair() {
+  if (!state.owner || cacheRepairAttempt >= CACHE_REPAIR_DELAYS.length) return;
+  if (cacheRepairTimer) {
+    if (!state.cacheRepairing) emit({ cacheRepairing: true });
+    return;
+  }
+  const delay = CACHE_REPAIR_DELAYS[cacheRepairAttempt];
+  cacheRepairAttempt += 1;
+  emit({ cacheRepairing: true });
+  cacheRepairTimer = setTimeout(() => {
+    cacheRepairTimer = undefined;
+    resetDraftStorageConnection();
+    void cache();
+  }, delay);
+}
+
+function markCacheFailure(error: unknown) {
+  emit({ cacheError: cacheFailureMessage(error), cacheRepairing: false });
+  scheduleCacheRepair();
+}
+
+async function repairBrowserCache(resetAttempts = false) {
+  if (!state.owner) return;
+  if (resetAttempts) cacheRepairAttempt = 0;
+  clearCacheRepairTimer();
+  resetDraftStorageConnection();
+  emit({ cacheRepairing: true });
+  await cache();
+}
+
 function listFor(kind: Kind): Document[] {
   return kind === "project" ? state.projects : state.trees;
 }
@@ -123,14 +214,12 @@ async function cache() {
     .catch(() => undefined)
     .then(() => writeDraftRecord(`workspace:${owner}`, snapshot))
     .then(() => {
-      if (state.cacheError) emit({ cacheError: "" });
+      cacheRepairAttempt = 0;
+      clearCacheRepairTimer();
+      if (state.cacheError || state.cacheRepairing)
+        emit({ cacheError: "", cacheRepairing: false });
     })
-    .catch(() =>
-      emit({
-        cacheError:
-          "Le navigateur ne peut pas sauvegarder le brouillon. Télécharge une sauvegarde avant de fermer cette page.",
-      }),
-    );
+    .catch((error) => markCacheFailure(error));
   return savingCache;
 }
 function announce(id: string) {
@@ -362,22 +451,29 @@ async function initialize() {
         ),
         trees: t.trees.map((v: unknown) => parse("idea", v) as ThoughtTree),
       });
+      // The server data is enough to render the workspace. Do not make the
+      // whole studio wait for a browser cache that can be blocked by another
+      // tab or unavailable in a restricted browser context.
+      emit({ hydrated: true, phase: "synced" });
       let saved: SavedCache | undefined;
       try {
         saved = await readDraftRecord<SavedCache>(`workspace:${state.owner}`);
-      } catch {
-        emit({
-          cacheError:
-            "Sauvegarde des brouillons indisponible dans ce navigateur.",
-        });
+      } catch (error) {
+        markCacheFailure(error);
       }
       migrated = saved?.migrated ?? false;
-      for (const draft of saved?.drafts ?? []) {
-        const doc = parse(draft.kind, draft.document);
-        drafts.set(key(draft.kind, draft.id), { ...draft, document: doc });
-        replace(draft.kind, doc);
+      for (const draft of Array.isArray(saved?.drafts) ? saved.drafts : []) {
+        try {
+          const doc = parse(draft.kind, draft.document);
+          drafts.set(key(draft.kind, draft.id), { ...draft, document: doc });
+          replace(draft.kind, doc);
+        } catch {
+          emit({
+            cacheError:
+              "Un brouillon local illisible a été ignoré. Les données D1 restent accessibles.",
+          });
+        }
       }
-      emit({ hydrated: true, phase: "synced" });
       // Legacy unscoped caches are only auto-imported for the explicitly local identity.
       if (!migrated && state.owner === "local-dev-user") {
         let recovered = 0;
@@ -419,19 +515,15 @@ async function initialize() {
               });
               continue;
             }
+            const fingerprint = migrationFingerprint(doc);
+            if (listFor(kind).some((existing) => migrationFingerprint(existing) === fingerprint))
+              continue;
             const remote = listFor(kind).find((d) => docId(d) === docId(doc));
             if (remote) {
-              const comparable = (d: Document) => {
-                const c = { ...d } as Record<string, unknown>;
-                delete c.updatedAt;
-                delete c.revision;
-                return JSON.stringify(c);
-              };
-              if (comparable(remote) === comparable(doc)) continue;
               if (kind === "project")
                 doc = {
                   ...doc,
-                  projectId: `${docId(doc)}-recup-${Date.now()}`,
+                  projectId: recoveryId(kind, doc, fingerprint),
                   revision: 0,
                   origin: null,
                   title: `${(doc as ContentProductionProject).title} · copie locale récupérée`,
@@ -439,7 +531,7 @@ async function initialize() {
               else
                 doc = {
                   ...doc,
-                  ideaId: `recup-${crypto.randomUUID()}`,
+                  ideaId: recoveryId(kind, doc, fingerprint),
                   revision: 0,
                 } as ThoughtTree;
             }
@@ -470,9 +562,11 @@ async function initialize() {
       });
       window.addEventListener("focus", () => {
         void refresh().then(flush);
+        if (state.cacheError) void repairBrowserCache(true);
       });
       window.addEventListener("online", () => {
         void refresh().then(flush);
+        if (state.cacheError) void repairBrowserCache(true);
       });
       window.addEventListener("beforeunload", (e) => {
         if (drafts.size) {
@@ -488,6 +582,7 @@ async function initialize() {
       await cache();
     } catch (error) {
       emit({
+        hydrated: true,
         phase: "offline",
         error:
           error instanceof Error ? error.message : "Restauration impossible.",
@@ -537,6 +632,7 @@ export const productionWorkspace = {
     if (!state.hydrated) return initialize();
     await refresh();
     await flush();
+    await repairBrowserCache(true);
   },
   async resolveConflict(k: string, preference: "local" | "remote") {
     const conflict = state.conflicts[k];
@@ -581,6 +677,11 @@ export const productionWorkspace = {
     if (!drafts.has(key("project", project.projectId)))
       replace("project", project);
     announce(project.projectId);
+    void cache();
+  },
+  acceptTree(tree: ThoughtTree) {
+    if (!drafts.has(key("idea", tree.ideaId))) replace("idea", tree);
+    announce(tree.ideaId);
     void cache();
   },
   async command(projectId: string, command: Record<string, unknown>) {

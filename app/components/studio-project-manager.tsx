@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   makeBlankProductionProject,
   type ContentProductionProject,
@@ -16,6 +16,7 @@ type ProjectManagerProps = {
 };
 
 type ProjectFilter = "active" | "archived";
+type ProjectViewMode = "grid" | "list";
 
 function formatProjectDate(value: string) {
   const date = new Date(value);
@@ -41,22 +42,34 @@ export default function StudioProjectManager({
   onSelect,
 }: ProjectManagerProps) {
   const [filter, setFilter] = useState<ProjectFilter>("active");
+  const [viewMode, setViewMode] = useState<ProjectViewMode>("grid");
   const [query, setQuery] = useState("");
   const [isCreating, setIsCreating] = useState(false);
   const [newProjectTitle, setNewProjectTitle] = useState("");
   const [notice, setNotice] = useState("");
   const [busyProjectId, setBusyProjectId] = useState("");
+  const newProjectTitleRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isCreating) return;
+    const timer = window.setTimeout(() => newProjectTitleRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [isCreating]);
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
-    const previousOverflow = document.body.style.overflow;
+    const documentRoot = document.documentElement;
+    const previousRootOverflow = documentRoot.style.overflow;
+    const previousBodyOverflow = document.body.style.overflow;
+    documentRoot.style.overflow = "hidden";
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      document.body.style.overflow = previousOverflow;
+      documentRoot.style.overflow = previousRootOverflow;
+      document.body.style.overflow = previousBodyOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [onClose, open]);
@@ -174,10 +187,10 @@ export default function StudioProjectManager({
               <label>
                 <span>Nom du projet</span>
                 <input
-                  autoFocus
+                  ref={newProjectTitleRef}
                   value={newProjectTitle}
                   onChange={(event) => setNewProjectTitle(event.target.value)}
-                  placeholder="Ex. La maison oubliée reprend vie"
+                  placeholder="Ex. Assembler deux séquences"
                   required
                 />
               </label>
@@ -192,36 +205,58 @@ export default function StudioProjectManager({
             </form>
           ) : null}
 
-          <div className="studio-project-manager-tabs" role="tablist" aria-label="Filtrer les projets">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filter === "active"}
-              className={filter === "active" ? "active" : ""}
-              onClick={() => setFilter("active")}
-            >
-              Projets actifs <span>{activeCount}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filter === "archived"}
-              className={filter === "archived" ? "active" : ""}
-              onClick={() => setFilter("archived")}
-            >
-              Archives <span>{archivedCount}</span>
-            </button>
+          <div className="studio-project-manager-section-toolbar">
+            <div className="studio-project-manager-tabs" role="tablist" aria-label="Filtrer les projets">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === "active"}
+                className={filter === "active" ? "active" : ""}
+                onClick={() => setFilter("active")}
+              >
+                Projets actifs <span>{activeCount}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === "archived"}
+                className={filter === "archived" ? "active" : ""}
+                onClick={() => setFilter("archived")}
+              >
+                Archives <span>{archivedCount}</span>
+              </button>
+            </div>
+            <div className="studio-project-manager-view-toggle" role="group" aria-label="Affichage des projets">
+              <button
+                type="button"
+                aria-pressed={viewMode === "grid"}
+                className={viewMode === "grid" ? "active" : ""}
+                onClick={() => setViewMode("grid")}
+              >
+                <span aria-hidden="true">▦</span>
+                Grille
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === "list"}
+                className={viewMode === "list" ? "active" : ""}
+                onClick={() => setViewMode("list")}
+              >
+                <span aria-hidden="true">☷</span>
+                Liste
+              </button>
+            </div>
           </div>
 
           {notice ? <p className="studio-project-manager-notice" role="status">{notice}</p> : null}
 
-          <div className="studio-project-manager-list" aria-live="polite">
+          <div className={`studio-project-manager-list is-${viewMode}`} aria-live="polite">
             {visibleProjects.length ? visibleProjects.map((project) => {
               const progress = projectProgress(project);
               const isActive = project.projectId === activeProjectId;
               return (
                 <article className={`studio-project-manager-item ${isActive ? "is-active" : ""}`} key={project.projectId}>
-                  <button type="button" className="studio-project-manager-item-main" onClick={() => onSelect(project.projectId)}>
+                  <div className="studio-project-manager-item-main">
                     <span className="studio-project-item-heading">
                       <span className="studio-project-item-title">
                         <strong>{project.title}</strong>
@@ -242,7 +277,7 @@ export default function StudioProjectManager({
                       <small>{progress.completed}/{progress.total} étapes validées</small>
                     </span>
                     <span className="studio-project-item-updated">Mis à jour le {formatProjectDate(project.updatedAt)}</span>
-                  </button>
+                  </div>
                   <div className="studio-project-manager-item-actions">
                     <button type="button" className="studio-project-open-button" onClick={() => onSelect(project.projectId)}>
                       Ouvrir

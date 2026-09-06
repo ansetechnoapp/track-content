@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
+import { StudioContextBarSurface } from "./studio-context-bar";
 
 type CanvasFormat = "16:9" | "1:1" | "9:16";
 type BackgroundMode = "solid" | "gradient" | "transparent";
@@ -366,6 +367,7 @@ export default function MotionStudio({
   const [intensity, setIntensity] = useState(72);
   const [duration, setDuration] = useState(SEQUENCE_MAP.get("house-5s-pro")!.duration);
   const [styleVariant, setStyleVariant] = useState(1);
+  const [selectedBeatIndex, setSelectedBeatIndex] = useState(0);
   const [transparent, setTransparent] = useState(false);
   const [activeTab, setActiveTab] = useState<StudioTab>("editor");
   const [montage, setMontage] = useState(["house-5s-pro"]);
@@ -384,6 +386,7 @@ export default function MotionStudio({
   const storageKey = motionStorageKey(projectId);
 
   const selectedSequence = SEQUENCE_MAP.get(selectedKey) || SEQUENCES[0];
+  const selectedBeat = HOUSE_BEATS[selectedBeatIndex] || HOUSE_BEATS[0];
   const palette = PALETTES[paletteIndex];
   const selectedFields = useMemo(() => fieldsFor(selectedSequence), [selectedSequence]);
   const visibleSequences = useMemo(() => {
@@ -797,6 +800,24 @@ export default function MotionStudio({
   }
 
   return <section className={`motion-studio ${embedded ? "motion-studio-embedded" : ""}`} aria-label="Motion Studio" style={{ "--motion-font": `'${font}', Arial, sans-serif` } as CSSProperties}>
+    {embedded ? (
+      <StudioContextBarSurface surface="motion">
+        <span className="studio-contextbar-label"><small>SÉQUENCE ACTIVE</small><strong>{selectedSequence.title}</strong></span>
+        <button type="button" className="studio-contextbar-action" onClick={activateHousePro}><span>5 s</span> Preset pro</button>
+        <button type="button" className={`studio-contextbar-action ${activeTab === "montage" ? "is-selected" : ""}`} onClick={() => setActiveTab((current) => current === "montage" ? "editor" : "montage")}>Montage · {montage.length}</button>
+        <div className="studio-contextbar-segmented" aria-label="Format de sortie">{FORMATS.map((option) => <button type="button" className={format === option.value ? "active" : ""} key={option.value} onClick={() => setFormat(option.value)}>{option.label}</button>)}</div>
+        <span className="studio-contextbar-spacer" />
+        <button type="button" className="studio-contextbar-action" onClick={preview}>{isPlaying ? "Lecture…" : "Prévisualiser"} <span aria-hidden="true">▶</span></button>
+        <button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={() => void exportWebM()} disabled={exporting}>{exporting ? "Export…" : "Exporter"} <span aria-hidden="true">↗</span></button>
+        <details className="studio-contextbar-menu">
+          <summary className="studio-contextbar-action" aria-label="Importer ou exporter la configuration">Configuration <span aria-hidden="true">⌄</span></summary>
+          <div className="studio-contextbar-menu-panel">
+            <label className="studio-contextbar-menu-action studio-contextbar-file">Importer une configuration<input type="file" accept="application/json,.json" onChange={importConfiguration} /></label>
+            <button type="button" className="studio-contextbar-menu-action" onClick={exportConfiguration}>Exporter la configuration</button>
+          </div>
+        </details>
+      </StudioContextBarSurface>
+    ) : null}
     <header className={`motion-appbar ${embedded ? "motion-appbar-embedded" : ""}`}>
       {!embedded ? <div className="motion-wordmark"><Link href="/v2" className="motion-back-button">← V2</Link><span className="motion-logo">✦</span><div><strong>Motion Studio</strong><small>Design System</small></div></div> : <div className="motion-embedded-label"><span className="motion-logo">✦</span><strong>Motion workspace</strong><small>Configuration locale · liée au projet actif</small></div>}
       <div className="motion-project-title"><strong>{selectedSequence.title}</strong><small>Autosauvegarde locale · il y a quelques secondes</small></div>
@@ -808,23 +829,31 @@ export default function MotionStudio({
         <div className="motion-library-heading"><div><span className="motion-kicker">BIBLIOTHÈQUE</span><strong>Animations</strong></div><span className="motion-count">{SEQUENCES.length}</span></div>
         <label className="motion-search"><span>⌕</span><input aria-label="Rechercher une animation" placeholder="Rechercher" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} /></label>
         <div className="motion-family-list">
-          {FAMILY_ORDER.map((family) => <div className="motion-family" key={family}>
-            <span className="motion-family-label">{family}</span>
-            {visibleSequences.filter((sequence) => sequence.family === family).map((sequence) => <button type="button" className={`motion-sequence-link ${selectedKey === sequence.key ? "active" : ""}`} key={sequence.key} onClick={() => selectSequence(sequence.key)}><span className="motion-sequence-icon">{iconFor(sequence)}</span><span>{sequence.title}</span>{selectedKey === sequence.key ? <i>●</i> : null}</button>)}
-          </div>)}
+          {FAMILY_ORDER.map((family) => {
+            const familySequences = visibleSequences.filter((sequence) => sequence.family === family);
+            if (!familySequences.length) return null;
+            return <details className="motion-family" key={family} open={family === "Templates pro" || family === selectedSequence.family}>
+              <summary className="motion-family-summary"><span className="motion-family-label">{family}</span><span className="motion-family-chevron" aria-hidden="true">⌄</span></summary>
+              <div className="motion-family-items">{familySequences.map((sequence) => <button type="button" className={`motion-sequence-link ${selectedKey === sequence.key ? "active" : ""}`} key={sequence.key} onClick={() => selectSequence(sequence.key)}><span className="motion-sequence-icon">{iconFor(sequence)}</span><span>{sequence.title}</span>{selectedKey === sequence.key ? <i>●</i> : null}</button>)}</div>
+            </details>;
+          })}
         </div>
         <div className="motion-library-foot"><span className="motion-status-dot" /><div><strong>Bibliothèque locale</strong><small>53 séquences · 1 preset pro</small></div></div>
       </aside>
 
       <main className="motion-editor">
         {activeTab === "editor" ? <>
+          <div className="motion-editor-toolbar">
+            <div className="motion-scene-heading"><span className="motion-kicker">SCÈNE ACTIVE</span><strong>{selectedSequence.title}</strong><small>{selectedSequence.description}</small></div>
+            <div className="motion-scene-actions"><span className="motion-scene-time">{formatSeconds(duration)}</span><button type="button" onClick={preview}>{isPlaying ? "Lecture…" : "Lire la scène"}<span>▶</span></button></div>
+          </div>
           <div className={`motion-canvas-wrap format-${format.replace(":", "-")}`}><div className={`motion-canvas motion-background-${backgroundMode} ${isPlaying ? "is-playing" : ""}`} key={previewNonce} style={{ background: transparent ? "transparent" : backgroundMode === "solid" ? backgroundColor : backgroundMode === "gradient" ? `radial-gradient(circle at 72% 35%, ${secondaryColor}55, transparent 38%), radial-gradient(circle at 26% 68%, ${accentColor}45, transparent 44%), ${backgroundColor}` : "transparent" }}>
             {imageUrl ? <LocalImage className="motion-canvas-image" src={imageUrl} alt="Aperçu importé dans la scène" /> : null}
             <div className="motion-canvas-grid" /><div className="motion-orb motion-orb-a" style={{ background: accentColor }} /><div className="motion-orb motion-orb-b" style={{ background: secondaryColor }} />
             <div className={`motion-art motion-animation-${animationMode} motion-style-${styleVariant}`} style={{ "--motion-accent": accentColor, "--motion-secondary": secondaryColor } as CSSProperties}>{renderPreview(selectedSequence, values, items, accentColor, secondaryColor, imageUrl, videoUrl)}</div>
             <div className="motion-canvas-corner top-left">{format}</div><div className="motion-canvas-corner bottom-right">{selectedSequence.key} · {styleVariant}/6</div>
           </div></div>
-          {selectedKey === "house-5s-pro" ? <><HouseMotionTimeline /><HouseMotionPrompt prompt={videoUrl ? HOUSE_VIDEO_MOTION_PROMPT : HOUSE_MOTION_PROMPT} onCopy={() => void copyHouseMotionPrompt()} onDownload={downloadHouseMotionPrompt} /></> : null}
+          {selectedKey === "house-5s-pro" ? <><HouseMotionTimeline selectedBeatIndex={selectedBeatIndex} onSelect={setSelectedBeatIndex} /><HouseMotionPrompt prompt={videoUrl ? HOUSE_VIDEO_MOTION_PROMPT : HOUSE_MOTION_PROMPT} onCopy={() => void copyHouseMotionPrompt()} onDownload={downloadHouseMotionPrompt} /></> : null}
           <div className="motion-transport"><button type="button" aria-label="Rejouer la séquence" onClick={preview}>↺</button><button type="button" aria-label={isPlaying ? "Pause" : "Lire"} onClick={() => setIsPlaying((current) => !current)}>{isPlaying ? "Ⅱ" : "▶"}</button><div className="motion-transport-track"><span style={{ width: isPlaying ? "72%" : "18%" }} /></div><span>{isPlaying ? formatSeconds(duration) : "00:00"}</span><span>{formatSeconds(duration)}</span></div>
         </> : <MontageView montage={montage} totalDuration={totalDuration} selectedKey={selectedKey} onSelect={selectSequence} onAdd={() => addToMontage()} onMove={moveMontage} onRemove={removeFromMontage} />}
         <div className="motion-editor-note"><span>ⓘ</span><p>Chaque séquence est indépendante : modifiez-la, ajoutez-la au montage, puis exportez le fichier local pour CapCut.</p><button type="button" onClick={() => setMessage("Utilisez Prévisualiser pour lire la scène et Exporter pour créer le fichier local.")}>Aide</button></div>
@@ -832,15 +861,16 @@ export default function MotionStudio({
       </main>
 
       <aside className="motion-inspector" aria-label="Inspecteur de scène">
-        <div className="motion-inspector-heading"><div><span className="motion-kicker">INSPECTEUR</span><strong>Style & animation</strong></div><button type="button" aria-label="Réinitialiser les réglages" onClick={() => { applyPalette(0); setFont(FONTS[0]); setStyleVariant(1); setAnimationMode("smooth"); setIntensity(72); setBackgroundMode("gradient"); setTransparent(false); }}>↻</button></div>
-        <section className="motion-inspector-section"><div className="motion-inspector-title"><strong>Style</strong><span>VARIANTE {styleVariant}/6</span></div><div className="motion-style-grid">{[1, 2, 3, 4, 5, 6].map((variant) => <button type="button" key={variant} className={styleVariant === variant ? "active" : ""} onClick={() => setStyleVariant(variant)}><span className={`motion-style-sample sample-${variant}`} /><small>Style {variant}</small></button>)}</div></section>
-        <section className="motion-inspector-section"><div className="motion-inspector-title"><strong>Palette</strong><span>{palette.name}</span></div><div className="motion-palette-grid">{PALETTES.map((option, index) => <button type="button" key={option.name} aria-label={`Palette ${option.name}`} className={paletteIndex === index ? "active" : ""} onClick={() => applyPalette(index)}>{option.colors.map((color) => <i key={color} style={{ background: color }} />)}</button>)}</div><div className="motion-color-row"><label>Fond<input type="color" value={backgroundColor} onChange={(event) => setBackgroundColor(event.target.value)} /></label><label>Accent<input type="color" value={accentColor} onChange={(event) => setAccentColor(event.target.value)} /></label><label>Secondaire<input type="color" value={secondaryColor} onChange={(event) => setSecondaryColor(event.target.value)} /></label></div></section>
-        <section className="motion-inspector-section"><label className="motion-select-label">Police<select value={font} onChange={(event) => setFont(event.target.value)}>{FONTS.map((option) => <option value={option} key={option}>{option}</option>)}</select></label><label className="motion-select-label">Fond<select value={backgroundMode} onChange={(event) => { const nextMode = event.target.value as BackgroundMode; setBackgroundMode(nextMode); setTransparent(nextMode === "transparent"); }}><option value="gradient">Gradient</option><option value="solid">Couleur pleine</option><option value="transparent">Transparent</option></select></label></section>
-        <section className="motion-inspector-section motion-fields"><div className="motion-inspector-title"><strong>Contenu</strong><span>ÉDITABLE</span></div>{selectedFields.map((field) => <label className="motion-field" key={field.key}><span>{field.label}</span>{field.multiline ? <textarea value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} rows={3} /> : <input value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} />}</label>)}{selectedKey === "house-5s-pro" ? <label className="motion-upload motion-video-upload"><span>▣</span><div><strong>{videoName || "Importer la vidéo réelle"}</strong><small>MP4, WebM · traité localement · 5 s utilisés</small></div><input type="file" accept="video/*" onChange={selectVideo} /></label> : null}{["house-5s-pro", "image-markers", "before-after", "split-image-text", "card-neon", "card-soft"].includes(selectedKey) ? <label className="motion-upload"><span>▧</span><div><strong>{imageUrl ? "Changer l'image" : "Ajouter une image"}</strong><small>PNG, JPG · traité localement</small></div><input type="file" accept="image/*" onChange={selectImage} /></label> : null}<label className="motion-upload motion-audio-upload"><span>♫</span><div><strong>{audioName || "Ajouter une piste audio"}</strong><small>MP3, WAV · optionnel et local</small></div><input type="file" accept="audio/*" onChange={selectAudio} /></label></section>
-        <section className="motion-inspector-section"><div className="motion-range-heading"><strong>Durée</strong><output>{formatSeconds(duration)}</output></div><input className="motion-range" type="range" min="1" max="8" step="0.1" value={duration} onChange={(event) => setDuration(Number(event.target.value))} /><div className="motion-range-heading"><strong>Intensité</strong><output>{intensity}%</output></div><input className="motion-range" type="range" min="10" max="100" value={intensity} onChange={(event) => setIntensity(Number(event.target.value))} /><label className="motion-select-label">Mouvement<select value={animationMode} onChange={(event) => setAnimationMode(event.target.value as AnimationMode)}><option value="smooth">Fluide</option><option value="spring">Ressort</option><option value="snappy">Percutant</option><option value="glitch">Glitch</option><option value="reveal">Révélation</option></select></label></section>
+        <div className="motion-inspector-heading"><div><span className="motion-kicker">INSPECTEUR</span><strong>Élément sélectionné</strong></div><button type="button" aria-label="Réinitialiser les réglages" onClick={() => { applyPalette(0); setFont(FONTS[0]); setStyleVariant(1); setAnimationMode("smooth"); setIntensity(72); setBackgroundMode("gradient"); setTransparent(false); }}>↻</button></div>
+        <div className="motion-inspector-context"><span className="motion-inspector-context-index">{String(selectedBeatIndex + 1).padStart(2, "0")}</span><div><strong>{selectedBeat.label}</strong><small>{selectedBeat.detail} · {selectedBeat.start}–{selectedBeat.end} s</small></div><span className="motion-inspector-context-kind">BEAT</span></div>
+        <details className="motion-inspector-section motion-inspector-accordion" open><summary className="motion-inspector-title"><strong>Style</strong><span>VARIANTE {styleVariant}/6</span></summary><div className="motion-style-grid">{[1, 2, 3, 4, 5, 6].map((variant) => <button type="button" key={variant} className={styleVariant === variant ? "active" : ""} onClick={() => setStyleVariant(variant)}><span className={`motion-style-sample sample-${variant}`} /><small>Style {variant}</small></button>)}</div></details>
+        <details className="motion-inspector-section motion-inspector-accordion"><summary className="motion-inspector-title"><strong>Palette</strong><span>{palette.name}</span></summary><div className="motion-palette-grid">{PALETTES.map((option, index) => <button type="button" key={option.name} aria-label={`Palette ${option.name}`} className={paletteIndex === index ? "active" : ""} onClick={() => applyPalette(index)}>{option.colors.map((color) => <i key={color} style={{ background: color }} />)}</button>)}</div><div className="motion-color-row"><label>Fond<input type="color" value={backgroundColor} onChange={(event) => setBackgroundColor(event.target.value)} /></label><label>Accent<input type="color" value={accentColor} onChange={(event) => setAccentColor(event.target.value)} /></label><label>Secondaire<input type="color" value={secondaryColor} onChange={(event) => setSecondaryColor(event.target.value)} /></label></div></details>
+        <details className="motion-inspector-section motion-inspector-accordion"><summary className="motion-inspector-title"><strong>Typographie & fond</strong><span>{font}</span></summary><label className="motion-select-label">Police<select value={font} onChange={(event) => setFont(event.target.value)}>{FONTS.map((option) => <option value={option} key={option}>{option}</option>)}</select></label><label className="motion-select-label">Fond<select value={backgroundMode} onChange={(event) => { const nextMode = event.target.value as BackgroundMode; setBackgroundMode(nextMode); setTransparent(nextMode === "transparent"); }}><option value="gradient">Gradient</option><option value="solid">Couleur pleine</option><option value="transparent">Transparent</option></select></label></details>
+        <details className="motion-inspector-section motion-inspector-accordion motion-fields" open><summary className="motion-inspector-title"><strong>Contenu & médias</strong><span>ÉDITABLE</span></summary>{selectedFields.map((field) => <label className="motion-field" key={field.key}><span>{field.label}</span>{field.multiline ? <textarea value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} rows={3} /> : <input value={values[field.key] || ""} placeholder={field.placeholder} onChange={(event) => updateValue(field.key, event.target.value)} />}</label>)}{selectedKey === "house-5s-pro" ? <label className="motion-upload motion-video-upload"><span>▣</span><div><strong>{videoName || "Importer la vidéo réelle"}</strong><small>MP4, WebM · traité localement · 5 s utilisés</small></div><input type="file" accept="video/*" onChange={selectVideo} /></label> : null}{["house-5s-pro", "image-markers", "before-after", "split-image-text", "card-neon", "card-soft"].includes(selectedKey) ? <label className="motion-upload"><span>▧</span><div><strong>{imageUrl ? "Changer l'image" : "Ajouter une image"}</strong><small>PNG, JPG · traité localement</small></div><input type="file" accept="image/*" onChange={selectImage} /></label> : null}<label className="motion-upload motion-audio-upload"><span>♫</span><div><strong>{audioName || "Ajouter une piste audio"}</strong><small>MP3, WAV · optionnel et local</small></div><input type="file" accept="audio/*" onChange={selectAudio} /></label></details>
+        <details className="motion-inspector-section motion-inspector-accordion"><summary className="motion-inspector-title"><strong>Timing & mouvement</strong><span>{formatSeconds(duration)}</span></summary><div className="motion-range-heading"><strong>Durée</strong><output>{formatSeconds(duration)}</output></div><input className="motion-range" type="range" min="1" max="8" step="0.1" value={duration} onChange={(event) => setDuration(Number(event.target.value))} /><div className="motion-range-heading"><strong>Intensité</strong><output>{intensity}%</output></div><input className="motion-range" type="range" min="10" max="100" value={intensity} onChange={(event) => setIntensity(Number(event.target.value))} /><label className="motion-select-label">Mouvement<select value={animationMode} onChange={(event) => setAnimationMode(event.target.value as AnimationMode)}><option value="smooth">Fluide</option><option value="spring">Ressort</option><option value="snappy">Percutant</option><option value="glitch">Glitch</option><option value="reveal">Révélation</option></select></label></details>
         <label className="motion-check-row"><input type="checkbox" checked={transparent} onChange={(event) => { const nextTransparent = event.target.checked; setTransparent(nextTransparent); if (nextTransparent) setBackgroundMode("transparent"); else if (backgroundMode === "transparent") setBackgroundMode("gradient"); }} /><span>Exporter avec fond transparent</span></label>
         <button type="button" className="motion-inspector-export" onClick={() => void exportWebM()} disabled={exporting}>{exporting ? "Création du WebM…" : "Exporter cette séquence"}<span>↗</span></button>
-        <p className="motion-inspector-foot">Aucun token, aucun compte et aucun envoi externe. Le WebM et la configuration sont créés dans votre navigateur.</p>
+        <p className="motion-inspector-foot">Aucun token ni compte. Médias traités localement ; le WebM et la configuration sont créés dans votre navigateur.</p>
       </aside>
     </div>
   </section>;
@@ -1058,11 +1088,11 @@ function drawHouseExportFrame(context: CanvasRenderingContext2D, width: number, 
   context.restore();
 }
 
-function HouseMotionTimeline() {
+function HouseMotionTimeline({ selectedBeatIndex, onSelect }: { selectedBeatIndex: number; onSelect: (index: number) => void }) {
   return <section className="motion-pro-timeline" aria-label="Découpage de la scène Maison 5 secondes">
     <div className="motion-pro-section-heading"><div><span className="motion-kicker">DÉCOUPAGE · 5 SECONDES</span><strong>Une vraie micro-séquence</strong></div><span className="motion-pro-spec">9:16 · 30 FPS · 5.0 S</span></div>
-    <div className="motion-pro-beat-bar">{HOUSE_BEATS.map((beat) => <div className={`motion-pro-beat motion-pro-beat-${beat.tone}`} key={beat.label} style={{ width: beat.width }}><strong>{beat.label}</strong><small>{beat.start}–{beat.end}</small></div>)}</div>
-    <div className="motion-pro-beat-list">{HOUSE_BEATS.map((beat, index) => <div key={beat.label}><span>{String(index + 1).padStart(2, "0")}</span><div><strong>{beat.label}</strong><small>{beat.detail}</small></div><b>{beat.start} — {beat.end} s</b></div>)}</div>
+    <div className="motion-pro-beat-bar">{HOUSE_BEATS.map((beat, index) => <button type="button" aria-pressed={selectedBeatIndex === index} className={`motion-pro-beat motion-pro-beat-${beat.tone} ${selectedBeatIndex === index ? "selected" : ""}`} key={beat.label} style={{ width: beat.width }} onClick={() => onSelect(index)}><strong>{beat.label}</strong><small>{beat.start}–{beat.end}</small></button>)}</div>
+    <div className="motion-pro-beat-list">{HOUSE_BEATS.map((beat, index) => <button type="button" aria-pressed={selectedBeatIndex === index} className={selectedBeatIndex === index ? "selected" : ""} key={beat.label} onClick={() => onSelect(index)}><span>{String(index + 1).padStart(2, "0")}</span><div><strong>{beat.label}</strong><small>{beat.detail}</small></div><b>{beat.start} — {beat.end} s</b></button>)}</div>
   </section>;
 }
 

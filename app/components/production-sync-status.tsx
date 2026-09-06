@@ -1,38 +1,144 @@
 "use client";
+
+import { useEffect, useRef, useState } from "react";
 import {
+  downloadTextFile,
   productionWorkspace,
   useProductionWorkspace,
-  downloadTextFile,
 } from "../features/production/workspace-store";
-import type { StudioRoute } from "../features/studio/studio-session";
 
-export default function ProductionSyncStatus({ onNavigate, compact = false }: { onNavigate?: (next: Partial<StudioRoute>) => void; compact?: boolean } = {}) {
+type SyncTone =
+  | "loading"
+  | "synced"
+  | "saving"
+  | "warning"
+  | "offline"
+  | "conflict";
+
+export default function ProductionSyncStatus({
+  compact = false,
+  inline = false,
+}: {
+  compact?: boolean;
+  inline?: boolean;
+} = {}) {
   const state = useProductionWorkspace();
-  const labels = {
-    loading: "Ouverture de la base…",
-    synced: "Enregistré dans D1",
-    saving: "Modifications en cours de sauvegarde…",
-    offline: "Sauvegarde en attente",
-    conflict: "Versions à comparer",
-  };
+  const conflictCount = Object.keys(state.conflicts).length;
+  const hasRemoteIssue = Boolean(state.error) || state.phase === "offline";
+  const hasCacheIssue = Boolean(state.cacheError);
+  const [expanded, setExpanded] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState("");
+  const previousCacheError = useRef(state.cacheError);
+  const panelOpen = expanded || conflictCount > 0;
+
+  useEffect(() => {
+    const cacheWasUnavailable = Boolean(previousCacheError.current);
+    previousCacheError.current = state.cacheError;
+    if (!cacheWasUnavailable || state.cacheError) return;
+    const showTimer = window.setTimeout(
+      () => setRecoveryNotice("Copie locale rétablie automatiquement."),
+      0,
+    );
+    const hideTimer = window.setTimeout(() => setRecoveryNotice(""), 4500);
+    return () => {
+      window.clearTimeout(showTimer);
+      window.clearTimeout(hideTimer);
+    };
+  }, [state.cacheError]);
+
+  let tone: SyncTone = state.phase;
+  let title = "Données D1 synchronisées";
+  let summaryDetail = state.pending
+    ? `${state.pending} en attente`
+    : "Aucune action";
+  let explanation =
+    "Tes données sont synchronisées. Tu peux continuer à travailler normalement.";
+
+  if (conflictCount) {
+    tone = "conflict";
+    title = "Conflit à résoudre";
+    summaryDetail = `${conflictCount} choix requis`;
+    explanation =
+      "Deux versions ont modifié les mêmes champs. Choisis celle à conserver ci-dessous.";
+  } else if (hasRemoteIssue) {
+    tone = "offline";
+    title = "Synchronisation à rétablir";
+    summaryDetail = state.pending
+      ? `${state.pending} en attente`
+      : "Nouvel essai automatique";
+    explanation =
+      "Tes modifications locales sont conservées. L’application réessaiera au retour de la connexion.";
+  } else if (hasCacheIssue && state.cacheRepairing) {
+    tone = "warning";
+    title = "Copie locale en réparation";
+    summaryDetail = "D1 déjà synchronisée";
+    explanation =
+      "Tu peux continuer à travailler. Une nouvelle tentative de sauvegarde dans ce navigateur est en cours.";
+  } else if (hasCacheIssue) {
+    tone = "warning";
+    title = "Copie locale limitée";
+    summaryDetail = "D1 déjà synchronisée";
+    explanation = state.cacheError.includes("autre onglet")
+      ? "Ferme l’ancien onglet Track Content Studio, puis relance la réparation. Tes données D1 restent disponibles."
+      : "Le navigateur refuse la copie locale. Tes données D1 restent disponibles et tu peux télécharger une copie de secours.";
+  } else if (state.phase === "loading") {
+    tone = "loading";
+    title = "Ouverture des données…";
+    summaryDetail = "Connexion à D1";
+    explanation = "Le studio récupère les données communes aux trois espaces.";
+  } else if (state.phase === "saving") {
+    tone = "saving";
+    title = "Sauvegarde en cours…";
+    summaryDetail = state.pending
+      ? `${state.pending} en attente`
+      : "Envoi à D1";
+    explanation = "Tes changements sont enregistrés automatiquement.";
+  }
+
+  const technicalMessages = [state.error, state.cacheError].filter(Boolean);
   const content = (
     <>
-      <div>
-        <strong role="status">{labels[state.phase]}</strong>
-        <span>
-          {state.pending
-            ? ` · ${state.pending} dossier(s) en attente`
-            : " · données communes aux trois espaces"}
-        </span>{" "}
-        · {onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "tools", tool: "guide" })}>Guide et sauvegardes</button> : <a href="/v2/guide">Guide et sauvegardes</a>}
+      <div
+        className={`production-sync-overview production-sync-overview-${tone}`}
+      >
+        <span className="production-sync-overview-icon" aria-hidden="true">
+          {tone === "synced"
+            ? "✓"
+            : tone === "conflict"
+              ? "!"
+              : tone === "warning"
+                ? "↻"
+                : "•"}
+        </span>
+        <div>
+          <strong role="status">{title}</strong>
+          <p>{explanation}</p>
+        </div>
       </div>
-      {state.error ? <p role="alert">{state.error}</p> : null}
-      {state.cacheError ? <p role="alert">{state.cacheError}</p> : null}
-      {state.migrationNote ? <p>{state.migrationNote}</p> : null}
+
+      {state.migrationNote ? (
+        <p className="production-sync-note">{state.migrationNote}</p>
+      ) : null}
+
+      {technicalMessages.length ? (
+        <details className="production-sync-technical">
+          <summary>Détail technique</summary>
+          {technicalMessages.map((message) => (
+            <p key={message}>{message}</p>
+          ))}
+        </details>
+      ) : null}
+
       <div className="production-sync-actions">
-        <button type="button" onClick={() => void productionWorkspace.retry()}>
-          Actualiser / réessayer
-        </button>
+        {hasRemoteIssue || hasCacheIssue ? (
+          <button
+            className="production-sync-primary"
+            type="button"
+            onClick={() => void productionWorkspace.retry()}
+          >
+            Réessayer maintenant
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() =>
@@ -42,22 +148,23 @@ export default function ProductionSyncStatus({ onNavigate, compact = false }: { 
             )
           }
         >
-          Sauvegarder les dossiers et brouillons
+          Télécharger une copie de secours
         </button>
         <small>
-          Ce JSON conserve les textes et liens. Le pack complet avec médias se
-          télécharge depuis le Deck.
+          La copie JSON contient les textes et les liens. Les médias restent
+          dans le studio.
         </small>
       </div>
-      {Object.entries(state.conflicts).map(([k, conflict]) => (
-        <details key={k} open>
+
+      {Object.entries(state.conflicts).map(([key, conflict]) => (
+        <details className="production-sync-conflict" key={key} open>
           <summary>Conflit · {conflict.draft.id}</summary>
-          {conflict.fields.map((f) => (
-            <div className="production-conflict-field" key={f.path}>
-              <strong>{f.path}</strong>
+          {conflict.fields.map((field) => (
+            <div className="production-conflict-field" key={field.path}>
+              <strong>{field.path}</strong>
               <pre>
-                Mon changement : {JSON.stringify(f.local)}
-                {"\n"}Autre version : {JSON.stringify(f.remote)}
+                Mon changement : {JSON.stringify(field.local)}
+                {"\n"}Autre version : {JSON.stringify(field.remote)}
               </pre>
             </div>
           ))}
@@ -67,36 +174,62 @@ export default function ProductionSyncStatus({ onNavigate, compact = false }: { 
           </p>
           <button
             type="button"
-            onClick={() => void productionWorkspace.resolveConflict(k, "local")}
+            onClick={() =>
+              void productionWorkspace.resolveConflict(key, "local")
+            }
           >
             Garder mes champs en conflit
           </button>
           <button
             type="button"
             onClick={() =>
-              void productionWorkspace.resolveConflict(k, "remote")
+              void productionWorkspace.resolveConflict(key, "remote")
             }
           >
             Garder les champs de l’autre version
           </button>
         </details>
       ))}
+
+      {recoveryNotice ? (
+        <div className="studio-sync-toast" role="status">
+          ✓ {recoveryNotice}
+        </div>
+      ) : null}
     </>
   );
+
   if (compact) {
     return (
-      <details className="studio-sync-center" open={Boolean(state.error || state.cacheError || Object.keys(state.conflicts).length)}>
-        <summary aria-label="Ouvrir le centre de sauvegarde">
-          <span className={`studio-sync-dot studio-sync-${state.phase}`} aria-hidden="true" />
-          <strong>{labels[state.phase]}</strong>
-          <small>{state.pending ? `${state.pending} en attente` : "Données communes"}</small>
+      <details
+        className={`studio-sync-center studio-sync-state-${tone} ${
+          inline ? "studio-sync-inline" : ""
+        }`}
+        open={panelOpen}
+        onToggle={(event) => setExpanded(event.currentTarget.open)}
+      >
+        <summary aria-label={`${title}. Ouvrir le centre de sauvegarde`}>
+          <span
+            className={`studio-sync-dot studio-sync-${tone}`}
+            aria-hidden="true"
+          />
+          <strong>{title}</strong>
+          <small>{summaryDetail}</small>
           <span aria-hidden="true">⌄</span>
         </summary>
-        <section className="production-sync-panel studio-sync-panel-content" aria-label="Sauvegarde du dossier">
+        <section
+          className="production-sync-panel studio-sync-panel-content"
+          aria-label="État des sauvegardes"
+        >
           {content}
         </section>
       </details>
     );
   }
-  return <section className="production-sync-panel" aria-label="Sauvegarde du dossier">{content}</section>;
+
+  return (
+    <section className="production-sync-panel" aria-label="État des sauvegardes">
+      {content}
+    </section>
+  );
 }

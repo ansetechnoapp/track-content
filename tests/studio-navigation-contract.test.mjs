@@ -15,7 +15,6 @@ test("legacy environment URLs redirect into the unified studio", async () => {
     ["../app/v2/captures/page.tsx", 'tool: "captures"'],
     ["../app/v2/voice/page.tsx", 'tool: "voice"'],
     ["../app/v2/capcut/page.tsx", 'tool: "capcut"'],
-    ["../app/v2/guide/page.tsx", 'tool: "guide"'],
   ];
   for (const [path, marker] of paths) {
     const source = await readFile(new URL(path, import.meta.url), "utf8");
@@ -24,9 +23,24 @@ test("legacy environment URLs redirect into the unified studio", async () => {
   }
 });
 
+test("the production guide page is retired from the studio", async () => {
+  const paths = [
+    "../app/components/unified-studio-shell.tsx",
+    "../app/components/production-sync-status.tsx",
+    "../app/studio/legacy-redirect.ts",
+    "../app/features/studio/studio-session.ts",
+  ];
+  for (const path of paths) {
+    const source = await readFile(new URL(path, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /Guide du parcours|Guide et sauvegardes|tool: "guide"|\/v2\/guide/);
+  }
+  await assert.rejects(readFile(new URL("../app/v2/guide/page.tsx", import.meta.url)));
+  await assert.rejects(readFile(new URL("../app/components/production-guide-content.tsx", import.meta.url)));
+});
+
 test("the unified shell owns every environment and keeps the existing tools mounted", async () => {
   const source = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
-  for (const marker of ["ContentThoughtTreeV3", "ContentProductionStudio", "DolaOperationsDeck", "MotionStudio", "ContentAtlasV4", "CapCutSpeechStudio", "VideoCapture", "VoicePolishPanel", "CapCutControlRoom"]) {
+  for (const marker of ["IdeaDraftsInbox", "ContentThoughtTreeV3", "ContentProductionStudio", "DolaOperationsDeck", "MotionStudio", "ContentAtlasV4", "CapCutSpeechStudio", "VideoCapture", "VoicePolishPanel", "CapCutControlRoom"]) {
     assert.match(source, new RegExp(marker));
   }
   assert.match(source, /history\[replace \? "replaceState" : "pushState"\]/);
@@ -34,6 +48,67 @@ test("the unified shell owns every environment and keeps the existing tools moun
   assert.match(source, /visitedTools/);
   assert.match(source, /studio-tool-environments/);
   assert.match(source, /key=\{activeProjectId\}/);
+});
+
+test("the draft inbox is registered before the angle environment", async () => {
+  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const session = await readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8");
+  const inboxIndex = shell.indexOf('key: "inbox"');
+  const ideaIndex = shell.indexOf('key: "idea"');
+  assert.ok(inboxIndex >= 0 && inboxIndex < ideaIndex);
+  assert.match(session, /draftId/);
+  assert.match(shell, /surface="inbox"/);
+});
+
+test("the unified shell keeps one compact project context and no duplicate journey header", async () => {
+  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const sync = await readFile(new URL("../app/components/production-sync-status.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(shell, /studio-journey/);
+  assert.doesNotMatch(shell, /studio-project-card/);
+  assert.doesNotMatch(shell, /Les outils du studio/);
+  assert.match(shell, /ProductionSyncStatus compact inline/);
+  assert.match(shell, /PROGRESSION DU PROJET/);
+  assert.match(shell, /activeProject\?\.stages\.filter/);
+  assert.match(shell, /Médias locaux · projet actif/);
+  assert.match(shell, /Médias traités localement/);
+  assert.match(sync, /inline\?: boolean/);
+  assert.match(sync, /Données D1 synchronisées/);
+});
+
+test("the sync notification stays quiet while automatic cache repair runs", async () => {
+  const sync = await readFile(new URL("../app/components/production-sync-status.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+
+  assert.match(sync, /panelOpen = expanded \|\| conflictCount > 0/);
+  assert.match(sync, /open=\{panelOpen\}/);
+  assert.doesNotMatch(sync, /open=\{Boolean\(state\.error \|\| state\.cacheError/);
+  assert.match(sync, /Copie locale en réparation/);
+  assert.match(sync, /D1 déjà synchronisée/);
+  assert.match(sync, /Réessayer maintenant/);
+  assert.match(sync, /Télécharger une copie de secours/);
+  assert.match(sync, /<summary>Détail technique<\/summary>/);
+  assert.match(styles, /\.studio-sync-dot\.studio-sync-warning/);
+});
+
+test("the project manager fills the viewport and lays projects out responsively", async () => {
+  const manager = await readFile(new URL("../app/components/studio-project-manager.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  assert.match(styles, /\.studio-project-manager \{[^}]*width:100%;[^}]*height:100dvh;[^}]*flex-direction:column/);
+  assert.match(styles, /\.studio-project-manager-body \{[^}]*flex:1 1 auto;[^}]*overflow-y:auto;[^}]*overscroll-behavior:contain/);
+  assert.match(styles, /\.studio-project-manager-list \{[^}]*grid-template-columns:repeat\(6,minmax\(0,1fr\)\)/);
+  assert.match(styles, /@media \(max-width: 1600px\) \{ \.studio-project-manager-list \{ grid-template-columns:repeat\(5,minmax\(0,1fr\)\); \} \}/);
+  assert.match(styles, /@media \(max-width: 760px\) \{[^\n]*\.studio-project-manager-list \{ grid-template-columns:1fr/);
+  assert.match(manager, /documentRoot\.style\.overflow = "hidden"/);
+  assert.match(manager, /document\.body\.style\.overflow = "hidden"/);
+  assert.match(manager, /documentRoot\.style\.overflow = previousRootOverflow/);
+  assert.match(manager, /document\.body\.style\.overflow = previousBodyOverflow/);
+  assert.match(manager, /aria-label="Affichage des projets"/);
+  assert.match(manager, /aria-pressed=\{viewMode === "grid"\}/);
+  assert.match(manager, /aria-pressed=\{viewMode === "list"\}/);
+  assert.match(manager, /studio-project-manager-list is-\$\{viewMode\}/);
+  assert.match(styles, /\.studio-project-manager-list\.is-list \{ display:flex; flex-direction:column/);
+  assert.match(styles, /\.studio-project-manager-list\.is-list \.studio-project-manager-item-main \{ display:grid;[^}]*grid-template-areas:"heading meta" "progress updated"/);
+  assert.match(styles, /\.studio-project-manager-list\.is-list \.studio-project-manager-item-actions > button \{ flex:0 0 auto; min-height:34px/);
 });
 
 test("the retired CTO analysis is no longer exposed by navigation", async () => {
@@ -47,4 +122,58 @@ test("the retired CTO analysis is no longer exposed by navigation", async () => 
     const source = await readFile(new URL(path, import.meta.url), "utf8");
     assert.doesNotMatch(source, /href="\/v2\/analyse-cto"|label: "Analyse CTO"|tool: "analyse-cto"/);
   }
+});
+
+test("the CapCut tool is explicitly scoped to transitions", async () => {
+  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const controlRoom = await readFile(new URL("../app/components/capcut-control-room.tsx", import.meta.url), "utf8");
+  assert.match(shell, /label: "Transitions CapCut"/);
+  assert.match(shell, /detail: "Auditer et appliquer les transitions"/);
+  assert.match(controlRoom, /TRANSITIONS CAPCUT \/ LOCAL/);
+  assert.match(controlRoom, /Analyser les transitions/);
+  assert.doesNotMatch(controlRoom, /Piloter le montage/);
+  assert.match(controlRoom, /BROUILLON CAPCUT AUDITÉ/);
+});
+
+test("the shell exposes contextual actions and a persistent theme toggle", async () => {
+  const paths = [
+    "../app/components/unified-studio-shell.tsx",
+    "../app/components/studio-context-bar.tsx",
+    "../app/components/content-thought-tree-v3.tsx",
+    "../app/components/content-production-studio.tsx",
+    "../app/components/dola-operations-deck.tsx",
+    "../app/components/motion-studio.tsx",
+    "../app/v4/content-atlas-v4.tsx",
+    "../app/components/capcut-speech-studio.tsx",
+    "../app/components/video-capture.tsx",
+    "../app/components/voice-polish-panel.tsx",
+    "../app/components/capcut-control-room.tsx",
+    "../app/components/video-comparison-builder.tsx",
+  ];
+  const sources = await Promise.all(paths.map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+  const shell = sources[0];
+  assert.match(shell, /id="studio-context-nav"/);
+  assert.match(shell, /studio-main-atlas/);
+  assert.match(shell, /data-studio-theme=\{theme\}/);
+  assert.match(shell, /track-content:studio-theme:v1/);
+  for (const marker of ["surface=\"idea\"", "surface=\"production\"", "surface=\"operations\"", "surface=\"motion\"", "surface=\"atlas\"", "surface=\"tool:speech\"", "surface=\"tool:captures\"", "surface=\"tool:voice\"", "surface=\"tool:capcut\"", "surface=\"tool:comparison\""]) {
+    assert.match(sources.join("\n"), new RegExp(marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+  assert.match(sources[2], /Archiver cette idée/);
+  assert.match(sources[3], /Comparer 2 vidéos/);
+  assert.match(sources[3], /Sauvegarder/);
+  assert.match(sources[4], /Sauvegarde ZIP/);
+  assert.match(sources[7], /Créer un brouillon CapCut/);
+  assert.match(sources[8], /Créer les planches IA/);
+  assert.match(sources[9], /Nettoyer la voix/);
+  assert.match(sources[10], /Appliquer et vérifier/);
+  assert.match(sources[11], /Créer dans CapCut/);
+});
+
+test("the embedded operations workspace follows the shell theme", async () => {
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  assert.match(styles, /\.live-deck\s*\{[\s\S]*--live-bg: #0b1318/);
+  assert.match(styles, /\.live-card\s*\{[\s\S]*background:var\(--live-surface\)/);
+  assert.match(styles, /\.studio-shell\[data-studio-theme="light"\] \.live-deck-embedded\s*\{[\s\S]*--live-bg: #f6f7fb/);
+  assert.match(styles, /\.studio-shell\[data-studio-theme="light"\] \.live-deck-embedded\s*\{[\s\S]*--live-surface: #ffffff/);
 });

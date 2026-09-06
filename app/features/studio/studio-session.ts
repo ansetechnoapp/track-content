@@ -1,4 +1,5 @@
 export type StudioEnvironment =
+  | "inbox"
   | "idea"
   | "production"
   | "operations"
@@ -11,7 +12,6 @@ export type StudioTool =
   | "captures"
   | "voice"
   | "capcut"
-  | "guide"
   | "comparison";
 
 export type StudioView = "cockpit" | "matrix" | "validation";
@@ -20,6 +20,7 @@ export type StudioRoute = {
   environment: StudioEnvironment;
   projectId: string;
   ideaId: string;
+  draftId: string;
   view: StudioView;
   tool: StudioTool;
 };
@@ -29,6 +30,7 @@ export type StudioSession = StudioRoute;
 export const STUDIO_SESSION_KEY = "track-content:studio-session:v1";
 
 const environments = new Set<StudioEnvironment>([
+  "inbox",
   "idea",
   "production",
   "operations",
@@ -41,17 +43,17 @@ const tools = new Set<StudioTool>([
   "captures",
   "voice",
   "capcut",
-  "guide",
   "comparison",
 ]);
 const views = new Set<StudioView>(["cockpit", "matrix", "validation"]);
 
 export const defaultStudioRoute: StudioRoute = {
-  environment: "production",
+  environment: "inbox",
   projectId: "",
   ideaId: "",
+  draftId: "",
   view: "cockpit",
-  tool: "guide",
+  tool: "speech",
 };
 
 function valueFrom(value: string | null, allowed: Set<string>, fallback: string): string {
@@ -67,6 +69,7 @@ export function normalizeStudioRoute(value: Partial<StudioRoute>): StudioRoute {
     ) as StudioEnvironment,
     projectId: typeof value.projectId === "string" ? value.projectId : "",
     ideaId: typeof value.ideaId === "string" ? value.ideaId : "",
+    draftId: typeof value.draftId === "string" ? value.draftId : "",
     view: valueFrom(
       typeof value.view === "string" ? value.view : null,
       views,
@@ -86,6 +89,7 @@ export function parseStudioSearch(search: string): StudioRoute {
     environment: (params.get("environment") || undefined) as StudioEnvironment | undefined,
     projectId: params.get("projectId") || "",
     ideaId: params.get("ideaId") || "",
+    draftId: params.get("draftId") || "",
     view: (params.get("view") || undefined) as StudioView | undefined,
     tool: (params.get("tool") || undefined) as StudioTool | undefined,
   });
@@ -101,6 +105,7 @@ export function readStudioSession(): StudioSession | null {
       environment: typeof value.environment === "string" ? value.environment : "",
       projectId: typeof value.projectId === "string" ? value.projectId : "",
       ideaId: typeof value.ideaId === "string" ? value.ideaId : "",
+      draftId: typeof value.draftId === "string" ? value.draftId : "",
       view: typeof value.view === "string" ? value.view : "",
       tool: typeof value.tool === "string" ? value.tool : "",
     }).toString());
@@ -124,8 +129,9 @@ export function studioSearch(route: StudioRoute): string {
   if (safeRoute.environment !== defaultStudioRoute.environment) params.set("environment", safeRoute.environment);
   if (safeRoute.projectId) params.set("projectId", safeRoute.projectId);
   if (safeRoute.ideaId) params.set("ideaId", safeRoute.ideaId);
+  if (safeRoute.environment === "inbox" && safeRoute.draftId) params.set("draftId", safeRoute.draftId);
   if (safeRoute.environment === "operations" && safeRoute.view !== "cockpit") params.set("view", safeRoute.view);
-  if (safeRoute.environment === "tools" && safeRoute.tool !== "guide") params.set("tool", safeRoute.tool);
+  if (safeRoute.environment === "tools" && safeRoute.tool !== defaultStudioRoute.tool) params.set("tool", safeRoute.tool);
   const query = params.toString();
   return query ? `?${query}` : "";
 }

@@ -531,10 +531,20 @@ export default function ContentAtlasV4() {
   }
 
   function resetLinks() {
+    if (!window.confirm("Réinitialiser toutes les relations du modèle ? Les liens ajoutés ou retirés sur ce canvas seront remplacés par les relations initiales.")) return;
     setLinks(initialLinks);
     setSelectedLinkId("");
     addHistory("Relations du modèle restaurées");
     notify("Relations restaurées.");
+  }
+
+  function deleteSelectedLink() {
+    if (!selectedLink) return;
+    if (!window.confirm("Supprimer ce lien du canvas ? Cette action ne supprime aucun bloc ni fichier.")) return;
+    setLinks((current) => current.filter((link) => link.id !== selectedLink.id));
+    setSelectedLinkId("");
+    addHistory("Lien supprimé du canvas");
+    notify("Lien supprimé du canvas.");
   }
 
   async function copyPrompt() {
@@ -668,7 +678,7 @@ export default function ContentAtlasV4() {
             <div className="atlas-v4-field"><span className="atlas-v4-field-label">VERS</span><div className="atlas-v4-relation-pill">{to?.title ?? "Bloc cible"}</div></div>
             <div className="atlas-v4-field"><label htmlFor="atlas-v4-relation-type">TYPE DE LIEN</label><select id="atlas-v4-relation-type" value={relationType} onChange={(event) => setPendingLinkType(event.target.value as LinkType)} disabled={Boolean(selectedLink)}><option>Inspire</option><option>Produit</option><option>Référence</option><option>Flux</option></select></div>
             <p className="atlas-v4-inspector-hint">{relationType === "Produit" ? "Relie une intention à un élément de production." : relationType === "Référence" ? "Conserve la provenance ou le contexte d’un bloc." : "Décris comment un bloc influence l’autre."}</p>
-            {selectedLink ? <button className="atlas-v4-button atlas-v4-button-danger" type="button" onClick={() => { setLinks((current) => current.filter((link) => link.id !== selectedLink.id)); setSelectedLinkId(""); notify("Lien supprimé du canvas."); }}>Supprimer le lien</button> : <div className="atlas-v4-action-stack"><button className="atlas-v4-button atlas-v4-button-primary" type="button" onClick={createPendingLink}>Créer le lien</button><button className="atlas-v4-button" type="button" onClick={cancelPendingLink}>Annuler</button></div>}
+            {selectedLink ? <button className="atlas-v4-button atlas-v4-button-danger" type="button" onClick={deleteSelectedLink}>Supprimer le lien</button> : <div className="atlas-v4-action-stack"><button className="atlas-v4-button atlas-v4-button-primary" type="button" onClick={createPendingLink}>Créer le lien</button><button className="atlas-v4-button" type="button" onClick={cancelPendingLink}>Annuler</button></div>}
           </> : inspectorTab === "links" ? <LinkList links={selectedLink ? [selectedLink] : []} nodeMap={nodeMap} /> : <HistoryList history={history} />}
         </InspectorFrame>
       );
@@ -706,8 +716,8 @@ export default function ContentAtlasV4() {
           <ToolButton tool="media" active={activeTool} onClick={activateTool} label="Ajouter un média" icon="▧" />
           <ToolButton tool="comment" active={activeTool} onClick={activateTool} label="Ajouter un commentaire" icon="◌" />
           <span className="atlas-v4-toolbar-separator" />
-          <button className="atlas-v4-toolbar-icon" type="button" aria-label="Réinitialiser les liens" onClick={resetLinks}>↶</button>
-          <button className="atlas-v4-toolbar-icon muted" type="button" aria-label="Rétablir" onClick={() => notify("Rétablissement non disponible dans ce prototype.")}>↷</button>
+          <button className="atlas-v4-toolbar-icon" type="button" aria-label="Réinitialiser les liens" title="Réinitialiser les liens du modèle" onClick={resetLinks}>↶</button>
+          <button className="atlas-v4-toolbar-icon muted" type="button" aria-label="Rétablir" title="Rétablir la dernière action (indisponible)" onClick={() => notify("Rétablissement non disponible dans ce prototype.")}>↷</button>
         </nav>
         <div className="atlas-v4-top-actions"><div className="atlas-v4-search"><span>⌕</span><input aria-label="Rechercher dans le canvas" placeholder="Rechercher" /><kbd>⌘ K</kbd></div><button className="atlas-v4-help" type="button" onClick={() => notify("Astuce : utilise la main pour déplacer le canvas.")}>?</button><button className="atlas-v4-share" type="button" onClick={() => notify("Le projet reste local et privé.")}>⌁ Partager</button></div>
       </header>
@@ -722,7 +732,7 @@ export default function ContentAtlasV4() {
             <div className="atlas-v4-library-search"><span>⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filtrer les blocs" aria-label="Filtrer les blocs" /></div>
             {["Réfléchir", "Classer", "Produire"].map((group) => <div className="atlas-v4-sidebar-section atlas-v4-library-group" key={group}><div className="atlas-v4-sidebar-heading"><span>{group.toUpperCase()}</span><span>⌄</span></div>{filteredLibrary.filter((item) => item.group === group).map((item) => <button key={item.kind} type="button" onClick={() => handleLibraryAdd(item.kind)}><span className={`atlas-v4-layer-icon ${kindColor(item.kind)}`}>{item.icon}</span><span>{item.label}</span><i>＋</i></button>)}</div>)}
           </>}
-          <div className="atlas-v4-sidebar-spacer" /><div className="atlas-v4-local-badge"><span />Local · privé<br /><small>Aucun envoi externe</small></div>
+          <div className="atlas-v4-sidebar-spacer" /><div className="atlas-v4-local-badge"><span />Médias locaux · projet actif<br /><small>Médias traités localement</small></div>
         </aside>
 
         <section className={`atlas-v4-stage atlas-v4-tool-${activeTool}`} ref={stageRef} onPointerDown={handleStagePointerDown} onPointerMove={handleStagePointerMove} onPointerUp={handleStagePointerUp} onPointerCancel={handleStagePointerUp} aria-label="Canvas Content Atlas V4">
@@ -735,7 +745,7 @@ export default function ContentAtlasV4() {
               {pendingFromNode && pendingToNode ? <path className="atlas-v4-pending-connection" d={renderLinkPath({ id: "pending", from: pendingFromNode.id, to: pendingToNode.id, type: pendingLinkType })} markerEnd="url(#atlas-v4-arrow-violet)" /> : null}
             </svg>
             {nodes.map(renderNode)}
-            {showVariantCompare ? <VariantComparePanel selected={selectedVariant} onChoose={chooseVariant} /> : null}
+            {showVariantCompare ? <VariantComparePanel selected={selectedVariant} onChoose={chooseVariant} onClose={() => selectPage("Carte maître")} /> : null}
             {pendingLinkFrom && pendingLinkTo ? <LinkPopover type={pendingLinkType} onType={setPendingLinkType} onCreate={createPendingLink} onCancel={cancelPendingLink} /> : null}
           </div>
           <div className="atlas-v4-minimap"><span className="atlas-v4-mini-node violet" /><span className="atlas-v4-mini-node blue" /><span className="atlas-v4-mini-node orange" /><span className="atlas-v4-mini-node green" /><span className="atlas-v4-mini-node ink" /><i /></div>
@@ -762,7 +772,7 @@ function NodeInspector({ node, clipChecks, onToggleCheck, onUpdate, onCopy, onDo
   const isImage = node.kind === "image";
   const prompt = node.prompt || asset04.prompt;
   return <>
-    <div className="atlas-v4-inspector-title"><span className={`atlas-v4-inspector-icon ${kindColor(node.kind)}`}>{iconFor(node.kind)}</span><div><span>{kindLabel(node.kind).toUpperCase()}</span><h2>{node.title}</h2></div><button type="button" className="atlas-v4-more" aria-label="Plus d’options">⋮</button></div>
+    <div className="atlas-v4-inspector-title"><span className={`atlas-v4-inspector-icon ${kindColor(node.kind)}`}>{iconFor(node.kind)}</span><div><span>{kindLabel(node.kind).toUpperCase()}</span><h2>{node.title}</h2></div></div>
     {node.src && (isImage || isClip || node.kind === "montage") ? <div className="atlas-v4-inspector-preview"><Image src={node.src} width={520} height={292} unoptimized alt="Aperçu de l’asset sélectionné" />{isClip ? <span>▶</span> : null}</div> : null}
     {isClip ? <div className="atlas-v4-video-controls"><span>◀</span><b>▶</b><span>▶|</span><i /><small>00:00</small><strong>00:03</strong><small>00:05</small></div> : null}
     <div className="atlas-v4-field"><label htmlFor={`atlas-v4-title-${node.id}`}>TITRE</label><input id={`atlas-v4-title-${node.id}`} value={node.title} onChange={(event) => onUpdate(node.id, { title: event.target.value })} /></div>
@@ -772,7 +782,7 @@ function NodeInspector({ node, clipChecks, onToggleCheck, onUpdate, onCopy, onDo
     {!isClip && <div className="atlas-v4-field"><label htmlFor={`atlas-v4-prompt-${node.id}`}>PROMPT ASSOCIÉ</label><textarea id={`atlas-v4-prompt-${node.id}`} className="atlas-v4-prompt-area" value={prompt} onChange={(event) => onUpdate(node.id, { prompt: event.target.value })} /></div>}
     {isClip ? <div className="atlas-v4-action-stack"><button className="atlas-v4-button atlas-v4-button-primary" type="button" onClick={onValidate}>✓ Valider le clip</button><button className="atlas-v4-button" type="button" onClick={onReview}>◌ Marquer à revoir</button><div className="atlas-v4-inline-actions"><button type="button" onClick={onCopy}>▣ Copier le prompt</button><button type="button" onClick={onDownload}>↓ Télécharger le clip</button></div></div> : <div className="atlas-v4-inline-actions atlas-v4-inline-actions-wide"><button type="button" onClick={onCopy}>▣ Copier le prompt</button>{node.src ? <button type="button" onClick={onDownload}>↓ Télécharger l’image</button> : null}</div>}
     <div className="atlas-v4-relations"><div className="atlas-v4-section-title">RELATIONS <small>3 liens</small></div><div><span>Prompt 04</span><span>Scène 04</span><span>Variante B</span></div></div>
-    <div className="atlas-v4-metadata"><div className="atlas-v4-section-title">PROVENANCE</div><p>Image originale · aucun envoi externe</p><dl><dt>Format</dt><dd>JPG · 1920 × 1080</dd><dt>Version</dt><dd>video-v2-detailed-transition</dd><dt>Créé localement</dt><dd>Content Atlas V4</dd></dl></div>
+    <div className="atlas-v4-metadata"><div className="atlas-v4-section-title">PROVENANCE</div><p>Image originale · Médias traités localement</p><dl><dt>Format</dt><dd>JPG · 1920 × 1080</dd><dt>Version</dt><dd>video-v2-detailed-transition</dd><dt>Créé localement</dt><dd>Content Atlas V4</dd></dl></div>
   </>;
 }
 
@@ -792,8 +802,8 @@ function EmptyInspector({ onAdd }: { onAdd: () => void }) {
   return <div className="atlas-v4-empty-inspector"><span>✦</span><h2>Sélectionne un bloc</h2><p>Choisis une carte sur le canvas pour afficher son contenu, ses liens et ses actions.</p><button className="atlas-v4-button atlas-v4-button-primary" type="button" onClick={onAdd}>Ajouter un bloc</button></div>;
 }
 
-function VariantComparePanel({ selected, onChoose }: { selected: string; onChoose: (letter: string) => void }) {
-  return <div className="atlas-v4-compare-panel" onPointerDown={(event) => event.stopPropagation()}><div className="atlas-v4-compare-head"><strong>COMPARER LES VARIANTES</strong><button type="button" aria-label="Fermer la comparaison">×</button></div><div className="atlas-v4-compare-grid">{[["A", "Curiosité", "8.5", "/production/renovation/12_revelation_finale.webp"], ["B", "Clarté", "9.0", "/production/renovation/09_interieur_parquet.webp"], ["C", "Faisabilité", "8.0", "/production/renovation/11_terrasse_jardin.webp"]].map(([letter, metric, score, src]) => <button type="button" className={`atlas-v4-compare-item ${selected === letter ? "is-selected" : ""}`} key={letter} onClick={() => onChoose(letter)}><span className="atlas-v4-compare-letter">{letter}</span><Image src={src} width={120} height={68} alt="" /><span>{metric}</span><strong>{score}</strong>{letter === "B" ? <small>RECOMMANDÉE</small> : null}</button>)}</div></div>;
+function VariantComparePanel({ selected, onChoose, onClose }: { selected: string; onChoose: (letter: string) => void; onClose: () => void }) {
+  return <div className="atlas-v4-compare-panel" onPointerDown={(event) => event.stopPropagation()}><div className="atlas-v4-compare-head"><strong>COMPARER LES VARIANTES</strong><button type="button" aria-label="Fermer la comparaison" title="Fermer la comparaison" onClick={onClose}>×</button></div><div className="atlas-v4-compare-grid">{[["A", "Curiosité", "8.5", "/production/renovation/12_revelation_finale.webp"], ["B", "Clarté", "9.0", "/production/renovation/09_interieur_parquet.webp"], ["C", "Faisabilité", "8.0", "/production/renovation/11_terrasse_jardin.webp"]].map(([letter, metric, score, src]) => <button type="button" className={`atlas-v4-compare-item ${selected === letter ? "is-selected" : ""}`} key={letter} onClick={() => onChoose(letter)}><span className="atlas-v4-compare-letter">{letter}</span><Image src={src} width={120} height={68} alt="" /><span>{metric}</span><strong>{score}</strong>{letter === "B" ? <small>RECOMMANDÉE</small> : null}</button>)}</div></div>;
 }
 
 function LinkPopover({ type, onType, onCreate, onCancel }: { type: LinkType; onType: (type: LinkType) => void; onCreate: () => void; onCancel: () => void }) {

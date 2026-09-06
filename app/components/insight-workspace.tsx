@@ -9,7 +9,7 @@ import { analyzeVideo, compareChannels, fetchContentIdeas, generateContentIdeas,
 import { contentLibraryChannels, contentLibrarySeedCount, type LibraryChannel } from "../features/ideas/content-library";
 import { formatCompact, formatDate } from "../features/tracking/formatters";
 import CreatorStudio from "./creator-studio";
-import SpeechRemover from "./speech-remover";
+import CapCutSpeechStudio from "./capcut-speech-studio";
 import VideoComposer from "./video-composer";
 import VideoCapture from "./video-capture";
 
@@ -21,7 +21,7 @@ export default function InsightWorkspace({ view, trackedChannels, studioSeed, on
   if (view === "ideas") return <IdeasLab trackedChannels={trackedChannels} onUseIdea={onUseIdea} />;
   if (view === "studio") return <CreatorStudio seed={studioSeed} />;
   if (view === "capture") return <VideoCapture />;
-  if (view === "speech") return <SpeechRemover />;
+  if (view === "speech") return <CapCutSpeechStudio />;
   if (view === "editor") return <VideoComposer />;
   return <VideoLab />;
 }

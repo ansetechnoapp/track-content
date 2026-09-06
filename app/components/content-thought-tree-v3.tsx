@@ -17,6 +17,7 @@ import {
   useProductionWorkspace,
 } from "../features/production/workspace-store";
 import ProductionSyncStatus from "./production-sync-status";
+import { StudioContextBarSurface } from "./studio-context-bar";
 import type { StudioRoute } from "../features/studio/studio-session";
 
 type V3Tab =
@@ -226,6 +227,24 @@ export default function ContentThoughtTreeV3({
       setPromoting(false);
     }
   }
+
+  function createIdea() {
+    const tree = newThoughtTree(crypto.randomUUID());
+    setState(tree);
+    setIdeaId(tree.ideaId);
+    if (onNavigate) {
+      onNavigate({ environment: "idea", projectId: controlledProjectId, ideaId: tree.ideaId });
+    } else {
+      window.history.replaceState(null, "", `/v3?ideaId=${tree.ideaId}`);
+    }
+  }
+
+  function toggleArchive() {
+    setState({
+      ...state,
+      status: state.status.startsWith("Archivée") ? "À explorer" : "Archivée",
+    });
+  }
   const selectedSource =
     state.sources.find((source) => source.id === selectedSourceId) ||
     state.sources[0];
@@ -381,7 +400,7 @@ export default function ContentThoughtTreeV3({
   )
     return (
       <main className={`v3-app-shell ${embedded ? "v3-embedded" : ""}`}>
-        {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
+        {showSyncStatus ? <ProductionSyncStatus /> : null}
         <p>
           Idée introuvable. {onNavigate ? <button type="button" onClick={() => onNavigate({ environment: "idea", projectId: controlledProjectId })}>Retour à la bibliothèque</button> : <a href="/v3">Retour à la bibliothèque</a>}
         </p>
@@ -390,11 +409,41 @@ export default function ContentThoughtTreeV3({
   if (!workspace.hydrated)
     return (
       <main className={`v3-app-shell ${embedded ? "v3-embedded" : ""}`}>
-        {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
+        {showSyncStatus ? <ProductionSyncStatus /> : null}
       </main>
     );
   return (
     <main className={`v3-app-shell ${embedded ? "v3-embedded" : ""}`}>
+      {embedded ? (
+        <StudioContextBarSurface surface="idea">
+          <span className="studio-contextbar-label"><small>IDÉE ACTIVE</small><strong>{state.ideaTitle || "Sans titre"}</strong></span>
+          <label className="studio-contextbar-control studio-contextbar-grow">
+            <span className="sr-only">Changer d’idée active</span>
+            <select
+              className="studio-contextbar-select"
+              aria-label="Idée active"
+              value={state.ideaId}
+              onChange={(event) => {
+                setIdeaId(event.target.value);
+                onNavigate?.({ environment: "idea", projectId: controlledProjectId, ideaId: event.target.value });
+              }}
+            >
+              {workspace.trees
+                .filter((tree) => showArchived || !tree.status.startsWith("Archivée") || tree.ideaId === state.ideaId)
+                .map((tree) => <option key={tree.ideaId} value={tree.ideaId}>{tree.ideaTitle}</option>)}
+            </select>
+          </label>
+          <button type="button" className="studio-contextbar-action" onClick={() => setShowArchived((current) => !current)}>{showArchived ? "Masquer les archives" : "Voir les archives"}</button>
+          <span className="studio-contextbar-spacer" />
+          <button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={createIdea}>＋ Nouvelle idée</button>
+          <details className="studio-contextbar-menu">
+            <summary className="studio-contextbar-action" aria-label="Plus d’actions">Actions <span aria-hidden="true">⌄</span></summary>
+            <div className="studio-contextbar-menu-panel">
+              <button type="button" className="studio-contextbar-menu-action studio-contextbar-danger" onClick={toggleArchive}>{state.status.startsWith("Archivée") ? "Restaurer cette idée" : "Archiver cette idée"}</button>
+            </div>
+          </details>
+        </StudioContextBarSurface>
+      ) : null}
       <header className="v3-topbar">
         <a
           className="v3-brand"
@@ -411,7 +460,7 @@ export default function ContentThoughtTreeV3({
         </a>
         <div className="v3-topbar-links">
           <span className="v3-local-state">
-            <i aria-hidden="true" /> Local · privé
+            <i aria-hidden="true" /> Médias locaux · projet actif
           </span>
           <a href="/v1">V1 Veille</a>
           <a href="/v2">V2 Production</a>
@@ -468,7 +517,7 @@ export default function ContentThoughtTreeV3({
         </aside>
 
         <section className="v3-content">
-          {showSyncStatus ? <ProductionSyncStatus onNavigate={onNavigate} /> : null}
+          {showSyncStatus ? <ProductionSyncStatus /> : null}
           <div className="production-cross-links">
             <label>
               Idée active{" "}
@@ -498,16 +547,7 @@ export default function ContentThoughtTreeV3({
             <button
               type="button"
               onClick={() => {
-                const tree = newThoughtTree(crypto.randomUUID());
-                setState(tree);
-                setIdeaId(tree.ideaId);
-                if (onNavigate) {
-                  onNavigate({
-                    environment: "idea",
-                    projectId: controlledProjectId,
-                    ideaId: tree.ideaId,
-                  });
-                }
+                createIdea();
               }}
             >
               Nouvelle idée
@@ -520,14 +560,7 @@ export default function ContentThoughtTreeV3({
             </button>
             <button
               type="button"
-              onClick={() =>
-                setState({
-                  ...state,
-                  status: state.status.startsWith("Archivée")
-                    ? "À explorer"
-                    : "Archivée",
-                })
-              }
+              onClick={toggleArchive}
             >
               {state.status.startsWith("Archivée")
                 ? "Restaurer cette idée"
@@ -583,13 +616,13 @@ export default function ContentThoughtTreeV3({
                 STUDIO V3 <b>/</b>{" "}
                 {tabs.find((tab) => tab.key === activeTab)?.label.toUpperCase()}
               </p>
-              <h1>
+              <h2>
                 {activeTab === "map"
                   ? "Voir comment une pensée devient un contenu."
                   : activeTab === "production"
                     ? "Préparer la suite dans V2."
                     : tabs.find((tab) => tab.key === activeTab)?.label}
-              </h1>
+              </h2>
               <p>
                 {activeTab === "map"
                   ? "Relier une source, comprendre un mécanisme, transformer l’idée et décider de la prochaine expérience."
