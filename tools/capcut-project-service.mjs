@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 const TIMELINE_FILES = new Set(["draft_content.json", "draft_info.json", "template-2.tmp"]);
 const IGNORED_DIRECTORY_NAMES = new Set([".recycle_bin"]);
@@ -7,7 +8,9 @@ const ROOT_METADATA_FILE = "root_meta_info.json";
 
 function normalizePath(value) {
   if (!value) return "";
-  const normalized = String(value).replaceAll("/", "\\").replace(/[\\]+/g, "\\").replace(/^\\\\\?\\/, "").toLowerCase();
+  let raw = String(value).replaceAll("/", "\\");
+  if (raw.startsWith("\\\\?\\")) raw = raw.slice(4);
+  const normalized = path.win32.normalize(raw).toLowerCase();
   return normalized.length > 3 ? normalized.replace(/[\\]+$/, "") : normalized;
 }
 
@@ -20,32 +23,143 @@ function numeric(value, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function materialIdAliases(material, index) {
+  const aliases = [
+    material?.id,
+    material?.material_id,
+    material?.unique_id,
+    material?.local_id,
+    material?.local_material_id,
+    material?.origin_material_id,
+  ].map((value) => String(value || "").trim()).filter(Boolean);
+  if (aliases.length) return [...new Set(aliases)];
+  const mediaPath = String(material?.path || material?.media_path || "");
+  const mediaName = String(material?.material_name || path.basename(mediaPath));
+  // Some older CapCut drafts omit the material id. Keep every raw entry
+  // addressable while allowing entries with the same physical path to be
+  // grouped later in the inventory.
+  return [`derived-${createHash("sha1").update(`${normalizePath(mediaPath)}|${mediaName}|${index}`).digest("hex").slice(0, 16)}`];
+}
+
+function rawMaterialId(material, index) {
+  return materialIdAliases(material, index)[0];
+}
+
+function mediaGroupId(groupKey) {
+  return `media-group-${createHash("sha1").update(groupKey).digest("hex").slice(0, 20)}`;
+}
+
 function uniqueMaterials(data) {
   const videos = Array.isArray(data?.materials?.videos) ? data.materials.videos : [];
-  const seen = new Set();
-  return videos.map((material) => ({
-    path: String(material?.path || material?.media_path || ""),
-    name: String(material?.material_name || path.basename(String(material?.path || ""))),
-    duration: numeric(material?.duration) / 1_000_000,
-    width: numeric(material?.width),
-    height: numeric(material?.height),
-  })).filter((material) => {
-    const key = `${normalizePath(material.path)}|${material.name}|${material.duration}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return Boolean(material.path || material.name);
+  const groups = new Map();
+  const groupKeyByMaterialId = new Map();
+  const ambiguousMaterialIds = new Set();
+  videos.forEach((material, index) => {
+    const mediaPath = String(material?.path || material?.media_path || "");
+    const mediaName = String(material?.material_name || path.basename(mediaPath));
+    const fileName = path.win32.basename(mediaPath) || path.basename(mediaPath) || mediaName;
+    const normalizedMediaPath = normalizePath(mediaPath);
+    // A path is the only safe physical identity. If CapCut gives us no path,
+    // preserve the raw material as its own group instead of guessing from a
+    // display name, duration or resolution.
+    const materialId = rawMaterialId(material, index);
+    const groupKey = normalizedMediaPath ? `path:${normalizedMediaPath}` : `material:${materialId}`;
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = {
+        mediaId: mediaGroupId(groupKey),
+        path: mediaPath,
+        fileName,
+        name: mediaName,
+        duration: numeric(material?.duration) / 1_000_000,
+        width: numeric(material?.width),
+        height: numeric(material?.height),
+        materialIds: new Set(),
+        occurrences: [],
+        trackIndexes: new Set(),
+      };
+      groups.set(groupKey, group);
+    }
+    for (const alias of materialIdAliases(material, index)) {
+      group.materialIds.add(alias);
+      if (ambiguousMaterialIds.has(alias)) continue;
+      const previousGroupKey = groupKeyByMaterialId.get(alias);
+      if (previousGroupKey && previousGroupKey !== groupKey) {
+        groupKeyByMaterialId.delete(alias);
+        ambiguousMaterialIds.add(alias);
+      } else {
+        groupKeyByMaterialId.set(alias, groupKey);
+      }
+    }
   });
+
+  for (const [trackIndex, track] of (Array.isArray(data?.tracks) ? data.tracks : []).entries()) {
+    if (String(track?.type || "") !== "video") continue;
+    for (const [segmentIndex, segment] of (Array.isArray(track?.segments) ? track.segments : []).entries()) {
+      const materialId = String(segment?.material_id || "").trim();
+      if (!materialId || ambiguousMaterialIds.has(materialId)) continue;
+      const group = groups.get(groupKeyByMaterialId.get(materialId));
+      if (!group) continue;
+      const targetStart = numeric(segment?.target_timerange?.start) / 1_000_000;
+      const targetDuration = numeric(segment?.target_timerange?.duration) / 1_000_000;
+      if (targetDuration <= 0) continue;
+      const sourceStart = numeric(segment?.source_timerange?.start) / 1_000_000;
+      const sourceDuration = numeric(segment?.source_timerange?.duration) / 1_000_000;
+      group.trackIndexes.add(trackIndex);
+      group.occurrences.push({
+        materialId,
+        trackId: String(track?.id || trackIndex),
+        segmentId: String(segment?.id || segment?.segment_id || segmentIndex),
+        trackIndex,
+        segmentIndex,
+        sourceStart,
+        sourceDuration,
+        targetStart,
+        targetDuration,
+      });
+    }
+  }
+
+  return [...groups.values()]
+    .map((group) => ({
+      mediaId: group.mediaId,
+      path: group.path,
+      fileName: group.fileName,
+      name: group.name,
+      duration: group.duration,
+      width: group.width,
+      height: group.height,
+      materialIds: [...group.materialIds],
+      occurrenceCount: group.occurrences.length,
+      trackIndexes: [...group.trackIndexes].sort((a, b) => a - b),
+      occurrences: group.occurrences.sort((a, b) => a.targetStart - b.targetStart || a.trackIndex - b.trackIndex || a.segmentIndex - b.segmentIndex),
+    }))
+    .filter((material) => Boolean(material.path || material.name))
+    .sort((a, b) => b.occurrenceCount - a.occurrenceCount || a.fileName.localeCompare(b.fileName, "fr") || a.mediaId.localeCompare(b.mediaId));
 }
 
 function timelineMappings(data) {
-  const materials = new Map((Array.isArray(data?.materials?.videos) ? data.materials.videos : []).map((material) => [String(material?.id || ""), String(material?.path || material?.media_path || "")]));
+  const materials = new Map();
+  const ambiguousMaterialIds = new Set();
+  for (const [index, material] of (Array.isArray(data?.materials?.videos) ? data.materials.videos : []).entries()) {
+    const mediaPath = String(material?.path || material?.media_path || "");
+    for (const alias of materialIdAliases(material, index)) {
+      if (ambiguousMaterialIds.has(alias)) continue;
+      if (materials.has(alias) && normalizePath(materials.get(alias)) !== normalizePath(mediaPath)) {
+        materials.delete(alias);
+        ambiguousMaterialIds.add(alias);
+      } else {
+        materials.set(alias, mediaPath);
+      }
+    }
+  }
   return (Array.isArray(data?.tracks) ? data.tracks : []).map((track, index) => ({
     index,
     id: String(track?.id || index),
     type: String(track?.type || "unknown"),
     segments: (Array.isArray(track?.segments) ? track.segments : []).map((segment) => ({
       materialId: String(segment?.material_id || ""),
-      materialPath: materials.get(String(segment?.material_id || "")) || "",
+      materialPath: ambiguousMaterialIds.has(String(segment?.material_id || "")) ? "" : materials.get(String(segment?.material_id || "")) || "",
       targetStart: numeric(segment?.target_timerange?.start) / 1_000_000,
       targetDuration: numeric(segment?.target_timerange?.duration) / 1_000_000,
       sourceStart: numeric(segment?.source_timerange?.start) / 1_000_000,
@@ -212,14 +326,29 @@ export function matchSourceToCapcut(source, projects) {
   };
 }
 
-export function mapSourceRangesToTimeline(project, sourceRanges, materialPath = "", preferredTrackIndex = null) {
+export function findCapcutMedia(project, mediaId) {
+  const requested = String(mediaId || "").trim();
+  if (!requested) return null;
+  const materials = Array.isArray(project?.materials) ? project.materials : [];
+  const canonical = materials.find((material) => String(material?.mediaId || "") === requested);
+  if (canonical) return canonical;
+  const legacyMatches = materials.filter((material) => Array.isArray(material?.materialIds) && material.materialIds.some((id) => String(id) === requested));
+  return legacyMatches.length === 1 ? legacyMatches[0] : null;
+}
+
+function videoTrackCandidates(project, materialPath = "") {
   const normalizedMaterialPath = normalizePath(materialPath);
   const videoTracks = (project.timelineMappings || []).filter((track) => track.type === "video");
   const materialTracks = normalizedMaterialPath
     ? videoTracks.filter((track) => track.segments.some((segment) => normalizePath(segment.materialPath) === normalizedMaterialPath))
     : videoTracks;
-  const candidates = materialTracks.length ? materialTracks : videoTracks;
-  const sourceOverlap = (track) => track.segments.reduce((total, segment) => {
+  // Once a physical source path is known, never map it onto an unrelated
+  // video track just because the exact source was not found there.
+  return { normalizedMaterialPath, videoTracks, candidates: normalizedMaterialPath ? materialTracks : videoTracks };
+}
+
+function sourceOverlap(track, sourceRanges, normalizedMaterialPath) {
+  return track.segments.reduce((total, segment) => {
     if (!segment.sourceDuration || (normalizedMaterialPath && normalizePath(segment.materialPath) !== normalizedMaterialPath)) return total;
     const sourceStart = segment.sourceStart;
     const sourceEnd = sourceStart + segment.sourceDuration;
@@ -229,14 +358,35 @@ export function mapSourceRangesToTimeline(project, sourceRanges, materialPath = 
       return sum + Math.max(0, overlapEnd - overlapStart);
     }, 0);
   }, 0);
-  const preferredTrack = (preferredTrackIndex !== null && preferredTrackIndex !== undefined
-    ? candidates.find((track) => track.index === Number(preferredTrackIndex))
-    : null)
-    || [...candidates].sort((a, b) => sourceOverlap(b) - sourceOverlap(a))[0]
-    || videoTracks[0];
-  if (!preferredTrack) return { trackIndex: null, ranges: [] };
+}
+
+function mergeTimelineRanges(ranges, fps) {
+  const sorted = [...ranges].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged = [];
+  for (const range of sorted) {
+    if (!merged.length || range.start > merged.at(-1).end + 0.001) merged.push({ ...range });
+    else merged.at(-1).end = Math.max(merged.at(-1).end, range.end);
+  }
+
+  // CapCut edits on frame boundaries. A mapped overlap shorter than one frame
+  // would otherwise become an invalid start == end range in the adapter.
+  const frameAligned = merged.map((range) => {
+    const startFrame = Math.floor(range.start * fps + 0.5);
+    const endFrame = Math.floor(range.end * fps + 0.5);
+    return { start: startFrame / fps, end: endFrame / fps };
+  }).filter((range) => range.end > range.start);
+
+  const alignedMerged = [];
+  for (const range of frameAligned) {
+    if (!alignedMerged.length || range.start > alignedMerged.at(-1).end) alignedMerged.push({ ...range });
+    else alignedMerged.at(-1).end = Math.max(alignedMerged.at(-1).end, range.end);
+  }
+  return alignedMerged;
+}
+
+function mapRangesOnTrack(track, sourceRanges, normalizedMaterialPath, fps) {
   const ranges = [];
-  for (const segment of preferredTrack.segments) {
+  for (const segment of track.segments) {
     if (!segment.sourceDuration || (normalizedMaterialPath && normalizePath(segment.materialPath) !== normalizedMaterialPath)) continue;
     const sourceStart = segment.sourceStart;
     const sourceEnd = sourceStart + segment.sourceDuration;
@@ -251,30 +401,32 @@ export function mapSourceRangesToTimeline(project, sourceRanges, materialPath = 
       });
     }
   }
-  ranges.sort((a, b) => a.start - b.start);
-  const merged = [];
-  for (const range of ranges) {
-    if (!merged.length || range.start > merged.at(-1).end + 0.001) merged.push({ ...range });
-    else merged[merged.length - 1].end = Math.max(merged.at(-1).end, range.end);
-  }
+  return mergeTimelineRanges(ranges, fps);
+}
 
-  // CapCut edits on frame boundaries. The Python adapter rounds both ends to
-  // the nearest frame, so a mapped overlap shorter than one frame would turn
-  // into an invalid `start == end` range during the preflight. Quantize here
-  // and discard only overlaps that cannot cover a complete editable frame.
+export function mapSourceRangesToTimelines(project, sourceRanges, materialPath = "") {
+  const { normalizedMaterialPath, candidates } = videoTrackCandidates(project, materialPath);
   const fps = numeric(project?.fps, 30);
-  const frameAligned = merged.map((range) => {
-    const startFrame = Math.floor(range.start * fps + 0.5);
-    const endFrame = Math.floor(range.end * fps + 0.5);
-    return { start: startFrame / fps, end: endFrame / fps };
-  }).filter((range) => range.end > range.start);
+  const trackMappings = candidates.map((track) => ({
+    trackIndex: track.index,
+    sourceOverlap: sourceOverlap(track, sourceRanges, normalizedMaterialPath),
+    ranges: mapRangesOnTrack(track, sourceRanges, normalizedMaterialPath, fps),
+  })).filter((mapping) => mapping.ranges.length);
+  return {
+    trackIndex: trackMappings[0]?.trackIndex ?? null,
+    trackIndexes: trackMappings.map((mapping) => mapping.trackIndex),
+    trackMappings,
+    ranges: mergeTimelineRanges(trackMappings.flatMap((mapping) => mapping.ranges), fps),
+  };
+}
 
-  const alignedMerged = [];
-  for (const range of frameAligned) {
-    if (!alignedMerged.length || range.start > alignedMerged.at(-1).end) alignedMerged.push({ ...range });
-    else alignedMerged[alignedMerged.length - 1].end = Math.max(alignedMerged.at(-1).end, range.end);
-  }
-  return { trackIndex: preferredTrack.index, ranges: alignedMerged };
+export function mapSourceRangesToTimeline(project, sourceRanges, materialPath = "", preferredTrackIndex = null) {
+  const mapped = mapSourceRangesToTimelines(project, sourceRanges, materialPath);
+  const selected = (preferredTrackIndex !== null && preferredTrackIndex !== undefined
+    ? mapped.trackMappings.find((mapping) => mapping.trackIndex === Number(preferredTrackIndex))
+    : null)
+    || [...mapped.trackMappings].sort((a, b) => b.sourceOverlap - a.sourceOverlap)[0];
+  return { trackIndex: selected?.trackIndex ?? null, ranges: selected?.ranges || [] };
 }
 
 export function capcutProjectSummary(project) {

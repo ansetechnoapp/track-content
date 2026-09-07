@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent, MutableRefObject } from "react";
@@ -18,8 +18,10 @@ import {
   type DraftStatus,
   type IdeaDraft,
 } from "../domain/idea-draft";
-import { ideaDraftStore, useIdeaDraftStore } from "../features/ideas/idea-draft-store";
-import { productionWorkspace, useProductionWorkspace } from "../features/production/workspace-store";
+import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { acceptIdeaDraft, createIdeaDraft, flushIdeaDrafts, importIdeaDrafts, mergeIdeaDrafts, promoteIdeaDraft, retryIdeaDraftCache, saveIdeaDraft } from "../store/idea-drafts-thunks";
+import { attachIdeaDraftFile, readIdeaDraftFile, readIdeaDraftSnapshots, removeIdeaDraftFile } from "../store/idea-draft-files";
+import { acceptTree } from "../store/workspace-thunks";
 import { StudioContextBarSurface } from "./studio-context-bar";
 import type { StudioRoute } from "../features/studio/studio-session";
 
@@ -137,8 +139,9 @@ export default function IdeaDraftsInbox({
   draftId?: string;
   onNavigate?: (next: Partial<StudioRoute>) => void;
 }) {
-  const store = useIdeaDraftStore();
-  const workspace = useProductionWorkspace();
+  const dispatch = useAppDispatch();
+  const store = useAppSelector((state) => state.ideaDrafts);
+  const workspace = useAppSelector((state) => state.workspace);
   const [editing, setEditing] = useState<IdeaDraft | null>(null);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<DraftStatus | "all" | "trash">("all");
@@ -154,11 +157,36 @@ export default function IdeaDraftsInbox({
   const [previewAttachment, setPreviewAttachment] = useState<{ name: string; url: string; mime: string } | null>(null);
   const [importing, setImporting] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const editingRef = useRef<IdeaDraft | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
   const draggedId = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const importInput = useRef<HTMLInputElement | null>(null);
   const searchInput = useRef<HTMLInputElement | null>(null);
   const undoStack = useRef<IdeaDraft[]>([]);
+
+  const saveDraft = useCallback((draft: IdeaDraft) => {
+    void dispatch(saveIdeaDraft(draft));
+  }, [dispatch]);
+
+  useEffect(() => {
+    editingRef.current = editing;
+  }, [editing]);
+
+  useEffect(() => {
+    previewUrlRef.current = previewAttachment?.url || null;
+  }, [previewAttachment]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimer.current) {
+        clearTimeout(saveTimer.current);
+        saveTimer.current = undefined;
+      }
+      if (editingRef.current) saveDraft(editingRef.current);
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    };
+  }, [saveDraft]);
 
   useEffect(() => {
     if (!draftId) return;
@@ -168,11 +196,6 @@ export default function IdeaDraftsInbox({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (draft && editing?.draftId !== draft.draftId) setEditing(safeClone(draft));
   }, [draftId, editing?.draftId, store.drafts]);
-
-  useEffect(() => () => {
-    if (saveTimer.current && editing) ideaDraftStore.save(editing);
-    if (previewAttachment) URL.revokeObjectURL(previewAttachment.url);
-  }, [editing, previewAttachment]);
 
   useEffect(() => {
     function focusSearch(event: globalThis.KeyboardEvent) {
@@ -235,8 +258,11 @@ export default function IdeaDraftsInbox({
   }
 
   function saveNow(draft: IdeaDraft) {
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    ideaDraftStore.save(draft);
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = undefined;
+    }
+    saveDraft(draft);
   }
 
   function mutateEditor(recipe: (draft: IdeaDraft) => IdeaDraft) {
@@ -245,21 +271,24 @@ export default function IdeaDraftsInbox({
       undoStack.current = [safeClone(current), ...undoStack.current].slice(0, 50);
       const next = parseIdeaDraft(recipe(current));
       if (saveTimer.current) clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(() => ideaDraftStore.save(next), 350);
+      saveTimer.current = setTimeout(() => {
+        saveTimer.current = undefined;
+        saveDraft(next);
+      }, 350);
       return next;
     });
   }
 
-  function createDraft(template: "blank" | "video" | "observation" | "source") {
-    const draft = ideaDraftStore.create(template);
+  async function createDraft(template: "blank" | "video" | "observation" | "source") {
+    const { draft } = await dispatch(createIdeaDraft(template)).unwrap();
     openDraft(draft);
     setTemplateOpen(false);
   }
 
-  function duplicateDraft(draft: IdeaDraft) {
-    const next = ideaDraftStore.create("blank");
+  async function duplicateDraft(draft: IdeaDraft) {
+    const { draft: next } = await dispatch(createIdeaDraft("blank")).unwrap();
     const duplicate = parseIdeaDraft({ ...safeClone(draft), ...next, title: `${draft.title} · copie`, status: "brut", promotedIdeaId: null, mergedIntoDraftId: null, archivedAt: null, deletedAt: null, revision: 0 });
-    ideaDraftStore.save(duplicate);
+    saveDraft(duplicate);
     openDraft(duplicate);
     setMessage("Copie créée.");
   }
@@ -269,18 +298,18 @@ export default function IdeaDraftsInbox({
       setMessage(draft.status === "brut" ? "Passe d’abord la carte en « À mettre au propre » avant de l’archiver." : "Ajoute du contenu avant d’archiver cette carte.");
       return;
     }
-    ideaDraftStore.save(parseIdeaDraft({ ...draft, status: "archivee", archivedAt: new Date().toISOString() }));
+    saveDraft(parseIdeaDraft({ ...draft, status: "archivee", archivedAt: new Date().toISOString() }));
     setMessage(`« ${draft.title || "Sans titre"} » a été archivée. Utilise « Voir archives » pour la retrouver.`);
   }
 
   function moveDraftToTrash(draft: IdeaDraft) {
     if (draft.deletedAt) return;
-    ideaDraftStore.save(parseIdeaDraft({ ...draft, deletedAt: new Date().toISOString() }));
+    saveDraft(parseIdeaDraft({ ...draft, deletedAt: new Date().toISOString() }));
     setMessage(`« ${draft.title || "Sans titre"} » a été placée dans la corbeille. Ouvre « Corbeille » puis « Restaurer » pour l’annuler.`);
   }
 
   function restoreDraft(draft: IdeaDraft) {
-    ideaDraftStore.save(parseIdeaDraft({ ...draft, status: "a_developper", archivedAt: null, deletedAt: null }));
+    saveDraft(parseIdeaDraft({ ...draft, status: "a_developper", archivedAt: null, deletedAt: null }));
     setMessage(`« ${draft.title || "Sans titre"} » a été restaurée dans les cartes actives.`);
   }
 
@@ -290,8 +319,8 @@ export default function IdeaDraftsInbox({
     if (!target) return;
     const currentPosition = draft.position;
     const targetPosition = target.position;
-    ideaDraftStore.save(parseIdeaDraft({ ...draft, position: targetPosition }));
-    ideaDraftStore.save(parseIdeaDraft({ ...target, position: currentPosition }));
+    saveDraft(parseIdeaDraft({ ...draft, position: targetPosition }));
+    saveDraft(parseIdeaDraft({ ...target, position: currentPosition }));
   }
 
   function toggleSelected(id: string) {
@@ -301,14 +330,15 @@ export default function IdeaDraftsInbox({
   async function mergeSelected() {
     if (selectedIds.length < 2) return;
     const expectedRevisions = Object.fromEntries(selectedIds.map((id) => [id, store.drafts.find((draft) => draft.draftId === id)?.revision ?? -1]));
-    const response = await fetch(`/api/idea-drafts/${encodeURIComponent(selectedIds[0])}/merge`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: selectedIds, expectedRevisions, requestId: crypto.randomUUID() }) });
-    const body = (await response.json()) as { draft?: unknown; error?: string };
-    if (!response.ok || !body.draft) { setMessage(body.error || "Fusion impossible."); return; }
-    const merged = parseIdeaDraft(body.draft);
-    ideaDraftStore.accept(merged);
-    setSelectedIds([]);
-    openDraft(merged);
-    setMessage("Cartes fusionnées dans une nouvelle carte.");
+    try {
+      const merged = await dispatch(mergeIdeaDrafts({ draftId: selectedIds[0], ids: selectedIds, expectedRevisions })).unwrap();
+      await dispatch(acceptIdeaDraft(merged)).unwrap();
+      setSelectedIds([]);
+      openDraft(merged);
+      setMessage("Cartes fusionnées dans une nouvelle carte.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Fusion impossible.");
+    }
   }
 
   async function promote() {
@@ -316,14 +346,12 @@ export default function IdeaDraftsInbox({
     setSaving(true);
     try {
       saveNow(editing);
-      await ideaDraftStore.flush();
-      const latest = ideaDraftStore.get().drafts.find((draft) => draft.draftId === editing.draftId) || editing;
+      const latestState = await dispatch(flushIdeaDrafts()).unwrap();
+      const latest = latestState.drafts.find((draft) => draft.draftId === editing.draftId) || editing;
       setEditing(latest);
-      const response = await fetch(`/api/idea-drafts/${encodeURIComponent(latest.draftId)}/promote`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedRevision: latest.revision, requestId: crypto.randomUUID() }) });
-      const body = (await response.json()) as { draft?: unknown; tree?: import("../domain/thought-tree").ThoughtTree; error?: string };
-      if (!response.ok || !body.draft || !body.tree) throw new Error(body.error || "Transformation impossible.");
-      ideaDraftStore.accept(parseIdeaDraft(body.draft));
-      if (body.tree) productionWorkspace.acceptTree(body.tree);
+      const body = await dispatch(promoteIdeaDraft({ draftId: latest.draftId, expectedRevision: latest.revision })).unwrap();
+      await dispatch(acceptIdeaDraft(body.draft)).unwrap();
+      await dispatch(acceptTree(body.tree)).unwrap();
       setMessage("Carte transformée en idée. Le brouillon reste conservé.");
       setEditing(null);
       onNavigate?.({ environment: "idea", ideaId: body.tree.ideaId, draftId: "" });
@@ -364,13 +392,16 @@ export default function IdeaDraftsInbox({
     try {
       const format = file.name.toLocaleLowerCase().endsWith(".md") ? "md" : "json";
       const content = await file.text();
-      let response: Response | null = null;
       try {
-        response = await fetch("/api/idea-drafts/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ format, content, requestId: crypto.randomUUID() }) });
-      } catch {
-        response = null;
+        const imported = await dispatch(importIdeaDrafts({ format, content })).unwrap();
+        for (const draft of imported) await dispatch(acceptIdeaDraft(draft)).unwrap();
+        setMessage(`${imported.length} carte(s) importée(s).`);
+        return;
+      } catch (error) {
+        const status = error instanceof Error && "status" in error ? (error as Error & { status?: unknown }).status : undefined;
+        if (typeof status === "number" && status !== 503) throw error;
       }
-      if (!response || response.status === 503) {
+      {
         const rawDrafts = format === "md"
           ? content.split(/\n\n---\n\n(?=---\n)/).filter(Boolean).map((chunk) => markdownToIdeaDraft(chunk))
           : (() => {
@@ -380,14 +411,10 @@ export default function IdeaDraftsInbox({
               return [parseIdeaDraft(parsed)];
             })();
         const localDrafts = rawDrafts.map((draft) => parseIdeaDraft({ ...draft, draftId: `import-${crypto.randomUUID()}`, revision: 0, promotedIdeaId: null, mergedIntoDraftId: null, archivedAt: null, deletedAt: null }));
-        localDrafts.forEach((draft) => ideaDraftStore.save(draft));
+        localDrafts.forEach(saveDraft);
         setMessage(`${localDrafts.length} carte(s) importée(s) localement · synchronisation en attente.`);
         return;
       }
-      const body = (await response.json()) as { drafts?: unknown[]; error?: string };
-      if (!response.ok || !Array.isArray(body.drafts)) throw new Error(body.error || "Import impossible.");
-      body.drafts.forEach((draft) => ideaDraftStore.accept(parseIdeaDraft(draft)));
-      setMessage(`${body.drafts.length} carte(s) importée(s).`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Import impossible.");
     } finally {
@@ -402,7 +429,7 @@ export default function IdeaDraftsInbox({
     if (!sourceId || sourceId === target.draftId) return;
     const source = store.drafts.find((draft) => draft.draftId === sourceId);
     if (!source) return;
-    ideaDraftStore.save(parseIdeaDraft({ ...source, position: target.position - 0.5 }));
+    saveDraft(parseIdeaDraft({ ...source, position: target.position - 0.5 }));
     setSortMode("manual");
   }
 
@@ -451,13 +478,13 @@ export default function IdeaDraftsInbox({
       {selectedIds.length > 0 ? <div className="idea-drafts-selection" role="status"><strong>{selectedIds.length} sélectionnée{selectedIds.length > 1 ? "s" : ""}</strong><button type="button" onClick={() => void mergeSelected()} disabled={selectedIds.length < 2}>Fusionner</button>{status === "trash" ? <button type="button" onClick={() => { selectedIds.forEach((id) => { const draft = store.drafts.find((item) => item.draftId === id); if (draft) restoreDraft(draft); }); setSelectedIds([]); }}>Restaurer</button> : <button type="button" onClick={() => { selectedIds.forEach((id) => { const draft = store.drafts.find((item) => item.draftId === id); if (draft) archiveDraft(draft); }); setSelectedIds([]); }}>Archiver</button>}<button type="button" onClick={() => setSelectedIds([])}>Annuler</button></div> : null}
 
       {store.phase === "offline" ? <div className="idea-drafts-status idea-drafts-status-offline" role="status">Mode hors ligne · les cartes restent dans ce navigateur. {store.error}</div> : null}
-      {store.cacheError ? <div className="idea-drafts-status idea-drafts-status-cache" role="status"><span>{store.cacheRepairing ? "Copie locale en réparation" : "Copie locale limitée"} · D1 reste accessible.</span><small>{store.cacheError.includes("autre onglet") ? "Ferme l’ancien onglet Track Content Studio ou recharge-le, puis une nouvelle tentative sera faite automatiquement." : "Les cartes restent visibles et la synchronisation D1 continue. Une nouvelle tentative sera faite automatiquement."}</small><button type="button" onClick={() => void ideaDraftStore.retryLocalCache()}>Réessayer maintenant</button></div> : null}
+      {store.cacheError ? <div className="idea-drafts-status idea-drafts-status-cache" role="status"><span>{store.cacheRepairing ? "Copie locale en réparation" : "Copie locale limitée"} · D1 reste accessible.</span><small>{store.cacheError.includes("autre onglet") ? "Ferme l’ancien onglet Track Content Studio ou recharge-le, puis une nouvelle tentative sera faite automatiquement." : "Les cartes restent visibles et la synchronisation D1 continue. Une nouvelle tentative sera faite automatiquement."}</small><button type="button" onClick={() => void dispatch(retryIdeaDraftCache())}>Réessayer maintenant</button></div> : null}
       {store.phase === "conflict" ? <div className="idea-drafts-status idea-drafts-status-conflict" role="alert">Une carte a été modifiée dans un autre onglet. Ouvre-la pour choisir la version locale ou distante.</div> : null}
-      {!store.hydrated ? <div className="idea-drafts-empty"><strong>Ouverture de la boîte de brouillons…</strong><span>Les cartes existantes vont apparaître ici.</span></div> : visibleDrafts.length === 0 ? <div className="idea-drafts-empty"><strong>{status === "trash" ? (query ? "Aucune carte ne correspond." : "La corbeille est vide.") : query ? "Aucune carte ne correspond." : "Aucun brouillon pour le moment."}</strong><span>{status === "trash" ? (query ? "Essaie un autre mot ou réinitialise le filtre." : "Les cartes placées ici pourront être restaurées à tout moment.") : query ? "Essaie un autre mot ou réinitialise le filtre." : "Crée une carte et dépose ta première idée sans la forcer dans un angle."}</span>{status === "trash" ? <button type="button" className="idea-drafts-primary" onClick={() => setStatus("all")}>Retourner aux cartes</button> : <button type="button" className="idea-drafts-primary" onClick={() => createDraft("blank")}>Créer une carte</button>}</div> : <div className={`idea-drafts-grid density-${density}`} role="list" aria-label="Cartes de brouillon">{listedDrafts.map((draft) => <DraftCard key={draft.draftId} draft={draft} allDrafts={store.drafts} selected={selectedIds.includes(draft.draftId)} onSelect={() => toggleSelected(draft.draftId)} onOpen={() => openDraft(draft)} onDuplicate={() => duplicateDraft(draft)} onArchive={() => archiveDraft(draft)} onRestore={() => restoreDraft(draft)} onTrash={() => moveDraftToTrash(draft)} onMove={(direction) => moveDraft(draft, direction)} onDragStart={() => { draggedId.current = draft.draftId; }} onDrop={(event) => dropDraft(event, draft)} />)}</div>}
+      {!store.hydrated ? <div className="idea-drafts-empty"><strong>Ouverture de la boîte de brouillons…</strong><span>Les cartes existantes vont apparaître ici.</span></div> : visibleDrafts.length === 0 ? <div className="idea-drafts-empty"><strong>{status === "trash" ? (query ? "Aucune carte ne correspond." : "La corbeille est vide.") : query ? "Aucune carte ne correspond." : "Aucun brouillon pour le moment."}</strong><span>{status === "trash" ? (query ? "Essaie un autre mot ou réinitialise le filtre." : "Les cartes placées ici pourront être restaurées à tout moment.") : query ? "Essaie un autre mot ou réinitialise le filtre." : "Crée une carte et dépose ta première idée sans la forcer dans un angle."}</span>{status === "trash" ? <button type="button" className="idea-drafts-primary" onClick={() => setStatus("all")}>Retourner aux cartes</button> : <button type="button" className="idea-drafts-primary" onClick={() => createDraft("blank")}>Créer une carte</button>}</div> : <div className={`idea-drafts-grid density-${density}`} role="list" aria-label="Cartes de brouillon">{listedDrafts.map((draft) => <DraftCard key={draft.draftId} draft={draft} allDrafts={store.drafts} selected={selectedIds.includes(draft.draftId)} onSelect={() => toggleSelected(draft.draftId)} onOpen={() => openDraft(draft)} onDuplicate={() => duplicateDraft(draft)} onArchive={() => archiveDraft(draft)} onRestore={() => restoreDraft(draft)} onTrash={() => moveDraftToTrash(draft)} onMove={(direction) => moveDraft(draft, direction)} onTogglePin={() => saveDraft(parseIdeaDraft({ ...draft, pinned: !draft.pinned }))} onDragStart={() => { draggedId.current = draft.draftId; }} onDrop={(event) => dropDraft(event, draft)} />)}</div>}
       {visibleDrafts.length > visibleLimit ? <button type="button" className="idea-drafts-load-more" onClick={() => setVisibleLimit((current) => current + 48)}>Afficher {Math.min(48, visibleDrafts.length - visibleLimit)} cartes supplémentaires</button> : null}
       <footer className="idea-drafts-footer"><span>Autosauvegarde locale + synchronisation D1 des cartes</span><span>{store.pending ? `${store.pending} modification${store.pending > 1 ? "s" : ""} en attente` : store.phase === "synced" ? "Toutes les cartes sont enregistrées" : ""}</span></footer>
 
-      {editing && typeof document !== "undefined" ? createPortal(<DraftEditor draft={editing} saving={saving || store.phase === "saving"} editorMode={editorMode} setEditorMode={setEditorMode} projects={workspace.projects} onChange={mutateEditor} onClose={closeEditor} onSave={() => saveNow(editing)} onPromote={() => void promote()} onCopy={(content, message) => void copyContent(content, message)} onExport={exportDraft} fileInput={fileInput} previewAttachment={previewAttachment} setPreviewAttachment={setPreviewAttachment} onAttach={async (file) => { try { const next = await ideaDraftStore.attachFile(editing, file); setEditing(next); setMessage("Pièce jointe ajoutée localement."); } catch (error) { setMessage(error instanceof Error ? error.message : "Pièce jointe refusée."); } }} onRemoveAttachment={async (id) => { const next = await ideaDraftStore.removeFile(editing, id); setEditing(next); }} onUndo={() => { const previous = undoStack.current.shift(); if (previous) { setEditing(previous); saveNow(previous); } }} onSnapshots={async () => { const snapshots = await ideaDraftStore.snapshots(editing.draftId); if (snapshots[0]) { setEditing(snapshots[0]); setMessage(`Version du ${formatDate(snapshots[0].updatedAt)} restaurée.`); } }} notice={notice} />, document.querySelector<HTMLElement>(".studio-shell") || document.body) : null}
+      {editing && typeof document !== "undefined" ? createPortal(<DraftEditor draft={editing} saving={saving || store.phase === "saving"} editorMode={editorMode} setEditorMode={setEditorMode} projects={workspace.projects} onChange={mutateEditor} onClose={closeEditor} onSave={() => saveNow(editing)} onPromote={() => void promote()} onCopy={(content, message) => void copyContent(content, message)} onExport={exportDraft} fileInput={fileInput} previewAttachment={previewAttachment} setPreviewAttachment={setPreviewAttachment} onAttach={async (file) => { try { const next = await attachIdeaDraftFile(editing, file); setEditing(next); setMessage("Pièce jointe ajoutée localement."); } catch (error) { setMessage(error instanceof Error ? error.message : "Pièce jointe refusée."); } }} onRemoveAttachment={async (id) => { const next = await removeIdeaDraftFile(editing, id); setEditing(next); }} onUndo={() => { const previous = undoStack.current.shift(); if (previous) { setEditing(previous); saveNow(previous); } }} onSnapshots={async () => { const snapshots = await readIdeaDraftSnapshots(editing.draftId); if (snapshots[0]) { setEditing(snapshots[0]); setMessage(`Version du ${formatDate(snapshots[0].updatedAt)} restaurée.`); } }} notice={notice} />, document.querySelector<HTMLElement>(".studio-shell") || document.body) : null}
       {notice && !editing ? <div className="idea-drafts-toast" role="status">{notice}</div> : null}
     </main>
   );
@@ -474,6 +501,7 @@ function DraftCard({
   onRestore,
   onTrash,
   onMove,
+  onTogglePin,
   onDragStart,
   onDrop,
 }: {
@@ -487,6 +515,7 @@ function DraftCard({
   onRestore: () => void;
   onTrash: () => void;
   onMove: (direction: -1 | 1) => void;
+  onTogglePin: () => void;
   onDragStart: () => void;
   onDrop: (event: DragEvent<HTMLElement>) => void;
 }) {
@@ -498,7 +527,7 @@ function DraftCard({
   // keep the individual commands discoverable to assistive technology.
   // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex
   return <article className={`idea-draft-card ${draft.pinned ? "is-pinned" : ""} ${selected ? "is-selected" : ""} ${inTrash ? "is-deleted" : ""}`} role="listitem" tabIndex={0} draggable={!inTrash} onDragStart={onDragStart} onDragOver={(event) => event.preventDefault()} onDrop={onDrop} onKeyDown={(event: KeyboardEvent<HTMLElement>) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(); } }}>
-    <div className="idea-draft-card-top"><label className="idea-draft-check"><input type="checkbox" checked={selected} onChange={onSelect} aria-label={`Sélectionner ${title}`} /><span /></label><span className={`idea-draft-status ${inTrash ? "status-trash" : `status-${draft.status}`}`}>{inTrash ? "Dans la corbeille" : STATUS_LABELS[draft.status]}</span><button type="button" className="idea-draft-pin" onClick={() => ideaDraftStore.save(parseIdeaDraft({ ...draft, pinned: !draft.pinned }))} aria-label={draft.pinned ? "Désépingler la carte" : "Épingler la carte"}>{draft.pinned ? "★" : "☆"}</button></div>
+    <div className="idea-draft-card-top"><label className="idea-draft-check"><input type="checkbox" checked={selected} onChange={onSelect} aria-label={`Sélectionner ${title}`} /><span /></label><span className={`idea-draft-status ${inTrash ? "status-trash" : `status-${draft.status}`}`}>{inTrash ? "Dans la corbeille" : STATUS_LABELS[draft.status]}</span><button type="button" className="idea-draft-pin" onClick={onTogglePin} aria-label={draft.pinned ? "Désépingler la carte" : "Épingler la carte"}>{draft.pinned ? "★" : "☆"}</button></div>
     <button type="button" className="idea-draft-card-open" onClick={onOpen}><span className="idea-draft-card-index">{draft.attachments.length ? `${draft.attachments.length} fichier${draft.attachments.length > 1 ? "s" : ""}` : formatDate(draft.updatedAt)}</span><strong>{title}</strong><span className="idea-draft-card-description">{draft.description || draft.bodyMarkdown.replace(/[#*_>`]/g, "").slice(0, 160) || "Carte encore vide : ouvre-la pour commencer."}</span></button>
     {draft.sources.length ? <div className="idea-draft-card-source"><span aria-hidden="true">↗</span><span>{draft.sources[0].title || draft.sources[0].url || "Source"}</span>{draft.sources.length > 1 ? <b>+{draft.sources.length - 1}</b> : null}</div> : <div className="idea-draft-card-source is-empty"><span aria-hidden="true">—</span><span>Aucune source liée</span></div>}
     {draft.tags.length ? <div className="idea-draft-card-tags">{draft.tags.slice(0, 3).map((tag) => <span key={tag}>#{tag}</span>)}{draft.tags.length > 3 ? <span>+{draft.tags.length - 3}</span> : null}</div> : null}
@@ -777,7 +806,7 @@ function DraftEditor({
   }
 
   async function previewFile(attachment: IdeaDraft["attachments"][number]) {
-    const file = await ideaDraftStore.readFile(draft, attachment.id);
+    const file = await readIdeaDraftFile(draft, attachment.id);
     if (!file) return;
     if (previewAttachment) URL.revokeObjectURL(previewAttachment.url);
     setPreviewAttachment({ name: attachment.name, mime: attachment.mime, url: URL.createObjectURL(file) });
@@ -816,7 +845,7 @@ function DraftEditor({
       {editorMode === "write" ? <textarea className="idea-draft-markdown-input" value={draft.bodyMarkdown} onChange={(event) => onChange((current) => ({ ...current, bodyMarkdown: event.target.value }))} placeholder="# Mon intuition\n\nÉcris ici tout ce que tu veux conserver…" aria-label="Contenu Markdown de la carte" /> : <div className="idea-draft-markdown-preview" dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(draft.bodyMarkdown || "Aucun contenu à prévisualiser.") }} />}
       <section className="idea-draft-sources-editor"><div className="idea-draft-section-heading"><div><span>SOURCES</span><h3>{draft.sources.length} source{draft.sources.length > 1 ? "s" : ""}</h3></div><button type="button" onClick={addSource}>+ Ajouter une source</button></div>{draft.sources.map((source) => <div className="idea-draft-source-editor" key={source.id}><input value={source.title} onChange={(event) => onChange((current) => ({ ...current, sources: current.sources.map((item) => item.id === source.id ? { ...item, title: event.target.value } : item) }))} placeholder="Titre de la source" /><input value={source.url} onChange={(event) => onChange((current) => ({ ...current, sources: current.sources.map((item) => item.id === source.id ? { ...item, url: event.target.value } : item) }))} placeholder="https://…" inputMode="url" /><select value={source.role} onChange={(event) => onChange((current) => ({ ...current, sources: current.sources.map((item) => item.id === source.id ? { ...item, role: event.target.value as DraftSourceRole } : item) }))}>{Object.entries(ROLE_LABELS).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select><textarea value={source.note} onChange={(event) => onChange((current) => ({ ...current, sources: current.sources.map((item) => item.id === source.id ? { ...item, note: event.target.value } : item) }))} placeholder="Pourquoi cette source est utile…" rows={2} /><button type="button" onClick={() => onChange((current) => ({ ...current, sources: current.sources.filter((item) => item.id !== source.id) }))}>Retirer</button></div>)}</section>
       <section className="idea-draft-fields-editor"><div className="idea-draft-section-heading"><div><span>CHAMPS PERSONNALISÉS</span><h3>{draft.customFields.length} champ{draft.customFields.length > 1 ? "s" : ""}</h3></div><div><select value={newFieldType} onChange={(event) => setNewFieldType(event.target.value as DraftCustomFieldType)} aria-label="Type du nouveau champ">{Object.entries(FIELD_LABELS).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select><button type="button" onClick={addField}>+ Ajouter</button></div></div>{draft.customFields.map((field) => <CustomFieldEditor field={field} key={field.id} onChange={(patch) => updateField(field.id, patch)} onRemove={() => onChange((current) => ({ ...current, customFields: current.customFields.filter((item) => item.id !== field.id) }))} />)}</section>
-      <section className="idea-draft-attachments-editor"><div className="idea-draft-section-heading"><div><span>PIÈCES JOINTES LOCALES</span><h3>{draft.attachments.length} fichier{draft.attachments.length > 1 ? "s" : ""}</h3></div><div><input ref={fileInput} type="file" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) onAttach(file); }} /><button type="button" onClick={() => fileInput.current?.click()}>+ Joindre un fichier</button></div></div><small>Tout type de fichier · 25 Mo maximum · conservé sur cette machine</small>{draft.attachments.map((attachment) => <div className="idea-draft-attachment-row" key={attachment.id}><span className="idea-draft-attachment-icon">{attachment.mime.startsWith("image/") ? "▧" : "□"}</span><span><strong>{attachment.name}</strong><small>{attachment.mime} · {formatBytes(attachment.size)}</small></span><button type="button" onClick={() => void previewFile(attachment)}>Aperçu</button><button type="button" onClick={async () => { const file = await ideaDraftStore.readFile(draft, attachment.id); if (file) downloadFile(attachment.name, file, attachment.mime); }}>Télécharger</button><button type="button" onClick={() => onRemoveAttachment(attachment.id)}>Retirer</button></div>)}{previewAttachment ? <div className="idea-draft-attachment-preview"><button type="button" onClick={() => { URL.revokeObjectURL(previewAttachment.url); setPreviewAttachment(null); }}>Fermer l’aperçu</button>{previewAttachment.mime.startsWith("image/") ? <Image src={previewAttachment.url} alt={previewAttachment.name} width={960} height={540} unoptimized /> : <p>Le fichier <strong>{previewAttachment.name}</strong> est disponible au téléchargement. Aucun contenu n’est exécuté dans le studio.</p>}</div> : null}</section>
+      <section className="idea-draft-attachments-editor"><div className="idea-draft-section-heading"><div><span>PIÈCES JOINTES LOCALES</span><h3>{draft.attachments.length} fichier{draft.attachments.length > 1 ? "s" : ""}</h3></div><div><input ref={fileInput} type="file" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) onAttach(file); }} /><button type="button" onClick={() => fileInput.current?.click()}>+ Joindre un fichier</button></div></div><small>Tout type de fichier · 25 Mo maximum · conservé sur cette machine</small>{draft.attachments.map((attachment) => <div className="idea-draft-attachment-row" key={attachment.id}><span className="idea-draft-attachment-icon">{attachment.mime.startsWith("image/") ? "▧" : "□"}</span><span><strong>{attachment.name}</strong><small>{attachment.mime} · {formatBytes(attachment.size)}</small></span><button type="button" onClick={() => void previewFile(attachment)}>Aperçu</button><button type="button" onClick={async () => { const file = await readIdeaDraftFile(draft, attachment.id); if (file) downloadFile(attachment.name, file, attachment.mime); }}>Télécharger</button><button type="button" onClick={() => onRemoveAttachment(attachment.id)}>Retirer</button></div>)}{previewAttachment ? <div className="idea-draft-attachment-preview"><button type="button" onClick={() => { URL.revokeObjectURL(previewAttachment.url); setPreviewAttachment(null); }}>Fermer l’aperçu</button>{previewAttachment.mime.startsWith("image/") ? <Image src={previewAttachment.url} alt={previewAttachment.name} width={960} height={540} unoptimized /> : <p>Le fichier <strong>{previewAttachment.name}</strong> est disponible au téléchargement. Aucun contenu n’est exécuté dans le studio.</p>}</div> : null}</section>
     </div></div>
     <footer className="idea-draft-modal-footer"><span>{focused ? "Édition en cours" : notice || "Les modifications sont enregistrées automatiquement."}</span><div><button type="button" onClick={onClose}>Fermer</button><button type="button" className="idea-drafts-primary" onClick={onPromote} disabled={saving || !isMeaningful(draft)}>{saving ? "Transformation…" : draft.promotedIdeaId ? "Ouvrir l’idée" : "Faire émerger le bon angle →"}</button></div></footer>
   </section></div>;

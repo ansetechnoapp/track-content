@@ -8,7 +8,8 @@ import {
   nicheCandidates,
   type ConfusionRisk,
 } from "../features/niches/niche-analysis";
-import { fetchReferenceComparison, type ReferenceComparison, type ReferenceComparisonRow } from "../features/niches/niche-api";
+import type { ReferenceComparison, ReferenceComparisonRow } from "../features/niches/niche-api";
+import { useReferenceComparisonMutation } from "../store/api";
 
 const riskLabel: Record<ConfusionRisk, string> = {
   faible: "Cohabitation naturelle",
@@ -18,27 +19,25 @@ const riskLabel: Record<ConfusionRisk, string> = {
 
 export default function NicheLab() {
   const [selectedId, setSelectedId] = useState(nicheCandidates[0].id);
-  const [comparison, setComparison] = useState<ReferenceComparison | null>(null);
-  const [comparisonLoading, setComparisonLoading] = useState(false);
+  const [compareReferences, comparisonState] = useReferenceComparisonMutation();
+  const comparison = comparisonState.data;
+  const comparisonLoading = comparisonState.isLoading;
   const [comparisonError, setComparisonError] = useState<string | null>(null);
   const selected = getNicheById(selectedId);
   const references = getReferencesForNiche(selected);
 
   function selectNiche(id: string) {
     setSelectedId(id);
-    setComparison(null);
+    comparisonState.reset();
     setComparisonError(null);
   }
 
   async function analyzeReferences() {
-    setComparisonLoading(true);
     setComparisonError(null);
     try {
-      setComparison(await fetchReferenceComparison(selected.references));
+      await compareReferences(selected.references).unwrap();
     } catch (error) {
       setComparisonError(error instanceof Error ? error.message : "La comparaison a échoué.");
-    } finally {
-      setComparisonLoading(false);
     }
   }
 

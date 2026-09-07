@@ -2,6 +2,7 @@ import type { RightsStatus } from "../../../domain/studio";
 import { createStudioPlan } from "../../../server/studio-service";
 import { saveStudioProject } from "../../../server/studio-project-service";
 import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
+import { assertProductionOrigin } from "../../../server/production-http";
 
 const RIGHTS: RightsStatus[] = ["owned", "licensed", "public-domain", "permission-pending", "unknown"];
 
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
+    assertProductionOrigin(request);
     const user = await requireRequestUser();
     const body = await request.json() as { url?: unknown; rightsStatus?: unknown; rightsNote?: unknown; niche?: unknown; audience?: unknown; ideaContext?: unknown };
     if (typeof body.url !== "string" || !body.url.trim()) return Response.json({ error: "url requis" }, { status: 400 });

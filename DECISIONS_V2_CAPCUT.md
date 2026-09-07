@@ -37,11 +37,14 @@ Date de décision : 25 août 2026
     écrit**. Après rechargement, elle restaure l’état de la dernière opération
     et affiche une preuve avant/après : brouillon ciblé, durée originale,
     durée finale, durée retirée, plages écrites et chemin de sauvegarde.
-13. Le parcours par défaut est non destructif : **séparer en trois pistes**
-    (`PAROLE DÉTECTÉE + HUMAIN VISIBLE`, `PAROLE DÉTECTÉE + NON HUMAIN
-    VISIBLE`, `RESTE`), vérifier dans CapCut, puis seulement envisager une
-    suppression directe. La séparation exige une détection humaine locale
-    disponible ; sinon l’écriture est bloquée pour éviter un classement faux.
+13. Le parcours par défaut est non destructif : créer une copie de travail
+    avec un nouveau `draftId`, puis **séparer les pistes vidéo en trois pistes**
+    (`[V1 · 01] PAROLE + HUMAIN`, `[V1 · 02] PAROLE + SANS HUMAIN`,
+    `[V1 · 03] RESTE`, puis `V2`, etc.). Les pistes audio, effet et texte du
+    projet original restent intactes dans la copie. La détection humaine locale
+    est obligatoire lorsqu’il existe des plages parlées ; sinon l’écriture est
+    bloquée pour éviter un classement faux. Sans parole confirmée, toutes les
+    portions vont dans `RESTE` et les trois pistes sont tout de même créées.
 14. Chaque contrôle, écriture et restauration reçoit un identifiant et est
     ajouté à un historique local append-only avec empreintes de timeline
     avant/après. Une séparation déjà présente est refusée afin d’éviter les
@@ -49,7 +52,13 @@ Date de décision : 25 août 2026
 15. Toute écriture exige que l’empreinte actuelle corresponde au dernier
     preflight. Une modification externe force un nouveau contrôle ; une
     sauvegarde connue peut restaurer les miroirs de timeline.
-16. V2 intègre un module séparé de post-traitement vocal par fichier. Il
+16. Le renommage automatique du projet Studio est autorisé uniquement après
+    une confirmation visible lorsque le titre canonique de la copie diffère.
+    Après cette confirmation, le clonage, le preflight, l’application, la
+    vérification et la liaison exacte sont automatiques. Une liaison Studio /
+    CapCut reste soumise à l’unicité dans les deux sens et à l’égalité exacte
+    des titres.
+17. V2 intègre un module séparé de post-traitement vocal par fichier. Il
     accepte une voix générée ou une prise humaine, traite l’audio avec FFmpeg
     en local, conserve la source, affiche un avant/après et ne remplace jamais
     automatiquement la version originale.
@@ -74,7 +83,7 @@ CapCutSpeechStudio → voice-polish-panel → speech-removal-server
 États attendus :
 
 ```text
-scan → match → analyze → preflight → apply → verify
+scan → match → analyze → clone → preflight → apply → verify → link
 
 Pour la voix off :
 

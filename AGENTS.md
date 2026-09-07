@@ -34,6 +34,16 @@
 
 13 - Pour ce projet, toute image, tout prompt ou tout résultat que l’utilisateur doit consulter, copier ou récupérer doit être disponible depuis l’interface web du projet. L’interface doit afficher clairement l’image concernée, son prompt associé et son nom ou son étape, avec une action de copie ou de téléchargement depuis cette même interface. Ne pas demander à l’utilisateur de retrouver ces éléments dans un dossier local, un fichier temporaire, une autre conversation ou un outil externe. Les outils externes ne servent qu’à l’étape de génération ou de montage après la récupération depuis l’interface.
 
+## Définitions et règle d’identité des projets Studio / CapCut
+
+- Un **projet Studio** est le projet de production actuellement géré dans Track Content. Il porte son propre titre et son propre identifiant `projectId`.
+- Un **projet CapCut** est un projet local réel de CapCut Desktop contenant sa timeline, ses pistes, ses médias et son identifiant technique `draftId`.
+- Un **projet CapCut sélectionné** est le projet CapCut local explicitement choisi par l’utilisateur pour l’opération en cours. Sa sélection ne crée pas de liaison avec un projet Studio.
+- Un **projet Studio actif** est le projet Studio actuellement ouvert dans Track Content et qui reçoit les associations et les données de travail de l’interface.
+- Une liaison Studio / CapCut est une association persistante entre un seul `projectId` et un seul `draftId`. Elle ne copie pas, ne déplace pas et ne modifie pas automatiquement le projet CapCut.
+- **Règle obligatoire et infranchissable :** un projet Studio peut être lié à un seul projet CapCut au maximum, et un projet CapCut peut être lié à un seul projet Studio au maximum. Toute tentative de liaison qui viole cette unicité doit être refusée avant la sauvegarde.
+- **Règle obligatoire sur l’appellation :** un projet CapCut ne peut être lié à un projet Studio que si leurs titres ou appellations sont exactement identiques. Aucun rapprochement par titre similaire, chemin, durée, identifiant seul ou autre approximation n’est autorisé. Aucun renommage automatique ne doit contourner cette règle ; si les titres diffèrent, la liaison doit être bloquée jusqu’à une correction explicite du titre.
+
 ## Règle de rédaction des prompts vidéo
 
 14 - Tous les prompts vidéo doivent être extrêmement précis et détaillés. Ils doivent décrire clairement la scène de référence, l’identité et la position des personnages, les vêtements et objets à préserver, les actions dans l’ordre avec leur durée et leur rythme, les mouvements de caméra, la continuité entre les images, la physique réaliste et les contraintes de cadrage. Ils doivent aussi préciser les éléments interdits : morphing, visages ou mains déformés, nouveaux personnages ou objets, changements de vêtements ou de décor, mouvements brusques, coupes, texte, logos et rénovations instantanées. Ne jamais utiliser un prompt générique lorsque des détails observables peuvent être indiqués.
@@ -45,3 +55,21 @@
 16 - Les comptes rendus suivent la convention `memory/YYYY-MM-DD/<slug>.md`. Ils doivent consigner les faits observés, la cause confirmée, la résolution appliquée, la prévention à conserver et la validation réalisée. Après une résolution importante, mettre à jour le compte rendu du jour et ajouter une ligne synthétique dans `memory/index.md`. Ne pas créer de nouvelle mémoire à la racine du projet et ne pas réutiliser l’ancien fichier `MEMOIRE_CAPCUT_COMPARATIF.md`.
 
 17 - Quand une mémoire est utile à l’utilisateur, l’interface web doit pointer vers `memory/index.md` et permettre de copier ou télécharger son contenu. Les outils externes et les fichiers locaux servent à l’exécution, mais ne remplacent pas cette mémoire accessible depuis l’interface.
+
+## État React et Redux Toolkit
+
+18 - Le projet utilise React et Redux Toolkit est installé (`@reduxjs/toolkit` et `react-redux`). Utiliser Redux Toolkit pour l’état partagé de l’application, la logique métier réutilisable, les slices, les middleware et la gestion/cache des données serveur avec RTK Query lorsque c’est pertinent. Garder dans `useState` uniquement l’état strictement local et temporaire d’un composant (par exemple l’ouverture d’un panneau ou la valeur momentanée d’un champ), afin d’éviter de dupliquer l’état global.
+
+19 - L’infrastructure Redux client se trouve dans `app/store/` : `store.ts`, `provider.tsx`, `hooks.ts`, les slices de session, workspace, brouillons, préférences locales, Atlas et Motion, ainsi que `api.ts` pour RTK Query. Le provider est déjà monté dans `app/layout.tsx`.
+
+20 - Utiliser RTK Query pour les données réseau réutilisables de `/v1`, Studio et les comparaisons de niche. Les mutations doivent invalider leurs tags. Aucun `fetch` métier ne doit être ajouté directement dans un composant lorsqu’un endpoint RTK Query ou un thunk existant couvre le besoin.
+
+21 - Utiliser les thunks Redux pour commander `workspace-store.ts` et `idea-draft-store.ts`. Ces stores restent les autorités de persistance : ne pas supprimer D1, IndexedDB, les backups, les retries, le mode hors ligne, BroadcastChannel ni la résolution de conflits. Un composant ne doit pas écrire à la fois dans Redux et dans le store externe.
+
+22 - Le store Redux doit rester sérialisable. Ne jamais y placer `File`, `Blob`, `AbortController`, références DOM/canvas, timers, fonctions, URL temporaires, objets CapCut ou fichiers vidéo. Les fichiers et URLs temporaires restent locaux ; Redux ne conserve que leurs métadonnées, identifiants et statuts.
+
+23 - Toute donnée partagée entre environnements doit passer par Redux : session de navigation, projet sélectionné, arbres, brouillons, états de synchronisation, opérations liées au projet, snapshot Atlas/Motion et historique undo/redo. Les états de focus, hover, drag en cours, lecture média et champs non sauvegardés peuvent rester locaux.
+
+24 - Ne pas importer Redux dans les routes serveur, routes API, services serveur, scripts vidéo, automatisations CapCut ou fonctions du domaine pur. Redux est une façade client ; les domaines restent testables et indépendants.
+
+25 - Après toute migration d’état, ajouter ou maintenir un test pour la sérialisation, la navigation, le hors-ligne, les conflits, les sauvegardes différées, l’invalidation RTK Query et l’isolation par `projectId`. Utiliser uniquement `pnpm` ou `bun` pour les validations et dépendances.

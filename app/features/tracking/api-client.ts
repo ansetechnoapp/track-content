@@ -9,7 +9,11 @@ export type TrackChannelResponse = {
 };
 
 export async function fetchTrackedChannel(url: string): Promise<TrackChannelResponse> {
-  const response = await fetch(`/api/track?url=${encodeURIComponent(url)}`, { cache: "no-store" });
+  const response = await fetch("/api/track", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url }),
+  });
   const payload = await readJson(response);
   if (!response.ok) throw new Error(readError(payload, "Impossible de lire cette chaîne."));
   if (!isRecord(payload) || !isRecord(payload.channel) || !isRecord(payload.snapshot)) {

@@ -2,9 +2,9 @@
 
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { ContentProductionProject } from "../domain/content-production";
+import { makeBlankProductionProject, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
 import {
   parseStudioSearch,
   readStudioSession,
@@ -14,7 +14,15 @@ import {
   type StudioTool,
   writeStudioSession,
 } from "../features/studio/studio-session";
-import { useProductionWorkspace } from "../features/production/workspace-store";
+import { useAppDispatch, useAppSelector } from "../store/hooks";
+import {
+  routeChanged,
+  routeHydrated,
+  themeChanged,
+  themeHydrateRequested,
+} from "../store/studio-slice";
+import { selectProjects, selectThoughtTrees, selectWorkspaceHydrated, selectWorkspacePhase } from "../store/workspace-slice";
+import { flushWorkspaceDocument, saveProject, upsertProject } from "../store/workspace-thunks";
 import ProductionSyncStatus from "./production-sync-status";
 import StudioProjectManager from "./studio-project-manager";
 
@@ -25,6 +33,7 @@ function StudioModuleLoading() {
 const loadContentThoughtTreeV3 = () => import("./content-thought-tree-v3");
 const loadIdeaDraftsInbox = () => import("./idea-drafts-inbox");
 const loadContentProductionStudio = () => import("./content-production-studio");
+const CAPCUT_CONTROL_SERVER = "http://127.0.0.1:8789";
 const loadDolaOperationsDeck = () => import("./dola-operations-deck");
 const loadMotionStudio = () => import("./motion-studio");
 const loadContentAtlasV4 = () => import("../v4/content-atlas-v4");
@@ -53,8 +62,6 @@ type EnvironmentMeta = {
   description: string;
   color: string;
 };
-
-type StudioTheme = "light" | "dark";
 
 const ENVIRONMENTS: Array<{ key: StudioEnvironment; meta: EnvironmentMeta }> = [
   {
@@ -248,9 +255,15 @@ function StudioToolHeader({ children }: { children: ReactNode }) {
 
 export default function UnifiedStudioShell() {
   const search = useSearchParams();
-  const workspace = useProductionWorkspace();
+  const dispatch = useAppDispatch();
+  const projects = useAppSelector(selectProjects);
+  const trees = useAppSelector(selectThoughtTrees);
+  const hydrated = useAppSelector(selectWorkspaceHydrated);
+  const phase = useAppSelector(selectWorkspacePhase);
+  const route = useAppSelector((state) => state.studio.route);
+  const theme = useAppSelector((state) => state.studio.theme);
   const initialRoute = useMemo(() => parseStudioSearch(search.toString()), [search]);
-  const [route, setRoute] = useState<StudioRoute>(initialRoute);
+  const sessionBootstrapReadyRef = useRef(Boolean(search.toString()));
   const [mountedEnvironments, setMountedEnvironments] = useState<Set<StudioEnvironment>>(
     () => new Set([initialRoute.environment]),
   );
@@ -258,29 +271,24 @@ export default function UnifiedStudioShell() {
     () => initialRoute.environment === "tools" ? new Set([initialRoute.tool]) : new Set(),
   );
   const [toolsOpen, setToolsOpen] = useState(initialRoute.environment === "tools");
+  const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
-  const [theme, setTheme] = useState<StudioTheme>(() => {
-    if (typeof window === "undefined") return "light";
-    try {
-      const saved = window.localStorage.getItem("track-content:studio-theme:v1");
-      return saved === "dark" || saved === "light" ? saved : "light";
-    } catch {
-      return "light";
-    }
-  });
+  const pendingStudioProjectsRef = useRef(new Map<string, ContentProductionProject>());
 
   const activeProject = useMemo(() => {
-    const requested = workspace.projects.find((item) => item.projectId === route.projectId);
-    return requested || workspace.projects.find((item) => !item.archivedAt) || workspace.projects[0];
-  }, [route.projectId, workspace.projects]);
-  const activeProjectId = activeProject?.projectId || route.projectId;
+    const requested = projects.find((item) => item.projectId === route.projectId);
+    if (route.projectId) return requested;
+    return projects.find((item) => !item.archivedAt) || projects[0];
+  }, [route.projectId, projects]);
+  const requestedProjectMissing = hydrated && Boolean(route.projectId) && !activeProject;
+  const activeProjectId = requestedProjectMissing ? "" : activeProject?.projectId || route.projectId;
   const activeIdeaId = useMemo(() => {
-    if (route.ideaId && workspace.trees.some((tree) => tree.ideaId === route.ideaId)) return route.ideaId;
-    if (activeProject?.origin?.ideaId && workspace.trees.some((tree) => tree.ideaId === activeProject.origin?.ideaId)) return activeProject.origin.ideaId;
+    if (route.ideaId && trees.some((tree) => tree.ideaId === route.ideaId)) return route.ideaId;
+    if (activeProject?.origin?.ideaId && trees.some((tree) => tree.ideaId === activeProject.origin?.ideaId)) return activeProject.origin.ideaId;
     return "";
-  }, [activeProject, route.ideaId, workspace.trees]);
+  }, [activeProject, route.ideaId, trees]);
   const meta = environmentMeta(route.environment);
-  const localStatus = sidebarStatus(activeProject, workspace.phase);
+  const localStatus = sidebarStatus(activeProject, phase);
   const completedStages = activeProject?.stages.filter((stage) => stage.done).length || 0;
   const totalStages = activeProject?.stages.length || 0;
   const assetCount = activeProject?.assets.length || 0;
@@ -288,11 +296,14 @@ export default function UnifiedStudioShell() {
   const activeSurfaceClass = `studio-contextbar-active-${activeSurface.replace(":", "-")}`;
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem("track-content:studio-theme:v1", theme);
-    } catch {
-      // The theme toggle remains usable without local persistence.
-    }
+    dispatch(routeHydrated(initialRoute));
+  }, [dispatch, initialRoute]);
+
+  useEffect(() => {
+    dispatch(themeHydrateRequested());
+  }, [dispatch]);
+
+  useEffect(() => {
     document.documentElement.style.colorScheme = theme;
   }, [theme]);
 
@@ -305,7 +316,8 @@ export default function UnifiedStudioShell() {
     const saved = readStudioSession();
     if (!window.location.search && saved) {
       const timer = window.setTimeout(() => {
-        setRoute(saved);
+        sessionBootstrapReadyRef.current = true;
+        dispatch(routeHydrated(saved));
         setMountedEnvironments(new Set([saved.environment]));
         if (saved.environment === "tools") setVisitedTools(new Set([saved.tool]));
         setToolsOpen(saved.environment === "tools");
@@ -313,7 +325,7 @@ export default function UnifiedStudioShell() {
       }, 0);
       const onPopState = () => {
         const next = parseStudioSearch(window.location.search);
-        setRoute(next);
+        dispatch(routeHydrated(next));
         setMountedEnvironments((current) => new Set(current).add(next.environment));
         if (next.environment === "tools") setVisitedTools((current) => new Set(current).add(next.tool));
         setToolsOpen(next.environment === "tools");
@@ -324,54 +336,79 @@ export default function UnifiedStudioShell() {
         window.removeEventListener("popstate", onPopState);
       };
     }
+    sessionBootstrapReadyRef.current = true;
     const onPopState = () => {
       const next = parseStudioSearch(window.location.search);
-      setRoute(next);
+      dispatch(routeHydrated(next));
       setMountedEnvironments((current) => new Set(current).add(next.environment));
       if (next.environment === "tools") setVisitedTools((current) => new Set(current).add(next.tool));
       setToolsOpen(next.environment === "tools");
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  }, [dispatch]);
 
   useEffect(() => {
-    if (!workspace.hydrated) return;
-    const nextProjectId = activeProject?.projectId || "";
+    if (!hydrated || !sessionBootstrapReadyRef.current || requestedProjectMissing) return;
+    const keepSpeechProjectExplicit = route.environment === "tools" && route.tool === "speech" && !route.projectId;
+    const nextProjectId = keepSpeechProjectExplicit ? "" : activeProject?.projectId || "";
     const nextIdeaId = activeIdeaId;
     if (route.projectId === nextProjectId && route.ideaId === nextIdeaId) return;
     const next = { ...route, projectId: nextProjectId, ideaId: nextIdeaId };
     const timer = window.setTimeout(() => {
-      setRoute(next);
+      dispatch(routeChanged(next));
       window.history.replaceState(null, "", studioHref(next));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [activeIdeaId, activeProject?.projectId, route, workspace.hydrated]);
+  }, [activeIdeaId, activeProject?.projectId, dispatch, hydrated, requestedProjectMissing, route]);
 
   useEffect(() => {
-    if (!workspace.hydrated) return;
-    writeStudioSession({ ...route, projectId: activeProjectId, ideaId: activeIdeaId });
-  }, [activeIdeaId, activeProjectId, route, workspace.hydrated]);
+    if (!hydrated || !sessionBootstrapReadyRef.current) return;
+    const storedProjectId = route.environment === "tools" && route.tool === "speech" ? route.projectId : activeProjectId;
+    writeStudioSession({ ...route, projectId: storedProjectId, ideaId: activeIdeaId });
+  }, [activeIdeaId, activeProjectId, hydrated, route]);
+
+  useEffect(() => {
+    if (!mobileNavigationOpen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setMobileNavigationOpen(false);
+    }
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest(".studio-mobilebar, .studio-mobile-nav")) return;
+      setMobileNavigationOpen(false);
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [mobileNavigationOpen]);
 
   function navigate(patch: Partial<StudioRoute>, replace = false) {
     const next = { ...route, ...patch };
+    setMobileNavigationOpen(false);
     setToolsOpen(next.environment === "tools");
-    setRoute(next);
+    dispatch(routeChanged(next));
     setMountedEnvironments((current) => new Set(current).add(next.environment));
     if (next.environment === "tools") setVisitedTools((current) => new Set(current).add(next.tool));
     window.history[replace ? "replaceState" : "pushState"](null, "", studioHref(next));
   }
 
   function selectProject(projectId: string) {
-    const project = workspace.projects.find((item) => item.projectId === projectId);
+    const project = projects.find((item) => item.projectId === projectId);
     setProjectManagerOpen(false);
     navigate({
       projectId,
       ideaId: project?.origin?.ideaId || "",
+      capcutDraftId: "",
+      capcutMediaId: "",
     });
   }
 
   function selectEnvironment(environment: StudioEnvironment) {
+    setMobileNavigationOpen(false);
     setToolsOpen(environment === "tools");
     navigate({ environment });
   }
@@ -384,18 +421,137 @@ export default function UnifiedStudioShell() {
     setToolsOpen((current) => !current);
   }
 
+  async function linkCapcutDraft(draftId: string, label: string, relation: CapCutDraftLink["relation"], explicitProjectId = "", explicitStudioTitle = "") {
+    const targetProjectId = explicitProjectId || route.projectId;
+    if (!targetProjectId) throw new Error("Sélectionnez ou créez un projet studio avant de lier ce brouillon CapCut.");
+    const knownProjects = [...projects];
+    for (const pending of pendingStudioProjectsRef.current.values()) {
+      if (!knownProjects.some((project) => project.projectId === pending.projectId)) knownProjects.push(pending);
+    }
+    const target = knownProjects.find((project) => project.projectId === targetProjectId);
+    if (!target) throw new Error("Le projet studio cible est introuvable.");
+    const targetTitle = explicitStudioTitle || target.title;
+    const targetComparisonDraftId = target.comparison?.capcutDraftId || "";
+    const targetHasCapcutLink = target.capcutDrafts.length > 0 || Boolean(targetComparisonDraftId);
+    if (targetHasCapcutLink && targetTitle !== target.title) {
+      throw new Error("Le projet Studio est déjà lié à CapCut. Détachez explicitement le lien avant de modifier son titre.");
+    }
+    const owners = knownProjects.filter((project) => project.capcutDrafts.some((draft) => draft.draftId === draftId) || project.comparison?.capcutDraftId === draftId);
+    if (owners.length > 1) throw new Error("Ce projet CapCut est déjà associé à plusieurs projets Studio. Corrigez les liaisons existantes avant de continuer.");
+    const owner = owners[0];
+    if (owner && owner.projectId !== targetProjectId) {
+      throw new Error(`Ce projet CapCut est déjà lié au projet Studio « ${owner.title} ». Détachez-le explicitement avant de le déplacer.`);
+    }
+    if (!target.capcutDrafts.length && target.comparison?.capcutDraftId && target.comparison.capcutDraftId !== draftId) {
+      throw new Error(`Le projet Studio « ${target.title} » est déjà lié au projet CapCut « ${target.comparison.capcutDraftId} ». Détache-le avant d’en choisir un autre.`);
+    }
+    if ((target.capcutDrafts.length && target.capcutDrafts[0].draftId !== draftId) || (target.comparison?.capcutDraftId && target.comparison.capcutDraftId !== draftId)) {
+      throw new Error(`Le projet Studio « ${target.title} » est déjà lié au projet CapCut « ${target.capcutDrafts[0].label} ». Détachez-le avant d’en choisir un autre.`);
+    }
+    const capcutResponse = await fetch(`${CAPCUT_CONTROL_SERVER}/api/capcut/control/projects`, { cache: "no-store" });
+    const capcutPayload = await capcutResponse.json().catch(() => null) as { projects?: Array<{ draftId?: string; name?: string }> } | null;
+    const capcutProject = capcutPayload?.projects?.find((project) => project.draftId === draftId);
+    if (!capcutResponse.ok || !capcutProject?.draftId || typeof capcutProject.name !== "string") {
+      throw new Error("Le projet CapCut sélectionné n’est plus disponible dans la bibliothèque locale.");
+    }
+    if (label && capcutProject.name !== label) {
+      throw new Error("Le titre CapCut observé ne correspond pas au titre utilisé pour la liaison.");
+    }
+    if (capcutProject.name !== targetTitle) {
+      throw new Error(`Liaison refusée : le titre CapCut « ${capcutProject.name} » doit être exactement identique au titre Studio « ${targetTitle} ».`);
+    }
+    const existing = target.capcutDrafts.find((draft) => draft.draftId === draftId);
+    const nextLink: CapCutDraftLink = existing
+      ? { ...existing, label: capcutProject.name, relation: existing.relation || relation }
+      : { draftId, label: capcutProject.name, linkedAt: new Date().toISOString(), relation };
+    const nextProject = {
+      ...target,
+      title: targetTitle,
+      capcutDrafts: [nextLink],
+      updatedAt: new Date().toISOString(),
+    };
+    await dispatch(saveProject(nextProject)).unwrap();
+    await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProjectId })).unwrap();
+    pendingStudioProjectsRef.current.delete(targetProjectId);
+  }
+
+  async function unlinkCapcutDraft(draftId: string) {
+    const targetProjectId = route.projectId;
+    if (!targetProjectId) throw new Error("Aucun projet studio actif à mettre à jour.");
+    const target = projects.find((project) => project.projectId === targetProjectId);
+    if (!target) throw new Error("Le projet studio cible est introuvable.");
+    const comparison = target.comparison?.capcutDraftId === draftId
+      ? {
+          ...target.comparison,
+          planStatus: "brouillon" as const,
+          capcutProjectPath: "",
+          capcutDraftId: "",
+          capcutCreatedAt: "",
+          capcutTimelineProfile: undefined,
+        }
+      : target.comparison;
+    await dispatch(saveProject({
+      ...target,
+      capcutDrafts: target.capcutDrafts.filter((draft) => draft.draftId !== draftId),
+      comparison,
+      updatedAt: new Date().toISOString(),
+    })).unwrap();
+    await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProjectId })).unwrap();
+  }
+
+  async function createStudioProjectFromVideo(title: string) {
+    const baseId = `studio-${crypto.randomUUID()}`;
+    const project = makeBlankProductionProject(baseId, title);
+    await dispatch(upsertProject(project)).unwrap();
+    pendingStudioProjectsRef.current.set(baseId, project);
+    await dispatch(flushWorkspaceDocument({ kind: "project", id: baseId })).unwrap();
+    navigate({ projectId: baseId, ideaId: "", capcutDraftId: "", capcutMediaId: "" }, true);
+    return baseId;
+  }
+
+  async function renameStudioProject(title: string, explicitProjectId = "") {
+    const targetProjectId = explicitProjectId || route.projectId;
+    if (!targetProjectId) throw new Error("Aucun projet studio actif à renommer.");
+    const knownProjects = [...projects];
+    for (const pending of pendingStudioProjectsRef.current.values()) {
+      if (!knownProjects.some((project) => project.projectId === pending.projectId)) knownProjects.push(pending);
+    }
+    const target = knownProjects.find((project) => project.projectId === targetProjectId);
+    if (!target) throw new Error("Le projet studio cible est introuvable.");
+    const nextTitle = title.trim();
+    if (!nextTitle || nextTitle.length > 120) throw new Error("Le titre studio doit contenir entre 1 et 120 caractères.");
+    if (nextTitle !== target.title && (target.capcutDrafts.length > 0 || target.comparison?.capcutDraftId)) {
+      throw new Error("Le projet Studio est déjà lié à CapCut. Détachez explicitement le lien avant de le renommer.");
+    }
+    await dispatch(saveProject({ ...target, title: nextTitle, updatedAt: new Date().toISOString() })).unwrap();
+    await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProjectId })).unwrap();
+  }
+
   function renderTool(tool: StudioTool) {
     switch (tool) {
       case "speech":
-        return <CapCutSpeechStudio embedded />;
+        return <CapCutSpeechStudio
+          embedded
+          studioProjectId={route.projectId}
+          studioProjectTitle={projects.find((project) => project.projectId === route.projectId)?.title || ""}
+          linkedDrafts={projects.find((project) => project.projectId === route.projectId)?.capcutDrafts || []}
+          studioComparisonDraftId={projects.find((project) => project.projectId === route.projectId)?.comparison?.capcutDraftId || ""}
+          initialCapcutDraftId={route.capcutDraftId}
+          initialCapcutMediaId={route.capcutMediaId}
+          onNavigate={navigate}
+          onLinkDraft={linkCapcutDraft}
+          onUnlinkDraft={unlinkCapcutDraft}
+          onCreateStudioProject={createStudioProjectFromVideo}
+          onRenameStudioProject={renameStudioProject}
+        />;
       case "captures":
-        return <VideoCapture embedded />;
+        return <VideoCapture key={`captures:${activeProjectId || "global"}`} embedded />;
       case "voice":
-        return <VoicePolishPanel embedded />;
+        return <VoicePolishPanel key={`voice:${activeProjectId || "global"}`} embedded />;
       case "capcut":
         return <CapCutControlRoom embedded />;
       case "comparison":
-        return <VideoComparisonBuilder embedded projectId={activeProjectId} onNavigate={navigate} />;
+        return <VideoComparisonBuilder key={`comparison:${activeProjectId || "global"}`} embedded projectId={activeProjectId} onNavigate={navigate} />;
       default:
         return <CapCutSpeechStudio embedded />;
     }
@@ -426,6 +582,9 @@ export default function UnifiedStudioShell() {
   }
 
   function renderEnvironment(environment: StudioEnvironment) {
+    if (requestedProjectMissing) {
+      return <section className="studio-empty" role="alert"><strong>Projet Studio introuvable</strong><span>Le contexte de cet onglet pointe vers un projet qui n’est plus disponible. Aucun autre projet ne sera ouvert automatiquement.</span><button type="button" onClick={() => navigate({ projectId: "", ideaId: "", capcutDraftId: "", capcutMediaId: "" })}>Retour à la bibliothèque</button></section>;
+    }
     if (environment === "tools") return renderTools();
     if (environment === "inbox") {
       return <IdeaDraftsInbox key={activeProjectId || "global"} embedded draftId={route.draftId} onNavigate={navigate} />;
@@ -439,14 +598,82 @@ export default function UnifiedStudioShell() {
     if (environment === "operations") {
       return <DolaOperationsDeck key={activeProjectId} embedded projectId={activeProjectId} view={route.view} onNavigate={navigate} />;
     }
-    if (environment === "motion") return <MotionStudio embedded projectId={activeProjectId} />;
-    return <ContentAtlasV4 embedded projectId={activeProjectId} onNavigate={navigate} />;
+    if (environment === "motion") return <MotionStudio key={`motion:${activeProjectId || "global"}`} embedded projectId={activeProjectId} />;
+    return <ContentAtlasV4 key={`atlas:${activeProjectId || "global"}`} embedded projectId={activeProjectId} onNavigate={navigate} />;
+  }
+
+  function renderMobileNavigation() {
+    const currentLabel = route.environment === "tools" ? "Outils" : meta.label;
+    return (
+      <>
+        <header className="studio-mobilebar">
+          <div className="studio-mobile-brand">
+            <span className="studio-brand-mark" aria-hidden="true">◉</span>
+            <span><strong>TRACK / CAPCUT</strong><small>STUDIO LOCAL</small></span>
+          </div>
+          <button
+            type="button"
+            className="studio-mobile-context-button"
+            aria-expanded={mobileNavigationOpen}
+            aria-controls="studio-mobile-nav"
+            onClick={() => setMobileNavigationOpen((current) => !current)}
+          >
+            <span>{currentLabel}</span><span aria-hidden="true">⌄</span>
+          </button>
+          <button
+            type="button"
+            className="studio-mobile-menu-toggle"
+            aria-label={mobileNavigationOpen ? "Fermer le menu du studio" : "Ouvrir le menu du studio"}
+            aria-expanded={mobileNavigationOpen}
+            aria-controls="studio-mobile-nav"
+            onClick={() => setMobileNavigationOpen((current) => !current)}
+          >
+            <span aria-hidden="true">{mobileNavigationOpen ? "×" : "☰"}</span>
+          </button>
+        </header>
+        {mobileNavigationOpen ? (
+          <div id="studio-mobile-nav" className="studio-mobile-nav">
+            <nav aria-label="Navigation mobile du studio">
+              <span className="studio-mobile-nav-heading">PARCOURS DU CONTENU</span>
+              {ENVIRONMENTS.map(({ key, meta: item }) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`studio-mobile-nav-item ${route.environment === key ? "active" : ""}`}
+                  onClick={() => selectEnvironment(key)}
+                  aria-current={route.environment === key ? "page" : undefined}
+                >
+                  <span className={`studio-nav-icon studio-tone-${item.color}`} aria-hidden="true">{key === "inbox" ? "✎" : key === "idea" ? "✦" : key === "production" ? "⌘" : key === "operations" ? "▣" : key === "motion" ? "✧" : "◈"}</span>
+                  <span><strong>{item.label}</strong><small>{item.description}</small></span>
+                  {route.environment === key ? <i aria-hidden="true">●</i> : null}
+                </button>
+              ))}
+              <span className="studio-mobile-nav-heading studio-mobile-nav-tools-heading">OUTILS</span>
+              {TOOL_OPTIONS.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`studio-mobile-nav-item ${route.environment === "tools" && route.tool === item.key ? "active" : ""}`}
+                  onClick={() => navigate({ environment: "tools", tool: item.key })}
+                  aria-current={route.environment === "tools" && route.tool === item.key ? "page" : undefined}
+                >
+                  <span className="studio-nav-icon studio-tone-slate" aria-hidden="true">◌</span>
+                  <span><strong>{item.label}</strong><small>{item.detail}</small></span>
+                  {route.environment === "tools" && route.tool === item.key ? <i aria-hidden="true">●</i> : null}
+                </button>
+              ))}
+            </nav>
+          </div>
+        ) : null}
+      </>
+    );
   }
 
   const capcutToolActive = route.environment === "tools" && route.tool === "capcut";
 
   return (
     <main className={`studio-shell ${capcutToolActive ? "studio-shell-capcut" : ""}`} data-studio-theme={theme}>
+      {renderMobileNavigation()}
       <aside className="studio-sidebar" aria-label="Navigation du studio">
         <div className="studio-brand">
           <span className="studio-brand-mark" aria-hidden="true">◉</span>
@@ -490,7 +717,7 @@ export default function UnifiedStudioShell() {
             <button
               type="button"
               className="studio-theme-toggle"
-              onClick={() => setTheme((current) => current === "light" ? "dark" : "light")}
+              onClick={() => dispatch(themeChanged(theme === "light" ? "dark" : "light"))}
               aria-label={theme === "light" ? "Activer le mode sombre" : "Activer le mode clair"}
               aria-pressed={theme === "dark"}
               title={theme === "light" ? "Mode sombre" : "Mode clair"}
@@ -502,7 +729,7 @@ export default function UnifiedStudioShell() {
           </div>
         </header>
         <nav id="studio-context-nav" className={`studio-contextbar ${activeSurfaceClass}`} aria-label={`Actions de ${meta.label}`}>
-          {route.environment === "tools" ? renderToolContextNavigation() : route.environment === "inbox" ? <div className="studio-contextbar-surface studio-contextbar-inbox-fallback" data-context-source="fallback" data-surface="inbox"><span className="studio-contextbar-label"><small>CAPTURE LIBRE</small><strong>Boîte de brouillons</strong></span><span className="studio-contextbar-spacer" /><button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={() => navigate({ environment: "inbox", draftId: "" })}>+ Nouvelle carte</button><span className="studio-contextbar-note">Écris sans choisir l’angle</span></div> : null}
+        {route.environment === "tools" ? renderToolContextNavigation() : route.environment === "inbox" ? <div className="studio-contextbar-surface studio-contextbar-inbox-fallback" data-context-source="fallback" data-surface="inbox"><span className="studio-contextbar-label"><small>CAPTURE LIBRE</small><strong>Boîte de brouillons</strong></span><span className="studio-contextbar-spacer" /><button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={() => navigate({ environment: "inbox", draftId: "" })}>+ Nouvelle carte</button><span className="studio-contextbar-note">Écris sans choisir l’angle</span></div> : null}
         </nav>
         {route.environment !== "tools" ? <StudioPageHeader meta={meta} completedStages={completedStages} totalStages={totalStages} assetCount={assetCount} inbox={route.environment === "inbox"} /> : null}
         <div className="studio-environments" aria-live="polite">
@@ -510,7 +737,7 @@ export default function UnifiedStudioShell() {
         </div>
       </section>
       <StudioProjectManager
-        projects={workspace.projects}
+        projects={projects}
         activeProjectId={activeProjectId}
         open={projectManagerOpen}
         onClose={() => setProjectManagerOpen(false)}

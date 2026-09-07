@@ -61,8 +61,16 @@ export type ProductionConnection = {
   targetStageId: ProductionStageId;
 };
 
+export type CapCutDraftLink = {
+  draftId: string;
+  /** Exact CapCut project title. It must equal the Studio project title. */
+  label: string;
+  linkedAt: string;
+  relation: "created" | "linked";
+};
+
 export type ContentProductionProject = {
-  schemaVersion: 2;
+  schemaVersion: 3;
   revision: number;
   origin: ProjectOrigin | null;
   workflow: ProductionWorkflow;
@@ -88,6 +96,7 @@ export type ContentProductionProject = {
   voiceNote: string;
   voiceChecks: Record<string, boolean>;
   capcutNote: string;
+  capcutDrafts: CapCutDraftLink[];
   /** Optional preparation record for a two-video comparison edited manually in CapCut. */
   comparison: VideoComparisonProject | null;
   qualityChecks: Record<string, boolean>;
@@ -184,7 +193,7 @@ export function makeDefaultProductionProject(): ContentProductionProject {
   ];
 
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     revision: 0,
     origin: null,
     workflow: emptyWorkflow(),
@@ -210,6 +219,7 @@ export function makeDefaultProductionProject(): ContentProductionProject {
     voiceNote: "Voix off calme, phrases courtes, sous-titres relus dans CapCut. Utiliser uniquement une musique autorisée.",
     voiceChecks: Object.fromEntries(PRODUCTION_VOICE_CHECKS.map((label) => [label, false])),
     capcutNote: "Assembler les clips image-vers-vidéo dans CapCut en 9:16, ajouter voix, sous-titres et musique sous licence. Export manuel.",
+    capcutDrafts: [],
     comparison: null,
     qualityChecks: {
       "Format 9:16 et durée contrôlés": false,
@@ -249,6 +259,7 @@ export function makeBlankProductionProject(projectId: string, title: string): Co
     voiceNote: "",
     voiceChecks: Object.fromEntries(PRODUCTION_VOICE_CHECKS.map((label) => [label, false])),
     capcutNote: "",
+    capcutDrafts: [],
     comparison: null,
     qualityChecks: Object.fromEntries(Object.keys(defaults.qualityChecks).map((label) => [label, false])),
     publicationChannel: "",
@@ -300,6 +311,35 @@ function readSafeAssetSrc(value: unknown, fallback: string): string {
   return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") ? value : fallback;
 }
 
+/**
+ * Validate a write before the defensive parser can repair a legacy payload.
+ * The persisted array remains for compatibility, but it represents at most
+ * one Studio ↔ CapCut relationship. `label` is the CapCut project title, not
+ * a free-form alias.
+ */
+export function capCutDraftLinkInvariantError(value: unknown): string | null {
+  if (!isRecord(value)) return null;
+  const links = value.capcutDrafts;
+  if (links !== undefined && !Array.isArray(links)) return "Les liaisons CapCut doivent être une liste.";
+  if (Array.isArray(links) && links.length > 1) return "Un projet Studio ne peut être lié qu’à un seul projet CapCut.";
+  const link = Array.isArray(links) && links.length ? links[0] : null;
+  if (link !== null) {
+    if (!isRecord(link)) return "La liaison CapCut est invalide.";
+    const draftId = readString(link.draftId, "").trim();
+    const label = readString(link.label, "");
+    if (!draftId) return "Une liaison CapCut doit contenir un draftId.";
+    if (!label) return "Une liaison CapCut doit contenir le titre exact du projet CapCut.";
+    if (typeof value.title !== "string" || label !== value.title) return "Le titre du projet Studio doit être exactement identique au titre du projet CapCut lié.";
+  }
+  const comparison = isRecord(value.comparison) ? value.comparison : null;
+  const comparisonDraftId = readString(comparison?.capcutDraftId, "").trim();
+  const explicitDraftId = isRecord(link) ? readString(link.draftId, "").trim() : "";
+  if (comparisonDraftId && explicitDraftId && comparisonDraftId !== explicitDraftId) {
+    return "Un projet Studio ne peut pas référencer deux projets CapCut différents.";
+  }
+  return null;
+}
+
 function mergeBooleanRecord(defaults: Record<string, boolean>, value: unknown): Record<string, boolean> {
   if (!isRecord(value)) return { ...defaults };
   return Object.fromEntries(Object.keys(defaults).map((key) => [key, readBoolean(value[key], defaults[key])]));
@@ -340,7 +380,7 @@ function parseConnections(value: unknown, fallback: ProductionConnection[]): Pro
  */
 export function parseContentProductionProject(value: unknown): ContentProductionProject | null {
   if (!isRecord(value)) return null;
-  if (value.schemaVersion !== undefined && value.schemaVersion !== 1 && value.schemaVersion !== 2) return null;
+  if (value.schemaVersion !== undefined && value.schemaVersion !== 1 && value.schemaVersion !== 2 && value.schemaVersion !== 3) return null;
   if (typeof value.projectId !== "string" || !value.projectId.trim() || typeof value.title !== "string") return null;
   if (!Array.isArray(value.stages) || !Array.isArray(value.scenes) || !Array.isArray(value.assets)) return null;
 
@@ -414,9 +454,64 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     assets.sort((left, right) => (assetOrder.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (assetOrder.get(right.id) ?? Number.MAX_SAFE_INTEGER));
   }
 
+  const seenCapCutDraftIds = new Set<string>();
+  const parsedCapcutDrafts: CapCutDraftLink[] = Array.isArray(value.capcutDrafts)
+    ? value.capcutDrafts.filter(isRecord).flatMap((link): CapCutDraftLink[] => {
+        const draftId = readString(link.draftId, "").trim();
+        if (!draftId || seenCapCutDraftIds.has(draftId)) return [];
+        seenCapCutDraftIds.add(draftId);
+        return [{
+          draftId,
+          label: readString(link.label, ""),
+          linkedAt: readTimestamp(link.linkedAt, new Date(0).toISOString()),
+          relation: link.relation === "created" ? "created" : "linked",
+        }];
+      })
+    : [];
+  const comparison = parseVideoComparisonProject(value.comparison);
+  const exactTitleCapcutDrafts = parsedCapcutDrafts.filter((link) => link.label === value.title);
+  const comparisonDraftId = readString(comparison?.capcutDraftId, "").trim();
+  const canMigrateComparisonOnly = value.capcutDrafts === undefined || (Array.isArray(value.capcutDrafts) && value.capcutDrafts.length === 0);
+  const explicitCapcutEntryCount = Array.isArray(value.capcutDrafts) ? value.capcutDrafts.length : 0;
+  const hasInvalidExplicitCapcutLink = !canMigrateComparisonOnly && (
+    parsedCapcutDrafts.length !== explicitCapcutEntryCount
+    || parsedCapcutDrafts.some((link) => link.label !== value.title)
+  );
+  // A comparison-only reference can be migrated because older records did
+  // not have `capcutDrafts`. Once an explicit link exists, however, a wrong
+  // label is evidence of an invalid relationship and must not be repaired by
+  // silently trusting the comparison id.
+  const comparisonLink: CapCutDraftLink | null = comparisonDraftId && canMigrateComparisonOnly && !exactTitleCapcutDrafts.length && !parsedCapcutDrafts.length
+    ? {
+        draftId: comparisonDraftId,
+        label: value.title,
+        linkedAt: readTimestamp(comparison?.capcutCreatedAt, readTimestamp(value.updatedAt, new Date(0).toISOString())),
+        relation: "created",
+      }
+    : null;
+  // The persisted array is kept for backward compatibility, but the domain
+  // now exposes at most one canonical CapCut link per Studio project.
+  const capcutDrafts: CapCutDraftLink[] = (exactTitleCapcutDrafts[0] ? [exactTitleCapcutDrafts[0]] : comparisonLink ? [comparisonLink] : []);
+  const comparisonMustBeDetached = Boolean(
+    comparison?.capcutDraftId && (
+      (capcutDrafts.length && comparison.capcutDraftId !== capcutDrafts[0].draftId)
+      || (!capcutDrafts.length && hasInvalidExplicitCapcutLink)
+    ),
+  );
+  const normalizedComparison = comparison && comparisonMustBeDetached
+    ? {
+        ...comparison,
+        planStatus: "brouillon" as const,
+        capcutProjectPath: "",
+        capcutDraftId: "",
+        capcutCreatedAt: "",
+        capcutTimelineProfile: undefined,
+      }
+    : comparison;
+
   return {
     ...defaults,
-    schemaVersion: 2,
+    schemaVersion: 3,
     revision: Number.isSafeInteger(value.revision) && Number(value.revision) >= 0 ? Number(value.revision) : 0,
     origin: parseOrigin(value.origin),
     workflow: parseWorkflow(value.workflow),
@@ -434,7 +529,8 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     rights: typeof value.rights === "string" && RIGHTS_CHOICES.has(value.rights as RightsChoice) ? value.rights as RightsChoice : defaults.rights,
     qualityChecks: mergeBooleanRecord(defaults.qualityChecks, value.qualityChecks),
     voiceChecks: mergeBooleanRecord(defaults.voiceChecks, value.voiceChecks),
-    comparison: parseVideoComparisonProject(value.comparison),
+    comparison: normalizedComparison,
+    capcutDrafts,
     scenes,
     assets,
     stages,

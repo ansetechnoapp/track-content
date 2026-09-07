@@ -1,4 +1,7 @@
-import { parseContentProductionProject } from "../../../domain/content-production";
+import {
+  capCutDraftLinkInvariantError,
+  parseContentProductionProject,
+} from "../../../domain/content-production";
 import { parseThoughtTree } from "../../../domain/thought-tree";
 import { ProductionError } from "../../../domain/production-workflow";
 import { saveContentProductionProject } from "../../../server/content-production-project-service";
@@ -26,6 +29,8 @@ export async function POST(request: Request) {
       { method: "POST", body: request.body },
     );
     const body = (await response.json()) as { project: unknown; tree: unknown };
+    const invariantError = capCutDraftLinkInvariantError(body.project);
+    if (invariantError) throw new ProductionError(invariantError, 409);
     const project = parseContentProductionProject(body.project);
     if (!project) throw new ProductionError("Projet sauvegardé invalide.");
     if (body.tree) {

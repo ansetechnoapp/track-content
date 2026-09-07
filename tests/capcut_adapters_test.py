@@ -271,8 +271,12 @@ class CapCutAdapterTests(unittest.TestCase):
             })
             self.assertEqual(result.report["plan"]["created_track_count"], 3)
             self.assertEqual(
-                [track["name"].split(" · ")[-1] for track in result.planned_data["tracks"]],
-                list(capcut_split.THREE_TRACK_LABELS),
+                [track["name"] for track in result.planned_data["tracks"]],
+                [
+                    "[V1 · 01] PAROLE + HUMAIN",
+                    "[V1 · 02] PAROLE + SANS HUMAIN",
+                    "[V1 · 03] RESTE",
+                ],
             )
             self.assertEqual(
                 [(segment["target_timerange"]["start"], segment["target_timerange"]["duration"]) for segment in result.planned_data["tracks"][2]["segments"]],
@@ -300,6 +304,59 @@ class CapCutAdapterTests(unittest.TestCase):
             self.assertEqual(result["category_labels"], list(capcut_split.THREE_TRACK_LABELS))
             candidates = capcut_split.discover_timeline_candidates(project_dir)
             self.assertEqual(len(candidates[0].data["tracks"]), 3)
+
+    def test_three_category_separation_only_rewrites_video_tracks_and_preserves_effects(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project_dir = Path(temporary) / "draft"
+            project = make_project()
+            effect = {
+                "id": "EFFECT-1",
+                "type": "effect",
+                "name": "Effet original",
+                "segments": [{
+                    "id": "EFFECT-SEGMENT-1",
+                    "material_id": "EFFECT-1",
+                    "target_timerange": {"start": 0, "duration": 10_000_000},
+                }],
+            }
+            project["tracks"].append(effect)
+            write_mirrored_project(project_dir, project)
+
+            result = capcut_split.build_separate_preflight(
+                project_dir,
+                [(1_000_000, 3_000_000)],
+                category_ranges=[(1_000_000, 3_000_000, capcut_split.THREE_TRACK_LABELS[0])],
+            )
+
+            self.assertTrue(result.ok)
+            self.assertEqual(result.report["plan"]["created_track_count"], 3)
+            self.assertEqual([track["type"] for track in result.planned_data["tracks"]], ["video", "video", "video", "effect"])
+            self.assertEqual(result.planned_data["tracks"][-1], effect)
+            self.assertEqual(
+                [track["name"] for track in result.planned_data["tracks"][:3]],
+                ["[V1 · 01] PAROLE + HUMAIN", "[V1 · 02] PAROLE + SANS HUMAIN", "[V1 · 03] RESTE"],
+            )
+
+    def test_direct_remove_refuses_mixed_tracks_to_prevent_drift(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project_dir = Path(temporary) / "draft"
+            project = make_project()
+            project["tracks"].append({
+                "id": "EFFECT-1",
+                "type": "effect",
+                "segments": [{
+                    "id": "EFFECT-SEGMENT-1",
+                    "material_id": "EFFECT-1",
+                    "target_timerange": {"start": 0, "duration": 10_000_000},
+                }],
+            })
+            write_mirrored_project(project_dir, project)
+
+            result = capcut_split.build_remove_preflight(project_dir, [(1_000_000, 2_000_000)])
+
+            self.assertFalse(result.ok)
+            checks = {check["name"]: check for check in result.report["checks"]}
+            self.assertFalse(checks["non_video_tracks_safe"]["passed"])
 
     def test_three_category_separation_allows_an_empty_speech_plan(self):
         with tempfile.TemporaryDirectory() as temporary:

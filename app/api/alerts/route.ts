@@ -1,5 +1,6 @@
 import { listChangeEvents, markChangeEventsRead } from "../../lib/change-events";
 import { isUnauthorized, requireRequestUser } from "../../server/request-user";
+import { assertProductionOrigin } from "../../server/production-http";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,7 @@ export async function GET(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
+    assertProductionOrigin(request);
     const user = await requireRequestUser();
     const body = await request.json() as { ids?: unknown };
     const ids = Array.isArray(body.ids) ? body.ids.filter((value): value is number => typeof value === "number") : [];

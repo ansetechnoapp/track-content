@@ -36,7 +36,7 @@ test("l’Inbox absorbe les rejets de la copie locale sans promesse non gérée"
   assert.match(store, /async readFile\([\s\S]*markCacheFailure\(error\)/);
   assert.match(store, /async snapshots\([\s\S]*markCacheFailure\(error\)/);
   assert.match(inbox, /store\.cacheError/);
-  assert.match(inbox, /retryLocalCache\(\)/);
+  assert.match(inbox, /retryIdeaDraftCache\(\)/);
 });
 
 test("l’éditeur propose une vue Markdown rendue comme une note", async () => {

@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import {
   makeDefaultProductionProject,
+  makeBlankProductionProject,
   parseContentProductionProject,
 } from "../app/domain/content-production.ts";
+import { COMPARISON_TIMELINE_PROFILE } from "../app/domain/video-comparison.ts";
 import { initialThoughtTree } from "../app/domain/thought-tree.ts";
 import {
   applyProductionCommand,
@@ -15,6 +17,7 @@ import {
 } from "../app/domain/production-workflow.ts";
 import { mergeDocuments } from "../app/features/production/merge-documents.ts";
 import { createProjectRepository } from "../app/server/content-production-project-service.ts";
+import { readContentProductionProjectBody } from "../app/server/content-production-project-request.ts";
 import { createThoughtRepository } from "../app/server/thought-tree-service.ts";
 import { readZip, writeZip } from "../tools/production-archive.mjs";
 
@@ -323,6 +326,118 @@ test("D1 : révision, isolation par compte, conflits et requêtes rejouées", as
         .get().n,
       1,
     );
+  } finally {
+    sqlite.close();
+  }
+});
+test("D1 : les liaisons Studio/CapCut restent uniques et portent le titre exact", async () => {
+  const { db, sqlite } = database();
+  try {
+    const repo = createProjectRepository(db);
+    const studioA = makeBlankProductionProject("studio-a", "Studio A");
+    studioA.capcutDrafts = [{
+      draftId: "capcut-1",
+      label: "Studio A",
+      linkedAt: now,
+      relation: "linked",
+    }];
+    await repo.save("alice", studioA, { requestId: "capcut-link-a" });
+
+    const studioB = makeBlankProductionProject("studio-b", "Studio B");
+    await assert.rejects(
+      repo.save("alice", {
+        ...studioB,
+        capcutDrafts: [{ draftId: "capcut-1", label: "Studio B", linkedAt: now, relation: "linked" }],
+      }, { requestId: "capcut-link-conflict" }),
+      (e) => e.status === 409 && /déjà lié/.test(e.message),
+    );
+    await assert.rejects(
+      repo.save("alice", {
+        ...studioB,
+        capcutDrafts: [
+          { draftId: "capcut-2", label: "Studio B", linkedAt: now, relation: "linked" },
+          { draftId: "capcut-3", label: "Studio B", linkedAt: now, relation: "linked" },
+        ],
+      }, { requestId: "capcut-link-many" }),
+      (e) => e.status === 409 && /un seul projet CapCut/.test(e.message),
+    );
+    await assert.rejects(
+      repo.save("alice", {
+        ...studioB,
+        capcutDrafts: [{ draftId: "capcut-4", label: "Titre différent", linkedAt: now, relation: "linked" }],
+      }, { requestId: "capcut-link-title" }),
+      (e) => e.status === 409 && /exactement identique/.test(e.message),
+    );
+    const renameAttempt = {
+      ...studioA,
+      title: "Studio A renommé",
+      revision: (await repo.get("alice", "studio-a")).revision,
+      capcutDrafts: [{ draftId: "capcut-1", label: "Studio A renommé", linkedAt: now, relation: "linked" }],
+    };
+    await assert.rejects(
+      repo.save("alice", renameAttempt, { requestId: "capcut-link-rename" }),
+      (e) => e.status === 409 && /titre Studio ne peut pas changer/.test(e.message),
+    );
+    assert.deepEqual((await repo.get("alice", "studio-a")).capcutDrafts.map((link) => link.draftId), ["capcut-1"]);
+    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM content_production_projects").get().n, 1);
+  } finally {
+    sqlite.close();
+  }
+});
+test("les requêtes API refusent les liaisons invalides avant normalisation", () => {
+  const project = makeBlankProductionProject("request-guard", "Projet requête");
+  assert.throws(
+    () => readContentProductionProjectBody({
+      project: {
+        ...project,
+        capcutDrafts: [
+          { draftId: "request-a", label: project.title, linkedAt: now, relation: "linked" },
+          { draftId: "request-b", label: project.title, linkedAt: now, relation: "linked" },
+        ],
+      },
+    }),
+    (e) => e.status === 409 && /un seul projet CapCut/.test(e.message),
+  );
+  assert.throws(
+    () => readContentProductionProjectBody({
+      project: {
+        ...project,
+        capcutDrafts: [{ draftId: "request-c", label: "Autre titre", linkedAt: now, relation: "linked" }],
+      },
+    }),
+    (e) => e.status === 409 && /exactement identique/.test(e.message),
+  );
+});
+test("D1 : la réparation de démarrage conserve un seul propriétaire par draftId", async () => {
+  const { db, sqlite } = database();
+  try {
+    sqlite.exec("CREATE TABLE content_production_projects (owner_user_id TEXT NOT NULL,project_id TEXT NOT NULL,title TEXT NOT NULL,project_json TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'idee',niche TEXT NOT NULL DEFAULT '',content_type TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(owner_user_id,project_id))");
+    const first = makeBlankProductionProject("repair-a", "Réparation A");
+    const second = makeBlankProductionProject("repair-b", "Réparation B");
+    for (const project of [first, second]) {
+      project.capcutDrafts = [{ draftId: "duplicate-draft", label: project.title, linkedAt: now, relation: "linked" }];
+      sqlite.prepare("INSERT INTO content_production_projects (owner_user_id,project_id,title,project_json,status,niche,content_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)").run("alice", project.projectId, project.title, JSON.stringify(project), "idee", project.niche, project.contentType, project.updatedAt, project.updatedAt);
+    }
+    const mixed = makeBlankProductionProject("repair-mixed", "Réparation mixte");
+    mixed.capcutDrafts = [{ draftId: "mixed-draft", label: "Ancien titre CapCut", linkedAt: now, relation: "linked" }];
+    mixed.comparison = {
+      ...mixed.comparison,
+      capcutDraftId: "mixed-draft",
+      capcutProjectPath: "C:\\CapCut\\mixed-draft",
+      capcutCreatedAt: now,
+      capcutTimelineProfile: COMPARISON_TIMELINE_PROFILE,
+      planStatus: "monté dans CapCut",
+    };
+    sqlite.prepare("INSERT INTO content_production_projects (owner_user_id,project_id,title,project_json,status,niche,content_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)").run("alice", mixed.projectId, mixed.title, JSON.stringify(mixed), "idee", mixed.niche, mixed.contentType, mixed.updatedAt, mixed.updatedAt);
+    const repo = createProjectRepository(db);
+    const repairedFirst = await repo.get("alice", "repair-a");
+    const repairedSecond = await repo.get("alice", "repair-b");
+    assert.deepEqual(repairedFirst.capcutDrafts.map((link) => link.draftId), ["duplicate-draft"]);
+    assert.deepEqual(repairedSecond.capcutDrafts, []);
+    const repairedMixed = await repo.get("alice", "repair-mixed");
+    assert.deepEqual(repairedMixed.capcutDrafts, []);
+    assert.equal(repairedMixed.comparison.capcutDraftId, "");
+    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM content_production_projects WHERE json_extract(project_json,'$.capcutDrafts[0].draftId')='duplicate-draft'").get().n, 1);
   } finally {
     sqlite.close();
   }

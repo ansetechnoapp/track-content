@@ -47,8 +47,16 @@ THREE_TRACK_LABELS = (
     "PAROLE DÉTECTÉE + NON HUMAIN VISIBLE",
     "RESTE",
 )
+# These shorter labels are deliberately used only for the visible CapCut
+# track names.  The long labels above remain the stable machine-readable
+# category values exchanged with the speech analysis service.
+THREE_TRACK_DISPLAY_LABELS = (
+    "PAROLE + HUMAIN",
+    "PAROLE + SANS HUMAIN",
+    "RESTE",
+)
 LEGACY_SEPARATION_LABELS = ("À CONSERVER", "À SUPPRIMER")
-SEPARATION_MARKERS = THREE_TRACK_LABELS + LEGACY_SEPARATION_LABELS
+SEPARATION_MARKERS = THREE_TRACK_LABELS + THREE_TRACK_DISPLAY_LABELS + LEGACY_SEPARATION_LABELS
 MIN_BACKUP_FREE_BYTES = 128 * 1024 * 1024
 MIRROR_PRIORITY = {
     "draft_content.json": 0,
@@ -561,12 +569,18 @@ def remove_ripple_track(track: dict[str, Any], removed_ranges: list[tuple[int, i
     return updated, removed_total
 
 
-def _clone_partition_track(track: dict[str, Any], label: str, segments: list[dict[str, Any]]) -> dict[str, Any]:
+def _clone_partition_track(
+    track: dict[str, Any],
+    label: str,
+    segments: list[dict[str, Any]],
+    *,
+    display_name: str | None = None,
+) -> dict[str, Any]:
     """Clone a CapCut track for one review category while keeping clip timing."""
     updated = copy.deepcopy(track)
     original_name = str(track.get("name") or track.get("type") or "Piste")
     updated["id"] = new_segment_id()
-    updated["name"] = f"{original_name} · {label}"
+    updated["name"] = display_name or f"{original_name} · {label}"
     if "is_default_name" in updated:
         updated["is_default_name"] = False
     updated["segments"] = sorted(
@@ -581,6 +595,7 @@ def partition_track(
     category_ranges: list[tuple[int, int, str]],
     labels: tuple[str, ...],
     fallback_label: str | None = None,
+    track_name_prefix: str | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """Partition one track into named, mutually exclusive timeline tracks."""
     segments = track.get("segments")
@@ -625,8 +640,17 @@ def partition_track(
         partitioned[target_label].append(piece)
 
     return [
-        _clone_partition_track(track, label, partitioned[label])
-        for label in labels
+        _clone_partition_track(
+            track,
+            label,
+            partitioned[label],
+            display_name=(
+                f"[{track_name_prefix} · {position + 1:02d}] {THREE_TRACK_DISPLAY_LABELS[position]}"
+                if track_name_prefix and labels == THREE_TRACK_LABELS and position < len(THREE_TRACK_DISPLAY_LABELS)
+                else None
+            ),
+        )
+        for position, label in enumerate(labels)
     ], sum(end - start for start, end, _ in category_ranges)
 
 
@@ -984,7 +1008,14 @@ def build_remove_preflight(
     *,
     require_capcut_closed: bool = False,
 ) -> PreflightResult:
-    """Build a read-only plan that removes ranges and ripples all timeline tracks."""
+    """Build a read-only plan that removes ranges from video-only drafts.
+
+    A ripple cut changes the global duration.  Leaving audio, effect or text
+    tracks in place would make them drift or overrun the shortened timeline,
+    so direct removal is intentionally refused when such tracks contain
+    segments.  Projects with mixed tracks use the duration-preserving three
+    track separation instead.
+    """
     checks: list[dict[str, Any]] = []
 
     def check(name: str, passed: bool, detail: str) -> None:
@@ -1077,14 +1108,33 @@ def build_remove_preflight(
     selected_indices: list[int] = []
     removed_total = sum(end - start for start, end in normalized_ranges) if ranges_valid else 0
     new_duration = project_duration - removed_total
+    non_video_indices = [
+        index
+        for index, track in enumerate(data.get("tracks", []))
+        if isinstance(track, dict) and track.get("type") != "video" and isinstance(track.get("segments"), list) and track.get("segments")
+    ]
+    non_video_safe = not non_video_indices
+    check(
+        "non_video_tracks_safe",
+        non_video_safe,
+        "Aucune piste non vidéo ne sera désynchronisée."
+        if non_video_safe
+        else "Découpe directe refusée: le projet contient des pistes audio, effet ou texte. Utilisez la séparation sur une copie de travail.",
+    )
+    try:
+        if not structure_errors:
+            selected_indices = select_video_tracks(data, None, None, True)
+            check("tracks_selected", True, f"Pistes vidéo sélectionnées: {selected_indices}.")
+        else:
+            check("tracks_selected", False, "Impossible de sélectionner les pistes vidéo sur une structure invalide.")
+    except CapCutError as exc:
+        check("tracks_selected", False, str(exc))
 
-    if not structure_errors and ranges_valid:
+    if not structure_errors and ranges_valid and non_video_safe and selected_indices:
         planned_data = copy.deepcopy(data)
         try:
-            for index, track in enumerate(planned_data.get("tracks", [])):
-                if not isinstance(track, dict) or not isinstance(track.get("segments"), list):
-                    continue
-                selected_indices.append(index)
+            for index in selected_indices:
+                track = planned_data["tracks"][index]
                 track_id_value = str(track.get("id", index))
                 original_counts[track_id_value] = len(track["segments"])
                 updated, _ = remove_ripple_track(track, normalized_ranges)
@@ -1255,17 +1305,38 @@ def build_separate_preflight(
         category_durations[label] += end - start
     created_track_count = 0
 
-    if not structure_errors and ranges_valid and not already_separated:
+    try:
+        if not structure_errors:
+            selected_indices = select_video_tracks(data, None, None, True)
+            check("video_tracks_available", True, f"Pistes vidéo conservées et classées: {selected_indices}.")
+        else:
+            check("video_tracks_available", False, "Impossible de sélectionner les pistes vidéo sur une structure invalide.")
+    except CapCutError as exc:
+        check("video_tracks_available", False, str(exc))
+
+    if not structure_errors and ranges_valid and not already_separated and selected_indices:
         planned_data = copy.deepcopy(data)
         planned_tracks: list[dict[str, Any]] = []
         try:
             for index, track in enumerate(data.get("tracks", [])):
-                if not isinstance(track, dict) or not isinstance(track.get("segments"), list):
+                if index not in selected_indices:
+                    # Audio, effect, text and any other non-video track remain
+                    # byte-for-byte equivalent in the planned timeline.  The
+                    # speech operation classifies video content only.
+                    planned_tracks.append(copy.deepcopy(track))
                     continue
-                selected_indices.append(index)
+                if not isinstance(track, dict) or not isinstance(track.get("segments"), list):
+                    raise CapCutError("Piste vidéo sans liste de segments.")
                 track_id_value = str(track.get("id", index))
                 original_counts[track_id_value] = len(track["segments"])
-                partitioned, _ = partition_track(track, normalized_category_ranges, category_labels, fallback_label=category_labels[-1] if using_three_categories else "À CONSERVER")
+                track_name_prefix = f"V{selected_indices.index(index) + 1}" if using_three_categories else None
+                partitioned, _ = partition_track(
+                    track,
+                    normalized_category_ranges,
+                    category_labels,
+                    fallback_label=category_labels[-1] if using_three_categories else "À CONSERVER",
+                    track_name_prefix=track_name_prefix,
+                )
                 planned_tracks.extend(partitioned)
                 new_counts[track_id_value] = {
                     label: len(partitioned[position].get("segments", []))
@@ -1679,7 +1750,11 @@ def run(args: argparse.Namespace) -> int:
         candidates = discover_timeline_candidates(project_dir)
         canonical = choose_canonical(candidates)
         fps = float(canonical.data.get("fps") or 30)
-        removed_ranges = parse_removed_ranges(args.segments, fps)
+        removed_ranges = (
+            []
+            if args.command == "separate" and not str(args.segments or "").strip()
+            else parse_removed_ranges(args.segments, fps)
+        )
         category_ranges = parse_category_ranges(args.categories, fps) if args.command == "separate" else None
         preflight = (
             build_separate_preflight(project_dir, removed_ranges, category_ranges=category_ranges, require_capcut_closed=args.require_capcut_closed)

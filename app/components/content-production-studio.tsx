@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import {
@@ -20,10 +20,9 @@ import {
   type RightsChoice,
 } from "../domain/content-production";
 import { stageReadiness } from "../domain/production-workflow";
-import {
-  productionWorkspace,
-  useProductionWorkspace,
-} from "../features/production/workspace-store";
+import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { productionLibrariesChanged } from "../store/preferences-slice";
+import { flushWorkspaceDocument, upsertProject } from "../store/workspace-thunks";
 import ProductionSyncStatus from "./production-sync-status";
 import { nicheCandidates } from "../features/niches/niche-analysis";
 import { contentLibraryChannels } from "../features/ideas/content-library";
@@ -31,9 +30,6 @@ import { useV2ProjectContext } from "./v2-workspace-shell";
 import { LUXURY_HOUSE_PROJECT_ID } from "../domain/luxury-house-maquette";
 import type { StudioRoute } from "../features/studio/studio-session";
 import { StudioContextBarSurface } from "./studio-context-bar";
-
-const CUSTOM_NICHES_KEY = "track-content-production-niches-v1";
-const CUSTOM_TYPES_KEY = "track-content-production-types-v1";
 
 const STATUS_LABELS: Record<ProductionStage["status"], string> = {
   idee: "Idée",
@@ -93,9 +89,10 @@ export default function ContentProductionStudio({
   onNavigate?: (next: Partial<StudioRoute>) => void;
   showSyncStatus?: boolean;
 } = {}) {
-  const workspace = useProductionWorkspace();
+  const dispatch = useAppDispatch();
+  const workspace = useAppSelector((root) => root.workspace);
   const { projects, hydrated } = workspace;
-  const setProjects = productionWorkspace.setProjects;
+  const latestProjectsRef = useRef(projects);
   const persistenceState = workspace.phase;
   const [placeholder] = useState(makeDefaultProductionProject);
   const search = useSearchParams();
@@ -105,8 +102,8 @@ export default function ContentProductionStudio({
   const [selectedStageId, setSelectedStageId] =
     useState<ProductionStageId>("idea");
   const [selectedAssetId, setSelectedAssetId] = useState("luxury-asset-01");
-  const [customNiches, setCustomNiches] = useState<string[]>([]);
-  const [customTypes, setCustomTypes] = useState<string[]>([]);
+  const customNiches = useAppSelector((root) => root.preferences.customProductionNiches);
+  const customTypes = useAppSelector((root) => root.preferences.customProductionTypes);
   const [newLibraryValue, setNewLibraryValue] = useState("");
   const [libraryMode, setLibraryMode] = useState<"niches" | "types">("niches");
   const [pendingConnectionSourceId, setPendingConnectionSourceId] =
@@ -121,6 +118,20 @@ export default function ContentProductionStudio({
   const { setProjectContext } = useV2ProjectContext();
 
   useEffect(() => {
+    latestProjectsRef.current = projects;
+  }, [projects]);
+
+  function setProjects(update: ContentProductionProject[] | ((current: ContentProductionProject[]) => ContentProductionProject[])) {
+    const currentProjects = latestProjectsRef.current;
+    const next = typeof update === "function" ? update(currentProjects) : update;
+    latestProjectsRef.current = next;
+    for (const project of next) {
+      const previous = currentProjects.find((current) => current.projectId === project.projectId);
+      if (!previous || previous !== project) void dispatch(upsertProject(project));
+    }
+  }
+
+  useEffect(() => {
     function cancelPendingConnection(event: KeyboardEvent) {
       if (event.key !== "Escape" || !pendingConnectionSourceId) return;
       setPendingConnectionSourceId(null);
@@ -129,32 +140,6 @@ export default function ContentProductionStudio({
     window.addEventListener("keydown", cancelPendingConnection);
     return () => window.removeEventListener("keydown", cancelPendingConnection);
   }, [pendingConnectionSourceId]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        setCustomNiches(
-          readStoredStringArray(localStorage.getItem(CUSTOM_NICHES_KEY)),
-        );
-        setCustomTypes(
-          readStoredStringArray(localStorage.getItem(CUSTOM_TYPES_KEY)),
-        );
-      } catch {
-        /* Optional library preferences. */
-      }
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
-  useEffect(() => {
-    if (hydrated) {
-      try {
-        localStorage.setItem(CUSTOM_NICHES_KEY, JSON.stringify(customNiches));
-        localStorage.setItem(CUSTOM_TYPES_KEY, JSON.stringify(customTypes));
-      } catch {
-        /* Project values are saved in D1. */
-      }
-    }
-  }, [hydrated, customNiches, customTypes]);
 
   const project =
     projects.find((item) => item.projectId === activeProjectId) ??
@@ -202,6 +187,16 @@ export default function ContentProductionStudio({
   }, [projectContextName, projectContextSourceName, setProjectContext]);
 
   function updateProject(patch: Partial<ContentProductionProject>) {
+    const currentProject = latestProjectsRef.current.find((item) => item.projectId === project.projectId) || project;
+    const titleChanged = patch.title !== undefined && patch.title !== currentProject.title;
+    const hasCapCutLink =
+      currentProject.capcutDrafts.length > 0 || Boolean(currentProject.comparison?.capcutDraftId);
+    if (titleChanged && hasCapCutLink) {
+      setNotice(
+        "Titre non modifié : détache d’abord le projet CapCut lié. Le renommage automatique de CapCut est interdit.",
+      );
+      return;
+    }
     setProjects((current) =>
       current.map((item) =>
         item.projectId === project.projectId
@@ -260,11 +255,11 @@ export default function ContentProductionStudio({
     const value = newLibraryValue.trim();
     if (!value) return;
     if (libraryMode === "niches" && !libraryNiches.includes(value)) {
-      setCustomNiches((current) => [...current, value]);
+      dispatch(productionLibrariesChanged({ kind: "niches", values: [...customNiches, value] }));
       updateProject({ niche: value });
     }
     if (libraryMode === "types" && !libraryTypes.includes(value)) {
-      setCustomTypes((current) => [...current, value]);
+      dispatch(productionLibrariesChanged({ kind: "types", values: [...customTypes, value] }));
       updateProject({ contentType: value });
     }
     setNewLibraryValue("");
@@ -275,7 +270,7 @@ export default function ContentProductionStudio({
       crypto.randomUUID(),
       project.title + " · nouvelle version",
     );
-    setProjects((current) => [reset, ...current]);
+    void dispatch(upsertProject(reset));
     setActiveProjectId(reset.projectId);
     onNavigate?.({ environment: "production", projectId: reset.projectId });
     setNotice(
@@ -430,7 +425,7 @@ export default function ContentProductionStudio({
   async function saveNow() {
     setIsSaving(true);
     try {
-      await productionWorkspace.flushDocument("project", project.projectId);
+      await dispatch(flushWorkspaceDocument({ kind: "project", id: project.projectId })).unwrap();
       setNotice("Projet sauvegardé dans D1.");
     } catch {
       setNotice(
@@ -2045,21 +2040,6 @@ function isDocumentedPrompt(prompt: string) {
     !normalized.includes("prompt exact non enregistré") &&
     !normalized.includes("à documenter avant")
   );
-}
-
-function readStoredStringArray(value: string | null): string[] {
-  if (!value) return [];
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (item): item is string =>
-            typeof item === "string" && item.trim().length > 0,
-        )
-      : [];
-  } catch {
-    return [];
-  }
 }
 
 function graphConnectionPath(

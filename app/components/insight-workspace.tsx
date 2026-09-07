@@ -1,11 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ContentIdea, ContentRole, IdeaStatus } from "../domain/ideas";
 import type { ChannelComparison, KeywordResearch, VideoAnalysisReport } from "../domain/insights";
 import type { Platform } from "../domain/platform";
 import type { TrackedChannel } from "../lib/tracked-channels";
-import { analyzeVideo, compareChannels, fetchContentIdeas, generateContentIdeas, searchKeywords, updateContentIdeaStatus } from "../features/insights/api-client";
+import {
+  useAnalyzeVideoMutation,
+  useCompareChannelsMutation,
+  useContentIdeasQuery,
+  useGenerateContentIdeasMutation,
+  useSearchKeywordsMutation,
+  useUpdateContentIdeaStatusMutation,
+} from "../store/api";
 import { contentLibraryChannels, contentLibrarySeedCount, type LibraryChannel } from "../features/ideas/content-library";
 import { formatCompact, formatDate } from "../features/tracking/formatters";
 import CreatorStudio from "./creator-studio";
@@ -43,16 +50,16 @@ function PlatformPicker({ value, onChange }: { value: Platform; onChange: (platf
 function ComparisonLab({ trackedChannels }: { trackedChannels: TrackedChannel[] }) {
   const [platform, setPlatform] = useState<Platform>("youtube");
   const [selected, setSelected] = useState<string[]>([]);
-  const [comparison, setComparison] = useState<ChannelComparison | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [compareChannels, comparisonState] = useCompareChannelsMutation();
+  const comparison = comparisonState.data;
+  const loading = comparisonState.isLoading;
+  const error = readRequestError(comparisonState.error);
   const available = trackedChannels.filter((channel) => channel.platform === platform);
 
-  function changePlatform(next: Platform) { setPlatform(next); setSelected([]); setComparison(null); }
+  function changePlatform(next: Platform) { setPlatform(next); setSelected([]); comparisonState.reset(); }
   function toggle(channelId: string) { setSelected((current) => current.includes(channelId) ? current.filter((id) => id !== channelId) : current.length >= 10 ? current : [...current, channelId]); }
   async function runComparison() {
-    setLoading(true); setError(null);
-    try { setComparison(await compareChannels(selected, platform)); } catch (reason) { setError(reason instanceof Error ? reason.message : "La comparaison a échoué."); } finally { setLoading(false); }
+    try { await compareChannels({ channelIds: selected, platform }).unwrap(); } catch { /* RTK Query exposes the error in comparisonState. */ }
   }
 
   return <WorkspaceFrame eyebrow="LECTURE COMPARATIVE · 03" title="Comparer les concurrents, sans perdre le contexte." intro="Confrontez les signaux publics de plusieurs profils d’une même plateforme, puis lisez les écarts de cadence, de formats et de sujets.">
@@ -74,15 +81,15 @@ function ResearchLab({ trackedChannels }: { trackedChannels: TrackedChannel[] })
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<"keywords" | "trends">("keywords");
   const [selected, setSelected] = useState<string[]>([]);
-  const [research, setResearch] = useState<KeywordResearch | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [searchKeywords, researchState] = useSearchKeywordsMutation();
+  const research = researchState.data;
+  const loading = researchState.isLoading;
+  const error = readRequestError(researchState.error);
   const available = trackedChannels.filter((channel) => channel.platform === platform);
 
-  function changePlatform(next: Platform) { setPlatform(next); setSelected([]); setResearch(null); }
+  function changePlatform(next: Platform) { setPlatform(next); setSelected([]); researchState.reset(); }
   async function runResearch() {
-    setLoading(true); setError(null);
-    try { setResearch(await searchKeywords(query, selected, mode, platform)); } catch (reason) { setError(reason instanceof Error ? reason.message : "La recherche a échoué."); } finally { setLoading(false); }
+    try { await searchKeywords({ query, channelIds: selected, kind: mode, platform }).unwrap(); } catch { /* RTK Query exposes the error in researchState. */ }
   }
 
   return <WorkspaceFrame eyebrow="RECHERCHE ÉDITORIALE · 04" title="Trouver les sujets avant de tourner." intro="Croisez les publications publiques, les hashtags et les suggestions pour faire émerger des mots-clés et des tendances testables.">
@@ -102,13 +109,16 @@ function IdeasLab({ trackedChannels, onUseIdea }: { trackedChannels: TrackedChan
   const [query, setQuery] = useState("");
   const [audience, setAudience] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
-  const [ideas, setIdeas] = useState<ContentIdea[]>([]);
   const [search, setSearch] = useState("");
   const [lineFilter, setLineFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState<ContentRole | "all">("all");
   const [statusFilter, setStatusFilter] = useState<IdeaStatus | "all">("all");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { data: ideas = [], isLoading: ideasLoading, error: ideasQueryError } = useContentIdeasQuery(platform);
+  const [generateIdeas, generationState] = useGenerateContentIdeasMutation();
+  const [updateIdeaStatus, updateStatusState] = useUpdateContentIdeaStatusMutation();
+  const [localError, setLocalError] = useState<string | null>(null);
+  const loading = ideasLoading || generationState.isLoading || updateStatusState.isLoading;
+  const error = localError || readRequestError(ideasQueryError) || readRequestError(generationState.error) || readRequestError(updateStatusState.error);
   const available = trackedChannels.filter((channel) => channel.platform === platform);
   const selectedLine = contentLibraryChannels.find((line) => line.key === lineFilter);
   const visibleIdeas = useMemo(() => {
@@ -122,28 +132,17 @@ function IdeasLab({ trackedChannels, onUseIdea }: { trackedChannels: TrackedChan
     });
   }, [ideas, lineFilter, roleFilter, search, statusFilter]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void fetchContentIdeas(platform).then((saved) => {
-      if (!cancelled) setIdeas(saved);
-    }).catch((reason) => {
-      if (!cancelled) setError(reason instanceof Error ? reason.message : "La bibliothèque est indisponible.");
-    }).finally(() => {
-      if (!cancelled) setLoading(false);
-    });
-    return () => { cancelled = true; };
-  }, [platform]);
-
-  function changePlatform(next: Platform) { setLoading(true); setError(null); setPlatform(next); setSelected([]); setLineFilter(""); }
+  function changePlatform(next: Platform) { setLocalError(null); setPlatform(next); setSelected([]); setLineFilter(""); }
   async function runIdeas() {
-    setLoading(true); setError(null);
-    try {
-      await generateContentIdeas(query, selected, platform, audience, lineFilter || undefined);
-      setIdeas(await fetchContentIdeas(platform));
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "La génération d’idées a échoué."); } finally { setLoading(false); }
+    setLocalError(null);
+    try { await generateIdeas({ query, channelIds: selected, platform, audience, channelKey: lineFilter || undefined }).unwrap(); }
+    catch (reason) { setLocalError(reason instanceof Error ? reason.message : "La génération d’idées a échoué."); }
   }
   async function changeStatus(idea: ContentIdea, status: IdeaStatus) {
-    try { const updated = await updateContentIdeaStatus(idea.id || 0, status); setIdeas((current) => current.map((item) => item.id === updated.id ? updated : item)); } catch (reason) { setError(reason instanceof Error ? reason.message : "Le statut n’a pas pu être modifié."); }
+    if (idea.id === null) return;
+    setLocalError(null);
+    try { await updateIdeaStatus({ ideaId: idea.id, status }).unwrap(); }
+    catch (reason) { setLocalError(reason instanceof Error ? reason.message : "Le statut n’a pas pu être modifié."); }
   }
   return <WorkspaceFrame eyebrow="ANALYSE D’UNE CHAÎNE · 06" title="Définir ce qui peut cohabiter sur une chaîne." intro="Choisissez une seule piste éditoriale, puis vérifiez la promesse, le public, les contenus compatibles et les sujets qui brouilleraient la chaîne.">
     <div className="library-summary"><strong>{selectedLine ? visibleIdeas.length : "—"}</strong><span>{selectedLine ? "idées compatibles visibles" : "choisissez une piste éditoriale"}</span><small>{ideas.length} idées enregistrées · {contentLibrarySeedCount} idées réparties par piste</small></div>
@@ -162,10 +161,11 @@ function EditorialLineGuide({ line }: { line: LibraryChannel }) {
 
 function VideoLab() {
   const [url, setUrl] = useState("");
-  const [report, setReport] = useState<VideoAnalysisReport | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [analyzeVideo, analysisState] = useAnalyzeVideoMutation();
+  const report = analysisState.data;
+  const loading = analysisState.isLoading;
   const [error, setError] = useState<string | null>(null);
-  async function runAnalysis() { setLoading(true); setError(null); try { setReport(await analyzeVideo(url)); } catch (reason) { setError(reason instanceof Error ? reason.message : "L’analyse vidéo a échoué."); } finally { setLoading(false); } }
+  async function runAnalysis() { setError(null); try { await analyzeVideo({ url }).unwrap(); } catch (reason) { setError(reason instanceof Error ? reason.message : "L’analyse vidéo a échoué."); } }
   return <WorkspaceFrame eyebrow="LABORATOIRE VIDÉO · 05" title="Comprendre une vidéo, sans la copier." intro="Décortiquez la promesse, la structure et les mécanismes éditoriaux d’une vidéo publique pour créer votre propre version.">
     <div className="research-form"><input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="URL YouTube ou TikTok publique" aria-label="URL de la vidéo" /><button className="primary-button" type="button" onClick={() => void runAnalysis()} disabled={loading || !url.trim()}>{loading ? "Analyse…" : "Analyser la vidéo"}</button></div>
     {error ? <div className="workspace-error" role="alert">{error}</div> : null}
@@ -181,3 +181,16 @@ function VideoReport({ report }: { report: VideoAnalysisReport }) {
 }
 
 function EmptyState({ text }: { text: string }) { return <div className="workspace-empty">{text}</div>; }
+
+function readRequestError(error: unknown): string | null {
+  if (!error) return null;
+  if (typeof error === "object" && error && "data" in error) {
+    const data = (error as { data?: { error?: string } }).data;
+    if (data?.error) return data.error;
+  }
+  if (typeof error === "object" && error && "error" in error) {
+    const message = (error as { error?: string }).error;
+    if (message) return message;
+  }
+  return "La requête est indisponible.";
+}

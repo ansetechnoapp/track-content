@@ -9,7 +9,7 @@ test("AI Operations Deck exposes three local views and manual multi-platform gua
   assert.match(component, /AI Operations Deck/);
   assert.match(component, /Matrice de production/);
   assert.match(component, /Comparer et valider les clips réels/);
-  assert.match(component, /useProductionWorkspace/);
+  assert.match(component, /useAppSelector|useProductionWorkspace/);
   assert.match(component, /type:\s*"prepare-attempt"/);
   assert.match(component, /type:\s*"review-media"/);
   assert.match(component, /type:\s*"learning"/);

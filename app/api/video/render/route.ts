@@ -1,4 +1,5 @@
 import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
+import { assertProductionOrigin } from "../../../server/production-http";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -7,6 +8,7 @@ const LOCAL_RENDERER_URL = "http://127.0.0.1:8788/api/video/render";
 
 export async function POST(request: Request) {
   try {
+    assertProductionOrigin(request);
     await requireRequestUser();
     const formData = await request.formData();
     const response = await fetch(LOCAL_RENDERER_URL, { method: "POST", body: formData });

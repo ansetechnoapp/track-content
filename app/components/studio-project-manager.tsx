@@ -5,7 +5,8 @@ import {
   makeBlankProductionProject,
   type ContentProductionProject,
 } from "../domain/content-production";
-import { productionWorkspace } from "../features/production/workspace-store";
+import { useAppDispatch } from "../store/hooks";
+import { flushWorkspaceDocument, saveProject, upsertProject } from "../store/workspace-thunks";
 
 type ProjectManagerProps = {
   projects: ContentProductionProject[];
@@ -41,6 +42,7 @@ export default function StudioProjectManager({
   onClose,
   onSelect,
 }: ProjectManagerProps) {
+  const dispatch = useAppDispatch();
   const [filter, setFilter] = useState<ProjectFilter>("active");
   const [viewMode, setViewMode] = useState<ProjectViewMode>("grid");
   const [query, setQuery] = useState("");
@@ -101,7 +103,7 @@ export default function StudioProjectManager({
     if (!title) return;
     const projectId = `projet-${crypto.randomUUID()}`;
     const project = makeBlankProductionProject(projectId, title);
-    productionWorkspace.setProjects((current) => [project, ...current]);
+    void dispatch(upsertProject(project));
     setFilter("active");
     setQuery("");
     setIsCreating(false);
@@ -119,9 +121,7 @@ export default function StudioProjectManager({
     };
     setBusyProjectId(project.projectId);
     setNotice("");
-    productionWorkspace.setProjects((current) =>
-      current.map((item) => (item.projectId === project.projectId ? next : item)),
-    );
+    void dispatch(saveProject(next));
     if (isArchiving && project.projectId === activeProjectId) {
       const replacement = projects.find(
         (item) => item.projectId !== project.projectId && !item.archivedAt,
@@ -129,7 +129,7 @@ export default function StudioProjectManager({
       if (replacement) onSelect(replacement.projectId);
     }
     try {
-      await productionWorkspace.flushDocument("project", project.projectId);
+      await dispatch(flushWorkspaceDocument({ kind: "project", id: project.projectId })).unwrap();
       setNotice(isArchiving ? "Projet archivé dans les archives." : "Projet restauré dans les projets actifs.");
     } catch {
       setNotice("Le changement reste conservé localement et sera resynchronisé dès que possible.");

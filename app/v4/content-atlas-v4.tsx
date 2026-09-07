@@ -15,85 +15,38 @@ import {
   type ContentProductionProject,
   type ProductionAsset,
 } from "../domain/content-production";
-import { useProductionWorkspace } from "../features/production/workspace-store";
+import { useAppDispatch, useAppSelector } from "../store/hooks";
+import {
+  atlasCanvasChanged,
+  atlasCanvasInitialized,
+  atlasHistoryChanged,
+  atlasRedo,
+  atlasSnapshotHydrateRequested,
+  atlasUndo,
+  atlasUndoRecorded,
+  selectAtlasProject,
+} from "../store/atlas-slice";
+import type {
+  AtlasConnection,
+  AtlasHistoryEvent,
+  AtlasLinkRelation,
+  AtlasNode,
+  AtlasNodeType,
+  AtlasVariantPreview,
+} from "../store/atlas-slice";
 import styles from "./content-atlas-v4.module.css";
 import type { StudioRoute } from "../features/studio/studio-session";
 import { StudioContextBarSurface } from "../components/studio-context-bar";
 
 type ToolKey = "select" | "hand" | "link" | "text" | "card" | "media" | "comment";
 type ResizeDirection = "top-left" | "bottom-right";
-type LinkRelation = "Inspire" | "Produit" | "Référence";
+type LinkRelation = AtlasLinkRelation;
 type InspectorTab = "details" | "links" | "history";
-type NodeType =
-  | "frame"
-  | "idea"
-  | "thought"
-  | "question"
-  | "observation"
-  | "hypothesis"
-  | "decision"
-  | "niche"
-  | "subniche"
-  | "audience"
-  | "tag"
-  | "source"
-  | "image"
-  | "video"
-  | "prompt"
-  | "scene"
-  | "sound"
-  | "publication"
-  | "channel"
-  | "similar"
-  | "variants"
-  | "rights"
-  | "capcut"
-  | "comment"
-  | "task"
-  | "result"
-  | "metric";
-
-type VariantPreview = {
-  label: string;
-  body: string;
-  image?: string;
-};
-
-type CanvasNode = {
-  id: string;
-  type: NodeType;
-  title: string;
-  body: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  image?: string;
-  previewImages?: string[];
-  prompt?: string;
-  meta?: string;
-  status?: string;
-  step?: string;
-  variant?: string;
-  relations?: string[];
-  variants?: VariantPreview[];
-};
-
-type CanvasConnection = {
-  id: string;
-  sourceId: string;
-  targetId: string;
-  tone: "purple" | "orange" | "blue" | "green" | "red" | "ink" | "dotted";
-  relation?: LinkRelation;
-};
-
-type HistoryEvent = {
-  id: string;
-  title: string;
-  detail: string;
-  time: string;
-  tone: "purple" | "green" | "orange";
-};
+type NodeType = AtlasNodeType;
+type VariantPreview = AtlasVariantPreview;
+type CanvasNode = AtlasNode;
+type CanvasConnection = AtlasConnection;
+type HistoryEvent = AtlasHistoryEvent;
 
 type LibraryItem = {
   type: Exclude<NodeType, "frame" | "idea" | "variants" | "rights" | "capcut" | "comment">;
@@ -102,7 +55,6 @@ type LibraryItem = {
 };
 
 const fallbackProject = makeDefaultProductionProject();
-const CANVAS_STORAGE_VERSION = "v2";
 const WORLD_WIDTH = 1500;
 const WORLD_HEIGHT = 1120;
 const NODE_ICONS: Record<NodeType, string> = {
@@ -582,38 +534,6 @@ function findOpenPosition(nodes: CanvasNode[], x: number, y: number, width = 220
   return clampNodePosition(x, y, width, height);
 }
 
-function safeReadCanvas(key: string): { nodes: CanvasNode[]; connections: CanvasConnection[] } | null {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { version?: string; nodes?: CanvasNode[]; connections?: CanvasConnection[] };
-    if (parsed.version !== CANVAS_STORAGE_VERSION || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.connections)) return null;
-    const nodes = parsed.nodes.filter((node) => node && typeof node.id === "string" && node.type in NODE_LABEL && Number.isFinite(node.x) && Number.isFinite(node.y));
-    const repairableTypes = new Set<NodeType>(["channel", "similar", "task", "result", "metric"]);
-    const repairedNodes: CanvasNode[] = [];
-    for (const node of nodes) {
-      if (!repairableTypes.has(node.type)) {
-        repairedNodes.push(node);
-        continue;
-      }
-      const position = findOpenPosition(repairedNodes, node.x, node.y, node.width, node.height);
-      repairedNodes.push({ ...node, ...position });
-    }
-    const nodeIds = new Set(repairedNodes.map((node) => node.id));
-    const tones = new Set<CanvasConnection["tone"]>(["purple", "orange", "blue", "green", "red", "ink", "dotted"]);
-    const connections = parsed.connections
-      .filter((connection) => connection && nodeIds.has(connection.sourceId) && nodeIds.has(connection.targetId))
-      .map((connection) => ({
-        ...connection,
-        tone: tones.has(connection.tone) ? connection.tone : "purple" as const,
-        relation: connection.relation || DEFAULT_CONNECTIONS.find((defaultConnection) => defaultConnection.id === connection.id)?.relation || "Référence",
-      }));
-    return repairedNodes.length ? { nodes: repairedNodes, connections } : null;
-  } catch {
-    return null;
-  }
-}
-
 function edgePoint(node: CanvasNode, side: "left" | "right"): { x: number; y: number } {
   return {
     x: node.x + (side === "right" ? node.width : 0),
@@ -847,13 +767,19 @@ export default function ContentAtlasV4({
   projectId?: string;
   onNavigate?: (next: Partial<StudioRoute>) => void;
 } = {}) {
-  const workspace = useProductionWorkspace();
+  const dispatch = useAppDispatch();
+  const workspace = useAppSelector((state) => state.workspace);
   const projectOptions = workspace.projects.length ? workspace.projects : [fallbackProject];
   const preferredProject = projectOptions.find((item) => item.title.toLocaleLowerCase().includes("maison oubliée")) || projectOptions[0];
   const [projectId, setProjectId] = useState(controlledProjectId || preferredProject?.projectId || fallbackProject.projectId);
   const project = workspace.projects.find((item) => item.projectId === projectId) || projectOptions[0] || fallbackProject;
-  const [nodes, setNodes] = useState<CanvasNode[]>(() => makeCanvasNodes(fallbackProject));
-  const [connections, setConnections] = useState<CanvasConnection[]>(DEFAULT_CONNECTIONS);
+  const atlasProject = useAppSelector((state) => selectAtlasProject(state, project.projectId));
+  const defaultNodes = useMemo(() => makeCanvasNodes(project), [project]);
+  const nodes = atlasProject?.nodes || defaultNodes;
+  const connections = atlasProject?.connections || DEFAULT_CONNECTIONS;
+  const history = atlasProject?.history || DEFAULT_HISTORY;
+  const undoStack = atlasProject?.undoStack || [];
+  const redoStack = atlasProject?.redoStack || [];
   const [selectedId, setSelectedId] = useState("image-main");
   const [tool, setTool] = useState<ToolKey>("select");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("details");
@@ -869,7 +795,6 @@ export default function ContentAtlasV4({
   const [showVariantCompare, setShowVariantCompare] = useState(false);
   const [clipPlaying, setClipPlaying] = useState(false);
   const [clipChecks, setClipChecks] = useState<Record<string, boolean>>({ continuity: true, movement: true, faces: false, text: false });
-  const [history, setHistory] = useState<HistoryEvent[]>(DEFAULT_HISTORY);
   const [notice, setNotice] = useState("");
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -880,14 +805,17 @@ export default function ContentAtlasV4({
   const connectionsRef = useRef(connections);
   const noticeTimerRef = useRef<number | null>(null);
   const projectRef = useRef(project);
-  const [undoStack, setUndoStack] = useState<Array<{ nodes: CanvasNode[]; connections: CanvasConnection[] }>>([]);
-  const [redoStack, setRedoStack] = useState<Array<{ nodes: CanvasNode[]; connections: CanvasConnection[] }>>([]);
   const editCheckpointRef = useRef("");
-  const storageKey = `content-atlas:${CANVAS_STORAGE_VERSION}:${project.projectId}`;
 
-  useEffect(() => {
-    projectRef.current = project;
-  }, [project]);
+  function setNodes(update: CanvasNode[] | ((current: CanvasNode[]) => CanvasNode[])) {
+    const next = typeof update === "function" ? update(nodes) : update;
+    dispatch(atlasCanvasChanged({ projectId: project.projectId, nodes: next }));
+  }
+
+  function setConnections(update: CanvasConnection[] | ((current: CanvasConnection[]) => CanvasConnection[])) {
+    const next = typeof update === "function" ? update(connections) : update;
+    dispatch(atlasCanvasChanged({ projectId: project.projectId, connections: next }));
+  }
 
   useEffect(() => {
     if (controlledProjectId && controlledProjectId !== projectId) {
@@ -900,51 +828,46 @@ export default function ContentAtlasV4({
   }, [controlledProjectId, projectId]);
 
   useEffect(() => {
+    dispatch(atlasSnapshotHydrateRequested({ projectId: project.projectId }));
+    // Switching projects intentionally resets the local canvas view.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCanvasReady(false);
+    setSelectedId("image-main");
+    setLinkSourceId(null);
+    setLinkTargetId(null);
+    setShowVariantCompare(false);
+    setMobileInspectorOpen(false);
+    setZoom(.78);
+    setPan({ x: 38, y: 18 });
+  }, [dispatch, project.projectId]);
+
+  useEffect(() => {
+    if (canvasReady || !atlasProject) return;
+    // The first hydrated snapshot selects a valid node for the canvas.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSelectedId((current) => atlasProject.nodes.some((node) => node.id === current)
+      ? current
+      : atlasProject.nodes.find((node) => node.type === "image")?.id || atlasProject.nodes[0]?.id || "");
+    setCanvasReady(true);
+  }, [atlasProject, canvasReady]);
+
+  useEffect(() => {
+    if (canvasReady || atlasProject) return;
+    const timer = window.setTimeout(() => {
+      dispatch(atlasCanvasInitialized({ projectId: project.projectId, nodes: defaultNodes, connections: DEFAULT_CONNECTIONS }));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [atlasProject, canvasReady, defaultNodes, dispatch, project.projectId]);
+
+  useEffect(() => {
+    projectRef.current = project;
+  }, [project]);
+
+  /* DOM pointers remain local; Redux owns only the serializable canvas data. */
+  useEffect(() => {
     nodesRef.current = nodes;
     connectionsRef.current = connections;
   }, [connections, nodes]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      if (cancelled) return;
-      const saved = safeReadCanvas(storageKey);
-      if (saved) {
-        setNodes(saved.nodes);
-        setConnections(saved.connections);
-        setSelectedId((current) => saved.nodes.some((node) => node.id === current)
-          ? current
-          : saved.nodes.find((node) => node.type === "image")?.id || saved.nodes[0].id);
-      } else {
-        setNodes(makeCanvasNodes(projectRef.current));
-        setConnections(DEFAULT_CONNECTIONS);
-        setSelectedId("image-main");
-      }
-      setUndoStack([]);
-      setRedoStack([]);
-      setHistory(DEFAULT_HISTORY);
-      setLinkSourceId(null);
-      setLinkTargetId(null);
-      setShowVariantCompare(false);
-      setMobileInspectorOpen(false);
-      setZoom(.78);
-      setPan({ x: 38, y: 18 });
-      setCanvasReady(true);
-    }, 0);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [storageKey]);
-
-  useEffect(() => {
-    if (!canvasReady) return;
-    try {
-      localStorage.setItem(storageKey, JSON.stringify({ version: CANVAS_STORAGE_VERSION, nodes, connections }));
-    } catch {
-      window.setTimeout(() => setNotice("La disposition reste active, mais ne peut pas être sauvegardée dans ce navigateur."), 0);
-    }
-  }, [canvasReady, connections, nodes, storageKey]);
 
   const selectedNode = nodes.find((node) => node.id === selectedId);
   const variantsNode = nodes.find((node) => node.type === "variants");
@@ -956,7 +879,7 @@ export default function ContentAtlasV4({
 
   function addHistory(title: string, detail: string, tone: HistoryEvent["tone"]) {
     const event: HistoryEvent = { id: makeId("history"), title, detail, time: "À l’instant", tone };
-    setHistory((current) => [event, ...current].slice(0, 6));
+    dispatch(atlasHistoryChanged({ projectId: project.projectId, history: [event, ...history].slice(0, 6) }));
   }
 
   function showNotice(message: string) {
@@ -1297,17 +1220,13 @@ export default function ContentAtlasV4({
   }
 
   function checkpoint() {
-    setUndoStack((current) => [...current, { nodes: nodesRef.current, connections: connectionsRef.current }].slice(-30));
-    setRedoStack([]);
+    dispatch(atlasUndoRecorded({ projectId: project.projectId, snapshot: { nodes: nodesRef.current, connections: connectionsRef.current } }));
   }
 
   function undoCanvas() {
     const previous = undoStack.at(-1);
     if (!previous) return;
-    setRedoStack((current) => [...current, { nodes: nodesRef.current, connections: connectionsRef.current }].slice(-30));
-    setNodes(previous.nodes);
-    setConnections(previous.connections);
-    setUndoStack((current) => current.slice(0, -1));
+    dispatch(atlasUndo({ projectId: project.projectId }));
     setSelectedId(previous.nodes.find((node) => node.type === "image")?.id || previous.nodes[0]?.id || "");
     showNotice("Dernière action annulée.");
   }
@@ -1315,10 +1234,7 @@ export default function ContentAtlasV4({
   function redoCanvas() {
     const next = redoStack.at(-1);
     if (!next) return;
-    setUndoStack((current) => [...current, { nodes: nodesRef.current, connections: connectionsRef.current }].slice(-30));
-    setNodes(next.nodes);
-    setConnections(next.connections);
-    setRedoStack((current) => current.slice(0, -1));
+    dispatch(atlasRedo({ projectId: project.projectId }));
     setSelectedId(next.nodes.find((node) => node.type === "image")?.id || next.nodes[0]?.id || "");
     showNotice("Action rétablie.");
   }

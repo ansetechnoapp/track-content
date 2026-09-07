@@ -1,6 +1,7 @@
 import { listTrackedChannels } from "../../lib/tracked-channels";
 import { collectChannel } from "../../server/tracking-service";
 import { isUnauthorized, requireRequestUser } from "../../server/request-user";
+import { assertProductionOrigin } from "../../server/production-http";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    assertProductionOrigin(request);
     const user = await requireRequestUser();
     const body = await request.json() as { url?: unknown };
     if (typeof body.url !== "string" || !body.url.trim()) {

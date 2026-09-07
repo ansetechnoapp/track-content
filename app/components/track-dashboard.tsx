@@ -17,7 +17,8 @@ import {
 import { useChannelTracker } from "../features/tracking/use-channel-tracker";
 import NicheLab from "./niche-lab";
 import InsightWorkspace, { type WorkspaceView } from "./insight-workspace";
-import { fetchAlerts, fetchChannelAudit, type ChannelAuditResponse, markAlertsRead } from "../features/insights/api-client";
+import type { ChannelAuditResponse } from "../features/insights/api-client";
+import { useAlertsQuery, useChannelAuditQuery, useMarkAlertsReadMutation, useUpdateTrackedChannelMutation } from "../store/api";
 
 export default function TrackDashboard({ basePath = "/v1" }: { basePath?: "/v1" | "/v2" }) {
   const { data, history, trackedChannels, channelUrl, setChannelUrl, loading, message, refresh, reloadWatchlist } =
@@ -25,8 +26,12 @@ export default function TrackDashboard({ basePath = "/v1" }: { basePath?: "/v1" 
   const [view, setView] = useState<WorkspaceView>("watchlist");
   const [studioSeed, setStudioSeed] = useState<ContentIdea | null>(null);
   const activePlatform: Platform = data.platform || "youtube";
-  const [audit, setAudit] = useState<ChannelAuditResponse | null>(null);
-  const [alerts, setAlerts] = useState<ChangeEvent[]>([]);
+  const { data: audit } = useChannelAuditQuery(
+    { channelId: data.channelId, platform: activePlatform },
+    { skip: !data.channelId },
+  );
+  const { data: alerts = [] } = useAlertsQuery();
+  const [markAlertsReadMutation] = useMarkAlertsReadMutation();
 
   useEffect(() => {
     const syncViewFromUrl = () => {
@@ -65,12 +70,6 @@ export default function TrackDashboard({ basePath = "/v1" }: { basePath?: "/v1" 
     event.preventDefault();
     void refresh(channelUrl);
   }
-
-  useEffect(() => {
-    if (!data.channelId) return;
-    void fetchChannelAudit(data.channelId, activePlatform).then(setAudit).catch(() => setAudit(null));
-    void fetchAlerts().then(setAlerts).catch(() => setAlerts([]));
-  }, [data.channelId, activePlatform, data.capturedAt]);
 
   return (
     <main className={`app-shell workspace-${view}`}>
@@ -132,7 +131,7 @@ export default function TrackDashboard({ basePath = "/v1" }: { basePath?: "/v1" 
 
       <WatchlistPanel channels={trackedChannels} activeChannelId={data.channelId} onSelect={(channel) => { setChannelUrl(channel.channelUrl); void refresh(channel.channelUrl); }} onReload={reloadWatchlist} />
 
-      <AlertPanel events={alerts} onRead={async () => { await markAlertsRead(); setAlerts([]); }} />
+      <AlertPanel events={alerts} onRead={async () => { await markAlertsReadMutation({ ids: alerts.map((event) => event.id) }).unwrap(); }} />
 
       <section className="metrics-grid" aria-label="Indicateurs principaux">
         <Metric label="Abonnés" value={formatSubscribers(data.subscribers)} detail="compteur public arrondi" accent="lime" />
@@ -191,6 +190,7 @@ function WorkspaceTab({ basePath, view, active, onNavigate, children }: { basePa
 }
 
 function WatchlistPanel({ channels, activeChannelId, onSelect, onReload }: { channels: Array<{ platform: Platform; channelId: string; channelName: string; channelUrl: string; groupName: string | null; lastTrackedAt: string | null; lastError: string | null; enabled: boolean }>; activeChannelId: string; onSelect: (channel: { channelUrl: string }) => void; onReload: () => Promise<void> }) {
+  const [updateTrackedChannel] = useUpdateTrackedChannelMutation();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [groupName, setGroupName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -198,7 +198,9 @@ function WatchlistPanel({ channels, activeChannelId, onSelect, onReload }: { cha
   async function saveGroup(channelId: string) {
     setSaving(true);
     try {
-      await fetch(`/api/channels/${encodeURIComponent(channelId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ groupName }) });
+      const channel = channels.find((item) => item.channelId === channelId);
+      if (!channel) return;
+      await updateTrackedChannel({ channelId, platform: channel.platform, groupName }).unwrap();
       setEditingId(null);
       await onReload();
     } finally { setSaving(false); }

@@ -15,6 +15,8 @@ export async function redirectLegacy(
     projectId: first(source.projectId) || extra.projectId || "",
     ideaId: first(source.ideaId) || extra.ideaId || "",
     draftId: first(source.draftId) || extra.draftId || "",
+    capcutDraftId: first(source.capcutDraftId) || extra.capcutDraftId || "",
+    capcutMediaId: first(source.capcutMediaId) || extra.capcutMediaId || "",
     view: (first(source.view) || extra.view || "cockpit") as StudioRoute["view"],
     tool: (first(source.tool) || extra.tool || "speech") as StudioRoute["tool"],
   } satisfies Partial<StudioRoute>);

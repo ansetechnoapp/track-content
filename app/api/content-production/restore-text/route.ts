@@ -1,4 +1,7 @@
-import { parseContentProductionProject } from "../../../domain/content-production";
+import {
+  capCutDraftLinkInvariantError,
+  parseContentProductionProject,
+} from "../../../domain/content-production";
 import { parseThoughtTree } from "../../../domain/thought-tree";
 import {
   emptyWorkflow,
@@ -35,6 +38,8 @@ export async function POST(request: Request) {
       );
     // Parse the complete input before creating anything; never overwrite an existing identity.
     const projects = raw.map((p: unknown) => {
+        const invariantError = capCutDraftLinkInvariantError(p);
+        if (invariantError) throw new ProductionError(invariantError, 409);
         const v = parseContentProductionProject(p);
         if (!v) throw new ProductionError("Projet illisible.");
         return v;
@@ -80,6 +85,20 @@ export async function POST(request: Request) {
           done: false,
           humanValidated: false,
         })),
+        // This route creates a new text-only Studio copy with a new title.
+        // It must never inherit a CapCut relationship whose exact title no
+        // longer matches the new Studio project.
+        capcutDrafts: [],
+        comparison: p.comparison
+          ? {
+              ...p.comparison,
+              planStatus: "brouillon" as const,
+              capcutProjectPath: "",
+              capcutDraftId: "",
+              capcutCreatedAt: "",
+              capcutTimelineProfile: undefined,
+            }
+          : null,
         assets: p.assets.map((a) => ({
           ...a,
           status: "à documenter" as const,
@@ -89,7 +108,7 @@ export async function POST(request: Request) {
         id: crypto.randomUUID(),
         type: "text-restored",
         detail:
-          "Textes restaurés sans fichiers ni validations actives. Réimporter les médias.",
+          "Textes restaurés sans fichiers, sans validations actives ni liaison CapCut. Réimporter les médias et relier explicitement un projet CapCut portant le même titre.",
         actor: user.userId,
         createdAt: new Date().toISOString(),
       });

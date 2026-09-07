@@ -13,9 +13,10 @@ import {
 } from "../domain/thought-tree";
 import type { ProductionAsset } from "../domain/content-production";
 import {
-  productionWorkspace,
-  useProductionWorkspace,
-} from "../features/production/workspace-store";
+  useAppDispatch,
+  useAppSelector,
+} from "../store/hooks";
+import { flushWorkspaceDocument, promoteWorkspaceIdea, saveTree } from "../store/workspace-thunks";
 import ProductionSyncStatus from "./production-sync-status";
 import { StudioContextBarSurface } from "./studio-context-bar";
 import type { StudioRoute } from "../features/studio/studio-session";
@@ -155,7 +156,8 @@ export default function ContentThoughtTreeV3({
   onNavigate?: (next: Partial<StudioRoute>) => void;
   showSyncStatus?: boolean;
 } = {}) {
-  const workspace = useProductionWorkspace();
+  const dispatch = useAppDispatch();
+  const workspace = useAppSelector((root) => root.workspace);
   const search = useSearchParams();
   const [chosenIdeaId, setIdeaId] = useState("");
   const ideaId = controlledIdeaId || chosenIdeaId || search.get("ideaId") || "";
@@ -164,10 +166,10 @@ export default function ContentThoughtTreeV3({
     workspace.trees.find((t) => !t.status.startsWith("Archivée")) ??
     workspace.trees[0] ??
     initialState;
-  const setState = (update: V3State | ((current: V3State) => V3State)) =>
-    productionWorkspace.saveTree(
-      typeof update === "function" ? update(state) : update,
-    );
+  const setState = (update: V3State | ((current: V3State) => V3State)) => {
+    const next = typeof update === "function" ? update(state) : update;
+    void dispatch(saveTree(next));
+  };
   const linkedProjects = workspace.projects.filter(
     (p) => p.origin?.ideaId === state.ideaId,
   );
@@ -196,29 +198,15 @@ export default function ContentThoughtTreeV3({
   async function promote() {
     setPromoting(true);
     try {
-      await productionWorkspace.flushDocument("idea", state.ideaId);
-      const current = productionWorkspace
-        .get()
-        .trees.find((t) => t.ideaId === state.ideaId)!;
+      const syncedWorkspace = await dispatch(flushWorkspaceDocument({ kind: "idea", id: state.ideaId })).unwrap();
+      const current = syncedWorkspace.trees.find((t) => t.ideaId === state.ideaId)!;
       if (targetProjectId)
-        await productionWorkspace.flushDocument("project", targetProjectId);
-      const response = await fetch(`/api/ideas/trees/${state.ideaId}/promote`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          variantId: selectedVariantId,
-          expectedRevision: current.revision,
-          targetProjectId: targetProjectId || undefined,
-        }),
-      });
-      const body = (await response.json()) as {
-        project: import("../domain/content-production").ContentProductionProject;
-        error?: string;
-      };
-      if (!response.ok) throw new Error(body.error);
-      productionWorkspace.acceptProject(body.project);
-      if (onNavigate) onNavigate({ environment: "production", projectId: body.project.projectId });
-      else window.location.assign(`/v2?projectId=${body.project.projectId}`);
+        await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProjectId })).unwrap();
+      const promotedWorkspace = await dispatch(promoteWorkspaceIdea({ ideaId: state.ideaId, variantId: selectedVariantId, expectedRevision: current.revision, targetProjectId: targetProjectId || undefined })).unwrap();
+      const promotedProject = promotedWorkspace.projects.find((project) => project.origin?.ideaId === state.ideaId);
+      if (!promotedProject) throw new Error("Le projet promu est introuvable dans l’espace de travail.");
+      if (onNavigate) onNavigate({ environment: "production", projectId: promotedProject.projectId });
+      else window.location.assign(`/v2?projectId=${promotedProject.projectId}`);
     } catch (error) {
       setNotice(
         error instanceof Error ? error.message : "Transfert impossible.",

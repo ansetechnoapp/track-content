@@ -971,6 +971,117 @@ export async function createSpeechCapcutProject(options) {
   try { return await createSpeechCapcutUnlocked(options); } finally { release(); }
 }
 
+async function cloneSpeechCapcutUnlocked({ sourceProjectPath, title, capcutRoot = CAPCUT_ROOT, backupRoot = COMPARISON_BACKUP_ROOT }) {
+  if (!capcutRoot) throw new Error("Le dossier local des projets CapCut est introuvable.");
+  const requestedTitle = String(title || "");
+  if (!requestedTitle.trim()) throw new Error("Le titre du projet CapCut est obligatoire.");
+  if (requestedTitle !== requestedTitle.trim()) throw new Error("Le titre CapCut ne doit pas être modifié automatiquement : retire les espaces au début ou à la fin.");
+  if (requestedTitle.length > 120) throw new Error("Le titre exact du projet CapCut ne peut pas dépasser 120 caractères.");
+  const capcut = capcutRunning();
+  if (capcut.open) throw new Error("CapCut est ouvert. Ferme-le avant de créer la copie de travail, afin de protéger le projet original.");
+
+  const discovered = await discoverCapcutProjects([capcutRoot]);
+  const source = discovered.find((project) => normalizePath(project.projectPath) === normalizePath(sourceProjectPath));
+  if (!source) throw new Error("Le projet CapCut source est introuvable dans la bibliothèque locale.");
+  const sourceData = await readJson(source.draftPath);
+  if (!sourceData || !Array.isArray(sourceData.tracks)) throw new Error("La structure du projet CapCut source est illisible.");
+
+  const safeTitle = requestedTitle.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "projet-paroles-humains";
+  const projectPath = path.join(capcutRoot, `${safeTitle}-copie-${Date.now()}-${randomUUID().slice(0, 8)}`);
+  const timelineId = String(sourceData.id || "");
+  const draftId = randomUUID().toUpperCase();
+  const rootMetaPath = path.join(capcutRoot, "root_meta_info.json");
+  const rootMetadataExisted = existsSync(rootMetaPath);
+  let rootBackup = "";
+  try {
+    await cp(source.projectPath, projectPath, {
+      recursive: true,
+      force: false,
+      filter: (candidate) => path.basename(candidate).toLowerCase() !== ".locked",
+    });
+
+    const timelineDataFiles = await timelineFiles(projectPath);
+    if (!timelineDataFiles.length) throw new Error("La copie CapCut ne contient aucune timeline exploitable.");
+    for (const file of timelineDataFiles) {
+      const timeline = await readJson(file);
+      if (!timeline) continue;
+      const nextTimeline = { ...timeline, name: requestedTitle, update_time: Math.floor(Date.now() / 1000) };
+      await writeJsonAtomic(file, nextTimeline);
+    }
+
+    const sourceMetaPath = path.join(source.projectPath, "draft_meta_info.json");
+    const draftMetaPath = path.join(projectPath, "draft_meta_info.json");
+    const sourceMeta = await readJson(sourceMetaPath);
+    const existingMediaSize = finiteNumber(
+      sourceMeta?.draft_timeline_materials_size_
+        ?? sourceMeta?.draft_timeline_materials_size
+        ?? 0,
+    );
+    const nextMeta = updateProjectMetadata(
+      sourceMeta,
+      projectPath,
+      timelineId,
+      draftId,
+      requestedTitle,
+      finiteNumber(sourceData.duration),
+      capcutRoot,
+      existingMediaSize,
+    );
+    await writeJsonAtomic(draftMetaPath, nextMeta);
+    await patchCompanionMetadata(
+      projectPath,
+      timelineId,
+      sourceData.tracks.filter((track) => track && track.id).map((track) => track.id),
+      requestedTitle,
+    );
+
+    const rootMeta = (await readJson(rootMetaPath)) || { all_draft_store: [], draft_ids: 0, root_path: capcutRoot.replaceAll("\\", "/") };
+    rootBackup = await rootMetadataBackup(capcutRoot, backupRoot);
+    const sourceRootEntry = (Array.isArray(rootMeta.all_draft_store) ? rootMeta.all_draft_store : [])
+      .find((item) => normalizePath(item.draft_fold_path) === normalizePath(source.projectPath))
+      || {};
+    const entry = updateProjectMetadata(sourceRootEntry, projectPath, timelineId, draftId, requestedTitle, finiteNumber(sourceData.duration), capcutRoot, existingMediaSize);
+    entry.draft_root_path = capcutRoot.replaceAll("\\", "/");
+    const rootProjectPath = projectPath.replaceAll("\\", "/");
+    entry.draft_cover = `${rootProjectPath}\\draft_cover.jpg`;
+    entry.draft_json_file = `${rootProjectPath}\\draft_content.json`;
+    entry.streaming_edit_draft_ready = true;
+    rootMeta.all_draft_store = [...(Array.isArray(rootMeta.all_draft_store) ? rootMeta.all_draft_store : []), entry];
+    rootMeta.draft_ids = Math.max(finiteNumber(rootMeta.draft_ids), 0) + 1;
+    rootMeta.root_path = capcutRoot.replaceAll("\\", "/");
+    await writeJsonAtomic(rootMetaPath, rootMeta);
+
+    return {
+      projectPath,
+      draftId,
+      timelineId,
+      name: requestedTitle,
+      sourceProjectPath: source.projectPath,
+      sourceDraftId: source.draftId,
+      durationSeconds: finiteNumber(sourceData.duration) / 1_000_000,
+      videoTrackCount: sourceData.tracks.filter((track) => track?.type === "video").length,
+      rootMetadataBackup: rootBackup,
+      launched: false,
+    };
+  } catch (error) {
+    await rm(projectPath, { recursive: true, force: true }).catch(() => undefined);
+    if (rootBackup) {
+      if (rootMetadataExisted) await cp(rootBackup, rootMetaPath, { force: true }).catch(() => undefined);
+      else await rm(rootMetaPath, { force: true }).catch(() => undefined);
+      await rm(rootBackup, { force: true }).catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+export async function cloneSpeechCapcutProject(options) {
+  const previous = creationLock;
+  let release;
+  creationLock = new Promise((resolve) => { release = resolve; });
+  await previous;
+  try { return await cloneSpeechCapcutUnlocked(options); } finally { release(); }
+}
+
 export async function importComparisonSource(file, role) {
   if (!file || typeof file.stream !== "function") throw new Error("Fichier vidéo manquant.");
   if (!/^(a|b)$/.test(String(role))) throw new Error("Rôle de source invalide.");

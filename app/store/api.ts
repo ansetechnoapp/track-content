@@ -1,0 +1,182 @@
+import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
+import type { ChannelComparison, KeywordResearch, VideoAnalysisReport } from "../domain/insights";
+import type { ContentIdea, IdeaStatus } from "../domain/ideas";
+import type { Platform } from "../domain/platform";
+import type { ChangeEvent } from "../lib/change-events";
+import type { Snapshot } from "../lib/snapshots";
+import type { TrackedChannel } from "../lib/tracked-channels";
+import type { RightsStatus, StudioPlan, StudioProjectSummary } from "../domain/studio";
+import type { TrackChannelResponse } from "../features/tracking/api-client";
+import type { ChannelAuditResponse } from "../features/insights/api-client";
+import type { ReferenceComparison } from "../features/niches/niche-api";
+
+type ApiErrorPayload = { error?: string };
+
+export const appApi = createApi({
+  reducerPath: "appApi",
+  baseQuery: fetchBaseQuery({ baseUrl: "/" }),
+  tagTypes: [
+    "Channel",
+    "ChannelHistory",
+    "TrackedChannels",
+    "ChannelAudit",
+    "Alerts",
+    "Ideas",
+    "ResearchHistory",
+    "StudioProjects",
+    "StudioProject",
+    "NicheComparison",
+  ],
+  endpoints: (builder) => ({
+    trackChannel: builder.mutation<TrackChannelResponse, string>({
+      query: (url) => ({
+        url: "api/track",
+        method: "POST",
+        body: { url },
+        headers: { "Content-Type": "application/json" },
+      }),
+      invalidatesTags: (result) => result
+        ? [
+            { type: "Channel", id: `${result.channel.platform}:${result.channel.channelId}` },
+            { type: "ChannelHistory", id: `${result.channel.platform}:${result.channel.channelId}` },
+            { type: "TrackedChannels", id: "LIST" },
+          ]
+        : [{ type: "TrackedChannels", id: "LIST" }],
+    }),
+    channelHistory: builder.query<Snapshot[], { channelId: string; platform?: Platform }>({
+      query: ({ channelId, platform = "youtube" }) => ({ url: `api/history?channelId=${encodeURIComponent(channelId)}&platform=${platform}`, cache: "no-store" }),
+      transformResponse: (payload: { snapshots?: Snapshot[] }) => payload.snapshots || [],
+      providesTags: (_result, _error, arg) => [{ type: "ChannelHistory", id: `${arg.platform || "youtube"}:${arg.channelId}` }],
+    }),
+    trackedChannels: builder.query<TrackedChannel[], void>({
+      query: () => ({ url: "api/channels", cache: "no-store" }),
+      transformResponse: (payload: { channels?: TrackedChannel[] }) => payload.channels || [],
+      providesTags: (result) => result
+        ? [...result.map((channel) => ({ type: "TrackedChannels" as const, id: `${channel.platform}:${channel.channelId}` })), { type: "TrackedChannels" as const, id: "LIST" }]
+        : [{ type: "TrackedChannels", id: "LIST" }],
+    }),
+    updateTrackedChannel: builder.mutation<TrackedChannel, { channelId: string; platform: Platform; groupName: string }>({
+      query: ({ channelId, platform, groupName }) => ({
+        url: `api/channels/${encodeURIComponent(channelId)}?platform=${platform}`,
+        method: "PATCH",
+        body: { groupName },
+        headers: { "Content-Type": "application/json" },
+      }),
+      transformResponse: (payload: { channel: TrackedChannel }) => payload.channel,
+      invalidatesTags: (_result, _error, arg) => [
+        { type: "TrackedChannels", id: `${arg.platform}:${arg.channelId}` },
+        { type: "TrackedChannels", id: "LIST" },
+      ],
+    }),
+    channelAudit: builder.query<ChannelAuditResponse, { channelId: string; platform: Platform }>({
+      query: ({ channelId, platform }) => ({ url: `api/audits/channel?channelId=${encodeURIComponent(channelId)}&platform=${platform}`, cache: "no-store" }),
+      providesTags: (_result, _error, arg) => [{ type: "ChannelAudit", id: `${arg.platform}:${arg.channelId}` }],
+    }),
+    alerts: builder.query<ChangeEvent[], void>({
+      query: () => ({ url: "api/alerts", cache: "no-store" }),
+      transformResponse: (payload: { events?: ChangeEvent[] }) => payload.events || [],
+      providesTags: ["Alerts"],
+    }),
+    markAlertsRead: builder.mutation<void, { ids?: number[] } | void>({
+      query: (arg) => ({
+        url: "api/alerts",
+        method: "PATCH",
+        body: { ids: arg?.ids || [] },
+        headers: { "Content-Type": "application/json" },
+      }),
+      invalidatesTags: ["Alerts"],
+    }),
+    compareChannels: builder.mutation<ChannelComparison, { channelIds: string[]; platform?: Platform }>({
+      query: ({ channelIds, platform = "youtube" }) => ({
+        url: "api/compare",
+        method: "POST",
+        body: { channelIds, platform },
+        headers: { "Content-Type": "application/json" },
+      }),
+    }),
+    searchKeywords: builder.mutation<KeywordResearch, { query: string; channelIds: string[]; kind?: "keywords" | "trends"; platform?: Platform }>({
+      query: ({ query, channelIds, kind = "keywords", platform = "youtube" }) => ({
+        url: `api/research/${kind}`,
+        method: "POST",
+        body: { query, channelIds, platform, language: "fr" },
+        headers: { "Content-Type": "application/json" },
+      }),
+      invalidatesTags: ["ResearchHistory"],
+    }),
+    contentIdeas: builder.query<ContentIdea[], Platform | void>({
+      query: (platform) => ({ url: `api/ideas${platform ? `?platform=${platform}` : ""}`, cache: "no-store" }),
+      transformResponse: (payload: { ideas?: ContentIdea[] }) => payload.ideas || [],
+      providesTags: (result) => result
+        ? [...result.filter((idea) => idea.id !== null).map((idea) => ({ type: "Ideas" as const, id: idea.id as number })), { type: "Ideas" as const, id: "LIST" }]
+        : [{ type: "Ideas", id: "LIST" }],
+    }),
+    generateContentIdeas: builder.mutation<ContentIdea[], { query: string; channelIds: string[]; platform: Platform; audience?: string; channelKey?: string }>({
+      query: (body) => ({ url: "api/ideas", method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      transformResponse: (payload: { ideas?: ContentIdea[] }) => payload.ideas || [],
+      invalidatesTags: [{ type: "Ideas", id: "LIST" }],
+    }),
+    updateContentIdeaStatus: builder.mutation<ContentIdea, { ideaId: number; status: IdeaStatus }>({
+      query: ({ ideaId, status }) => ({ url: `api/ideas/${ideaId}`, method: "PATCH", body: { status }, headers: { "Content-Type": "application/json" } }),
+      transformResponse: (payload: { idea: ContentIdea }) => payload.idea,
+      invalidatesTags: (_result, _error, arg) => [{ type: "Ideas", id: arg.ideaId }, { type: "Ideas", id: "LIST" }],
+    }),
+    researchHistory: builder.query<KeywordResearch[], Platform | void>({
+      query: (platform) => ({ url: `api/research/history${platform ? `?platform=${platform}` : ""}`, cache: "no-store" }),
+      transformResponse: (payload: { searches?: KeywordResearch[] }) => payload.searches || [],
+      providesTags: ["ResearchHistory"],
+    }),
+    analyzeVideo: builder.mutation<VideoAnalysisReport, { url: string }>({
+      query: (body) => ({ url: "api/videos/analyze", method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      transformResponse: (payload: { report: VideoAnalysisReport }) => payload.report,
+    }),
+    referenceComparison: builder.mutation<ReferenceComparison, string[]>({
+      query: (referenceIds) => ({ url: "api/niches/compare", method: "POST", body: { referenceIds }, headers: { "Content-Type": "application/json" } }),
+      invalidatesTags: ["NicheComparison"],
+    }),
+    studioProjects: builder.query<StudioProjectSummary[], void>({
+      query: () => ({ url: "api/studio/projects", cache: "no-store" }),
+      transformResponse: (payload: { projects?: StudioProjectSummary[] }) => payload.projects || [],
+      providesTags: [{ type: "StudioProjects", id: "LIST" }],
+    }),
+    studioProject: builder.query<StudioPlan, string>({
+      query: (projectId) => ({ url: `api/studio/projects/${encodeURIComponent(projectId)}`, cache: "no-store" }),
+      transformResponse: (payload: { plan: StudioPlan }) => payload.plan,
+      providesTags: (_result, _error, projectId) => [{ type: "StudioProject", id: projectId }],
+    }),
+    createStudioPlan: builder.mutation<StudioPlan, {
+      url: string;
+      rightsStatus: RightsStatus;
+      rightsNote: string;
+      niche: string;
+      audience: string;
+      ideaContext?: Pick<ContentIdea, "title" | "angle" | "promise" | "format">;
+    }>({
+      query: (body) => ({ url: "api/studio/plan", method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      transformResponse: (payload: { plan: StudioPlan }) => payload.plan,
+      invalidatesTags: [{ type: "StudioProjects", id: "LIST" }],
+    }),
+  }),
+});
+
+export const {
+  useTrackChannelMutation,
+  useChannelHistoryQuery,
+  useTrackedChannelsQuery,
+  useUpdateTrackedChannelMutation,
+  useChannelAuditQuery,
+  useAlertsQuery,
+  useMarkAlertsReadMutation,
+  useCompareChannelsMutation,
+  useSearchKeywordsMutation,
+  useContentIdeasQuery,
+  useGenerateContentIdeasMutation,
+  useUpdateContentIdeaStatusMutation,
+  useResearchHistoryQuery,
+  useAnalyzeVideoMutation,
+  useReferenceComparisonMutation,
+  useStudioProjectsQuery,
+  useStudioProjectQuery,
+  useCreateStudioPlanMutation,
+} = appApi;
+
+export type { ApiErrorPayload };

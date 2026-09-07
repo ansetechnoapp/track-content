@@ -48,7 +48,7 @@ type SavedCache = {
   drafts: Draft[];
   migrated: boolean;
 };
-type WorkspaceState = {
+export type WorkspaceState = {
   projects: ContentProductionProject[];
   trees: ThoughtTree[];
   owner: string;
@@ -527,6 +527,20 @@ async function initialize() {
                   revision: 0,
                   origin: null,
                   title: `${(doc as ContentProductionProject).title} · copie locale récupérée`,
+                  // This is a new Studio identity with a new title. It must
+                  // never inherit the original project's CapCut relationship
+                  // or compete with the original for the same draft.
+                  capcutDrafts: [],
+                  comparison: (doc as ContentProductionProject).comparison
+                    ? {
+                        ...(doc as ContentProductionProject).comparison!,
+                        planStatus: "brouillon",
+                        capcutProjectPath: "",
+                        capcutDraftId: "",
+                        capcutCreatedAt: "",
+                        capcutTimelineProfile: undefined,
+                      }
+                    : null,
                 } as ContentProductionProject;
               else
                 doc = {

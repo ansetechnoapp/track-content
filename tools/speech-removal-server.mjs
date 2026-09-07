@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";
@@ -19,9 +19,9 @@ import { detectVisibleHumanSegments, visualHumanStatus } from "./visual-human-de
 import { buildCompactSrt, buildHandoffReadme, createZip } from "./handoff-export.mjs";
 import { buildPremiereEdl, buildPremiereXml } from "./premiere-handoff-export.mjs";
 import { buildOtioTimeline, buildTimelineDecisions, buildTimelineManifest, OTIO_TIMELINE_VERSION } from "./otio-timeline.mjs";
-import { capcutProjectSummary, defaultCapcutRoots, discoverCapcutProjects, mapSourceRangesToTimeline, matchSourceToCapcut, normalizePath } from "./capcut-project-service.mjs";
+import { capcutProjectSummary, discoverCapcutProjects, findCapcutMedia, mapSourceRangesToTimelines, matchSourceToCapcut, normalizePath } from "./capcut-project-service.mjs";
 import { inspectCapcutProject, resolveCapcutCutPreview, summarizeCapcutControlAudit } from "./capcut-control-service.mjs";
-import { createComparisonCapcutProject, createSpeechCapcutProject, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
+import { cloneSpeechCapcutProject, createComparisonCapcutProject, createSpeechCapcutProject, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
 
 const PORT = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
@@ -30,19 +30,22 @@ const MAX_VOICE_INPUT_BYTES = 100 * 1024 * 1024;
 const MAX_REQUEST_BYTES = MAX_INPUT_BYTES + 16 * 1024 * 1024;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_PROJECT_JSON_BYTES = 8 * 1024 * 1024;
+const ANALYSIS_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_SPEECH_TIMEOUT_MS || String(15 * 60 * 1000), 10);
 const SPEECH_ANALYSIS_VERSION = "word-timecodes-v6-visual-context-speech-only";
 const PROJECTS_ROOT = path.join(process.cwd(), "work", "speech-projects");
 const VOICE_POLISH_ROOT = path.join(process.cwd(), "work", "voice-polish");
 const CAPCUT_CONTROL_ROOT = path.join(process.cwd(), "work", "capcut-control");
 const CAPCUT_SPEECH_STATE_ROOT = path.join(CAPCUT_CONTROL_ROOT, "speech-state");
+const CAPCUT_ANALYSIS_SESSION_ROOT = path.join(CAPCUT_CONTROL_ROOT, "analysis-sessions");
 const CAPCUT_CONTROL_HISTORY_FILE = path.join(CAPCUT_CONTROL_ROOT, "history.json");
 const ACTIVE_PROJECT_FILE = path.join(PROJECTS_ROOT, "active-project.json");
 const PROJECT_ID_PATTERN = /^speech-[a-z0-9-]+$/;
+const ANALYSIS_SESSION_ID_PATTERN = /^analysis-[a-f0-9-]{36}$/;
 const VOICE_JOB_ID_PATTERN = /^voice-[a-f0-9-]{36}$/;
 const DEFAULT_PROJECT_ASSISTANTS = { mediaInfo: true, sceneDetection: true, visualHuman: true, subtitleSync: false };
 const CAPCUT_SPEECH_STATE_KEYS = new Set([
-  "analysis", "editableSegments", "reviewApproved", "reviewFingerprint", "sensitivity", "keepAmbiguous", "mergeShortGaps", "processingProfile", "assistants", "referenceSubtitle", "capcutLastPreflight", "capcutLastRun", "capcutLastRestore", "stateRevision",
+  "analysis", "editableSegments", "reviewApproved", "reviewFingerprint", "sourceMediaId", "sensitivity", "keepAmbiguous", "mergeShortGaps", "processingProfile", "assistants", "referenceSubtitle", "capcutLastPreflight", "capcutLastRun", "capcutLastRestore", "stateRevision", "originDraftId", "originProjectPath", "automationMode",
 ]);
 const EXPORT_FORMATS = new Set(["zip", "kdenlive-otio", "portable-otio", "otioz", "premiere-xml", "edl", "preview-mp4", "subtitles-srt", "decisions-json", "manifest-json"]);
 const SENSITIVITIES = new Set(["prudent", "normal", "agressif"]);
@@ -54,6 +57,7 @@ const projectLocks = new Map();
 const capcutControlLocks = new Map();
 const activeProjectJobs = new Set();
 const projectSizeCache = new Map();
+const analysisSessionCreationLocks = new Map();
 let healthCache = { expiresAt: 0, status: 503, body: "" };
 let activeProjectPointerWrite = Promise.resolve();
 let capcutControlHistoryWrite = Promise.resolve();
@@ -350,6 +354,79 @@ async function ensureCapcutSpeechStateStore() {
   await mkdir(CAPCUT_SPEECH_STATE_ROOT, { recursive: true });
 }
 
+async function ensureCapcutAnalysisSessionStore() {
+  await mkdir(CAPCUT_ANALYSIS_SESSION_ROOT, { recursive: true });
+}
+
+function analysisSessionDirectory(sessionId) {
+  if (!ANALYSIS_SESSION_ID_PATTERN.test(String(sessionId || ""))) throw new HttpError("Session d’analyse invalide.", 400);
+  return path.join(CAPCUT_ANALYSIS_SESSION_ROOT, String(sessionId));
+}
+
+function analysisSessionMetadataPath(sessionId) {
+  return path.join(analysisSessionDirectory(sessionId), "session.json");
+}
+
+async function readAnalysisSession(sessionId) {
+  const directory = analysisSessionDirectory(sessionId);
+  let parsed;
+  try {
+    parsed = JSON.parse(await readFile(path.join(directory, "session.json"), "utf8"));
+  } catch (error) {
+    if (error?.code === "ENOENT") throw new HttpError("La session d’analyse est introuvable ou expirée.", 404);
+    if (error instanceof SyntaxError) throw new HttpError("La session d’analyse est corrompue.", 409);
+    throw error;
+  }
+  const createdAt = Date.parse(String(parsed?.createdAt || ""));
+  if (!createdAt || Date.now() - createdAt > ANALYSIS_SESSION_TTL_MS) {
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    throw new HttpError("La session d’analyse a expiré. Importez à nouveau la vidéo.", 410);
+  }
+  return { ...parsed, sessionId, directory, sourcePath: path.join(directory, "source-video") };
+}
+
+async function writeAnalysisSession(session) {
+  const directory = analysisSessionDirectory(session.sessionId);
+  await mkdir(directory, { recursive: true });
+  const target = analysisSessionMetadataPath(session.sessionId);
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  const payload = JSON.stringify({ ...session, directory: undefined, sourcePath: undefined }, null, 2);
+  if (Buffer.byteLength(payload, "utf8") > MAX_PROJECT_JSON_BYTES) throw new HttpError("La session d’analyse dépasse la taille maximale autorisée.", 413);
+  try {
+    await writeFile(temporary, `${payload}\n`, "utf8");
+    await rename(temporary, target);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => undefined);
+  }
+  return session;
+}
+
+async function cleanupAnalysisSessions() {
+  await ensureCapcutAnalysisSessionStore();
+  let entries = [];
+  try { entries = await readdir(CAPCUT_ANALYSIS_SESSION_ROOT, { withFileTypes: true }); } catch { return; }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !ANALYSIS_SESSION_ID_PATTERN.test(entry.name)) continue;
+    try { await readAnalysisSession(entry.name); } catch (error) {
+      if (error instanceof HttpError && [404, 410].includes(error.status)) continue;
+    }
+  }
+}
+
+async function withAnalysisSessionCreationLock(sessionId, work) {
+  const previous = analysisSessionCreationLocks.get(sessionId) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => { release = resolve; });
+  analysisSessionCreationLocks.set(sessionId, current);
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+    if (analysisSessionCreationLocks.get(sessionId) === current) analysisSessionCreationLocks.delete(sessionId);
+  }
+}
+
 function capcutSpeechStateFile(draftId) {
   const safeId = createHash("sha256").update(String(draftId || "")).digest("hex").slice(0, 40);
   return path.join(CAPCUT_SPEECH_STATE_ROOT, `${safeId}.json`);
@@ -362,8 +439,9 @@ function defaultCapcutSpeechState(project) {
     projectPath: String(project.projectPath || ""),
     capcutPath: String(project.projectPath || ""),
     projectName: String(project.name || "Projet CapCut"),
-    sourcePath: String(project.materials?.find((material) => material?.path && existsSync(material.path))?.path || ""),
-    sourceName: String(project.materials?.find((material) => material?.path && existsSync(material.path))?.name || ""),
+    sourceMediaId: null,
+    sourcePath: "",
+    sourceName: "",
     sourceType: "video/mp4",
     createdAt: now,
     updatedAt: now,
@@ -376,6 +454,7 @@ function defaultCapcutSpeechState(project) {
     keepAmbiguous: false,
     mergeShortGaps: true,
     processingProfile: "automatique",
+    automationMode: "original-protected",
     assistants: { ...DEFAULT_PROJECT_ASSISTANTS },
     referenceSubtitle: null,
     capcutLastPreflight: null,
@@ -434,24 +513,61 @@ async function capcutProjectByDraftId(draftId) {
   return selected;
 }
 
-async function capcutSpeechSource(project, state) {
-  const preferred = String(state?.sourcePath || "").trim();
-  if (preferred && existsSync(preferred)) return preferred;
-  const material = project.materials?.find((candidate) => candidate?.path && existsSync(candidate.path));
-  if (!material?.path) throw new HttpError("Aucun média vidéo local exploitable n’est associé à ce brouillon CapCut.", 404);
-  return material.path;
+function capcutMediaById(project, mediaId) {
+  return findCapcutMedia(project, mediaId);
 }
 
-async function capcutSpeechContext(draftId) {
+function capcutMediaByUniquePath(project, sourcePath) {
+  const requested = normalizePath(sourcePath);
+  if (!requested) return null;
+  const matches = (Array.isArray(project.materials) ? project.materials : []).filter((material) => normalizePath(material?.path) === requested);
+  if (matches.length > 1) throw new HttpError("Plusieurs médias CapCut correspondent à l’ancien chemin source. Sélectionnez explicitement la vidéo à traiter.", 409);
+  return matches[0] || null;
+}
+
+async function resolveCapcutSpeechSource(project, state, requestedMediaId = null, { required = false } = {}) {
+  const sourceMediaId = String(requestedMediaId || state?.sourceMediaId || "").trim();
+  let material = capcutMediaById(project, sourceMediaId);
+  if (!material && !sourceMediaId && state?.sourcePath) material = capcutMediaByUniquePath(project, state.sourcePath);
+  if (!material || !material.path || !existsSync(material.path)) {
+    if (required) throw new HttpError("Sélectionnez une vidéo locale du brouillon CapCut avant de continuer.", 409);
+    return null;
+  }
+  return { material, sourceMediaId: String(material.mediaId || sourceMediaId), sourcePath: String(material.path) };
+}
+
+async function capcutSpeechContext(draftId, requestedMediaId = null, { requireSource = false } = {}) {
   const project = await capcutProjectByDraftId(draftId);
   let state = await readCapcutSpeechState(project.draftId);
   if (!state) state = await writeCapcutSpeechState(defaultCapcutSpeechState(project));
-  const sourcePath = await capcutSpeechSource(project, state);
-  if (state.sourcePath !== sourcePath || state.projectPath !== project.projectPath || state.projectName !== project.name) {
-    state = await updateCapcutSpeechState(project.draftId, { sourcePath, sourceName: path.basename(sourcePath) });
+  const resolved = await resolveCapcutSpeechSource(project, state, requestedMediaId, { required: requireSource });
+  if (resolved && (state.sourceMediaId !== resolved.sourceMediaId || state.sourcePath !== resolved.sourcePath || state.projectPath !== project.projectPath || state.projectName !== project.name)) {
+    state = await updateCapcutSpeechState(project.draftId, { sourceMediaId: resolved.sourceMediaId, sourcePath: resolved.sourcePath, sourceName: path.basename(resolved.sourcePath) });
   }
-  const media = await inspectMedia(sourcePath, resolveFfmpegCommand());
-  return { project: state, capcutProject: project, inputPath: sourcePath, media, capcutProjects: await discoverCapcutProjects(), match: { confident: true, best: { project, material: { path: sourcePath } }, candidates: [] } };
+  if (resolved && state.analysis && !state.analysis.sourceMediaId) {
+    state = await updateCapcutSpeechState(project.draftId, {
+      sourceMediaId: resolved.sourceMediaId,
+      analysis: { ...state.analysis, sourceMediaId: resolved.sourceMediaId },
+    });
+  } else if (resolved && state.analysis?.sourceMediaId && String(state.analysis.sourceMediaId) !== resolved.sourceMediaId) {
+    const analysisMaterial = capcutMediaById(project, state.analysis.sourceMediaId);
+    if (analysisMaterial?.mediaId === resolved.sourceMediaId) {
+      state = await updateCapcutSpeechState(project.draftId, {
+        sourceMediaId: resolved.sourceMediaId,
+        analysis: { ...state.analysis, sourceMediaId: resolved.sourceMediaId },
+      });
+    }
+  }
+  const media = resolved ? await inspectMedia(resolved.sourcePath, resolveFfmpegCommand()) : null;
+  return {
+    project: state,
+    capcutProject: project,
+    inputPath: resolved?.sourcePath || "",
+    sourceMediaId: resolved?.sourceMediaId || null,
+    media,
+    capcutProjects: await discoverCapcutProjects(),
+    match: { confident: Boolean(resolved), best: resolved ? { project, material: resolved.material } : null, candidates: [] },
+  };
 }
 
 async function capcutSpeechSummary(project) {
@@ -823,6 +939,9 @@ function assertCurrentAnalysis(project) {
 
 async function assertCurrentSpeechAnalysis(context) {
   assertCurrentAnalysis(context.project);
+  if (!context.sourceMediaId || String(context.project.analysis?.sourceMediaId || "") !== String(context.sourceMediaId)) {
+    throw new HttpError("L’analyse ne correspond plus à la vidéo sélectionnée. Sélectionnez la vidéo puis relancez l’analyse.", 409);
+  }
   const expectedHash = String(context.project.analysis?.sourceHash || "");
   if (!expectedHash) throw new HttpError("Cette analyse ne contient pas d’empreinte du rush. Relancez l’analyse avant de continuer.", 409);
   const currentHash = await hashFile(context.inputPath);
@@ -830,6 +949,12 @@ async function assertCurrentSpeechAnalysis(context) {
 }
 
 function selectCapcutProject(context, requestedPath, requiredDraftId = null) {
+  if (requiredDraftId) {
+    const selected = context.capcutProjects.find((candidate) => String(candidate.draftId || "") === String(requiredDraftId));
+    if (!selected) throw new HttpError("Le brouillon CapCut sélectionné n’a pas été découvert dans le dossier CapCut local.", 409);
+    if (requestedPath && normalizePath(requestedPath) !== normalizePath(selected.projectPath)) throw new HttpError("Le chemin demandé ne correspond pas au draftId CapCut sélectionné.", 409);
+    return selected;
+  }
   const requested = normalizePath(requestedPath || context.project.capcutPath);
   if (requested) {
     const selected = context.capcutProjects.find((candidate) => normalizePath(candidate.projectPath) === requested);
@@ -844,7 +969,13 @@ function selectCapcutProject(context, requestedPath, requiredDraftId = null) {
   throw new HttpError("Plusieurs brouillons CapCut correspondent ou aucune correspondance fiable n’a été trouvée. Choisissez un brouillon dans la liste locale.", 409);
 }
 
-function selectCapcutMaterial(project, sourceName, sourceDuration, preferredPath = "") {
+function selectCapcutMaterial(project, sourceName, sourceDuration, preferredPath = "", sourceMediaId = "") {
+  if (sourceMediaId) {
+    const selected = capcutMediaById(project, sourceMediaId);
+    if (!selected) throw new HttpError("La vidéo sélectionnée n’appartient plus au brouillon CapCut.", 409);
+    if (!selected.path || !existsSync(selected.path)) throw new HttpError("La vidéo sélectionnée est introuvable sur le disque local.", 404);
+    return selected;
+  }
   const preferred = normalizePath(preferredPath);
   const name = String(sourceName || "").toLowerCase();
   const exact = project.materials.filter((material) => preferred && normalizePath(material.path) === preferred);
@@ -918,22 +1049,35 @@ function splitSpeechByVisualContext(speechSegments, visualRanges, duration, visu
   });
 }
 
-function capcutCategoryRanges(sourceProject, capcutProject, sourceSegments, materialPath, preferredTrackIndex) {
+function capcutCategoryRanges(sourceProject, capcutProject, sourceSegments, materialPath) {
   if (!sourceSegments.length) return [];
   const missingContext = sourceSegments.some((segment) => !["human-visible", "non-human-visible"].includes(segment.visualContext));
   if (sourceProject.analysis?.visualHuman?.status !== "used" || missingContext) {
     throw new HttpError("La classification humain visible / non humain visible est indisponible. Relancez l’analyse avec la détection visuelle locale prête avant de séparer en trois pistes.", 409);
   }
-  return ["human-visible", "non-human-visible"].flatMap((visualContext) => {
+  const ranges = ["human-visible", "non-human-visible"].flatMap((visualContext) => {
     const category = visualContext === "human-visible" ? "speech-human" : "speech-non-human";
-    const ranges = mapSourceRangesToTimeline(
+    return mapSourceRangesToTimelines(
       capcutProject,
       sourceSegments.filter((segment) => segment.visualContext === visualContext),
       materialPath,
-      preferredTrackIndex,
-    ).ranges;
-    return ranges.map((range) => ({ ...range, category }));
+    ).ranges.map((range) => ({ ...range, category }));
   });
+  const ordered = ranges.sort((a, b) => a.start - b.start || a.end - b.end || a.category.localeCompare(b.category));
+  for (let index = 0; index < ordered.length; index += 1) {
+    for (let next = index + 1; next < ordered.length && ordered[next].start < ordered[index].end; next += 1) {
+      if (ordered[index].category !== ordered[next].category && Math.min(ordered[index].end, ordered[next].end) > Math.max(ordered[index].start, ordered[next].start)) {
+        throw new HttpError("Deux occurrences du média produisent des catégories visuelles contradictoires au même moment de la timeline. Le preflight est bloqué pour éviter une séparation ambiguë.", 409);
+      }
+    }
+  }
+  const merged = [];
+  for (const range of ordered) {
+    const previous = merged.at(-1);
+    if (previous && previous.category === range.category && range.start <= previous.end + 0.001) previous.end = Math.max(previous.end, range.end);
+    else merged.push({ ...range });
+  }
+  return merged;
 }
 
 function capcutSegmentArgument(segments) {
@@ -1098,7 +1242,18 @@ async function capcutControlProjects() {
 async function capcutSpeechStateResponse(draftId) {
   const project = await capcutProjectByDraftId(draftId);
   const state = (await readCapcutSpeechState(project.draftId)) || await writeCapcutSpeechState(defaultCapcutSpeechState(project));
-  return Response.json({ project: capcutProjectSummary(project), state });
+  const media = project.materials || [];
+  const selectedMedia = state.sourceMediaId ? capcutMediaById(project, state.sourceMediaId) : null;
+  const history = Array.isArray(state.capcutHistory) ? state.capcutHistory : [];
+  return Response.json({
+    project: capcutProjectSummary(project),
+    state,
+    media,
+    selectedMedia,
+    analysis: state.analysis || null,
+    history,
+    lastOperation: state.capcutLastRun || history.filter((entry) => entry?.type === "apply").at(-1) || null,
+  });
 }
 
 async function saveCapcutSpeechState(request, draftId) {
@@ -1118,6 +1273,23 @@ async function saveCapcutSpeechState(request, draftId) {
     if (Buffer.byteLength(JSON.stringify(payload[key]), "utf8") > MAX_PROJECT_JSON_BYTES) throw new HttpError(`Le champ ${key} dépasse la taille maximale autorisée.`, 413);
   }
   const project = await capcutProjectByDraftId(draftId);
+  if (Object.prototype.hasOwnProperty.call(payload, "sourceMediaId")) {
+    const sourceMediaId = String(payload.sourceMediaId || "").trim();
+    const material = capcutMediaById(project, sourceMediaId);
+    if (!material || !material.path || !existsSync(material.path)) throw new HttpError("La vidéo sélectionnée n’appartient pas au brouillon ou est introuvable.", 409);
+    payload = {
+      ...payload,
+      sourceMediaId: String(material.mediaId),
+      sourcePath: String(material.path),
+      sourceName: String(material.name || path.basename(material.path)),
+      analysis: null,
+      editableSegments: [],
+      reviewApproved: false,
+      reviewFingerprint: null,
+      capcutLastPreflight: null,
+      capcutLastRun: null,
+    };
+  }
   return withCapcutControlLock(project.projectPath, async () => {
     const current = (await readCapcutSpeechState(project.draftId)) || defaultCapcutSpeechState(project);
     const requestedRevision = Number(payload.stateRevision);
@@ -1127,47 +1299,202 @@ async function saveCapcutSpeechState(request, draftId) {
   });
 }
 
-async function createCapcutSpeechDraft(request) {
+async function createCapcutAnalysisSession(request) {
   const formData = await request.formData();
   const uploaded = formData.get("video");
   validateUploadedVideo(uploaded);
-  const stagingDirectory = await mkdtemp(path.join(os.tmpdir(), "track-content-capcut-speech-create-"));
-  const extension = path.extname(String(uploaded.name || "")).toLowerCase() || ".mp4";
-  const stagedPath = path.join(stagingDirectory, `source${extension}`);
-  let created = null;
+  if (uploaded.size > MAX_INPUT_BYTES) throw new HttpError("La vidéo doit faire moins de 250 Mo.", 413);
+  await cleanupAnalysisSessions();
+  await ensureCapcutAnalysisSessionStore();
+  const sessionId = `analysis-${randomUUID()}`;
+  const directory = analysisSessionDirectory(sessionId);
+  await mkdir(directory, { recursive: true });
+  const sourcePath = path.join(directory, "source-video");
   try {
-    await pipeline(Readable.fromWeb(uploaded.stream()), createWriteStream(stagedPath));
-    const result = await createSpeechCapcutProject({
-      sourcePath: stagedPath,
-      title: String(formData.get("projectName") || "Projet paroles et humains").trim().slice(0, 120),
-      launch: String(formData.get("launch") || "true") !== "false",
-    });
-    created = result;
-    const project = await capcutProjectByDraftId(result.draftId);
-    const state = await writeCapcutSpeechState({
-      ...defaultCapcutSpeechState(project),
-      sourcePath: result.sourcePath,
-      sourceName: String(uploaded.name || path.basename(result.sourcePath)),
-      projectPath: result.projectPath,
-      projectName: result.name,
-    });
-    return Response.json({ project: capcutProjectSummary(project), state, result });
+    await pipeline(Readable.fromWeb(uploaded.stream()), createWriteStream(sourcePath));
+    const media = await inspectMedia(sourcePath, resolveFfmpegCommand());
+    if (!media.hasVideo || !media.duration) throw new HttpError("La vidéo importée ne peut pas être décodée ou sa durée est introuvable.", 422);
+    const session = {
+      sessionId,
+      sourceName: String(uploaded.name || "rush-video"),
+      sourceSize: Number(uploaded.size || 0),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      media: { duration: media.duration, width: media.width, height: media.height, hasAudio: media.hasAudio },
+      analysis: null,
+      createdDraft: null,
+    };
+    await writeAnalysisSession(session);
+    return Response.json({ session: { ...session, sourceUrl: `/api/capcut/control/analysis-sessions/${encodeURIComponent(sessionId)}/source` } });
   } catch (error) {
-    if (created?.projectPath) await rm(created.projectPath, { recursive: true, force: true }).catch(() => undefined);
-    if (created?.rootMetadataBackup) {
-      await copyFile(created.rootMetadataBackup, path.join(defaultCapcutRoots()[0] || "", "root_meta_info.json")).catch(() => undefined);
-      await rm(created.rootMetadataBackup, { force: true }).catch(() => undefined);
-    }
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
     throw error;
-  } finally {
-    await rm(stagingDirectory, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+async function analyzeCapcutAnalysisSession(request, sessionId) {
+  const session = await readAnalysisSession(sessionId);
+  if (session.createdDraft?.draftId && session.analysis) return Response.json({ analysis: session.analysis, session: { ...session, sourceUrl: `/api/capcut/control/analysis-sessions/${encodeURIComponent(sessionId)}/source` } });
+  let payload = {};
+  try { payload = await request.json(); } catch { payload = {}; }
+  const formData = new FormData();
+  formData.set("sensitivity", String(payload.sensitivity || "normal"));
+  formData.set("keepAmbiguous", String(payload.keepAmbiguous !== false));
+  formData.set("mergeShortGaps", String(payload.mergeShortGaps !== false));
+  formData.set("assistants", JSON.stringify({ mediaInfo: true, sceneDetection: true, visualHuman: true, subtitleSync: false }));
+  const response = await analyzeSpeechForm(formData, { sessionDirectory: session.directory });
+  const result = await response.json();
+  if (!response.ok || !result?.analysis) return Response.json(result, { status: response.status });
+  const next = { ...session, analysis: result.analysis, updatedAt: new Date().toISOString() };
+  await writeAnalysisSession(next);
+  return Response.json({ analysis: result.analysis, session: { ...next, sourceUrl: `/api/capcut/control/analysis-sessions/${encodeURIComponent(sessionId)}/source` } });
+}
+
+async function createCapcutDraftFromAnalysisSession(request, sessionId) {
+  return withAnalysisSessionCreationLock(sessionId, () => createCapcutDraftFromAnalysisSessionUnlocked(request, sessionId));
+}
+
+async function createCapcutDraftFromAnalysisSessionUnlocked(request, sessionId) {
+  const session = await readAnalysisSession(sessionId);
+  if (session.createdDraft?.draftId) {
+    const project = await capcutProjectByDraftId(session.createdDraft.draftId);
+    let state = await readCapcutSpeechState(project.draftId);
+    if (!state?.analysis && session.analysis) {
+      const sourceMediaId = String(session.createdDraft.sourceMediaId || "");
+      state = await writeCapcutSpeechState({
+        ...defaultCapcutSpeechState(project),
+        sourceMediaId,
+        sourcePath: String(session.createdDraft.sourcePath || ""),
+        sourceName: String(session.sourceName || ""),
+        analysis: { ...session.analysis, sourceMediaId },
+        editableSegments: (session.analysis.segments || []).map((segment) => ({ ...segment, review: "remove" })),
+      });
+    }
+    state ||= defaultCapcutSpeechState(project);
+    await rm(session.sourcePath, { force: true }).catch(() => undefined);
+    return Response.json({ project: capcutProjectSummary(project), state, result: session.createdDraft, idempotent: true });
+  }
+  if (!session.analysis) throw new HttpError("Analysez la session avant de créer le brouillon CapCut.", 409);
+  const payload = typeof request.json === "function" ? await request.json().catch(() => ({})) : {};
+  const rawTitle = String(payload?.title || session.sourceName || "Projet paroles et humains");
+  const title = rawTitle.trim();
+  if (!title) throw new HttpError("Le titre du projet CapCut est obligatoire.", 400);
+  if (title !== rawTitle) throw new HttpError("Le titre CapCut ne doit pas être modifié automatiquement : retire les espaces au début ou à la fin.", 400);
+  if (title.length > 120) throw new HttpError("Le titre exact du projet CapCut ne peut pas dépasser 120 caractères.", 400);
+  const result = await createSpeechCapcutProject({ sourcePath: session.sourcePath, title, launch: false });
+  const project = await capcutProjectByDraftId(result.draftId);
+  const matches = (Array.isArray(project.materials) ? project.materials : [])
+    .filter((candidate) => normalizePath(candidate.path) === normalizePath(result.sourcePath));
+  if (matches.length > 1) throw new HttpError("Le brouillon créé contient plusieurs médias identiques. La sélection explicite est requise avant de poursuivre.", 409);
+  const media = matches[0];
+  if (!media?.mediaId) throw new HttpError("Le brouillon CapCut créé ne contient pas le média source identifiable.", 500);
+  const analysis = { ...session.analysis, sourceMediaId: String(media.mediaId) };
+  const next = { ...result, sourceMediaId: String(media.mediaId) };
+  // Persist the idempotency result before the Studio state write. If the
+  // second write fails, retrying the same session can recover the state
+  // without creating a second CapCut draft.
+  await writeAnalysisSession({ ...session, analysis, createdDraft: next, updatedAt: new Date().toISOString() });
+  const state = await writeCapcutSpeechState({
+    ...defaultCapcutSpeechState(project),
+    sourceMediaId: String(media.mediaId),
+    sourcePath: String(media.path),
+    sourceName: String(media.name || session.sourceName),
+    analysis,
+    editableSegments: (analysis.segments || []).map((segment) => ({ ...segment, review: "remove" })),
+    sensitivity: String(payload?.sensitivity || "normal"),
+    keepAmbiguous: payload?.keepAmbiguous !== false,
+    mergeShortGaps: payload?.mergeShortGaps !== false,
+    automationMode: "new-project",
+  });
+  // Never delete a CapCut draft automatically after creation. Only the
+  // temporary uploaded source is removed after the draft is safely recorded.
+  await rm(session.sourcePath, { force: true }).catch(() => undefined);
+  return Response.json({ project: capcutProjectSummary(project), state, result: next, idempotent: false });
+}
+
+async function prepareCapcutSpeechWorkingCopy(request, draftId) {
+  let payload = {};
+  try { payload = await request.json(); } catch { payload = {}; }
+  if (payload?.confirm !== true) throw new HttpError("Confirmez explicitement la création de la copie de travail CapCut.", 400);
+  const rawTitle = String(payload?.title || "");
+  const title = rawTitle.trim();
+  if (!title) throw new HttpError("Le titre exact de la copie de travail CapCut est obligatoire.", 400);
+  if (title !== rawTitle) throw new HttpError("Le titre de la copie CapCut ne doit pas être modifié automatiquement : retire les espaces au début ou à la fin.", 400);
+  if (title.length > 120) throw new HttpError("Le titre exact de la copie CapCut ne peut pas dépasser 120 caractères.", 400);
+
+  const sourceProject = await capcutProjectByDraftId(draftId);
+  return withCapcutControlLock(sourceProject.projectPath, async () => {
+    const context = await capcutSpeechContext(draftId, payload?.sourceMediaId || null, { requireSource: true });
+    await assertCurrentSpeechAnalysis(context);
+    const copy = await cloneSpeechCapcutProject({ sourceProjectPath: sourceProject.projectPath, title });
+    try {
+      const copiedProject = await capcutProjectByDraftId(copy.draftId);
+      const copiedMedia = capcutMediaById(copiedProject, context.sourceMediaId)
+        || capcutMediaByUniquePath(copiedProject, context.inputPath);
+      if (!copiedMedia?.mediaId || !copiedMedia.path || !existsSync(copiedMedia.path)) {
+        throw new HttpError("La copie CapCut ne contient plus le média source identifiable.", 500);
+      }
+      const copiedAnalysis = { ...context.project.analysis, sourceMediaId: String(copiedMedia.mediaId) };
+      const copiedState = await writeCapcutSpeechState({
+        ...defaultCapcutSpeechState(copiedProject),
+        sourceMediaId: String(copiedMedia.mediaId),
+        sourcePath: String(copiedMedia.path),
+        sourceName: String(copiedMedia.name || context.project.sourceName),
+        analysis: copiedAnalysis,
+        editableSegments: Array.isArray(context.project.editableSegments) && context.project.editableSegments.length
+          ? context.project.editableSegments.map((segment) => ({ ...segment }))
+          : (copiedAnalysis.segments || []).map((segment) => ({ ...segment, review: "remove" })),
+        sensitivity: context.project.sensitivity,
+        keepAmbiguous: Boolean(context.project.keepAmbiguous),
+        mergeShortGaps: context.project.mergeShortGaps !== false,
+        processingProfile: context.project.processingProfile || "automatique",
+        assistants: context.project.assistants || { ...DEFAULT_PROJECT_ASSISTANTS },
+        originDraftId: String(sourceProject.draftId || draftId),
+        originProjectPath: sourceProject.projectPath,
+        automationMode: "working-copy",
+      });
+      return Response.json({
+        project: capcutProjectSummary(copiedProject),
+        state: copiedState,
+        sourceMediaId: String(copiedMedia.mediaId),
+        sourceProject: capcutProjectSummary(sourceProject),
+        copy: {
+          draftId: copy.draftId,
+          projectPath: copy.projectPath,
+          title,
+          sourceDraftId: sourceProject.draftId,
+          rootMetadataBackup: copy.rootMetadataBackup,
+        },
+      });
+    } catch (error) {
+      await rm(copy.projectPath, { recursive: true, force: true }).catch(() => undefined);
+      if (copy.rootMetadataBackup) {
+        const rootMetaPath = path.join(path.dirname(copy.projectPath), "root_meta_info.json");
+        await cp(copy.rootMetadataBackup, rootMetaPath, { force: true }).catch(() => undefined);
+        await rm(copy.rootMetadataBackup, { force: true }).catch(() => undefined);
+      }
+      throw error;
+    }
+  });
+}
+
+async function serveCapcutAnalysisSessionSource(sessionId, request) {
+  const session = await readAnalysisSession(sessionId);
+  let stats;
+  try { stats = await stat(session.sourcePath); } catch { throw new HttpError("La vidéo de la session est introuvable.", 404); }
+  if (!stats.isFile()) throw new HttpError("La vidéo de la session est invalide.", 404);
+  const type = path.extname(session.sourceName).toLowerCase() === ".webm" ? "video/webm" : "video/mp4";
+  return new Response(request.method === "HEAD" ? null : Readable.toWeb(createReadStream(session.sourcePath)), {
+    headers: { "Content-Type": type, "Content-Length": String(stats.size), "Content-Disposition": "inline", "Cache-Control": "no-store" },
+  });
 }
 
 async function serveCapcutSpeechSource(draftId, request) {
   const project = await capcutProjectByDraftId(draftId);
   const state = await readCapcutSpeechState(project.draftId);
-  const filePath = await capcutSpeechSource(project, state);
+  const mediaId = new URL(request.url).searchParams.get("mediaId") || state?.sourceMediaId || "";
+  const resolved = await resolveCapcutSpeechSource(project, state, mediaId, { required: true });
+  const filePath = resolved.sourcePath;
   let stats;
   try { stats = await stat(filePath); } catch { throw new HttpError("Le média du brouillon CapCut est introuvable.", 404); }
   if (!stats.isFile()) throw new HttpError("Le média du brouillon CapCut est invalide.", 404);
@@ -1350,9 +1677,14 @@ async function createCapcutComparison(request) {
   let payload = {};
   try { payload = await request.json(); } catch { payload = {}; }
   if (!payload?.comparison || typeof payload.comparison !== "object") throw new HttpError("Les données du comparatif sont manquantes.", 400);
+  const rawTitle = typeof payload.title === "string" ? payload.title : "Comparatif de constructions";
+  const title = rawTitle.trim();
+  if (!title) throw new HttpError("Le titre du projet CapCut est obligatoire.", 400);
+  if (title !== rawTitle) throw new HttpError("Le titre CapCut ne doit pas être modifié automatiquement : retire les espaces au début ou à la fin.", 400);
+  if (title.length > 120) throw new HttpError("Le titre exact du projet CapCut ne peut pas dépasser 120 caractères.", 400);
   const result = await createComparisonCapcutProject({
     comparison: payload.comparison,
-    title: String(payload.title || "Comparatif de constructions").trim().slice(0, 120),
+    title,
     launch: payload.launch !== false,
   });
   return Response.json({ result });
@@ -1463,8 +1795,11 @@ async function preflightCapcutUnlocked(request, projectId, speechDraftId = null)
   let payload = {};
   try { payload = await request.json(); } catch { payload = {}; }
   const mode = capcutOperationMode(payload?.mode);
-  const context = speechDraftId ? await capcutSpeechContext(speechDraftId) : await capcutContext(projectId);
-  if (speechDraftId) await assertCurrentSpeechAnalysis(context);
+  const context = speechDraftId ? await capcutSpeechContext(speechDraftId, null, { requireSource: true }) : await capcutContext(projectId);
+  if (speechDraftId) {
+    if (payload?.sourceMediaId && String(payload.sourceMediaId) !== String(context.sourceMediaId)) throw new HttpError("Le média demandé ne correspond plus au média enregistré dans l’analyse. Relancez la sélection et l’analyse.", 409);
+    await assertCurrentSpeechAnalysis(context);
+  }
   else assertCurrentAnalysis(context.project);
   const selected = selectCapcutProject(context, payload?.capcutPath, speechDraftId);
   const sourceSegments = projectRemovalSegments(context.project, context.media.duration);
@@ -1472,11 +1807,11 @@ async function preflightCapcutUnlocked(request, projectId, speechDraftId = null)
   const preferredMaterialPath = context.match.best?.project?.projectPath && normalizePath(context.match.best.project.projectPath) === normalizePath(selected.projectPath)
     ? context.match.best.material?.path || ""
     : "";
-  const material = selectCapcutMaterial(selected, context.project.sourceName, context.media.duration, preferredMaterialPath);
-  const mapping = mapSourceRangesToTimeline(selected, sourceSegments, material?.path || "");
+  const material = selectCapcutMaterial(selected, context.project.sourceName, context.media.duration, preferredMaterialPath, speechDraftId ? context.sourceMediaId : "");
+  const mapping = mapSourceRangesToTimelines(selected, sourceSegments, material?.path || "");
   const segments = mapping.ranges;
   if (!segments.length && (mode === "remove" || sourceSegments.length)) throw new HttpError("Aucun segment parlé de la source ne correspond à la piste vidéo du brouillon CapCut sélectionné.", 422);
-  const categoryRanges = mode === "separate" ? capcutCategoryRanges(context.project, selected, sourceSegments, material?.path || "", mapping.trackIndex) : null;
+  const categoryRanges = mode === "separate" ? capcutCategoryRanges(context.project, selected, sourceSegments, material?.path || "") : null;
   const result = await runCapcutOperation(mode, selected.projectPath, segments, false, true, categoryRanges);
   const operationId = String(payload?.operationId || randomUUID());
   const timelineFingerprint = capcutTimelineFingerprint(result);
@@ -1518,8 +1853,14 @@ async function applyCapcutUnlocked(request, projectId, speechDraftId = null) {
   try { payload = await request.json(); } catch { payload = {}; }
   if (payload?.confirm !== true) throw new HttpError("Confirmez explicitement l’écriture dans le brouillon CapCut.", 400);
   const mode = capcutOperationMode(payload?.mode);
-  const context = speechDraftId ? await capcutSpeechContext(speechDraftId) : await capcutContext(projectId);
-  if (speechDraftId) await assertCurrentSpeechAnalysis(context);
+  const context = speechDraftId ? await capcutSpeechContext(speechDraftId, null, { requireSource: true }) : await capcutContext(projectId);
+  if (speechDraftId) {
+    if (!["working-copy", "new-project"].includes(String(context.project.automationMode || "original-protected"))) {
+      throw new HttpError("Le projet CapCut original est protégé. Créez d’abord une copie de travail avant toute écriture.", 409);
+    }
+    if (payload?.sourceMediaId && String(payload.sourceMediaId) !== String(context.sourceMediaId)) throw new HttpError("Le média demandé ne correspond plus au média enregistré dans l’analyse. Relancez le contrôle avant l’écriture.", 409);
+    await assertCurrentSpeechAnalysis(context);
+  }
   else assertCurrentAnalysis(context.project);
   const selected = selectCapcutProject(context, payload?.capcutPath, speechDraftId);
   const previousPreflight = context.project.capcutLastPreflight;
@@ -1532,14 +1873,14 @@ async function applyCapcutUnlocked(request, projectId, speechDraftId = null) {
   const preferredMaterialPath = context.match.best?.project?.projectPath && normalizePath(context.match.best.project.projectPath) === normalizePath(selected.projectPath)
     ? context.match.best.material?.path || ""
     : "";
-  const material = selectCapcutMaterial(selected, context.project.sourceName, context.media.duration, preferredMaterialPath);
-  const mapping = mapSourceRangesToTimeline(selected, sourceSegments, material?.path || "");
+  const material = selectCapcutMaterial(selected, context.project.sourceName, context.media.duration, preferredMaterialPath, speechDraftId ? context.sourceMediaId : "");
+  const mapping = mapSourceRangesToTimelines(selected, sourceSegments, material?.path || "");
   const segments = mapping.ranges;
   if (!segments.length && (mode === "remove" || sourceSegments.length)) throw new HttpError("Aucun segment parlé de la source ne correspond à la piste vidéo du brouillon CapCut sélectionné.", 422);
   if (payload?.operationId && String(payload.operationId) !== String(previousPreflight.operationId || "")) {
     throw new HttpError("Le contrôle CapCut ne correspond plus à cette opération. Relancez le contrôle avant l’écriture.", 409);
   }
-  const categoryRanges = mode === "separate" ? capcutCategoryRanges(context.project, selected, sourceSegments, material?.path || "", mapping.trackIndex) : null;
+  const categoryRanges = mode === "separate" ? capcutCategoryRanges(context.project, selected, sourceSegments, material?.path || "") : null;
   const currentPreflight = await runCapcutOperation(mode, selected.projectPath, segments, false, true, categoryRanges);
   const currentFingerprint = capcutTimelineFingerprint(currentPreflight);
   if (!previousPreflight.timelineFingerprint || !currentFingerprint || previousPreflight.timelineFingerprint !== currentFingerprint) {
@@ -1603,7 +1944,7 @@ async function restoreCapcutUnlocked(request, projectId, speechDraftId = null) {
   let payload = {};
   try { payload = await request.json(); } catch { payload = {}; }
   if (payload?.confirm !== true) throw new HttpError("Confirmez explicitement la restauration de la sauvegarde CapCut.", 400);
-  const speechContext = speechDraftId ? await capcutSpeechContext(speechDraftId) : null;
+  const speechContext = speechDraftId ? await capcutSpeechContext(speechDraftId, null, { requireSource: true }) : null;
   const project = speechContext ? speechContext.project : await readProject(projectId);
   if (!speechDraftId && project.status === "reset") throw new HttpError("Ce projet a été archivé.", 404);
   const requestedCapcutPath = String(payload?.capcutPath || "").trim();
@@ -1980,22 +2321,26 @@ async function analyzeSpeech(request) {
   const formData = await request.formData();
   const draftId = String(formData.get("draftId") || "").trim();
   if (draftId) {
+    const sourceMediaId = String(formData.get("sourceMediaId") || "").trim();
+    if (!sourceMediaId) throw new HttpError("Sélectionnez une vidéo du brouillon CapCut avant l’analyse.", 409);
     const project = await capcutProjectByDraftId(draftId);
-    return withCapcutControlLock(project.projectPath, () => analyzeSpeechForm(formData, { draftId }));
+    return withCapcutControlLock(project.projectPath, () => analyzeSpeechForm(formData, { draftId, sourceMediaId }));
   }
   throw new HttpError("Cette analyse autonome est désactivée. Sélectionnez d’abord un brouillon CapCut réel.", 410);
 }
 
-async function analyzeSpeechForm(formData, { draftId = null } = {}) {
+async function analyzeSpeechForm(formData, { draftId = null, sourceMediaId = null, sessionDirectory = null } = {}) {
   let tempDir = null;
   try {
     const saved = draftId
       ? await (async () => {
-        const context = await capcutSpeechContext(draftId);
+        const context = await capcutSpeechContext(draftId, sourceMediaId, { requireSource: true });
         tempDir = await mkdtemp(path.join(os.tmpdir(), "track-content-capcut-speech-"));
-        return { tempDir, inputPath: context.inputPath, projectId: null, project: null, speechState: context.project, capcutProject: context.capcutProject, draftId };
+        return { tempDir, inputPath: context.inputPath, projectId: null, project: null, speechState: context.project, capcutProject: context.capcutProject, draftId, sourceMediaId: context.sourceMediaId };
       })()
-      : await prepareInput(formData);
+      : sessionDirectory
+        ? { tempDir: await mkdtemp(path.join(os.tmpdir(), "track-content-capcut-session-analysis-")), inputPath: path.join(sessionDirectory, "source-video"), projectId: null, project: null, speechState: null, capcutProject: null, draftId: null, sourceMediaId: null }
+        : await prepareInput(formData);
     tempDir = saved.tempDir;
     const command = resolveFfmpegCommand();
     const engine = engineStatus();
@@ -2063,6 +2408,7 @@ async function analyzeSpeechForm(formData, { draftId = null } = {}) {
     });
     const analysis = {
       analysisVersion: SPEECH_ANALYSIS_VERSION,
+      ...(saved.sourceMediaId ? { sourceMediaId: saved.sourceMediaId } : {}),
       ...(requestSignature ? { requestSignature } : {}),
       sourceHash,
       analysisFingerprint,
@@ -2095,6 +2441,7 @@ async function analyzeSpeechForm(formData, { draftId = null } = {}) {
       });
     } else if (saved.draftId) {
       await updateCapcutSpeechState(saved.draftId, {
+        sourceMediaId: saved.sourceMediaId,
         sourcePath: saved.inputPath,
         sourceName: path.basename(saved.inputPath),
         analysis,
@@ -2574,7 +2921,8 @@ const server = createServer(async (request, response) => {
     const voicePolishJobMatch = pathname.match(/^\/api\/speech\/voice-polish\/([^/]+)\/(audio|report)$/);
     const projectCapcutActionMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/capcut\/(discover|preflight|apply|restore)$/);
     const capcutSpeechProjectMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/speech(?:\/(source))?$/);
-    const capcutSpeechActionMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/speech\/(state|preflight|apply|restore)$/);
+    const capcutSpeechActionMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/speech\/(state|preflight|apply|restore|prepare-copy)$/);
+    const capcutAnalysisSessionMatch = pathname.match(/^\/api\/capcut\/control\/analysis-sessions\/([^/]+)\/(analyze|create-draft|source)$/);
     const capcutControlActionMatch = pathname.match(/^\/api\/capcut\/control\/transitions\/(apply|restore|remove-all)$/);
     const capcutComparisonActionMatch = pathname.match(/^\/api\/capcut\/comparison\/(create|source|audio|intro-motion)$/);
     const projectActionMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/(state|reset|reference|restore)$/);
@@ -2601,7 +2949,11 @@ const server = createServer(async (request, response) => {
     else if (request.method === "POST" && capcutComparisonActionMatch && capcutComparisonActionMatch[1] === "create") result = await createCapcutComparison(webRequest);
     else if (request.method === "GET" && pathname === "/api/speech/projects/latest") result = Response.json({ error: "Les espaces speech autonomes ont été supprimés. Utilisez la bibliothèque CapCut réelle.", code: "CAPCUT_MIGRATION_REQUIRED" }, { status: 410 });
     else if (request.method === "POST" && pathname === "/api/speech/projects") result = Response.json({ error: "Cette route autonome est désactivée. Sélectionnez ou créez un brouillon CapCut réel depuis /api/capcut/control/projects.", code: "CAPCUT_MIGRATION_REQUIRED" }, { status: 410 });
-    else if (request.method === "POST" && pathname === "/api/capcut/control/projects/speech-create") result = await createCapcutSpeechDraft(webRequest);
+    else if (request.method === "POST" && pathname === "/api/capcut/control/projects/speech-create") result = Response.json({ error: "Importez et validez d’abord la vidéo dans une session temporaire.", code: "CAPCUT_MIGRATION_REQUIRED" }, { status: 410 });
+    else if (request.method === "POST" && pathname === "/api/capcut/control/analysis-sessions") result = await createCapcutAnalysisSession(webRequest);
+    else if (request.method === "POST" && capcutAnalysisSessionMatch && capcutAnalysisSessionMatch[2] === "analyze") result = await analyzeCapcutAnalysisSession(webRequest, decodeURIComponent(capcutAnalysisSessionMatch[1]));
+    else if (request.method === "POST" && capcutAnalysisSessionMatch && capcutAnalysisSessionMatch[2] === "create-draft") result = await createCapcutDraftFromAnalysisSession(webRequest, decodeURIComponent(capcutAnalysisSessionMatch[1]));
+    else if ((request.method === "GET" || request.method === "HEAD") && capcutAnalysisSessionMatch && capcutAnalysisSessionMatch[2] === "source") result = await serveCapcutAnalysisSessionSource(decodeURIComponent(capcutAnalysisSessionMatch[1]), webRequest);
     else if (request.method === "POST" && pathname === "/api/speech/voice-polish") result = await polishVoice(webRequest);
     else if ((request.method === "GET" || request.method === "HEAD") && voicePolishJobMatch) result = await serveVoicePolishJob(decodeURIComponent(voicePolishJobMatch[1]), voicePolishJobMatch[2], webRequest);
     else if (legacySpeechProjectRoute) result = legacySpeechMigrationResponse();
@@ -2616,6 +2968,7 @@ const server = createServer(async (request, response) => {
     else if ((request.method === "GET" || request.method === "HEAD") && capcutSpeechProjectMatch && capcutSpeechProjectMatch[2] === "source") result = await serveCapcutSpeechSource(decodeURIComponent(capcutSpeechProjectMatch[1]), webRequest);
     else if (request.method === "GET" && capcutSpeechProjectMatch) result = await capcutSpeechStateResponse(decodeURIComponent(capcutSpeechProjectMatch[1]));
     else if (request.method === "POST" && capcutSpeechActionMatch && capcutSpeechActionMatch[2] === "state") result = await saveCapcutSpeechState(webRequest, decodeURIComponent(capcutSpeechActionMatch[1]));
+    else if (request.method === "POST" && capcutSpeechActionMatch && capcutSpeechActionMatch[2] === "prepare-copy") result = await prepareCapcutSpeechWorkingCopy(webRequest, decodeURIComponent(capcutSpeechActionMatch[1]));
     else if (request.method === "POST" && capcutSpeechActionMatch && capcutSpeechActionMatch[2] === "preflight") result = await preflightCapcutSpeech(webRequest, decodeURIComponent(capcutSpeechActionMatch[1]));
     else if (request.method === "POST" && capcutSpeechActionMatch && capcutSpeechActionMatch[2] === "apply") result = await applyCapcutSpeech(webRequest, decodeURIComponent(capcutSpeechActionMatch[1]));
     else if (request.method === "POST" && capcutSpeechActionMatch && capcutSpeechActionMatch[2] === "restore") result = await restoreCapcutSpeech(webRequest, decodeURIComponent(capcutSpeechActionMatch[1]));
@@ -2647,6 +3000,7 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
+  void cleanupAnalysisSessions().catch((error) => console.error("[speech-remove] nettoyage des sessions d’analyse impossible", error));
   const status = engineStatus();
   console.log(`[speech-remove] moteur local prêt sur http://127.0.0.1:${PORT} · whisper.cpp ${status.ready ? "configuré" : "à configurer"}`);
 });

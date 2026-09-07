@@ -50,6 +50,28 @@ test("the unified shell owns every environment and keeps the existing tools moun
   assert.match(source, /key=\{activeProjectId\}/);
 });
 
+test("studio navigation fallback is scoped to the current browser tab", async () => {
+  const session = await readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8");
+  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  assert.match(session, /window\.sessionStorage\.getItem/);
+  assert.match(session, /window\.sessionStorage\.setItem/);
+  assert.doesNotMatch(session, /window\.localStorage\.(?:getItem|setItem|removeItem)/);
+  assert.match(shell, /sessionBootstrapReadyRef/);
+  assert.match(shell, /!hydrated \|\| !sessionBootstrapReadyRef\.current/);
+});
+
+test("legacy redirects preserve CapCut identity and project-scoped tool isolation", async () => {
+  const legacy = await readFile(new URL("../app/studio/legacy-redirect.ts", import.meta.url), "utf8");
+  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  assert.match(legacy, /source\.capcutDraftId/);
+  assert.match(legacy, /source\.capcutMediaId/);
+  for (const scope of ["captures", "voice", "comparison", "motion", "atlas"]) {
+    assert.match(shell, new RegExp(`${scope}:\\$\\{activeProjectId`));
+  }
+  assert.match(shell, /requestedProjectMissing/);
+  assert.match(shell, /Aucun autre projet ne sera ouvert automatiquement/);
+});
+
 test("the draft inbox is registered before the angle environment", async () => {
   const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
   const session = await readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8");
@@ -111,6 +133,38 @@ test("the project manager fills the viewport and lays projects out responsively"
   assert.match(styles, /\.studio-project-manager-list\.is-list \.studio-project-manager-item-actions > button \{ flex:0 0 auto; min-height:34px/);
 });
 
+test("mobile studio navigation uses a compact grid without a horizontal scroller", async () => {
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  assert.match(styles, /\.studio-mobile-nav nav \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(styles, /\.studio-mobile-nav-item \{ display: flex; min-width: 0;/);
+  assert.doesNotMatch(styles, /\.studio-mobile-nav[^}]*overflow-x\s*:/);
+});
+
+test("mobile studio shell exposes a compact accessible menu", async () => {
+  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  assert.match(shell, /mobileNavigationOpen/);
+  assert.match(shell, /id="studio-mobile-nav"/);
+  assert.match(shell, /aria-expanded=\{mobileNavigationOpen\}/);
+  assert.match(shell, /setMobileNavigationOpen\(false\)/);
+  assert.match(styles, /\.studio-mobilebar/);
+  assert.match(styles, /\.studio-mobile-nav/);
+  assert.match(styles, /\.studio-sidebar \{ display: none; \}/);
+  assert.doesNotMatch(styles, /\.studio-mobile-nav[^}]*overflow-x\s*:/);
+});
+
+test("comparison workflow keeps six single-panel mobile accordions", async () => {
+  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  assert.match(component, /comparison-workflow-accordion/);
+  assert.equal([...component.matchAll(/comparison-step-panel-[1-6]/g)].length >= 6, true);
+  assert.match(component, /hidden=\{workflowStep !== 1\}/);
+  assert.match(component, /hidden=\{workflowStep !== 6\}/);
+  assert.match(styles, /\.comparison-workflow-accordion\s*\{\s*display:\s*grid/);
+  assert.match(styles, /\.comparison-step-card\.is-active \.comparison-workflow-step/);
+  assert.match(styles, /\.studio-environments \{ min-width: 0; overflow-x: clip; \}/);
+});
+
 test("the retired CTO analysis is no longer exposed by navigation", async () => {
   const paths = [
     "../app/components/unified-studio-shell.tsx",
@@ -149,13 +203,14 @@ test("the shell exposes contextual actions and a persistent theme toggle", async
     "../app/components/voice-polish-panel.tsx",
     "../app/components/capcut-control-room.tsx",
     "../app/components/video-comparison-builder.tsx",
+    "../app/store/store.ts",
   ];
   const sources = await Promise.all(paths.map((path) => readFile(new URL(path, import.meta.url), "utf8")));
   const shell = sources[0];
   assert.match(shell, /id="studio-context-nav"/);
   assert.match(shell, /studio-main-atlas/);
   assert.match(shell, /data-studio-theme=\{theme\}/);
-  assert.match(shell, /track-content:studio-theme:v1/);
+  assert.match(sources.join("\n"), /track-content:studio-theme:v1/);
   for (const marker of ["surface=\"idea\"", "surface=\"production\"", "surface=\"operations\"", "surface=\"motion\"", "surface=\"atlas\"", "surface=\"tool:speech\"", "surface=\"tool:captures\"", "surface=\"tool:voice\"", "surface=\"tool:capcut\"", "surface=\"tool:comparison\""]) {
     assert.match(sources.join("\n"), new RegExp(marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
@@ -163,7 +218,7 @@ test("the shell exposes contextual actions and a persistent theme toggle", async
   assert.match(sources[3], /Comparer 2 vidéos/);
   assert.match(sources[3], /Sauvegarder/);
   assert.match(sources[4], /Sauvegarde ZIP/);
-  assert.match(sources[7], /Créer un brouillon CapCut/);
+  assert.match(sources[7], /Créer (?:le projet|un brouillon) CapCut/);
   assert.match(sources[8], /Créer les planches IA/);
   assert.match(sources[9], /Nettoyer la voix/);
   assert.match(sources[10], /Appliquer et vérifier/);

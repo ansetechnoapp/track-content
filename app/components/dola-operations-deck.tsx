@@ -16,10 +16,11 @@ import {
   type ProductionMedia,
 } from "../domain/production-workflow";
 import {
-  productionWorkspace,
-  useProductionWorkspace,
   downloadTextFile,
 } from "../features/production/workspace-store";
+import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { acceptProject, flushWorkspaceDocument, refreshWorkspace, runWorkspaceCommand, upsertProject } from "../store/workspace-thunks";
+import { downloadWorkspaceArchive, restoreWorkspaceBackup, uploadWorkspaceMedia } from "../store/workspace-http";
 import ProductionSyncStatus from "./production-sync-status";
 import ProductionRecovery from "./production-recovery";
 import type { StudioRoute } from "../features/studio/studio-session";
@@ -28,14 +29,6 @@ import { StudioContextBarSurface } from "./studio-context-bar";
 type View = "cockpit" | "matrix" | "validation" | "matrice";
 const fileUrl = (p: ContentProductionProject, id: string) =>
   `/api/content-production/projects/${p.projectId}/media/${id}`;
-async function answer(response: Response) {
-  const body = (await response.json()) as {
-    project: ContentProductionProject;
-    error?: string;
-  };
-  if (!response.ok) throw new Error(body.error || "Action impossible.");
-  return body;
-}
 export default function DolaOperationsDeck({
   view = "cockpit",
   embedded = false,
@@ -49,7 +42,8 @@ export default function DolaOperationsDeck({
   onNavigate?: (next: Partial<StudioRoute>) => void;
   showSyncStatus?: boolean;
 }) {
-  const workspace = useProductionWorkspace();
+  const dispatch = useAppDispatch();
+  const workspace = useAppSelector((state) => state.workspace);
   const search = useSearchParams();
   const [chosenProjectId, setProjectId] = useState("");
   const projectId = controlledProjectId || chosenProjectId || search.get("projectId") || "";
@@ -73,34 +67,17 @@ export default function DolaOperationsDeck({
   }
   async function archive(mode: "backup" | "capcut") {
     if (!project) return;
-    await productionWorkspace.flushDocument("project", project.projectId);
-    const current = productionWorkspace
-      .get()
+    const snapshot = await dispatch(flushWorkspaceDocument({ kind: "project", id: project.projectId })).unwrap();
+    const current = snapshot
       .projects.find((p) => p.projectId === project.projectId)!;
-    const response = await fetch(
-      `/api/content-production/projects/${project.projectId}/archive`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode,
-          partial,
-          expectedRevision: current.revision,
-        }),
-      },
-    );
-    if (!response.ok) {
-      await answer(response);
-      return;
-    }
-    const blob = await response.blob(),
+    const blob = await downloadWorkspaceArchive({ projectId: project.projectId, mode, partial, expectedRevision: current.revision }),
       url = URL.createObjectURL(blob),
       a = document.createElement("a");
     a.href = url;
     a.download = `${project.projectId}-${mode === "backup" ? "sauvegarde" : "capcut"}.zip`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    await productionWorkspace.refresh();
+    await dispatch(refreshWorkspace()).unwrap();
     setNotice(
       mode === "backup"
         ? "Sauvegarde complète téléchargée. Garde une copie hors de cette machine."
@@ -109,14 +86,9 @@ export default function DolaOperationsDeck({
   }
   async function restore() {
     if (!backup) return;
-    const body = await answer(
-      await fetch("/api/content-production/restore", {
-        method: "POST",
-        body: backup,
-      }),
-    );
-    productionWorkspace.acceptProject(body.project);
-    await productionWorkspace.refresh();
+    const body = await restoreWorkspaceBackup(backup);
+    await dispatch(acceptProject(body.project)).unwrap();
+    await dispatch(refreshWorkspace()).unwrap();
     if (onNavigate) onNavigate({ environment: "operations", projectId: body.project.projectId });
     else setProjectId(body.project.projectId);
     setBackup(null);
@@ -314,6 +286,7 @@ function ProductionPanel({
   run: (fn: () => Promise<void>) => Promise<void>;
   notify: (text: string) => void;
 }) {
+  const dispatch = useAppDispatch();
   const progress = productionProgress(project);
   const [sceneId, setSceneId] = useState(project.scenes[0]?.id ?? "");
   const [observation, setObservation] = useState(""),
@@ -322,11 +295,7 @@ function ProductionPanel({
   const scene =
     project.scenes.find((s) => s.id === sceneId) ?? project.scenes[0];
   function update(patch: Partial<ContentProductionProject>) {
-    productionWorkspace.setProjects((all) =>
-      all.map((p) =>
-        p.projectId === project.projectId ? { ...p, ...patch } : p,
-      ),
-    );
+    void dispatch(upsertProject({ ...project, ...patch }));
   }
   async function upload(
     file: File,
@@ -334,34 +303,17 @@ function ProductionPanel({
     attemptId?: string,
     targetSceneId?: string,
   ) {
-    await productionWorkspace.flushDocument("project", project.projectId);
-    const current = productionWorkspace
-      .get()
+    const snapshot = await dispatch(flushWorkspaceDocument({ kind: "project", id: project.projectId })).unwrap();
+    const current = snapshot
       .projects.find((p) => p.projectId === project.projectId)!;
-    const params = new URLSearchParams({
-      id: crypto.randomUUID(),
-      kind,
-      revision: String(current.revision),
-      ...(attemptId ? { attemptId } : {}),
-      ...(targetSceneId ? { sceneId: targetSceneId } : {}),
-    });
-    const body = await answer(
-      await fetch(
-        `/api/content-production/projects/${project.projectId}/media?${params}`,
-        {
-          method: "POST",
-          headers: { "X-File-Name": encodeURIComponent(file.name) },
-          body: file,
-        },
-      ),
-    );
-    productionWorkspace.acceptProject(body.project);
+    const body = await uploadWorkspaceMedia({ projectId: project.projectId, file, kind, revision: current.revision, attemptId, sceneId: targetSceneId });
+    await dispatch(acceptProject(body.project)).unwrap();
     notify(
       "Fichier importé, contrôlé et relié au projet. Il reste à le valider humainement.",
     );
   }
   async function command(data: Record<string, unknown>) {
-    await productionWorkspace.command(project.projectId, data);
+    await dispatch(runWorkspaceCommand({ projectId: project.projectId, command: data })).unwrap();
   }
   return (
     <>

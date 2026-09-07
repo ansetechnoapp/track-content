@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StudioContextBarSurface } from "./studio-context-bar";
+import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { capcutTemplatesChanged, type CapCutTransitionTemplate } from "../store/preferences-slice";
 
 const API_ROOT = "http://127.0.0.1:8789";
 
@@ -20,7 +22,7 @@ type Transition = {
 };
 
 type AvailableTransition = { slug: string; name: string; category: string };
-type TransitionTemplate = { id: string; name: string; steps: string[] };
+type TransitionTemplate = CapCutTransitionTemplate;
 
 type Cut = {
   number: number;
@@ -73,8 +75,6 @@ type AuditSummary = { videoTrackCount: number; segmentCountPerVideoTrack: number
 type TransitionRemovalResult = { removed_transition_reference_count?: number; removed_transition_material_count?: number };
 
 type ApiEnvelope = { audit: Audit; history: HistoryEntry[] };
-
-const CUSTOM_TEMPLATES_STORAGE_KEY = "track-content-capcut-transition-templates";
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_ROOT}${path}`, { ...init, cache: "no-store", headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });
@@ -138,16 +138,16 @@ function CutPreviewImage({ src, label }: { src: string; label: string }) {
 }
 
 export default function CapCutControlRoom({ embedded = false }: { embedded?: boolean } = {}) {
+  const dispatch = useAppDispatch();
+  const customTemplates = useAppSelector((state) => state.preferences.capcutTemplates);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectPath, setProjectPath] = useState("");
   const [audit, setAudit] = useState<Audit | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [selectedTemplate, setSelectedTemplate] = useState("viral-clean");
   const [selectedTransitionSlug, setSelectedTransitionSlug] = useState("fondu-panneau");
-  const [customTemplates, setCustomTemplates] = useState<TransitionTemplate[]>([]);
   const [customTemplateName, setCustomTemplateName] = useState("");
   const [customTemplateSteps, setCustomTemplateSteps] = useState<string[]>(["fondu-panneau"]);
-  const [customTemplatesLoaded, setCustomTemplatesLoaded] = useState(false);
   const [editingTemplateId, setEditingTemplateId] = useState("");
   const [cutNotes, setCutNotes] = useState<Record<number, string>>({});
   const [selectedCut, setSelectedCut] = useState(1);
@@ -217,30 +217,6 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
     const timer = window.setTimeout(() => void loadAudit(projectPath), 0);
     return () => window.clearTimeout(timer);
   }, [loadAudit, projectPath]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        const stored = JSON.parse(window.localStorage.getItem(CUSTOM_TEMPLATES_STORAGE_KEY) || "[]");
-        if (Array.isArray(stored)) {
-          setCustomTemplates(stored.filter((template): template is TransitionTemplate => Boolean(template && typeof template.id === "string" && typeof template.name === "string" && Array.isArray(template.steps) && template.steps.every((step: unknown) => typeof step === "string"))));
-        }
-      } catch {
-        setCustomTemplates([]);
-      } finally {
-        setCustomTemplatesLoaded(true);
-      }
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
-  useEffect(() => {
-    if (!customTemplatesLoaded) return;
-    try {
-      window.localStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(customTemplates));
-    } catch {
-      // CapCut audit remains usable when browser storage is disabled or full.
-    }
-  }, [customTemplates, customTemplatesLoaded]);
-
   const selectedCutData = audit?.cuts.find((cut) => cut.number === selectedCut) || audit?.cuts[0] || null;
   const selectedSuggestion = audit?.suggestions.find((suggestion) => suggestion.id === selectedTemplate) || audit?.suggestions[0] || null;
   const selectedTransition = audit?.availableTransitions.find((transition) => transition.slug === selectedTransitionSlug);
@@ -359,9 +335,10 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
     const name = customTemplateName.trim() || `Template ${customTemplates.length + 1}`;
     const id = editingTemplateId || `custom-template-${Date.now()}`;
     const template = { id, name, steps };
-    setCustomTemplates((current) => current.some((item) => item.id === id)
-      ? current.map((item) => item.id === id ? template : item)
-      : [...current, template]);
+    const nextTemplates = customTemplates.some((item) => item.id === id)
+      ? customTemplates.map((item) => item.id === id ? template : item)
+      : [...customTemplates, template];
+    dispatch(capcutTemplatesChanged(nextTemplates));
     setEditingTemplateId(id);
     setCustomTemplateName(name);
     setNotice(`Template « ${name} » enregistré localement.`);
@@ -375,7 +352,7 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
 
   const deleteCustomTemplate = (template: TransitionTemplate) => {
     if (!window.confirm(`Supprimer le template « ${template.name} » ? Cette action retire uniquement ce template local et ne modifie pas le brouillon CapCut.`)) return;
-    setCustomTemplates((current) => current.filter((item) => item.id !== template.id));
+    dispatch(capcutTemplatesChanged(customTemplates.filter((item) => item.id !== template.id)));
     if (editingTemplateId === template.id) {
       setEditingTemplateId("");
       setCustomTemplateName("");

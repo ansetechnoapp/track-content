@@ -1,10 +1,9 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ChannelData } from "../../domain/channel";
-import type { TrackedChannel } from "../../lib/tracked-channels";
 import type { Snapshot } from "../../lib/snapshots";
-import { fetchChannelHistory, fetchTrackedChannel, fetchTrackedChannels } from "./api-client";
+import { useChannelHistoryQuery, useTrackChannelMutation, useTrackedChannelsQuery } from "../../store/api";
 
 const EMPTY_CHANNEL: ChannelData = {
   platform: "youtube",
@@ -37,14 +36,44 @@ const EMPTY_CHANNEL: ChannelData = {
 export function useChannelTracker() {
   const [data, setData] = useState<ChannelData>(EMPTY_CHANNEL);
   const [history, setHistory] = useState<Snapshot[]>([]);
-  const [trackedChannels, setTrackedChannels] = useState<TrackedChannel[]>([]);
   const [channelUrl, setChannelUrl] = useState("");
-  const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("Saisissez un lien pour analyser une chaîne");
-
+  const { data: trackedChannels = [], refetch: refetchTrackedChannels } = useTrackedChannelsQuery();
+  const [trackChannel, channelQuery] = useTrackChannelMutation();
+  const historyQuery = useChannelHistoryQuery(
+    { channelId: data.channelId, platform: data.platform || "youtube" },
+    { skip: !data.channelId },
+  );
   const reloadWatchlist = useCallback(async () => {
-    try { setTrackedChannels(await fetchTrackedChannels()); } catch { /* The current channel can still be used offline. */ }
-  }, []);
+    await refetchTrackedChannels();
+  }, [refetchTrackedChannels]);
+
+  useEffect(() => {
+    const result = channelQuery.data;
+    if (!result) return;
+    // The mutation result intentionally hydrates this local view model.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setData(result.channel);
+    setChannelUrl(result.channel.url);
+    setHistory([result.snapshot]);
+    setMessage(`Mis à jour ${formatAgeFromNow(result.channel.capturedAt)} · source publique ${result.channel.platform === "tiktok" ? "TikTok" : "YouTube"}`);
+    void reloadWatchlist();
+  }, [channelQuery.data, reloadWatchlist]);
+
+  useEffect(() => {
+    const remote = historyQuery.data;
+    if (!remote) return;
+    // Remote history intentionally replaces the local view model after the query resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setHistory((current) => remote.length ? remote : current);
+  }, [historyQuery.data]);
+
+  useEffect(() => {
+    if (!channelQuery.error) return;
+    // The error message is derived from an asynchronous query result.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setMessage(readQueryError(channelQuery.error));
+  }, [channelQuery.error]);
 
   const refresh = useCallback(async (url: string) => {
     const trimmedUrl = url.trim();
@@ -53,48 +82,19 @@ export function useChannelTracker() {
       return;
     }
 
-    setLoading(true);
     setMessage("Lecture des informations publiques YouTube…");
-    try {
-      const result = await fetchTrackedChannel(trimmedUrl);
-      setData(result.channel);
-      setChannelUrl(result.channel.url);
-      setMessage(`Mis à jour ${formatAgeFromNow(result.channel.capturedAt)} · source publique YouTube`);
+    void trackChannel(trimmedUrl);
+  }, [trackChannel]);
 
-      try {
-        const remote = await fetchChannelHistory(result.channel.channelId, result.channel.platform || "youtube");
-        setHistory(remote.length ? remote : [result.snapshot]);
-      } catch {
-        setHistory((current) => current.some((item) => item.capturedAt === result.snapshot.capturedAt) ? current : [...current, result.snapshot].slice(-90));
-      }
-      try {
-        await reloadWatchlist();
-      } catch {
-        setTrackedChannels((current) => current.some((item) => item.channelId === result.channel.channelId) ? current : [...current, {
-          id: 0,
-          ownerUserId: "local",
-          platform: result.channel.platform || "youtube",
-          channelId: result.channel.channelId,
-          channelUrl: result.channel.url,
-          channelName: result.channel.name,
-          groupName: null,
-          notes: null,
-          tags: [],
-          enabled: true,
-          createdAt: result.channel.capturedAt,
-          updatedAt: result.channel.capturedAt,
-          lastTrackedAt: result.channel.capturedAt,
-          lastError: null,
-        }]);
-      }
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "La mise à jour a échoué.");
-    } finally {
-      setLoading(false);
-    }
-  }, [reloadWatchlist]);
+  return { data, history, trackedChannels, channelUrl, setChannelUrl, loading: channelQuery.isLoading, message, refresh, reloadWatchlist };
+}
 
-  return { data, history, trackedChannels, channelUrl, setChannelUrl, loading, message, refresh, reloadWatchlist };
+function readQueryError(error: unknown): string {
+  if (typeof error === "object" && error && "data" in error) {
+    const data = (error as { data?: { error?: string } }).data;
+    if (data?.error) return data.error;
+  }
+  return "La mise à jour a échoué.";
 }
 
 function formatAgeFromNow(value: string): string {

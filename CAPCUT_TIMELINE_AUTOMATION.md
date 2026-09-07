@@ -1,4 +1,4 @@
-# Découpe directe de timeline CapCut
+# Automatisation sûre de timeline CapCut
 
 > **Politique v2 :** CapCut Desktop est l’éditeur cible unique. La v2 doit
 > découvrir les brouillons localement et piloter le preflight et l’écriture
@@ -85,6 +85,7 @@ automatiques.
   imbriqués de CapCut 9.2 ;
 - sauvegarde complète du dossier avant écriture ;
 - simulation par défaut ;
+- copie de travail automatique du brouillon sélectionné avant toute écriture ;
 - contrôle préliminaire explicite avant chaque écriture ;
 - relecture des empreintes juste avant chaque remplacement de fichier ;
 - refus si CapCut est encore ouvert, si les miroirs divergent ou si la version
@@ -96,19 +97,32 @@ automatiques.
 - restauration vérifiée depuis une sauvegarde connue du projet.
 
 L’opération `remove-ripple` retire des plages et décale les segments suivants
-sur les pistes de timeline prises en charge. Elle reste versionnée par
-adaptateur et doit être validée sur une copie du brouillon avant une nouvelle
-version CapCut.
+sur un brouillon qui ne contient que des pistes vidéo. Si des pistes audio,
+effet ou texte contiennent des segments, la découpe directe est refusée pour
+éviter un décalage silencieux ; le parcours automatique utilise alors la
+séparation sur copie de travail.
 
 L’opération `separate` conserve la durée originale et duplique chaque piste
-prise en charge en trois pistes nommées `PAROLE DÉTECTÉE + HUMAIN VISIBLE`,
-`PAROLE DÉTECTÉE + NON HUMAIN VISIBLE` et `RESTE`. Les plages parlées sont
+vidéo en trois pistes nommées `[V1 · 01] PAROLE + HUMAIN`,
+`[V1 · 02] PAROLE + SANS HUMAIN` et `[V1 · 03] RESTE` (puis `V2`, etc.). Les
+plages parlées sont
 classées avec la détection humaine locale ; les portions sans parole confirmée
-et les portions visuelles non classées vont dans `RESTE`. Les segments gardent
+et les portions visuelles non classées vont dans `RESTE`. Si aucune parole
+n’est confirmée, aucune classification humaine n’est nécessaire : tous les
+segments vont dans `RESTE`, et les trois pistes sont quand même créées. Les segments gardent
 leurs positions d’origine afin de permettre une vérification dans CapCut.
-Si la détection humaine locale n’est pas disponible, le mode trois pistes est
-refusé pour éviter une classification inventée. Les pistes vidéo, audio et
-texte prises en charge sont dupliquées avec la même logique de synchronisation.
+Si des plages parlées existent mais que la détection humaine locale n’est pas
+disponible, le mode trois pistes est refusé pour éviter une classification
+inventée. Les pistes audio, effet et
+texte existantes restent inchangées dans le plan ; seule la structure des
+pistes vidéo est partitionnée.
+
+Le bouton d’automatisation crée une copie complète du projet CapCut sélectionné,
+avec un nouveau `draftId`, puis propose un titre canonique comme
+`Nom original · Copie Paroles & humains`. Après la confirmation unique du
+renommage Studio, l’analyse, le preflight, la sauvegarde et l’écriture sont
+enchaînés sur la copie. Le projet original et son `draftId` ne sont jamais
+écrits par ce parcours.
 
 L’application ne réutilise pas un ancien contrôle pour écrire. L’écriture
 exige le dernier identifiant de prévalidation, compare son empreinte avec une

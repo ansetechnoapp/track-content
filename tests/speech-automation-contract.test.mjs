@@ -29,7 +29,7 @@ test("la migration radicale conserve la preuve et ne supprime que les espaces sp
 });
 
 test("v2 exposes local CapCut discovery, preflight and separated modules", async () => {
-  const [page, speechPage, component, capturesPage, voicePage, sidebar, studioShell, captureComponent, voicePanel, server, service, decisions, adapter] = await Promise.all([
+  const [page, speechPage, component, capturesPage, voicePage, sidebar, studioShell, captureComponent, voicePanel, server, service, comparisonService, decisions, adapter] = await Promise.all([
     readFile(new URL("../app/v2/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/v2/speech/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/capcut-speech-studio.tsx", import.meta.url), "utf8"),
@@ -41,6 +41,7 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
     readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/capcut-project-service.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/capcut-comparison-service.mjs", import.meta.url), "utf8"),
     readFile(new URL("../DECISIONS_V2_CAPCUT.md", import.meta.url), "utf8"),
     readFile(new URL("../tools/capcut_split.py", import.meta.url), "utf8"),
   ]);
@@ -49,10 +50,13 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.match(capturesPage, /redirectLegacy\("tools"/);
   assert.match(voicePage, /redirectLegacy\("tools"/);
   assert.match(studioShell, /CapCutSpeechStudio/);
+  assert.match(studioShell, /onRenameStudioProject|explicitStudioTitle/);
+  assert.match(studioShell, /capcutProject\.name !== targetTitle/);
+  assert.match(studioShell, /pendingStudioProjectsRef/);
   assert.match(studioShell, /VideoCapture/);
   assert.match(studioShell, /VoicePolishPanel/);
   assert.match(component, /api\/capcut\/control\/projects/);
-  assert.match(component, /Brouillons CapCut locaux/);
+  assert.match(component, /Projets CapCut locaux/);
   assert.match(component, /TRAITÉ PAR PAROLES/);
   assert.match(component, /speechFilter/);
   assert.doesNotMatch(component, /Espaces créés depuis cette page/);
@@ -60,16 +64,38 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.doesNotMatch(component, /Nouvel espace/);
   assert.doesNotMatch(component, /api\/speech\/projects/);
   assert.match(component, /Sélectionner ce projet/);
+  assert.match(component, /Sélectionner la vidéo à traiter/);
+  assert.match(component, /Fichier importé = le fichier physique/);
+  assert.match(component, /Piste = une ligne de la timeline/);
+  assert.match(component, /Segment ou occurrence = un placement/);
+  assert.match(component, /Nom CapCut/);
+  assert.match(component, /fileName/);
+  assert.match(component, /selectedMedia\.fileName \|\| selectedMedia\.name/);
+  assert.match(component, /Voir les segments/);
+  assert.match(component, /materialIds/);
+  assert.match(component, /occurrences/);
+  assert.match(component, /piste non identifiée/);
+  assert.match(component, /sourceMediaId/);
+  assert.match(component, /requestId !== projectRequestRef\.current/);
+  assert.match(component, /analysis-sessions/);
   assert.match(component, /speech\/preflight/);
   assert.match(component, /speech\/apply/);
   assert.match(component, /speech\/restore/);
+  assert.match(component, /speech\/prepare-copy/);
+  assert.match(component, /automateOnWorkingCopy/);
+  assert.match(component, /onRenameStudioProject|sera renommé|mustRenameStudio/);
+  assert.match(component, /studioComparisonDraftId/);
+  assert.match(component, /linkedDrafts\.length \|\| studioComparisonDraftId/);
+  assert.match(component, /const sourceTitle =/);
+  assert.match(component, /automationInFlightRef/);
+  assert.match(component, /mode: requestedMode/);
   assert.match(component, /Séparer en trois pistes/);
   assert.match(component, /PAROLE DÉTECTÉE/);
   assert.match(component, /HUMAIN VISIBLE/);
   assert.match(component, /NON HUMAIN VISIBLE/);
   assert.match(component, /RESTE/);
   assert.match(component, /PREUVE DE L.OPÉRATION/);
-  assert.match(component, /HISTORIQUE DU BROUILLON/);
+  assert.match(component, /HISTORIQUE DU PROJET CAPCUT/);
   assert.match(component, /capcutLastRun/);
   assert.match(component, /capcutHistory/);
   assert.doesNotMatch(component, /VoicePolishPanel|VideoCapture/);
@@ -95,19 +121,38 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.match(server, /legacySpeechMigrationResponse/);
   assert.match(server, /legacySpeechProjectRoute/);
   assert.match(server, /speech-create/);
+  assert.match(server, /analysis-sessions/);
+  assert.match(server, /prepareCapcutSpeechWorkingCopy/);
+  assert.match(server, /cloneSpeechCapcutProject/);
+  assert.match(server, /originDraftId/);
+  assert.match(server, /analysisSessionCreationLocks/);
+  assert.match(server, /selectedMedia/);
+  assert.match(server, /lastOperation/);
+  assert.match(server, /sourceMediaId/);
+  assert.match(server, /Le média demandé ne correspond plus au média enregistré/);
+  assert.match(server, /idempotent/);
   assert.match(server, /assertCurrentSpeechAnalysis/);
   assert.match(server, /Le chemin demandé ne correspond pas au draftId CapCut sélectionné/);
   assert.match(server, /cross-draft state/);
   assert.match(server, /writeFileAtomic\(CAPCUT_CONTROL_HISTORY_FILE/);
   assert.match(server, /timelineFingerprint/);
   assert.match(server, /capcutCategoryRanges/);
+  assert.match(server, /mapSourceRangesToTimelines/);
+  assert.match(server, /contradictoires au même moment/);
+  assert.match(server, /sourceMediaId: String\(material\.mediaId\)/);
   assert.match(server, /speech-human/);
   assert.match(server, /speech-non-human/);
   assert.match(server, /voicePolishHealth/);
   assert.match(server, /polishVoice\(webRequest\)/);
   assert.match(server, /voice-propre\.wav/);
   assert.match(adapter, /not_already_separated/);
+  assert.match(adapter, /THREE_TRACK_DISPLAY_LABELS/);
+  assert.match(adapter, /video_tracks_available/);
+  assert.match(adapter, /non_video_tracks_safe/);
   assert.match(service, /LOCALAPPDATA/);
+  assert.match(service, /findCapcutMedia/);
+  assert.match(service, /media-group-/);
+  assert.match(comparisonService, /cloneSpeechCapcutProject/);
   assert.match(decisions, /CapCut Desktop comme seul éditeur cible/);
   assert.match(decisions, /plan d’analyse/);
   assert.doesNotMatch(component, /C:\\\\Users\\\\kevin\\\\Videos\\\\CapCut/);

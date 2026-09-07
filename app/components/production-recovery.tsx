@@ -1,14 +1,14 @@
 "use client";
 import { useState } from "react";
-import {
-  productionWorkspace,
-  downloadTextFile,
-} from "../features/production/workspace-store";
+import { downloadTextFile } from "../features/production/workspace-store";
+import { useAppDispatch } from "../store/hooks";
+import { loadWorkspaceHistory, loadWorkspaceHistorySnapshot, refreshWorkspace, restoreWorkspaceText } from "../store/workspace-thunks";
 export default function ProductionRecovery({
   projectId,
 }: {
   projectId: string;
 }) {
+  const dispatch = useAppDispatch();
   const [file, setFile] = useState<File | null>(null),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(""),
@@ -30,39 +30,17 @@ export default function ProductionRecovery({
     if (!file) return;
     const text = await file.text();
     JSON.parse(text);
-    const r = await fetch("/api/content-production/restore-text", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: text,
-    });
-    const b = (await r.json()) as {
-      error?: string;
-      projects: unknown[];
-      trees: unknown[];
-    };
-    if (!r.ok) throw new Error(b.error);
-    await productionWorkspace.refresh();
+    const b = await dispatch(restoreWorkspaceText(text)).unwrap();
+    await dispatch(refreshWorkspace()).unwrap();
     setNotice(
       `${b.projects.length} projet(s), ${b.trees.length} idée(s) restaurés dans de nouvelles copies. Les fichiers restent à réimporter ; aucune validation n’a été inventée.`,
     );
   }
   async function history() {
-    const r = await fetch(
-      `/api/content-production/projects/${projectId}/history`,
-    );
-    const b = (await r.json()) as {
-      revisions: typeof revisions;
-      error?: string;
-    };
-    if (!r.ok) throw new Error(b.error);
-    setRevisions(b.revisions);
+    setRevisions(await dispatch(loadWorkspaceHistory(projectId)).unwrap());
   }
   async function snapshot(revision: number) {
-    const r = await fetch(
-      `/api/content-production/projects/${projectId}/history?revision=${revision}`,
-    );
-    const b = (await r.json()) as { project: unknown; error?: string };
-    if (!r.ok) throw new Error(b.error);
+    const b = await dispatch(loadWorkspaceHistorySnapshot({ projectId, revision })).unwrap();
     downloadTextFile(
       `${projectId}-revision-${revision}.json`,
       JSON.stringify(b, null, 2),

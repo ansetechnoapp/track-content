@@ -1,5 +1,5 @@
-import { ProductionError } from "../domain/production-workflow";
-import { parseContentProductionProject, type ContentProductionProject } from "../domain/content-production";
+import { ProductionError } from "../domain/production-workflow.ts";
+import { capCutDraftLinkInvariantError, parseContentProductionProject, type ContentProductionProject } from "../domain/content-production.ts";
 
 export class ContentProductionRequestError extends ProductionError {
   constructor(message = "Projet de production invalide.") {
@@ -13,7 +13,10 @@ export function readContentProductionProjectBody(value: unknown): ContentProduct
     throw new ContentProductionRequestError("Corps de requête invalide.");
   }
 
-  const project = parseContentProductionProject((value as { project?: unknown }).project);
+  const rawProject = (value as { project?: unknown }).project;
+  const invariantError = capCutDraftLinkInvariantError(rawProject);
+  if (invariantError) throw new ProductionError(invariantError, 409);
+  const project = parseContentProductionProject(rawProject);
   if (!project) throw new ContentProductionRequestError();
   return project;
 }

@@ -1,11 +1,13 @@
 import { compareTrackedChannels } from "../../server/public-analysis-service";
 import type { Platform } from "../../domain/platform";
 import { isUnauthorized, requireRequestUser } from "../../server/request-user";
+import { assertProductionOrigin } from "../../server/production-http";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
+    assertProductionOrigin(request);
     const user = await requireRequestUser();
     const body = await request.json() as { channelIds?: unknown; platform?: unknown };
     const channelIds = Array.isArray(body.channelIds) ? body.channelIds.filter((value): value is string => typeof value === "string") : [];

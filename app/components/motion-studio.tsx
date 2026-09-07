@@ -3,10 +3,19 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
 import { StudioContextBarSurface } from "./studio-context-bar";
+import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { motionSnapshotChanged, motionSnapshotHydrateRequested, selectMotionSnapshot } from "../store/motion-slice";
+import type {
+  MotionAnimationMode,
+  MotionBackgroundMode,
+  MotionCanvasFormat,
+  MotionDraftSnapshot,
+  MotionProjectSnapshot,
+} from "../store/motion-slice";
 
-type CanvasFormat = "16:9" | "1:1" | "9:16";
-type BackgroundMode = "solid" | "gradient" | "transparent";
-type AnimationMode = "smooth" | "spring" | "snappy" | "glitch" | "reveal";
+type CanvasFormat = MotionCanvasFormat;
+type BackgroundMode = MotionBackgroundMode;
+type AnimationMode = MotionAnimationMode;
 type StudioTab = "editor" | "montage";
 
 type Sequence = {
@@ -30,20 +39,7 @@ type FieldConfig = {
   placeholder?: string;
 };
 
-type MotionDraft = {
-  values: Record<string, string>;
-  duration: number;
-  styleVariant: number;
-  paletteIndex: number;
-  font: string;
-  backgroundMode: BackgroundMode;
-  backgroundColor: string;
-  accentColor: string;
-  secondaryColor: string;
-  animationMode: AnimationMode;
-  intensity: number;
-  transparent: boolean;
-};
+type MotionDraft = MotionDraftSnapshot;
 
 type MotionMediaDraft = {
   imageFile?: File;
@@ -52,14 +48,6 @@ type MotionMediaDraft = {
   imageName?: string;
   videoName?: string;
   audioName?: string;
-};
-
-type MotionProjectSnapshot = {
-  version: 1;
-  selectedKey: string;
-  montage: string[];
-  format: CanvasFormat;
-  drafts: Record<string, MotionDraft>;
 };
 
 type HouseBeat = {
@@ -71,8 +59,6 @@ type HouseBeat = {
   tone: "pink" | "cyan" | "lime" | "violet" | "white";
 };
 
-const MOTION_STORAGE_KEY = "track-content:motion-studio:v1";
-const motionStorageKey = (projectId: string) => projectId ? `track-content:motion-studio:v2:${projectId}` : MOTION_STORAGE_KEY;
 
 const PALETTES: Palette[] = [
   { name: "Spectrum", background: "#080a12", colors: ["#ff385c", "#ff8a00", "#ffd166", "#00d4ff", "#7b61ff"] },
@@ -382,8 +368,10 @@ export default function MotionStudio({
   const [videoName, setVideoName] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioName, setAudioName] = useState<string | null>(null);
+  const dispatch = useAppDispatch();
+  const storedSnapshot = useAppSelector((state) => selectMotionSnapshot(state, projectId));
   const storageReadyRef = useRef(false);
-  const storageKey = motionStorageKey(projectId);
+  const hydratedProjectRef = useRef("");
 
   const selectedSequence = SEQUENCE_MAP.get(selectedKey) || SEQUENCES[0];
   const selectedBeat = HOUSE_BEATS[selectedBeatIndex] || HOUSE_BEATS[0];
@@ -428,70 +416,36 @@ export default function MotionStudio({
 
   useEffect(() => {
     storageReadyRef.current = false;
-    const timer = window.setTimeout(() => {
-      try {
-        const raw = window.localStorage.getItem(storageKey) || (projectId ? window.localStorage.getItem(MOTION_STORAGE_KEY) : null);
-        const snapshot = raw ? normalizeProjectSnapshot(JSON.parse(raw) as unknown) : null;
-        if (snapshot) {
-          const sequence = SEQUENCE_MAP.get(snapshot.selectedKey) || SEQUENCES[0];
-          setSelectedKey(sequence.key);
-          setMontage(snapshot.montage);
-          setFormat(snapshot.format);
-          setSceneDrafts(snapshot.drafts);
-          setSceneMedia({});
-          const draft = snapshot.drafts[sequence.key];
-          if (draft) {
-            setValues(draft.values);
-            setDuration(draft.duration);
-            setStyleVariant(draft.styleVariant);
-            setPaletteIndex(draft.paletteIndex);
-            setFont(draft.font);
-            setBackgroundMode(draft.backgroundMode);
-            setBackgroundColor(draft.backgroundColor);
-            setAccentColor(draft.accentColor);
-            setSecondaryColor(draft.secondaryColor);
-            setAnimationMode(draft.animationMode);
-            setIntensity(draft.intensity);
-            setTransparent(draft.transparent);
-          }
-        } else {
-          const sequence = SEQUENCE_MAP.get("house-5s-pro")!;
-          const draft = defaultDraft(sequence);
-          setSelectedKey(sequence.key);
-          setMontage(["house-5s-pro"]);
-          setFormat("9:16");
-          setSceneDrafts({});
-          setSceneMedia({});
-          setValues(draft.values);
-          setDuration(draft.duration);
-          setStyleVariant(draft.styleVariant);
-          setPaletteIndex(draft.paletteIndex);
-          setFont(draft.font);
-          setBackgroundMode(draft.backgroundMode);
-          setBackgroundColor(draft.backgroundColor);
-          setAccentColor(draft.accentColor);
-          setSecondaryColor(draft.secondaryColor);
-          setAnimationMode(draft.animationMode);
-          setIntensity(draft.intensity);
-          setTransparent(draft.transparent);
-        }
-      } catch {
-        try { window.localStorage.removeItem(storageKey); } catch { /* storage is unavailable */ }
-      } finally {
-        storageReadyRef.current = true;
-      }
-    }, 0);
+    hydratedProjectRef.current = "";
+    dispatch(motionSnapshotHydrateRequested({ projectId }));
+    const timer = window.setTimeout(() => { storageReadyRef.current = true; }, 0);
     return () => window.clearTimeout(timer);
-  }, [projectId, storageKey]);
+  }, [dispatch, projectId]);
+
+  useEffect(() => {
+    if (!storedSnapshot || hydratedProjectRef.current === projectId) return;
+    const snapshot = normalizeProjectSnapshot(storedSnapshot);
+    if (!snapshot) return;
+    hydratedProjectRef.current = projectId;
+    const sequence = SEQUENCE_MAP.get(snapshot.selectedKey) || SEQUENCES[0];
+    // Hydrating local state from the Redux snapshot is an intentional effect-side synchronization.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSelectedKey(sequence.key);
+    setMontage(snapshot.montage);
+    setFormat(snapshot.format);
+    setSceneDrafts(snapshot.drafts);
+    setSceneMedia({});
+    const draft = snapshot.drafts[sequence.key];
+    if (draft) applyDraft(draft);
+    storageReadyRef.current = true;
+  }, [projectId, storedSnapshot]);
 
   useEffect(() => {
     if (!storageReadyRef.current) return;
     const drafts = { ...sceneDrafts, [selectedKey]: { values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent } };
     const snapshot: MotionProjectSnapshot = { version: 1, selectedKey, montage, format, drafts };
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(snapshot));
-    } catch { /* localStorage can be disabled or full; JSON export remains available */ }
-  }, [selectedKey, montage, format, values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent, sceneDrafts, storageKey]);
+    dispatch(motionSnapshotChanged({ projectId, snapshot }));
+  }, [selectedKey, montage, format, values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent, sceneDrafts, dispatch, projectId]);
 
   useEffect(() => () => {
     if (imageUrl) URL.revokeObjectURL(imageUrl);

@@ -1,6 +1,7 @@
 import type { Platform } from "../../domain/platform";
 import { generateIdeas, listIdeas } from "../../server/ideas-service";
 import { isUnauthorized, requireRequestUser } from "../../server/request-user";
+import { assertProductionOrigin } from "../../server/production-http";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    assertProductionOrigin(request);
     const user = await requireRequestUser();
     const body = await request.json() as { query?: unknown; channelIds?: unknown; platform?: unknown; audience?: unknown; channelKey?: unknown };
     const platform: Platform = body.platform === "tiktok" ? "tiktok" : "youtube";

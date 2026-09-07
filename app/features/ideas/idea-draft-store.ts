@@ -19,7 +19,7 @@ import {
 type DraftPending = { base: IdeaDraft | null; document: IdeaDraft; requestId: string };
 type DraftConflict = { local: IdeaDraft; remote: IdeaDraft };
 type CachedDrafts = { owner: string; drafts: IdeaDraft[]; pending: DraftPending[] };
-type DraftStoreState = {
+export type DraftStoreState = {
   drafts: IdeaDraft[];
   owner: string;
   hydrated: boolean;
@@ -52,6 +52,7 @@ let flushing: Promise<void> | undefined;
 let cacheQueue = Promise.resolve();
 let cacheRepairTimer: ReturnType<typeof setTimeout> | undefined;
 let cacheRepairAttempt = 0;
+let networkListenersBound = false;
 const CACHE_REPAIR_DELAYS = [2000, 7000, 20000] as const;
 
 function emit(patch: Partial<DraftStoreState>) {
@@ -180,6 +181,17 @@ async function flush() {
   return flushing;
 }
 
+function bindNetworkRecovery() {
+  if (networkListenersBound || typeof window === "undefined") return;
+  networkListenersBound = true;
+  const retry = () => {
+    started = undefined;
+    void initialize().catch(() => undefined);
+  };
+  window.addEventListener("online", retry);
+  window.addEventListener("focus", retry);
+}
+
 async function initialize() {
   if (started) return started;
   started = (async () => {
@@ -196,7 +208,23 @@ async function initialize() {
       });
       for (const draft of saved?.drafts || []) {
         const remote = state.drafts.find((item) => item.draftId === draft.draftId);
-        if (!remote || draft.updatedAt > remote.updatedAt) replace(parseIdeaDraft(draft));
+        const local = parseIdeaDraft(draft);
+        if (!remote || draft.updatedAt > remote.updatedAt) {
+          replace(local);
+          if (remote && draft.updatedAt > remote.updatedAt) {
+            pending.set(key(local.draftId), {
+              base: remote,
+              document: local,
+              requestId: crypto.randomUUID(),
+            });
+          } else if (!remote && local.revision === 0) {
+            pending.set(key(local.draftId), {
+              base: null,
+              document: local,
+              requestId: crypto.randomUUID(),
+            });
+          }
+        }
       }
       for (const item of saved?.pending || []) {
         const parsed = { base: item.base ? parseIdeaDraft(item.base) : null, document: parseIdeaDraft(item.document), requestId: item.requestId };
@@ -204,6 +232,7 @@ async function initialize() {
         replace(parsed.document);
       }
       emit({ drafts: sortDrafts(state.drafts), phase: pending.size ? "saving" : "synced" });
+      bindNetworkRecovery();
       await flush();
     } catch (error) {
       const message = error instanceof Error ? error.message : "La boîte de brouillons est indisponible.";
@@ -221,6 +250,7 @@ async function initialize() {
       } else {
         emit({ phase: "offline", error: message, hydrated: true });
       }
+      bindNetworkRecovery();
     }
   })();
   return started;

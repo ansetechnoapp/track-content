@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import ffmpegStatic from "ffmpeg-static";
 
-import { createComparisonCapcutProject, createSpeechCapcutProject } from "../tools/capcut-comparison-service.mjs";
+import { cloneSpeechCapcutProject, createComparisonCapcutProject, createSpeechCapcutProject } from "../tools/capcut-comparison-service.mjs";
 import { discoverCapcutProjects } from "../tools/capcut-project-service.mjs";
 
 function segment(id = "SEGMENT") {
@@ -219,6 +219,37 @@ test("crée un brouillon CapCut réel depuis un rush et le retrouve par draftId"
   const timeline = JSON.parse(await readFile(path.join(result.projectPath, "draft_content.json"), "utf8"));
   assert.equal(timeline.tracks.filter((track) => track.type === "video").length, 1);
   assert.equal(timeline.materials.videos.length, 1);
+});
+
+test("clone un brouillon speech sans modifier l’original et conserve son identité CapCut", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "track-content-capcut-speech-copy-"));
+  const templatePath = path.join(root, "template");
+  const timelinePath = path.join(templatePath, "Timelines", "TEMPLATE-TIMELINE");
+  const backupRoot = path.join(root, "backups");
+  await mkdir(timelinePath, { recursive: true });
+  await writeFile(path.join(root, "root_meta_info.json"), JSON.stringify({ all_draft_store: [], draft_ids: 1, root_path: root }), "utf8");
+  await writeFile(path.join(templatePath, "draft_content.json"), JSON.stringify(draft()), "utf8");
+  await writeFile(path.join(templatePath, "draft_meta_info.json"), JSON.stringify({ draft_name: "template", draft_id: "DRAFT-TEMPLATE", draft_fold_path: templatePath }), "utf8");
+  for (const name of ["draft_content.json", "template-2.tmp"]) await writeFile(path.join(timelinePath, name), JSON.stringify(draft()), "utf8");
+  const source = path.join(root, "rush.mp4");
+  const generated = spawnSync(ffmpegStatic, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=576x1024:r=30", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "1", "-pix_fmt", "yuv420p", "-c:v", "mpeg4", "-c:a", "aac", source], { windowsHide: true });
+  assert.equal(generated.status, 0, generated.stderr?.toString());
+
+  const original = await createSpeechCapcutProject({ capcutRoot: root, backupRoot, launch: false, title: "Rush original", sourcePath: source });
+  const originalTimeline = await readFile(path.join(original.projectPath, "draft_content.json"), "utf8");
+  const copy = await cloneSpeechCapcutProject({ capcutRoot: root, backupRoot, sourceProjectPath: original.projectPath, title: "Rush copie de travail" });
+
+  assert.notEqual(copy.draftId, original.draftId);
+  assert.notEqual(copy.projectPath, original.projectPath);
+  assert.equal(JSON.parse(await readFile(path.join(original.projectPath, "draft_content.json"), "utf8")).name, "Rush original");
+  assert.equal(await readFile(path.join(original.projectPath, "draft_content.json"), "utf8"), originalTimeline);
+  assert.equal(JSON.parse(await readFile(path.join(copy.projectPath, "draft_content.json"), "utf8")).name, "Rush copie de travail");
+  const inventory = await discoverCapcutProjects([root]);
+  const copied = inventory.find((project) => project.draftId === copy.draftId);
+  assert.ok(copied);
+  assert.equal(copied.name, "Rush copie de travail");
+  assert.equal(copied.projectPath, copy.projectPath);
+  assert.equal(inventory.filter((project) => project.draftId === original.draftId).length, 1);
 });
 
 test("annule la création speech et restaure l’index si la sauvegarde atomique échoue", async () => {

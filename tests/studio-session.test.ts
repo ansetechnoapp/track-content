@@ -34,6 +34,10 @@ test("invalid session values fall back without throwing", () => {
 
 test("tools and operation subviews are encoded only in their environment", () => {
   assert.equal(studioSearch({ ...defaultStudioRoute, environment: "tools", tool: "speech", projectId: "p" }), "?environment=tools&projectId=p");
+  assert.equal(studioSearch({ ...defaultStudioRoute, environment: "tools", tool: "speech", projectId: "p", capcutDraftId: "draft-1", capcutMediaId: "media-2" }), "?environment=tools&projectId=p&capcutDraftId=draft-1&capcutMediaId=media-2");
+  const selected = parseStudioSearch("?environment=tools&tool=speech&projectId=p&capcutDraftId=draft-1&capcutMediaId=media-2");
+  assert.equal(selected.capcutDraftId, "draft-1");
+  assert.equal(selected.capcutMediaId, "media-2");
   assert.equal(studioSearch({ ...defaultStudioRoute, environment: "tools", tool: "comparison", projectId: "p" }), "?environment=tools&projectId=p&tool=comparison");
   assert.equal(studioSearch({ ...defaultStudioRoute, environment: "operations", view: "validation", projectId: "p" }), "?environment=operations&projectId=p&view=validation");
 });

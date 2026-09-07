@@ -22,6 +22,28 @@ function id(value) {
     throw new Error("Identifiant invalide.");
   return value;
 }
+function capcutLinkInvariantError(project) {
+  if (!project || typeof project !== "object" || Array.isArray(project)) return null;
+  const links = project.capcutDrafts;
+  if (links !== undefined && !Array.isArray(links)) return "Les liaisons CapCut doivent être une liste.";
+  if (Array.isArray(links) && links.length > 1) return "Un projet Studio ne peut être lié qu’à un seul projet CapCut.";
+  const link = Array.isArray(links) && links.length ? links[0] : null;
+  if (link !== null) {
+    if (!link || typeof link !== "object" || Array.isArray(link)) return "La liaison CapCut est invalide.";
+    const draftId = typeof link.draftId === "string" ? link.draftId.trim() : "";
+    const label = typeof link.label === "string" ? link.label : "";
+    if (!draftId) return "Une liaison CapCut doit contenir un draftId.";
+    if (!label) return "Une liaison CapCut doit contenir le titre exact du projet CapCut.";
+    if (typeof project.title !== "string" || label !== project.title) return "Le titre du projet Studio doit être exactement identique au titre du projet CapCut lié.";
+  }
+  const comparison = project.comparison && typeof project.comparison === "object" && !Array.isArray(project.comparison)
+    ? project.comparison
+    : null;
+  const comparisonDraftId = typeof comparison?.capcutDraftId === "string" ? comparison.capcutDraftId.trim() : "";
+  const explicitDraftId = link && typeof link === "object" && typeof link.draftId === "string" ? link.draftId.trim() : "";
+  if (comparisonDraftId && explicitDraftId && comparisonDraftId !== explicitDraftId) return "Un projet Studio ne peut pas référencer deux projets CapCut différents.";
+  return null;
+}
 function folder(owner, project) {
   if (!owner) throw new Error("Compte absent.");
   return path.join(ROOT, hash(owner), id(project));
@@ -352,6 +374,8 @@ export async function handleProductionMedia(request, response) {
           "Une sauvegarde complète de cette interface est nécessaire.",
         );
       const project = manifest.project;
+      const invariantError = capcutLinkInvariantError(project);
+      if (invariantError) throw new Error(invariantError);
       if (!project?.workflow?.media) throw new Error("Projet manquant.");
       for (const m of project.workflow.media) {
         const entry = manifest.media.find((e) => e.id === m.id),
@@ -420,11 +444,25 @@ export async function handleProductionMedia(request, response) {
       project.origin = null;
       project.archivedAt = null;
       project.title += " · restauré";
+      // The restored Studio copy has a new title and cannot reuse the
+      // original CapCut project. Detach the relationship explicitly instead
+      // of persisting a title mismatch or stealing the original link.
+      project.capcutDrafts = [];
+      if (project.comparison && typeof project.comparison === "object" && !Array.isArray(project.comparison)) {
+        project.comparison = {
+          ...project.comparison,
+          planStatus: "brouillon",
+          capcutProjectPath: "",
+          capcutDraftId: "",
+          capcutCreatedAt: "",
+          capcutTimelineProfile: null,
+        };
+      }
       project.workflow.events.push({
         id: randomUUID(),
         type: "restored",
         detail:
-          "Copie restaurée depuis une sauvegarde ; décisions historiques conservées.",
+          "Copie restaurée depuis une sauvegarde ; décisions historiques conservées, liaison CapCut non reprise car le titre de la copie est différent.",
         actor: owner,
         createdAt: new Date().toISOString(),
       });

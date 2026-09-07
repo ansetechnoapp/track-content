@@ -16,11 +16,16 @@ test("content production project routes are private and owner-scoped", async () 
 });
 
 test("content production projects persist the complete editable graph", async () => {
-  const [service, schema, component, manager] = await Promise.all([
+  const [service, schema, component, manager, restore, restoreText, mediaService, shell, workspaceStore] = await Promise.all([
     readFile(new URL("../app/server/content-production-project-service.ts", import.meta.url), "utf8"),
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/components/content-production-studio.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/studio-project-manager.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/content-production/restore/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/content-production/restore-text/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../tools/production-media-service.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/features/production/workspace-store.ts", import.meta.url), "utf8"),
   ]);
   assert.match(service, /content_production_projects/);
   assert.match(service, /JSON\.stringify\(next\)/);
@@ -28,11 +33,66 @@ test("content production projects persist the complete editable graph", async ()
   assert.match(service, /RevisionConflict/);
   assert.match(service, /requestAlreadyApplied/);
   assert.match(service, /json_extract\(project_json/);
+  assert.match(service, /capCutDraftLinkInvariantError/);
+  assert.match(service, /repairCapCutLinks/);
   assert.match(schema, /contentProductionProjects/);
-  assert.match(component, /useProductionWorkspace/);
+  assert.match(component, /useAppSelector|useProductionWorkspace/);
   assert.match(component, /D1 SYNCHRONISÉ/);
   assert.match(component, /Sauvegarder/);
+  assert.match(component, /Titre non modifié : détache d’abord le projet CapCut lié/);
+  assert.match(component, /currentProject\.capcutDrafts\.length > 0 \|\| Boolean\(currentProject\.comparison\?\.capcutDraftId\)/);
+  assert.match(restore, /capCutDraftLinkInvariantError/);
+  assert.match(restoreText, /capCutDraftLinkInvariantError/);
+  assert.match(restoreText, /capcutDrafts: \[\]/);
+  assert.match(restoreText, /sans fichiers, sans validations actives ni liaison CapCut/);
+  assert.match(mediaService, /function capcutLinkInvariantError/);
+  assert.match(mediaService, /const invariantError = capcutLinkInvariantError\(project\)/);
+  assert.match(mediaService, /project\.capcutDrafts = \[\]/);
+  assert.match(mediaService, /liaison CapCut non reprise/);
+  assert.match(workspaceStore, /capcutDrafts: \[\]/);
+  assert.match(workspaceStore, /This is a new Studio identity with a new title/);
+  assert.match(workspaceStore, /capcutDraftId: ""/);
+  assert.match(shell, /onRenameStudioProject/);
+  assert.match(shell, /targetHasCapcutLink/);
+  assert.match(shell, /Détachez explicitement le lien avant de modifier son titre/);
   assert.doesNotMatch(component, /production-project-library|toggleProjectArchive/);
   assert.match(manager, /toggleArchive/);
   assert.match(manager, /Archives/);
+});
+
+test("Studio and CapCut links are one-to-one and require an exact title", async () => {
+  const [service, domain, request, shell, speechStudio, comparison, speechServer] = await Promise.all([
+    readFile(new URL("../app/server/content-production-project-service.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/domain/content-production.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/server/content-production-project-request.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/capcut-speech-studio.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
+  ]);
+  assert.match(service, /CREATE UNIQUE INDEX IF NOT EXISTS idx_content_production_capcut_draft_owner/);
+  assert.match(service, /Un projet Studio ne peut être lié qu’à un seul projet CapCut/);
+  assert.match(service, /Le titre du projet CapCut doit être exactement identique/);
+  assert.match(service, /Le titre Studio ne peut pas changer tant qu’un projet CapCut est lié/);
+  assert.match(service, /capCutDraftLinkInvariantError/);
+  assert.match(service, /repairCapCutLinks/);
+  assert.match(service, /idx_content_production_capcut_draft_owner/);
+  assert.match(domain, /exactTitleCapcutDrafts/);
+  assert.match(request, /capCutDraftLinkInvariantError/);
+  assert.match(shell, /owners\.length > 1/);
+  assert.match(shell, /project\.comparison\?\.capcutDraftId === draftId/);
+  assert.match(shell, /capcutProject\.name !== targetTitle/);
+  assert.match(shell, /target\.capcutDrafts\.length && target\.capcutDrafts\[0\]\.draftId !== draftId/);
+  assert.match(shell, /target\.comparison\?\.capcutDraftId === draftId/);
+  assert.match(speechStudio, /studioProjectId && \(linkedDrafts\.length \|\| studioComparisonDraftId\)/);
+  assert.match(speechStudio, /project\.name !== studioProjectTitle/);
+  assert.match(speechStudio, /linkedTitleMismatch/);
+  assert.match(speechStudio, /const requestedTitle = studioProjectId/);
+  assert.match(comparison, /capcutDrafts: \[capcutLink\]/);
+  assert.match(comparison, /project\?\.comparison\?\.capcutDraftId/);
+  assert.match(comparison, /capcutCreationInFlight/);
+  assert.match(speechServer, /const rawTitle = String\(payload\?\.title/);
+  assert.match(speechServer, /const rawTitle = typeof payload\.title === "string"/);
+  assert.match(speechServer, /title !== rawTitle/);
+  assert.match(speechServer, /title\.length > 120/);
 });

@@ -1,11 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-  downloadTextFile,
-  productionWorkspace,
-  useProductionWorkspace,
-} from "../features/production/workspace-store";
+import { downloadTextFile } from "../features/production/workspace-store";
+import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { createWorkspaceRecovery, resolveWorkspaceConflict, retryWorkspace } from "../store/workspace-thunks";
 
 type SyncTone =
   | "loading"
@@ -22,14 +20,26 @@ export default function ProductionSyncStatus({
   compact?: boolean;
   inline?: boolean;
 } = {}) {
-  const state = useProductionWorkspace();
+  const dispatch = useAppDispatch();
+  const state = useAppSelector((root) => root.workspace);
   const conflictCount = Object.keys(state.conflicts).length;
   const hasRemoteIssue = Boolean(state.error) || state.phase === "offline";
   const hasCacheIssue = Boolean(state.cacheError);
   const [expanded, setExpanded] = useState(false);
   const [recoveryNotice, setRecoveryNotice] = useState("");
+  const [downloadingRecovery, setDownloadingRecovery] = useState(false);
   const previousCacheError = useRef(state.cacheError);
   const panelOpen = expanded || conflictCount > 0;
+
+  async function downloadRecovery() {
+    setDownloadingRecovery(true);
+    try {
+      const recovery = await dispatch(createWorkspaceRecovery()).unwrap();
+      downloadTextFile("sauvegarde-dossiers-et-brouillons.json", recovery);
+    } finally {
+      setDownloadingRecovery(false);
+    }
+  }
 
   useEffect(() => {
     const cacheWasUnavailable = Boolean(previousCacheError.current);
@@ -134,21 +144,17 @@ export default function ProductionSyncStatus({
           <button
             className="production-sync-primary"
             type="button"
-            onClick={() => void productionWorkspace.retry()}
+            onClick={() => void dispatch(retryWorkspace())}
           >
             Réessayer maintenant
           </button>
         ) : null}
         <button
           type="button"
-          onClick={() =>
-            downloadTextFile(
-              "sauvegarde-dossiers-et-brouillons.json",
-              productionWorkspace.recovery(),
-            )
-          }
+          onClick={() => void downloadRecovery()}
+          disabled={downloadingRecovery}
         >
-          Télécharger une copie de secours
+          {downloadingRecovery ? "Préparation…" : "Télécharger une copie de secours"}
         </button>
         <small>
           La copie JSON contient les textes et les liens. Les médias restent
@@ -175,7 +181,7 @@ export default function ProductionSyncStatus({
           <button
             type="button"
             onClick={() =>
-              void productionWorkspace.resolveConflict(key, "local")
+              void dispatch(resolveWorkspaceConflict({ key, preference: "local" }))
             }
           >
             Garder mes champs en conflit
@@ -183,7 +189,7 @@ export default function ProductionSyncStatus({
           <button
             type="button"
             onClick={() =>
-              void productionWorkspace.resolveConflict(key, "remote")
+              void dispatch(resolveWorkspaceConflict({ key, preference: "remote" }))
             }
           >
             Garder les champs de l’autre version

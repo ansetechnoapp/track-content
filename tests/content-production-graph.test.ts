@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeBlankProductionProject, makeDefaultProductionProject, parseContentProductionProject } from "../app/domain/content-production.ts";
+import { capCutDraftLinkInvariantError, makeBlankProductionProject, makeDefaultProductionProject, parseContentProductionProject } from "../app/domain/content-production.ts";
+import { blankVideoComparisonProject, COMPARISON_TIMELINE_PROFILE } from "../app/domain/video-comparison.ts";
 
 test("production graph preserves one-to-many and many-to-one connections", () => {
   const project = makeDefaultProductionProject();
@@ -60,6 +61,100 @@ test("new production projects stay blank after parsing", () => {
   assert.equal(parsed.niche, "");
   assert.equal(parsed.rights, "unknown");
   assert.equal(parsed.archivedAt, null);
+});
+
+test("legacy projects migrate to one exact-title CapCut link", () => {
+  const project = makeBlankProductionProject("migration-capcut", "Migration CapCut");
+  const parsed = parseContentProductionProject({
+    ...project,
+    schemaVersion: 2,
+    capcutDrafts: undefined,
+  });
+  assert.equal(parsed?.schemaVersion, 3);
+  assert.deepEqual(parsed?.capcutDrafts, []);
+
+  const linked = parseContentProductionProject({
+    ...project,
+    capcutDrafts: [
+      { draftId: "draft-a", label: "Migration CapCut", linkedAt: "2026-09-06T10:00:00.000Z", relation: "created" },
+      { draftId: "draft-b", label: "Migration CapCut", linkedAt: "2026-09-06T11:00:00.000Z", relation: "linked" },
+      { draftId: "draft-a", label: "duplicate", linkedAt: "2026-09-06T12:00:00.000Z", relation: "linked" },
+    ],
+  });
+  assert.deepEqual(linked?.capcutDrafts.map((draft) => draft.draftId), ["draft-a"]);
+  assert.equal(linked?.capcutDrafts[0]?.relation, "created");
+});
+
+test("comparison CapCut output becomes the canonical Studio link", () => {
+  const project = makeBlankProductionProject("comparison-link", "Comparatif maisons");
+  const parsed = parseContentProductionProject({
+    ...project,
+    comparison: {
+      ...blankVideoComparisonProject(),
+      enabled: true,
+      capcutDraftId: "comparison-draft",
+      capcutProjectPath: "C:\\CapCut\\comparison-draft",
+      capcutCreatedAt: "2026-09-07T10:00:00.000Z",
+      capcutTimelineProfile: COMPARISON_TIMELINE_PROFILE,
+      planStatus: "monté dans CapCut",
+    },
+  });
+  assert.deepEqual(parsed?.capcutDrafts.map((draft) => draft.draftId), ["comparison-draft"]);
+  assert.equal(parsed?.capcutDrafts[0]?.label, "Comparatif maisons");
+});
+
+test("CapCut links with another title are not exposed as Studio links", () => {
+  const project = makeBlankProductionProject("title-guard", "Titre Studio");
+  const parsed = parseContentProductionProject({
+    ...project,
+    capcutDrafts: [{ draftId: "wrong-title", label: "Titre CapCut", linkedAt: "2026-09-07T10:00:00.000Z", relation: "linked" }],
+  });
+  assert.deepEqual(parsed?.capcutDrafts, []);
+});
+
+test("CapCut links without an exact title are not exposed as Studio links", () => {
+  const project = makeBlankProductionProject("missing-title-guard", "Brouillon CapCut");
+  const parsed = parseContentProductionProject({
+    ...project,
+    capcutDrafts: [{ draftId: "missing-title", linkedAt: "2026-09-07T10:00:00.000Z", relation: "linked" }],
+  });
+  assert.deepEqual(parsed?.capcutDrafts, []);
+});
+
+test("a comparison id cannot mask an explicit CapCut link with the wrong title", () => {
+  const project = makeBlankProductionProject("mixed-link-guard", "Titre Studio");
+  const comparison = {
+    ...blankVideoComparisonProject(),
+    capcutProjectPath: "C:\\CapCut\\wrong-title",
+    capcutDraftId: "wrong-title-draft",
+    capcutCreatedAt: "2026-09-07T10:00:00.000Z",
+    capcutTimelineProfile: COMPARISON_TIMELINE_PROFILE,
+    planStatus: "monté dans CapCut" as const,
+  };
+  const raw = {
+    ...project,
+    capcutDrafts: [{ draftId: "wrong-title-draft", label: "Titre CapCut", linkedAt: "2026-09-07T10:00:00.000Z", relation: "linked" as const }],
+    comparison,
+  };
+  assert.match(capCutDraftLinkInvariantError(raw) || "", /exactement identique/);
+  const parsed = parseContentProductionProject(raw);
+  assert.deepEqual(parsed?.capcutDrafts, []);
+  assert.equal(parsed?.comparison?.capcutDraftId, "");
+});
+
+test("a malformed explicit CapCut list cannot be masked by a legacy comparison id", () => {
+  const project = makeBlankProductionProject("malformed-link-guard", "Titre Studio");
+  const parsed = parseContentProductionProject({
+    ...project,
+    capcutDrafts: [{}],
+    comparison: {
+      ...blankVideoComparisonProject(),
+      capcutDraftId: "legacy-draft",
+      capcutProjectPath: "C:\\CapCut\\legacy-draft",
+    },
+  });
+  assert.deepEqual(parsed?.capcutDrafts, []);
+  assert.equal(parsed?.comparison?.capcutDraftId, "");
 });
 
 test("project parser preserves valid archive timestamps and ignores invalid ones", () => {

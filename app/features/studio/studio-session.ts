@@ -21,13 +21,19 @@ export type StudioRoute = {
   projectId: string;
   ideaId: string;
   draftId: string;
+  capcutDraftId: string;
+  capcutMediaId: string;
   view: StudioView;
   tool: StudioTool;
 };
 
 export type StudioSession = StudioRoute;
 
-export const STUDIO_SESSION_KEY = "track-content:studio-session:v1";
+// Navigation context is a per-tab concern. Keeping it in localStorage would
+// let the last tab opened overwrite the fallback session of every other tab.
+// The URL remains authoritative; sessionStorage only restores a tab after a
+// refresh or when that tab is opened without an explicit query string.
+export const STUDIO_SESSION_KEY = "track-content:studio-session:v2";
 
 const environments = new Set<StudioEnvironment>([
   "inbox",
@@ -52,6 +58,8 @@ export const defaultStudioRoute: StudioRoute = {
   projectId: "",
   ideaId: "",
   draftId: "",
+  capcutDraftId: "",
+  capcutMediaId: "",
   view: "cockpit",
   tool: "speech",
 };
@@ -70,6 +78,8 @@ export function normalizeStudioRoute(value: Partial<StudioRoute>): StudioRoute {
     projectId: typeof value.projectId === "string" ? value.projectId : "",
     ideaId: typeof value.ideaId === "string" ? value.ideaId : "",
     draftId: typeof value.draftId === "string" ? value.draftId : "",
+    capcutDraftId: typeof value.capcutDraftId === "string" ? value.capcutDraftId : "",
+    capcutMediaId: typeof value.capcutMediaId === "string" ? value.capcutMediaId : "",
     view: valueFrom(
       typeof value.view === "string" ? value.view : null,
       views,
@@ -90,6 +100,8 @@ export function parseStudioSearch(search: string): StudioRoute {
     projectId: params.get("projectId") || "",
     ideaId: params.get("ideaId") || "",
     draftId: params.get("draftId") || "",
+    capcutDraftId: params.get("capcutDraftId") || "",
+    capcutMediaId: params.get("capcutMediaId") || "",
     view: (params.get("view") || undefined) as StudioView | undefined,
     tool: (params.get("tool") || undefined) as StudioTool | undefined,
   });
@@ -98,7 +110,7 @@ export function parseStudioSearch(search: string): StudioRoute {
 export function readStudioSession(): StudioSession | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(STUDIO_SESSION_KEY);
+    const raw = window.sessionStorage.getItem(STUDIO_SESSION_KEY);
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<StudioSession>;
     return parseStudioSearch(new URLSearchParams({
@@ -106,6 +118,8 @@ export function readStudioSession(): StudioSession | null {
       projectId: typeof value.projectId === "string" ? value.projectId : "",
       ideaId: typeof value.ideaId === "string" ? value.ideaId : "",
       draftId: typeof value.draftId === "string" ? value.draftId : "",
+      capcutDraftId: typeof value.capcutDraftId === "string" ? value.capcutDraftId : "",
+      capcutMediaId: typeof value.capcutMediaId === "string" ? value.capcutMediaId : "",
       view: typeof value.view === "string" ? value.view : "",
       tool: typeof value.tool === "string" ? value.tool : "",
     }).toString());
@@ -117,9 +131,9 @@ export function readStudioSession(): StudioSession | null {
 export function writeStudioSession(session: StudioSession): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STUDIO_SESSION_KEY, JSON.stringify(session));
+    window.sessionStorage.setItem(STUDIO_SESSION_KEY, JSON.stringify(session));
   } catch {
-    // The studio remains usable when localStorage is disabled or full.
+    // The studio remains usable when sessionStorage is disabled or full.
   }
 }
 
@@ -130,6 +144,8 @@ export function studioSearch(route: StudioRoute): string {
   if (safeRoute.projectId) params.set("projectId", safeRoute.projectId);
   if (safeRoute.ideaId) params.set("ideaId", safeRoute.ideaId);
   if (safeRoute.environment === "inbox" && safeRoute.draftId) params.set("draftId", safeRoute.draftId);
+  if (safeRoute.environment === "tools" && safeRoute.tool === "speech" && safeRoute.capcutDraftId) params.set("capcutDraftId", safeRoute.capcutDraftId);
+  if (safeRoute.environment === "tools" && safeRoute.tool === "speech" && safeRoute.capcutMediaId) params.set("capcutMediaId", safeRoute.capcutMediaId);
   if (safeRoute.environment === "operations" && safeRoute.view !== "cockpit") params.set("view", safeRoute.view);
   if (safeRoute.environment === "tools" && safeRoute.tool !== defaultStudioRoute.tool) params.set("tool", safeRoute.tool);
   const query = params.toString();

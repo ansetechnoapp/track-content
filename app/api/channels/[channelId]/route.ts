@@ -1,6 +1,7 @@
 import { getTrackedChannel, removeTrackedChannel, updateTrackedChannel } from "../../../lib/tracked-channels";
 import type { Platform } from "../../../domain/platform";
 import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
+import { assertProductionOrigin } from "../../../server/production-http";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,7 @@ export async function GET(request: Request, context: RouteContext) {
 
 export async function PATCH(request: Request, context: RouteContext) {
   try {
+    assertProductionOrigin(request);
     const user = await requireRequestUser();
     const { channelId } = await context.params;
     const body = await request.json() as {
@@ -49,6 +51,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
 export async function DELETE(request: Request, context: RouteContext) {
   try {
+    assertProductionOrigin(request);
     const user = await requireRequestUser();
     const { channelId } = await context.params;
     const removed = await removeTrackedChannel(user.userId, channelId, readPlatform(request));

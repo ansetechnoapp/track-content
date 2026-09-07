@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import StoreProvider from "./store/provider";
 
 export const metadata: Metadata = {
   title: "Track / Content — Arbre de pensée V3",
@@ -12,4 +13,6 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) { return <html lang="fr"><body>{children}</body></html>; }
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return <html lang="fr"><body><StoreProvider>{children}</StoreProvider></body></html>;
+}

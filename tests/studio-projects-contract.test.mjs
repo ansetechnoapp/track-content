@@ -30,7 +30,7 @@ test("studio UI exposes a private project library and reload action", async () =
   ]);
   assert.match(component, /BIBLIOTHÈQUE PRIVÉE/);
   assert.match(component, /Reprendre un projet/);
-  assert.match(component, /getStudioProject/);
+  assert.match(component, /useStudioProjectQuery|getStudioProject/);
   assert.match(client, /listStudioProjects/);
   assert.match(docs, /bibliothèque privée/);
 });

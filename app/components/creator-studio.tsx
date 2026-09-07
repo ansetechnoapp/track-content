@@ -1,15 +1,23 @@
 "use client";
 
 import type { FormEvent } from "react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ContentIdea } from "../domain/ideas";
 import type { RightsStatus, StudioAutomationOwner, StudioPlan, StudioProjectSummary } from "../domain/studio";
 import { RIGHTS_STATUS_LABELS } from "../domain/studio";
-import { createStudioPlan, getStudioProject, listStudioProjects } from "../features/studio/api-client";
 import { studioPlanToMarkdown, studioPlanToManifest } from "../features/studio/production-pack";
 import { formatDate, formatDuration } from "../features/tracking/formatters";
+import { useCreateStudioPlanMutation, useStudioProjectQuery, useStudioProjectsQuery } from "../store/api";
 
 const rightsOptions: RightsStatus[] = ["owned", "licensed", "public-domain", "permission-pending", "unknown"];
+
+function readQueryError(error: unknown): string {
+  if (typeof error === "object" && error && "data" in error) {
+    const data = (error as { data?: { error?: string } }).data;
+    if (data?.error) return data.error;
+  }
+  return "La bibliothèque Studio est indisponible.";
+}
 
 export default function CreatorStudio({ seed }: { seed?: ContentIdea | null }) {
   const [url, setUrl] = useState("");
@@ -18,39 +26,21 @@ export default function CreatorStudio({ seed }: { seed?: ContentIdea | null }) {
   const [niche, setNiche] = useState(() => seed?.keywords[0] || seed?.format || "");
   const [audience, setAudience] = useState(() => seed?.audience || "");
   const [plan, setPlan] = useState<StudioPlan | null>(null);
-  const [projects, setProjects] = useState<StudioProjectSummary[]>([]);
-  const [projectsLoading, setProjectsLoading] = useState(true);
-  const [projectsError, setProjectsError] = useState<string | null>(null);
   const [openingProject, setOpeningProject] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void refreshProjects();
-  }, []);
-
-  async function refreshProjects() {
-    setProjectsLoading(true);
-    try {
-      setProjects(await listStudioProjects());
-      setProjectsError(null);
-    } catch (reason) {
-      setProjectsError(reason instanceof Error ? reason.message : "La bibliothèque Studio est indisponible.");
-    } finally {
-      setProjectsLoading(false);
-    }
-  }
+  const projectsQuery = useStudioProjectsQuery();
+  const projectQuery = useStudioProjectQuery(openingProject || "", { skip: !openingProject });
+  const [createPlan] = useCreateStudioPlanMutation();
+  const projects = projectsQuery.data || [];
+  const projectsLoading = projectsQuery.isLoading;
+  const projectsError = projectsQuery.error ? readQueryError(projectsQuery.error) : null;
+  const displayedPlan = openingProject ? projectQuery.data : plan;
+  const projectError = projectQuery.error ? readQueryError(projectQuery.error) : null;
 
   async function openProject(projectId: string) {
     setOpeningProject(projectId);
     setError(null);
-    try {
-      setPlan(await getStudioProject(projectId));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Le projet Studio est indisponible.");
-    } finally {
-      setOpeningProject(null);
-    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -58,15 +48,15 @@ export default function CreatorStudio({ seed }: { seed?: ContentIdea | null }) {
     setLoading(true);
     setError(null);
     try {
-      setPlan(await createStudioPlan({
+      setPlan(await createPlan({
         url,
         rightsStatus,
         rightsNote,
         niche,
         audience,
         ideaContext: seed ? { title: seed.title, angle: seed.angle, promise: seed.promise, format: seed.format } : undefined,
-      }));
-      void refreshProjects();
+      }).unwrap());
+      void projectsQuery.refetch();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "La préparation du projet a échoué.");
     } finally {
@@ -86,7 +76,7 @@ export default function CreatorStudio({ seed }: { seed?: ContentIdea | null }) {
 
     <div className="studio-rule"><strong>Règle de base</strong><span>Le contenu public sert à comprendre un sujet. Le résultat final doit utiliser des assets autorisés, une expression originale et une validation humaine.</span></div>
 
-    <StudioProjectLibrary projects={projects} loading={projectsLoading} error={projectsError} openingProject={openingProject} onOpen={openProject} />
+    <StudioProjectLibrary projects={projects} loading={projectsLoading} error={projectsError} openingProject={projectQuery.isFetching ? openingProject : null} onOpen={openProject} />
 
     {seed ? <div className="studio-seed panel"><p className="eyebrow">ENTRÉE DEPUIS IDÉES</p><strong>{seed.title}</strong><span>{seed.angle}</span><small>Le contexte sera utilisé pour orienter le brief, sans reprendre le titre ou le script d’une source.</small></div> : null}
 
@@ -113,8 +103,8 @@ export default function CreatorStudio({ seed }: { seed?: ContentIdea | null }) {
       <button className="primary-button studio-submit" type="submit" disabled={loading || !url.trim()}>{loading ? "Préparation…" : "Créer le plan de production"}</button>
     </form>
 
-    {error ? <div className="workspace-error" role="alert">{error}</div> : null}
-    {plan ? <StudioPlanView plan={plan} /> : <div className="studio-empty"><strong>Le pipeline en six étapes</strong><span>Source autorisée → angle original → script → storyboard → contrôle des droits → export local.</span></div>}
+    {error || projectError ? <div className="workspace-error" role="alert">{error || projectError}</div> : null}
+    {displayedPlan ? <StudioPlanView plan={displayedPlan} /> : <div className="studio-empty"><strong>Le pipeline en six étapes</strong><span>Source autorisée → angle original → script → storyboard → contrôle des droits → export local.</span></div>}
   </section>;
 }
 

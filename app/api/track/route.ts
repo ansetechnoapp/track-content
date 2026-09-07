@@ -1,5 +1,6 @@
 import { collectChannel } from "../../server/tracking-service";
 import { isUnauthorized, requireRequestUser } from "../../server/request-user";
+import { assertProductionOrigin } from "../../server/production-http";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +9,7 @@ export async function GET(request: Request) {
   const rawChannelUrl = url.searchParams.get("url") || "";
 
   try {
+    assertProductionOrigin(request);
     const user = await requireRequestUser();
     return Response.json(await collectChannel(rawChannelUrl, { ownerUserId: user.userId }));
   } catch (error) {
@@ -20,6 +22,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    assertProductionOrigin(request);
     const user = await requireRequestUser();
     const body = (await request.json()) as { url?: string };
     return Response.json(await collectChannel(body.url || "", { ownerUserId: user.userId }));
