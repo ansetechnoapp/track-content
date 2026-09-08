@@ -160,6 +160,18 @@ test("comparison workflow keeps six single-panel mobile accordions", async () =>
   assert.equal([...component.matchAll(/comparison-step-panel-[1-6]/g)].length >= 6, true);
   assert.match(component, /hidden=\{workflowStep !== 1\}/);
   assert.match(component, /hidden=\{workflowStep !== 6\}/);
+  assert.match(component, /Modèle de montage/);
+  assert.match(component, /comparison-template-options/);
+  assert.match(component, /comparison-template-timeline/);
+  assert.doesNotMatch(component, /role="region" aria-label="Prévisualisation"/);
+  const step5Start = component.indexOf('id="comparison-step-panel-5"');
+  const step6Start = component.indexOf('id="comparison-step-panel-6"');
+  assert.ok(step5Start > -1 && step6Start > step5Start);
+  assert.doesNotMatch(component.slice(step5Start, step6Start), /<video/);
+  assert.match(component, /function updateSegment[\s\S]*?comparisonTemplateId: "custom"/);
+  assert.match(component, /function removeSegment[\s\S]*?comparisonTemplateId: "custom"/);
+  assert.match(component, /function addSegment[\s\S]*?comparisonTemplateId: "custom"/);
+  assert.match(component, /function applyComparisonTemplate[\s\S]*?setDraftDirty\(false\)[\s\S]*?upsertProject/);
   assert.match(styles, /\.comparison-workflow-accordion\s*\{\s*display:\s*grid/);
   assert.match(styles, /\.comparison-step-card\.is-active \.comparison-workflow-step/);
   assert.match(styles, /\.studio-environments \{ min-width: 0; overflow-x: clip; \}/);

@@ -2871,6 +2871,26 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 .comparison-optional-section { border-color: #ddd6ed; background: rgba(250,248,255,.8); }
 .comparison-optional-section .comparison-section-heading { margin-bottom: 8px; }
 .comparison-section-intro { max-width: 760px; margin: 0 0 14px; }
+.comparison-template-selected-label { display: inline-flex; align-items: center; border-radius: 999px; padding: 7px 10px; background: #e9f4dc; color: #527f35; font-size: 11px; font-weight: 850; white-space: nowrap; }
+.comparison-template-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 0; border: 0; }
+.comparison-template-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; min-width: 0; border: 1px solid #ded6ed; border-radius: 12px; padding: 14px; background: #fff; color: #5b516b; cursor: pointer; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease; }
+.comparison-template-card:hover, .comparison-template-card:focus-within { border-color: #9a83d2; background: #faf7ff; }
+.comparison-template-card.is-selected { border-color: #8069c1; background: #f5f0ff; box-shadow: 0 0 0 2px rgba(128,105,193,.12); }
+.comparison-template-card input { width: 17px; height: 17px; margin: 2px 0 0; accent-color: #8069c1; }
+.comparison-template-card-body { display: grid; min-width: 0; gap: 5px; }
+.comparison-template-card-body strong { color: #4f416e; font-size: 13px; }
+.comparison-template-card-body small { color: #746b80; font-size: 11px; line-height: 1.45; }
+.comparison-template-sequence { display: block; color: #60489f; font-size: 11px; font-weight: 800; line-height: 1.4; }
+.comparison-template-custom-note { display: grid; gap: 4px; margin-top: 12px; padding: 11px 13px; border-left: 3px solid #c99b4b; border-radius: 0 8px 8px 0; background: #fff8e9; color: #765c2b; font-size: 12px; }
+.comparison-template-custom-note strong { color: #765c2b; }
+.comparison-template-timeline { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; padding: 10px; border: 1px solid #e0d9e7; border-radius: 10px; background: #f8f5fb; }
+.comparison-template-timeline-item { display: grid; min-width: 84px; flex: 1 1 105px; gap: 3px; border-left: 3px solid #8069c1; border-radius: 5px; padding: 7px 8px; background: #fff; }
+.comparison-template-timeline-item small { color: #80758e; font-size: 10px; font-weight: 750; }
+.comparison-template-timeline-item strong { color: #55446f; font-size: 11px; line-height: 1.3; }
+.comparison-template-timeline-text-only { border-left-color: #b5a9c9; background: #f1edf5; }
+.comparison-template-timeline-split { border-left-color: #7da7dc; }
+.comparison-template-timeline-source-a-full { border-left-color: #b9d77d; }
+.comparison-template-timeline-source-b-full { border-left-color: #d47b9e; }
 .comparison-optional-collapsed { display: grid; gap: 4px; padding: 12px 14px; border-left: 3px solid #c2b3e8; background: #f7f3ff; color: #655c76; }
 .comparison-optional-collapsed strong { color: #594593; font-size: 12px; }
 .comparison-optional-collapsed span { font-size: 12px; line-height: 1.45; }
@@ -3786,6 +3806,20 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 .studio-shell[data-studio-theme="dark"] .comparison-overview-source-copy span,
 .studio-shell[data-studio-theme="dark"] .comparison-overview-source-copy small,
 .studio-shell[data-studio-theme="dark"] .comparison-overview-rule small { color: #a3acc0; }
+.studio-shell[data-studio-theme="dark"] .comparison-template-selected-label { background: #273221; color: #c5df79; }
+.studio-shell[data-studio-theme="dark"] .comparison-template-card { border-color: #354059; background: #1c2332; color: #dce2f1; }
+.studio-shell[data-studio-theme="dark"] .comparison-template-card:hover,
+.studio-shell[data-studio-theme="dark"] .comparison-template-card:focus-within,
+.studio-shell[data-studio-theme="dark"] .comparison-template-card.is-selected { border-color: #8064d8; background: #302a4a; }
+.studio-shell[data-studio-theme="dark"] .comparison-template-card-body strong,
+.studio-shell[data-studio-theme="dark"] .comparison-template-sequence { color: #d8caff; }
+.studio-shell[data-studio-theme="dark"] .comparison-template-card-body small { color: #a3acc0; }
+.studio-shell[data-studio-theme="dark"] .comparison-template-custom-note { border-color: #c99b4b; background: #342c20; color: #efc269; }
+.studio-shell[data-studio-theme="dark"] .comparison-template-custom-note strong { color: #efc269; }
+.studio-shell[data-studio-theme="dark"] .comparison-template-timeline { border-color: #354059; background: #141a28; }
+.studio-shell[data-studio-theme="dark"] .comparison-template-timeline-item { border-color: #8064d8; background: #1c2332; }
+.studio-shell[data-studio-theme="dark"] .comparison-template-timeline-item small { color: #a3acc0; }
+.studio-shell[data-studio-theme="dark"] .comparison-template-timeline-item strong { color: #dce2f1; }
 .studio-shell[data-studio-theme="dark"] .comparison-new-project-dialog { border-color: #3a455d; background: #171d2a; color: #edf0f8; }
 .studio-shell[data-studio-theme="dark"] .comparison-new-project-dialog h2,
 .studio-shell[data-studio-theme="dark"] .comparison-new-project-dialog form > label { color: #edf0f8; }
@@ -4672,6 +4706,10 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
   .comparison-registry-result { align-items: stretch; flex-direction: column; }
   .comparison-registry-result > div:last-child { flex-wrap: wrap; }
   .comparison-registry-result .comparison-button { flex: 1 1 120px; }
+  .comparison-template-options { grid-template-columns: 1fr; }
+  .comparison-template-selected-label { white-space: normal; }
+  .comparison-template-timeline { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .comparison-template-timeline-item { min-width: 0; }
   .comparison-preview { min-height: 420px; }
   .comparison-preview-controls label { align-items: stretch; flex-direction: column; }
   .comparison-preview-controls select { width: 100%; min-width: 0; }

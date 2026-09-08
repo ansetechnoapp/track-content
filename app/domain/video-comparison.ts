@@ -1,6 +1,15 @@
 export type ComparisonLayout = "text-only" | "split" | "source-a-full" | "source-b-full" | "source-a-overlay-on-b-full";
 export type ComparisonUsageStatus = "à étudier" | "étudiée" | "utilisée" | "publiée";
 export type ComparisonConfidence = "inconnue" | "faible" | "moyenne" | "élevée";
+export type ComparisonTemplateId = "alternating-3s-v1" | "fullscreen-then-split-3s-v1" | "reverse-alternating-3s-v1" | "fullscreen-duel-3s-v1" | "custom";
+
+export type ComparisonTemplate = {
+  id: ComparisonTemplateId;
+  label: string;
+  description: string;
+  sequence: readonly ComparisonLayout[];
+  sequenceLabel: string;
+};
 
 export type ComparisonSource = {
   sourceId: string;
@@ -79,6 +88,59 @@ export type ComparisonSegment = {
 
 export const COMPARISON_TIMELINE_PROFILE = "alternating-3s-v1" as const;
 
+const COMPARISON_INTRO_DURATION_SECONDS = 5;
+const COMPARISON_VIDEO_BLOCK_DURATION_SECONDS = 3;
+const COMPARISON_VIDEO_BLOCK_COUNT = 16;
+const COMPARISON_OUTRO_DURATION_SECONDS = 8;
+
+export const comparisonTemplates: readonly ComparisonTemplate[] = [
+  {
+    id: COMPARISON_TIMELINE_PROFILE,
+    label: "Alternance classique · 3 s",
+    description: "Le modèle actuel, équilibré entre comparaison et plans plein écran.",
+    sequence: ["split", "source-a-full", "split", "source-b-full"],
+    sequenceLabel: "Vue partagée → A plein écran → vue partagée → B plein écran",
+  },
+  {
+    id: "fullscreen-then-split-3s-v1",
+    label: "Plein écran puis comparaison",
+    description: "Présente A et B séparément avant de les réunir dans la vue partagée.",
+    sequence: ["source-a-full", "source-b-full", "split"],
+    sequenceLabel: "A plein écran → B plein écran → vue partagée",
+  },
+  {
+    id: "reverse-alternating-3s-v1",
+    label: "Alternance inversée · 3 s",
+    description: "Commence par la vue partagée et donne la priorité à B au deuxième plan.",
+    sequence: ["split", "source-b-full", "split", "source-a-full"],
+    sequenceLabel: "Vue partagée → B plein écran → vue partagée → A plein écran",
+  },
+  {
+    id: "fullscreen-duel-3s-v1",
+    label: "Duel plein écran · 3 s",
+    description: "Enchaîne les deux vidéos en plein écran pour un rythme plus direct.",
+    sequence: ["source-a-full", "source-b-full"],
+    sequenceLabel: "A plein écran → B plein écran",
+  },
+];
+
+const comparisonTemplateById = new Map<ComparisonTemplateId, ComparisonTemplate>(comparisonTemplates.map((template) => [template.id, template]));
+
+export function comparisonTemplate(templateId: ComparisonTemplateId | undefined): ComparisonTemplate | null {
+  if (!templateId || templateId === "custom") return null;
+  return comparisonTemplateById.get(templateId) || comparisonTemplateById.get(COMPARISON_TIMELINE_PROFILE) || null;
+}
+
+export function comparisonTemplateLabel(templateId: ComparisonTemplateId | undefined): string {
+  if (templateId === "custom") return "Plan manuel personnalisé";
+  return comparisonTemplate(templateId)?.label || comparisonTemplate(COMPARISON_TIMELINE_PROFILE)?.label || "Alternance classique · 3 s";
+}
+
+export function comparisonTemplateSequenceLabel(templateId: ComparisonTemplateId | undefined): string {
+  if (templateId === "custom") return "Séquence manuelle conservée dans la timeline";
+  return comparisonTemplate(templateId)?.sequenceLabel || comparisonTemplate(COMPARISON_TIMELINE_PROFILE)?.sequenceLabel || "Vue partagée → A plein écran → vue partagée → B plein écran";
+}
+
 export type VideoComparisonProject = {
   enabled: boolean;
   targetDurationSeconds: number;
@@ -98,6 +160,7 @@ export type VideoComparisonProject = {
   voiceOverNote: string;
   musicNote: string;
   timeline: ComparisonSegment[];
+  comparisonTemplateId?: ComparisonTemplateId;
   planStatus: "brouillon" | "prêt pour CapCut" | "monté dans CapCut";
   capcutProjectPath?: string;
   capcutDraftId?: string;
@@ -239,44 +302,79 @@ export function blankComparisonSource(role: "a" | "b"): ComparisonSource {
   };
 }
 
-export function defaultComparisonTimeline(): ComparisonSegment[] {
+function layoutCaption(layout: ComparisonLayout, blockNumber: string): string {
+  if (layout === "split") return `Vue partagée · séquence ${blockNumber}`;
+  if (layout === "source-a-full") return `A plein écran · séquence ${blockNumber}`;
+  if (layout === "source-b-full") return `B plein écran · séquence ${blockNumber}`;
+  if (layout === "source-a-overlay-on-b-full") return `A incrustée · séquence ${blockNumber}`;
+  return `Texte seul · séquence ${blockNumber}`;
+}
+
+function layoutNote(layout: ComparisonLayout): string {
+  if (layout === "split") return "A en haut et B en bas pendant trois secondes ; les deux sources avancent ensemble dans leur chronologie.";
+  if (layout === "source-a-full") return "A occupe tout le cadre pendant trois secondes ; B avance en parallèle sans être affichée.";
+  if (layout === "source-b-full") return "B occupe tout le cadre pendant trois secondes ; A avance en parallèle sans être affichée.";
+  if (layout === "source-a-overlay-on-b-full") return "A est incrustée sur B plein écran pendant trois secondes ; les deux sources avancent ensemble.";
+  return "Aucune vidéo pendant ce passage ; le texte CapCut occupe le cadre.";
+}
+
+export function comparisonTimelineForTemplate(templateId: ComparisonTemplateId = COMPARISON_TIMELINE_PROFILE): ComparisonSegment[] {
+  const template = comparisonTemplate(templateId) || comparisonTemplate(COMPARISON_TIMELINE_PROFILE);
+  const sequence = template?.sequence || ["split", "source-a-full", "split", "source-b-full"];
+  const introEndSeconds = COMPARISON_INTRO_DURATION_SECONDS;
+  const outroStartSeconds = introEndSeconds + COMPARISON_VIDEO_BLOCK_COUNT * COMPARISON_VIDEO_BLOCK_DURATION_SECONDS;
   const timeline: ComparisonSegment[] = [
-    { id: "comparison-segment-01", startSeconds: 0, endSeconds: 5, layout: "text-only", caption: "Accroche · choisir avant la révélation", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "Aucune vidéo pendant l’accroche : le texte CapCut occupe les cinq premières secondes." },
+    { id: "comparison-segment-01", startSeconds: 0, endSeconds: introEndSeconds, layout: "text-only", caption: "Accroche · choisir avant la révélation", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "Aucune vidéo pendant l’accroche : le texte CapCut occupe les cinq premières secondes." },
   ];
-  const videoBlockCount = 16;
-  for (let index = 0; index < videoBlockCount; index += 1) {
-    const startSeconds = 5 + index * 3;
-    const endSeconds = startSeconds + 3;
-    const cyclePosition = index % 4;
-    const layout: ComparisonLayout = cyclePosition === 0 || cyclePosition === 2
-      ? "split"
-      : cyclePosition === 1
-        ? "source-a-full"
-        : "source-b-full";
+  for (let index = 0; index < COMPARISON_VIDEO_BLOCK_COUNT; index += 1) {
+    const startSeconds = introEndSeconds + index * COMPARISON_VIDEO_BLOCK_DURATION_SECONDS;
+    const endSeconds = startSeconds + COMPARISON_VIDEO_BLOCK_DURATION_SECONDS;
+    const layout = sequence[index % sequence.length];
     const blockNumber = String(index + 1).padStart(2, "0");
-    const caption = layout === "split"
-      ? `Vue partagée · séquence ${blockNumber}`
-      : layout === "source-a-full"
-        ? `A plein écran · séquence ${blockNumber}`
-        : `B plein écran · séquence ${blockNumber}`;
-    const note = layout === "split"
-      ? "A en haut et B en bas pendant trois secondes ; les deux sources avancent ensemble dans leur chronologie."
-      : layout === "source-a-full"
-        ? "A occupe tout le cadre pendant trois secondes ; B avance en parallèle sans être affichée."
-        : "B occupe tout le cadre pendant trois secondes ; A avance en parallèle sans être affichée.";
     timeline.push({
       id: `comparison-segment-${String(index + 2).padStart(2, "0")}`,
       startSeconds,
       endSeconds,
       layout,
-      caption,
-      sourceAStartSeconds: index * 3,
-      sourceBStartSeconds: index * 3,
-      note,
+      caption: layoutCaption(layout, blockNumber),
+      sourceAStartSeconds: index * COMPARISON_VIDEO_BLOCK_DURATION_SECONDS,
+      sourceBStartSeconds: index * COMPARISON_VIDEO_BLOCK_DURATION_SECONDS,
+      note: layoutNote(layout),
     });
   }
-  timeline.push({ id: "comparison-segment-18", startSeconds: 53, endSeconds: 61, layout: "text-only", caption: "Révélation et appel à l’action", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "Aucune vidéo : révélation du prix puis appel à l’action à la fin de la timeline." });
+  timeline.push({ id: "comparison-segment-18", startSeconds: outroStartSeconds, endSeconds: outroStartSeconds + COMPARISON_OUTRO_DURATION_SECONDS, layout: "text-only", caption: "Révélation et appel à l’action", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "Aucune vidéo : révélation du prix puis appel à l’action à la fin de la timeline." });
   return timeline;
+}
+
+function comparableTimelineShape(timeline: unknown): Array<[number, number, ComparisonLayout, number, number, string]> | null {
+  if (!Array.isArray(timeline)) return null;
+  const shape = timeline.map((item) => {
+    if (!isRecord(item)) return null;
+    const layoutValues: ComparisonLayout[] = ["text-only", "split", "source-a-full", "source-b-full", "source-a-overlay-on-b-full"];
+    if (!layoutValues.includes(item.layout as ComparisonLayout)) return null;
+    const start = Number(item.startSeconds);
+    const end = Number(item.endSeconds);
+    const sourceAStart = Number(item.sourceAStartSeconds);
+    const sourceBStart = Number(item.sourceBStartSeconds);
+    if (![start, end, sourceAStart, sourceBStart].every(Number.isFinite)) return null;
+    const caption = String(item.caption || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
+    return [start, end, item.layout as ComparisonLayout, sourceAStart, sourceBStart, caption] as [number, number, ComparisonLayout, number, number, string];
+  });
+  return shape.every(Boolean) ? shape as Array<[number, number, ComparisonLayout, number, number, string]> : null;
+}
+
+export function detectComparisonTemplate(timeline: unknown): ComparisonTemplateId {
+  const actual = comparableTimelineShape(timeline);
+  if (!actual) return "custom";
+  for (const template of comparisonTemplates) {
+    const expected = comparableTimelineShape(comparisonTimelineForTemplate(template.id));
+    if (expected && expected.length === actual.length && expected.every((item, index) => item.every((value, valueIndex) => value === actual[index][valueIndex]))) return template.id;
+  }
+  return "custom";
+}
+
+export function defaultComparisonTimeline(): ComparisonSegment[] {
+  return comparisonTimelineForTemplate(COMPARISON_TIMELINE_PROFILE);
 }
 
 export function defaultVideoComparisonProject(): VideoComparisonProject {
@@ -299,6 +397,7 @@ export function defaultVideoComparisonProject(): VideoComparisonProject {
     voiceOverNote: "Voix off personnelle uniquement. Les vidéos sources restent muettes pour éviter de superposer deux pistes et de reprendre un audio protégé.",
     musicNote: "Ajouter dans CapCut une musique adaptée au montage.",
     timeline: defaultComparisonTimeline(),
+    comparisonTemplateId: COMPARISON_TIMELINE_PROFILE,
     planStatus: "brouillon",
     updatedAt: new Date().toISOString(),
   };
@@ -332,6 +431,7 @@ export function blankVideoComparisonProject(): VideoComparisonProject {
       ...segment,
       note: segment.note.replace("révélation du prix", "révélation de la donnée comparative"),
     })),
+    comparisonTemplateId: COMPARISON_TIMELINE_PROFILE,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -494,6 +594,18 @@ export function parseVideoComparisonProject(value: unknown): VideoComparisonProj
       note: stringValue(item.note, ""),
     }))
     : defaults.timeline;
+  const detectedTemplateId = detectComparisonTemplate(timeline);
+  const rawTemplateId = stringValue(value.comparisonTemplateId, "");
+  const storedTemplateId: ComparisonTemplateId | undefined = rawTemplateId === "custom"
+    ? "custom"
+    : comparisonTemplates.some((template) => template.id === rawTemplateId)
+      ? rawTemplateId as ComparisonTemplateId
+      : undefined;
+  const comparisonTemplateId: ComparisonTemplateId = storedTemplateId === "custom"
+    ? "custom"
+    : storedTemplateId && storedTemplateId === detectedTemplateId
+      ? storedTemplateId
+      : detectedTemplateId;
   const planStatus = resetCapcutDraft
     ? "brouillon"
     : value.planStatus === "prêt pour CapCut" || value.planStatus === "monté dans CapCut" ? value.planStatus : "brouillon";
@@ -519,6 +631,7 @@ export function parseVideoComparisonProject(value: unknown): VideoComparisonProj
     voiceOverNote: stringValue(value.voiceOverNote, defaults.voiceOverNote),
     musicNote: stringValue(value.musicNote, defaults.musicNote),
     timeline,
+    comparisonTemplateId,
     planStatus,
     capcutProjectPath: resetCapcutDraft ? "" : stringValue(value.capcutProjectPath, ""),
     capcutDraftId: resetCapcutDraft ? "" : stringValue(value.capcutDraftId, ""),
@@ -552,6 +665,8 @@ export function comparisonToCapCutMarkdown(comparison: VideoComparisonProject, p
     "## Projet",
     `- Format : ${comparison.width}×${comparison.height} · ${comparison.frameRate} fps`,
     `- Durée cible : ${comparison.targetDurationSeconds} s`,
+    `- Modèle de montage : ${comparisonTemplateLabel(comparison.comparisonTemplateId)}`,
+    `- Séquence répétée : ${comparisonTemplateSequenceLabel(comparison.comparisonTemplateId)}`,
     "- Compilation : automatique dans un nouveau brouillon CapCut local",
     `- Structure : ${comparison.introMotion.enabled ? `intro motion réelle sur la piste basse de 0 à ${introductionEndSeconds} s ; A et B sont placées sur les pistes supérieures à partir de ${introductionEndSeconds} s` : `piste vidéo basse réellement vide de 0 à ${introductionEndSeconds} s ; A et B sont placées sur les pistes supérieures`}`,
     `- Paramètres CapCut : ${comparison.capcutSettings.width}×${comparison.capcutSettings.height} · ${comparison.capcutSettings.frameRate} fps · A en haut / B en bas`,

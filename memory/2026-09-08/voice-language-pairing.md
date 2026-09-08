@@ -36,7 +36,7 @@ Toujours faire correspondre la locale de la voix à la langue du texte, conserve
 
 Des générations réelles ont réussi pour les six langues en automatique, avec confiance élevée sur les textes d’essai. Les réponses MP3 ont été contrôlées en `audio/mpeg` avec un statut HTTP 200. Un essai Rémy avec vitesse -8 %, hauteur -6 Hz, volume +3 %, graves +2 dB, présence +1 dB et brillance -1 dB a produit un MP3 valide de 39 261 octets et a retourné exactement les réglages appliqués. La nouvelle interface passe `pnpm typecheck`, le lint ciblé, le contrat `tests/speech-automation-contract.test.mjs`, les tests purs de bornage/égalisation et `pnpm build`.
 
-Le parcours d’aperçu a été validé dans le navigateur local : test français Rémy généré, lecteur et mention `LECTURE REQUISE` visibles, passage à `ÉCOUTÉE ✓` au démarrage de la lecture, activation du bouton final, puis réinitialisation correcte après sélection de Vivienne. Le build de production et la suite complète de 185 tests passent, ainsi que le typage, le lint ciblé et `git diff --check`. Les deux contrats dédiés au parcours voix passent également ; aucune erreur reproductible ne reste à corriger.
+Le parcours d’aperçu a été validé dans le navigateur local : test français Rémy généré, lecteur et mention `LECTURE REQUISE` visibles, passage à `ÉCOUTÉE ✓` au démarrage de la lecture, activation du bouton final, puis réinitialisation correcte après sélection de Vivienne. Le build de production et la suite complète de 187 tests passent, ainsi que le typage, le lint ciblé et `git diff --check`. Les deux contrats dédiés au parcours voix passent également ; aucune erreur reproductible ne reste à corriger.
 
 ## Limites / risques
 

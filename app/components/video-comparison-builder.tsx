@@ -5,6 +5,10 @@ import {
   canonicalizeTikTokUrl,
   blankVideoComparisonProject,
   comparisonToCapCutMarkdown,
+  comparisonTemplateLabel,
+  comparisonTemplateSequenceLabel,
+  comparisonTemplates,
+  comparisonTimelineForTemplate,
   COMPARISON_TIMELINE_PROFILE,
   defaultComparisonSourceA,
   defaultComparisonSourceB,
@@ -14,6 +18,7 @@ import {
   type ComparisonCapcutSettings,
   type ComparisonPrice,
   type ComparisonSource,
+  type ComparisonTemplateId,
   type ComparisonUsageStatus,
   type VideoComparisonProject,
 } from "../domain/video-comparison";
@@ -56,7 +61,7 @@ const workflowSteps = [
   { number: 2, label: "Fichiers locaux" },
   { number: 3, label: "Structure & contenu" },
   { number: 4, label: "Paramètres & audio" },
-  { number: 5, label: "Prévisualisation" },
+  { number: 5, label: "Modèle de montage" },
   { number: 6, label: "Création" },
 ];
 
@@ -101,7 +106,6 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
   const project = workspace.projects.find((item) => item.projectId === projectId) || workspace.projects.find((item) => !item.archivedAt) || workspace.projects[0];
   const [draft, setDraft] = useState<VideoComparisonProject | null>(null);
   const [previewUrls, setPreviewUrls] = useState<{ a: string; b: string }>({ a: "", b: "" });
-  const [previewSegmentId, setPreviewSegmentId] = useState("");
   const [registryQuery, setRegistryQuery] = useState("");
   const [notice, setNotice] = useState("");
   const [showComparativeData, setShowComparativeData] = useState(false);
@@ -116,8 +120,6 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
   const [newComparisonTitle, setNewComparisonTitle] = useState("");
   const [sourceUploadState, setSourceUploadState] = useState<Record<SourceRole, "idle" | "uploading" | "ready" | "error">>({ a: "idle", b: "idle" });
   const [sourceUploadErrors, setSourceUploadErrors] = useState<Record<SourceRole, string>>({ a: "", b: "" });
-  const previewVideoA = useRef<HTMLVideoElement>(null);
-  const previewVideoB = useRef<HTMLVideoElement>(null);
   const newComparisonTitleInput = useRef<HTMLInputElement>(null);
   const capcutCreationInFlight = useRef(false);
 
@@ -238,11 +240,6 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     return registryEntries.filter((entry) => [entry.source.label, entry.source.canonicalUrl, entry.source.videoId, entry.source.creator, entry.source.fileName, entry.projectTitle].some((value) => value.toLocaleLowerCase().includes(query))).slice(0, 12);
   }, [registryEntries, registryQuery]);
 
-  const selectedSegment = draft?.timeline.find((segment) => segment.id === previewSegmentId) || draft?.timeline[0];
-  const selectedSegmentId = selectedSegment?.id;
-  const selectedSourceAStartSeconds = selectedSegment?.sourceAStartSeconds;
-  const selectedSourceBStartSeconds = selectedSegment?.sourceBStartSeconds;
-  const selectedLayout = selectedSegment?.layout || "split";
   const sourcesReady = Boolean(draft && sourceLabel(draft.sourceA, "a").trim() && sourceLabel(draft.sourceB, "b").trim());
   const filesReady = Boolean(draft && hasRealLocalPath(draft.sourceA.localPath) && hasRealLocalPath(draft.sourceB.localPath));
   const copyReady = Boolean(draft && draft.hook.trim() && draft.reveal.trim() && draft.cta.trim());
@@ -298,12 +295,6 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     6: canAutomateCapcut,
   };
 
-  useEffect(() => {
-    if (!selectedSegmentId || selectedSourceAStartSeconds === undefined || selectedSourceBStartSeconds === undefined) return;
-    if (previewVideoA.current?.readyState && previewVideoA.current.readyState >= 1) previewVideoA.current.currentTime = selectedSourceAStartSeconds;
-    if (previewVideoB.current?.readyState && previewVideoB.current.readyState >= 1) previewVideoB.current.currentTime = selectedSourceBStartSeconds;
-  }, [selectedSegmentId, selectedSourceAStartSeconds, selectedSourceBStartSeconds]);
-
   if (!workspace.hydrated) {
     return <section className="comparison-builder comparison-builder-loading" aria-busy="true"><p>Ouverture du comparateur…</p></section>;
   }
@@ -316,6 +307,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
   const currentDraft = draft as VideoComparisonProject;
   const firstSegment = currentDraft.timeline[0];
   const introductionEndSeconds = firstSegment && firstSegment.startSeconds === 0 && firstSegment.layout === "text-only" && Number.isFinite(firstSegment.endSeconds) && firstSegment.endSeconds > 0 ? firstSegment.endSeconds : 5;
+  const selectedTemplateId: ComparisonTemplateId = currentDraft.comparisonTemplateId || COMPARISON_TIMELINE_PROFILE;
 
   function markDraftEdited(current: VideoComparisonProject, patch: Partial<VideoComparisonProject>): VideoComparisonProject {
     return {
@@ -335,6 +327,24 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     setDraftDirty(true);
     setDraft((current) => current ? markDraftEdited(current, patch) : current);
     setNotice("");
+  }
+
+  function applyComparisonTemplate(templateId: ComparisonTemplateId) {
+    if (templateId === "custom") return;
+    const timeline = comparisonTimelineForTemplate(templateId);
+    const patch = {
+      comparisonTemplateId: templateId,
+      timeline,
+      targetDurationSeconds: timeline.at(-1)?.endSeconds || 61,
+    } satisfies Partial<VideoComparisonProject>;
+    const nextDraft = markDraftEdited(currentDraft, patch);
+    updateDraft(patch);
+    // A radio-card choice is a discrete navigation decision. Persist it now
+    // so leaving the step before the debounce cannot lose the selected model.
+    setDraft(nextDraft);
+    setDraftDirty(false);
+    void dispatch(upsertProject({ ...project, comparison: nextDraft, updatedAt: nextDraft.updatedAt }));
+    setNotice(`Modèle « ${comparisonTemplateLabel(templateId)} » appliqué. Le plan CapCut précédent doit être recréé.`);
   }
 
   function updateSource(role: SourceRole, patch: Partial<ComparisonSource>) {
@@ -607,14 +617,14 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     const timeline = currentDraft.timeline.map((segment) => segment.id === id ? { ...segment, ...patch } : segment);
     const lastEnd = timeline.at(-1)?.endSeconds;
     const targetDurationSeconds = typeof lastEnd === "number" && Number.isFinite(lastEnd) && lastEnd > 0 ? lastEnd : currentDraft.targetDurationSeconds;
-    updateDraft({ timeline, targetDurationSeconds });
+    updateDraft({ comparisonTemplateId: "custom", timeline, targetDurationSeconds });
   }
 
   function removeSegment(id: string) {
     const timeline = currentDraft.timeline.filter((segment) => segment.id !== id);
     const lastEnd = timeline.at(-1)?.endSeconds;
     const targetDurationSeconds = typeof lastEnd === "number" && Number.isFinite(lastEnd) && lastEnd > 0 ? lastEnd : 0;
-    updateDraft({ timeline, targetDurationSeconds });
+    updateDraft({ comparisonTemplateId: "custom", timeline, targetDurationSeconds });
   }
 
   function addSegment() {
@@ -627,7 +637,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     const timeline = hasFinalTextSegment && last
       ? [...currentDraft.timeline.slice(0, insertAt), added, { ...last, startSeconds: last.startSeconds + 5, endSeconds: last.endSeconds + 5 }]
       : [...currentDraft.timeline, added];
-    updateDraft({ targetDurationSeconds: timeline.at(-1)?.endSeconds || start + 5, timeline });
+    updateDraft({ comparisonTemplateId: "custom", targetDurationSeconds: timeline.at(-1)?.endSeconds || start + 5, timeline });
   }
 
   function openNewComparisonDialog() {
@@ -814,7 +824,8 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
         <strong>Ce qui sera créé automatiquement dans CapCut</strong>
         <span>☑ Nouveau projet local distinct</span>
         {currentDraft.introMotion.enabled ? <span>☑ Intro motion optionnelle sur la piste basse pendant 0 à 5 s</span> : <span>☑ Accroche de 0 à 5 s sur texte seul</span>}
-        <span>☑ Alternance vue partagée / plein écran toutes les 3 s</span>
+        <span>☑ Modèle : {comparisonTemplateLabel(currentDraft.comparisonTemplateId)}</span>
+        <span>☑ Séquence : {comparisonTemplateSequenceLabel(currentDraft.comparisonTemplateId)} · répétée sur les blocs de 3 s</span>
         <span>☑ A en haut et B en bas sur les plans partagés</span>
         <span>☑ A et B avancent ensemble dans leur chronologie</span>
         <span>☑ Textes de fin séparés sur deux pistes CapCut</span>
@@ -892,17 +903,30 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
                <button type="button" className="comparison-workflow-step" aria-expanded={workflowStep === 4} aria-controls="comparison-step-panel-4" aria-current={workflowStep === 4 ? "step" : undefined} onClick={() => goToWorkflowStep(4)}><span className="comparison-workflow-step-number">{workflowStepCompletion[4] ? "✓" : "04"}</span><span className="comparison-workflow-step-copy"><strong>Paramètres & audio</strong><small>{workflowStepCompletion[4] ? "Validée" : workflowStep === 4 ? "En cours" : "À faire"}</small></span><span className="comparison-workflow-step-chevron" aria-hidden="true">{workflowStep === 4 ? "⌃" : "⌄"}</span></button>
                <div id="comparison-step-panel-4" className="comparison-step-content" role="region" aria-label="Paramètres et audio" hidden={workflowStep !== 4}>
 
-      <section id="comparison-step-capcut" className="comparison-section"><div className="comparison-section-heading"><div><span className="comparison-eyebrow">ÉTAPE 3 · PARAMÈTRES CAPCUT</span><h2>Définir le brouillon à générer</h2></div><p>Ces réglages sont écrits dans le nouveau projet CapCut et suivent la structure observée : 1080×1920, 30 fps, introduction de {introductionEndSeconds} s par défaut, blocs vidéo de 3 s et textes finaux. La timeline reste modifiable.</p></div><div className="comparison-form-grid comparison-capcut-settings-grid"><label>Largeur<input type="number" min="1" value={currentDraft.capcutSettings.width} onChange={(event) => updateCapcutSettings({ width: Number(event.target.value) })} /></label><label>Hauteur<input type="number" min="1" value={currentDraft.capcutSettings.height} onChange={(event) => updateCapcutSettings({ height: Number(event.target.value) })} /></label><label>Images par seconde<input type="number" min="1" step="1" value={currentDraft.capcutSettings.frameRate} onChange={(event) => updateCapcutSettings({ frameRate: Number(event.target.value) })} /></label></div><div className="comparison-settings-summary"><span>Durée cible</span><strong>{currentDraft.targetDurationSeconds} s</strong><small>Calculée depuis la fin du dernier plan. Modifie la timeline pour l’ajuster.</small></div><div className="comparison-capcut-options"><label><input type="checkbox" checked={currentDraft.capcutSettings.sourceAudioMuted} onChange={(event) => updateCapcutSettings({ sourceAudioMuted: event.target.checked })} /> Couper l’audio original des deux vidéos</label><label><input type="checkbox" checked={currentDraft.capcutSettings.addTextOverlays} onChange={(event) => updateCapcutSettings({ addTextOverlays: event.target.checked })} /> Ajouter automatiquement la donnée comparative et le CTA comme textes CapCut</label><label><input type="checkbox" checked={currentDraft.capcutSettings.openAfterCreate} onChange={(event) => updateCapcutSettings({ openAfterCreate: event.target.checked })} /> Lancer CapCut après la création</label></div><div className="comparison-capcut-checklist"><strong>Réglage appliqué</strong><span>☑ Nouveau brouillon séparé des projets existants</span>{currentDraft.introMotion.enabled ? <span>☑ Intro motion réelle de 0 à {introductionEndSeconds} s sur la piste basse, sans accroche dupliquée</span> : <span>☑ Accroche texte seule de 0 à {introductionEndSeconds} s</span>}<span>☑ Cycle après l’introduction : partagé → A plein écran → partagé → B plein écran, 3 s chacun</span><span>☑ A et B avancent ensemble dans leur chronologie</span><span>☑ Textes de fin selon la timeline sur deux pistes CapCut</span></div></section>
+      <section id="comparison-step-capcut" className="comparison-section"><div className="comparison-section-heading"><div><span className="comparison-eyebrow">ÉTAPE 3 · PARAMÈTRES CAPCUT</span><h2>Définir le brouillon à générer</h2></div><p>Ces réglages sont écrits dans le nouveau projet CapCut et suivent la structure observée : 1080×1920, 30 fps, introduction de {introductionEndSeconds} s par défaut, blocs vidéo de 3 s et textes finaux. La timeline reste modifiable.</p></div><div className="comparison-form-grid comparison-capcut-settings-grid"><label>Largeur<input type="number" min="1" value={currentDraft.capcutSettings.width} onChange={(event) => updateCapcutSettings({ width: Number(event.target.value) })} /></label><label>Hauteur<input type="number" min="1" value={currentDraft.capcutSettings.height} onChange={(event) => updateCapcutSettings({ height: Number(event.target.value) })} /></label><label>Images par seconde<input type="number" min="1" step="1" value={currentDraft.capcutSettings.frameRate} onChange={(event) => updateCapcutSettings({ frameRate: Number(event.target.value) })} /></label></div><div className="comparison-settings-summary"><span>Durée cible</span><strong>{currentDraft.targetDurationSeconds} s</strong><small>Calculée depuis la fin du dernier plan. Modifie la timeline pour l’ajuster.</small></div><div className="comparison-capcut-options"><label><input type="checkbox" checked={currentDraft.capcutSettings.sourceAudioMuted} onChange={(event) => updateCapcutSettings({ sourceAudioMuted: event.target.checked })} /> Couper l’audio original des deux vidéos</label><label><input type="checkbox" checked={currentDraft.capcutSettings.addTextOverlays} onChange={(event) => updateCapcutSettings({ addTextOverlays: event.target.checked })} /> Ajouter automatiquement la donnée comparative et le CTA comme textes CapCut</label><label><input type="checkbox" checked={currentDraft.capcutSettings.openAfterCreate} onChange={(event) => updateCapcutSettings({ openAfterCreate: event.target.checked })} /> Lancer CapCut après la création</label></div><div className="comparison-capcut-checklist"><strong>Réglage appliqué</strong><span>☑ Nouveau brouillon séparé des projets existants</span>{currentDraft.introMotion.enabled ? <span>☑ Intro motion réelle de 0 à {introductionEndSeconds} s sur la piste basse, sans accroche dupliquée</span> : <span>☑ Accroche texte seule de 0 à {introductionEndSeconds} s</span>}<span>☑ Modèle « {comparisonTemplateLabel(selectedTemplateId)} »</span><span>☑ Séquence après l’introduction : {comparisonTemplateSequenceLabel(selectedTemplateId)} · blocs de 3 s</span><span>☑ A et B avancent ensemble dans leur chronologie</span><span>☑ Textes de fin selon la timeline sur deux pistes CapCut</span></div></section>
 
       <section id="comparison-step-audio" className="comparison-section"><div className="comparison-section-heading"><div><span className="comparison-eyebrow">ÉTAPE 4 · AUDIO OPTIONNEL</span><h2>Ajouter une voix ou une musique si disponible</h2></div><p>Sans fichier audio, l’étape est simplement ignorée. Avec un fichier local, il est copié puis ajouté automatiquement comme piste audio CapCut.</p></div><div className="comparison-audio-card"><label className="comparison-audio-toggle"><input type="checkbox" checked={currentDraft.audio.enabled} onChange={(event) => updateAudio({ enabled: event.target.checked })} /> Ajouter cet audio au brouillon</label><label>Chemin local géré automatiquement<textarea value={currentDraft.audio.localPath} readOnly rows={3} placeholder="Le chemin sera rempli automatiquement après la sélection de l’audio." /></label><label className="comparison-file-picker">Choisir un fichier audio depuis cette interface<input type="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.opus,.aac,.webm" onChange={(event) => void handleAudioFile(event.target.files?.[0])} /></label><div className="comparison-source-meta"><span>{currentDraft.audio.fileName || "Aucun audio sélectionné"}</span><span>{currentDraft.audio.durationSeconds ? `${currentDraft.audio.durationSeconds} s` : "durée à contrôler"}</span><span>{currentDraft.audio.enabled ? "Audio actif" : "Audio ignoré"}</span></div>{audioPreviewUrl ? <div className="comparison-audio-preview"><audio controls src={audioPreviewUrl}><track kind="captions" srcLang="fr" label="Sous-titres indisponibles" src={EMPTY_CAPTIONS_TRACK} />Ton navigateur ne peut pas lire cet audio.</audio><a className="comparison-source-download" href={audioPreviewUrl} download={currentDraft.audio.fileName || "audio-comparatif"}>Ouvrir / télécharger depuis l’interface ↗</a></div> : null}<div className="comparison-form-grid comparison-audio-fields"><label>Début dans la timeline (s)<input type="number" min="0" step="0.1" value={currentDraft.audio.startSeconds} onChange={(event) => updateAudio({ startSeconds: Number(event.target.value) })} /></label><label>Volume<input type="number" min="0" max="1" step="0.05" value={currentDraft.audio.volume} onChange={(event) => updateAudio({ volume: Number(event.target.value) })} /></label><label>Fondu entrée (s)<input type="number" min="0" step="0.1" value={currentDraft.audio.fadeInSeconds} onChange={(event) => updateAudio({ fadeInSeconds: Number(event.target.value) })} /></label><label>Fondu sortie (s)<input type="number" min="0" step="0.1" value={currentDraft.audio.fadeOutSeconds} onChange={(event) => updateAudio({ fadeOutSeconds: Number(event.target.value) })} /></label></div><label>Notes audio<textarea value={currentDraft.audio.notes} onChange={(event) => updateAudio({ notes: event.target.value })} rows={2} /></label></div></section>
                </div>
              </article>
              <article className={`comparison-step-card ${workflowStep === 5 ? "is-active" : ""} ${workflowStepCompletion[5] ? "is-complete" : ""}`}>
-               <button type="button" className="comparison-workflow-step" aria-expanded={workflowStep === 5} aria-controls="comparison-step-panel-5" aria-current={workflowStep === 5 ? "step" : undefined} onClick={() => goToWorkflowStep(5)}><span className="comparison-workflow-step-number">{workflowStepCompletion[5] ? "✓" : "05"}</span><span className="comparison-workflow-step-copy"><strong>Prévisualisation</strong><small>{workflowStepCompletion[5] ? "Validée" : workflowStep === 5 ? "En cours" : "À faire"}</small></span><span className="comparison-workflow-step-chevron" aria-hidden="true">{workflowStep === 5 ? "⌃" : "⌄"}</span></button>
-               <div id="comparison-step-panel-5" className="comparison-step-content" role="region" aria-label="Prévisualisation" hidden={workflowStep !== 5}>
-
-      <section className="comparison-section"><div className="comparison-section-heading"><div><span className="comparison-eyebrow">PRÉVISUALISATION</span><h2>Vérifier le rythme avant la création</h2></div><div className="comparison-preview-controls"><label>Plan à regarder<select value={selectedSegment?.id || ""} onChange={(event) => setPreviewSegmentId(event.target.value)}>{currentDraft.timeline.map((segment) => <option key={segment.id} value={segment.id}>{segment.startSeconds}–{segment.endSeconds} s · {segment.caption}</option>)}</select></label></div></div><div className={`comparison-preview comparison-preview-${selectedLayout}`}><div className="comparison-preview-video comparison-preview-a">{previewUrls.a || defaultLocalPreviewUrl("a", currentDraft.sourceA) ? <video ref={previewVideoA} src={previewUrls.a || defaultLocalPreviewUrl("a", currentDraft.sourceA)} controls muted playsInline onLoadedMetadata={(event) => { if (selectedSegment) event.currentTarget.currentTime = selectedSegment.sourceAStartSeconds; }}><track kind="captions" srcLang="fr" label="Sous-titres indisponibles" src={EMPTY_CAPTIONS_TRACK} /></video> : <span>Vidéo A<br /><small>charge le MP4 ci-dessus</small></span>}</div><div className="comparison-preview-video comparison-preview-b">{previewUrls.b || defaultLocalPreviewUrl("b", currentDraft.sourceB) ? <video ref={previewVideoB} src={previewUrls.b || defaultLocalPreviewUrl("b", currentDraft.sourceB)} controls muted playsInline onLoadedMetadata={(event) => { if (selectedSegment) event.currentTarget.currentTime = selectedSegment.sourceBStartSeconds; }}><track kind="captions" srcLang="fr" label="Sous-titres indisponibles" src={EMPTY_CAPTIONS_TRACK} /></video> : <span>Vidéo B<br /><small>charge le MP4 ci-dessus</small></span>}</div>{selectedLayout === "text-only" ? <div className="comparison-preview-empty-state">{currentDraft.introMotion.enabled ? "Intro motion sur la piste CapCut" : "Texte CapCut uniquement"}<br /><small>{currentDraft.introMotion.enabled ? `La vidéo réelle couvre les 0 à ${introductionEndSeconds} s` : "Aucune vidéo sur ce passage"}</small></div> : null}<div className="comparison-preview-label">{selectedSegment?.caption || "A en haut · B en bas"}</div></div><p className="comparison-help">Le plan sélectionné positionne automatiquement les deux lecteurs au bon instant. {currentDraft.introMotion.enabled ? `L’intro motion réelle couvre les ${introductionEndSeconds} premières secondes ;` : `Après les ${introductionEndSeconds} s d’accroche,`} le cycle alterne vue partagée, A plein écran, vue partagée et B plein écran pendant 3 s chacun. Les deux sources avancent ensemble, restent muettes, puis les textes finaux sont superposés sur deux pistes.</p></section>
-
+               <button type="button" className="comparison-workflow-step" aria-expanded={workflowStep === 5} aria-controls="comparison-step-panel-5" aria-current={workflowStep === 5 ? "step" : undefined} onClick={() => goToWorkflowStep(5)}><span className="comparison-workflow-step-number">{workflowStepCompletion[5] ? "✓" : "05"}</span><span className="comparison-workflow-step-copy"><strong>Modèle de montage</strong><small>{workflowStepCompletion[5] ? "Validée" : workflowStep === 5 ? "En cours" : "À faire"}</small></span><span className="comparison-workflow-step-chevron" aria-hidden="true">{workflowStep === 5 ? "⌃" : "⌄"}</span></button>
+               <div id="comparison-step-panel-5" className="comparison-step-content" role="region" aria-label="Modèle de montage" hidden={workflowStep !== 5}>
+                 <section className="comparison-section comparison-template-section">
+                   <div className="comparison-section-heading"><div><span className="comparison-eyebrow">MODÈLE DE MONTAGE</span><h2>Choisir le rythme du comparatif</h2></div><span className="comparison-template-selected-label">{comparisonTemplateLabel(selectedTemplateId)}</span></div>
+                   <p className="comparison-section-intro">Choisis une séquence prédéfinie. L’accroche reste seule de 0 à 5 s, chaque plan vidéo dure 3 s et la révélation ainsi que le CTA restent à la fin.</p>
+                   <fieldset className="comparison-template-options">
+                     <legend className="sr-only">Modèles de montage disponibles</legend>
+                      {comparisonTemplates.map((template) => <label key={template.id} aria-label={template.label} className={`comparison-template-card ${selectedTemplateId === template.id ? "is-selected" : ""}`}>
+                       <input type="radio" name="comparison-template" value={template.id} checked={selectedTemplateId === template.id} onChange={() => applyComparisonTemplate(template.id)} />
+                       <span className="comparison-template-card-body"><strong>{template.label}</strong><small>{template.description}</small><span className="comparison-template-sequence">{template.sequenceLabel}</span></span>
+                     </label>)}
+                   </fieldset>
+                   {selectedTemplateId === "custom" ? <div className="comparison-template-custom-note"><strong>Plan manuel conservé</strong><span>Cette timeline existante ne correspond pas à un modèle prédéfini. Elle reste disponible dans l’étape Création.</span></div> : null}
+                   <div className="comparison-template-timeline" aria-label="Timeline textuelle du modèle sélectionné">
+                     {currentDraft.timeline.map((segment) => <span className={`comparison-template-timeline-item comparison-template-timeline-${segment.layout}`} key={segment.id}><small>{segment.startSeconds}–{segment.endSeconds} s</small><strong>{segment.caption}</strong></span>)}
+                   </div>
+                   <p className="comparison-help">Le modèle sélectionné sera écrit dans le nouveau brouillon CapCut. Changer de modèle invalide le résultat CapCut précédent afin d’éviter de mélanger deux plans de montage.</p>
+                 </section>
                </div>
              </article>
              <article className={`comparison-step-card ${workflowStep === 6 ? "is-active" : ""} ${workflowStepCompletion[6] ? "is-complete" : ""}`}>
@@ -921,9 +945,9 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
         <aside className="comparison-status-panel" aria-labelledby="comparison-status-title">
           <div className="comparison-status-panel-heading"><span className="comparison-eyebrow">ÉTAT DU MONTAGE</span><h2 id="comparison-status-title">Suivi de préparation</h2><div className="comparison-status-progress" aria-hidden="true"><span style={{ width: `${readinessPercent}%` }} /></div><p><strong>{readinessCompleted}/{readinessItems.length}</strong> contrôles validés · {readinessPercent}%</p></div>
           <section className="comparison-overview-card" aria-labelledby="comparison-overview-title">
-            <div className="comparison-overview-heading"><div><span className="comparison-eyebrow">APERÇU DU MONTAGE</span><h3 id="comparison-overview-title">Deux vidéos, un montage</h3><p>Vidéo A et Vidéo B restent distinctes dans le registre, puis sont assemblées selon le profil choisi.</p></div><span className="comparison-overview-local">Projet actif · 0 €</span></div>
+            <div className="comparison-overview-heading"><div><span className="comparison-eyebrow">APERÇU DU MONTAGE</span><h3 id="comparison-overview-title">Deux vidéos, un montage</h3><p>Vidéo A et Vidéo B restent distinctes dans le registre, puis sont assemblées selon le modèle choisi.</p></div><span className="comparison-overview-local">Projet actif · 0 €</span></div>
             <div className="comparison-overview-sources">{renderOverviewSource("a")}{renderOverviewSource("b")}</div>
-            <div className="comparison-overview-rule"><div><span className="comparison-eyebrow">PROFIL PAR DÉFAUT</span><strong>Vue partagée → A plein écran → vue partagée → B plein écran</strong><small>{currentDraft.targetDurationSeconds} s · blocs de 3 s · nouveau brouillon CapCut · audio source muet</small></div><button type="button" className="comparison-button" onClick={() => goToWorkflowStep(4)}>Modifier les paramètres</button></div>
+            <div className="comparison-overview-rule"><div><span className="comparison-eyebrow">MODÈLE SÉLECTIONNÉ</span><strong>{comparisonTemplateLabel(selectedTemplateId)}</strong><small>{comparisonTemplateSequenceLabel(selectedTemplateId)} · {currentDraft.targetDurationSeconds} s · blocs de 3 s · nouveau brouillon CapCut · audio source muet</small></div><button type="button" className="comparison-button" onClick={() => goToWorkflowStep(5)}>Modifier le modèle</button></div>
           </section>
           <div className="comparison-status-items">{readinessItems.map((item) => <button type="button" key={item.label} className={`comparison-status-item ${item.ready ? "is-ready" : "is-pending"}`} onClick={() => goToWorkflowStep(readinessTargets[item.label] || 1)}><span className="comparison-status-icon" aria-hidden="true">{item.ready ? "✓" : "!"}</span><span><strong>{item.label}</strong><small>{item.ready ? "Contrôle validé" : "Action requise"}</small></span><span className="comparison-status-arrow" aria-hidden="true">›</span></button>)}</div>
           <div className={`comparison-next-action ${canAutomateCapcut ? "is-ready" : ""}`}><span className="comparison-eyebrow">PROCHAINE ACTION</span><strong>{canAutomateCapcut ? "Prêt à créer le brouillon" : nextReadinessAction}</strong><p>{canAutomateCapcut ? "Tous les contrôles nécessaires sont validés. L’export final reste manuel dans CapCut." : "Commence par ce contrôle ; les options détaillées resteront disponibles dans la section concernée."}</p><button type="button" className="comparison-button comparison-button-primary" onClick={goToNextReadinessAction} disabled={canAutomateCapcut}>{canAutomateCapcut ? "Création disponible ci-dessous" : "Configurer maintenant"}</button></div>

@@ -2,9 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   blankVideoComparisonProject,
+  comparisonTemplateLabel,
+  comparisonTemplateSequenceLabel,
+  comparisonTemplates,
+  comparisonTimelineForTemplate,
   canonicalizeTikTokUrl,
   comparisonToCapCutMarkdown,
   defaultVideoComparisonProject,
+  detectComparisonTemplate,
   parseVideoComparisonProject,
   sourceKey,
 } from "../app/domain/video-comparison.ts";
@@ -46,6 +51,22 @@ test("la timeline par défaut reprend le montage CapCut observé", () => {
   ]);
 });
 
+test("les modèles prédéfinis génèrent chacun une timeline CapCut complète", () => {
+  for (const template of comparisonTemplates) {
+    const timeline = comparisonTimelineForTemplate(template.id);
+    assert.equal(timeline.length, 18);
+    assert.equal(timeline[0].startSeconds, 0);
+    assert.equal(timeline[0].endSeconds, 5);
+    assert.equal(timeline.at(-1)?.startSeconds, 53);
+    assert.equal(timeline.at(-1)?.endSeconds, 61);
+    assert.deepEqual(timeline.slice(1, -1).map((segment) => segment.layout), Array.from({ length: 16 }, (_, index) => template.sequence[index % template.sequence.length]));
+    assert.deepEqual(timeline.slice(1, -1).map((segment) => [segment.sourceAStartSeconds, segment.sourceBStartSeconds]), Array.from({ length: 16 }, (_, index) => [index * 3, index * 3]));
+    assert.equal(detectComparisonTemplate(timeline), template.id);
+    assert.ok(comparisonTemplateLabel(template.id).length > 0);
+    assert.ok(comparisonTemplateSequenceLabel(template.id).length > 0);
+  }
+});
+
 test("les URLs TikTok sont canoniques et servent de clé de recherche", () => {
   const normalized = canonicalizeTikTokUrl("https://www.tiktok.com/@joeconstructlog/video/7661333130875342102?lang=fr");
   assert.equal(normalized.url, "https://www.tiktok.com/@joeconstructlog/video/7661333130875342102");
@@ -63,6 +84,8 @@ test("la fiche est sérialisable et produit un plan CapCut copiable", () => {
   assert.equal("rightsStatus" in parsed.audio, false);
   assert.doesNotMatch(markdown, /Droits|licence/i);
   assert.match(markdown, /A en haut/);
+  assert.match(markdown, /Modèle de montage/);
+  assert.match(markdown, /Séquence répétée/);
   assert.match(markdown, /Contrôles après création automatique/);
   assert.match(markdown, /7669927547811024141/);
 });
@@ -134,4 +157,35 @@ test("les anciennes timelines de référence sont migrées sans toucher aux time
   assert.ok(migratedPrevious);
   assert.equal(migratedPrevious.targetDurationSeconds, 61);
   assert.deepEqual(migratedPrevious.timeline.slice(1, 5).map((item) => item.layout), ["split", "source-a-full", "split", "source-b-full"]);
+});
+
+test("les projets sans modèle sont détectés sans écraser un plan manuel", () => {
+  const standard = defaultVideoComparisonProject();
+  const withoutTemplate = JSON.parse(JSON.stringify(standard)) as Record<string, unknown>;
+  delete withoutTemplate.comparisonTemplateId;
+  const parsedStandard = parseVideoComparisonProject(withoutTemplate);
+  assert.ok(parsedStandard);
+  assert.equal(parsedStandard.comparisonTemplateId, "alternating-3s-v1");
+
+  const manual = JSON.parse(JSON.stringify(standard)) as typeof standard;
+  delete (manual as Partial<typeof manual>).comparisonTemplateId;
+  manual.timeline[2].layout = "source-a-overlay-on-b-full";
+  const parsedManual = parseVideoComparisonProject(manual);
+  assert.ok(parsedManual);
+  assert.equal(parsedManual.comparisonTemplateId, "custom");
+  assert.equal(parsedManual.timeline[2].layout, "source-a-overlay-on-b-full");
+
+  const relabeled = JSON.parse(JSON.stringify(standard)) as typeof standard;
+  delete (relabeled as Partial<typeof relabeled>).comparisonTemplateId;
+  relabeled.timeline[2].caption = "Plan choisi manuellement";
+  const parsedRelabeled = parseVideoComparisonProject(relabeled);
+  assert.ok(parsedRelabeled);
+  assert.equal(parsedRelabeled.comparisonTemplateId, "custom");
+  assert.equal(parsedRelabeled.timeline[2].caption, "Plan choisi manuellement");
+
+  const explicitlyCustom = JSON.parse(JSON.stringify(standard)) as typeof standard;
+  explicitlyCustom.comparisonTemplateId = "custom";
+  const parsedExplicitlyCustom = parseVideoComparisonProject(explicitlyCustom);
+  assert.ok(parsedExplicitlyCustom);
+  assert.equal(parsedExplicitlyCustom.comparisonTemplateId, "custom");
 });
