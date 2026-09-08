@@ -52,7 +52,8 @@ test("content production projects persist the complete editable graph", async ()
   assert.match(workspaceStore, /capcutDrafts: \[\]/);
   assert.match(workspaceStore, /This is a new Studio identity with a new title/);
   assert.match(workspaceStore, /capcutDraftId: ""/);
-  assert.match(shell, /onRenameStudioProject/);
+  assert.match(shell, /linkedCapcutDraftId/);
+  assert.match(shell, /capcutDraftId: linkedCapcutDraftId/);
   assert.match(shell, /targetHasCapcutLink/);
   assert.match(shell, /Détachez explicitement le lien avant de modifier son titre/);
   assert.doesNotMatch(component, /production-project-library|toggleProjectArchive/);

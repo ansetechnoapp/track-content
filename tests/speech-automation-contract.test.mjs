@@ -50,13 +50,14 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.match(capturesPage, /redirectLegacy\("tools"/);
   assert.match(voicePage, /redirectLegacy\("tools"/);
   assert.match(studioShell, /CapCutSpeechStudio/);
-  assert.match(studioShell, /onRenameStudioProject|explicitStudioTitle/);
+  assert.match(studioShell, /linkedCapcutDraftId|explicitStudioTitle/);
   assert.match(studioShell, /capcutProject\.name !== targetTitle/);
   assert.match(studioShell, /pendingStudioProjectsRef/);
   assert.match(studioShell, /VideoCapture/);
   assert.match(studioShell, /VoicePolishPanel/);
   assert.match(component, /api\/capcut\/control\/projects/);
-  assert.match(component, /Projets CapCut locaux/);
+  assert.match(component, /Source et résultat CapCut/);
+  assert.match(component, /RÉSULTAT DU PROJET ACTIF/);
   assert.match(component, /TRAITÉ PAR PAROLES/);
   assert.match(component, /speechFilter/);
   assert.doesNotMatch(component, /Espaces créés depuis cette page/);
@@ -83,7 +84,10 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.match(component, /speech\/restore/);
   assert.match(component, /speech\/prepare-copy/);
   assert.match(component, /automateOnWorkingCopy/);
-  assert.match(component, /onRenameStudioProject|sera renommé|mustRenameStudio/);
+  assert.match(component, /studioProjectTitle.trim()/);
+  assert.doesNotMatch(component, /mustRenameStudio|sera renommé/);
+  assert.match(component, /Créer la copie CapCut finale/);
+  assert.match(component, /Créer le projet CapCut final/);
   assert.match(component, /studioComparisonDraftId/);
   assert.match(component, /linkedDrafts\.length \|\| studioComparisonDraftId/);
   assert.match(component, /const sourceTitle =/);

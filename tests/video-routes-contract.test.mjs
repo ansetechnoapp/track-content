@@ -27,6 +27,8 @@ test("CapCut comparison automation exposes source import and draft creation", as
   const compiler = await readFile(new URL("../tools/capcut-comparison-service.mjs", import.meta.url), "utf8");
   assert.match(service, /capcutComparisonActionMatch/);
   assert.match(service, /importCapcutComparisonSource/);
+  assert.match(service, /findLatestComparisonSource/);
+  assert.match(service, /request.method === "GET".*capcutComparisonActionMatch.*source/);
   assert.match(service, /importCapcutComparisonAudio/);
   assert.match(service, /importCapcutComparisonIntroMotion/);
   assert.match(service, /createCapcutComparison/);

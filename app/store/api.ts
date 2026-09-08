@@ -25,6 +25,7 @@ export const appApi = createApi({
     "ResearchHistory",
     "StudioProjects",
     "StudioProject",
+    "CapCutProjects",
     "NicheComparison",
   ],
   endpoints: (builder) => ({
@@ -143,6 +144,24 @@ export const appApi = createApi({
       transformResponse: (payload: { plan: StudioPlan }) => payload.plan,
       providesTags: (_result, _error, projectId) => [{ type: "StudioProject", id: projectId }],
     }),
+    capcutProjects: builder.query<CapCutInventory, void>({
+      query: () => ({
+        url: "http://127.0.0.1:8789/api/capcut/control/projects",
+        cache: "no-store",
+      }),
+      transformResponse: (payload: CapCutInventoryResponse): CapCutInventory => ({
+        inventoryReady: payload.inventoryReady === true,
+        checkedAt: typeof payload.checkedAt === "string" ? payload.checkedAt : "",
+        projects: Array.isArray(payload.projects)
+          ? payload.projects.flatMap((project) => {
+              const draftId = typeof project?.draftId === "string" ? project.draftId.trim() : "";
+              const name = typeof project?.name === "string" ? project.name : "";
+              return draftId ? [{ draftId, name }] : [];
+            })
+          : [],
+      }),
+      providesTags: [{ type: "CapCutProjects", id: "LIST" }],
+    }),
     createStudioPlan: builder.mutation<StudioPlan, {
       url: string;
       rightsStatus: RightsStatus;
@@ -176,7 +195,25 @@ export const {
   useReferenceComparisonMutation,
   useStudioProjectsQuery,
   useStudioProjectQuery,
+  useCapcutProjectsQuery,
   useCreateStudioPlanMutation,
 } = appApi;
 
 export type { ApiErrorPayload };
+
+export type CapCutInventoryProject = {
+  draftId: string;
+  name: string;
+};
+
+export type CapCutInventoryResponse = {
+  projects?: Array<Partial<CapCutInventoryProject>>;
+  inventoryReady?: boolean;
+  checkedAt?: string;
+};
+
+export type CapCutInventory = {
+  projects: CapCutInventoryProject[];
+  inventoryReady: boolean;
+  checkedAt: string;
+};

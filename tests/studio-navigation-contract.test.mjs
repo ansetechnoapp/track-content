@@ -165,6 +165,40 @@ test("comparison workflow keeps six single-panel mobile accordions", async () =>
   assert.match(styles, /\.studio-environments \{ min-width: 0; overflow-x: clip; \}/);
 });
 
+test("comparison overview lives inside the montage status panel", async () => {
+  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
+  const statusPanelStart = component.indexOf('<aside className="comparison-status-panel"');
+  const overviewStart = component.indexOf('<section className="comparison-overview-card"');
+  const statusPanelEnd = component.indexOf("</aside>", statusPanelStart);
+
+  assert.notEqual(statusPanelStart, -1);
+  assert.notEqual(overviewStart, -1);
+  assert.equal([...component.matchAll(/comparison-overview-card/g)].length, 1);
+  assert.ok(overviewStart > statusPanelStart && overviewStart < statusPanelEnd);
+});
+
+test("a new comparison asks for its Studio project title before creation", async () => {
+  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
+  assert.match(component, /newComparisonDialogOpen/);
+  assert.match(component, /newComparisonTitle/);
+  assert.match(component, /Un nouveau montage crée un nouveau projet Studio/);
+  assert.match(component, /makeBlankProductionProject\(`montage-a-b-\$\{Date\.now\(\)\}`, title\)/);
+  assert.match(component, /onClick=\{openNewComparisonDialog\}/);
+  assert.match(component, /Créer le projet actif/);
+});
+
+test("comparison sources are copied and reconnected automatically without a rights gate", async () => {
+  const [component, domain] = await Promise.all([
+    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/domain/video-comparison.ts", import.meta.url), "utf8"),
+  ]);
+  assert.match(component, /Chemin local géré automatiquement/);
+  assert.match(component, /sourceUploadState/);
+  assert.match(component, /api\/capcut\/comparison\/source\?role=/);
+  assert.doesNotMatch(component, /Droits d’usage|Droits documentés|Droits audio|Droits non confirmés/);
+  assert.doesNotMatch(domain, /ComparisonRightsStatus|rightsStatus|Droits|licence/i);
+});
+
 test("the retired CTO analysis is no longer exposed by navigation", async () => {
   const paths = [
     "../app/components/unified-studio-shell.tsx",
@@ -223,6 +257,29 @@ test("the shell exposes contextual actions and a persistent theme toggle", async
   assert.match(sources[9], /Nettoyer la voix/);
   assert.match(sources[10], /Appliquer et vérifier/);
   assert.match(sources[11], /Créer dans CapCut/);
+});
+
+test("Atlas starts empty and never falls back to another project's assets", async () => {
+  const atlas = await readFile(new URL("../app/v4/content-atlas-v4.tsx", import.meta.url), "utf8");
+  assert.match(atlas, /return project\.assets\[index\];/);
+  assert.match(atlas, /const nodes = useMemo\(\(\) => atlasProject\?\.nodes \|\| \[\]/);
+  assert.match(atlas, /const connections = useMemo\(\(\) => atlasProject\?\.connections \|\| \[\]/);
+  assert.match(atlas, /const history = useMemo\(\(\) => atlasProject\?\.history \|\| \[\]/);
+  assert.doesNotMatch(atlas, /atlasCanvasInitialized/);
+  assert.doesNotMatch(atlas, /\?\? fallbackProject/);
+  assert.match(atlas, /isLegacySeededAtlas/);
+  assert.match(atlas, /atlasReset\(\{ projectId: project\.projectId \}\)/);
+});
+
+test("Motion starts empty and scopes persistence to the active project", async () => {
+  const motion = await readFile(new URL("../app/components/motion-studio.tsx", import.meta.url), "utf8");
+  assert.match(motion, /const \[selectedKey, setSelectedKey\] = useState\(""\)/);
+  assert.match(motion, /const \[montage, setMontage\] = useState<string\[\]>\(\[\]\)/);
+  assert.match(motion, /setSelectedKey\(""\)/);
+  assert.match(motion, /if \(projectId\) dispatch\(motionSnapshotHydrateRequested/);
+  assert.match(motion, /if \(!storageReadyRef\.current \|\| !projectId \|\| !selectedKey\) return;/);
+  assert.doesNotMatch(motion, /montage\.length \? montage : \["hook", "chapter", "bar-chart"\]/);
+  assert.match(motion, /Aucune séquence active/);
 });
 
 test("the embedded operations workspace follows the shell theme", async () => {

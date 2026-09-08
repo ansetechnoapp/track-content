@@ -1,6 +1,5 @@
 export type ComparisonLayout = "text-only" | "split" | "source-a-full" | "source-b-full" | "source-a-overlay-on-b-full";
 export type ComparisonUsageStatus = "à étudier" | "étudiée" | "utilisée" | "publiée";
-export type ComparisonRightsStatus = "inconnu" | "à demander" | "autorisé" | "original";
 export type ComparisonConfidence = "inconnue" | "faible" | "moyenne" | "élevée";
 
 export type ComparisonSource = {
@@ -19,7 +18,6 @@ export type ComparisonSource = {
   height: number | null;
   sha256: string;
   usageStatus: ComparisonUsageStatus;
-  rightsStatus: ComparisonRightsStatus;
   notes: string;
 };
 
@@ -44,7 +42,6 @@ export type ComparisonAudio = {
   volume: number;
   fadeInSeconds: number;
   fadeOutSeconds: number;
-  rightsStatus: ComparisonRightsStatus;
   notes: string;
 };
 
@@ -143,8 +140,7 @@ export function defaultComparisonSourceA(): ComparisonSource {
     height: 1024,
     sha256: "",
     usageStatus: "à étudier",
-    rightsStatus: "inconnu",
-    notes: "Source de référence TikTok. Vérifier les droits avant publication.",
+    notes: "Source de référence TikTok.",
   };
 }
 
@@ -165,8 +161,7 @@ export function defaultComparisonSourceB(): ComparisonSource {
     height: 1280,
     sha256: "",
     usageStatus: "à étudier",
-    rightsStatus: "inconnu",
-    notes: "Source de référence TikTok. Vérifier les droits avant publication.",
+    notes: "Source de référence TikTok.",
   };
 }
 
@@ -194,8 +189,7 @@ export function defaultComparisonAudio(): ComparisonAudio {
     volume: 0.75,
     fadeInSeconds: 0.2,
     fadeOutSeconds: 0.5,
-    rightsStatus: "inconnu",
-    notes: "Facultatif. Utiliser une voix personnelle ou une musique dont la licence autorise la publication.",
+    notes: "Facultatif. Utiliser une voix personnelle ou une musique adaptée au montage.",
   };
 }
 
@@ -241,7 +235,6 @@ export function blankComparisonSource(role: "a" | "b"): ComparisonSource {
     height: null,
     sha256: "",
     usageStatus: "à étudier",
-    rightsStatus: "inconnu",
     notes: "",
   };
 }
@@ -304,7 +297,7 @@ export function defaultVideoComparisonProject(): VideoComparisonProject {
     reveal: "La maison A est estimée entre [prix A min] et [prix A max], la maison B entre [prix B min] et [prix B max]. Ton choix change-t-il ?",
     cta: "Écris A ou B en commentaire avant la révélation, puis dis-nous si le prix a changé ton choix.",
     voiceOverNote: "Voix off personnelle uniquement. Les vidéos sources restent muettes pour éviter de superposer deux pistes et de reprendre un audio protégé.",
-    musicNote: "Ajouter dans CapCut une musique de la bibliothèque TikTok ou une piste dont la licence autorise la publication.",
+    musicNote: "Ajouter dans CapCut une musique adaptée au montage.",
     timeline: defaultComparisonTimeline(),
     planStatus: "brouillon",
     updatedAt: new Date().toISOString(),
@@ -334,7 +327,7 @@ export function blankVideoComparisonProject(): VideoComparisonProject {
     reveal: "Présente le résultat de la comparaison entre A et B à partir des données préparées.",
     cta: "Indique ton choix ou ton observation après la révélation.",
     voiceOverNote: "Facultatif. Utiliser une voix personnelle ; les vidéos sources peuvent rester muettes.",
-    musicNote: "Ajouter uniquement une musique dont la licence autorise la publication.",
+    musicNote: "Ajouter uniquement une musique adaptée au montage.",
     timeline: defaults.timeline.map((segment) => ({
       ...segment,
       note: segment.note.replace("révélation du prix", "révélation de la donnée comparative"),
@@ -360,7 +353,6 @@ function source(value: unknown, fallback: ComparisonSource): ComparisonSource {
   const canonical = canonicalizeTikTokUrl(stringValue(value.canonicalUrl, fallback.canonicalUrl));
   const placement = value.placement === "bottom" ? "bottom" : "top";
   const usageStatus: ComparisonUsageStatus = ["à étudier", "étudiée", "utilisée", "publiée"].includes(String(value.usageStatus)) ? value.usageStatus as ComparisonUsageStatus : fallback.usageStatus;
-  const rightsStatus: ComparisonRightsStatus = ["inconnu", "à demander", "autorisé", "original"].includes(String(value.rightsStatus)) ? value.rightsStatus as ComparisonRightsStatus : fallback.rightsStatus;
   return {
     ...fallback,
     sourceId: stringValue(value.sourceId, fallback.sourceId),
@@ -378,7 +370,6 @@ function source(value: unknown, fallback: ComparisonSource): ComparisonSource {
     height: nullableNumber(value.height, fallback.height),
     sha256: stringValue(value.sha256, fallback.sha256),
     usageStatus,
-    rightsStatus,
     notes: stringValue(value.notes, fallback.notes),
   };
 }
@@ -401,7 +392,6 @@ function price(value: unknown, fallback: ComparisonPrice): ComparisonPrice {
 
 function comparisonAudio(value: unknown, fallback: ComparisonAudio): ComparisonAudio {
   if (!isRecord(value)) return fallback;
-  const rightsStatus: ComparisonRightsStatus = ["inconnu", "à demander", "autorisé", "original"].includes(String(value.rightsStatus)) ? value.rightsStatus as ComparisonRightsStatus : fallback.rightsStatus;
   return {
     ...fallback,
     enabled: typeof value.enabled === "boolean" ? value.enabled : fallback.enabled,
@@ -413,7 +403,6 @@ function comparisonAudio(value: unknown, fallback: ComparisonAudio): ComparisonA
     volume: Math.min(1, Math.max(0, nullableNumber(value.volume, fallback.volume) ?? fallback.volume)),
     fadeInSeconds: Math.max(0, nullableNumber(value.fadeInSeconds, fallback.fadeInSeconds) || 0),
     fadeOutSeconds: Math.max(0, nullableNumber(value.fadeOutSeconds, fallback.fadeOutSeconds) || 0),
-    rightsStatus,
     notes: stringValue(value.notes, fallback.notes),
   };
 }
@@ -549,7 +538,6 @@ export function comparisonToCapCutMarkdown(comparison: VideoComparisonProject, p
     `  - Fichier : ${source.fileName}`,
     `  - Chemin indiqué : ${source.localPath}`,
     `  - Statut d’utilisation : ${source.usageStatus}`,
-    `  - Droits : ${source.rightsStatus}`,
   ].join("\n");
   const timeline = comparison.timeline.map((segment) => [
     `- ${segment.startSeconds}–${segment.endSeconds} s · ${segment.layout} · ${segment.caption}`,

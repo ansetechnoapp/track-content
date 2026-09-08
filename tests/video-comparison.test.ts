@@ -59,6 +59,9 @@ test("la fiche est sérialisable et produit un plan CapCut copiable", () => {
   const parsed = parseVideoComparisonProject(JSON.parse(JSON.stringify(original)));
   assert.ok(parsed);
   const markdown = comparisonToCapCutMarkdown(parsed, "Comparatif test");
+  assert.equal("rightsStatus" in parsed.sourceA, false);
+  assert.equal("rightsStatus" in parsed.audio, false);
+  assert.doesNotMatch(markdown, /Droits|licence/i);
   assert.match(markdown, /A en haut/);
   assert.match(markdown, /Contrôles après création automatique/);
   assert.match(markdown, /7669927547811024141/);

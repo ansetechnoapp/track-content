@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { makeBlankProductionProject, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
+import { archiveAfterCapCutDeletion, linkedCapCutDraftIds, makeBlankProductionProject, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
 import {
   parseStudioSearch,
   readStudioSession,
@@ -23,6 +23,7 @@ import {
 } from "../store/studio-slice";
 import { selectProjects, selectThoughtTrees, selectWorkspaceHydrated, selectWorkspacePhase } from "../store/workspace-slice";
 import { flushWorkspaceDocument, saveProject, upsertProject } from "../store/workspace-thunks";
+import { useCapcutProjectsQuery } from "../store/api";
 import ProductionSyncStatus from "./production-sync-status";
 import StudioProjectManager from "./studio-project-manager";
 
@@ -131,7 +132,7 @@ const TOOL_OPTIONS: Array<{ key: StudioTool; label: string; detail: string }> = 
   { key: "captures", label: "Capture vidéo source", detail: "Importer et documenter une source" },
   { key: "voice", label: "Nettoyage voix off", detail: "Préparer une narration claire" },
   { key: "capcut", label: "Transitions CapCut", detail: "Auditer et appliquer les transitions" },
-  { key: "comparison", label: "Assembler deux vidéos", detail: "Créer une séquence A/B paramétrable" },
+  { key: "comparison", label: "Assembler Vidéo A + Vidéo B", detail: "Préparer un montage à partir de deux vidéos" },
 ];
 
 type SidebarStatusTone = "local" | "saving" | "offline" | "conflict" | "remote";
@@ -273,12 +274,19 @@ export default function UnifiedStudioShell() {
   const [toolsOpen, setToolsOpen] = useState(initialRoute.environment === "tools");
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
+  const [capcutDeletionNotice, setCapcutDeletionNotice] = useState("");
   const pendingStudioProjectsRef = useRef(new Map<string, ContentProductionProject>());
+  const capcutDeletionInFlightRef = useRef(new Set<string>());
+  const { data: capcutInventory } = useCapcutProjectsQuery(undefined, {
+    skip: !hydrated,
+    pollingInterval: hydrated ? 30000 : 0,
+    refetchOnFocus: true,
+  });
 
   const activeProject = useMemo(() => {
     const requested = projects.find((item) => item.projectId === route.projectId);
     if (route.projectId) return requested;
-    return projects.find((item) => !item.archivedAt) || projects[0];
+    return projects.find((item) => !item.archivedAt);
   }, [route.projectId, projects]);
   const requestedProjectMissing = hydrated && Boolean(route.projectId) && !activeProject;
   const activeProjectId = requestedProjectMissing ? "" : activeProject?.projectId || route.projectId;
@@ -294,6 +302,64 @@ export default function UnifiedStudioShell() {
   const assetCount = activeProject?.assets.length || 0;
   const activeSurface = route.environment === "tools" ? `tool:${route.tool}` : route.environment;
   const activeSurfaceClass = `studio-contextbar-active-${activeSurface.replace(":", "-")}`;
+
+  useEffect(() => {
+    if (!hydrated || !capcutInventory?.inventoryReady || !capcutInventory.projects.length && !projects.some((project) => linkedCapCutDraftIds(project).length)) return;
+    const availableDraftIds = new Set(capcutInventory.projects.map((project) => project.draftId));
+    const candidates = projects.filter((project) => {
+      if (project.archivedAt) return false;
+      const linkedIds = linkedCapCutDraftIds(project);
+      return linkedIds.some((draftId) => !availableDraftIds.has(draftId));
+    });
+    if (!candidates.length) return;
+    const candidateIds = new Set(candidates.map((project) => project.projectId));
+    let cancelled = false;
+    const reconcileDeletedCapCutProjects = async () => {
+      const archivedTitles: string[] = [];
+      for (const project of candidates) {
+        if (cancelled || capcutDeletionInFlightRef.current.has(project.projectId)) continue;
+        const missingDraftId = linkedCapCutDraftIds(project).find((draftId) => !availableDraftIds.has(draftId));
+        if (!missingDraftId) continue;
+        capcutDeletionInFlightRef.current.add(project.projectId);
+        try {
+          const archived = archiveAfterCapCutDeletion(project, missingDraftId, new Date().toISOString());
+          if (!archived) continue;
+          await dispatch(saveProject(archived)).unwrap();
+          await dispatch(flushWorkspaceDocument({ kind: "project", id: project.projectId })).unwrap();
+          archivedTitles.push(project.title);
+          if (route.projectId === project.projectId) {
+            const replacement = projects.find((item) => !item.archivedAt && !candidateIds.has(item.projectId));
+            const nextRoute = {
+              ...route,
+              projectId: replacement?.projectId || "",
+              ideaId: replacement?.origin?.ideaId || "",
+              capcutDraftId: "",
+              capcutMediaId: "",
+            };
+            dispatch(routeChanged(nextRoute));
+            window.history.replaceState(null, "", studioHref(nextRoute));
+          }
+        } catch {
+          // Keep the project visible locally if the authoritative Studio save
+          // failed; the next inventory refresh will retry the reconciliation.
+        } finally {
+          capcutDeletionInFlightRef.current.delete(project.projectId);
+        }
+      }
+      if (!cancelled && archivedTitles.length) {
+        setCapcutDeletionNotice(
+          archivedTitles.length === 1
+            ? `« ${archivedTitles[0]} » a été archivé après sa suppression dans CapCut.`
+            : `${archivedTitles.length} projets ont été archivés après leur suppression dans CapCut.`,
+        );
+        window.setTimeout(() => setCapcutDeletionNotice(""), 7000);
+      }
+    };
+    void reconcileDeletedCapCutProjects();
+    return () => {
+      cancelled = true;
+    };
+  }, [capcutInventory, dispatch, hydrated, projects, route]);
 
   useEffect(() => {
     dispatch(routeHydrated(initialRoute));
@@ -399,10 +465,11 @@ export default function UnifiedStudioShell() {
   function selectProject(projectId: string) {
     const project = projects.find((item) => item.projectId === projectId);
     setProjectManagerOpen(false);
+    const linkedCapcutDraftId = project?.capcutDrafts?.[0]?.draftId || "";
     navigate({
       projectId,
       ideaId: project?.origin?.ideaId || "",
-      capcutDraftId: "",
+      capcutDraftId: linkedCapcutDraftId,
       capcutMediaId: "",
     });
   }
@@ -509,24 +576,6 @@ export default function UnifiedStudioShell() {
     return baseId;
   }
 
-  async function renameStudioProject(title: string, explicitProjectId = "") {
-    const targetProjectId = explicitProjectId || route.projectId;
-    if (!targetProjectId) throw new Error("Aucun projet studio actif à renommer.");
-    const knownProjects = [...projects];
-    for (const pending of pendingStudioProjectsRef.current.values()) {
-      if (!knownProjects.some((project) => project.projectId === pending.projectId)) knownProjects.push(pending);
-    }
-    const target = knownProjects.find((project) => project.projectId === targetProjectId);
-    if (!target) throw new Error("Le projet studio cible est introuvable.");
-    const nextTitle = title.trim();
-    if (!nextTitle || nextTitle.length > 120) throw new Error("Le titre studio doit contenir entre 1 et 120 caractères.");
-    if (nextTitle !== target.title && (target.capcutDrafts.length > 0 || target.comparison?.capcutDraftId)) {
-      throw new Error("Le projet Studio est déjà lié à CapCut. Détachez explicitement le lien avant de le renommer.");
-    }
-    await dispatch(saveProject({ ...target, title: nextTitle, updatedAt: new Date().toISOString() })).unwrap();
-    await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProjectId })).unwrap();
-  }
-
   function renderTool(tool: StudioTool) {
     switch (tool) {
       case "speech":
@@ -542,7 +591,6 @@ export default function UnifiedStudioShell() {
           onLinkDraft={linkCapcutDraft}
           onUnlinkDraft={unlinkCapcutDraft}
           onCreateStudioProject={createStudioProjectFromVideo}
-          onRenameStudioProject={renameStudioProject}
         />;
       case "captures":
         return <VideoCapture key={`captures:${activeProjectId || "global"}`} embedded />;
@@ -713,6 +761,7 @@ export default function UnifiedStudioShell() {
               <span className="studio-project-launcher-chevron" aria-hidden="true">⌄</span>
             </button>
             {localStatus.tone === "remote" ? <span className="studio-sync-status studio-sync-remote"><i />Source distante à vérifier</span> : null}
+            {capcutDeletionNotice ? <span className="studio-sync-status studio-sync-capcut-deletion" role="status"><i />{capcutDeletionNotice}</span> : null}
             <ProductionSyncStatus compact inline />
             <button
               type="button"

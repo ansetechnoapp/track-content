@@ -1088,6 +1088,30 @@ export async function importComparisonSource(file, role) {
   return importComparisonAsset(file, role, `source-${role}.mp4`);
 }
 
+export async function findLatestComparisonSource(role, fileName = "") {
+  const normalizedRole = String(role || "");
+  if (!/^(a|b)$/.test(normalizedRole)) throw new Error("Rôle de source invalide.");
+  const directory = path.join(COMPARISON_MEDIA_ROOT, normalizedRole);
+  let entries = [];
+  try { entries = await readdir(directory, { withFileTypes: true }); } catch { return null; }
+  const requestedName = String(fileName || "").replace(/[^a-zA-Z0-9._-]+/g, "-");
+  const videoEntries = entries
+    .filter((entry) => entry.isFile() && /\.(mp4|mov|m4v|avi|mkv|webm|mpeg|mpg|wmv|ts)$/i.test(entry.name))
+  const matchingEntries = videoEntries.filter((entry) => !requestedName || entry.name.endsWith(`-${requestedName}`) || entry.name === requestedName);
+  const candidates = matchingEntries.length ? matchingEntries : videoEntries;
+  const withStats = await Promise.all(candidates.map(async (entry) => {
+    const candidatePath = path.join(directory, entry.name);
+    try { return { entry, candidatePath, stats: await stat(candidatePath) }; } catch { return null; }
+  }));
+  const selected = withStats.filter(Boolean).sort((left, right) => right.stats.mtimeMs - left.stats.mtimeMs)[0];
+  if (!selected) return null;
+  return {
+    path: selected.candidatePath,
+    fileName: selected.entry.name.replace(/^\d+-/, "") || selected.entry.name,
+    size: selected.stats.size,
+  };
+}
+
 async function importComparisonAsset(file, role, fallbackName) {
   const originalName = String(file.name || fallbackName).replace(/[^a-zA-Z0-9._-]+/g, "-");
   const targetDirectory = path.join(COMPARISON_MEDIA_ROOT, role);

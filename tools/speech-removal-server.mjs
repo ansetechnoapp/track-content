@@ -19,9 +19,9 @@ import { detectVisibleHumanSegments, visualHumanStatus } from "./visual-human-de
 import { buildCompactSrt, buildHandoffReadme, createZip } from "./handoff-export.mjs";
 import { buildPremiereEdl, buildPremiereXml } from "./premiere-handoff-export.mjs";
 import { buildOtioTimeline, buildTimelineDecisions, buildTimelineManifest, OTIO_TIMELINE_VERSION } from "./otio-timeline.mjs";
-import { capcutProjectSummary, discoverCapcutProjects, findCapcutMedia, mapSourceRangesToTimelines, matchSourceToCapcut, normalizePath } from "./capcut-project-service.mjs";
+import { capcutProjectSummary, defaultCapcutRoots, discoverCapcutProjects, findCapcutMedia, mapSourceRangesToTimelines, matchSourceToCapcut, normalizePath } from "./capcut-project-service.mjs";
 import { inspectCapcutProject, resolveCapcutCutPreview, summarizeCapcutControlAudit } from "./capcut-control-service.mjs";
-import { cloneSpeechCapcutProject, createComparisonCapcutProject, createSpeechCapcutProject, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
+import { cloneSpeechCapcutProject, createComparisonCapcutProject, createSpeechCapcutProject, findLatestComparisonSource, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
 
 const PORT = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
@@ -1236,7 +1236,16 @@ async function capcutControlProjects() {
   // Keep the picker fast. A full audit hashes every timeline mirror and checks
   // the CapCut process; that work belongs to /audit for the selected project.
   const summaries = await Promise.all(projects.map(capcutSpeechSummary));
-  return Response.json({ projects: summaries, defaultProject: summaries[0]?.projectPath || "" });
+  // An empty list is only actionable when at least one configured CapCut root
+  // exists. This prevents a temporary/unconfigured local service from being
+  // interpreted as an external deletion by the Studio reconciliation.
+  const inventoryReady = defaultCapcutRoots().some((root) => existsSync(root));
+  return Response.json({
+    projects: summaries,
+    defaultProject: summaries[0]?.projectPath || "",
+    inventoryReady,
+    checkedAt: new Date().toISOString(),
+  });
 }
 
 async function capcutSpeechStateResponse(draftId) {
@@ -1646,9 +1655,24 @@ async function importCapcutComparisonSource(request) {
   const role = String(formData.get("role") || "");
   validateUploadedVideo(uploaded);
   if (uploaded.size === 0) throw new HttpError("La vidéo sélectionnée est vide.", 400);
-  const imported = await importComparisonSource(uploaded, role);
+  let imported = null;
+  try {
+    imported = await importComparisonSource(uploaded, role);
+    const media = await inspectMedia(imported.path, resolveFfmpegCommand());
+    if (!media.hasVideo || !media.duration) throw new HttpError("La vidéo importée ne peut pas être décodée ou sa durée est introuvable.", 422);
+    return Response.json({ source: { ...imported, durationSeconds: media.duration, width: media.width, height: media.height, hasAudio: media.hasAudio } });
+  } catch (error) {
+    if (imported?.path) await rm(imported.path, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function findCapcutComparisonSource(requestUrl) {
+  const role = requestUrl.searchParams.get("role") || "";
+  const imported = await findLatestComparisonSource(role, requestUrl.searchParams.get("fileName") || "");
+  if (!imported) throw new HttpError("Aucun fichier local copié ne correspond à cette source.", 404);
   const media = await inspectMedia(imported.path, resolveFfmpegCommand());
-  if (!media.hasVideo || !media.duration) throw new HttpError("La vidéo importée ne peut pas être décodée ou sa durée est introuvable.", 422);
+  if (!media.hasVideo || !media.duration) throw new HttpError("Le fichier local retrouvé ne peut pas être décodé.", 422);
   return Response.json({ source: { ...imported, durationSeconds: media.duration, width: media.width, height: media.height, hasAudio: media.hasAudio } });
 }
 
@@ -2943,6 +2967,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "POST" && capcutControlActionMatch && capcutControlActionMatch[1] === "apply") result = await capcutControlApply(webRequest);
     else if (request.method === "POST" && capcutControlActionMatch && capcutControlActionMatch[1] === "remove-all") result = await capcutControlRemoveAll(webRequest);
     else if (request.method === "POST" && capcutControlActionMatch && capcutControlActionMatch[1] === "restore") result = await capcutControlRestore(webRequest);
+    else if (request.method === "GET" && capcutComparisonActionMatch && capcutComparisonActionMatch[1] === "source") result = await findCapcutComparisonSource(requestUrl);
     else if (request.method === "POST" && capcutComparisonActionMatch && capcutComparisonActionMatch[1] === "source") result = await importCapcutComparisonSource(webRequest);
     else if (request.method === "POST" && capcutComparisonActionMatch && capcutComparisonActionMatch[1] === "audio") result = await importCapcutComparisonAudio(webRequest);
     else if (request.method === "POST" && capcutComparisonActionMatch && capcutComparisonActionMatch[1] === "intro-motion") result = await importCapcutComparisonIntroMotion(webRequest);

@@ -69,6 +69,71 @@ export type CapCutDraftLink = {
   relation: "created" | "linked";
 };
 
+/**
+ * Return every CapCut draft id still referenced by a Studio project. The
+ * comparison field is included for compatibility with projects created
+ * before `capcutDrafts` became canonical.
+ */
+export function linkedCapCutDraftIds(project: Pick<ContentProductionProject, "capcutDrafts" | "comparison">): string[] {
+  return [...new Set([
+    ...(Array.isArray(project.capcutDrafts) ? project.capcutDrafts.map((draft) => String(draft.draftId || "").trim()) : []),
+    String(project.comparison?.capcutDraftId || "").trim(),
+  ].filter(Boolean))];
+}
+
+/**
+ * Remove one external CapCut reference without changing the Studio content.
+ * This is deliberately a pure operation so both the UI reconciliation and
+ * tests use the same cleanup rules.
+ */
+export function detachCapCutDraft(project: ContentProductionProject, draftId: string): ContentProductionProject {
+  const requested = String(draftId || "").trim();
+  const comparison = project.comparison?.capcutDraftId === requested
+    ? {
+        ...project.comparison,
+        planStatus: "brouillon" as const,
+        capcutProjectPath: "",
+        capcutDraftId: "",
+        capcutCreatedAt: "",
+        capcutTimelineProfile: undefined,
+      }
+    : project.comparison;
+  return {
+    ...project,
+    capcutDrafts: project.capcutDrafts.filter((draft) => draft.draftId !== requested),
+    comparison,
+  };
+}
+
+/**
+ * External deletion means the Studio dossier is no longer an active project,
+ * but it remains recoverable from Archives. No new CapCut link is inferred.
+ */
+export function archiveAfterCapCutDeletion(project: ContentProductionProject, draftId: string, archivedAt: string): ContentProductionProject | null {
+  if (!linkedCapCutDraftIds(project).includes(String(draftId || "").trim())) return null;
+  const detached = detachCapCutDraft(project, draftId);
+  // A valid project has one link, but clear the complete relationship on an
+  // externally deleted project so malformed legacy metadata cannot survive in
+  // Archives and later recreate a stale CapCut association.
+  const comparison = detached.comparison?.capcutDraftId
+    ? {
+        ...detached.comparison,
+        planStatus: "brouillon" as const,
+        capcutProjectPath: "",
+        capcutDraftId: "",
+        capcutCreatedAt: "",
+        capcutTimelineProfile: undefined,
+      }
+    : detached.comparison;
+  return {
+    ...detached,
+    capcutDrafts: [],
+    comparison,
+    archivedAt,
+    updatedAt: archivedAt,
+  };
+}
+
 export type ContentProductionProject = {
   schemaVersion: 3;
   revision: number;

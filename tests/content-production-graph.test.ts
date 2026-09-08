@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { capCutDraftLinkInvariantError, makeBlankProductionProject, makeDefaultProductionProject, parseContentProductionProject } from "../app/domain/content-production.ts";
+import { archiveAfterCapCutDeletion, capCutDraftLinkInvariantError, detachCapCutDraft, linkedCapCutDraftIds, makeBlankProductionProject, makeDefaultProductionProject, parseContentProductionProject } from "../app/domain/content-production.ts";
 import { blankVideoComparisonProject, COMPARISON_TIMELINE_PROFILE } from "../app/domain/video-comparison.ts";
 
 test("production graph preserves one-to-many and many-to-one connections", () => {
@@ -164,6 +164,33 @@ test("project parser preserves valid archive timestamps and ignores invalid ones
 
   assert.equal(archived?.archivedAt, "2026-08-30T12:00:00.000Z");
   assert.equal(active?.archivedAt, null);
+});
+
+test("external CapCut deletion detaches every reference and archives the Studio project", () => {
+  const project = makeBlankProductionProject("external-delete", "Projet supprimé dans CapCut");
+  const linked = {
+    ...project,
+    capcutDrafts: [{ draftId: "draft-deleted", label: project.title, linkedAt: "2026-09-08T08:00:00.000Z", relation: "created" as const }],
+    comparison: {
+      ...blankVideoComparisonProject(),
+      capcutDraftId: "draft-deleted",
+      capcutProjectPath: "C:\\CapCut\\draft-deleted",
+      capcutCreatedAt: "2026-09-08T08:00:00.000Z",
+      capcutTimelineProfile: COMPARISON_TIMELINE_PROFILE,
+      planStatus: "monté dans CapCut" as const,
+    },
+  };
+
+  assert.deepEqual(linkedCapCutDraftIds(linked), ["draft-deleted"]);
+  const detached = detachCapCutDraft(linked, "draft-deleted");
+  assert.deepEqual(detached.capcutDrafts, []);
+  assert.equal(detached.comparison?.capcutDraftId, "");
+  assert.equal(detached.comparison?.capcutProjectPath, "");
+  assert.equal(archiveAfterCapCutDeletion(linked, "unknown", "2026-09-08T09:00:00.000Z"), null);
+  const archived = archiveAfterCapCutDeletion(linked, "draft-deleted", "2026-09-08T09:00:00.000Z");
+  assert.equal(archived?.archivedAt, "2026-09-08T09:00:00.000Z");
+  assert.equal(archived?.updatedAt, "2026-09-08T09:00:00.000Z");
+  assert.deepEqual(archived?.capcutDrafts, []);
 });
 
 test("existing project preserves its chosen PNG files instead of silently replacing them", () => {

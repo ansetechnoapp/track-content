@@ -139,6 +139,223 @@ type CapCutLibraryResponse = {
   defaultProject?: string;
 };
 
+type CapCutProjectFilter = "all" | "modified" | "untouched";
+
+type CapCutProjectSelectorProps = {
+  visibleProjects: CapCutSpeechSummary[];
+  loading: boolean;
+  error: string | null;
+  query: string;
+  filter: CapCutProjectFilter;
+  selectedProjectId: string | null;
+  selectedProject: CapCutSpeechSummary | null;
+  studioProjectId: string;
+  studioProjectTitle: string;
+  linkedDraft: CapCutDraftLink | null;
+  linkingDraft: boolean;
+  openRequest: number;
+  onQueryChange: (value: string) => void;
+  onFilterChange: (value: CapCutProjectFilter) => void;
+  onRefresh: () => void;
+  onRetry: () => void;
+  onSelectProject: (draftId: string) => void;
+  onLinkCurrentDraft?: () => Promise<void>;
+  onUnlinkCurrentDraft?: () => Promise<void>;
+  standalone?: boolean;
+};
+
+function CapCutProjectSelector({
+  visibleProjects,
+  loading,
+  error,
+  query,
+  filter,
+  selectedProjectId,
+  selectedProject,
+  studioProjectId,
+  studioProjectTitle,
+  linkedDraft,
+  linkingDraft,
+  openRequest,
+  onQueryChange,
+  onFilterChange,
+  onRefresh,
+  onRetry,
+  onSelectProject,
+  onLinkCurrentDraft,
+  onUnlinkCurrentDraft,
+  standalone = false,
+}: CapCutProjectSelectorProps) {
+  const [open, setOpen] = useState(false);
+  const selectorRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    function handlePointerDown(event: PointerEvent) {
+      if (!(event.target instanceof Node) || selectorRef.current?.contains(event.target)) return;
+      setOpen(false);
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (openRequest <= 0) return;
+    const timer = window.setTimeout(() => setOpen(true), 0);
+    return () => window.clearTimeout(timer);
+  }, [openRequest]);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  const project = selectedProject;
+  const linkedDraftId = linkedDraft?.draftId || "";
+  const linkedToStudio = Boolean(project && project.draftId === linkedDraftId);
+  const linkedTitleMismatch = Boolean(linkedToStudio && studioProjectId && project && project.name !== studioProjectTitle);
+  const studioAlreadyLinked = Boolean(project && linkedDraftId && !linkedToStudio);
+  const titleMismatch = Boolean(studioProjectId && project && !linkedToStudio && project.name !== studioProjectTitle);
+  const triggerTitle = linkedToStudio
+    ? project?.name || linkedDraft?.label || "Projet CapCut lié"
+    : project?.name || "Aucun projet CapCut lié";
+  const triggerLabel = linkedToStudio ? "PROJET CAPCUT LIÉ" : project ? "SOURCE CAPCUT" : "CAPCUT DU PROJET ACTIF";
+  const triggerMeta = linkedToStudio
+    ? "Résultat du projet Studio actif"
+    : loading
+      ? "Détection des projets locaux…"
+      : project
+        ? `${visibleProjects.length} affiché${visibleProjects.length > 1 ? "s" : ""} · source sélectionnée`
+        : studioProjectId
+          ? "Aucun résultat lié · sélectionne une source"
+          : "Aucun projet Studio actif";
+
+  function selectProject(draftId: string) {
+    setOpen(false);
+    onSelectProject(draftId);
+  }
+
+  return (
+    <div ref={selectorRef} className={`ccs-project-selector ${standalone ? "is-standalone" : ""}`}>
+      <button
+        type="button"
+        className="ccs-project-selector-trigger"
+        onClick={() => setOpen((current) => !current)}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls="ccs-capcut-project-selector-panel"
+      >
+        <span className="ccs-project-selector-trigger-copy">
+          <small>{triggerLabel}</small>
+          <strong title={triggerTitle}>{triggerTitle}</strong>
+          <span>{triggerMeta}</span>
+        </span>
+        <span className="ccs-project-selector-chevron" aria-hidden="true">⌄</span>
+      </button>
+
+      {open ? (
+        <div id="ccs-capcut-project-selector-panel" className="ccs-project-selector-panel" role="dialog" aria-label="Sélectionner un projet CapCut">
+          <div className="ccs-project-selector-heading">
+            <div>
+              <strong>Source et résultat CapCut</strong>
+              <small>{studioProjectId ? `Destination Studio : ${studioProjectTitle || studioProjectId}` : "Aucun projet Studio actif"}</small>
+            </div>
+            <button type="button" className="ccs-project-selector-refresh" onClick={onRefresh} disabled={loading} aria-label="Actualiser les projets CapCut">↻</button>
+          </div>
+
+          <div className={`ccs-project-selector-destination ${linkedDraftId ? "has-link" : "is-empty"}`}>
+            <span className="ccs-project-selector-destination-kicker">RÉSULTAT DU PROJET ACTIF</span>
+            <strong>{linkedDraft?.label || "Aucun projet CapCut lié"}</strong>
+            <small>{linkedDraftId ? "Ce projet est la cible persistante du projet Studio actif." : "Le résultat sera créé après l’analyse et lié explicitement à ce projet Studio."}</small>
+          </div>
+
+          <div className="ccs-project-selector-source-heading">
+            <strong>Choisir une source CapCut</strong>
+            <small>Une source existante reste protégée ; elle ne devient pas automatiquement le résultat.</small>
+          </div>
+
+          <label className="ccs-project-selector-search">
+            <span>Rechercher un projet</span>
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={query}
+              onChange={(event) => onQueryChange(event.target.value)}
+              placeholder="Nom, chemin ou identifiant…"
+            />
+          </label>
+
+          <div className="ccs-project-selector-filters" role="group" aria-label="Filtrer les projets CapCut">
+            {([[
+              "all",
+              "Tous",
+            ], [
+              "modified",
+              "Traités",
+            ], [
+              "untouched",
+              "Non traités",
+            ]] as Array<[CapCutProjectFilter, string]>).map(([value, label]) => (
+              <button key={value} type="button" className={filter === value ? "active" : ""} aria-pressed={filter === value} onClick={() => onFilterChange(value)}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {error ? <p className="ccs-project-selector-error" role="status">{error} <button type="button" onClick={onRetry}>Réessayer</button></p> : null}
+
+          <div className="ccs-project-selector-list" aria-live="polite">
+            {loading ? <p className="ccs-project-selector-empty">Recherche des projets CapCut locaux…</p> : !visibleProjects.length ? <p className="ccs-project-selector-empty">Aucun projet ne correspond à cette recherche.</p> : visibleProjects.map((project) => {
+              const selected = selectedProjectId === project.draftId;
+              const treated = project.speechStatus === "modified";
+              return (
+                <button
+                  key={project.draftId || project.projectPath}
+                  type="button"
+                  className={`ccs-project-selector-option ${selected ? "selected" : ""}`}
+                  onClick={() => project.draftId ? selectProject(project.draftId) : undefined}
+                  aria-label={selected ? "Projet sélectionné" : `Sélectionner ce projet : ${project.name}`}
+                  aria-pressed={selected}
+                >
+                  <span className="ccs-project-selector-option-mark" aria-hidden="true">{selected ? "✓" : "◦"}</span>
+                  <span className="ccs-project-selector-option-copy">
+                    <strong title={project.name}>{project.name}</strong>
+                    <small>{formatDuration(Number(project.duration || 0))} · {project.tracks?.length || 0} piste{project.tracks?.length === 1 ? "" : "s"} · {project.fps || 30} fps</small>
+                  </span>
+                  <span className={`ccs-project-selector-option-status ${project.draftId === linkedDraftId ? "linked" : treated ? "treated" : ""}`}>{project.draftId === linkedDraftId ? "LIÉ AU STUDIO ACTIF" : treated ? "TRAITÉ PAR PAROLES & HUMAINS" : "À traiter"}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedProject ? (
+            <div className="ccs-project-selector-selection">
+              <span><strong>{linkedToStudio ? "Résultat sélectionné :" : "Source sélectionnée :"}</strong> {selectedProject.name}</span>
+              {studioProjectId && linkedToStudio ? <span className="is-success">Projet CapCut lié au Studio actif. Une liaison ne supprime jamais le projet CapCut.</span> : null}
+              {studioProjectId && !linkedToStudio ? <span className="is-source">Cette sélection sert de source. L’automatisation créera une copie protégée pour le résultat du projet Studio actif.</span> : null}
+              {!studioProjectId ? <span className="is-warning">Aucun projet studio actif : la liaison sera disponible après sa sélection.</span> : null}
+              {linkedTitleMismatch ? <span className="is-warning">Le titre CapCut a changé : liaison à corriger.</span> : null}
+              {titleMismatch ? <span className="is-warning">Titre différent : liaison directe bloquée. La sélection peut seulement servir de source pour une copie protégée.</span> : null}
+              {studioAlreadyLinked ? <span className="is-warning">Ce projet Studio est déjà lié à un autre projet CapCut.</span> : null}
+              {studioProjectId && !linkedToStudio && !studioAlreadyLinked && !titleMismatch && onLinkCurrentDraft ? <button type="button" className="ccs-link-button" disabled={linkingDraft} onClick={() => void onLinkCurrentDraft()}>{linkingDraft ? "Liaison…" : "Lier au projet studio"}</button> : null}
+              {linkedToStudio && onUnlinkCurrentDraft ? <button type="button" className="ccs-link-button is-secondary" disabled={linkingDraft} onClick={() => void onUnlinkCurrentDraft()}>{linkingDraft ? "Détachement…" : "Détacher du projet studio"}</button> : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 type CapCutOperationResult = {
   operation?: CapCutWriteMode;
   operationId?: string;
@@ -214,7 +431,6 @@ type CapCutSpeechStudioProps = {
   onLinkDraft?: (draftId: string, label: string, relation: CapCutDraftLink["relation"], studioProjectId?: string, explicitStudioTitle?: string) => Promise<void>;
   onUnlinkDraft?: (draftId: string) => Promise<void>;
   onCreateStudioProject?: (title: string) => Promise<string>;
-  onRenameStudioProject?: (title: string, studioProjectId?: string) => Promise<void>;
 };
 
 export default function CapCutSpeechStudio({
@@ -229,7 +445,6 @@ export default function CapCutSpeechStudio({
   onLinkDraft,
   onUnlinkDraft,
   onCreateStudioProject,
-  onRenameStudioProject,
 }: CapCutSpeechStudioProps = {}) {
   const projectRequestRef = useRef(0);
   const uploadAbortRef = useRef<AbortController | null>(null);
@@ -256,6 +471,7 @@ export default function CapCutSpeechStudio({
   const [sourceVideoError, setSourceVideoError] = useState(false);
   const [capcutLibraryLoading, setCapcutLibraryLoading] = useState(true);
   const [capcutLibraryError, setCapcutLibraryError] = useState<string | null>(null);
+  const [projectSelectorOpenRequest, setProjectSelectorOpenRequest] = useState(0);
   const [projectQuery, setProjectQuery] = useState("");
   const [speechFilter, setSpeechFilter] = useState<"all" | "modified" | "untouched">("all");
   const [message, setMessage] = useState<string | null>(null);
@@ -328,6 +544,8 @@ export default function CapCutSpeechStudio({
               : analysisSession ? "session-uploaded"
                 : selectedMediaId ? "media-selected"
                   : projectId ? "draft-selected" : "idle";
+  const linkedDraft = linkedDrafts[0] || null;
+  const linkedDraftId = linkedDraft?.draftId || "";
 
   useEffect(() => () => {
     if (sourceUrl?.startsWith("blob:")) URL.revokeObjectURL(sourceUrl);
@@ -342,14 +560,18 @@ export default function CapCutSpeechStudio({
   }, [initialCapcutDraftId]);
 
   useEffect(() => {
+    if (linkedDraftId && projectId !== linkedDraftId) {
+      void openProject(linkedDraftId, false);
+      return;
+    }
     if (studioProjectRef.current === studioProjectId) return;
     studioProjectRef.current = studioProjectId;
     if (!studioProjectId || !projectId) return;
-    if (!linkedDrafts.some((draft) => draft.draftId === projectId) && studioComparisonDraftId !== projectId) startNewProject();
-  // A studio project switch must never carry a CapCut draft or media selection
-  // into another studio project unless the link is explicit.
+    if (!studioComparisonDraftId || studioComparisonDraftId !== projectId) startNewProject();
+  // A Studio project switch follows its persisted CapCut result by draftId.
+  // A source selected manually is cleared when the destination changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studioProjectId]);
+  }, [linkedDraftId, studioProjectId, studioComparisonDraftId]);
 
   const speechDuration = useMemo(() => segments.reduce((sum, segment) => sum + segment.end - segment.start, 0), [segments]);
   const splitPoints = useMemo(() => [...new Set(segments.flatMap((segment) => [segment.start, segment.end]).map((point) => point.toFixed(3)))].map(Number).sort((a, b) => a - b), [segments]);
@@ -363,6 +585,10 @@ export default function CapCutSpeechStudio({
       return matchesQuery && matchesFilter;
     });
   }, [capcutProjects, projectQuery, speechFilter]);
+  const selectedCapcutProject = useMemo(
+    () => capcutProjects.find((project) => project.draftId === projectId) || null,
+    [capcutProjects, projectId],
+  );
   const capcutOriginalSeconds = (capcutAutomationResult?.original_duration_us || 0) / 1_000_000;
   const capcutNewSeconds = (capcutAutomationResult?.new_duration_us || 0) / 1_000_000;
   const capcutIsSeparate = capcutAutomationResult?.operation === "separate";
@@ -472,6 +698,8 @@ export default function CapCutSpeechStudio({
   }
 
   function startNewProject() {
+    const hasWorkInProgress = Boolean(projectId || analysisSession || analysis || file || selectedMediaId);
+    if (hasWorkInProgress && !window.confirm("Recommencer l’opération va quitter la source et l’analyse actuellement affichées. Les projets CapCut déjà créés restent conservés. Continuer ?")) return;
     projectRequestRef.current += 1;
     uploadAbortRef.current?.abort();
     stateRevisionRef.current = 0;
@@ -493,7 +721,7 @@ export default function CapCutSpeechStudio({
     setSourceDuration(0);
     setSourceVideoError(false);
     setAnalysisState("idle");
-    setMessage("Choisis un projet CapCut et une vidéo précise, ou importe un rush pour ouvrir une session temporaire.");
+    setMessage("Choisis une source CapCut existante ou importe une vidéo pour préparer le résultat du projet Studio actif.");
     setError(null);
   }
 
@@ -775,6 +1003,7 @@ export default function CapCutSpeechStudio({
   }
 
   function workingCopyTitle() {
+    if (studioProjectId && studioProjectTitle.trim()) return studioProjectTitle.trim();
     const sourceTitle = (capcutMatch?.name || activeProject?.projectName || projectName || "Projet CapCut").trim();
     const suffix = " · Copie Paroles & humains";
     return `${sourceTitle.slice(0, Math.max(1, 120 - suffix.length)).trimEnd()}${suffix}`;
@@ -800,12 +1029,6 @@ export default function CapCutSpeechStudio({
     }
     if (automationInFlightRef.current) return;
     const requestedMode = capcutWriteMode;
-    const mustRenameStudio = Boolean(studioProjectId && studioProjectTitle !== title);
-    if (mustRenameStudio && !onRenameStudioProject) {
-      setError("Le projet Studio doit être renommé explicitement avant de créer la copie CapCut.");
-      return;
-    }
-    if (mustRenameStudio && !window.confirm(`Le projet Studio « ${studioProjectTitle} » sera renommé « ${title} » pour identifier la copie de travail. Le projet CapCut original restera intact. Continuer ?`)) return;
     automationInFlightRef.current = true;
     setProjectState("creating");
     setCapcutWriteMode(requestedMode);
@@ -865,7 +1088,6 @@ export default function CapCutSpeechStudio({
       setProjectState("ready");
       setCapcutAutomationState("applied");
 
-      if (mustRenameStudio) await onRenameStudioProject!(title, studioProjectId);
       if (studioProjectId && onLinkDraft) {
         await onLinkDraft(copyDraftId, title, "created", studioProjectId, title);
       } else if (!studioProjectId && onCreateStudioProject && onLinkDraft) {
@@ -912,49 +1134,60 @@ export default function CapCutSpeechStudio({
     }
   }
 
+  const projectSelector = (
+    <CapCutProjectSelector
+      visibleProjects={visibleCapcutProjects}
+      loading={capcutLibraryLoading}
+      error={capcutLibraryError}
+      query={projectQuery}
+      filter={speechFilter}
+      selectedProjectId={projectId}
+      selectedProject={selectedCapcutProject}
+      studioProjectId={studioProjectId}
+      studioProjectTitle={studioProjectTitle}
+      linkedDraft={linkedDraft}
+      linkingDraft={linkingDraft}
+      openRequest={projectSelectorOpenRequest}
+      onQueryChange={setProjectQuery}
+      onFilterChange={setSpeechFilter}
+      onRefresh={() => void refreshCapcutProjects()}
+      onRetry={() => void refreshCapcutProjects()}
+      onSelectProject={(draftId) => void openProject(draftId)}
+      onLinkCurrentDraft={onLinkDraft ? () => linkCurrentDraft() : undefined}
+      onUnlinkCurrentDraft={onUnlinkDraft ? () => unlinkCurrentDraft() : undefined}
+    />
+  );
+  const hasWorkflowToReset = Boolean(projectId || analysisSession || analysis || file || selectedMediaId);
+  const selectedProjectIsLinked = Boolean(projectId && linkedDraftId && projectId === linkedDraftId);
+  const studioHasCapcutLink = Boolean(linkedDrafts.length || studioComparisonDraftId);
+
   return <main className={`ccs-shell ${embedded ? "ccs-embedded" : ""}`} data-capcut-state={workflowState}>
     {embedded ? <StudioContextBarSurface surface="tool:speech">
       <span className="studio-contextbar-label"><small>PROJET STUDIO</small><strong>{studioProjectTitle || "Aucun projet studio actif"}</strong></span>
-       <span className="studio-contextbar-select studio-contextbar-grow" aria-label="Projet CapCut actif">{activeProject ? `${activeProject.projectName} · draftId ${projectId}` : "Aucun projet CapCut sélectionné"}</span>
-       <span className="studio-contextbar-status">{analysis ? `${segments.length} plages détectées` : selectedMedia ? `Média : ${selectedMedia.name}` : activeProject ? "Choisis une vidéo à traiter" : "Sélectionne un projet CapCut ou importe une vidéo"}</span>
-      <span className="studio-contextbar-spacer" />
-      <button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={startNewProject}>＋ Nouvelle session vidéo</button>
-    </StudioContextBarSurface> : null}
+       {projectSelector}
+        <span className="studio-contextbar-status">{analysis ? `${segments.length} plages détectées` : selectedMedia ? `Média : ${selectedMedia.name}` : activeProject ? "Choisis une vidéo à traiter" : "Sélectionne une source CapCut ou importe une vidéo"}</span>
+       <span className="studio-contextbar-spacer" />
+       {hasWorkflowToReset ? <button type="button" className="studio-contextbar-action" onClick={startNewProject}>Changer de source</button> : null}
+     </StudioContextBarSurface> : null}
     {!embedded ? <V2Sidebar activeModule="speech" projectName={activeProjectName} sourceName={activeProject ? activeProject.sourceName : "Aucun rush sélectionné"} localState={localState} /> : null}
 
     <section className="ccs-content">
-      {!embedded ? <header className="ccs-topbar"><div><span className="ccs-breadcrumb">CAPCUT STUDIO <b>/</b> NETTOYEUR PAROLE + HUMAIN</span><small>Un espace de travail clair pour préparer la timeline.</small></div><div className="ccs-topbar-right"><span className="ccs-version-pill">V2 · CAPCUT ONLY</span><a className="ccs-version-switch-button" href="/v1">Ouvrir V1 <span aria-hidden="true">←</span></a><span className="ccs-avatar">K</span></div></header> : null}
+      {!embedded ? <header className="ccs-topbar"><div><span className="ccs-breadcrumb">CAPCUT STUDIO <b>/</b> NETTOYEUR PAROLE + HUMAIN</span><small>Un espace de travail clair pour préparer la timeline.</small></div><div className="ccs-topbar-right"><div className="ccs-topbar-project-selector">{projectSelector}</div>{hasWorkflowToReset ? <button type="button" className="ccs-new-session-button" onClick={startNewProject}>Changer de source</button> : null}<span className="ccs-version-pill">V2 · CAPCUT ONLY</span><a className="ccs-version-switch-button" href="/v1">Ouvrir V1 <span aria-hidden="true">←</span></a><span className="ccs-avatar">K</span></div></header> : null}
       <div className="ccs-page">
         <section className="ccs-hero"><div><p className="ccs-eyebrow">OUTIL CAPCUT · VERSION 2</p><h1>Repérer les paroles et les humains.</h1><p>Repère les moments parlés et les plans où une personne est visible, puis prépare leur suppression dans ta timeline CapCut.</p></div><div className={`ccs-hero-status ${capcutAutomationState === "applied" ? "applied" : ""}`}><span className="ccs-status-ring" /><div><strong>{capcutAutomationState === "applied" ? capcutIsSeparate ? "Séparation CapCut terminée" : "Opération CapCut terminée" : analysis ? "Analyse prête" : activeProject ? "Projet actif" : "Projet en préparation"}</strong><small>{capcutAutomationState === "applied" ? `${formatOperationDuration(capcutOriginalSeconds)} → ${formatOperationDuration(capcutNewSeconds)} · sauvegarde créée` : analysis ? `${segments.length} plages à vérifier` : activeProject ? activeProject.sourceName : "Importe un rush pour commencer"}</small></div></div></section>
 
-        <section className="ccs-project-library" aria-labelledby="ccs-project-library-title">
-          <div className="ccs-project-library-heading">
-            <div>
-              <p className="ccs-eyebrow">SÉLECTION CAPCUT</p>
-               <h2 id="ccs-project-library-title">1. Projet studio → Projet CapCut</h2>
-            </div>
-            <div className="ccs-project-library-actions"><span>{capcutLibraryLoading ? "Détection…" : `${capcutProjects.length} disponible${capcutProjects.length > 1 ? "s" : ""}`}</span></div>
+        {!projectId && !analysisSession && !linkedDraftId ? <section className="ccs-source-choice" aria-labelledby="ccs-source-choice-title">
+          <div className="ccs-source-choice-heading"><div><span className="ccs-card-kicker">1. CHOISIR LA SOURCE</span><h2 id="ccs-source-choice-title">Comment préparer le résultat CapCut ?</h2></div><span className="ccs-source-choice-destination">{studioProjectTitle ? `Résultat pour : ${studioProjectTitle}` : "Aucun projet Studio actif"}</span></div>
+          <p className="ccs-field-note">Le projet Studio actif reste la destination. Tu peux partir d’un projet CapCut existant, qui sera copié et protégé, ou importer une vidéo pour créer le projet CapCut après l’analyse.</p>
+          <div className="ccs-source-choice-grid">
+            <button type="button" className="ccs-source-choice-card" onClick={() => setProjectSelectorOpenRequest((current) => current + 1)} disabled={capcutLibraryLoading}>
+              <span className="ccs-source-choice-icon" aria-hidden="true">▣</span><span><strong>Utiliser un projet CapCut existant</strong><small>Sélectionner une timeline locale et choisir ensuite la vidéo à analyser.</small></span><span className="ccs-source-choice-arrow" aria-hidden="true">→</span>
+            </button>
+            <label className="ccs-source-choice-card" htmlFor="ccs-video-file">
+              <span className="ccs-source-choice-icon" aria-hidden="true">＋</span><span><strong>Créer depuis une vidéo</strong><small>Importer un rush temporaire, analyser, puis créer le projet CapCut final.</small></span><span className="ccs-source-choice-arrow" aria-hidden="true">→</span>
+            </label>
           </div>
-           <div className="ccs-project-library-tools"><div className="ccs-library-tool-actions"><button type="button" className={`ccs-library-toggle ${speechFilter === "all" ? "active" : ""}`} onClick={() => setSpeechFilter("all")}>Tous</button><button type="button" className={`ccs-library-toggle ${speechFilter === "modified" ? "active" : ""}`} onClick={() => setSpeechFilter("modified")}>Traités</button><button type="button" className={`ccs-library-toggle ${speechFilter === "untouched" ? "active" : ""}`} onClick={() => setSpeechFilter("untouched")}>Non traités</button><button type="button" className="ccs-library-refresh" onClick={() => void refreshCapcutProjects()} disabled={capcutLibraryLoading}>↻ Actualiser</button></div><input className="ccs-project-search" value={projectQuery} onChange={(event) => setProjectQuery(event.target.value)} placeholder="Rechercher un projet…" aria-label="Rechercher un projet CapCut" /></div>
-          {capcutLibraryError ? <p className="ccs-library-error" role="status">{capcutLibraryError} <button type="button" onClick={() => void refreshCapcutProjects()}>Réessayer</button></p> : null}
-          <section className="ccs-library-group" aria-labelledby="ccs-capcut-real-title">
-             {studioProjectId ? <div className="ccs-studio-link-banner"><strong>Projet studio : {studioProjectTitle || studioProjectId}</strong><span>{linkedDrafts.length} projet CapCut{linkedDrafts.length > 1 ? "s" : ""} lié{linkedDrafts.length > 1 ? "s" : ""}. Une liaison ne supprime jamais le projet CapCut.</span></div> : <div className="ccs-studio-link-banner is-warning"><strong>Aucun projet studio actif</strong><span>Tu pourras en créer un après validation de l’analyse et création du projet CapCut.</span></div>}
-             <div className="ccs-library-group-heading"><div><p className="ccs-card-kicker">Projets CapCut locaux disponibles</p><h3 id="ccs-capcut-real-title">Sélectionner un projet CapCut</h3></div><strong aria-label={`${visibleCapcutProjects.length} projets affichés`}>{visibleCapcutProjects.length}</strong></div>
-             {capcutLibraryLoading ? <p className="ccs-project-library-empty">Recherche des projets CapCut locaux…</p> : !visibleCapcutProjects.length ? <p className="ccs-project-library-empty">Aucun projet CapCut ne correspond à ce filtre.</p> : <div className="ccs-capcut-library-grid">{visibleCapcutProjects.map((project) => {
-               const selected = projectId === project.draftId;
-               const treated = project.speechStatus === "modified";
-               const linkedToStudio = linkedDrafts.some((draft) => draft.draftId === project.draftId);
-               const linkedTitleMismatch = Boolean(linkedToStudio && studioProjectId && project.name !== studioProjectTitle);
-               const studioAlreadyLinked = linkedDrafts.length > 0 && !linkedToStudio;
-               const titleMismatch = Boolean(studioProjectId && !linkedToStudio && project.name !== studioProjectTitle);
-               return <article key={project.draftId || project.projectPath} className={`ccs-capcut-library-card ${selected ? "selected" : ""}`}>
-              <div className="ccs-capcut-card-badges"><span className="ccs-project-badge real">CAPCUT RÉEL</span>{linkedTitleMismatch ? <span className="ccs-project-badge modified">TITRE À CORRIGER</span> : linkedToStudio ? <span className="ccs-project-badge">LIÉ AU STUDIO</span> : null}{treated ? <span className="ccs-project-badge modified">TRAITÉ PAR PAROLES &amp; HUMAINS</span> : null}{project.speechStatus === "analyzed" ? <span className="ccs-project-badge">ANALYSE PRÊTE</span> : null}</div>
-               <div className="ccs-capcut-card-copy"><h4 title={`${project.name} · ${project.projectPath}`}>{project.name}</h4><p className="ccs-capcut-card-meta">{formatDuration(Number(project.duration || 0))} · {project.tracks?.length || 0} piste{project.tracks?.length === 1 ? "" : "s"} · {project.fps || 30} fps</p></div>
-               <div className="ccs-card-actions"><button type="button" className="ccs-capcut-select-button" aria-label={selected ? "Projet sélectionné" : `Sélectionner ce projet : ${project.name}`} onClick={() => void openProject(project.draftId || "")}>{selected ? "Projet sélectionné" : "Sélectionner ce projet"}<span aria-hidden="true">→</span></button>{selected && studioProjectId && !linkedToStudio && !studioAlreadyLinked && !titleMismatch && onLinkDraft ? <button type="button" className="ccs-link-button" disabled={linkingDraft} onClick={() => void linkCurrentDraft(project.draftId || "", "linked")}>Lier au projet studio</button> : null}{selected && linkedTitleMismatch ? <span className="ccs-link-blocked" role="status">Le titre CapCut a changé : liaison à corriger</span> : null}{selected && titleMismatch ? <span className="ccs-link-blocked" role="status">Titre différent : liaison bloquée</span> : null}{selected && studioAlreadyLinked ? <span className="ccs-link-blocked" role="status">Ce projet Studio est déjà lié</span> : null}{selected && linkedToStudio && onUnlinkDraft ? <button type="button" className="ccs-link-button is-secondary" disabled={linkingDraft} onClick={() => void unlinkCurrentDraft()}>Détacher</button> : null}</div>
-            </article>;
-             })}</div>}
-          </section>
-        </section>
+        </section> : null}
 
          {projectId ? (
            <section className="ccs-media-picker" aria-labelledby="ccs-media-picker-title">
@@ -999,13 +1232,14 @@ export default function CapCutSpeechStudio({
             </div>
             {capcutWriteMode === "separate" ? <small className="ccs-field-note">« Non humain visible » signifie qu’aucun humain n’a été détecté par le modèle visuel local. Toute portion sans parole confirmée va dans RESTE.</small> : null}
 
-             <div className="ccs-card-heading ccs-card-heading-spaced"><div><span className="ccs-card-kicker">4. ÉTAT DE LA CIBLE</span><h2>{projectId ? "Projet CapCut actif" : "Session temporaire"}</h2></div></div>
+             <div className="ccs-card-heading ccs-card-heading-spaced"><div><span className="ccs-card-kicker">4. ÉTAT DE LA CIBLE</span><h2>{projectId ? selectedProjectIsLinked ? "Résultat CapCut lié" : "Source CapCut sélectionnée" : "Source temporaire"}</h2></div></div>
             <label className="ccs-field-label" htmlFor="ccs-project-name">Nom</label><input id="ccs-project-name" className="ccs-text-input" value={activeProject?.projectName || (analysisSession ? analysisSession.sourceName : projectName)} readOnly />
             <label className="ccs-field-label" htmlFor="ccs-project-path">Identité locale</label><input id="ccs-project-path" className="ccs-text-input" value={projectId ? `draftId : ${projectId}` : analysisSession ? `sessionId : ${analysisSession.sessionId}` : "Aucune cible sélectionnée"} readOnly /><small className="ccs-field-note">Un chemin local sert seulement à afficher l’emplacement. L’analyse et l’écriture exigent un <code>draftId</code> et un <code>mediaId</code> validés.</small>
             {activeProject?.automationMode === "working-copy" ? <small className="ccs-field-note"><strong>Copie de travail :</strong> ce brouillon est issu du draftId original <code>{activeProject.originDraftId || "inconnu"}</code>. L’original n’est pas écrit.</small> : projectId ? <small className="ccs-field-note"><strong>Projet original protégé :</strong> l’automatisation crée d’abord une copie avant toute écriture.</small> : null}
             <button className="ccs-primary-button ccs-full-button" type="submit" disabled={analysisState === "analyzing" || projectState === "creating" || (!projectId && !analysisSession) || (Boolean(projectId) && !selectedMediaId)}>{analysisState === "analyzing" ? "Analyse audio + visuelle…" : analysis ? "Actualiser l’analyse" : "Analyser cette vidéo"}<span>→</span></button>
-             {!projectId && analysisSession && analysis ? <button className="ccs-primary-button ccs-full-button" type="button" onClick={() => void createDraftFromAnalysisSession()} disabled={projectState === "creating"}>{projectState === "creating" ? "Création du projet…" : "Créer le projet CapCut"}<span>→</span></button> : null}
-            {projectId && analysis && capcutAutomationState !== "applied" ? <button className="ccs-primary-button ccs-full-button" type="button" onClick={() => void automateOnWorkingCopy()} disabled={capcutAutomationState === "preflighting" || capcutAutomationState === "applying" || linkingDraft}>{capcutAutomationState === "preflighting" ? "Copie + contrôle en cours…" : capcutAutomationState === "applying" ? "Écriture de la copie en cours…" : capcutWriteMode === "separate" ? "Automatiser sur une copie de travail (3 pistes)" : "Automatiser la découpe sur une copie de travail"}<span>→</span></button> : null}
+             {!projectId && analysisSession && analysis ? <button className="ccs-primary-button ccs-full-button" type="button" onClick={() => void createDraftFromAnalysisSession()} disabled={projectState === "creating"}>{projectState === "creating" ? "Création du projet final…" : "Créer le projet CapCut final"}<span>→</span></button> : null}
+            {projectId && analysis && capcutAutomationState !== "applied" && !studioHasCapcutLink ? <button className="ccs-primary-button ccs-full-button" type="button" onClick={() => void automateOnWorkingCopy()} disabled={capcutAutomationState === "preflighting" || capcutAutomationState === "applying" || linkingDraft}>{capcutAutomationState === "preflighting" ? "Copie finale + contrôle en cours…" : capcutAutomationState === "applying" ? "Écriture du résultat en cours…" : capcutWriteMode === "separate" ? "Créer la copie CapCut finale (3 pistes)" : "Créer la copie CapCut finale"}<span>→</span></button> : null}
+            {projectId && analysis && capcutAutomationState !== "applied" && studioHasCapcutLink ? <small className="ccs-field-note"><strong>Résultat déjà lié :</strong> cette timeline reste consultable, mais une nouvelle copie exige le détachement explicite du lien Studio/CapCut.</small> : null}
             {capcutAutomationState === "applied" ? <div className="ccs-applied-inline" role="status"><strong>{capcutIsSeparate ? "SÉPARATION ÉCRITE DANS CAPCUT" : "MODIFICATION ÉCRITE DANS CAPCUT"}</strong><span>{capcutAppliedRangeCount} plages {capcutIsSeparate ? "classées sur trois pistes" : "retirées"} · {formatOperationDuration(capcutMarkedSeconds)} {capcutIsSeparate ? "classées" : "supprimées"} · sauvegarde créée</span>{capcutAutomationResult?.backup ? <button type="button" onClick={() => void restoreCapcutBackup()}>Restaurer la sauvegarde</button> : null}</div> : null}
             {analysis && capcutWriteMode === "remove" ? <button className="ccs-secondary-button ccs-full-button" type="button" onClick={() => void copyCapCutCommand()}>{copied ? "Commande de secours copiée" : "Copier la commande de coupe de secours"}<span>{copied ? "✓" : "⌘"}</span></button> : null}
           </form>

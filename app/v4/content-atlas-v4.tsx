@@ -11,15 +11,15 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import {
-  makeDefaultProductionProject,
+  makeBlankProductionProject,
   type ContentProductionProject,
   type ProductionAsset,
 } from "../domain/content-production";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import {
   atlasCanvasChanged,
-  atlasCanvasInitialized,
   atlasHistoryChanged,
+  atlasReset,
   atlasRedo,
   atlasSnapshotHydrateRequested,
   atlasUndo,
@@ -32,6 +32,7 @@ import type {
   AtlasLinkRelation,
   AtlasNode,
   AtlasNodeType,
+  AtlasProjectState,
   AtlasVariantPreview,
 } from "../store/atlas-slice";
 import styles from "./content-atlas-v4.module.css";
@@ -54,7 +55,9 @@ type LibraryItem = {
   icon: string;
 };
 
-const fallbackProject = makeDefaultProductionProject();
+// Atlas never seeds a new project with another project's example content.
+// This object only keeps the component render-safe while the workspace is loading.
+const emptyAtlasProject = { ...makeBlankProductionProject("__atlas-empty__", ""), title: "" };
 const WORLD_WIDTH = 1500;
 const WORLD_HEIGHT = 1120;
 const NODE_ICONS: Record<NodeType, string> = {
@@ -215,6 +218,8 @@ const LIBRARY_GROUPS: Array<{ title: string; items: LibraryItem[] }> = [
   },
 ];
 
+// Retained as a design reference only; new projects never receive this history.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const DEFAULT_HISTORY: HistoryEvent[] = [
   {
     id: "history-1",
@@ -240,9 +245,12 @@ const DEFAULT_HISTORY: HistoryEvent[] = [
 ];
 
 function assetAt(project: ContentProductionProject, index: number): ProductionAsset | undefined {
-  return project.assets[index] ?? fallbackProject.assets[index];
+  return project.assets[index];
 }
 
+// Legacy example builder kept for compatibility with old saved canvases.
+// It is intentionally not used to initialize or render a project.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function makeCanvasNodes(project: ContentProductionProject): CanvasNode[] {
   const asset1 = assetAt(project, 0);
   const asset2 = assetAt(project, 1);
@@ -473,6 +481,7 @@ function makeCanvasNodes(project: ContentProductionProject): CanvasNode[] {
   ];
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const DEFAULT_CONNECTIONS: CanvasConnection[] = [
   { id: "question-idea", sourceId: "question-main", targetId: "idea-main", tone: "orange", relation: "Inspire" },
   { id: "source-idea", sourceId: "source-main", targetId: "idea-main", tone: "blue", relation: "Référence" },
@@ -489,6 +498,32 @@ const DEFAULT_CONNECTIONS: CanvasConnection[] = [
   { id: "image-video", sourceId: "image-main", targetId: "video-main", tone: "green", relation: "Produit" },
   { id: "video-capcut", sourceId: "video-main", targetId: "capcut-main", tone: "ink", relation: "Produit" },
 ];
+
+const LEGACY_TEMPLATE_NODE_IDS = new Set([
+  "frame-chain", "question-main", "niche-main", "subniche-main", "source-main", "idea-main",
+  "observation-main", "hypothesis-main", "variants-main", "prompt-main", "audience-main",
+  "rights-main", "decision-main", "image-main", "video-main", "capcut-main", "comment-main",
+]);
+const LEGACY_TEMPLATE_CONNECTION_IDS = new Set([
+  "question-idea", "source-idea", "niche-idea", "niche-subniche", "niche-audience", "idea-observation",
+  "idea-hypothesis", "idea-variants", "idea-prompt", "idea-rights", "idea-decision", "prompt-image",
+  "image-video", "video-capcut",
+]);
+
+function isUntouchedProject(project: ContentProductionProject): boolean {
+  return !project.niche.trim() && !project.editorialLine.trim() && !project.audience.trim()
+    && !project.promise.trim() && !project.script.trim() && !project.storyboardNote.trim()
+    && !project.assets.length && !project.scenes.length;
+}
+
+function isLegacySeededAtlas(project: ContentProductionProject, snapshot: AtlasProjectState): boolean {
+  return isUntouchedProject(project)
+    && !snapshot.history.length && !snapshot.undoStack.length && !snapshot.redoStack.length
+    && snapshot.nodes.length === LEGACY_TEMPLATE_NODE_IDS.size
+    && snapshot.nodes.every((node) => LEGACY_TEMPLATE_NODE_IDS.has(node.id))
+    && snapshot.connections.length === LEGACY_TEMPLATE_CONNECTION_IDS.size
+    && snapshot.connections.every((connection) => LEGACY_TEMPLATE_CONNECTION_IDS.has(connection.id));
+}
 
 function makeId(prefix: string): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return `${prefix}-${crypto.randomUUID()}`;
@@ -769,15 +804,17 @@ export default function ContentAtlasV4({
 } = {}) {
   const dispatch = useAppDispatch();
   const workspace = useAppSelector((state) => state.workspace);
-  const projectOptions = workspace.projects.length ? workspace.projects : [fallbackProject];
-  const preferredProject = projectOptions.find((item) => item.title.toLocaleLowerCase().includes("maison oubliée")) || projectOptions[0];
-  const [projectId, setProjectId] = useState(controlledProjectId || preferredProject?.projectId || fallbackProject.projectId);
-  const project = workspace.projects.find((item) => item.projectId === projectId) || projectOptions[0] || fallbackProject;
+  const projectOptions = workspace.projects;
+  const preferredProject = projectOptions[0];
+  const [projectId, setProjectId] = useState(controlledProjectId || preferredProject?.projectId || emptyAtlasProject.projectId);
+  const project = workspace.projects.find((item) => item.projectId === projectId) || emptyAtlasProject;
   const atlasProject = useAppSelector((state) => selectAtlasProject(state, project.projectId));
-  const defaultNodes = useMemo(() => makeCanvasNodes(project), [project]);
-  const nodes = atlasProject?.nodes || defaultNodes;
-  const connections = atlasProject?.connections || DEFAULT_CONNECTIONS;
-  const history = atlasProject?.history || DEFAULT_HISTORY;
+  // An untouched project is intentionally an empty workspace. Its first
+  // canvas action creates the project-scoped Atlas snapshot through Redux.
+  const nodes = useMemo(() => atlasProject?.nodes || [], [atlasProject]);
+  const connections = useMemo(() => atlasProject?.connections || [], [atlasProject]);
+  const history = useMemo(() => atlasProject?.history || [], [atlasProject]);
+  const atlasCanvasState = atlasProject ? "loaded" : "empty";
   const undoStack = atlasProject?.undoStack || [];
   const redoStack = atlasProject?.redoStack || [];
   const [selectedId, setSelectedId] = useState("image-main");
@@ -787,7 +824,6 @@ export default function ContentAtlasV4({
   const [activePage, setActivePage] = useState<CanvasPage>("Recherche");
   const [zoom, setZoom] = useState(.78);
   const [pan, setPan] = useState({ x: 38, y: 18 });
-  const [canvasReady, setCanvasReady] = useState(false);
   const [linkSourceId, setLinkSourceId] = useState<string | null>(null);
   const [linkTargetId, setLinkTargetId] = useState<string | null>(null);
   const [linkRelation, setLinkRelation] = useState<LinkRelation>("Produit");
@@ -821,7 +857,6 @@ export default function ContentAtlasV4({
     if (controlledProjectId && controlledProjectId !== projectId) {
       const timer = window.setTimeout(() => {
         setProjectId(controlledProjectId);
-        setCanvasReady(false);
       }, 0);
       return () => window.clearTimeout(timer);
     }
@@ -831,7 +866,6 @@ export default function ContentAtlasV4({
     dispatch(atlasSnapshotHydrateRequested({ projectId: project.projectId }));
     // Switching projects intentionally resets the local canvas view.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setCanvasReady(false);
     setSelectedId("image-main");
     setLinkSourceId(null);
     setLinkTargetId(null);
@@ -842,22 +876,23 @@ export default function ContentAtlasV4({
   }, [dispatch, project.projectId]);
 
   useEffect(() => {
-    if (canvasReady || !atlasProject) return;
-    // The first hydrated snapshot selects a valid node for the canvas.
+    if (!atlasProject || !isLegacySeededAtlas(project, atlasProject)) return;
+    // Remove only the untouched example snapshot produced by the old fallback.
+    // A canvas with an edit, custom card, history entry or undo state is kept.
+    const timer = window.setTimeout(() => {
+      dispatch(atlasReset({ projectId: project.projectId }));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [atlasProject, dispatch, project]);
+
+  useEffect(() => {
+    if (!atlasProject) return;
+    // A hydrated snapshot selects a valid node for this project only.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSelectedId((current) => atlasProject.nodes.some((node) => node.id === current)
       ? current
       : atlasProject.nodes.find((node) => node.type === "image")?.id || atlasProject.nodes[0]?.id || "");
-    setCanvasReady(true);
-  }, [atlasProject, canvasReady]);
-
-  useEffect(() => {
-    if (canvasReady || atlasProject) return;
-    const timer = window.setTimeout(() => {
-      dispatch(atlasCanvasInitialized({ projectId: project.projectId, nodes: defaultNodes, connections: DEFAULT_CONNECTIONS }));
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [atlasProject, canvasReady, defaultNodes, dispatch, project.projectId]);
+  }, [atlasProject]);
 
   useEffect(() => {
     projectRef.current = project;
@@ -1157,18 +1192,17 @@ export default function ContentAtlasV4({
   }, []);
 
   useEffect(() => {
-    if (!canvasReady) return;
     const frameId = window.requestAnimationFrame(() => fitCanvas());
     return () => window.cancelAnimationFrame(frameId);
-  }, [canvasReady, fitCanvas, projectId]);
+  }, [atlasCanvasState, fitCanvas, projectId]);
 
   function resetLinks() {
-    if (!window.confirm("Réinitialiser toutes les relations du canvas ? Les liens ajoutés ou retirés seront remplacés par les relations initiales.")) return;
+    if (!window.confirm("Réinitialiser toutes les relations du canvas ? Tous les liens seront supprimés.")) return;
     checkpoint();
-    setConnections(DEFAULT_CONNECTIONS);
+    setConnections([]);
     setLinkSourceId(null);
     setLinkTargetId(null);
-    showNotice("Les liens de démonstration ont été réinitialisés.");
+    showNotice("Les liens du canvas ont été supprimés.");
   }
 
   function handlePageSelect(label: CanvasPage) {
@@ -1260,7 +1294,7 @@ export default function ContentAtlasV4({
       ) : null}
       <header className={styles.topbar}>
         {!embedded ? <div className={styles.brand}><span className={styles.brandMark}>⬡</span><span><strong>CONTENT ATLAS · V4</strong><small>CANVAS MULTIMÉDIA LOCAL</small></span></div> : <div className="atlas-embedded-label">Canvas lié au projet actif</div>}
-        {!embedded ? <div className={styles.projectSelect}><span>PROJET ACTIF</span><select value={projectId} onChange={(event) => { setProjectId(event.target.value); setCanvasReady(false); onNavigate?.({ environment: "atlas", projectId: event.target.value }); }} aria-label="Projet actif">{projectOptions.map((item) => <option key={item.projectId} value={item.projectId}>{item.title}</option>)}</select></div> : null}
+        {!embedded ? <div className={styles.projectSelect}><span>PROJET ACTIF</span><select value={projectId} onChange={(event) => { setProjectId(event.target.value); onNavigate?.({ environment: "atlas", projectId: event.target.value }); }} aria-label="Projet actif">{projectOptions.map((item) => <option key={item.projectId} value={item.projectId}>{item.title}</option>)}</select></div> : null}
         <div className={styles.topTools} role="toolbar" aria-label="Outils du canvas">{TOOL_OPTIONS.map((option) => <button key={option.key} type="button" className={`${styles.topToolButton} ${tool === option.key ? styles.toolActive : ""}`} title={option.label} aria-label={option.label} aria-pressed={tool === option.key} onClick={() => { setTool(option.key); setLinkSourceId(null); setLinkTargetId(null); }}>{option.icon}</button>)}<span className={styles.toolbarDivider} /><button type="button" className={styles.topToolButton} title="Annuler" aria-label="Annuler" disabled={!undoStack.length} onClick={undoCanvas}>↶</button><button type="button" className={styles.topToolButton} title="Rétablir" aria-label="Rétablir" disabled={!redoStack.length} onClick={redoCanvas}>↷</button><span className={styles.topZoomReadout}>{Math.round(zoom * 100)}%</span></div>
         <nav className={styles.topActions} aria-label="Actions du canvas"><span className={styles.localStatus}><i /> Médias locaux · projet actif</span><button type="button" className={styles.searchButton} onClick={() => showNotice("Recherche locale : utilise les cartes du canvas.")} aria-label="Rechercher">⌕ <span>Rechercher</span><kbd>⌘ K</kbd></button><button type="button" className={styles.helpButton} onClick={() => showNotice("Astuce : utilise l’outil main pour déplacer le canvas.")} aria-label="Aide">?</button><button type="button" className={styles.shareButton} onClick={shareCanvas}>♧ Partager</button></nav>
       </header>

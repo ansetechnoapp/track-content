@@ -255,8 +255,9 @@ function normalizeDraft(value: unknown, sequence: Sequence): MotionDraft {
 
 function normalizeProjectSnapshot(value: unknown): MotionProjectSnapshot | null {
   if (!isRecord(value) || value.version !== 1) return null;
-  const selectedKey = typeof value.selectedKey === "string" && SEQUENCE_MAP.has(value.selectedKey) ? value.selectedKey : "hook";
   const montage = Array.isArray(value.montage) ? value.montage.filter((key): key is string => typeof key === "string" && SEQUENCE_MAP.has(key)).slice(0, 100) : [];
+  const storedSelectedKey = typeof value.selectedKey === "string" && SEQUENCE_MAP.has(value.selectedKey) ? value.selectedKey : "";
+  const selectedKey = storedSelectedKey || montage[0] || "";
   const drafts: Record<string, MotionDraft> = {};
   if (isRecord(value.drafts)) {
     for (const [key, draft] of Object.entries(value.drafts)) {
@@ -264,7 +265,7 @@ function normalizeProjectSnapshot(value: unknown): MotionProjectSnapshot | null 
       if (sequence) drafts[key] = normalizeDraft(draft, sequence);
     }
   }
-  return { version: 1, selectedKey, montage: montage.length ? montage : ["hook", "chapter", "bar-chart"], format: isCanvasFormat(value.format) ? value.format : "16:9", drafts };
+  return { version: 1, selectedKey, montage, format: isCanvasFormat(value.format) ? value.format : "16:9", drafts };
 }
 
 function fieldsFor(sequence: Sequence): FieldConfig[] {
@@ -339,9 +340,9 @@ export default function MotionStudio({
   embedded?: boolean;
   projectId?: string;
 } = {}) {
-  const [selectedKey, setSelectedKey] = useState("house-5s-pro");
+  const [selectedKey, setSelectedKey] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [values, setValues] = useState(() => defaultValues(SEQUENCE_MAP.get("house-5s-pro")!));
+  const [values, setValues] = useState<Record<string, string>>({});
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [font, setFont] = useState(FONTS[0]);
   const [format, setFormat] = useState<CanvasFormat>("9:16");
@@ -351,18 +352,18 @@ export default function MotionStudio({
   const [secondaryColor, setSecondaryColor] = useState(PALETTES[0].colors[3]);
   const [animationMode, setAnimationMode] = useState<AnimationMode>("smooth");
   const [intensity, setIntensity] = useState(72);
-  const [duration, setDuration] = useState(SEQUENCE_MAP.get("house-5s-pro")!.duration);
+  const [duration, setDuration] = useState(0);
   const [styleVariant, setStyleVariant] = useState(1);
   const [selectedBeatIndex, setSelectedBeatIndex] = useState(0);
   const [transparent, setTransparent] = useState(false);
   const [activeTab, setActiveTab] = useState<StudioTab>("editor");
-  const [montage, setMontage] = useState(["house-5s-pro"]);
+  const [montage, setMontage] = useState<string[]>([]);
   const [sceneDrafts, setSceneDrafts] = useState<Record<string, MotionDraft>>({});
   const [sceneMedia, setSceneMedia] = useState<Record<string, MotionMediaDraft>>({});
   const [previewNonce, setPreviewNonce] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [message, setMessage] = useState("Prêt à animer");
+  const [message, setMessage] = useState("Choisissez une séquence dans la bibliothèque");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [videoName, setVideoName] = useState<string | null>(null);
@@ -373,10 +374,12 @@ export default function MotionStudio({
   const storageReadyRef = useRef(false);
   const hydratedProjectRef = useRef("");
 
-  const selectedSequence = SEQUENCE_MAP.get(selectedKey) || SEQUENCES[0];
+  const activeSequence = selectedKey ? SEQUENCE_MAP.get(selectedKey) : undefined;
+  const hasActiveSequence = Boolean(activeSequence);
+  const selectedSequence = activeSequence || SEQUENCES[0];
   const selectedBeat = HOUSE_BEATS[selectedBeatIndex] || HOUSE_BEATS[0];
   const palette = PALETTES[paletteIndex];
-  const selectedFields = useMemo(() => fieldsFor(selectedSequence), [selectedSequence]);
+  const selectedFields = useMemo(() => activeSequence ? fieldsFor(activeSequence) : [], [activeSequence]);
   const visibleSequences = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
     if (!query) return SEQUENCES;
@@ -387,7 +390,7 @@ export default function MotionStudio({
     const draft = key === selectedKey ? currentDraft() : sceneDrafts[key];
     return sum + (draft?.duration || sequence?.duration || 0);
   }, 0);
-  const items = splitItems(values.items || "Idée\nCréation\nPublication");
+  const items = splitItems(values.items || "");
 
   function currentDraft(): MotionDraft {
     return { values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent };
@@ -417,31 +420,46 @@ export default function MotionStudio({
   useEffect(() => {
     storageReadyRef.current = false;
     hydratedProjectRef.current = "";
-    dispatch(motionSnapshotHydrateRequested({ projectId }));
+    // A project without a Motion snapshot must not inherit the previous project's editor state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSelectedKey("");
+    setValues({});
+    setDuration(0);
+    setMontage([]);
+    setSceneDrafts({});
+    setSceneMedia({});
+    setImageUrl(null);
+    setVideoUrl(null);
+    setVideoName(null);
+    setAudioUrl(null);
+    setAudioName(null);
+    setActiveTab("editor");
+    setMessage("Choisissez une séquence dans la bibliothèque");
+    if (projectId) dispatch(motionSnapshotHydrateRequested({ projectId }));
     const timer = window.setTimeout(() => { storageReadyRef.current = true; }, 0);
     return () => window.clearTimeout(timer);
   }, [dispatch, projectId]);
 
   useEffect(() => {
-    if (!storedSnapshot || hydratedProjectRef.current === projectId) return;
+    if (!projectId || !storedSnapshot || hydratedProjectRef.current === projectId) return;
     const snapshot = normalizeProjectSnapshot(storedSnapshot);
     if (!snapshot) return;
     hydratedProjectRef.current = projectId;
-    const sequence = SEQUENCE_MAP.get(snapshot.selectedKey) || SEQUENCES[0];
+    const sequence = snapshot.selectedKey ? SEQUENCE_MAP.get(snapshot.selectedKey) : undefined;
     // Hydrating local state from the Redux snapshot is an intentional effect-side synchronization.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSelectedKey(sequence.key);
+    setSelectedKey(sequence?.key || "");
     setMontage(snapshot.montage);
     setFormat(snapshot.format);
     setSceneDrafts(snapshot.drafts);
     setSceneMedia({});
-    const draft = snapshot.drafts[sequence.key];
+    const draft = sequence ? snapshot.drafts[sequence.key] || defaultDraft(sequence) : undefined;
     if (draft) applyDraft(draft);
     storageReadyRef.current = true;
   }, [projectId, storedSnapshot]);
 
   useEffect(() => {
-    if (!storageReadyRef.current) return;
+    if (!storageReadyRef.current || !projectId || !selectedKey) return;
     const drafts = { ...sceneDrafts, [selectedKey]: { values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent } };
     const snapshot: MotionProjectSnapshot = { version: 1, selectedKey, montage, format, drafts };
     dispatch(motionSnapshotChanged({ projectId, snapshot }));
@@ -466,7 +484,7 @@ export default function MotionStudio({
       setActiveTab("editor");
       return;
     }
-    setSceneDrafts((current) => ({ ...current, [selectedKey]: currentDraft() }));
+    if (selectedKey) setSceneDrafts((current) => ({ ...current, [selectedKey]: currentDraft() }));
     setSelectedKey(key);
     applyDraft(sceneDrafts[key] || defaultDraft(nextSequence));
     const media = sceneMedia[key];
@@ -481,7 +499,7 @@ export default function MotionStudio({
 
   function activateHousePro() {
     const nextSequence = SEQUENCE_MAP.get("house-5s-pro")!;
-    setSceneDrafts((current) => ({ ...current, [selectedKey]: currentDraft() }));
+    if (selectedKey) setSceneDrafts((current) => ({ ...current, [selectedKey]: currentDraft() }));
     setSelectedKey(nextSequence.key);
     applyDraft(sceneDrafts[nextSequence.key] || defaultDraft(nextSequence));
     setFormat("9:16");
@@ -510,6 +528,7 @@ export default function MotionStudio({
   function selectImage(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
+    if (!selectedKey) return;
     setSceneMedia((current) => ({ ...current, [selectedKey]: { ...current[selectedKey], imageFile: file, imageName: file.name } }));
     setImageUrl(URL.createObjectURL(file));
     setMessage(`Image « ${file.name} » chargée localement`);
@@ -519,6 +538,7 @@ export default function MotionStudio({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    if (!selectedKey) return;
     setSceneMedia((current) => ({ ...current, [selectedKey]: { ...current[selectedKey], videoFile: file, videoName: file.name } }));
     setVideoUrl(URL.createObjectURL(file));
     setVideoName(file.name);
@@ -538,6 +558,7 @@ export default function MotionStudio({
   function selectAudio(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
+    if (!selectedKey) return;
     setSceneMedia((current) => ({ ...current, [selectedKey]: { ...current[selectedKey], audioFile: file, audioName: file.name } }));
     setAudioUrl(URL.createObjectURL(file));
     setAudioName(file.name);
@@ -554,7 +575,7 @@ export default function MotionStudio({
         if (!isRecord(payload)) throw new Error("invalid project");
         const sequencePayload = isRecord(payload.sequence) ? payload.sequence : {};
         const visualPayload = isRecord(payload.visual) ? payload.visual : {};
-        const nextKey = typeof sequencePayload.key === "string" && SEQUENCE_MAP.has(sequencePayload.key) ? sequencePayload.key : selectedKey;
+        const nextKey = typeof sequencePayload.key === "string" && SEQUENCE_MAP.has(sequencePayload.key) ? sequencePayload.key : selectedKey || "house-5s-pro";
         const nextSequence = SEQUENCE_MAP.get(nextKey) || selectedSequence;
         const importedPaletteIndex = typeof visualPayload.palette === "string" ? PALETTES.findIndex((option) => option.name === visualPayload.palette) : -1;
         const draft = normalizeDraft({ ...visualPayload, ...sequencePayload, paletteIndex: importedPaletteIndex >= 0 ? importedPaletteIndex : undefined }, nextSequence);
@@ -576,6 +597,10 @@ export default function MotionStudio({
   }
 
   function addToMontage(key = selectedKey) {
+    if (!key || !SEQUENCE_MAP.has(key)) {
+      setMessage("Sélectionnez une séquence avant de l'ajouter au montage");
+      return;
+    }
     setMontage((current) => [...current, key]);
     setMessage(`${SEQUENCE_MAP.get(key)?.title || "Séquence"} ajoutée au montage`);
   }
@@ -595,12 +620,20 @@ export default function MotionStudio({
   }
 
   function preview() {
+    if (!hasActiveSequence) {
+      setMessage("Choisissez une séquence dans la bibliothèque avant de prévisualiser");
+      return;
+    }
     setPreviewNonce((current) => current + 1);
     setIsPlaying(true);
     setMessage(`Prévisualisation · ${formatSeconds(duration)}`);
   }
 
   function exportConfiguration() {
+    if (!hasActiveSequence) {
+      setMessage("Choisissez une séquence dans la bibliothèque avant d'exporter");
+      return;
+    }
     const payload = {
       format,
       projectName: `Motion Studio — ${selectedSequence.title}`,
@@ -633,6 +666,14 @@ export default function MotionStudio({
   }
 
   async function exportWebM() {
+    if (activeTab === "editor" && !hasActiveSequence) {
+      setMessage("Choisissez une séquence dans la bibliothèque avant d'exporter");
+      return;
+    }
+    if (activeTab === "montage" && !montage.length) {
+      setMessage("Ajoutez une séquence au montage avant d'exporter");
+      return;
+    }
     if (typeof MediaRecorder === "undefined") {
       exportConfiguration();
       setMessage("WebM indisponible dans ce navigateur · configuration exportée");
@@ -756,7 +797,7 @@ export default function MotionStudio({
   return <section className={`motion-studio ${embedded ? "motion-studio-embedded" : ""}`} aria-label="Motion Studio" style={{ "--motion-font": `'${font}', Arial, sans-serif` } as CSSProperties}>
     {embedded ? (
       <StudioContextBarSurface surface="motion">
-        <span className="studio-contextbar-label"><small>SÉQUENCE ACTIVE</small><strong>{selectedSequence.title}</strong></span>
+        <span className="studio-contextbar-label"><small>SÉQUENCE ACTIVE</small><strong>{hasActiveSequence ? selectedSequence.title : "Aucune séquence"}</strong></span>
         <button type="button" className="studio-contextbar-action" onClick={activateHousePro}><span>5 s</span> Preset pro</button>
         <button type="button" className={`studio-contextbar-action ${activeTab === "montage" ? "is-selected" : ""}`} onClick={() => setActiveTab((current) => current === "montage" ? "editor" : "montage")}>Montage · {montage.length}</button>
         <div className="studio-contextbar-segmented" aria-label="Format de sortie">{FORMATS.map((option) => <button type="button" className={format === option.value ? "active" : ""} key={option.value} onClick={() => setFormat(option.value)}>{option.label}</button>)}</div>
@@ -774,7 +815,7 @@ export default function MotionStudio({
     ) : null}
     <header className={`motion-appbar ${embedded ? "motion-appbar-embedded" : ""}`}>
       {!embedded ? <div className="motion-wordmark"><Link href="/v2" className="motion-back-button">← V2</Link><span className="motion-logo">✦</span><div><strong>Motion Studio</strong><small>Design System</small></div></div> : <div className="motion-embedded-label"><span className="motion-logo">✦</span><strong>Motion workspace</strong><small>Configuration locale · liée au projet actif</small></div>}
-      <div className="motion-project-title"><strong>{selectedSequence.title}</strong><small>Autosauvegarde locale · il y a quelques secondes</small></div>
+      <div className="motion-project-title"><strong>{hasActiveSequence ? selectedSequence.title : "Aucune séquence active"}</strong><small>{hasActiveSequence ? "Autosauvegarde locale · il y a quelques secondes" : "La bibliothèque est prête pour ce projet"}</small></div>
       <div className="motion-app-actions"><button type="button" className="motion-pro-button" onClick={activateHousePro}><span>5 s</span>Preset pro</button><button type="button" className="motion-add-montage-button" onClick={() => addToMontage()}>+ Montage</button><button type="button" className={`motion-top-montage-button ${activeTab === "montage" ? "active" : ""}`} onClick={() => setActiveTab((current) => current === "montage" ? "editor" : "montage")}>Montage <span>{montage.length}</span></button><div className="motion-format-tabs" aria-label="Format de sortie">{FORMATS.map((option) => <button type="button" className={format === option.value ? "active" : ""} key={option.value} onClick={() => setFormat(option.value)}>{option.label}</button>)}</div><button type="button" className="motion-preview-button" onClick={preview}>{isPlaying ? "Lecture…" : "Prévisualiser"}<span>▶</span></button><span className="motion-local-pill"><i /> LOCAL</span><label className="motion-ghost-button motion-import-label">Importer / exporter<input type="file" accept="application/json,.json" onChange={importConfiguration} /></label><button type="button" className="motion-export-button" onClick={() => void exportWebM()} disabled={exporting}>{exporting ? "Export…" : "Exporter"}<span>↗</span></button></div>
     </header>
 
@@ -796,7 +837,7 @@ export default function MotionStudio({
       </aside>
 
       <main className="motion-editor">
-        {activeTab === "editor" ? <>
+        {activeTab === "editor" ? hasActiveSequence ? <>
           <div className="motion-editor-toolbar">
             <div className="motion-scene-heading"><span className="motion-kicker">SCÈNE ACTIVE</span><strong>{selectedSequence.title}</strong><small>{selectedSequence.description}</small></div>
             <div className="motion-scene-actions"><span className="motion-scene-time">{formatSeconds(duration)}</span><button type="button" onClick={preview}>{isPlaying ? "Lecture…" : "Lire la scène"}<span>▶</span></button></div>
@@ -809,12 +850,13 @@ export default function MotionStudio({
           </div></div>
           {selectedKey === "house-5s-pro" ? <><HouseMotionTimeline selectedBeatIndex={selectedBeatIndex} onSelect={setSelectedBeatIndex} /><HouseMotionPrompt prompt={videoUrl ? HOUSE_VIDEO_MOTION_PROMPT : HOUSE_MOTION_PROMPT} onCopy={() => void copyHouseMotionPrompt()} onDownload={downloadHouseMotionPrompt} /></> : null}
           <div className="motion-transport"><button type="button" aria-label="Rejouer la séquence" onClick={preview}>↺</button><button type="button" aria-label={isPlaying ? "Pause" : "Lire"} onClick={() => setIsPlaying((current) => !current)}>{isPlaying ? "Ⅱ" : "▶"}</button><div className="motion-transport-track"><span style={{ width: isPlaying ? "72%" : "18%" }} /></div><span>{isPlaying ? formatSeconds(duration) : "00:00"}</span><span>{formatSeconds(duration)}</span></div>
-        </> : <MontageView montage={montage} totalDuration={totalDuration} selectedKey={selectedKey} onSelect={selectSequence} onAdd={() => addToMontage()} onMove={moveMontage} onRemove={removeFromMontage} />}
+        </> : <div className="motion-empty-state"><span className="motion-empty-state-icon">✦</span><strong>Aucune séquence active</strong><p>Ce projet Motion ne contient encore aucune séquence. Choisissez une animation dans la bibliothèque pour commencer.</p><small>Les données sont enregistrées uniquement dans le projet Studio actif.</small></div> : <MontageView montage={montage} totalDuration={totalDuration} selectedKey={selectedKey} onSelect={selectSequence} onAdd={() => addToMontage()} onMove={moveMontage} onRemove={removeFromMontage} />}
         <div className="motion-editor-note"><span>ⓘ</span><p>Chaque séquence est indépendante : modifiez-la, ajoutez-la au montage, puis exportez le fichier local pour CapCut.</p><button type="button" onClick={() => setMessage("Utilisez Prévisualiser pour lire la scène et Exporter pour créer le fichier local.")}>Aide</button></div>
         {message ? <div className="motion-toast" role="status"><span />{message}</div> : null}
       </main>
 
       <aside className="motion-inspector" aria-label="Inspecteur de scène">
+        {hasActiveSequence ? <>
         <div className="motion-inspector-heading"><div><span className="motion-kicker">INSPECTEUR</span><strong>Élément sélectionné</strong></div><button type="button" aria-label="Réinitialiser les réglages" onClick={() => { applyPalette(0); setFont(FONTS[0]); setStyleVariant(1); setAnimationMode("smooth"); setIntensity(72); setBackgroundMode("gradient"); setTransparent(false); }}>↻</button></div>
         <div className="motion-inspector-context"><span className="motion-inspector-context-index">{String(selectedBeatIndex + 1).padStart(2, "0")}</span><div><strong>{selectedBeat.label}</strong><small>{selectedBeat.detail} · {selectedBeat.start}–{selectedBeat.end} s</small></div><span className="motion-inspector-context-kind">BEAT</span></div>
         <details className="motion-inspector-section motion-inspector-accordion" open><summary className="motion-inspector-title"><strong>Style</strong><span>VARIANTE {styleVariant}/6</span></summary><div className="motion-style-grid">{[1, 2, 3, 4, 5, 6].map((variant) => <button type="button" key={variant} className={styleVariant === variant ? "active" : ""} onClick={() => setStyleVariant(variant)}><span className={`motion-style-sample sample-${variant}`} /><small>Style {variant}</small></button>)}</div></details>
@@ -825,6 +867,7 @@ export default function MotionStudio({
         <label className="motion-check-row"><input type="checkbox" checked={transparent} onChange={(event) => { const nextTransparent = event.target.checked; setTransparent(nextTransparent); if (nextTransparent) setBackgroundMode("transparent"); else if (backgroundMode === "transparent") setBackgroundMode("gradient"); }} /><span>Exporter avec fond transparent</span></label>
         <button type="button" className="motion-inspector-export" onClick={() => void exportWebM()} disabled={exporting}>{exporting ? "Création du WebM…" : "Exporter cette séquence"}<span>↗</span></button>
         <p className="motion-inspector-foot">Aucun token ni compte. Médias traités localement ; le WebM et la configuration sont créés dans votre navigateur.</p>
+        </> : <div className="motion-inspector-empty"><span>⌁</span><strong>Inspecteur vide</strong><p>Sélectionnez une animation dans la bibliothèque pour afficher ses réglages, ses médias et son timing.</p></div>}
       </aside>
     </div>
   </section>;
