@@ -7,6 +7,8 @@ type VoiceSource = "generated" | "recorded";
 type VoicePace = "normal" | "calm" | "fast";
 type VoiceHum = "auto" | "off" | "50" | "60";
 type VoiceStatus = "idle" | "processing" | "ready" | "error";
+type TtsVoice = "male" | "female";
+type TtsStatus = "idle" | "processing" | "ready" | "error";
 
 type VolumeAnalysis = {
   maxVolumeDb: number | null;
@@ -31,8 +33,22 @@ type VoiceResult = {
   report: VoiceReport;
 };
 
+type TtsResult = {
+  jobId: string;
+  audioUrl: string;
+  downloadName: string;
+  voice: TtsVoice;
+  voiceLabel: string;
+  characterCount: number;
+};
+
 const SPEECH_SERVER = "http://127.0.0.1:8789";
 const MAX_INPUT_BYTES = 100 * 1024 * 1024;
+const MAX_TTS_CHARACTERS = 20000;
+const TTS_VOICES: Array<{ value: TtsVoice; label: string; note: string }> = [
+  { value: "male", label: "Rémy", note: "voix masculine" },
+  { value: "female", label: "Vivienne", note: "voix féminine" },
+];
 
 export default function VoicePolishPanel({ embedded = false }: { embedded?: boolean } = {}) {
   const [file, setFile] = useState<File | null>(null);
@@ -45,6 +61,12 @@ export default function VoicePolishPanel({ embedded = false }: { embedded?: bool
   const [result, setResult] = useState<VoiceResult | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [voiceServerState, setVoiceServerState] = useState<"checking" | "ready" | "offline">("checking");
+  const [ttsText, setTtsText] = useState("");
+  const [ttsVoice, setTtsVoice] = useState<TtsVoice>("male");
+  const [ttsStatus, setTtsStatus] = useState<TtsStatus>("idle");
+  const [ttsResult, setTtsResult] = useState<TtsResult | null>(null);
+  const [ttsMessage, setTtsMessage] = useState<string | null>(null);
+  const [ttsEngineState, setTtsEngineState] = useState<"checking" | "ready" | "offline">("checking");
 
   useEffect(() => {
     let cancelled = false;
@@ -55,13 +77,25 @@ export default function VoicePolishPanel({ embedded = false }: { embedded?: bool
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${SPEECH_SERVER}/api/speech/tts/health`, { cache: "no-store" })
+      .then(async (response) => ({ ok: response.ok, payload: await response.json().catch(() => null) as { ready?: boolean } | null }))
+      .then(({ ok, payload }) => { if (!cancelled) setTtsEngineState(ok && payload?.ready ? "ready" : "offline"); })
+      .catch(() => { if (!cancelled) setTtsEngineState("offline"); });
+    return () => { cancelled = true; };
+  }, []);
+
   useEffect(() => () => {
     if (inputUrl?.startsWith("blob:")) URL.revokeObjectURL(inputUrl);
   }, [inputUrl]);
 
   const outputUrl = result ? `${SPEECH_SERVER}${result.audioUrl}` : null;
+  const ttsOutputUrl = ttsResult ? `${SPEECH_SERVER}${ttsResult.audioUrl}` : null;
+  const ttsCharacterCount = [...ttsText].length;
   const downloadName = useMemo(() => `${file?.name.replace(/\.[^.]+$/, "") || "voix"}-propre.wav`, [file]);
   const canProcess = Boolean(file) && voiceServerState === "ready" && status !== "processing";
+  const canGenerateTts = Boolean(ttsText.trim()) && ttsCharacterCount <= MAX_TTS_CHARACTERS && ttsEngineState === "ready" && ttsStatus !== "processing";
 
   function selectAudio(event: ChangeEvent<HTMLInputElement>) {
     const nextFile = event.target.files?.[0] || null;
@@ -114,6 +148,39 @@ export default function VoicePolishPanel({ embedded = false }: { embedded?: bool
     }
   }
 
+  async function generateTts(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    const text = ttsText.trim();
+    if (!text) {
+      setTtsStatus("error");
+      setTtsMessage("Colle un texte avant de générer la voix.");
+      return;
+    }
+    if (ttsCharacterCount > MAX_TTS_CHARACTERS) {
+      setTtsStatus("error");
+      setTtsMessage(`Le texte doit faire moins de ${MAX_TTS_CHARACTERS.toLocaleString("fr-FR")} caractères.`);
+      return;
+    }
+    setTtsStatus("processing");
+    setTtsResult(null);
+    setTtsMessage(null);
+    try {
+      const response = await fetch(`${SPEECH_SERVER}/api/speech/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, voice: ttsVoice }),
+      });
+      const payload = await response.json().catch(() => null) as Partial<TtsResult> & { error?: string } | null;
+      if (!response.ok || !payload?.jobId || !payload.audioUrl || !payload.downloadName) throw new Error(payload?.error || "La génération de la narration a échoué.");
+      setTtsResult(payload as TtsResult);
+      setTtsStatus("ready");
+      setTtsMessage("Narration générée. Écoute-la avant de l’ajouter à ton montage.");
+    } catch (reason) {
+      setTtsStatus("error");
+      setTtsMessage(reason instanceof Error ? reason.message : "La génération de la narration a échoué.");
+    }
+  }
+
   return <section className={`ccs-voice-panel ${embedded ? "ccs-voice-embedded" : ""}`} aria-labelledby="ccs-voice-title">
     {embedded ? <StudioContextBarSurface surface="tool:voice">
       <span className="studio-contextbar-label"><small>OUTIL ACTIF</small><strong>Nettoyage voix off</strong></span>
@@ -127,7 +194,27 @@ export default function VoicePolishPanel({ embedded = false }: { embedded?: bool
       <span className="studio-contextbar-spacer" />
       <span className="studio-contextbar-note">{voiceServerState === "ready" ? file?.name || "Aucun fichier sélectionné" : voiceServerState === "checking" ? "Moteur local en vérification" : "Moteur local hors ligne"}</span>
     </StudioContextBarSurface> : null}
-    <div className="ccs-voice-heading"><div><p className="ccs-eyebrow">MODULE LOCAL · VOIX OFF</p><h1 id="ccs-voice-title">Nettoyer la narration avant CapCut.</h1><p>Importe un fichier déjà généré ou ta propre prise. Aucun enregistrement en direct. Médias traités localement.</p></div><span className={`ccs-inline-state ${status}`}>{status === "processing" ? "TRAITEMENT" : status === "ready" ? "PRÊT À ÉCOUTER" : status === "error" ? "À VÉRIFIER" : "FICHIER À CHOISIR"}</span></div>
+    <div className="ccs-voice-heading"><div><p className="ccs-eyebrow">MODULE LOCAL · VOIX OFF</p><h1 id="ccs-voice-title">Créer ou nettoyer une narration.</h1><p>Colle ton texte pour générer une voix masculine ou féminine, ou importe une prise existante à nettoyer avant CapCut.</p></div><span className={`ccs-inline-state ${ttsStatus === "processing" || status === "processing" ? "creating" : ttsStatus === "ready" || status === "ready" ? "ready" : ttsStatus === "error" || status === "error" ? "error" : ""}`}>{ttsStatus === "processing" ? "GÉNÉRATION" : status === "processing" ? "TRAITEMENT" : ttsStatus === "ready" || status === "ready" ? "PRÊT À ÉCOUTER" : ttsStatus === "error" || status === "error" ? "À VÉRIFIER" : "TEXTE OU FICHIER À CHOISIR"}</span></div>
+    <section className="ccs-tts-card" aria-labelledby="ccs-tts-title">
+      <div className="ccs-tts-heading"><div><p className="ccs-eyebrow">NOUVEAU · TEXTE VERS VOIX</p><h2 id="ccs-tts-title">Colle un texte, choisis une voix.</h2><p>Génère une narration MP3 avec les deux voix françaises disponibles, puis écoute-la ou télécharge-la.</p></div><span className={`ccs-inline-state ${ttsStatus === "processing" ? "creating" : ttsStatus}`}>{ttsStatus === "processing" ? "GÉNÉRATION" : ttsStatus === "ready" ? "PRÊT À ÉCOUTER" : ttsStatus === "error" ? "À VÉRIFIER" : "EN ATTENTE"}</span></div>
+      <form className="ccs-tts-body" onSubmit={generateTts}>
+        <div className="ccs-tts-text-column">
+          <label className="ccs-field-label" htmlFor="ccs-tts-text">Texte de la narration</label>
+          <textarea id="ccs-tts-text" className="ccs-tts-textarea" rows={7} value={ttsText} maxLength={MAX_TTS_CHARACTERS + 200} onChange={(event) => { setTtsText(event.target.value); setTtsResult(null); setTtsMessage(null); if (ttsStatus !== "processing") setTtsStatus("idle"); }} placeholder="Colle ici le texte que la voix doit lire…" aria-describedby="ccs-tts-text-note" />
+          <div className="ccs-tts-text-meta" id="ccs-tts-text-note"><small>Les retours à la ligne créent des pauses naturelles.</small><span className={ttsCharacterCount > MAX_TTS_CHARACTERS ? "is-over" : ""}>{ttsCharacterCount.toLocaleString("fr-FR")} / {MAX_TTS_CHARACTERS.toLocaleString("fr-FR")}</span></div>
+        </div>
+        <div className="ccs-tts-options">
+          <span className="ccs-field-label">Voix</span>
+          <div className="ccs-choice-grid ccs-tts-voice-grid" aria-label="Voix de narration">
+            {TTS_VOICES.map((option) => <button key={option.value} type="button" className={ttsVoice === option.value ? "selected" : ""} onClick={() => { setTtsVoice(option.value); setTtsResult(null); setTtsMessage(null); }} aria-pressed={ttsVoice === option.value}><strong>{option.label}</strong><small>{option.note}</small></button>)}
+          </div>
+          <button className="ccs-primary-button ccs-full-button" type="submit" disabled={!canGenerateTts}>{ttsStatus === "processing" ? "Génération en cours…" : "Générer la narration"}<span>→</span></button>
+          <small className="ccs-field-note">{ttsEngineState === "checking" ? "Vérification du moteur vocal…" : ttsEngineState === "ready" ? "Moteur vocal prêt · texte envoyé pour synthèse." : "Le moteur vocal est hors ligne. Redémarre le serveur local."}</small>
+        </div>
+      </form>
+      {ttsResult && ttsOutputUrl ? <div className="ccs-tts-result"><div><span>APERÇU · {ttsResult.voiceLabel}</span><audio controls src={ttsOutputUrl}><track kind="captions" srcLang="fr" label="Pas de sous-titres audio" src="data:text/vtt,WEBVTT%0A" />Ton navigateur ne peut pas lire cet audio.</audio></div><a className="ccs-voice-download" href={ttsOutputUrl} download={ttsResult.downloadName}>Télécharger la narration <span>↓</span></a></div> : null}
+      {ttsMessage ? <p className={`ccs-tts-message ${ttsStatus === "error" ? "is-error" : ""}`} role={ttsStatus === "error" ? "alert" : "status"}>{ttsMessage}</p> : null}
+    </section>
     <div className="ccs-voice-layout">
       <form className="ccs-voice-controls" onSubmit={processVoice}>
         <label className="ccs-file-picker ccs-voice-file-picker" htmlFor="ccs-voice-file"><span>{file ? "Changer la voix" : "Importer une voix"}</span><small>{file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} Mo` : "WAV, MP3, M4A, FLAC, OGG ou WEBM · 100 Mo maximum"}</small></label>

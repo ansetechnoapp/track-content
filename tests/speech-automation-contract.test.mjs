@@ -110,6 +110,9 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.match(voicePanel, /voice-polish/);
   assert.match(voicePanel, /Voix générée/);
   assert.match(voicePanel, /Ma voix/);
+  assert.match(voicePanel, /api\/speech\/tts/);
+  assert.match(voicePanel, /voix féminine/);
+  assert.match(voicePanel, /Texte de la narration/);
   assert.match(voicePanel, /Écoute obligatoire/);
   assert.match(server, /discoverCapcutProjects/);
   assert.match(server, /remove-ripple/);
@@ -149,6 +152,9 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.match(server, /voicePolishHealth/);
   assert.match(server, /polishVoice\(webRequest\)/);
   assert.match(server, /voice-propre\.wav/);
+  assert.match(server, /generateTts\(webRequest\)/);
+  assert.match(server, /fr-FR-RemyMultilingualNeural/);
+  assert.match(server, /fr-FR-VivienneMultilingualNeural/);
   assert.match(adapter, /not_already_separated/);
   assert.match(adapter, /THREE_TRACK_DISPLAY_LABELS/);
   assert.match(adapter, /video_tracks_available/);

@@ -27,14 +27,17 @@ import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice
 const PORT = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
 const MAX_INPUT_BYTES = 250 * 1024 * 1024;
 const MAX_VOICE_INPUT_BYTES = 100 * 1024 * 1024;
+const MAX_TTS_CHARACTERS = 20000;
 const MAX_REQUEST_BYTES = MAX_INPUT_BYTES + 16 * 1024 * 1024;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_PROJECT_JSON_BYTES = 8 * 1024 * 1024;
 const ANALYSIS_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_SPEECH_TIMEOUT_MS || String(15 * 60 * 1000), 10);
+const TTS_COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_TTS_TIMEOUT_MS || String(5 * 60 * 1000), 10);
 const SPEECH_ANALYSIS_VERSION = "word-timecodes-v6-visual-context-speech-only";
 const PROJECTS_ROOT = path.join(process.cwd(), "work", "speech-projects");
 const VOICE_POLISH_ROOT = path.join(process.cwd(), "work", "voice-polish");
+const TTS_ROOT = path.join(process.cwd(), "work", "tts");
 const CAPCUT_CONTROL_ROOT = path.join(process.cwd(), "work", "capcut-control");
 const CAPCUT_SPEECH_STATE_ROOT = path.join(CAPCUT_CONTROL_ROOT, "speech-state");
 const CAPCUT_ANALYSIS_SESSION_ROOT = path.join(CAPCUT_CONTROL_ROOT, "analysis-sessions");
@@ -43,6 +46,11 @@ const ACTIVE_PROJECT_FILE = path.join(PROJECTS_ROOT, "active-project.json");
 const PROJECT_ID_PATTERN = /^speech-[a-z0-9-]+$/;
 const ANALYSIS_SESSION_ID_PATTERN = /^analysis-[a-f0-9-]{36}$/;
 const VOICE_JOB_ID_PATTERN = /^voice-[a-f0-9-]{36}$/;
+const TTS_JOB_ID_PATTERN = /^tts-[a-f0-9-]{36}$/;
+const TTS_VOICES = Object.freeze({
+  male: { id: "fr-FR-RemyMultilingualNeural", label: "Voix masculine · Rémy" },
+  female: { id: "fr-FR-VivienneMultilingualNeural", label: "Voix féminine · Vivienne" },
+});
 const DEFAULT_PROJECT_ASSISTANTS = { mediaInfo: true, sceneDetection: true, visualHuman: true, subtitleSync: false };
 const CAPCUT_SPEECH_STATE_KEYS = new Set([
   "analysis", "editableSegments", "reviewApproved", "reviewFingerprint", "sourceMediaId", "sensitivity", "keepAmbiguous", "mergeShortGaps", "processingProfile", "assistants", "referenceSubtitle", "capcutLastPreflight", "capcutLastRun", "capcutLastRestore", "stateRevision", "originDraftId", "originProjectPath", "automationMode",
@@ -84,6 +92,20 @@ function resolveInaPython() {
   for (const candidate of [configured, ...localCandidates].filter(Boolean)) {
     if (existsSync(candidate) && canRunSuccessfully(candidate, ["-c", "import importlib.util,sys; names=('inaSpeechSegmenter','tensorflow','onnxruntime'); sys.exit(0 if all(importlib.util.find_spec(name) for name in names) else 1)"])) return candidate;
   }
+  return null;
+}
+
+function resolveTtsPython() {
+  const configured = process.env.TTS_PYTHON;
+  const localCandidates = [
+    path.join(process.cwd(), ".venv-tts", "Scripts", "python.exe"),
+    path.join(process.cwd(), ".venv-tts", "bin", "python"),
+  ];
+  for (const candidate of [configured, ...localCandidates].filter(Boolean)) {
+    if (existsSync(candidate) && canRunSuccessfully(candidate, ["-m", "edge_tts", "--version"])) return { command: candidate, prefix: [] };
+  }
+  if (canRunSuccessfully("python", ["-m", "edge_tts", "--version"])) return { command: "python", prefix: [] };
+  if (canRunSuccessfully("py", ["-3", "-m", "edge_tts", "--version"])) return { command: "py", prefix: ["-3"] };
   return null;
 }
 
@@ -279,6 +301,17 @@ function voiceJobDirectory(jobId) {
   return path.join(VOICE_POLISH_ROOT, jobId);
 }
 
+function ttsJobDirectory(jobId) {
+  if (!TTS_JOB_ID_PATTERN.test(jobId)) throw new HttpError("Identifiant de génération vocale invalide.", 400);
+  return path.join(TTS_ROOT, jobId);
+}
+
+function ttsVoice(value) {
+  const key = String(value || "male");
+  if (!Object.prototype.hasOwnProperty.call(TTS_VOICES, key)) throw new HttpError("Voix invalide : choisissez la voix masculine ou féminine.", 400);
+  return { key, ...TTS_VOICES[key] };
+}
+
 function voiceSource(value) {
   const source = String(value || "generated");
   if (!VOICE_SOURCES.has(source)) throw new HttpError("Profil vocal invalide : generated ou recorded.", 400);
@@ -338,6 +371,64 @@ function voicePolishHealth() {
     return Response.json({ ready: true, service: "voice-polish", engine: "FFmpeg local", command: path.basename(command) });
   } catch (error) {
     return Response.json({ ready: false, service: "voice-polish", error: error instanceof Error ? error.message : "FFmpeg indisponible." }, { status: 503 });
+  }
+}
+
+function ttsHealth() {
+  const runner = resolveTtsPython();
+  return Response.json({
+    ready: Boolean(runner),
+    service: "tts",
+    engine: "edge-tts",
+    voices: Object.entries(TTS_VOICES).map(([key, voice]) => ({ key, label: voice.label })),
+    ...(runner ? {} : { error: "Le moteur de synthèse vocale est indisponible." }),
+  }, { status: runner ? 200 : 503 });
+}
+
+async function generateTts(request) {
+  let payload;
+  try {
+    payload = await request.json();
+  } catch {
+    throw new HttpError("Le texte de narration est invalide.", 400);
+  }
+  const rawText = typeof payload?.text === "string" ? payload.text : "";
+  const text = rawText.replace(/\r\n/g, "\n").trim();
+  const characterCount = [...text].length;
+  if (!text) throw new HttpError("Collez un texte avant de générer la voix.", 400);
+  if (characterCount > MAX_TTS_CHARACTERS) throw new HttpError(`Le texte doit faire moins de ${MAX_TTS_CHARACTERS.toLocaleString("fr-FR")} caractères.`, 413);
+  const voice = ttsVoice(payload?.voice);
+  const runner = resolveTtsPython();
+  if (!runner) throw new HttpError("Le moteur de synthèse vocale est indisponible. Vérifiez l’environnement TTS local.", 503);
+
+  const jobId = `tts-${randomUUID()}`;
+  const jobDirectory = ttsJobDirectory(jobId);
+  const textPath = path.join(jobDirectory, "narration.txt");
+  const outputPath = path.join(jobDirectory, "narration.mp3");
+  try {
+    await mkdir(jobDirectory, { recursive: true });
+    await writeFile(textPath, text, "utf8");
+    await runCommand(runner.command, [
+      ...runner.prefix,
+      "-m", "edge_tts",
+      "--file", textPath,
+      "--voice", voice.id,
+      "--rate", "+2%",
+      "--write-media", outputPath,
+    ], process.cwd(), { timeoutMs: TTS_COMMAND_TIMEOUT_MS });
+    return Response.json({
+      jobId,
+      audioUrl: `/api/speech/tts/${jobId}/audio`,
+      downloadName: `narration-${voice.key}.mp3`,
+      voice: voice.key,
+      voiceLabel: voice.label,
+      characterCount,
+    });
+  } catch (error) {
+    await rm(jobDirectory, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  } finally {
+    await rm(textPath, { force: true }).catch(() => undefined);
   }
 }
 
@@ -2913,6 +3004,25 @@ async function serveVoicePolishJob(jobId, kind, request) {
   });
 }
 
+async function serveTtsJob(jobId, request) {
+  const directory = ttsJobDirectory(jobId);
+  const filePath = path.join(directory, "narration.mp3");
+  let stats;
+  try { stats = await stat(filePath); } catch (error) {
+    if (error?.code === "ENOENT") throw new HttpError("La narration générée est introuvable.", 404);
+    throw error;
+  }
+  if (!stats.isFile()) throw new HttpError("Le résultat audio est invalide.", 404);
+  return new Response(request.method === "HEAD" ? null : Readable.toWeb(createReadStream(filePath)), {
+    headers: {
+      "Content-Type": "audio/mpeg",
+      "Content-Length": String(stats.size),
+      "Content-Disposition": "inline; filename=\"narration.mp3\"",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 // Kept only as a migration-era implementation reference. The public timeline
 // endpoint is guarded with CAPCUT_MIGRATION_REQUIRED below, so it cannot create
 // or export an autonomous speech workspace anymore.
@@ -2943,6 +3053,7 @@ const server = createServer(async (request, response) => {
     const webRequest = toWebRequest(request);
     const projectFileMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/source$/);
     const voicePolishJobMatch = pathname.match(/^\/api\/speech\/voice-polish\/([^/]+)\/(audio|report)$/);
+    const ttsJobMatch = pathname.match(/^\/api\/speech\/tts\/([^/]+)\/audio$/);
     const projectCapcutActionMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/capcut\/(discover|preflight|apply|restore)$/);
     const capcutSpeechProjectMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/speech(?:\/(source))?$/);
     const capcutSpeechActionMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/speech\/(state|preflight|apply|restore|prepare-copy)$/);
@@ -2956,6 +3067,7 @@ const server = createServer(async (request, response) => {
     let result;
     if (request.method === "GET" && pathname === "/health") result = await health();
     else if (request.method === "GET" && pathname === "/api/speech/voice-polish/health") result = voicePolishHealth();
+    else if (request.method === "GET" && pathname === "/api/speech/tts/health") result = ttsHealth();
     else if (request.method === "GET" && pathname === "/api/speech/projects") result = Response.json({ error: "Les espaces speech autonomes ont été supprimés. Utilisez la bibliothèque CapCut réelle.", code: "CAPCUT_MIGRATION_REQUIRED" }, { status: 410 });
     else if (request.method === "GET" && pathname === "/api/capcut/control/projects") result = await capcutControlProjects();
     else if (request.method === "GET" && pathname === "/api/capcut/control/audit") result = await capcutControlAudit(requestUrl.searchParams.get("projectPath") || "");
@@ -2981,6 +3093,8 @@ const server = createServer(async (request, response) => {
     else if ((request.method === "GET" || request.method === "HEAD") && capcutAnalysisSessionMatch && capcutAnalysisSessionMatch[2] === "source") result = await serveCapcutAnalysisSessionSource(decodeURIComponent(capcutAnalysisSessionMatch[1]), webRequest);
     else if (request.method === "POST" && pathname === "/api/speech/voice-polish") result = await polishVoice(webRequest);
     else if ((request.method === "GET" || request.method === "HEAD") && voicePolishJobMatch) result = await serveVoicePolishJob(decodeURIComponent(voicePolishJobMatch[1]), voicePolishJobMatch[2], webRequest);
+    else if (request.method === "POST" && pathname === "/api/speech/tts") result = await generateTts(webRequest);
+    else if ((request.method === "GET" || request.method === "HEAD") && ttsJobMatch) result = await serveTtsJob(decodeURIComponent(ttsJobMatch[1]), webRequest);
     else if (legacySpeechProjectRoute) result = legacySpeechMigrationResponse();
     else if ((request.method === "GET" || request.method === "HEAD") && projectFileMatch) result = await serveProjectFile(decodeURIComponent(projectFileMatch[1]), webRequest);
     else if (request.method === "GET" && projectDetailMatch) result = Response.json({ project: await getProject(decodeURIComponent(projectDetailMatch[1])) });
