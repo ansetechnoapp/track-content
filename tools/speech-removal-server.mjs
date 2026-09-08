@@ -22,6 +22,7 @@ import { buildOtioTimeline, buildTimelineDecisions, buildTimelineManifest, OTIO_
 import { capcutProjectSummary, defaultCapcutRoots, discoverCapcutProjects, findCapcutMedia, mapSourceRangesToTimelines, matchSourceToCapcut, normalizePath } from "./capcut-project-service.mjs";
 import { inspectCapcutProject, resolveCapcutCutPreview, summarizeCapcutControlAudit } from "./capcut-control-service.mjs";
 import { cloneSpeechCapcutProject, createComparisonCapcutProject, createSpeechCapcutProject, findLatestComparisonSource, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
+import { buildTtsToneFilter, edgeTtsProsodyArgs, resolveTtsSettings } from "./tts-controls.mjs";
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
 
 const PORT = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
@@ -47,10 +48,88 @@ const PROJECT_ID_PATTERN = /^speech-[a-z0-9-]+$/;
 const ANALYSIS_SESSION_ID_PATTERN = /^analysis-[a-f0-9-]{36}$/;
 const VOICE_JOB_ID_PATTERN = /^voice-[a-f0-9-]{36}$/;
 const TTS_JOB_ID_PATTERN = /^tts-[a-f0-9-]{36}$/;
-const TTS_VOICES = Object.freeze({
-  male: { id: "fr-FR-RemyMultilingualNeural", label: "Voix masculine · Rémy" },
-  female: { id: "fr-FR-VivienneMultilingualNeural", label: "Voix féminine · Vivienne" },
+const TTS_LANGUAGE_PROFILES = Object.freeze({
+  fr: {
+    key: "fr",
+    label: "Français (France)",
+    locale: "fr-FR",
+    hints: {
+      strong: ["bienvenue", "maison", "lumiere", "naturelle", "volumes", "ouverts", "elegante", "chaleureuse", "narration", "voix"],
+      common: ["dans", "avec", "pour", "cette", "une", "des", "les", "et", "est", "sur", "vous", "nous", "qui"],
+    },
+    voices: {
+      male: { id: "fr-FR-RemyMultilingualNeural", label: "Voix masculine · Rémy" },
+      female: { id: "fr-FR-VivienneMultilingualNeural", label: "Voix féminine · Vivienne" },
+    },
+  },
+  en: {
+    key: "en",
+    label: "English (United States)",
+    locale: "en-US",
+    hints: {
+      strong: ["welcome", "house", "home", "natural", "light", "spaces", "elegant", "warm", "atmosphere", "narration", "voice"],
+      common: ["the", "this", "with", "for", "and", "is", "are", "to", "of", "in", "on", "you", "we", "that"],
+    },
+    voices: {
+      male: { id: "en-US-AndrewMultilingualNeural", label: "Voix masculine · Andrew" },
+      female: { id: "en-US-AvaMultilingualNeural", label: "Voix féminine · Ava" },
+    },
+  },
+  es: {
+    key: "es",
+    label: "Español (España)",
+    locale: "es-ES",
+    hints: {
+      strong: ["bienvenidos", "casa", "natural", "espacios", "abiertos", "elegante", "acogedora", "narracion", "voz"],
+      common: ["esta", "una", "el", "la", "los", "las", "y", "con", "para", "que", "es", "en", "por", "usted"],
+    },
+    voices: {
+      male: { id: "es-ES-AlvaroNeural", label: "Voix masculine · Álvaro" },
+      female: { id: "es-ES-ElviraNeural", label: "Voix féminine · Elvira" },
+    },
+  },
+  it: {
+    key: "it",
+    label: "Italiano (Italia)",
+    locale: "it-IT",
+    hints: {
+      strong: ["benvenuti", "casa", "luce", "naturale", "spazi", "aperti", "elegante", "accogliente", "narrazione", "voce"],
+      common: ["questa", "una", "il", "la", "gli", "le", "e", "con", "per", "che", "è", "in", "di", "sono"],
+    },
+    voices: {
+      male: { id: "it-IT-GiuseppeMultilingualNeural", label: "Voix masculine · Giuseppe" },
+      female: { id: "it-IT-IsabellaNeural", label: "Voix féminine · Isabella" },
+    },
+  },
+  de: {
+    key: "de",
+    label: "Deutsch (Deutschland)",
+    locale: "de-DE",
+    hints: {
+      strong: ["willkommen", "haus", "modernen", "natürliches", "licht", "räume", "elegante", "atmosphäre", "erzählung", "stimme"],
+      common: ["diesem", "eine", "der", "die", "das", "und", "mit", "für", "ist", "in", "auf", "sie", "wir", "zu"],
+    },
+    voices: {
+      male: { id: "de-DE-FlorianMultilingualNeural", label: "Voix masculine · Florian" },
+      female: { id: "de-DE-SeraphinaMultilingualNeural", label: "Voix féminine · Seraphina" },
+    },
+  },
+  pt: {
+    key: "pt",
+    label: "Português (Brasil)",
+    locale: "pt-BR",
+    hints: {
+      strong: ["bem-vindo", "casa", "contemporanea", "natural", "espacos", "abertos", "elegante", "acolhedora", "narracao", "voz"],
+      common: ["esta", "uma", "o", "a", "os", "as", "e", "com", "para", "que", "é", "em", "por", "voce"],
+    },
+    voices: {
+      male: { id: "pt-BR-AntonioNeural", label: "Voix masculine · Antônio" },
+      female: { id: "pt-BR-FranciscaNeural", label: "Voix féminine · Francisca" },
+    },
+  },
 });
+const TTS_LANGUAGE_KEYS = new Set(Object.keys(TTS_LANGUAGE_PROFILES));
+const TTS_GENDER_KEYS = new Set(["male", "female"]);
 const DEFAULT_PROJECT_ASSISTANTS = { mediaInfo: true, sceneDetection: true, visualHuman: true, subtitleSync: false };
 const CAPCUT_SPEECH_STATE_KEYS = new Set([
   "analysis", "editableSegments", "reviewApproved", "reviewFingerprint", "sourceMediaId", "sensitivity", "keepAmbiguous", "mergeShortGaps", "processingProfile", "assistants", "referenceSubtitle", "capcutLastPreflight", "capcutLastRun", "capcutLastRestore", "stateRevision", "originDraftId", "originProjectPath", "automationMode",
@@ -69,6 +148,7 @@ const analysisSessionCreationLocks = new Map();
 let healthCache = { expiresAt: 0, status: 503, body: "" };
 let activeProjectPointerWrite = Promise.resolve();
 let capcutControlHistoryWrite = Promise.resolve();
+let ttsRunnerCache;
 
 function resolveFfmpegCommand() {
   const configured = process.env.FFMPEG_BIN;
@@ -96,17 +176,28 @@ function resolveInaPython() {
 }
 
 function resolveTtsPython() {
+  if (ttsRunnerCache !== undefined) return ttsRunnerCache;
   const configured = process.env.TTS_PYTHON;
   const localCandidates = [
     path.join(process.cwd(), ".venv-tts", "Scripts", "python.exe"),
     path.join(process.cwd(), ".venv-tts", "bin", "python"),
   ];
   for (const candidate of [configured, ...localCandidates].filter(Boolean)) {
-    if (existsSync(candidate) && canRunSuccessfully(candidate, ["-m", "edge_tts", "--version"])) return { command: candidate, prefix: [] };
+    if (existsSync(candidate) && canRunTts(candidate, ["-m", "edge_tts", "--version"])) {
+      ttsRunnerCache = { command: candidate, prefix: [] };
+      return ttsRunnerCache;
+    }
   }
-  if (canRunSuccessfully("python", ["-m", "edge_tts", "--version"])) return { command: "python", prefix: [] };
-  if (canRunSuccessfully("py", ["-3", "-m", "edge_tts", "--version"])) return { command: "py", prefix: ["-3"] };
-  return null;
+  if (canRunTts("python", ["-m", "edge_tts", "--version"])) {
+    ttsRunnerCache = { command: "python", prefix: [] };
+    return ttsRunnerCache;
+  }
+  if (canRunTts("py", ["-3", "-m", "edge_tts", "--version"])) {
+    ttsRunnerCache = { command: "py", prefix: ["-3"] };
+    return ttsRunnerCache;
+  }
+  ttsRunnerCache = null;
+  return ttsRunnerCache;
 }
 
 function resolveInaScript() {
@@ -116,6 +207,11 @@ function resolveInaScript() {
 
 function canRunSuccessfully(command, args = ["--help"]) {
   const result = spawnSync(command, args, { stdio: "ignore", windowsHide: true, timeout: 5000 });
+  return !result.error && result.status === 0;
+}
+
+function canRunTts(command, args) {
+  const result = spawnSync(command, args, { stdio: "ignore", windowsHide: true, timeout: 30000 });
   return !result.error && result.status === 0;
 }
 
@@ -306,10 +402,58 @@ function ttsJobDirectory(jobId) {
   return path.join(TTS_ROOT, jobId);
 }
 
-function ttsVoice(value) {
-  const key = String(value || "male");
-  if (!Object.prototype.hasOwnProperty.call(TTS_VOICES, key)) throw new HttpError("Voix invalide : choisissez la voix masculine ou féminine.", 400);
-  return { key, ...TTS_VOICES[key] };
+function normalizeTtsTokens(value) {
+  return String(value || "")
+    .toLocaleLowerCase("fr-FR")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .match(/\p{L}+/gu) || [];
+}
+
+function detectTtsLanguage(text) {
+  const tokens = normalizeTtsTokens(text);
+  const tokenSet = new Set(tokens);
+  const ranked = Object.values(TTS_LANGUAGE_PROFILES).map((profile) => {
+    const strong = new Set(profile.hints.strong.map((hint) => normalizeTtsTokens(hint).join(" ")));
+    const common = new Set(profile.hints.common.map((hint) => normalizeTtsTokens(hint).join(" ")));
+    const strongHits = [...tokenSet].filter((token) => strong.has(token)).length;
+    const commonHits = [...tokenSet].filter((token) => common.has(token)).length;
+    return { key: profile.key, score: strongHits * 4 + commonHits, strongHits, commonHits };
+  }).sort((a, b) => b.score - a.score || b.strongHits - a.strongHits);
+  const best = ranked[0] || { key: "fr", score: 0, strongHits: 0, commonHits: 0 };
+  const runnerUp = ranked[1] || { score: 0 };
+  const confidence = best.score >= 8 && best.score - runnerUp.score >= 2 ? "high" : best.score >= 3 ? "medium" : "low";
+  return { language: best.key, confidence };
+}
+
+function ttsLanguage(value) {
+  const key = String(value || "auto");
+  if (key !== "auto" && !TTS_LANGUAGE_KEYS.has(key)) throw new HttpError("Langue invalide : choisissez une langue proposée.", 400);
+  return key;
+}
+
+function ttsVoice(value, language, text) {
+  const gender = String(value || "male");
+  if (!TTS_GENDER_KEYS.has(gender)) throw new HttpError("Voix invalide : choisissez la voix masculine ou féminine.", 400);
+  const requestedLanguage = ttsLanguage(language);
+  const detection = requestedLanguage === "auto" ? detectTtsLanguage(text) : { language: requestedLanguage, confidence: "manual" };
+  const profile = TTS_LANGUAGE_PROFILES[detection.language] || TTS_LANGUAGE_PROFILES.fr;
+  return {
+    key: gender,
+    ...profile.voices[gender],
+    language: profile.key,
+    languageLabel: profile.label,
+    languageConfidence: detection.confidence,
+    languageSource: requestedLanguage === "auto" ? "auto" : "manual",
+  };
+}
+
+function ttsSettings(value) {
+  try {
+    return resolveTtsSettings(value);
+  } catch (error) {
+    throw new HttpError(error instanceof Error ? error.message : "Réglages de voix invalides.", 400);
+  }
 }
 
 function voiceSource(value) {
@@ -380,7 +524,13 @@ function ttsHealth() {
     ready: Boolean(runner),
     service: "tts",
     engine: "edge-tts",
-    voices: Object.entries(TTS_VOICES).map(([key, voice]) => ({ key, label: voice.label })),
+    languages: Object.values(TTS_LANGUAGE_PROFILES).map((profile) => ({
+      key: profile.key,
+      label: profile.label,
+      locale: profile.locale,
+      voices: Object.entries(profile.voices).map(([key, voice]) => ({ key, label: voice.label })),
+    })),
+    testedOn: "2026-09-08",
     ...(runner ? {} : { error: "Le moteur de synthèse vocale est indisponible." }),
   }, { status: runner ? 200 : 503 });
 }
@@ -397,13 +547,15 @@ async function generateTts(request) {
   const characterCount = [...text].length;
   if (!text) throw new HttpError("Collez un texte avant de générer la voix.", 400);
   if (characterCount > MAX_TTS_CHARACTERS) throw new HttpError(`Le texte doit faire moins de ${MAX_TTS_CHARACTERS.toLocaleString("fr-FR")} caractères.`, 413);
-  const voice = ttsVoice(payload?.voice);
+  const voice = ttsVoice(payload?.voice, payload?.language, text);
+  const settings = ttsSettings(payload?.settings);
   const runner = resolveTtsPython();
   if (!runner) throw new HttpError("Le moteur de synthèse vocale est indisponible. Vérifiez l’environnement TTS local.", 503);
 
   const jobId = `tts-${randomUUID()}`;
   const jobDirectory = ttsJobDirectory(jobId);
   const textPath = path.join(jobDirectory, "narration.txt");
+  const rawOutputPath = path.join(jobDirectory, "narration-source.mp3");
   const outputPath = path.join(jobDirectory, "narration.mp3");
   try {
     await mkdir(jobDirectory, { recursive: true });
@@ -413,22 +565,43 @@ async function generateTts(request) {
       "-m", "edge_tts",
       "--file", textPath,
       "--voice", voice.id,
-      "--rate", "+2%",
-      "--write-media", outputPath,
+      ...edgeTtsProsodyArgs(settings),
+      "--write-media", rawOutputPath,
     ], process.cwd(), { timeoutMs: TTS_COMMAND_TIMEOUT_MS });
+    const toneFilter = buildTtsToneFilter(settings);
+    if (toneFilter) {
+      await runCommand(resolveFfmpegCommand(), [
+        "-hide_banner", "-loglevel", "error", "-y",
+        "-i", rawOutputPath,
+        "-vn",
+        "-af", toneFilter,
+        "-c:a", "libmp3lame", "-q:a", "2",
+        outputPath,
+      ], process.cwd(), { timeoutMs: TTS_COMMAND_TIMEOUT_MS });
+    } else {
+      await rename(rawOutputPath, outputPath);
+    }
+    const outputStats = await stat(outputPath);
+    if (!outputStats.size) throw new Error("Le moteur vocal a produit un fichier audio vide.");
     return Response.json({
       jobId,
       audioUrl: `/api/speech/tts/${jobId}/audio`,
-      downloadName: `narration-${voice.key}.mp3`,
+      downloadName: `narration-${voice.language}-${voice.key}.mp3`,
       voice: voice.key,
       voiceLabel: voice.label,
+      language: voice.language,
+      languageLabel: voice.languageLabel,
+      languageConfidence: voice.languageConfidence,
+      languageSource: voice.languageSource,
       characterCount,
+      settings,
     });
   } catch (error) {
     await rm(jobDirectory, { recursive: true, force: true }).catch(() => undefined);
     throw error;
   } finally {
     await rm(textPath, { force: true }).catch(() => undefined);
+    await rm(rawOutputPath, { force: true }).catch(() => undefined);
   }
 }
 
