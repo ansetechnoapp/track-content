@@ -17,6 +17,9 @@ Il n’existe pas de permission légitime permettant à un outil externe de dév
 - Ajout de `tools/capcut-export-service.mjs` : découverte par `draftId`, pré-contrôle, audit senior du plan et du MP4, reconstruction FFmpeg locale, suivi de job, correction automatique bornée et annulation.
 - Ajout des routes locales `/api/capcut/export/...`, des endpoints RTK Query et du module « Exporter un projet CapCut » dans le dashboard Outils.
 - Le pré-contrôle bloque les effets, modèles, animations et autres groupes propriétaires non reconstruisibles ; le bouton exige une confirmation de droits sur les médias.
+- L’audit senior contrôle désormais les bornes source, la cohérence vitesse/source/cible, les plages texte/audio, la géométrie des médias, les trous et chevauchements de timeline, le conteneur MP4, la cadence de sortie et le décodage complet vidéo/audio.
+- Les seules corrections automatiques autorisées sont numériques et réversibles au niveau créatif : recalage sub-frame, fermeture d’un micro-trou, bornage d’une plage source de quelques millisecondes et nouvelle tentative FFmpeg de compatibilité. Les chevauchements réels, médias absents et fonctionnalités propriétaires restent bloquants.
+- Chaque reprise compare l’empreinte de la timeline ; si le brouillon change pendant l’export, la reprise est arrêtée pour éviter de mélanger deux versions. Les jobs terminés restent récupérables après redémarrage du service grâce à leur `job.json`.
 - En cas d’échec FFmpeg ou d’audit de sortie, une seule nouvelle tentative relit la timeline et utilise le mode d’encodage de compatibilité ; aucune correction ne supprime silencieusement les textes ou les médias.
 - L’aperçu reste inline et le téléchargement utilise une réponse séparée `?download=1`.
 
@@ -26,7 +29,7 @@ Ne jamais présenter cet outil comme un déverrouillage de CapCut Pro, ne jamais
 
 ## Validation
 
-Le pré-contrôle de `1-ready` confirme une timeline compatible, sans blocker, avec 5/5 contrôles structurels validés (cuts, vitesse fixe, retournements, audio et sous-titres). Le rendu réel audité 720p standard a été terminé le 10 septembre : MP4 720×1280, 30 fps, 64,933 s, 50 098 495 octets ; les contrôles géométrie, durée, audio et première image sont passés, et la route d’aperçu répond 200 en inline. Les tests de contrat couvrent le câblage service/serveur/RTK/UI, le rejet des chevauchements et la présence de la correction automatique.
+Le contrôle approfondi de `1-ready` lit 17 plans vidéo, 23 textes, 1 piste audio et 7 fichiers sources sur 64,933 s en 720×1280/30 fps. Deux dépassements source de 13 ms et 20 ms ainsi que deux chevauchements inférieurs à une image sont techniquement réparables, mais le projet reste honnêtement bloqué par un effet visuel CapCut, un modèle de texte propriétaire et une animation active référencés par la timeline. Le MP4 720p déjà produit a passé 8 contrôles de sortie, dont le conteneur, la cadence et le décodage complet vidéo/audio : 720×1280, 30 fps, 64,930 s, 50 098 495 octets. Les tests complets passent à 227/227.
 
 ## Limites / risques
 

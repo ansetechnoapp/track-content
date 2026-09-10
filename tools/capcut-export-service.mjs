@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -87,28 +87,49 @@ function resolveFfmpegCommand() {
 }
 
 function inspectMedia(command, inputPath) {
-  const result = spawnSync(command, ["-hide_banner", "-i", inputPath], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 30_000,
-  });
+  let result;
+  try {
+    result = spawnSync(command, ["-hide_banner", "-i", inputPath], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 30_000,
+    });
+  } catch (error) {
+    result = { stdout: "", stderr: error instanceof Error ? error.message : "Échec de l’inspection média." };
+  }
   const output = `${result.stdout || ""}\n${result.stderr || ""}`;
   const durationMatch = output.match(/Duration:\s+(\d+):(\d+):(\d+(?:\.\d+)?)/i);
   const videoMatch = output.match(/Video:[^\r\n]*?(\d{2,5})x(\d{2,5})/i);
+  const fpsMatch = output.match(/(?:^|\s)(\d+(?:\.\d+)?)\s+(?:fps|tbr)\b/i);
+  const formatMatch = output.match(/^Input #\d+,\s*([^,\r\n]+)/im);
   const duration = durationMatch
     ? Number(durationMatch[1]) * 3600 + Number(durationMatch[2]) * 60 + Number(durationMatch[3])
     : 0;
   return {
+    readable: /Video:|Audio:/i.test(output),
     duration,
     hasVideo: /Video:/i.test(output),
     hasAudio: /Audio:/i.test(output),
     width: videoMatch ? Number(videoMatch[1]) : 0,
     height: videoMatch ? Number(videoMatch[2]) : 0,
+    fps: fpsMatch ? Number(fpsMatch[1]) : 0,
+    format: formatMatch ? formatMatch[1].trim().toLowerCase() : "",
+    probeError: /Invalid data found|No such file|Error opening input|Permission denied/i.test(output)
+      ? output.trim().slice(-1000)
+      : "",
   };
 }
 
-function auditCheck(name, passed, message, expected = null, actual = null) {
-  return { name, status: passed ? "passed" : "failed", message, expected, actual };
+function auditCheck(name, passed, message, expected = null, actual = null, options = {}) {
+  return {
+    name,
+    status: passed ? "passed" : "failed",
+    message,
+    expected,
+    actual,
+    severity: options.severity || (passed ? "info" : "error"),
+    repairable: options.repairable === true,
+  };
 }
 
 /**
@@ -120,50 +141,257 @@ export function auditCapcutExportPlan(plan, sourceMetadata = new Map()) {
   const checks = [];
   const errors = [];
   const warnings = [];
+  const fatalErrors = [];
   const duration = finite(plan?.duration);
-  checks.push(auditCheck("duration", duration > 0, duration > 0 ? "Durée de timeline positive." : "La timeline n’a pas de durée exploitable.", "> 0 s", duration));
-  checks.push(auditCheck("dimensions", Number.isInteger(plan?.width) && Number.isInteger(plan?.height) && plan.width >= 2 && plan.height >= 2 && plan.width % 2 === 0 && plan.height % 2 === 0,
-    "Dimensions de sortie paires et décodables.", "largeur/hauteur paires", `${plan?.width || 0}×${plan?.height || 0}`));
-  checks.push(auditCheck("frame-rate", finite(plan?.fps) >= 1 && finite(plan?.fps) <= 60, "Cadence comprise entre 1 et 60 fps.", "1–60 fps", plan?.fps || 0));
+  const fps = finite(plan?.fps, 30);
+  const frameTolerance = 1 / Math.max(1, fps) + 0.01;
+  const sourceMap = sourceMetadata instanceof Map ? sourceMetadata : new Map();
+  const addError = (message, repairable = false) => {
+    errors.push(message);
+    if (!repairable) fatalErrors.push(message);
+  };
+  const addCheck = (name, passed, message, expected, actual, options = {}) => {
+    checks.push(auditCheck(name, passed, message, expected, actual, options));
+    if (!passed && options.repairable !== true) fatalErrors.push(message);
+  };
+  const numeric = (value) => Number(value);
+  const metadataFor = (sourcePath) => sourceMap.get(sourcePath) || null;
+
+  addCheck("duration", duration > 0, duration > 0 ? "Durée de timeline positive." : "La timeline n’a pas de durée exploitable.", "> 0 s", duration);
+  addCheck("dimensions", Number.isInteger(plan?.width) && Number.isInteger(plan?.height) && plan.width >= 2 && plan.height >= 2 && plan.width % 2 === 0 && plan.height % 2 === 0,
+    "Dimensions de sortie paires et décodables.", "largeur/hauteur paires", `${plan?.width || 0}×${plan?.height || 0}`, { repairable: true });
+  addCheck("frame-rate", fps >= 1 && fps <= 60, "Cadence comprise entre 1 et 60 fps.", "1–60 fps", plan?.fps || 0);
 
   const timeline = Array.isArray(plan?.timeline) ? plan.timeline : [];
   let cursor = 0;
   let timelineValid = timeline.length > 0;
+  let timelineHasUnrepresentedGap = false;
   for (const [index, piece] of timeline.entries()) {
-    const start = finite(piece?.targetStart);
-    const pieceDuration = finite(piece?.targetDuration);
-    if (pieceDuration <= 0 || start < cursor - (1 / Math.max(1, finite(plan?.fps, 30)) + 0.01)) timelineValid = false;
-    cursor = Math.max(cursor, start + pieceDuration);
-    if (piece?.kind === "video" && (!piece.sourcePath || !existsSync(piece.sourcePath))) {
-      errors.push(`Le média du plan ${index + 1} est introuvable.`);
+    const start = numeric(piece?.targetStart);
+    const pieceDuration = numeric(piece?.targetDuration);
+    const hasFiniteRange = Number.isFinite(start) && Number.isFinite(pieceDuration) && pieceDuration > 0;
+    if (!hasFiniteRange) {
+      timelineValid = false;
+      addError(`Le bloc ${index + 1} de la timeline possède une durée ou une position invalide.`);
+      continue;
     }
-    if (piece?.kind === "video" && (!Number.isFinite(piece.speed) || piece.speed <= 0)) {
-      errors.push(`La vitesse du plan ${index + 1} est invalide.`);
+    const end = start + pieceDuration;
+    const startOutOfBounds = start < -frameTolerance;
+    const endOutOfBounds = end > duration + frameTolerance;
+    if (startOutOfBounds) addError(`Le bloc ${index + 1} commence avant la timeline.`);
+    else if (start < 0) addError(`Le bloc ${index + 1} commence légèrement avant zéro et doit être recalé.`, true);
+    if (endOutOfBounds) addError(`Le bloc ${index + 1} dépasse la durée de la timeline.`);
+    else if (end > duration) addError(`Le bloc ${index + 1} dépasse légèrement la durée et doit être tronqué.`, true);
+    if (start < cursor - frameTolerance) {
+      timelineValid = false;
+      addError(`Chevauchement de timeline autour de ${compact(start, 3)} s.`);
+    } else if (start < cursor) {
+      addError(`Chevauchement inférieur à une image autour de ${compact(start, 3)} s ; recalage possible.`, true);
+    } else if (start > cursor + frameTolerance) {
+      timelineValid = false;
+      timelineHasUnrepresentedGap = true;
+      addError(`Trou non matérialisé dans la timeline entre ${compact(cursor, 3)} s et ${compact(start, 3)} s.`);
+    }
+    cursor = Math.max(cursor, end);
+    if (piece?.kind === "video" && (!piece.sourcePath || !existsSync(piece.sourcePath))) {
+      addError(`Le média du plan ${index + 1} est introuvable.`);
     }
   }
   const timelineDelta = Math.abs(cursor - duration);
-  if (timelineDelta > 1 / Math.max(1, finite(plan?.fps, 30)) + 0.05) timelineValid = false;
-  checks.push(auditCheck("timeline-coverage", timelineValid, timelineValid ? "La timeline couvre la durée déclarée sans chevauchement." : "La timeline contient un chevauchement ou une couverture incohérente.", `écart ≤ ${compact(1 / Math.max(1, finite(plan?.fps, 30)) + 0.05, 3)} s`, compact(timelineDelta, 3)));
+  if (timelineDelta > frameTolerance) timelineValid = false;
+  addCheck("timeline-coverage", timelineValid, timelineValid
+    ? (timelineHasUnrepresentedGap ? "La timeline contient un trou non rendu." : "La timeline couvre la durée déclarée sans chevauchement.")
+    : "La timeline contient un chevauchement ou une couverture incohérente.",
+  `écart ≤ ${compact(frameTolerance, 3)} s`, compact(timelineDelta, 3), { repairable: timelineDelta <= frameTolerance && !timelineHasUnrepresentedGap });
 
   const sourcePaths = Array.isArray(plan?.sourcePaths) ? plan.sourcePaths : [];
   const missing = sourcePaths.filter((sourcePath) => !sourcePath || !existsSync(sourcePath));
-  checks.push(auditCheck("source-files", missing.length === 0, missing.length ? `${missing.length} média(s) source sont absents.` : "Tous les médias sources sont accessibles.", 0, missing.length));
-  if (missing.length) errors.push(...missing.map((sourcePath) => `Média local manquant : ${path.basename(sourcePath || "inconnu")}.`));
+  addCheck("source-files", missing.length === 0, missing.length ? `${missing.length} média(s) source sont absents.` : "Tous les médias sources sont accessibles.", 0, missing.length);
+  if (missing.length) missing.forEach((sourcePath) => addError(`Média local manquant : ${path.basename(sourcePath || "inconnu")}.`));
 
-  for (const sourcePath of sourcePaths) {
-    const metadata = sourceMetadata.get(sourcePath);
-    if (!metadata) continue;
-    if (plan.videoSegments?.some((segment) => segment.sourcePath === sourcePath) && !metadata.hasVideo) errors.push(`Le média vidéo « ${path.basename(sourcePath)} » n’est pas décodable.`);
-    if (plan.audioSegments?.some((segment) => segment.sourcePath === sourcePath) && !metadata.hasAudio) errors.push(`Le média audio « ${path.basename(sourcePath)} » n’est pas décodable.`);
-  }
-  if (plan.blockers?.length) warnings.push(...plan.blockers);
+  const videoSourcePaths = [...new Set((Array.isArray(plan?.videoSegments) ? plan.videoSegments : []).map((segment) => segment.sourcePath).filter(Boolean))];
+  const invalidSourceGeometry = videoSourcePaths.filter((sourcePath) => {
+    const metadata = metadataFor(sourcePath);
+    return metadata && metadata.hasVideo && (!Number.isInteger(metadata.width) || !Number.isInteger(metadata.height) || metadata.width < 2 || metadata.height < 2);
+  });
+  addCheck("source-geometry", invalidSourceGeometry.length === 0, invalidSourceGeometry.length ? "La géométrie d’un média vidéo est illisible." : "La géométrie de chaque média vidéo est lisible.", "largeur/hauteur connues", invalidSourceGeometry.length ? invalidSourceGeometry.join(", ") : "ok");
+  invalidSourceGeometry.forEach((sourcePath) => addError(`Géométrie vidéo illisible : ${path.basename(sourcePath)}.`));
+
+  const rangeErrors = [];
+  let sourceRangesValid = true;
+  let sourceRangesRepairable = true;
+  const auditSegmentRanges = (segments, kind) => {
+    for (const [index, segment] of (Array.isArray(segments) ? segments : []).entries()) {
+      const targetStart = numeric(segment?.targetStart);
+      const targetDuration = numeric(segment?.targetDuration);
+      const sourceStart = numeric(segment?.sourceStart);
+      const sourceDuration = numeric(segment?.sourceDuration);
+      const speed = numeric(segment?.speed);
+      if (!Number.isFinite(targetStart) || !Number.isFinite(targetDuration) || targetDuration <= 0 || targetStart < -frameTolerance || targetStart + targetDuration > duration + frameTolerance) {
+        sourceRangesValid = false;
+        sourceRangesRepairable = false;
+        addError(`${kind} ${index + 1} possède une plage de timeline hors limites.`);
+      }
+      if (!Number.isFinite(sourceStart) || !Number.isFinite(sourceDuration) || sourceStart < -frameTolerance || sourceDuration <= 0) {
+        sourceRangesValid = false;
+        sourceRangesRepairable = false;
+        addError(`${kind} ${index + 1} possède une plage source invalide.`);
+      }
+      if (!Number.isFinite(speed) || speed <= 0) {
+        addError(`${kind} ${index + 1} possède une vitesse invalide.`);
+      } else if (Number.isFinite(sourceDuration) && Number.isFinite(targetDuration)) {
+        const expectedTargetDuration = sourceDuration / speed;
+        if (Math.abs(expectedTargetDuration - targetDuration) > frameTolerance * 2) {
+          addError(`${kind} ${index + 1} a une vitesse incohérente avec ses durées source/cible.`);
+        }
+      }
+      const metadata = metadataFor(segment?.sourcePath);
+      if (!metadata) {
+        if (segment?.sourcePath && existsSync(segment.sourcePath)) warnings.push(`La durée décodable de « ${path.basename(segment.sourcePath)} » n’a pas pu être contrôlée.`);
+        continue;
+      }
+      if (!metadata.readable) addError(`Le média « ${path.basename(segment.sourcePath || "inconnu")} » ne peut pas être inspecté.`);
+      if (!metadata.readable) { sourceRangesValid = false; sourceRangesRepairable = false; }
+      if (kind === "Segment vidéo" && !metadata.hasVideo) { sourceRangesValid = false; sourceRangesRepairable = false; addError(`Le média vidéo « ${path.basename(segment.sourcePath)} » ne contient aucune piste vidéo décodable.`); }
+      if (kind === "Segment audio" && !metadata.hasAudio) { sourceRangesValid = false; sourceRangesRepairable = false; addError(`Le média audio « ${path.basename(segment.sourcePath)} » ne contient aucune piste audio décodable.`); }
+      const sourceEnd = sourceStart + sourceDuration;
+      const sourceOverflow = sourceEnd - finite(metadata.duration);
+      if (sourceStart < 0 && sourceStart >= -frameTolerance) { sourceRangesValid = false; addError(`${kind} ${index + 1} commence légèrement avant le média source et doit être recalé.`, true); }
+      if (sourceOverflow > frameTolerance) { sourceRangesValid = false; sourceRangesRepairable = false; addError(`${kind} ${index + 1} dépasse la durée réelle du média source.`); }
+      else if (sourceOverflow > 0) {
+        rangeErrors.push(`${kind} ${index + 1} sera tronqué de ${compact(sourceOverflow, 3)} s pour rester dans le média source.`);
+        sourceRangesValid = false;
+        addError(rangeErrors.at(-1), true);
+      }
+    }
+  };
+  auditSegmentRanges(plan?.videoSegments, "Segment vidéo");
+  auditSegmentRanges(plan?.audioSegments, "Segment audio");
+  addCheck("source-ranges", sourceRangesValid, sourceRangesValid ? "Les plages source restent dans les médias décodés." : "Une ou plusieurs plages source sont invalides ou dépassent légèrement les médias.", "bornes source respectées", sourceRangesValid ? 0 : rangeErrors.length || "à corriger", { repairable: !sourceRangesValid && sourceRangesRepairable });
+
+  const textSegments = Array.isArray(plan?.textSegments) ? plan.textSegments : [];
+  const invalidTextRanges = textSegments.filter((segment) => {
+    const start = numeric(segment?.targetStart);
+    const end = start + numeric(segment?.targetDuration);
+    return !Number.isFinite(start) || !Number.isFinite(end) || end <= start || start < -frameTolerance || end > duration + frameTolerance;
+  });
+  addCheck("text-ranges", invalidTextRanges.length === 0, invalidTextRanges.length ? `${invalidTextRanges.length} texte(s) sortent de la timeline.` : "Les textes restent dans la durée exportée.", 0, invalidTextRanges.length);
+  if (invalidTextRanges.length) invalidTextRanges.forEach((segment) => addError(`Le texte « ${String(segment?.value || "sans contenu").slice(0, 40)} » est hors timeline.`));
+
+  const blockers = Array.isArray(plan?.blockers) ? [...new Set(plan.blockers.filter(Boolean))] : [];
+  addCheck("unsupported-features", blockers.length === 0, blockers.length ? "Des fonctions CapCut propriétaires empêchent une reconstruction fidèle." : "Aucune fonction propriétaire bloquante détectée.", 0, blockers.length);
+  blockers.forEach((blocker) => addError(blocker));
+  warnings.push(...(Array.isArray(plan?.warnings) ? plan.warnings : []));
   return {
     status: errors.length || checks.some((check) => check.status === "failed") ? "failed" : "passed",
     checkedAt: new Date().toISOString(),
     checks,
     errors: [...new Set(errors)],
     warnings: [...new Set(warnings)],
+    autoRepairable: errors.length > 0 && fatalErrors.length === 0 && checks.filter((check) => check.status === "failed").every((check) => check.repairable),
+    correctionsAvailable: [...new Set([...rangeErrors, ...errors.filter((message) => /recal|tronqué|refermé/i.test(message))])],
   };
+}
+
+/**
+ * Repairs only numerical corruption that cannot represent a deliberate edit:
+ * sub-frame negative starts, sub-frame overflows and rounding gaps/overlaps.
+ * Missing media, unsupported CapCut features and real overlaps are never
+ * repaired automatically because doing so would silently change the edit.
+ */
+export function repairCapcutExportPlan(plan, sourceMetadata = new Map()) {
+  const repaired = JSON.parse(JSON.stringify(plan || {}));
+  const corrections = [];
+  const unresolved = [];
+  const fps = Math.max(1, finite(repaired.fps, 30));
+  const tolerance = 1 / fps + 0.01;
+  const sourceMap = sourceMetadata instanceof Map ? sourceMetadata : new Map();
+  const number = (value) => Number(value);
+
+  if (Number.isInteger(repaired.width) && repaired.width > 1 && repaired.width % 2 !== 0) {
+    repaired.width -= 1;
+    corrections.push("Largeur de sortie arrondie à un nombre pair.");
+  }
+  if (Number.isInteger(repaired.height) && repaired.height > 1 && repaired.height % 2 !== 0) {
+    repaired.height -= 1;
+    corrections.push("Hauteur de sortie arrondie à un nombre pair.");
+  }
+
+  const repairSegment = (segment, label) => {
+    const next = { ...segment };
+    const targetStart = number(next.targetStart);
+    const targetDuration = number(next.targetDuration);
+    if (Number.isFinite(targetStart) && targetStart < 0 && targetStart >= -tolerance) {
+      next.targetStart = 0;
+      corrections.push(`${label} recalé à 0 s.`);
+    }
+    if (Number.isFinite(next.targetStart) && Number.isFinite(targetDuration) && next.targetStart + targetDuration > repaired.duration) {
+      const overflow = next.targetStart + targetDuration - repaired.duration;
+      if (overflow <= tolerance) {
+        next.targetDuration = Math.max(0, repaired.duration - next.targetStart);
+        corrections.push(`${label} tronqué de ${compact(overflow, 3)} s à la fin de la timeline.`);
+      } else {
+        unresolved.push(`${label} dépasse la durée de la timeline de ${compact(overflow, 3)} s.`);
+      }
+    }
+    const sourceStart = number(next.sourceStart);
+    const sourceDuration = number(next.sourceDuration);
+    if (Number.isFinite(sourceStart) && sourceStart < 0 && sourceStart >= -tolerance) {
+      next.sourceStart = 0;
+      corrections.push(`${label} recalé au début du média source.`);
+    }
+    const metadata = sourceMap.get(next.sourcePath);
+    if (metadata && Number.isFinite(next.sourceStart) && Number.isFinite(sourceDuration) && next.sourceStart + sourceDuration > metadata.duration) {
+      const overflow = next.sourceStart + sourceDuration - metadata.duration;
+      if (overflow <= tolerance) {
+        next.sourceDuration = Math.max(0, metadata.duration - next.sourceStart);
+        corrections.push(`${label} borné à la durée décodable du média source.`);
+        if (next.targetDuration > 0 && next.sourceDuration > 0) next.speed = next.sourceDuration / next.targetDuration;
+      } else {
+        unresolved.push(`${label} dépasse la durée du média source de ${compact(overflow, 3)} s.`);
+      }
+    }
+    return next;
+  };
+
+  repaired.videoSegments = (Array.isArray(repaired.videoSegments) ? repaired.videoSegments : [])
+    .map((segment, index) => repairSegment(segment, `Segment vidéo ${index + 1}`))
+    .sort((left, right) => finite(left.targetStart) - finite(right.targetStart) || finite(left.trackIndex) - finite(right.trackIndex));
+  repaired.audioSegments = (Array.isArray(repaired.audioSegments) ? repaired.audioSegments : [])
+    .map((segment, index) => repairSegment(segment, `Segment audio ${index + 1}`));
+
+  const timeline = [];
+  let cursor = 0;
+  for (const segment of repaired.videoSegments) {
+    const originalStart = finite(segment.targetStart);
+    const originalEnd = originalStart + finite(segment.targetDuration);
+    if (originalStart < cursor) {
+      const overlap = cursor - originalStart;
+      if (overlap <= tolerance) {
+        segment.targetStart = cursor;
+        segment.targetDuration = Math.max(0, originalEnd - cursor);
+        corrections.push(`Chevauchement inférieur à une image recalé autour de ${compact(cursor, 3)} s.`);
+      } else {
+        unresolved.push(`Chevauchement vidéo de ${compact(overlap, 3)} s autour de ${compact(originalStart, 3)} s.`);
+      }
+    } else if (originalStart > cursor) {
+      const gap = originalStart - cursor;
+      if (gap <= tolerance) {
+        segment.targetStart = cursor;
+        corrections.push(`Trou inférieur à une image refermé autour de ${compact(originalStart, 3)} s.`);
+      } else {
+        timeline.push({ kind: "gap", targetStart: cursor, targetDuration: gap });
+      }
+    }
+    if (segment.targetDuration > 0) {
+      timeline.push({ kind: "video", ...segment });
+      cursor = Math.max(cursor, finite(segment.targetStart) + finite(segment.targetDuration));
+    }
+  }
+  if (cursor < repaired.duration) timeline.push({ kind: "gap", targetStart: cursor, targetDuration: repaired.duration - cursor });
+  if (cursor > repaired.duration + tolerance) unresolved.push(`La timeline réparée dépasse encore la durée de ${compact(cursor - repaired.duration, 3)} s.`);
+  repaired.timeline = timeline;
+  return { plan: repaired, corrections: [...new Set(corrections)], unresolved: [...new Set(unresolved)] };
 }
 
 /**
@@ -177,12 +405,19 @@ export async function auditCapcutExportOutput(ffmpeg, plan, outputPath) {
   try { sizeBytes = (await stat(outputPath)).size; } catch { /* reported below */ }
   checks.push(auditCheck("file-size", sizeBytes > 0 && sizeBytes <= MAX_OUTPUT_BYTES, sizeBytes > 0 ? "Le fichier produit est non vide." : "Le fichier produit est absent ou vide.", `1–${MAX_OUTPUT_BYTES} octets`, sizeBytes));
   const info = inspectMedia(ffmpeg, outputPath);
+  const containerOk = /^(mov|mp4|m4a|3gp|3g2|mj2)/i.test(info.format);
+  checks.push(auditCheck("container", containerOk, containerOk ? "Le conteneur MP4 est lisible." : "Le conteneur produit n’est pas identifié comme MP4 lisible.", "mov/mp4", info.format || "inconnu"));
+  if (!containerOk) errors.push(`Conteneur de sortie inattendu : ${info.format || "inconnu"}.`);
   const geometryOk = info.hasVideo && info.width === plan.width && info.height === plan.height;
   checks.push(auditCheck("video-geometry", geometryOk, geometryOk ? "La résolution produite correspond à la demande." : "La résolution produite ne correspond pas à la demande.", `${plan.width}×${plan.height}`, `${info.width || 0}×${info.height || 0}`));
   if (!geometryOk) errors.push(`Résolution produite inattendue : ${info.width || 0}×${info.height || 0}, attendu ${plan.width}×${plan.height}.`);
-  const durationOk = info.duration > 0 && Math.abs(info.duration - plan.duration) <= 0.8;
-  checks.push(auditCheck("duration", durationOk, durationOk ? "La durée produite correspond à la timeline." : "La durée produite ne correspond pas à la timeline.", `±0,8 s de ${compact(plan.duration, 3)} s`, compact(info.duration, 3)));
+  const durationTolerance = Math.max(0.12, 3 / Math.max(1, finite(plan.fps, 30)));
+  const durationOk = info.duration > 0 && Math.abs(info.duration - plan.duration) <= durationTolerance;
+  checks.push(auditCheck("duration", durationOk, durationOk ? "La durée produite correspond à la timeline." : "La durée produite ne correspond pas à la timeline.", `±${compact(durationTolerance, 3)} s de ${compact(plan.duration, 3)} s`, compact(info.duration, 3)));
   if (!durationOk) errors.push(`Durée produite inattendue : ${compact(info.duration, 3)} s, attendu ${compact(plan.duration, 3)} s.`);
+  const fpsOk = info.fps > 0 && Math.abs(info.fps - finite(plan.fps, 30)) <= 0.5;
+  checks.push(auditCheck("frame-rate", fpsOk, fpsOk ? "La cadence produite correspond à la timeline." : "La cadence produite est absente ou différente de la timeline.", `${finite(plan.fps, 30)} fps`, info.fps || 0));
+  if (!fpsOk) errors.push(`Cadence produite inattendue : ${info.fps || 0} fps, attendu ${finite(plan.fps, 30)} fps.`);
   const audioExpected = plan.audioSegments?.length > 0;
   const audioOk = !audioExpected || info.hasAudio;
   checks.push(auditCheck("audio-stream", audioOk, audioOk ? "La piste audio attendue est présente." : "La piste audio attendue est absente.", audioExpected ? "présente" : "facultative", info.hasAudio ? "présente" : "absente"));
@@ -191,6 +426,11 @@ export async function auditCapcutExportOutput(ffmpeg, plan, outputPath) {
   const firstFrameOk = decodedVideo.code === 0;
   checks.push(auditCheck("first-frame", firstFrameOk, firstFrameOk ? "La première image se décode correctement." : "La première image est illisible.", "code 0", decodedVideo.code));
   if (!firstFrameOk) errors.push(`Première image illisible : ${decodedVideo.stderr.trim()}`);
+  const fullDecodeTimeout = Math.min(10 * 60 * 1000, Math.max(60_000, Math.round(finite(plan.duration) * 8_000)));
+  const decodedAll = await runLocalCommand(ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", outputPath, "-map", "0:v:0", "-map", "0:a:0?", "-f", "null", "-"], { timeoutMs: fullDecodeTimeout, maxStderrBytes: 12_000 });
+  const fullDecodeOk = decodedAll.code === 0;
+  checks.push(auditCheck("full-decode", fullDecodeOk, fullDecodeOk ? "La vidéo et ses pistes sont décodables jusqu’à la fin." : "Le décodage complet du fichier échoue.", "code 0", decodedAll.code));
+  if (!fullDecodeOk) errors.push(`Décodage complet impossible : ${decodedAll.stderr.trim()}`);
   return {
     status: errors.length || checks.some((check) => check.status === "failed") ? "failed" : "passed",
     checkedAt: new Date().toISOString(),
@@ -425,13 +665,18 @@ async function projectAndDraft(draftId, options = {}) {
   return { project, data, raw };
 }
 
-function publicPreflight(plan, fingerprint, sourceMetadata) {
-  const audit = auditCapcutExportPlan(plan, sourceMetadata);
+function publicPreflight(plan, fingerprint, sourceMetadata, audit = auditCapcutExportPlan(plan, sourceMetadata), corrections = [], initialAudit = audit) {
   const sources = plan.sourcePaths.map((sourcePath) => ({
     name: path.basename(sourcePath),
     kind: plan.audioSegments.some((segment) => segment.sourcePath === sourcePath) && !plan.videoSegments.some((segment) => segment.sourcePath === sourcePath) ? "audio" : "video",
     available: existsSync(sourcePath),
+    readable: sourceMetadata.get(sourcePath)?.readable === true,
+    hasVideo: sourceMetadata.get(sourcePath)?.hasVideo === true,
     hasAudio: sourceMetadata.get(sourcePath)?.hasAudio === true,
+    duration: compact(sourceMetadata.get(sourcePath)?.duration, 3),
+    width: sourceMetadata.get(sourcePath)?.width || 0,
+    height: sourceMetadata.get(sourcePath)?.height || 0,
+    fps: compact(sourceMetadata.get(sourcePath)?.fps, 3),
   }));
   return {
     draftId: plan.project.draftId,
@@ -439,7 +684,7 @@ function publicPreflight(plan, fingerprint, sourceMetadata) {
     appVersion: plan.project.appVersion,
     schemaVersion: plan.project.schemaVersion,
     fingerprint,
-    ready: plan.blockers.length === 0 && audit.status === "passed",
+    ready: plan.blockers.length === 0 && (audit.status === "passed" || audit.autoRepairable === true),
     resolution: plan.resolution,
     quality: plan.quality,
     width: plan.width,
@@ -463,6 +708,8 @@ function publicPreflight(plan, fingerprint, sourceMetadata) {
     blockers: plan.blockers,
     warnings: [
       ...plan.warnings,
+      ...(corrections.length ? [`Correction technique automatique disponible : ${corrections.join(" ")}`] : []),
+      ...(initialAudit.status !== audit.status ? ["Le plan a été normalisé avant le rendu sans modifier le brouillon CapCut source."] : []),
       "Le rendu est une reconstruction locale des éléments compatibles, pas un déverrouillage de CapCut.",
       "Les filigranes ou textes déjà intégrés aux pixels des médias sources restent inchangés.",
     ],
@@ -492,9 +739,27 @@ async function loadPlan(draftId, options = {}) {
   return { ffmpeg, plan, sourceMetadata, fingerprint };
 }
 
+function prepareLoadedPlan(loaded) {
+  const initialAudit = auditCapcutExportPlan(loaded.plan, loaded.sourceMetadata);
+  if (initialAudit.status === "passed") return { ...loaded, planAudit: initialAudit, initialAudit, corrections: [] };
+  if (initialAudit.autoRepairable !== true) return { ...loaded, planAudit: initialAudit, initialAudit, corrections: [], repairFailure: initialAudit.errors };
+  const repaired = repairCapcutExportPlan(loaded.plan, loaded.sourceMetadata);
+  if (repaired.unresolved.length) {
+    const repairFailure = [...initialAudit.errors, ...repaired.unresolved];
+    return { ...loaded, planAudit: initialAudit, initialAudit, corrections: repaired.corrections, repairFailure };
+  }
+  const repairedLoaded = { ...loaded, plan: repaired.plan };
+  const repairedAudit = auditCapcutExportPlan(repairedLoaded.plan, repairedLoaded.sourceMetadata);
+  if (repairedAudit.status !== "passed") {
+    return { ...repairedLoaded, planAudit: repairedAudit, initialAudit, corrections: repaired.corrections, repairFailure: repairedAudit.errors };
+  }
+  return { ...repairedLoaded, planAudit: repairedAudit, initialAudit, corrections: repaired.corrections };
+}
+
 export async function preflightCapcutExport(draftId, options = {}) {
   const loaded = await loadPlan(draftId, options);
-  return publicPreflight(loaded.plan, loaded.fingerprint, loaded.sourceMetadata);
+  const prepared = prepareLoadedPlan(loaded);
+  return publicPreflight(prepared.plan, prepared.fingerprint, prepared.sourceMetadata, prepared.planAudit, prepared.corrections, prepared.initialAudit);
 }
 
 function assColor(value, alpha = 1) {
@@ -746,8 +1011,16 @@ async function runExportJob(job, loaded) {
   const assPath = path.join(job.directory, "captions.ass");
   const outputPath = path.join(job.directory, job.fileName);
   const attempts = [];
-  const planAudit = auditCapcutExportPlan(currentLoaded.plan, currentLoaded.sourceMetadata);
-  job.audit = { status: planAudit.status, plan: planAudit, output: null, attempts: [], correctionsApplied: [] };
+  const planAudit = currentLoaded.planAudit || auditCapcutExportPlan(currentLoaded.plan, currentLoaded.sourceMetadata);
+  job.audit = {
+    status: planAudit.status,
+    plan: planAudit,
+    initialPlan: currentLoaded.initialAudit || planAudit,
+    output: null,
+    attempts: [],
+    correctionsApplied: currentLoaded.corrections || [],
+    sourceFingerprint: currentLoaded.fingerprint,
+  };
   if (planAudit.status === "failed") throw new Error(`Audit de la timeline échoué : ${planAudit.errors.join(" ")}`);
 
   for (let attemptIndex = 0; attemptIndex <= MAX_AUTO_REPAIRS; attemptIndex += 1) {
@@ -759,10 +1032,18 @@ async function runExportJob(job, loaded) {
       job.correctionsApplied = [...new Set([...(job.correctionsApplied || []), "Relecture du brouillon et encodage FFmpeg en mode de compatibilité."])]
         ;
       try {
-        currentLoaded = await loadPlan(job.draftId, { resolution: job.resolution, quality: job.quality });
-        const refreshedAudit = auditCapcutExportPlan(currentLoaded.plan, currentLoaded.sourceMetadata);
+        const refreshed = await loadPlan(job.draftId, { resolution: job.resolution, quality: job.quality });
+        if (refreshed.fingerprint !== currentLoaded.fingerprint) {
+          throw new Error("La timeline CapCut a changé pendant l’export ; la reprise automatique est arrêtée pour éviter de mélanger deux versions du montage.");
+        }
+        currentLoaded = prepareLoadedPlan(refreshed);
+        const refreshedAudit = currentLoaded.planAudit || auditCapcutExportPlan(currentLoaded.plan, currentLoaded.sourceMetadata);
         job.audit.plan = refreshedAudit;
-        if (refreshedAudit.status === "failed") throw new Error(`La correction automatique a retrouvé une timeline invalide : ${refreshedAudit.errors.join(" ")}`);
+        job.audit.sourceFingerprint = currentLoaded.fingerprint;
+        if (currentLoaded.plan.blockers.length || refreshedAudit.status === "failed") {
+          throw new Error(`La correction automatique a retrouvé une timeline invalide : ${[...currentLoaded.plan.blockers, ...refreshedAudit.errors].join(" ")}`);
+        }
+        job.correctionsApplied = [...new Set([...(job.correctionsApplied || []), ...(currentLoaded.corrections || [])])];
       } catch (error) {
         attempt.error = error instanceof Error ? error.message : "La relecture automatique a échoué.";
         attempts.push(attempt);
@@ -787,6 +1068,9 @@ async function runExportJob(job, loaded) {
       sourceFiles: currentLoaded.plan.sourcePaths.map((sourcePath) => path.basename(sourcePath)),
       renderer: "FFmpeg local · éléments CapCut compatibles uniquement",
       automaticRepair: safeMode,
+      correctionsApplied: job.correctionsApplied || [],
+      sourceFingerprint: currentLoaded.fingerprint,
+      auditChecks: (job.audit.plan?.checks || []).map((check) => ({ name: check.name, status: check.status })),
     }, null, 2), "utf8");
     try {
       await runFfmpegAttempt(job, currentLoaded, assPath, outputPath, { safeMode });
@@ -796,7 +1080,15 @@ async function runExportJob(job, loaded) {
       await persistJob(job);
       attempt.outputAudit = await auditCapcutExportOutput(currentLoaded.ffmpeg, currentLoaded.plan, outputPath);
       if (!attempts.includes(attempt)) attempts.push(attempt);
-      job.audit = { status: attempt.outputAudit.status, plan: job.audit.plan, output: attempt.outputAudit, attempts, correctionsApplied: job.correctionsApplied || [] };
+      job.audit = {
+        status: attempt.outputAudit.status,
+        plan: job.audit.plan,
+        initialPlan: job.audit.initialPlan || job.audit.plan,
+        output: attempt.outputAudit,
+        attempts,
+        correctionsApplied: job.correctionsApplied || [],
+        sourceFingerprint: job.audit.sourceFingerprint || currentLoaded.fingerprint,
+      };
       await persistJob(job);
       if (attempt.outputAudit.status !== "passed") throw new Error(`Audit du MP4 échoué : ${attempt.outputAudit.errors.join(" ")}`);
       const outputStats = await stat(outputPath);
@@ -811,7 +1103,15 @@ async function runExportJob(job, loaded) {
     } catch (error) {
       attempt.error = error instanceof Error ? error.message.slice(0, 2000) : "Le rendu local a échoué.";
       if (!attempts.includes(attempt)) attempts.push(attempt);
-      job.audit = { status: "failed", plan: job.audit.plan, output: attempt.outputAudit, attempts, correctionsApplied: job.correctionsApplied || [] };
+      job.audit = {
+        status: "failed",
+        plan: job.audit.plan,
+        initialPlan: job.audit.initialPlan || job.audit.plan,
+        output: attempt.outputAudit,
+        attempts,
+        correctionsApplied: job.correctionsApplied || [],
+        sourceFingerprint: job.audit.sourceFingerprint || currentLoaded.fingerprint,
+      };
       await persistJob(job);
       if (job.status === "cancelled" || attemptIndex >= MAX_AUTO_REPAIRS) throw error;
     }
@@ -830,30 +1130,31 @@ export async function startCapcutExport(draftId, options = {}) {
     throw new CapcutExportError(`Un export local est déjà en cours${active?.name ? ` pour « ${active.name} »` : ""}.`, 409);
   }
   const loaded = await loadPlan(draftId, { resolution, quality });
-  if (loaded.plan.blockers.length) {
-    throw new CapcutExportError(`Export refusé : ${loaded.plan.blockers.join(" ")}`, 422);
+  const prepared = prepareLoadedPlan(loaded);
+  if (prepared.plan.blockers.length) {
+    throw new CapcutExportError(`Export refusé : ${prepared.plan.blockers.join(" ")}`, 422);
   }
-  const planAudit = auditCapcutExportPlan(loaded.plan, loaded.sourceMetadata);
+  const planAudit = prepared.planAudit || auditCapcutExportPlan(prepared.plan, prepared.sourceMetadata);
   if (planAudit.status === "failed") {
-    throw new CapcutExportError(`Export refusé par l’audit de sécurité : ${planAudit.errors.join(" ")}`, 422);
+    throw new CapcutExportError(`Export refusé par l’audit de sécurité : ${(prepared.repairFailure || planAudit.errors).join(" ")}`, 422);
   }
   const jobId = `capcut-export-${randomUUID()}`;
   const directory = path.join(EXPORT_ROOT, jobId);
   await mkdir(directory, { recursive: true });
   const job = {
     jobId,
-    draftId: loaded.plan.project.draftId,
-    name: loaded.plan.project.name,
+    draftId: prepared.plan.project.draftId,
+    name: prepared.plan.project.name,
     status: "queued",
     phase: "Préparation du rendu local",
     progress: 0,
     resolution,
     quality,
-    width: loaded.plan.width,
-    height: loaded.plan.height,
-    fps: loaded.plan.fps,
-    duration: loaded.plan.duration,
-    fileName: `${safeName(loaded.plan.project.name)}-${resolution}.mp4`,
+    width: prepared.plan.width,
+    height: prepared.plan.height,
+    fps: prepared.plan.fps,
+    duration: prepared.plan.duration,
+    fileName: `${safeName(prepared.plan.project.name)}-${resolution}.mp4`,
     fileSizeBytes: 0,
     directory,
     outputPath: "",
@@ -862,14 +1163,22 @@ export async function startCapcutExport(draftId, options = {}) {
     completedAt: "",
     error: "",
     attemptCount: 0,
-    correctionsApplied: [],
-    audit: { status: "pending", plan: planAudit, output: null, attempts: [], correctionsApplied: [] },
+    correctionsApplied: prepared.corrections || [],
+    audit: {
+      status: "pending",
+      plan: planAudit,
+      initialPlan: prepared.initialAudit || planAudit,
+      output: null,
+      attempts: [],
+      correctionsApplied: prepared.corrections || [],
+      sourceFingerprint: prepared.fingerprint,
+    },
     child: null,
   };
   jobs.set(jobId, job);
   activeJobId = jobId;
   await persistJob(job);
-  void runExportJob(job, loaded)
+  void runExportJob(job, prepared)
     .catch(async (error) => {
       job.status = job.status === "cancelled" ? "cancelled" : "failed";
       job.phase = job.status === "cancelled" ? "Export annulé" : "Échec du rendu local";
@@ -886,9 +1195,38 @@ export async function startCapcutExport(draftId, options = {}) {
 export function getCapcutExportJob(jobId) {
   const requested = String(jobId || "");
   if (!JOB_ID_PATTERN.test(requested)) throw new CapcutExportError("Identifiant d’export invalide.", 400);
-  const job = jobs.get(requested);
+  let job = jobs.get(requested);
+  if (!job) job = hydratePersistedJob(requested);
   if (!job) throw new CapcutExportError("Cet export local est introuvable ou le service a été redémarré.", 404);
   return publicJob(job);
+}
+
+function hydratePersistedJob(jobId) {
+  const directory = path.join(EXPORT_ROOT, jobId);
+  const jobFile = path.join(directory, "job.json");
+  if (!existsSync(jobFile)) return null;
+  let snapshot;
+  try {
+    snapshot = JSON.parse(readFileSync(jobFile, "utf8"));
+  } catch {
+    return null;
+  }
+  if (!snapshot || snapshot.jobId !== jobId || typeof snapshot.fileName !== "string" || path.basename(snapshot.fileName) !== snapshot.fileName) return null;
+  const job = {
+    ...snapshot,
+    directory,
+    outputPath: snapshot.status === "completed" ? path.join(directory, snapshot.fileName) : "",
+    child: null,
+  };
+  if (!["completed", "failed", "cancelled"].includes(job.status)) {
+    job.status = "failed";
+    job.phase = "Export interrompu après redémarrage du service";
+    job.error = "Le service local a redémarré avant la fin du rendu. Relance l’export pour produire un fichier vérifié.";
+    job.completedAt = new Date().toISOString();
+    try { writeFileSync(jobFile, JSON.stringify(publicJob(job), null, 2), "utf8"); } catch { /* best effort */ }
+  }
+  jobs.set(jobId, job);
+  return job;
 }
 
 export function getCapcutExportFile(jobId) {

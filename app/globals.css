@@ -5311,6 +5311,13 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 .capcut-export-audit-details summary { cursor:pointer; color:#5f4c96; font-weight:850; }
 .capcut-export-audit-details p { margin:8px 0 0; }
 .capcut-export-audit-details ul { margin:6px 0 0; padding-left:18px; line-height:1.5; }
+.capcut-export-audit-note { margin:11px 0 0; color:#5f4c96; font-size:10px; line-height:1.45; }
+.capcut-export-check-details { margin-top:11px; padding-top:9px; border-top:1px solid #dfe1e8; color:#727584; font-size:9px; }
+.capcut-export-check-details summary { cursor:pointer; color:#5f4c96; font-weight:850; }
+.capcut-export-check-details ul { display:grid; gap:5px; margin:8px 0 0; padding:0; list-style:none; }
+.capcut-export-check-details li { display:flex; gap:7px; align-items:baseline; line-height:1.4; }
+.capcut-export-check-details li.is-failed,.capcut-export-audit-details li.is-failed { color:#b84f64; }
+.capcut-export-check-details li em { margin-left:auto; color:#b17a18; font-style:normal; }
 .capcut-export-cancel,.capcut-export-restart { margin-top:11px; padding:7px 10px; border:1px solid #d8d9e2; border-radius:7px; background:#fff; color:#626574; font:inherit; font-size:9px; font-weight:850; cursor:pointer; }
 .capcut-export-result { display:grid; grid-template-columns:minmax(220px,320px) minmax(180px,240px); gap:12px; align-items:center; margin-top:13px; padding-top:13px; border-top:1px solid #dce7e2; }
 .capcut-export-result video { width:100%; max-height:320px; border-radius:8px; }
@@ -5323,6 +5330,8 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 .studio-shell[data-studio-theme="dark"] .capcut-export-selection,.studio-shell[data-studio-theme="dark"] .capcut-export-verdict { border-color:#34564c; background:#172820; }
 .studio-shell[data-studio-theme="dark"] .capcut-export-stats span,.studio-shell[data-studio-theme="dark"] .capcut-export-details { border-color:#363f52; color:#a0a8b8; }
 .studio-shell[data-studio-theme="dark"] .capcut-export-audit-report,.studio-shell[data-studio-theme="dark"] .capcut-export-audit-details { border-color:#3b4559; background:#141a27; color:#a0a8b8; }
+.studio-shell[data-studio-theme="dark"] .capcut-export-check-details { border-color:#3b4559; color:#a0a8b8; }
+.studio-shell[data-studio-theme="dark"] .capcut-export-audit-note,.studio-shell[data-studio-theme="dark"] .capcut-export-check-details summary { color:#c8b8ff; }
 .studio-shell[data-studio-theme="dark"] .capcut-export-audit-report strong,.studio-shell[data-studio-theme="dark"] .capcut-export-audit-details summary { color:#edf0f8; }
 .studio-shell[data-studio-theme="dark"] .capcut-export-stats strong { color:#edf0f8; }
 .studio-shell[data-studio-theme="dark"] .capcut-export-rights small,.studio-shell[data-studio-theme="dark"] .capcut-export-card-heading > small { color:#9da6b6; }

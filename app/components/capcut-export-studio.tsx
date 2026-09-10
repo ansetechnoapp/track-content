@@ -178,10 +178,10 @@ export default function CapCutExportStudio({ embedded = false, initialDraftId = 
           </div>
         </div>
 
-        <div className={`capcut-export-card capcut-export-audit ${preflight?.ready ? "is-ready" : preflight?.blockers.length ? "is-blocked" : ""}`}>
+        <div className={`capcut-export-card capcut-export-audit ${preflight?.ready ? "is-ready" : preflight?.blockers.length || (preflight?.audit.status === "failed" && !preflight.audit.autoRepairable) ? "is-blocked" : ""}`}>
           <div className="capcut-export-card-heading">
             <div><span>02</span><h2>Pré-contrôle automatique</h2></div>
-            <button type="button" onClick={() => void refreshPreflight()} disabled={!draftId || preflightLoading}>↻ Vérifier</button>
+            <button type="button" onClick={() => void refreshPreflight()} disabled={!activeDraftId || preflightLoading}>↻ Vérifier</button>
           </div>
           {preflightLoading ? <div className="capcut-export-loading" role="status"><i /><span>Lecture de la timeline et des médias…</span></div> : preflight ? <>
             <div className="capcut-export-verdict">
@@ -196,13 +196,19 @@ export default function CapCutExportStudio({ embedded = false, initialDraftId = 
             </div>
             <div className={`capcut-export-audit-report is-${preflight.audit.status}`}>
               <strong>{preflight.audit.status === "passed" ? "Audit senior : plan cohérent" : "Audit senior : correction nécessaire"}</strong>
-              <span>{preflight.audit.checks?.filter((check) => check.status === "passed").length || 0}/{preflight.audit.checks?.length || 0} contrôles structurels validés</span>
+              <span>{preflight.audit.checks?.filter((check) => check.status === "passed").length || 0}/{preflight.audit.checks?.length || 0} contrôles structurels validés{preflight.audit.autoRepairable ? " · réparation technique automatique disponible" : ""}</span>
               {preflight.audit.errors?.length ? <small>{preflight.audit.errors[0]}</small> : null}
             </div>
+            {preflight.audit.correctionsAvailable?.length ? <p className="capcut-export-audit-note"><strong>Corrections autorisées :</strong> {preflight.audit.correctionsAvailable.join(" ")}</p> : null}
+            {preflight.audit.checks?.length ? <details className="capcut-export-check-details">
+              <summary>Détail des contrôles techniques</summary>
+              <ul>{preflight.audit.checks.map((check) => <li key={check.name} className={`is-${check.status}`}><strong>{check.status === "passed" ? "✓" : "!"} {check.name}</strong><span>{check.message}</span>{check.status === "failed" && check.repairable ? <em>réparable</em> : null}</li>)}</ul>
+            </details> : null}
             {preflight.blockers.length ? <ul className="capcut-export-blockers">{preflight.blockers.map((item) => <li key={item}>{item}</li>)}</ul> : null}
             <details className="capcut-export-details">
               <summary>Voir les fonctions reproduites et les avertissements</summary>
               <div><strong>Pris en charge</strong><ul>{preflight.supportedFeatures.map((item) => <li key={item}>{item}</li>)}</ul></div>
+              <div><strong>Médias contrôlés</strong><ul>{preflight.sources.map((source) => <li key={source.name}><b>{source.available && source.readable ? "✓" : "!"} {source.name}</b> · {source.width && source.height ? `${source.width}×${source.height}` : "géométrie inconnue"} · {source.duration ? `${secondsLabel(source.duration)} · ${source.fps || "?"} fps` : "durée inconnue"} · audio {source.hasAudio ? "présent" : "absent"}</li>)}</ul></div>
               <div><strong>À savoir</strong><ul>{preflight.warnings.map((item) => <li key={item}>{item}</li>)}</ul></div>
             </details>
           </> : <p className="capcut-export-empty">Sélectionne un projet pour analyser automatiquement sa compatibilité.</p>}
@@ -230,6 +236,8 @@ export default function CapCutExportStudio({ embedded = false, initialDraftId = 
           {job.audit ? <details className="capcut-export-audit-details">
             <summary>Audit senior · {job.audit.status === "passed" ? "validé" : job.audit.status === "failed" ? "échec" : "en attente"}{job.attemptCount > 1 ? ` · ${job.attemptCount} tentatives` : ""}</summary>
             {job.correctionsApplied.length ? <p><strong>Correction automatique appliquée :</strong> {job.correctionsApplied.join(" ")}</p> : null}
+            {job.audit.plan?.checks?.length ? <div><strong>Plan</strong><ul>{job.audit.plan.checks.map((check) => <li key={`plan-${check.name}`} className={`is-${check.status}`}><strong>{check.status === "passed" ? "✓" : "!"} {check.name}</strong> {check.message}{check.status === "failed" && check.repairable ? " · réparable" : ""}</li>)}</ul></div> : null}
+            {job.audit.output?.checks?.length ? <div><strong>Fichier produit</strong><ul>{job.audit.output.checks.map((check) => <li key={`output-${check.name}`} className={`is-${check.status}`}><strong>{check.status === "passed" ? "✓" : "!"} {check.name}</strong> {check.message}</li>)}</ul></div> : null}
             {job.audit.output?.errors?.length ? <ul>{job.audit.output.errors.map((item) => <li key={item}>{item}</li>)}</ul> : null}
             {job.audit.attempts?.length ? <ul>{job.audit.attempts.map((attempt) => <li key={`${attempt.number}-${attempt.mode}`}>Tentative {attempt.number} · {attempt.mode}{attempt.error ? ` · ${attempt.error}` : " · contrôlée"}</li>)}</ul> : null}
           </details> : null}
