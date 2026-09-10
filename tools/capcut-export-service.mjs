@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import ffmpegStatic from "ffmpeg-static";
@@ -12,6 +12,7 @@ const JOB_ID_PATTERN = /^capcut-export-[a-f0-9-]{36}$/;
 const SUPPORTED_SCHEMA = 360000;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024 * 1024;
 const JOB_TIMEOUT_MS = Number.parseInt(process.env.TRACK_CAPCUT_EXPORT_TIMEOUT_MS || String(45 * 60 * 1000), 10);
+const MAX_AUTO_REPAIRS = 1;
 const RESOLUTIONS = Object.freeze({
   "1080p": 1080,
   "720p": 720,
@@ -103,6 +104,100 @@ function inspectMedia(command, inputPath) {
     hasAudio: /Audio:/i.test(output),
     width: videoMatch ? Number(videoMatch[1]) : 0,
     height: videoMatch ? Number(videoMatch[2]) : 0,
+  };
+}
+
+function auditCheck(name, passed, message, expected = null, actual = null) {
+  return { name, status: passed ? "passed" : "failed", message, expected, actual };
+}
+
+/**
+ * Senior audit of the in-memory reconstruction plan. This is deliberately
+ * independent from FFmpeg so it can run during preflight and before every
+ * automatic repair attempt.
+ */
+export function auditCapcutExportPlan(plan, sourceMetadata = new Map()) {
+  const checks = [];
+  const errors = [];
+  const warnings = [];
+  const duration = finite(plan?.duration);
+  checks.push(auditCheck("duration", duration > 0, duration > 0 ? "Durée de timeline positive." : "La timeline n’a pas de durée exploitable.", "> 0 s", duration));
+  checks.push(auditCheck("dimensions", Number.isInteger(plan?.width) && Number.isInteger(plan?.height) && plan.width >= 2 && plan.height >= 2 && plan.width % 2 === 0 && plan.height % 2 === 0,
+    "Dimensions de sortie paires et décodables.", "largeur/hauteur paires", `${plan?.width || 0}×${plan?.height || 0}`));
+  checks.push(auditCheck("frame-rate", finite(plan?.fps) >= 1 && finite(plan?.fps) <= 60, "Cadence comprise entre 1 et 60 fps.", "1–60 fps", plan?.fps || 0));
+
+  const timeline = Array.isArray(plan?.timeline) ? plan.timeline : [];
+  let cursor = 0;
+  let timelineValid = timeline.length > 0;
+  for (const [index, piece] of timeline.entries()) {
+    const start = finite(piece?.targetStart);
+    const pieceDuration = finite(piece?.targetDuration);
+    if (pieceDuration <= 0 || start < cursor - (1 / Math.max(1, finite(plan?.fps, 30)) + 0.01)) timelineValid = false;
+    cursor = Math.max(cursor, start + pieceDuration);
+    if (piece?.kind === "video" && (!piece.sourcePath || !existsSync(piece.sourcePath))) {
+      errors.push(`Le média du plan ${index + 1} est introuvable.`);
+    }
+    if (piece?.kind === "video" && (!Number.isFinite(piece.speed) || piece.speed <= 0)) {
+      errors.push(`La vitesse du plan ${index + 1} est invalide.`);
+    }
+  }
+  const timelineDelta = Math.abs(cursor - duration);
+  if (timelineDelta > 1 / Math.max(1, finite(plan?.fps, 30)) + 0.05) timelineValid = false;
+  checks.push(auditCheck("timeline-coverage", timelineValid, timelineValid ? "La timeline couvre la durée déclarée sans chevauchement." : "La timeline contient un chevauchement ou une couverture incohérente.", `écart ≤ ${compact(1 / Math.max(1, finite(plan?.fps, 30)) + 0.05, 3)} s`, compact(timelineDelta, 3)));
+
+  const sourcePaths = Array.isArray(plan?.sourcePaths) ? plan.sourcePaths : [];
+  const missing = sourcePaths.filter((sourcePath) => !sourcePath || !existsSync(sourcePath));
+  checks.push(auditCheck("source-files", missing.length === 0, missing.length ? `${missing.length} média(s) source sont absents.` : "Tous les médias sources sont accessibles.", 0, missing.length));
+  if (missing.length) errors.push(...missing.map((sourcePath) => `Média local manquant : ${path.basename(sourcePath || "inconnu")}.`));
+
+  for (const sourcePath of sourcePaths) {
+    const metadata = sourceMetadata.get(sourcePath);
+    if (!metadata) continue;
+    if (plan.videoSegments?.some((segment) => segment.sourcePath === sourcePath) && !metadata.hasVideo) errors.push(`Le média vidéo « ${path.basename(sourcePath)} » n’est pas décodable.`);
+    if (plan.audioSegments?.some((segment) => segment.sourcePath === sourcePath) && !metadata.hasAudio) errors.push(`Le média audio « ${path.basename(sourcePath)} » n’est pas décodable.`);
+  }
+  if (plan.blockers?.length) warnings.push(...plan.blockers);
+  return {
+    status: errors.length || checks.some((check) => check.status === "failed") ? "failed" : "passed",
+    checkedAt: new Date().toISOString(),
+    checks,
+    errors: [...new Set(errors)],
+    warnings: [...new Set(warnings)],
+  };
+}
+
+/**
+ * Senior audit of the actual MP4. It checks container readability, geometry,
+ * duration, first-frame decoding and audio presence before exposing a link.
+ */
+export async function auditCapcutExportOutput(ffmpeg, plan, outputPath) {
+  const checks = [];
+  const errors = [];
+  let sizeBytes = 0;
+  try { sizeBytes = (await stat(outputPath)).size; } catch { /* reported below */ }
+  checks.push(auditCheck("file-size", sizeBytes > 0 && sizeBytes <= MAX_OUTPUT_BYTES, sizeBytes > 0 ? "Le fichier produit est non vide." : "Le fichier produit est absent ou vide.", `1–${MAX_OUTPUT_BYTES} octets`, sizeBytes));
+  const info = inspectMedia(ffmpeg, outputPath);
+  const geometryOk = info.hasVideo && info.width === plan.width && info.height === plan.height;
+  checks.push(auditCheck("video-geometry", geometryOk, geometryOk ? "La résolution produite correspond à la demande." : "La résolution produite ne correspond pas à la demande.", `${plan.width}×${plan.height}`, `${info.width || 0}×${info.height || 0}`));
+  if (!geometryOk) errors.push(`Résolution produite inattendue : ${info.width || 0}×${info.height || 0}, attendu ${plan.width}×${plan.height}.`);
+  const durationOk = info.duration > 0 && Math.abs(info.duration - plan.duration) <= 0.8;
+  checks.push(auditCheck("duration", durationOk, durationOk ? "La durée produite correspond à la timeline." : "La durée produite ne correspond pas à la timeline.", `±0,8 s de ${compact(plan.duration, 3)} s`, compact(info.duration, 3)));
+  if (!durationOk) errors.push(`Durée produite inattendue : ${compact(info.duration, 3)} s, attendu ${compact(plan.duration, 3)} s.`);
+  const audioExpected = plan.audioSegments?.length > 0;
+  const audioOk = !audioExpected || info.hasAudio;
+  checks.push(auditCheck("audio-stream", audioOk, audioOk ? "La piste audio attendue est présente." : "La piste audio attendue est absente.", audioExpected ? "présente" : "facultative", info.hasAudio ? "présente" : "absente"));
+  if (!audioOk) errors.push("La piste audio attendue est absente du fichier produit.");
+  const decodedVideo = await runLocalCommand(ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", outputPath, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"], { timeoutMs: 60_000, maxStderrBytes: 6000 });
+  const firstFrameOk = decodedVideo.code === 0;
+  checks.push(auditCheck("first-frame", firstFrameOk, firstFrameOk ? "La première image se décode correctement." : "La première image est illisible.", "code 0", decodedVideo.code));
+  if (!firstFrameOk) errors.push(`Première image illisible : ${decodedVideo.stderr.trim()}`);
+  return {
+    status: errors.length || checks.some((check) => check.status === "failed") ? "failed" : "passed",
+    checkedAt: new Date().toISOString(),
+    checks,
+    errors: [...new Set(errors)],
+    warnings: [],
+    media: { ...info, sizeBytes },
   };
 }
 
@@ -331,6 +426,7 @@ async function projectAndDraft(draftId, options = {}) {
 }
 
 function publicPreflight(plan, fingerprint, sourceMetadata) {
+  const audit = auditCapcutExportPlan(plan, sourceMetadata);
   const sources = plan.sourcePaths.map((sourcePath) => ({
     name: path.basename(sourcePath),
     kind: plan.audioSegments.some((segment) => segment.sourcePath === sourcePath) && !plan.videoSegments.some((segment) => segment.sourcePath === sourcePath) ? "audio" : "video",
@@ -343,7 +439,7 @@ function publicPreflight(plan, fingerprint, sourceMetadata) {
     appVersion: plan.project.appVersion,
     schemaVersion: plan.project.schemaVersion,
     fingerprint,
-    ready: plan.blockers.length === 0,
+    ready: plan.blockers.length === 0 && audit.status === "passed",
     resolution: plan.resolution,
     quality: plan.quality,
     width: plan.width,
@@ -370,6 +466,7 @@ function publicPreflight(plan, fingerprint, sourceMetadata) {
       "Le rendu est une reconstruction locale des éléments compatibles, pas un déverrouillage de CapCut.",
       "Les filigranes ou textes déjà intégrés aux pixels des médias sources restent inchangés.",
     ],
+    audit,
   };
 }
 
@@ -478,7 +575,7 @@ function filterPath(filePath) {
   return String(filePath).replaceAll("\\", "/").replace(/^([A-Za-z]):/, "$1\\:").replaceAll("'", "\\'");
 }
 
-export function buildFfmpegExport(plan, sourceMetadata, assPath, outputPath, ffmpeg) {
+export function buildFfmpegExport(plan, sourceMetadata, assPath, outputPath, ffmpeg, renderOptions = {}) {
   const args = ["-hide_banner", "-loglevel", "error", "-y"];
   const inputIndexes = new Map();
   let inputIndex = 0;
@@ -541,7 +638,8 @@ export function buildFfmpegExport(plan, sourceMetadata, assPath, outputPath, ffm
   // some Windows machines; prefer the broadly available software MPEG-4
   // encoder before falling back to it. libx264 remains the best option when
   // the local FFmpeg build provides it.
-  const codec = /\blibx264\b/.test(encoders) ? "libx264" : /\bmpeg4\b/.test(encoders) ? "mpeg4" : "h264_mf";
+  const preferredCodec = /\blibx264\b/.test(encoders) ? "libx264" : /\bmpeg4\b/.test(encoders) ? "mpeg4" : "h264_mf";
+  const codec = renderOptions.safeMode === true && /\bmpeg4\b/.test(encoders) ? "mpeg4" : preferredCodec;
   const quality = QUALITY_PRESETS[plan.quality];
   args.push(
     "-filter_complex", chains.join(";"),
@@ -552,9 +650,11 @@ export function buildFfmpegExport(plan, sourceMetadata, assPath, outputPath, ffm
       ? ["-preset", quality.preset, "-crf", String(quality.crf), "-maxrate", plan.resolution === "1080p" ? "14M" : "8M", "-bufsize", plan.resolution === "1080p" ? "28M" : "16M"]
       : ["-b:v", plan.resolution === "1080p" ? "10M" : "6M"]),
     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", quality.audioBitrate, "-ar", "48000", "-ac", "2",
-    "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", outputPath,
+    ...(renderOptions.safeMode === true ? ["-threads", "1", "-max_muxing_queue_size", "4096"] : []),
+    ...(renderOptions.safeMode === true ? [] : ["-movflags", "+faststart"]),
+    "-progress", "pipe:1", "-nostats", outputPath,
   );
-  return { args, codec, filterCount: chains.length };
+  return { args, codec, filterCount: chains.length, safeMode: renderOptions.safeMode === true };
 }
 
 function publicJob(job) {
@@ -577,6 +677,9 @@ function publicJob(job) {
     startedAt: job.startedAt || null,
     completedAt: job.completedAt || null,
     error: job.error || "",
+    attemptCount: job.attemptCount || 0,
+    correctionsApplied: Array.isArray(job.correctionsApplied) ? job.correctionsApplied : [],
+    audit: job.audit || null,
     downloadUrl: job.status === "completed" ? `http://127.0.0.1:8789/api/capcut/export/jobs/${encodeURIComponent(job.jobId)}/file` : "",
   };
 }
@@ -589,46 +692,14 @@ async function persistJob(job) {
   }
 }
 
-async function validateOutput(ffmpeg, plan, outputPath) {
-  const info = inspectMedia(ffmpeg, outputPath);
-  if (!info.hasVideo || info.width !== plan.width || info.height !== plan.height) {
-    throw new Error(`Le fichier produit n’a pas la résolution attendue (${plan.width}×${plan.height}).`);
-  }
-  if (Math.abs(info.duration - plan.duration) > 0.8) throw new Error("La durée du fichier produit ne correspond pas à la timeline CapCut.");
-  const decoded = await runLocalCommand(ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", outputPath, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"], {
-    timeoutMs: 60_000,
-    maxStderrBytes: 6000,
-  });
-  if (decoded.code !== 0) throw new Error(`La première image de l’export est illisible. ${decoded.stderr.trim()}`);
-  return info;
-}
-
-async function runExportJob(job, loaded) {
+async function runFfmpegAttempt(job, loaded, assPath, outputPath, renderOptions = {}) {
   const { ffmpeg, plan, sourceMetadata } = loaded;
-  const assPath = path.join(job.directory, "captions.ass");
-  const outputPath = path.join(job.directory, job.fileName);
-  await writeFile(assPath, buildAssSubtitles(plan), "utf8");
-  const command = buildFfmpegExport(plan, sourceMetadata, assPath, outputPath, ffmpeg);
-  await writeFile(path.join(job.directory, "render-plan.json"), JSON.stringify({
-    draftId: plan.project.draftId,
-    fingerprint: loaded.fingerprint,
-    resolution: plan.resolution,
-    quality: plan.quality,
-    width: plan.width,
-    height: plan.height,
-    fps: plan.fps,
-    duration: plan.duration,
-    videoSegments: plan.videoSegments.length,
-    audioSegments: plan.audioSegments.length,
-    textSegments: plan.textSegments.length,
-    sourceFiles: plan.sourcePaths.map((sourcePath) => path.basename(sourcePath)),
-    renderer: "FFmpeg local · éléments CapCut compatibles uniquement",
-  }, null, 2), "utf8");
-
+  await rm(outputPath, { force: true });
+  const command = buildFfmpegExport(plan, sourceMetadata, assPath, outputPath, ffmpeg, renderOptions);
   job.status = "running";
-  job.phase = "Encodage vidéo et audio";
-  job.startedAt = new Date().toISOString();
-  job.progress = 0.01;
+  job.phase = renderOptions.safeMode ? "Correction automatique · encodage de secours" : "Encodage vidéo et audio";
+  if (!job.startedAt) job.startedAt = new Date().toISOString();
+  job.progress = Math.min(job.progress, 0.01) || 0.01;
   await persistJob(job);
   await new Promise((resolve, reject) => {
     let settled = false;
@@ -636,9 +707,16 @@ async function runExportJob(job, loaded) {
     let stderr = "";
     const child = spawn(ffmpeg, command.args, { cwd: job.directory, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     job.child = child;
+    const finish = (callback) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      job.child = null;
+      callback();
+    };
     const timeout = setTimeout(() => {
       terminateProcessTree(child);
-      reject(new Error("L’export CapCut local a dépassé le délai maximal autorisé."));
+      finish(() => reject(new Error("L’export CapCut local a dépassé le délai maximal autorisé.")));
     }, JOB_TIMEOUT_MS);
     child.stdout.on("data", (chunk) => {
       stdoutBuffer += chunk.toString();
@@ -654,35 +732,90 @@ async function runExportJob(job, loaded) {
     child.stderr.on("data", (chunk) => {
       stderr = `${stderr}${chunk.toString()}`.slice(-24_000);
     });
-    child.once("error", (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      reject(error);
-    });
-    child.once("close", (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
+    child.once("error", (error) => finish(() => reject(error)));
+    child.once("close", (code) => finish(() => {
       if (code === 0) resolve();
       else reject(new Error(`FFmpeg a interrompu l’export (${code ?? "code inconnu"}). ${stderr.trim()}`));
-    });
+    }));
   });
-  job.child = null;
-  job.status = "verifying";
-  job.phase = "Vérification du fichier";
-  job.progress = 0.99;
-  await persistJob(job);
-  await validateOutput(ffmpeg, plan, outputPath);
-  const outputStats = await stat(outputPath);
-  if (!outputStats.size || outputStats.size > MAX_OUTPUT_BYTES) throw new Error("Le fichier produit est vide ou dépasse 2 Go.");
-  job.status = "completed";
-  job.phase = "Export vérifié et prêt à télécharger";
-  job.progress = 1;
-  job.fileSizeBytes = outputStats.size;
-  job.outputPath = outputPath;
-  job.completedAt = new Date().toISOString();
-  await persistJob(job);
+  return command;
+}
+
+async function runExportJob(job, loaded) {
+  let currentLoaded = loaded;
+  const assPath = path.join(job.directory, "captions.ass");
+  const outputPath = path.join(job.directory, job.fileName);
+  const attempts = [];
+  const planAudit = auditCapcutExportPlan(currentLoaded.plan, currentLoaded.sourceMetadata);
+  job.audit = { status: planAudit.status, plan: planAudit, output: null, attempts: [], correctionsApplied: [] };
+  if (planAudit.status === "failed") throw new Error(`Audit de la timeline échoué : ${planAudit.errors.join(" ")}`);
+
+  for (let attemptIndex = 0; attemptIndex <= MAX_AUTO_REPAIRS; attemptIndex += 1) {
+    const safeMode = attemptIndex > 0;
+    const attempt = { number: attemptIndex + 1, mode: safeMode ? "compatibility-repair" : "normal", startedAt: new Date().toISOString(), error: "", outputAudit: null };
+    job.attemptCount = attemptIndex + 1;
+    if (safeMode) {
+      job.phase = `Correction automatique · nouvelle tentative (${attemptIndex}/${MAX_AUTO_REPAIRS})`;
+      job.correctionsApplied = [...new Set([...(job.correctionsApplied || []), "Relecture du brouillon et encodage FFmpeg en mode de compatibilité."])]
+        ;
+      try {
+        currentLoaded = await loadPlan(job.draftId, { resolution: job.resolution, quality: job.quality });
+        const refreshedAudit = auditCapcutExportPlan(currentLoaded.plan, currentLoaded.sourceMetadata);
+        job.audit.plan = refreshedAudit;
+        if (refreshedAudit.status === "failed") throw new Error(`La correction automatique a retrouvé une timeline invalide : ${refreshedAudit.errors.join(" ")}`);
+      } catch (error) {
+        attempt.error = error instanceof Error ? error.message : "La relecture automatique a échoué.";
+        attempts.push(attempt);
+        job.audit.attempts = attempts;
+        await persistJob(job);
+        throw error;
+      }
+    }
+    await writeFile(assPath, buildAssSubtitles(currentLoaded.plan), "utf8");
+    await writeFile(path.join(job.directory, "render-plan.json"), JSON.stringify({
+      draftId: currentLoaded.plan.project.draftId,
+      fingerprint: currentLoaded.fingerprint,
+      resolution: currentLoaded.plan.resolution,
+      quality: currentLoaded.plan.quality,
+      width: currentLoaded.plan.width,
+      height: currentLoaded.plan.height,
+      fps: currentLoaded.plan.fps,
+      duration: currentLoaded.plan.duration,
+      videoSegments: currentLoaded.plan.videoSegments.length,
+      audioSegments: currentLoaded.plan.audioSegments.length,
+      textSegments: currentLoaded.plan.textSegments.length,
+      sourceFiles: currentLoaded.plan.sourcePaths.map((sourcePath) => path.basename(sourcePath)),
+      renderer: "FFmpeg local · éléments CapCut compatibles uniquement",
+      automaticRepair: safeMode,
+    }, null, 2), "utf8");
+    try {
+      await runFfmpegAttempt(job, currentLoaded, assPath, outputPath, { safeMode });
+      job.status = "verifying";
+      job.phase = safeMode ? "Audit après correction automatique" : "Vérification du fichier";
+      job.progress = 0.99;
+      await persistJob(job);
+      attempt.outputAudit = await auditCapcutExportOutput(currentLoaded.ffmpeg, currentLoaded.plan, outputPath);
+      if (!attempts.includes(attempt)) attempts.push(attempt);
+      job.audit = { status: attempt.outputAudit.status, plan: job.audit.plan, output: attempt.outputAudit, attempts, correctionsApplied: job.correctionsApplied || [] };
+      await persistJob(job);
+      if (attempt.outputAudit.status !== "passed") throw new Error(`Audit du MP4 échoué : ${attempt.outputAudit.errors.join(" ")}`);
+      const outputStats = await stat(outputPath);
+      job.status = "completed";
+      job.phase = safeMode ? "Export corrigé, audité et prêt à télécharger" : "Export vérifié et prêt à télécharger";
+      job.progress = 1;
+      job.fileSizeBytes = outputStats.size;
+      job.outputPath = outputPath;
+      job.completedAt = new Date().toISOString();
+      await persistJob(job);
+      return;
+    } catch (error) {
+      attempt.error = error instanceof Error ? error.message.slice(0, 2000) : "Le rendu local a échoué.";
+      if (!attempts.includes(attempt)) attempts.push(attempt);
+      job.audit = { status: "failed", plan: job.audit.plan, output: attempt.outputAudit, attempts, correctionsApplied: job.correctionsApplied || [] };
+      await persistJob(job);
+      if (job.status === "cancelled" || attemptIndex >= MAX_AUTO_REPAIRS) throw error;
+    }
+  }
 }
 
 export async function startCapcutExport(draftId, options = {}) {
@@ -699,6 +832,10 @@ export async function startCapcutExport(draftId, options = {}) {
   const loaded = await loadPlan(draftId, { resolution, quality });
   if (loaded.plan.blockers.length) {
     throw new CapcutExportError(`Export refusé : ${loaded.plan.blockers.join(" ")}`, 422);
+  }
+  const planAudit = auditCapcutExportPlan(loaded.plan, loaded.sourceMetadata);
+  if (planAudit.status === "failed") {
+    throw new CapcutExportError(`Export refusé par l’audit de sécurité : ${planAudit.errors.join(" ")}`, 422);
   }
   const jobId = `capcut-export-${randomUUID()}`;
   const directory = path.join(EXPORT_ROOT, jobId);
@@ -724,6 +861,9 @@ export async function startCapcutExport(draftId, options = {}) {
     startedAt: "",
     completedAt: "",
     error: "",
+    attemptCount: 0,
+    correctionsApplied: [],
+    audit: { status: "pending", plan: planAudit, output: null, attempts: [], correctionsApplied: [] },
     child: null,
   };
   jobs.set(jobId, job);

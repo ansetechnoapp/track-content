@@ -255,6 +255,33 @@ export type CapCutInventory = {
 export type CapCutExportResolution = "1080p" | "720p";
 export type CapCutExportQuality = "standard" | "high";
 
+export type CapCutExportAuditCheck = {
+  name: string;
+  status: "passed" | "failed";
+  message: string;
+  expected: string | number | null;
+  actual: string | number | null;
+};
+
+export type CapCutExportAudit = {
+  status: "pending" | "passed" | "failed";
+  checkedAt?: string;
+  checks?: CapCutExportAuditCheck[];
+  errors?: string[];
+  warnings?: string[];
+  plan?: { status: "passed" | "failed"; checkedAt?: string; checks?: CapCutExportAuditCheck[]; errors?: string[]; warnings?: string[] } | null;
+  output?: {
+    status: "passed" | "failed";
+    checkedAt?: string;
+    checks?: CapCutExportAuditCheck[];
+    errors?: string[];
+    warnings?: string[];
+    media?: { duration: number; hasVideo: boolean; hasAudio: boolean; width: number; height: number; sizeBytes: number };
+  } | null;
+  attempts?: Array<{ number: number; mode: string; startedAt: string; error: string; outputAudit?: { status: "passed" | "failed" } | null }>;
+  correctionsApplied?: string[];
+};
+
 export type CapCutExportPreflight = {
   draftId: string;
   name: string;
@@ -278,6 +305,7 @@ export type CapCutExportPreflight = {
   sources: Array<{ name: string; kind: "video" | "audio"; available: boolean; hasAudio: boolean }>;
   blockers: string[];
   warnings: string[];
+  audit: CapCutExportAudit;
 };
 
 export type CapCutExportJobStatus = "queued" | "running" | "verifying" | "completed" | "failed" | "cancelled";
@@ -301,5 +329,8 @@ export type CapCutExportJob = {
   startedAt: string | null;
   completedAt: string | null;
   error: string;
+  attemptCount: number;
+  correctionsApplied: string[];
+  audit: CapCutExportAudit | null;
   downloadUrl: string;
 };

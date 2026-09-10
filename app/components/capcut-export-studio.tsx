@@ -63,7 +63,7 @@ export default function CapCutExportStudio({ embedded = false, initialDraftId = 
     error: preflightError,
     refetch: refreshPreflight,
   } = useCapcutExportPreflightQuery(preflightArgs, {
-    skip: !draftId,
+    skip: !activeDraftId,
     refetchOnMountOrArgChange: true,
   });
   const [startExport, { isLoading: starting, error: startError }] = useStartCapcutExportMutation();
@@ -194,6 +194,11 @@ export default function CapCutExportStudio({ embedded = false, initialDraftId = 
               <span><strong>{preflight.counts.audioSegments}</strong> audio</span>
               <span><strong>{preflight.counts.sourceFiles}</strong> fichiers</span>
             </div>
+            <div className={`capcut-export-audit-report is-${preflight.audit.status}`}>
+              <strong>{preflight.audit.status === "passed" ? "Audit senior : plan cohérent" : "Audit senior : correction nécessaire"}</strong>
+              <span>{preflight.audit.checks?.filter((check) => check.status === "passed").length || 0}/{preflight.audit.checks?.length || 0} contrôles structurels validés</span>
+              {preflight.audit.errors?.length ? <small>{preflight.audit.errors[0]}</small> : null}
+            </div>
             {preflight.blockers.length ? <ul className="capcut-export-blockers">{preflight.blockers.map((item) => <li key={item}>{item}</li>)}</ul> : null}
             <details className="capcut-export-details">
               <summary>Voir les fonctions reproduites et les avertissements</summary>
@@ -222,6 +227,12 @@ export default function CapCutExportStudio({ embedded = false, initialDraftId = 
           </div>
           <div className="capcut-export-progress" aria-label={`Progression ${Math.round(job.progress * 100)} %`}><i style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
           <div className="capcut-export-job-meta"><span>{job.fileName}</span><span>{job.width}×{job.height}</span><span>{secondsLabel(job.duration)}</span><span>{bytesLabel(job.fileSizeBytes)}</span></div>
+          {job.audit ? <details className="capcut-export-audit-details">
+            <summary>Audit senior · {job.audit.status === "passed" ? "validé" : job.audit.status === "failed" ? "échec" : "en attente"}{job.attemptCount > 1 ? ` · ${job.attemptCount} tentatives` : ""}</summary>
+            {job.correctionsApplied.length ? <p><strong>Correction automatique appliquée :</strong> {job.correctionsApplied.join(" ")}</p> : null}
+            {job.audit.output?.errors?.length ? <ul>{job.audit.output.errors.map((item) => <li key={item}>{item}</li>)}</ul> : null}
+            {job.audit.attempts?.length ? <ul>{job.audit.attempts.map((attempt) => <li key={`${attempt.number}-${attempt.mode}`}>Tentative {attempt.number} · {attempt.mode}{attempt.error ? ` · ${attempt.error}` : " · contrôlée"}</li>)}</ul> : null}
+          </details> : null}
           {jobActive ? <button type="button" className="capcut-export-cancel" onClick={() => void stopExport()} disabled={cancelling}>Annuler l’export</button> : null}
           {job.status === "completed" && job.downloadUrl ? <div className="capcut-export-result">
             <video controls preload="metadata" src={job.downloadUrl} aria-label={`Aperçu de ${job.fileName}`}><track kind="captions" /></video>

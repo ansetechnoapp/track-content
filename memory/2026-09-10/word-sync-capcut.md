@@ -23,6 +23,7 @@ La commande Edge TTS standard produisait des sous-titres regroupés par phrase. 
 - Correction du format CapCut réel : le WAV est inscrit dans `draft_meta_info.json` et l’entrée `root_meta_info.json` est réalignée sur la taille/durée ; les dialectes `extract_music` et `subtitle` sont conservés, les anciennes pistes module et leurs matériaux orphelins sont retirés.
 - La durée contrôlée provient désormais du fichier audio réel côté serveur, le nombre de cues doit égaler le nombre de mots du texte, et les nombres non sûrs sont neutralisés avant écriture.
 - Le SRT convertit les microsecondes en millisecondes avec arrondi monotone (jamais de chevauchement), et les anciens projets Studio ne possédant que `comparison.capcutDraftId` peuvent être remplacés sans perdre leur liaison.
+- Correction d’un défaut de reprise : `narration.txt` est supprimé après la génération pour limiter la rétention, mais le nettoyage généré avait encore besoin du nombre de mots ; l’audit minimal `textAudit` (compteurs + empreinte) est maintenant conservé dans `word-cues.json`, avec repli contrôlé pour les anciens jobs.
 - Le shell Studio remplace la liaison par la nouvelle copie uniquement après contrôle de son titre et de son unicité.
 
 ## Prévention
@@ -34,9 +35,10 @@ Ne jamais modifier le projet CapCut source. Refuser l’opération si CapCut est
 - `edge-tts-word-sync.py` a généré un audio local et 5 cues sur « Bonjour ceci est un test ».
 - Serveur local sur port de test : génération HTTP 200, audit 5 cues, téléchargement SRT HTTP 200.
 - Nettoyage HTTP 200, durée conservée à 0 ms d’écart, SRT nettoyé HTTP 200.
+- Test d’intégration après redémarrage du serveur `8789` : génération « Bonjour ceci est un test » HTTP 200 (5 cues), nettoyage généré HTTP 200 (5 cues réutilisés), `narration.txt` absent après réponse et `word-cues.json.textAudit.wordCount = 5`.
 - `node --check` Python/JS, `pnpm build`, `pnpm typecheck` et `pnpm lint` réussis après l’audit approfondi.
-- Les contrats ciblés synchronisation/cues/SRT/voix passent à 19/19, avec couverture de l’inscription metadata idempotente, des dialectes CapCut, de la durée trop courte, du nettoyage des anciennes pistes, de la séquence de cues côté client et de l’arrondi SRT.
-- La dernière suite complète (`node --experimental-strip-types --test tests/*.test.mjs tests/*.test.ts`, après build) a validé 221/223 tests ; les deux tests d’intégration de création/clone CapCut ont été refusés par le garde-fou attendu parce que le processus CapCut était ouvert sur la machine. Aucun échec applicatif n’a été observé dans les tests ciblés.
+- Les contrats ciblés synchronisation/cues/SRT/voix passent à 19/19 après le contrôle de reprise TTS → nettoyage, avec couverture de l’inscription metadata idempotente, des dialectes CapCut, de la durée trop courte, du nettoyage des anciennes pistes, de la séquence de cues côté client et de l’arrondi SRT.
+- La dernière suite complète (`node --experimental-strip-types --test tests/*.test.mjs tests/*.test.ts`, après build) a validé 223/225 tests ; les deux tests d’intégration de création/clone CapCut ont été refusés par le garde-fou attendu parce que le processus CapCut était ouvert sur la machine. Aucun échec applicatif n’a été observé dans les tests ciblés.
 
 ## Limites / risques
 

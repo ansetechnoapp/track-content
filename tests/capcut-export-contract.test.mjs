@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { auditCapcutExportPlan } from "../tools/capcut-export-service.mjs";
 
 test("the CapCut exporter is wired through the local service and RTK Query", async () => {
   const [service, server, api, component, shell, session] = await Promise.all([
@@ -36,4 +37,34 @@ test("the local exporter exposes a safe preview and a separate download response
   assert.match(service, /\/file` : ""/);
   assert.match(component, /src=\{job\.downloadUrl\}/);
   assert.match(component, /\$\{job\.downloadUrl\}\?download=1/);
+});
+
+test("the senior plan audit rejects overlaps and missing media before FFmpeg", () => {
+  const plan = {
+    duration: 4,
+    width: 720,
+    height: 1280,
+    fps: 30,
+    sourcePaths: ["C:/definitely-missing-capcut-source.mp4"],
+    videoSegments: [{ sourcePath: "C:/definitely-missing-capcut-source.mp4", speed: 1 }],
+    audioSegments: [],
+    blockers: [],
+    timeline: [
+      { kind: "video", targetStart: 0, targetDuration: 3, sourcePath: "C:/definitely-missing-capcut-source.mp4", speed: 1 },
+      { kind: "video", targetStart: 2, targetDuration: 2, sourcePath: "C:/definitely-missing-capcut-source.mp4", speed: 1 },
+    ],
+  };
+  const audit = auditCapcutExportPlan(plan);
+  assert.equal(audit.status, "failed");
+  assert.ok(audit.errors.some((message) => /manquant|introuvable/i.test(message)));
+  assert.ok(audit.checks.some((check) => check.name === "timeline-coverage" && check.status === "failed"));
+});
+
+test("the exporter records automatic-repair and output-audit contracts", async () => {
+  const service = await readFile(new URL("../tools/capcut-export-service.mjs", import.meta.url), "utf8");
+  assert.match(service, /MAX_AUTO_REPAIRS/);
+  assert.match(service, /auditCapcutExportPlan/);
+  assert.match(service, /auditCapcutExportOutput/);
+  assert.match(service, /Correction automatique/);
+  assert.match(service, /attemptCount/);
 });

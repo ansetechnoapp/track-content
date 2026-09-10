@@ -14,9 +14,10 @@ Il n’existe pas de permission légitime permettant à un outil externe de dév
 
 ## Résolution
 
-- Ajout de `tools/capcut-export-service.mjs` : découverte par `draftId`, pré-contrôle, reconstruction FFmpeg locale, suivi de job, validation du fichier et annulation.
+- Ajout de `tools/capcut-export-service.mjs` : découverte par `draftId`, pré-contrôle, audit senior du plan et du MP4, reconstruction FFmpeg locale, suivi de job, correction automatique bornée et annulation.
 - Ajout des routes locales `/api/capcut/export/...`, des endpoints RTK Query et du module « Exporter un projet CapCut » dans le dashboard Outils.
 - Le pré-contrôle bloque les effets, modèles, animations et autres groupes propriétaires non reconstruisibles ; le bouton exige une confirmation de droits sur les médias.
+- En cas d’échec FFmpeg ou d’audit de sortie, une seule nouvelle tentative relit la timeline et utilise le mode d’encodage de compatibilité ; aucune correction ne supprime silencieusement les textes ou les médias.
 - L’aperçu reste inline et le téléchargement utilise une réponse séparée `?download=1`.
 
 ## Prévention
@@ -25,7 +26,7 @@ Ne jamais présenter cet outil comme un déverrouillage de CapCut Pro, ne jamais
 
 ## Validation
 
-Le pré-contrôle de `1-ready` confirme une timeline compatible, sans blocker, avec les fonctions simples attendues (cuts, vitesse fixe, retournements, audio et sous-titres). Le rendu réel 720p standard a été terminé le 10 septembre : MP4 720×1280, 30 fps, 64,933 s, 50 094 428 octets ; la route d’aperçu répond 200 en inline et `?download=1` répond 200 en pièce jointe. Les tests de contrat couvrent le câblage service/serveur/RTK/UI.
+Le pré-contrôle de `1-ready` confirme une timeline compatible, sans blocker, avec 5/5 contrôles structurels validés (cuts, vitesse fixe, retournements, audio et sous-titres). Le rendu réel audité 720p standard a été terminé le 10 septembre : MP4 720×1280, 30 fps, 64,933 s, 50 098 495 octets ; les contrôles géométrie, durée, audio et première image sont passés, et la route d’aperçu répond 200 en inline. Les tests de contrat couvrent le câblage service/serveur/RTK/UI, le rejet des chevauchements et la présence de la correction automatique.
 
 ## Limites / risques
 

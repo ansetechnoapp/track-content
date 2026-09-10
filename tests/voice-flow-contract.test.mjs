@@ -55,6 +55,8 @@ test("la narration complète expose un audit du texte et un téléchargement fia
   assert.match(server, /textHash: createHash\("sha256"\)/);
   assert.match(server, /textAudit,/);
   assert.match(server, /audioAudit,/);
+  assert.match(server, /JSON\.stringify\(\{ cues: wordTiming\.cues, textAudit \}/);
+  assert.match(server, /readStoredTtsWordCount/);
 });
 
 test("la vérification et la génération du moteur vocal ne peuvent pas rester bloquées indéfiniment", async () => {

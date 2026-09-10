@@ -509,7 +509,20 @@ async function readWordCueMetadata(filePath, durationSeconds, expectedWordCount 
   const cues = validateWordCues(parsed, Math.round(Number(durationSeconds) * 1_000_000));
   if (!cues.length) throw new Error("Le moteur vocal n’a fourni aucun timecode mot par mot.");
   if (expectedWordCount > 0 && cues.length !== expectedWordCount) throw new Error(`Le moteur vocal a fourni ${cues.length} mots horodatés au lieu des ${expectedWordCount} mots du texte.`);
-  return { cues, audit: wordTimingAudit(cues, durationSeconds) };
+  return { cues, audit: wordTimingAudit(cues, durationSeconds), textAudit: parsed?.textAudit || null };
+}
+
+async function readStoredTtsWordCount(ttsJobId, sourceCuePath) {
+  let metadata = null;
+  try { metadata = JSON.parse(await readFile(sourceCuePath, "utf8")); } catch { /* fallback below for legacy jobs */ }
+  const persistedCount = Number(metadata?.textAudit?.wordCount);
+  if (Number.isSafeInteger(persistedCount) && persistedCount > 0) return persistedCount;
+  try {
+    const sourceText = await readFile(path.join(ttsJobDirectory(ttsJobId), "narration.txt"), "utf8");
+    const legacyCount = buildTtsTextAudit(sourceText).wordCount;
+    if (legacyCount > 0) return legacyCount;
+  } catch { /* generated jobs now remove the raw text after the response */ }
+  throw new Error("L’audit du texte source est introuvable pour cette narration. Regénère la voix complète avant le nettoyage.");
 }
 
 function voiceSource(value) {
@@ -565,8 +578,8 @@ async function polishVoice(request) {
           const sourceDuration = (await buildTtsAudioAudit(sourceAudioPath)).durationSeconds;
           const durationDeltaSeconds = Math.abs(outputDuration - sourceDuration);
           if (durationDeltaSeconds > 0.05) throw new Error("Le nettoyage a modifié la durée de la narration de plus de 50 ms ; les timecodes mot par mot ne peuvent pas être conservés.");
-          const sourceText = await readFile(path.join(ttsJobDirectory(ttsJobId), "narration.txt"), "utf8");
-          const sourceTiming = await readWordCueMetadata(sourceCuePath, outputDuration, buildTtsTextAudit(sourceText).wordCount);
+          const expectedWordCount = await readStoredTtsWordCount(ttsJobId, sourceCuePath);
+          const sourceTiming = await readWordCueMetadata(sourceCuePath, outputDuration, expectedWordCount);
           const cues = sourceTiming.cues;
           await writeFile(wordCuePath, `${JSON.stringify({ cues }, null, 2)}\n`, "utf8");
           await writeFile(subtitlePath, `${buildWordSrt(cues)}\n`, "utf8");
@@ -672,6 +685,9 @@ async function generateTts(request) {
     }
     const audioAudit = await buildTtsAudioAudit(outputPath);
     const wordTiming = await readWordCueMetadata(wordCuePath, audioAudit.durationSeconds, textAudit.wordCount);
+    // Keep only the counters/hash needed by the generated-voice cleanup path;
+    // the raw narration text is removed in finally for privacy and retention.
+    await writeFile(wordCuePath, `${JSON.stringify({ cues: wordTiming.cues, textAudit }, null, 2)}\n`, "utf8");
     await writeFile(subtitlePath, `${buildWordSrt(wordTiming.cues)}\n`, "utf8");
     return Response.json({
       jobId,
