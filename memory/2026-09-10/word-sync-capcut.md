@@ -35,7 +35,7 @@ Ne jamais modifier le projet CapCut source. Refuser l’opération si CapCut est
 - Serveur local sur port de test : génération HTTP 200, audit 5 cues, téléchargement SRT HTTP 200.
 - Nettoyage HTTP 200, durée conservée à 0 ms d’écart, SRT nettoyé HTTP 200.
 - `node --check` Python/JS, `pnpm build`, `pnpm typecheck` et `pnpm lint` réussis après l’audit approfondi.
-- Les contrats ciblés synchronisation/cues/SRT passent à 13/13, avec couverture de l’inscription metadata idempotente, des dialectes CapCut, de la durée trop courte, du nettoyage des anciennes pistes et de l’arrondi SRT.
+- Les contrats ciblés synchronisation/cues/SRT/voix passent à 19/19, avec couverture de l’inscription metadata idempotente, des dialectes CapCut, de la durée trop courte, du nettoyage des anciennes pistes, de la séquence de cues côté client et de l’arrondi SRT.
 - La dernière suite complète (`node --experimental-strip-types --test tests/*.test.mjs tests/*.test.ts`, après build) a validé 221/223 tests ; les deux tests d’intégration de création/clone CapCut ont été refusés par le garde-fou attendu parce que le processus CapCut était ouvert sur la machine. Aucun échec applicatif n’a été observé dans les tests ciblés.
 
 ## Limites / risques
