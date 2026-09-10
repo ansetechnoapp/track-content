@@ -5,10 +5,12 @@ import {
   comparisonTemplateLabel,
   comparisonTemplateSequenceLabel,
   comparisonTemplates,
+  comparisonTimelineForSources,
   comparisonTimelineForTemplate,
   canonicalizeTikTokUrl,
   comparisonToCapCutMarkdown,
   defaultVideoComparisonProject,
+  DEFAULT_COMPARISON_TEMPLATE_ID,
   detectComparisonTemplate,
   parseVideoComparisonProject,
   sourceKey,
@@ -22,33 +24,68 @@ test("le comparateur conserve les deux identifiants TikTok fournis", () => {
   assert.equal(comparison.sourceB.placement, "bottom");
 });
 
-test("la timeline par défaut reprend le montage CapCut observé", () => {
+test("la timeline par défaut utilise le modèle plein écran puis comparaison", () => {
   const comparison = defaultVideoComparisonProject();
+  assert.equal(comparison.comparisonTemplateId, DEFAULT_COMPARISON_TEMPLATE_ID);
   assert.equal(comparison.targetDurationSeconds, 61);
   assert.deepEqual(comparison.timeline.map((item) => [item.startSeconds, item.endSeconds, item.layout]), [
     [0, 5, "text-only"],
-    [5, 8, "split"],
-    [8, 11, "source-a-full"],
+    [5, 8, "source-a-full"],
+    [8, 11, "source-b-full"],
     [11, 14, "split"],
-    [14, 17, "source-b-full"],
-    [17, 20, "split"],
-    [20, 23, "source-a-full"],
-    [23, 26, "split"],
+    [14, 17, "source-a-full"],
+    [17, 20, "source-b-full"],
+    [20, 23, "split"],
+    [23, 26, "source-a-full"],
     [26, 29, "source-b-full"],
     [29, 32, "split"],
     [32, 35, "source-a-full"],
-    [35, 38, "split"],
-    [38, 41, "source-b-full"],
-    [41, 44, "split"],
-    [44, 47, "source-a-full"],
+    [35, 38, "source-b-full"],
+    [38, 41, "split"],
+    [41, 44, "source-a-full"],
+    [44, 47, "source-b-full"],
     [47, 50, "split"],
-    [50, 53, "source-b-full"],
+    [50, 53, "source-a-full"],
     [53, 61, "text-only"],
   ]);
   assert.deepEqual(comparison.timeline.slice(1, -1).map((item) => [item.sourceAStartSeconds, item.sourceBStartSeconds]), [
-    [0, 0], [3, 3], [6, 6], [9, 9], [12, 12], [15, 15], [18, 18], [21, 21],
-    [24, 24], [27, 27], [30, 30], [33, 33], [36, 36], [39, 39], [42, 42], [45, 45],
+    [0, 0], [3, 0], [3, 3], [6, 6], [9, 6], [9, 9], [12, 12], [15, 12],
+    [15, 15], [18, 18], [21, 18], [21, 21], [24, 24], [27, 24], [27, 27], [30, 30],
   ]);
+});
+
+test("la timeline alimente chaque source seulement lorsqu’elle est visible et ajoute le reste sans saut", () => {
+  const timeline = comparisonTimelineForSources(DEFAULT_COMPARISON_TEMPLATE_ID, 60.07, 65.17);
+  assert.equal(timeline[0].endSeconds, 5);
+  assert.equal(timeline.at(-1)?.startSeconds, 100.24);
+  assert.equal(timeline.at(-1)?.endSeconds, 108.24);
+  assert.equal(timeline.filter((segment) => segment.layout !== "text-only").length, 33);
+
+  let cursor = 0;
+  for (const segment of timeline) {
+    assert.equal(segment.startSeconds, cursor);
+    cursor = segment.endSeconds;
+  }
+  assert.equal(cursor, 108.24);
+
+  const videoTimeline = timeline.slice(1, -1);
+  assert.deepEqual(videoTimeline.slice(0, 6).map((segment) => [segment.layout, segment.sourceAStartSeconds, segment.sourceBStartSeconds]), [
+    ["source-a-full", 0, 0], ["source-b-full", 3, 0], ["split", 3, 3],
+    ["source-a-full", 6, 6], ["source-b-full", 9, 6], ["split", 9, 9],
+  ]);
+  assert.equal(videoTimeline.at(-3)?.layout, "source-a-full");
+  assert.equal(videoTimeline.at(-3)?.sourceAStartSeconds, 60);
+  assert.equal(videoTimeline.at(-3)?.endSeconds, 95.07);
+  assert.equal(videoTimeline.at(-2)?.layout, "source-b-full");
+  assert.equal(videoTimeline.at(-2)?.sourceBStartSeconds, 60);
+  assert.equal(videoTimeline.at(-1)?.layout, "source-b-full");
+  assert.equal(videoTimeline.at(-1)?.sourceBStartSeconds, 63);
+});
+
+test("la timeline alignée retombe sur le modèle fixe tant qu’une durée manque", () => {
+  const timeline = comparisonTimelineForSources(DEFAULT_COMPARISON_TEMPLATE_ID, null, 65.17);
+  assert.equal(timeline.at(-1)?.endSeconds, 61);
+  assert.equal(timeline.length, 18);
 });
 
 test("les modèles prédéfinis génèrent chacun une timeline CapCut complète", () => {
@@ -60,7 +97,15 @@ test("les modèles prédéfinis génèrent chacun une timeline CapCut complète"
     assert.equal(timeline.at(-1)?.startSeconds, 53);
     assert.equal(timeline.at(-1)?.endSeconds, 61);
     assert.deepEqual(timeline.slice(1, -1).map((segment) => segment.layout), Array.from({ length: 16 }, (_, index) => template.sequence[index % template.sequence.length]));
-    assert.deepEqual(timeline.slice(1, -1).map((segment) => [segment.sourceAStartSeconds, segment.sourceBStartSeconds]), Array.from({ length: 16 }, (_, index) => [index * 3, index * 3]));
+    let sourceACursor = 0;
+    let sourceBCursor = 0;
+    const expectedSourceCursors = timeline.slice(1, -1).map((segment) => {
+      const expected = [sourceACursor, sourceBCursor];
+      if (segment.layout === "split" || segment.layout === "source-a-overlay-on-b-full" || segment.layout === "source-a-full") sourceACursor += 3;
+      if (segment.layout === "split" || segment.layout === "source-a-overlay-on-b-full" || segment.layout === "source-b-full") sourceBCursor += 3;
+      return expected;
+    });
+    assert.deepEqual(timeline.slice(1, -1).map((segment) => [segment.sourceAStartSeconds, segment.sourceBStartSeconds]), expectedSourceCursors);
     assert.equal(detectComparisonTemplate(timeline), template.id);
     assert.ok(comparisonTemplateLabel(template.id).length > 0);
     assert.ok(comparisonTemplateSequenceLabel(template.id).length > 0);
@@ -105,6 +150,7 @@ test("la fiche conserve une intro motion réelle sans l’activer par défaut", 
 
 test("un nouveau comparatif ne réutilise pas accidentellement les sources précédentes", () => {
   const comparison = blankVideoComparisonProject();
+  assert.equal(comparison.comparisonTemplateId, DEFAULT_COMPARISON_TEMPLATE_ID);
   assert.equal(comparison.sourceA.canonicalUrl, "");
   assert.equal(comparison.sourceB.canonicalUrl, "");
   assert.equal(comparison.sourceA.placement, "top");
@@ -156,7 +202,7 @@ test("les anciennes timelines de référence sont migrées sans toucher aux time
   const migratedPrevious = parseVideoComparisonProject(JSON.parse(JSON.stringify(previous)));
   assert.ok(migratedPrevious);
   assert.equal(migratedPrevious.targetDurationSeconds, 61);
-  assert.deepEqual(migratedPrevious.timeline.slice(1, 5).map((item) => item.layout), ["split", "source-a-full", "split", "source-b-full"]);
+  assert.deepEqual(migratedPrevious.timeline.slice(1, 5).map((item) => item.layout), ["source-a-full", "source-b-full", "split", "source-a-full"]);
 });
 
 test("les projets sans modèle sont détectés sans écraser un plan manuel", () => {
@@ -165,7 +211,7 @@ test("les projets sans modèle sont détectés sans écraser un plan manuel", ()
   delete withoutTemplate.comparisonTemplateId;
   const parsedStandard = parseVideoComparisonProject(withoutTemplate);
   assert.ok(parsedStandard);
-  assert.equal(parsedStandard.comparisonTemplateId, "alternating-3s-v1");
+  assert.equal(parsedStandard.comparisonTemplateId, DEFAULT_COMPARISON_TEMPLATE_ID);
 
   const manual = JSON.parse(JSON.stringify(standard)) as typeof standard;
   delete (manual as Partial<typeof manual>).comparisonTemplateId;
@@ -188,4 +234,20 @@ test("les projets sans modèle sont détectés sans écraser un plan manuel", ()
   const parsedExplicitlyCustom = parseVideoComparisonProject(explicitlyCustom);
   assert.ok(parsedExplicitlyCustom);
   assert.equal(parsedExplicitlyCustom.comparisonTemplateId, "custom");
+});
+
+test("le mode de couverture alignée conserve le modèle choisi malgré une timeline variable", () => {
+  const original = defaultVideoComparisonProject();
+  const aligned = {
+    ...original,
+    comparisonTemplateId: DEFAULT_COMPARISON_TEMPLATE_ID,
+    timelineMode: "full-sources-aligned-v1" as const,
+    timeline: comparisonTimelineForSources(DEFAULT_COMPARISON_TEMPLATE_ID, 12.4, 15.2),
+    targetDurationSeconds: 23.2,
+  };
+  const parsed = parseVideoComparisonProject(JSON.parse(JSON.stringify(aligned)));
+  assert.ok(parsed);
+  assert.equal(parsed.comparisonTemplateId, DEFAULT_COMPARISON_TEMPLATE_ID);
+  assert.equal(parsed.timelineMode, "full-sources-aligned-v1");
+  assert.equal(parsed.targetDurationSeconds, 23.2);
 });

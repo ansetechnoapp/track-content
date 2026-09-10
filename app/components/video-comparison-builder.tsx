@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import {
   canonicalizeTikTokUrl,
   blankVideoComparisonProject,
@@ -8,8 +8,10 @@ import {
   comparisonTemplateLabel,
   comparisonTemplateSequenceLabel,
   comparisonTemplates,
+  comparisonTimelineForSources,
   comparisonTimelineForTemplate,
   COMPARISON_TIMELINE_PROFILE,
+  DEFAULT_COMPARISON_TEMPLATE_ID,
   defaultComparisonSourceA,
   defaultComparisonSourceB,
   sourceKey,
@@ -24,9 +26,10 @@ import {
 } from "../domain/video-comparison";
 import { makeBlankProductionProject, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
 import type { StudioRoute } from "../features/studio/studio-session";
+import { failureMessage } from "../features/production/failure-message";
 import { downloadTextFile } from "../features/production/workspace-store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
-import { upsertProject } from "../store/workspace-thunks";
+import { flushWorkspaceDocument, upsertProject } from "../store/workspace-thunks";
 import { StudioContextBarSurface } from "./studio-context-bar";
 
 type SourceRole = "a" | "b";
@@ -39,12 +42,15 @@ type CapcutAutomationResult = {
   textSegmentCount: number;
   textTrackCount?: number;
   timelineProfile?: string;
+  timelineMode?: string;
   emptyVideoTrackCount?: number;
   audioTrackCount: number;
   launched: boolean;
 };
 
 const CAPCUT_API_ROOT = "http://127.0.0.1:8789";
+const CAPCUT_CREATE_TIMEOUT_MS = 120_000;
+const CAPCUT_REQUEST_TIMEOUT_MS = 120_000;
 const EMPTY_CAPTIONS_TRACK = "data:text/vtt,WEBVTT%0A";
 
 const usageOptions: ComparisonUsageStatus[] = ["à étudier", "étudiée", "utilisée", "publiée"];
@@ -87,6 +93,35 @@ function hasRealLocalPath(value: string): boolean {
   return Boolean(path) && !path.startsWith("Fichier choisi dans le navigateur");
 }
 
+function capcutFailureMessage(cause: unknown): string {
+  if (cause instanceof Error && cause.name === "AbortError") {
+    return "Le service local CapCut n’a pas répondu après 120 secondes. Vérifie qu’il est démarré et que CapCut est fermé, puis réessaie.";
+  }
+  if (cause instanceof TypeError && /fetch|network/i.test(cause.message)) {
+    return "Impossible de contacter le service local CapCut (127.0.0.1:8789). Vérifie que le serveur vidéo est démarré, puis réessaie.";
+  }
+  return failureMessage(cause, "La création du brouillon CapCut a échoué sans message exploitable. Consulte le journal du service local, puis réessaie.");
+}
+
+function workspaceFailureMessage(cause: unknown): string {
+  return failureMessage(cause, "La modification reste conservée localement, mais n’a pas encore été synchronisée avec le projet Studio.");
+}
+
+function newCapcutRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return `comparison-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function fetchCapcut(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = CAPCUT_REQUEST_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
 function timelineIsContiguous(timeline: VideoComparisonProject["timeline"], targetDuration: number): boolean {
   if (!timeline.length || !Number.isFinite(targetDuration) || targetDuration <= 0) return false;
   let cursor = 0;
@@ -100,10 +135,32 @@ function timelineIsContiguous(timeline: VideoComparisonProject["timeline"], targ
   return Math.abs(cursor - targetDuration) <= 0.001;
 }
 
+function sourceDurationIsKnown(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+function sourceAlignedTimeline(
+  templateId: ComparisonTemplateId,
+  sourceADurationSeconds: number | null | undefined,
+  sourceBDurationSeconds: number | null | undefined,
+) {
+  if (templateId === "custom" || !sourceDurationIsKnown(sourceADurationSeconds) || !sourceDurationIsKnown(sourceBDurationSeconds)) return null;
+  return comparisonTimelineForSources(templateId, sourceADurationSeconds, sourceBDurationSeconds);
+}
+
+function comparisonTimelinesEqual(
+  left: VideoComparisonProject["timeline"],
+  right: VideoComparisonProject["timeline"],
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 export default function VideoComparisonBuilder({ projectId = "", onNavigate, embedded = false }: { projectId?: string; onNavigate?: (next: Partial<StudioRoute>) => void; embedded?: boolean } = {}) {
   const dispatch = useAppDispatch();
   const workspace = useAppSelector((state) => state.workspace);
-  const project = workspace.projects.find((item) => item.projectId === projectId) || workspace.projects.find((item) => !item.archivedAt) || workspace.projects[0];
+  const project = workspace.projects.find((item) => item.projectId === projectId) || (!projectId ? workspace.projects.find((item) => !item.archivedAt) || workspace.projects[0] : undefined);
+  const activeProject = project as ContentProductionProject;
+  const projectRef = useRef(project);
   const [draft, setDraft] = useState<VideoComparisonProject | null>(null);
   const [previewUrls, setPreviewUrls] = useState<{ a: string; b: string }>({ a: "", b: "" });
   const [registryQuery, setRegistryQuery] = useState("");
@@ -111,7 +168,10 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
   const [showComparativeData, setShowComparativeData] = useState(false);
   const [draftDirty, setDraftDirty] = useState(false);
   const [previewErrors, setPreviewErrors] = useState<{ a: boolean; b: boolean }>({ a: false, b: false });
-  const [capcutAutomation, setCapcutAutomation] = useState<"idle" | "uploading" | "creating" | "done" | "error">("idle");
+  const [capcutAutomation, setCapcutAutomation] = useState<"idle" | "uploading" | "creating" | "saving" | "done" | "error">("idle");
+  const [capcutError, setCapcutError] = useState("");
+  const [persistenceError, setPersistenceError] = useState("");
+  const [capcutPersistencePending, setCapcutPersistencePending] = useState(false);
   const [capcutResult, setCapcutResult] = useState<CapcutAutomationResult | null>(null);
   const [workflowStep, setWorkflowStep] = useState(1);
   const [audioPreviewUrl, setAudioPreviewUrl] = useState("");
@@ -122,31 +182,70 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
   const [sourceUploadErrors, setSourceUploadErrors] = useState<Record<SourceRole, string>>({ a: "", b: "" });
   const newComparisonTitleInput = useRef<HTMLInputElement>(null);
   const capcutCreationInFlight = useRef(false);
+  const capcutCreationRequestId = useRef<string | null>(null);
+  const componentMounted = useRef(true);
+  const persistProjectDocument = useCallback(async (nextProject: ContentProductionProject) => {
+    await dispatch(upsertProject(nextProject)).unwrap();
+    await dispatch(flushWorkspaceDocument({ kind: "project", id: nextProject.projectId })).unwrap();
+  }, [dispatch]);
+
+  useEffect(() => () => {
+    componentMounted.current = false;
+  }, []);
 
   useEffect(() => {
-    if (!project) return;
+    projectRef.current = project;
+  }, [project]);
+
+  useEffect(() => {
+    const selectedProject = projectRef.current;
+    if (!selectedProject) return;
     // This mirrors the hydrated workspace record into local editing state.
-    const initialDraft = project.comparison || blankVideoComparisonProject();
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setDraft(initialDraft);
+    const initialDraft = selectedProject.comparison || blankVideoComparisonProject();
+    const initialAlignedTimeline = !initialDraft.capcutDraftId && !initialDraft.capcutProjectPath
+      ? sourceAlignedTimeline(initialDraft.comparisonTemplateId || DEFAULT_COMPARISON_TEMPLATE_ID, initialDraft.sourceA.durationSeconds, initialDraft.sourceB.durationSeconds)
+      : null;
+    const alignedTimelineChanged = Boolean(initialAlignedTimeline && (
+      initialDraft.timelineMode !== "full-sources-aligned-v1"
+      || !comparisonTimelinesEqual(initialDraft.timeline, initialAlignedTimeline)
+      || initialDraft.targetDurationSeconds !== initialAlignedTimeline.at(-1)?.endSeconds
+    ));
+    const hydratedDraft = alignedTimelineChanged && initialAlignedTimeline
+      ? { ...initialDraft, timeline: initialAlignedTimeline, targetDurationSeconds: initialAlignedTimeline.at(-1)?.endSeconds || initialDraft.targetDurationSeconds, timelineMode: "full-sources-aligned-v1" as const }
+      : initialDraft;
+    setDraft(hydratedDraft);
     setDraftDirty(false);
     setPreviewErrors({ a: false, b: false });
+    setCapcutError("");
+    setPersistenceError("");
+    setCapcutPersistencePending(false);
     setSourceUploadState({
-      a: hasRealLocalPath(initialDraft.sourceA.localPath) ? "ready" : "idle",
-      b: hasRealLocalPath(initialDraft.sourceB.localPath) ? "ready" : "idle",
+      a: hasRealLocalPath(hydratedDraft.sourceA.localPath) ? "ready" : "idle",
+      b: hasRealLocalPath(hydratedDraft.sourceB.localPath) ? "ready" : "idle",
     });
     setSourceUploadErrors({ a: "", b: "" });
+    capcutCreationRequestId.current = null;
 
     let cancelled = false;
     const missingSources = (["a", "b"] as const).filter((role) => {
-      const source = role === "a" ? initialDraft.sourceA : initialDraft.sourceB;
+      const source = role === "a" ? hydratedDraft.sourceA : hydratedDraft.sourceB;
       return Boolean(source.fileName && !hasRealLocalPath(source.localPath));
     });
+    if (alignedTimelineChanged && initialAlignedTimeline) {
+      void persistProjectDocument({ ...selectedProject, comparison: hydratedDraft, updatedAt: hydratedDraft.updatedAt })
+        .catch((cause: unknown) => {
+          if (componentMounted.current) {
+            const message = workspaceFailureMessage(cause);
+            setPersistenceError(message);
+            setNotice(`Timeline réparée localement, mais non synchronisée : ${message}`);
+          }
+        });
+    }
     if (!missingSources.length) return undefined;
     void Promise.all(missingSources.map(async (role) => {
-      const source = role === "a" ? initialDraft.sourceA : initialDraft.sourceB;
+      const source = role === "a" ? hydratedDraft.sourceA : hydratedDraft.sourceB;
       try {
-        const response = await fetch(`${CAPCUT_API_ROOT}/api/capcut/comparison/source?role=${role}&fileName=${encodeURIComponent(source.fileName)}`, { cache: "no-store" });
+        const response = await fetchCapcut(`${CAPCUT_API_ROOT}/api/capcut/comparison/source?role=${role}&fileName=${encodeURIComponent(source.fileName)}`, { cache: "no-store" });
         if (!response.ok) return null;
         const payload = await response.json().catch(() => ({})) as { source?: { fileName?: string; path?: string; durationSeconds?: number; width?: number; height?: number } };
         const imported = payload.source;
@@ -173,26 +272,56 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
             height: Number(item.imported.height) || source.height,
           },
         };
-      }, initialDraft);
-      setDraft(recoveredDraft);
+      }, hydratedDraft);
+      const recoveredTimeline = !recoveredDraft.capcutDraftId && !recoveredDraft.capcutProjectPath
+        ? sourceAlignedTimeline(
+          recoveredDraft.comparisonTemplateId || DEFAULT_COMPARISON_TEMPLATE_ID,
+          recoveredDraft.sourceA.durationSeconds,
+          recoveredDraft.sourceB.durationSeconds,
+        )
+        : null;
+      const recoveredWithTimeline = recoveredTimeline
+        ? { ...recoveredDraft, timeline: recoveredTimeline, targetDurationSeconds: recoveredTimeline.at(-1)?.endSeconds || recoveredDraft.targetDurationSeconds, timelineMode: "full-sources-aligned-v1" as const }
+        : recoveredDraft;
+      setDraft(recoveredWithTimeline);
       setSourceUploadState((current) => ({ ...current, ...Object.fromEntries(recovered.map(({ role }) => [role, "ready"])) } as Record<SourceRole, "idle" | "uploading" | "ready" | "error">));
       setDraftDirty(false);
-      void dispatch(upsertProject({ ...project, comparison: recoveredDraft, updatedAt: recoveredDraft.updatedAt }));
-      setNotice("Les fichiers déjà copiés ont été reconnectés automatiquement au montage.");
+      void persistProjectDocument({ ...selectedProject, comparison: recoveredWithTimeline, updatedAt: recoveredWithTimeline.updatedAt })
+        .then(() => {
+          if (componentMounted.current) setNotice("Les fichiers déjà copiés ont été reconnectés automatiquement au montage.");
+        })
+        .catch((cause: unknown) => {
+          if (componentMounted.current) {
+            const message = workspaceFailureMessage(cause);
+            setPersistenceError(message);
+            setNotice(`Fichiers reconnectés localement, mais non synchronisés : ${message}`);
+          }
+        });
     });
     return () => { cancelled = true; };
-  }, [dispatch, project]);
+  }, [dispatch, persistProjectDocument, project?.projectId]);
 
   useEffect(() => {
-    if (!draftDirty || !draft || !project || !workspace.hydrated) return;
+    const selectedProject = projectRef.current;
+    if (!draftDirty || !draft || !selectedProject || !workspace.hydrated) return;
     const timer = window.setTimeout(() => {
       const saved: VideoComparisonProject = { ...draft, updatedAt: new Date().toISOString() };
-      void dispatch(upsertProject({ ...project, comparison: saved, updatedAt: saved.updatedAt }));
       setDraft(saved);
       setDraftDirty(false);
+      setPersistenceError("");
+      void persistProjectDocument({ ...selectedProject, comparison: saved, updatedAt: saved.updatedAt })
+        .then(() => {
+          if (componentMounted.current) setPersistenceError("");
+        })
+        .catch((cause: unknown) => {
+          if (!componentMounted.current) return;
+          const message = workspaceFailureMessage(cause);
+          setPersistenceError(message);
+          setNotice(`Modification conservée localement, mais non synchronisée : ${message}`);
+        });
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [dispatch, draft, draftDirty, project, workspace.hydrated]);
+  }, [draft, draftDirty, persistProjectDocument, project?.projectId, workspace.hydrated]);
 
   useEffect(() => () => {
     if (previewUrls.a) URL.revokeObjectURL(previewUrls.a);
@@ -251,7 +380,9 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
   const capcutLinkBlocked = Boolean(capcutDraftId);
   const canPrepare = Boolean(sourcesReady && copyReady && structureReady);
   const filesUploading = Object.values(sourceUploadState).some((state) => state === "uploading");
-  const canAutomateCapcut = Boolean(canPrepare && filesReady && audioReady && introMotionReady && settingsReady && !capcutLinkBlocked && !filesUploading && capcutAutomation !== "uploading" && capcutAutomation !== "creating");
+  const canAutomateCapcut = Boolean(canPrepare && filesReady && audioReady && introMotionReady && settingsReady && !capcutLinkBlocked && !filesUploading && !["uploading", "creating", "saving"].includes(capcutAutomation));
+  const canRetryCapcutLink = Boolean(capcutPersistencePending && capcutResult?.draftId && capcutAutomation !== "saving");
+  const capcutActionDisabled = !canAutomateCapcut && !canRetryCapcutLink;
   const readinessItems = draft ? [
     { label: "Sources identifiées", ready: sourcesReady },
     { label: "Fichiers locaux", ready: filesReady },
@@ -263,7 +394,6 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
   ] : [];
   const readinessCompleted = readinessItems.filter((item) => item.ready).length;
   const readinessPercent = readinessItems.length ? Math.round((readinessCompleted / readinessItems.length) * 100) : 0;
-  const nextReadinessAction = readinessItems.find((item) => !item.ready)?.label || "Prêt pour la création";
   const autosaveLabel = draftDirty
     ? "Modifications en attente…"
     : workspace.phase === "conflict"
@@ -276,30 +406,20 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
             ? "Enregistré automatiquement"
             : "Brouillon local · à enregistrer";
   const autosaveClassName = `comparison-save-state ${draftDirty ? "is-pending" : workspace.phase === "conflict" ? "is-conflict" : workspace.phase === "offline" ? "is-offline" : ""}`;
-  const readinessTargets: Record<string, number> = {
-    "Sources identifiées": 1,
-    "Fichiers locaux": 2,
-    "Structure continue": 3,
-    "Textes de commande": 3,
-    "Paramètres cohérents": 4,
-    "Audio optionnel": 4,
-    "Intro optionnelle": 2,
-  };
-  const nextReadinessTarget = readinessTargets[nextReadinessAction] || 1;
   const workflowStepCompletion: Record<number, boolean> = {
     1: sourcesReady,
     2: filesReady && introMotionReady,
     3: structureReady && copyReady,
     4: settingsReady && audioReady,
     5: structureReady,
-    6: canAutomateCapcut,
+    6: !capcutPersistencePending && (capcutAutomation === "done" || Boolean(draft?.capcutDraftId)),
   };
 
   if (!workspace.hydrated) {
     return <section className="comparison-builder comparison-builder-loading" aria-busy="true"><p>Ouverture du comparateur…</p></section>;
   }
   if (!project) {
-    return <section className="comparison-builder"><p>Crée d’abord un projet vidéo dans Production.</p></section>;
+    return <section className="comparison-builder"><p>{projectId ? `Le projet Studio « ${projectId} » est introuvable ou n’est plus accessible.` : "Crée d’abord un projet vidéo dans Production."}</p></section>;
   }
   if (!draft) {
     return <section className="comparison-builder comparison-builder-loading" aria-busy="true"><p>Préparation du montage…</p></section>;
@@ -307,10 +427,42 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
   const currentDraft = draft as VideoComparisonProject;
   const firstSegment = currentDraft.timeline[0];
   const introductionEndSeconds = firstSegment && firstSegment.startSeconds === 0 && firstSegment.layout === "text-only" && Number.isFinite(firstSegment.endSeconds) && firstSegment.endSeconds > 0 ? firstSegment.endSeconds : 5;
-  const selectedTemplateId: ComparisonTemplateId = currentDraft.comparisonTemplateId || COMPARISON_TIMELINE_PROFILE;
+  const selectedTemplateId: ComparisonTemplateId = currentDraft.comparisonTemplateId || DEFAULT_COMPARISON_TEMPLATE_ID;
+  const capcutActionLabel = capcutAutomation === "uploading"
+    ? "Copie des fichiers…"
+    : capcutAutomation === "creating"
+      ? "Création dans CapCut…"
+      : capcutAutomation === "saving"
+        ? "Enregistrement de la liaison…"
+        : capcutPersistencePending
+          ? "Réessayer la liaison Studio"
+          : capcutAutomation === "error"
+            ? "Réessayer dans CapCut"
+            : "Créer et ouvrir dans CapCut";
+  const capcutActionHandler = capcutPersistencePending ? retryCapcutLink : createCapcutProject;
+  const operationError = capcutError || persistenceError;
+  const operationErrorTitle = capcutError
+    ? capcutPersistencePending
+      ? "Liaison Studio impossible"
+      : capcutError.startsWith("Import CapCut")
+        ? "Import CapCut impossible"
+        : "Création CapCut impossible"
+    : "Sauvegarde Studio impossible";
+  const operationErrorNote = capcutError
+    ? capcutPersistencePending
+      ? "Le brouillon existe déjà dans CapCut ; réessaie uniquement l’enregistrement du lien Studio."
+      : "Les 7 contrôles indiquent que le plan est prêt ; ils ne confirment pas que CapCut a accepté l’écriture."
+    : "La modification reste conservée localement ; la synchronisation sera retentée automatiquement par le workspace."
+  const capcutNotice = operationError ? (
+    <div className="comparison-notice-error">
+      <strong>{operationErrorTitle}</strong>
+      <span>{operationError}</span>
+      <small>{operationErrorNote}</small>
+    </div>
+  ) : notice ? <strong>{notice}</strong> : null;
 
   function markDraftEdited(current: VideoComparisonProject, patch: Partial<VideoComparisonProject>): VideoComparisonProject {
-    return {
+    const next: VideoComparisonProject = {
       ...current,
       ...patch,
       planStatus: "brouillon",
@@ -320,22 +472,32 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       capcutTimelineProfile: undefined,
       updatedAt: new Date().toISOString(),
     };
+    return patch.comparisonTemplateId === "custom" ? { ...next, timelineMode: undefined } : next;
   }
 
   function updateDraft(patch: Partial<VideoComparisonProject>) {
+    capcutCreationRequestId.current = null;
     setCapcutResult(null);
+    setCapcutError("");
+    setPersistenceError("");
+    setCapcutPersistencePending(false);
     setDraftDirty(true);
     setDraft((current) => current ? markDraftEdited(current, patch) : current);
     setNotice("");
   }
 
-  function applyComparisonTemplate(templateId: ComparisonTemplateId) {
+  async function applyComparisonTemplate(templateId: ComparisonTemplateId) {
     if (templateId === "custom") return;
-    const timeline = comparisonTimelineForTemplate(templateId);
+    const alignedTimeline = sourceAlignedTimeline(templateId, currentDraft.sourceA.durationSeconds, currentDraft.sourceB.durationSeconds);
+    const timeline = alignedTimeline
+      || comparisonTimelineForTemplate(templateId);
     const patch = {
       comparisonTemplateId: templateId,
       timeline,
       targetDurationSeconds: timeline.at(-1)?.endSeconds || 61,
+      timelineMode: alignedTimeline
+        ? "full-sources-aligned-v1"
+        : undefined,
     } satisfies Partial<VideoComparisonProject>;
     const nextDraft = markDraftEdited(currentDraft, patch);
     updateDraft(patch);
@@ -343,11 +505,19 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     // so leaving the step before the debounce cannot lose the selected model.
     setDraft(nextDraft);
     setDraftDirty(false);
-    void dispatch(upsertProject({ ...project, comparison: nextDraft, updatedAt: nextDraft.updatedAt }));
-    setNotice(`Modèle « ${comparisonTemplateLabel(templateId)} » appliqué. Le plan CapCut précédent doit être recréé.`);
+    setPersistenceError("");
+    try {
+      await persistProjectDocument({ ...activeProject, comparison: nextDraft, updatedAt: nextDraft.updatedAt });
+      setNotice(`Modèle « ${comparisonTemplateLabel(templateId)} » appliqué. ${alignedTimeline ? "Les deux sources sont recalculées jusqu’à leur vraie fin, reste inclus." : "Ajoute les deux durées pour activer la couverture complète."} Le plan CapCut précédent doit être recréé.`);
+    } catch (cause) {
+      const message = workspaceFailureMessage(cause);
+      setPersistenceError(message);
+      setNotice(`Modèle appliqué localement, mais non synchronisé : ${message}`);
+    }
   }
 
   function updateSource(role: SourceRole, patch: Partial<ComparisonSource>) {
+    capcutCreationRequestId.current = null;
     setDraftDirty(true);
     setDraft((current) => {
       if (!current) return current;
@@ -355,13 +525,23 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       const otherKey = role === "a" ? "sourceB" : "sourceA";
       const nextSource = { ...current[key], ...patch };
       const nextOther = patch.placement ? { ...current[otherKey], placement: patch.placement === "top" ? "bottom" : "top" } : current[otherKey];
-      return markDraftEdited(current, { [key]: nextSource, [otherKey]: nextOther });
+      const templateId = current.comparisonTemplateId || DEFAULT_COMPARISON_TEMPLATE_ID;
+      const timeline = sourceAlignedTimeline(templateId, nextSource.durationSeconds, nextOther.durationSeconds);
+      return markDraftEdited(current, {
+        [key]: nextSource,
+        [otherKey]: nextOther,
+        ...(timeline ? { timeline, targetDurationSeconds: timeline.at(-1)?.endSeconds || current.targetDurationSeconds, timelineMode: "full-sources-aligned-v1" as const } : { timelineMode: undefined }),
+      });
     });
     setCapcutResult(null);
+    setCapcutError("");
+    setPersistenceError("");
+    setCapcutPersistencePending(false);
     setNotice("");
   }
 
   function updatePrice(role: SourceRole, patch: Partial<ComparisonPrice>) {
+    capcutCreationRequestId.current = null;
     setDraftDirty(true);
     setDraft((current) => {
       if (!current) return current;
@@ -369,18 +549,29 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       return markDraftEdited(current, { [key]: { ...current[key], ...patch } });
     });
     setCapcutResult(null);
+    setCapcutError("");
+    setPersistenceError("");
+    setCapcutPersistencePending(false);
     setNotice("");
   }
 
   function updateAudio(patch: Partial<ComparisonAudio>) {
+    capcutCreationRequestId.current = null;
     setCapcutResult(null);
+    setCapcutError("");
+    setPersistenceError("");
+    setCapcutPersistencePending(false);
     setDraftDirty(true);
     setDraft((current) => current ? markDraftEdited(current, { audio: { ...current.audio, ...patch } }) : current);
     setNotice("");
   }
 
   function updateCapcutSettings(patch: Partial<ComparisonCapcutSettings>) {
+    capcutCreationRequestId.current = null;
     setCapcutResult(null);
+    setCapcutError("");
+    setPersistenceError("");
+    setCapcutPersistencePending(false);
     setDraftDirty(true);
     setDraft((current) => current ? markDraftEdited(current, {
       capcutSettings: { ...current.capcutSettings, ...patch },
@@ -407,14 +598,14 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     setPreviewErrors((current) => ({ ...current, [role]: false }));
     setSourceUploadState((current) => ({ ...current, [role]: "uploading" }));
     setSourceUploadErrors((current) => ({ ...current, [role]: "" }));
-    updateSource(role, { fileName: file.name, localPath: "" });
+    updateSource(role, { fileName: file.name, localPath: "", durationSeconds: null, width: null, height: null });
     setCapcutAutomation("uploading");
     setNotice(`Copie locale de la source ${role.toUpperCase()} en cours…`);
     try {
       const form = new FormData();
       form.set("role", role);
       form.set("file", file);
-      const response = await fetch(`${CAPCUT_API_ROOT}/api/capcut/comparison/source`, { method: "POST", body: form });
+      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/api/capcut/comparison/source`, { method: "POST", body: form });
       const payload = await response.json().catch(() => ({})) as { error?: string; source?: { fileName?: string; path?: string; durationSeconds?: number; width?: number; height?: number } };
       if (!response.ok) throw new Error(payload.error || "La copie locale de la source a échoué.");
       const source = payload.source || {};
@@ -431,10 +622,11 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       setCapcutAutomation("idle");
       setNotice(`Source ${role.toUpperCase()} copiée localement et prête pour CapCut.`);
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "La copie locale de la source a échoué.";
+      const message = capcutFailureMessage(cause);
       setSourceUploadState((current) => ({ ...current, [role]: "error" }));
       setSourceUploadErrors((current) => ({ ...current, [role]: message }));
       setCapcutAutomation("error");
+      setCapcutError(`Import CapCut impossible : ${message}`);
       setNotice(message);
     }
   }
@@ -452,7 +644,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     try {
       const form = new FormData();
       form.set("file", file);
-      const response = await fetch(`${CAPCUT_API_ROOT}/api/capcut/comparison/audio`, { method: "POST", body: form });
+      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/api/capcut/comparison/audio`, { method: "POST", body: form });
       const payload = await response.json().catch(() => ({})) as { error?: string; audio?: { fileName?: string; path?: string; durationSeconds?: number } };
       if (!response.ok) throw new Error(payload.error || "La copie locale de l’audio a échoué.");
       const audio = payload.audio || {};
@@ -460,8 +652,10 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       setCapcutAutomation("idle");
       setNotice("Audio copié localement et prêt à être placé dans CapCut.");
     } catch (cause) {
+      const message = capcutFailureMessage(cause);
       setCapcutAutomation("error");
-      setNotice(cause instanceof Error ? cause.message : "La copie locale de l’audio a échoué.");
+      setCapcutError(`Import CapCut impossible : ${message}`);
+      setNotice(message);
     }
   }
 
@@ -478,7 +672,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     try {
       const form = new FormData();
       form.set("file", file);
-      const response = await fetch(`${CAPCUT_API_ROOT}/api/capcut/comparison/intro-motion`, { method: "POST", body: form });
+      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/api/capcut/comparison/intro-motion`, { method: "POST", body: form });
       const payload = await response.json().catch(() => ({})) as { error?: string; introMotion?: { fileName?: string; path?: string; durationSeconds?: number; width?: number; height?: number } };
       if (!response.ok) throw new Error(payload.error || "La copie locale de l’intro motion a échoué.");
       const introMotion = payload.introMotion || {};
@@ -486,8 +680,10 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       setCapcutAutomation("idle");
       setNotice(`Intro motion copiée localement et prête à être placée dans CapCut de 0 à ${introductionEndSeconds} s.`);
     } catch (cause) {
+      const message = capcutFailureMessage(cause);
       setCapcutAutomation("error");
-      setNotice(cause instanceof Error ? cause.message : "La copie locale de l’intro motion a échoué.");
+      setCapcutError(`Import CapCut impossible : ${message}`);
+      setNotice(message);
     }
   }
 
@@ -508,16 +704,23 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     setNotice(`Source ${role.toUpperCase()} reprise depuis le registre.`);
   }
 
-  function save() {
+  async function save() {
     const saved: VideoComparisonProject = { ...currentDraft, updatedAt: new Date().toISOString() };
-    void dispatch(upsertProject({ ...project, comparison: saved, updatedAt: saved.updatedAt }));
     setDraft(saved);
     setDraftDirty(false);
-    setNotice("Montage enregistré dans le projet et disponible pour les recherches futures.");
+    setPersistenceError("");
+    try {
+      await persistProjectDocument({ ...activeProject, comparison: saved, updatedAt: saved.updatedAt });
+      setNotice("Montage enregistré dans le projet et disponible pour les recherches futures.");
+    } catch (cause) {
+      const message = workspaceFailureMessage(cause);
+      setPersistenceError(message);
+      setNotice(`Montage conservé localement, mais non synchronisé : ${message}`);
+    }
   }
 
   async function copyPlan() {
-    const plan = comparisonToCapCutMarkdown(currentDraft, project.title);
+    const plan = comparisonToCapCutMarkdown(currentDraft, activeProject.title);
     try {
       await navigator.clipboard.writeText(plan);
       setNotice("Plan CapCut copié. Tu peux le coller dans tes notes de montage.");
@@ -548,7 +751,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     }
   }
 
-  function prepareForCapCut() {
+  async function prepareForCapCut() {
     const prepared: VideoComparisonProject = {
       ...currentDraft,
       planStatus: "prêt pour CapCut",
@@ -558,33 +761,91 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       capcutTimelineProfile: undefined,
       updatedAt: new Date().toISOString(),
     };
+    capcutCreationRequestId.current = null;
     setCapcutResult(null);
+    setCapcutError("");
+    setPersistenceError("");
+    setCapcutPersistencePending(false);
     setDraft(prepared);
     setDraftDirty(false);
-    void dispatch(upsertProject({ ...project, comparison: prepared, updatedAt: prepared.updatedAt }));
-    setNotice("Plan enregistré. Les fichiers locaux seront utilisés automatiquement pour créer le brouillon CapCut.");
+    try {
+      await persistProjectDocument({ ...activeProject, comparison: prepared, updatedAt: prepared.updatedAt });
+      setNotice("Plan enregistré. Les fichiers locaux seront utilisés automatiquement pour créer le brouillon CapCut.");
+    } catch (cause) {
+      const message = workspaceFailureMessage(cause);
+      setPersistenceError(message);
+      setNotice(`Plan préparé localement, mais non synchronisé : ${message}`);
+    }
+  }
+
+  async function persistCapcutLink(linkedProject: ContentProductionProject) {
+    await persistProjectDocument(linkedProject);
+  }
+
+  async function retryCapcutLink() {
+    if (!capcutResult?.draftId || capcutAutomation === "saving") return;
+    const updated: VideoComparisonProject = {
+      ...currentDraft,
+      planStatus: "monté dans CapCut",
+      capcutProjectPath: capcutResult.projectPath,
+      capcutDraftId: capcutResult.draftId,
+      capcutCreatedAt: currentDraft.capcutCreatedAt || new Date().toISOString(),
+      capcutTimelineProfile: capcutResult.timelineProfile === COMPARISON_TIMELINE_PROFILE ? COMPARISON_TIMELINE_PROFILE : undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    const capcutLink: CapCutDraftLink = {
+      draftId: capcutResult.draftId,
+      label: activeProject.title,
+      linkedAt: updated.capcutCreatedAt || updated.updatedAt,
+      relation: "created",
+    };
+    setCapcutAutomation("saving");
+    setCapcutError("");
+    setPersistenceError("");
+    setDraft(updated);
+    try {
+      await persistCapcutLink({ ...activeProject, comparison: updated, capcutDrafts: [capcutLink], updatedAt: updated.updatedAt });
+      setCapcutPersistencePending(false);
+      setPersistenceError("");
+      setCapcutAutomation("done");
+      setNotice("La liaison du brouillon CapCut avec le projet Studio est enregistrée.");
+    } catch (cause) {
+      const message = workspaceFailureMessage(cause);
+      setCapcutPersistencePending(true);
+      setCapcutAutomation("error");
+      setCapcutError(`Liaison Studio impossible : ${message}`);
+      setNotice(`Le brouillon CapCut existe, mais sa liaison Studio reste en attente : ${message}`);
+    }
   }
 
   async function createCapcutProject() {
     if (!canAutomateCapcut) return;
     if (capcutCreationInFlight.current) return;
     if (capcutLinkBlocked) {
-      setNotice(`Le projet Studio « ${project.title} » est déjà lié à un projet CapCut. Détache-le avant d’en créer un autre.`);
+      setNotice(`Le projet Studio « ${activeProject.title} » est déjà lié à un projet CapCut. Détache-le avant d’en créer un autre.`);
       return;
     }
     capcutCreationInFlight.current = true;
     setCapcutAutomation("creating");
+    setCapcutError("");
+    setPersistenceError("");
     setCapcutResult(null);
     setNotice("CapCut prépare le nouveau brouillon : contrôle des vidéos, copie du modèle et écriture de la timeline…");
+    const requestId = capcutCreationRequestId.current || newCapcutRequestId();
+    capcutCreationRequestId.current = requestId;
+    let createdResult: CapcutAutomationResult | null = null;
     try {
-      const response = await fetch(`${CAPCUT_API_ROOT}/api/capcut/comparison/create`, {
+      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/api/capcut/comparison/create`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: project.title, comparison: currentDraft, launch: true }),
-      });
+        body: JSON.stringify({ title: activeProject.title, comparison: currentDraft, launch: true, requestId }),
+      }, CAPCUT_CREATE_TIMEOUT_MS);
       const payload = await response.json().catch(() => ({})) as { error?: string; result?: CapcutAutomationResult };
       if (!response.ok) throw new Error(payload.error || "La création du brouillon CapCut a échoué.");
       const result = payload.result as CapcutAutomationResult;
+      if (!result?.projectPath || !result.draftId) throw new Error("Le service CapCut a répondu sans chemin de projet ni draftId. Aucun brouillon n’a été lié.");
+      createdResult = result;
+      setCapcutResult(result);
       const updated: VideoComparisonProject = {
         ...currentDraft,
         planStatus: "monté dans CapCut",
@@ -597,17 +858,25 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       setDraft(updated);
       const capcutLink: CapCutDraftLink = {
         draftId: result.draftId,
-        label: project.title,
+        label: activeProject.title,
         linkedAt: updated.capcutCreatedAt || updated.updatedAt,
         relation: "created",
       };
-      void dispatch(upsertProject({ ...project, comparison: updated, capcutDrafts: [capcutLink], updatedAt: updated.updatedAt }));
-      setCapcutResult(result);
+      await persistCapcutLink({ ...activeProject, comparison: updated, capcutDrafts: [capcutLink], updatedAt: updated.updatedAt });
+      capcutCreationRequestId.current = null;
+      setCapcutPersistencePending(false);
+      setPersistenceError("");
       setCapcutAutomation("done");
       setNotice(result.launched ? "Projet CapCut créé et ouvert automatiquement dans l’éditeur." : "Projet CapCut créé et enregistré. Ouvre CapCut pour le retrouver dans les brouillons locaux.");
     } catch (cause) {
+      const message = createdResult ? workspaceFailureMessage(cause) : capcutFailureMessage(cause);
+      const fullMessage = createdResult
+        ? `Le brouillon CapCut a été créé, mais la liaison Studio n’a pas été enregistrée : ${message}`
+        : message;
       setCapcutAutomation("error");
-      setNotice(cause instanceof Error ? cause.message : "La création du brouillon CapCut a échoué.");
+      setCapcutPersistencePending(Boolean(createdResult));
+      setCapcutError(fullMessage);
+      setNotice(`Création CapCut impossible : ${fullMessage}`);
     } finally {
       capcutCreationInFlight.current = false;
     }
@@ -633,7 +902,13 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     const insertAt = hasFinalTextSegment ? currentDraft.timeline.length - 1 : currentDraft.timeline.length;
     const previous = currentDraft.timeline[insertAt - 1];
     const start = previous?.endSeconds || 0;
-    const added = { id: `comparison-segment-${Date.now()}`, startSeconds: start, endSeconds: start + 5, layout: "split" as const, caption: "Nouveau plan", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "" };
+    let sequence = currentDraft.timeline.length + 1;
+    let id = `comparison-segment-${sequence}`;
+    while (currentDraft.timeline.some((segment) => segment.id === id)) {
+      sequence += 1;
+      id = `comparison-segment-${sequence}`;
+    }
+    const added = { id, startSeconds: start, endSeconds: start + 5, layout: "split" as const, caption: "Nouveau plan", sourceAStartSeconds: 0, sourceBStartSeconds: 0, note: "" };
     const timeline = hasFinalTextSegment && last
       ? [...currentDraft.timeline.slice(0, insertAt), added, { ...last, startSeconds: last.startSeconds + 5, endSeconds: last.endSeconds + 5 }]
       : [...currentDraft.timeline, added];
@@ -646,7 +921,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     setNotice("");
   }
 
-  function createNewComparison() {
+  async function createNewComparison() {
     const title = newComparisonTitle.trim();
     if (!title) {
       setNotice("Donne un titre au nouveau montage avant de le créer.");
@@ -663,11 +938,18 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       format: "Vidéo verticale 9:16",
       comparison: blankVideoComparisonProject(),
     };
-    void dispatch(upsertProject(prepared));
-    setNewComparisonDialogOpen(false);
-    setNewComparisonTitle("");
-    onNavigate?.({ environment: "tools", tool: "comparison", projectId: prepared.projectId });
-    setNotice(`Nouveau projet Studio actif créé : « ${prepared.title} ». Sélectionne maintenant la vidéo A puis la vidéo B.`);
+    try {
+      await dispatch(upsertProject(prepared)).unwrap();
+      await dispatch(flushWorkspaceDocument({ kind: "project", id: prepared.projectId })).unwrap();
+      setNewComparisonDialogOpen(false);
+      setNewComparisonTitle("");
+      onNavigate?.({ environment: "tools", tool: "comparison", projectId: prepared.projectId });
+      setNotice(`Nouveau projet Studio actif créé : « ${prepared.title} ». Sélectionne maintenant la vidéo A puis la vidéo B.`);
+    } catch (cause) {
+      const message = workspaceFailureMessage(cause);
+      setPersistenceError(message);
+      setNotice(`Projet « ${prepared.title} » créé localement, mais non synchronisé : ${message}`);
+    }
   }
 
   function goToWorkflowStep(step: number) {
@@ -676,10 +958,6 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     window.requestAnimationFrame(() => {
       document.getElementById(`comparison-step-panel-${next}`)?.parentElement?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
-  }
-
-  function goToNextReadinessAction() {
-    goToWorkflowStep(nextReadinessTarget);
   }
 
   function defaultLocalPreviewUrl(role: SourceRole, source: ComparisonSource): string {
@@ -797,7 +1075,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     return <div>
       <button type="button" className="comparison-button" onClick={openNewComparisonDialog}>Nouveau montage</button>
       <button type="button" className="comparison-button" onClick={() => void copyPlan()}>Copier le plan CapCut</button>
-      <button type="button" className="comparison-button" onClick={() => downloadTextFile(`${project.projectId}-assemblage-capcut.md`, comparisonToCapCutMarkdown(currentDraft, project.title), "text/markdown")}>Télécharger le plan</button>
+      <button type="button" className="comparison-button" onClick={() => downloadTextFile(`${activeProject.projectId}-assemblage-capcut.md`, comparisonToCapCutMarkdown(currentDraft, activeProject.title), "text/markdown")}>Télécharger le plan</button>
       <button type="button" className="comparison-button" onClick={() => void copyMemory()}>Copier memory/index.md</button>
       <button type="button" className="comparison-button" onClick={() => void downloadMemory()}>Télécharger memory/index.md</button>
       <a className="comparison-button comparison-button-dark" href="https://www.capcut.com/" target="_blank" rel="noreferrer">Ouvrir CapCut ↗</a>
@@ -827,15 +1105,16 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
         <span>☑ Modèle : {comparisonTemplateLabel(currentDraft.comparisonTemplateId)}</span>
         <span>☑ Séquence : {comparisonTemplateSequenceLabel(currentDraft.comparisonTemplateId)} · répétée sur les blocs de 3 s</span>
         <span>☑ A en haut et B en bas sur les plans partagés</span>
-        <span>☑ A et B avancent ensemble dans leur chronologie</span>
+        <span>☑ Chaque source avance seulement lorsqu’elle est affichée ; les plans deux vues utilisent la suite de A et B</span>
         <span>☑ Textes de fin séparés sur deux pistes CapCut</span>
         <span>☑ Audio optionnel injecté s’il est activé et fourni</span>
       </div>
       <div className="comparison-capcut-actions">
         <button type="button" className="comparison-button" disabled={!canPrepare} onClick={prepareForCapCut}>Enregistrer le plan</button>
-        <button type="button" className="comparison-button comparison-button-dark comparison-prepare-button" disabled={!canAutomateCapcut} onClick={() => void createCapcutProject()}>{capcutAutomation === "uploading" ? "Copie des fichiers…" : capcutAutomation === "creating" ? "Création dans CapCut…" : "Créer et ouvrir dans CapCut"}</button>
+        <button type="button" className="comparison-button comparison-button-dark comparison-prepare-button" disabled={capcutActionDisabled} onClick={() => void capcutActionHandler()}>{capcutActionLabel}</button>
       </div>
-      {!canAutomateCapcut ? <p className="comparison-help">{capcutLinkBlocked ? `Ce projet Studio est déjà lié au projet CapCut « ${project.capcutDrafts[0]?.label || capcutDraftId || "existant"} ». Détache-le avant de créer un autre projet CapCut.` : "Pour activer l’automatisation : sélectionne les deux MP4, renseigne les textes et vérifie les paramètres. Les fichiers sélectionnés sont copiés et leurs chemins sont remplis automatiquement. Les données comparatives restent facultatives."}</p> : null}
+      {!canAutomateCapcut && !capcutPersistencePending ? <p className="comparison-help">{capcutLinkBlocked ? `Ce projet Studio est déjà lié au projet CapCut « ${activeProject.capcutDrafts[0]?.label || capcutDraftId || "existant"} ». Détache-le avant de créer un autre projet CapCut.` : "Pour activer l’automatisation : sélectionne les deux MP4, renseigne les textes et vérifie les paramètres. Les fichiers sélectionnés sont copiés et leurs chemins sont remplis automatiquement. Les données comparatives restent facultatives."}</p> : null}
+      {operationError ? <div className="comparison-capcut-error" role="alert"><strong>{operationErrorTitle}</strong><span>{operationError}</span><small>{operationErrorNote}</small></div> : null}
       {capcutResult || currentDraft.capcutProjectPath ? <div className="comparison-capcut-result" role="status"><strong>Projet CapCut généré</strong><span>{capcutResult?.videoTrackCount ?? 2} pistes vidéo · {capcutResult?.audioTrackCount ?? 0} piste audio · {capcutResult?.textSegmentCount ?? 3} textes · {capcutResult?.textTrackCount ?? 2} pistes texte · {Math.round((capcutResult?.durationSeconds ?? currentDraft.targetDurationSeconds) * 10) / 10} s</span><code>{capcutResult?.projectPath || currentDraft.capcutProjectPath}</code><small>{capcutResult?.launched ? "CapCut a été ouvert automatiquement sur ce brouillon." : "Ouvre CapCut pour retrouver ce brouillon local."}</small></div> : null}
     </>;
   }
@@ -844,7 +1123,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     <section className={`comparison-builder ${embedded ? "comparison-builder-embedded" : ""}`}>
       {embedded ? <StudioContextBarSurface surface="tool:comparison">
         <div className="studio-contextbar-workflow-head">
-          <span className="studio-contextbar-label"><small>MONTAGE DANS LE PROJET ACTIF</small><strong>{project.title}</strong></span>
+          <span className="studio-contextbar-label"><small>MONTAGE DANS LE PROJET ACTIF</small><strong>{activeProject.title}</strong></span>
           <span className={`studio-contextbar-status ${autosaveClassName}`}>{autosaveLabel}</span>
           <span className="studio-contextbar-chip studio-contextbar-chip-warning">{readinessCompleted}/{readinessItems.length} contrôles</span>
         </div>
@@ -852,7 +1131,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
         <div className="studio-contextbar-workflow-actions">
           <button type="button" className="studio-contextbar-action" onClick={openNewComparisonDialog}>＋ Nouveau montage</button>
           <button type="button" className="studio-contextbar-action" onClick={prepareForCapCut} disabled={!canPrepare}>Enregistrer le plan</button>
-          <button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={() => void createCapcutProject()} disabled={!canAutomateCapcut}>{capcutAutomation === "creating" ? "Création…" : "Créer dans CapCut"}</button>
+          <button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={() => void capcutActionHandler()} disabled={capcutActionDisabled}>{capcutAutomation === "saving" ? "Enregistrement…" : capcutPersistencePending ? "Réessayer la liaison" : capcutAutomation === "creating" ? "Création…" : capcutAutomation === "error" ? "Réessayer" : "Créer dans CapCut"}</button>
           <details className="studio-contextbar-menu">
             <summary className="studio-contextbar-action" aria-label="Plus d’actions">Actions <span aria-hidden="true">⌄</span></summary>
             <div className="studio-contextbar-menu-panel"><button type="button" className="studio-contextbar-menu-action" onClick={save}>Sauvegarder dans le projet</button></div>
@@ -862,16 +1141,16 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       </StudioContextBarSurface> : null}
       <header className="comparison-builder-header">
         <div><p className="comparison-eyebrow">OUTIL D’ASSEMBLAGE · CAPCUT LOCAL · 0 €</p><h1>Assembler Vidéo A + Vidéo B</h1><p>Prépare un montage unique à partir de deux vidéos choisies par toi. Le montage reste dans le projet Studio actif ; les deux sources sont identifiées comme Vidéo A et Vidéo B.</p></div>
-        <div className="comparison-header-actions"><button type="button" className="comparison-button comparison-button-primary" onClick={save}>Enregistrer dans le projet actif</button><details className="comparison-more-actions"><summary>Plus d’actions</summary><div><button type="button" className="comparison-button" onClick={openNewComparisonDialog}>Nouveau montage</button><button type="button" className="comparison-button" onClick={() => void copyPlan()}>Copier le plan CapCut</button><button type="button" className="comparison-button" onClick={() => downloadTextFile(`${project.projectId}-assemblage-capcut.md`, comparisonToCapCutMarkdown(currentDraft, project.title), "text/markdown")}>Télécharger le plan</button><button type="button" className="comparison-button" onClick={() => void copyMemory()}>Copier memory/index.md</button><button type="button" className="comparison-button" onClick={() => void downloadMemory()}>Télécharger memory/index.md</button><a className="comparison-button comparison-button-dark" href="https://www.capcut.com/" target="_blank" rel="noreferrer">Ouvrir CapCut ↗</a></div></details></div>
+        <div className="comparison-header-actions"><button type="button" className="comparison-button comparison-button-primary" onClick={save}>Enregistrer dans le projet actif</button><details className="comparison-more-actions"><summary>Plus d’actions</summary><div><button type="button" className="comparison-button" onClick={openNewComparisonDialog}>Nouveau montage</button><button type="button" className="comparison-button" onClick={() => void copyPlan()}>Copier le plan CapCut</button><button type="button" className="comparison-button" onClick={() => downloadTextFile(`${activeProject.projectId}-assemblage-capcut.md`, comparisonToCapCutMarkdown(currentDraft, activeProject.title), "text/markdown")}>Télécharger le plan</button><button type="button" className="comparison-button" onClick={() => void copyMemory()}>Copier memory/index.md</button><button type="button" className="comparison-button" onClick={() => void downloadMemory()}>Télécharger memory/index.md</button><a className="comparison-button comparison-button-dark" href="https://www.capcut.com/" target="_blank" rel="noreferrer">Ouvrir CapCut ↗</a></div></details></div>
       </header>
 
       <div className="comparison-mobile-status" aria-label="État du montage mobile"><span className={autosaveClassName}>{autosaveLabel}</span><span className="comparison-mobile-controls">{readinessCompleted}/{readinessItems.length} contrôles</span></div>
       <div className="comparison-mobile-actions">
-        <button type="button" className="comparison-button comparison-button-primary" disabled={!canAutomateCapcut} onClick={() => void createCapcutProject()}>{capcutAutomation === "uploading" ? "Copie des fichiers…" : capcutAutomation === "creating" ? "Création dans CapCut…" : "✦  Créer dans CapCut"}</button>
+        <button type="button" className="comparison-button comparison-button-primary" disabled={capcutActionDisabled} onClick={() => void capcutActionHandler()}>{capcutActionLabel === "Créer et ouvrir dans CapCut" ? "✦  Créer dans CapCut" : capcutActionLabel}</button>
         <div className="comparison-mobile-secondary-actions"><button type="button" className="comparison-button" disabled={!canPrepare} onClick={prepareForCapCut}>Enregistrer le plan</button><details className="comparison-more-actions comparison-mobile-more-actions"><summary className="comparison-button">Actions</summary>{renderMoreActions()}</details></div>
       </div>
 
-      <div className="comparison-notice" role="status"><span>{currentDraft.planStatus}</span><span className={autosaveClassName}>{autosaveLabel}</span><p>Le projet Studio affiché est le projet actif « {project.title} ». « Nouveau montage » demandera un titre, puis créera un nouveau projet Studio actif. La création CapCut génère ensuite un brouillon séparé. CapCut doit être fermé pendant l’écriture.</p>{notice ? <strong>{notice}</strong> : null}</div>
+      <div className={`comparison-notice ${operationError ? "is-error" : ""}`} role={operationError ? "alert" : "status"}><span>{operationError ? (capcutPersistencePending ? "Liaison en attente" : capcutError ? "Création refusée" : "Synchronisation en attente") : currentDraft.planStatus}</span><span className={autosaveClassName}>{autosaveLabel}</span><p>Le projet Studio affiché est le projet actif « {activeProject.title} ». « Nouveau montage » demandera un titre, puis créera un nouveau projet Studio actif. La création CapCut génère ensuite un brouillon séparé. CapCut doit être fermé pendant l’écriture.</p>{capcutNotice}</div>
       <div className="comparison-workspace-layout">
          <div className={`comparison-content-column comparison-content-step-${workflowStep}`}>
            <div id="comparison-workflow-panel" className="comparison-workflow-accordion" aria-label="Étapes de préparation CapCut">
@@ -903,7 +1182,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
                <button type="button" className="comparison-workflow-step" aria-expanded={workflowStep === 4} aria-controls="comparison-step-panel-4" aria-current={workflowStep === 4 ? "step" : undefined} onClick={() => goToWorkflowStep(4)}><span className="comparison-workflow-step-number">{workflowStepCompletion[4] ? "✓" : "04"}</span><span className="comparison-workflow-step-copy"><strong>Paramètres & audio</strong><small>{workflowStepCompletion[4] ? "Validée" : workflowStep === 4 ? "En cours" : "À faire"}</small></span><span className="comparison-workflow-step-chevron" aria-hidden="true">{workflowStep === 4 ? "⌃" : "⌄"}</span></button>
                <div id="comparison-step-panel-4" className="comparison-step-content" role="region" aria-label="Paramètres et audio" hidden={workflowStep !== 4}>
 
-      <section id="comparison-step-capcut" className="comparison-section"><div className="comparison-section-heading"><div><span className="comparison-eyebrow">ÉTAPE 3 · PARAMÈTRES CAPCUT</span><h2>Définir le brouillon à générer</h2></div><p>Ces réglages sont écrits dans le nouveau projet CapCut et suivent la structure observée : 1080×1920, 30 fps, introduction de {introductionEndSeconds} s par défaut, blocs vidéo de 3 s et textes finaux. La timeline reste modifiable.</p></div><div className="comparison-form-grid comparison-capcut-settings-grid"><label>Largeur<input type="number" min="1" value={currentDraft.capcutSettings.width} onChange={(event) => updateCapcutSettings({ width: Number(event.target.value) })} /></label><label>Hauteur<input type="number" min="1" value={currentDraft.capcutSettings.height} onChange={(event) => updateCapcutSettings({ height: Number(event.target.value) })} /></label><label>Images par seconde<input type="number" min="1" step="1" value={currentDraft.capcutSettings.frameRate} onChange={(event) => updateCapcutSettings({ frameRate: Number(event.target.value) })} /></label></div><div className="comparison-settings-summary"><span>Durée cible</span><strong>{currentDraft.targetDurationSeconds} s</strong><small>Calculée depuis la fin du dernier plan. Modifie la timeline pour l’ajuster.</small></div><div className="comparison-capcut-options"><label><input type="checkbox" checked={currentDraft.capcutSettings.sourceAudioMuted} onChange={(event) => updateCapcutSettings({ sourceAudioMuted: event.target.checked })} /> Couper l’audio original des deux vidéos</label><label><input type="checkbox" checked={currentDraft.capcutSettings.addTextOverlays} onChange={(event) => updateCapcutSettings({ addTextOverlays: event.target.checked })} /> Ajouter automatiquement la donnée comparative et le CTA comme textes CapCut</label><label><input type="checkbox" checked={currentDraft.capcutSettings.openAfterCreate} onChange={(event) => updateCapcutSettings({ openAfterCreate: event.target.checked })} /> Lancer CapCut après la création</label></div><div className="comparison-capcut-checklist"><strong>Réglage appliqué</strong><span>☑ Nouveau brouillon séparé des projets existants</span>{currentDraft.introMotion.enabled ? <span>☑ Intro motion réelle de 0 à {introductionEndSeconds} s sur la piste basse, sans accroche dupliquée</span> : <span>☑ Accroche texte seule de 0 à {introductionEndSeconds} s</span>}<span>☑ Modèle « {comparisonTemplateLabel(selectedTemplateId)} »</span><span>☑ Séquence après l’introduction : {comparisonTemplateSequenceLabel(selectedTemplateId)} · blocs de 3 s</span><span>☑ A et B avancent ensemble dans leur chronologie</span><span>☑ Textes de fin selon la timeline sur deux pistes CapCut</span></div></section>
+      <section id="comparison-step-capcut" className="comparison-section"><div className="comparison-section-heading"><div><span className="comparison-eyebrow">ÉTAPE 3 · PARAMÈTRES CAPCUT</span><h2>Définir le brouillon à générer</h2></div><p>Ces réglages sont écrits dans le nouveau projet CapCut : introduction texte de {introductionEndSeconds} s, puis blocs vidéo de 3 s avec dernier bloc partiel si nécessaire. Chaque source avance uniquement lorsqu’elle est visible ; les deux sources sont conservées jusqu’à leur vraie fin.</p></div><div className="comparison-form-grid comparison-capcut-settings-grid"><label>Largeur<input type="number" min="1" value={currentDraft.capcutSettings.width} onChange={(event) => updateCapcutSettings({ width: Number(event.target.value) })} /></label><label>Hauteur<input type="number" min="1" value={currentDraft.capcutSettings.height} onChange={(event) => updateCapcutSettings({ height: Number(event.target.value) })} /></label><label>Images par seconde<input type="number" min="1" step="1" value={currentDraft.capcutSettings.frameRate} onChange={(event) => updateCapcutSettings({ frameRate: Number(event.target.value) })} /></label></div><div className="comparison-settings-summary"><span>Durée cible</span><strong>{currentDraft.targetDurationSeconds} s</strong><small>{currentDraft.timelineMode === "full-sources-aligned-v1" ? "Calculée avec le cycle A grand plan → B grand plan → deux plans, puis le reste de la source la plus longue + 8 s de révélation/CTA." : "Calculée depuis la fin du dernier plan. Les deux durées sources activeront le calcul complet."}</small></div><div className="comparison-capcut-options"><label><input type="checkbox" checked={currentDraft.capcutSettings.sourceAudioMuted} onChange={(event) => updateCapcutSettings({ sourceAudioMuted: event.target.checked })} /> Couper l’audio original des deux vidéos</label><label><input type="checkbox" checked={currentDraft.capcutSettings.addTextOverlays} onChange={(event) => updateCapcutSettings({ addTextOverlays: event.target.checked })} /> Ajouter automatiquement la donnée comparative et le CTA comme textes CapCut</label><label><input type="checkbox" checked={currentDraft.capcutSettings.openAfterCreate} onChange={(event) => updateCapcutSettings({ openAfterCreate: event.target.checked })} /> Lancer CapCut après la création</label></div><div className="comparison-capcut-checklist"><strong>Réglage appliqué</strong><span>☑ Nouveau brouillon séparé des projets existants</span>{currentDraft.introMotion.enabled ? <span>☑ Intro motion réelle de 0 à {introductionEndSeconds} s sur la piste basse, sans accroche dupliquée</span> : <span>☑ Accroche texte seule de 0 à {introductionEndSeconds} s</span>}<span>☑ Modèle « {comparisonTemplateLabel(selectedTemplateId)} »</span><span>☑ Séquence après l’introduction : {comparisonTemplateSequenceLabel(selectedTemplateId)} · blocs de 3 s + reste calculé</span><span>☑ Chaque source avance uniquement lorsqu’elle est affichée ; le surplus de la plus longue est ajouté sans saut</span><span>☑ Textes de fin selon la timeline sur deux pistes CapCut</span></div></section>
 
       <section id="comparison-step-audio" className="comparison-section"><div className="comparison-section-heading"><div><span className="comparison-eyebrow">ÉTAPE 4 · AUDIO OPTIONNEL</span><h2>Ajouter une voix ou une musique si disponible</h2></div><p>Sans fichier audio, l’étape est simplement ignorée. Avec un fichier local, il est copié puis ajouté automatiquement comme piste audio CapCut.</p></div><div className="comparison-audio-card"><label className="comparison-audio-toggle"><input type="checkbox" checked={currentDraft.audio.enabled} onChange={(event) => updateAudio({ enabled: event.target.checked })} /> Ajouter cet audio au brouillon</label><label>Chemin local géré automatiquement<textarea value={currentDraft.audio.localPath} readOnly rows={3} placeholder="Le chemin sera rempli automatiquement après la sélection de l’audio." /></label><label className="comparison-file-picker">Choisir un fichier audio depuis cette interface<input type="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.opus,.aac,.webm" onChange={(event) => void handleAudioFile(event.target.files?.[0])} /></label><div className="comparison-source-meta"><span>{currentDraft.audio.fileName || "Aucun audio sélectionné"}</span><span>{currentDraft.audio.durationSeconds ? `${currentDraft.audio.durationSeconds} s` : "durée à contrôler"}</span><span>{currentDraft.audio.enabled ? "Audio actif" : "Audio ignoré"}</span></div>{audioPreviewUrl ? <div className="comparison-audio-preview"><audio controls src={audioPreviewUrl}><track kind="captions" srcLang="fr" label="Sous-titres indisponibles" src={EMPTY_CAPTIONS_TRACK} />Ton navigateur ne peut pas lire cet audio.</audio><a className="comparison-source-download" href={audioPreviewUrl} download={currentDraft.audio.fileName || "audio-comparatif"}>Ouvrir / télécharger depuis l’interface ↗</a></div> : null}<div className="comparison-form-grid comparison-audio-fields"><label>Début dans la timeline (s)<input type="number" min="0" step="0.1" value={currentDraft.audio.startSeconds} onChange={(event) => updateAudio({ startSeconds: Number(event.target.value) })} /></label><label>Volume<input type="number" min="0" max="1" step="0.05" value={currentDraft.audio.volume} onChange={(event) => updateAudio({ volume: Number(event.target.value) })} /></label><label>Fondu entrée (s)<input type="number" min="0" step="0.1" value={currentDraft.audio.fadeInSeconds} onChange={(event) => updateAudio({ fadeInSeconds: Number(event.target.value) })} /></label><label>Fondu sortie (s)<input type="number" min="0" step="0.1" value={currentDraft.audio.fadeOutSeconds} onChange={(event) => updateAudio({ fadeOutSeconds: Number(event.target.value) })} /></label></div><label>Notes audio<textarea value={currentDraft.audio.notes} onChange={(event) => updateAudio({ notes: event.target.value })} rows={2} /></label></div></section>
                </div>
@@ -913,7 +1192,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
                <div id="comparison-step-panel-5" className="comparison-step-content" role="region" aria-label="Modèle de montage" hidden={workflowStep !== 5}>
                  <section className="comparison-section comparison-template-section">
                    <div className="comparison-section-heading"><div><span className="comparison-eyebrow">MODÈLE DE MONTAGE</span><h2>Choisir le rythme du comparatif</h2></div><span className="comparison-template-selected-label">{comparisonTemplateLabel(selectedTemplateId)}</span></div>
-                   <p className="comparison-section-intro">Choisis une séquence prédéfinie. L’accroche reste seule de 0 à 5 s, chaque plan vidéo dure 3 s et la révélation ainsi que le CTA restent à la fin.</p>
+                    <p className="comparison-section-intro">Choisis une séquence prédéfinie. L’accroche reste seule de 0 à 5 s. Chaque source avance seulement lorsqu’elle est affichée : A grand plan, B grand plan, puis deux plans avec les intervalles suivants. Le reste de la plus longue est ajouté sans suppression.</p>
                    <fieldset className="comparison-template-options">
                      <legend className="sr-only">Modèles de montage disponibles</legend>
                       {comparisonTemplates.map((template) => <label key={template.id} aria-label={template.label} className={`comparison-template-card ${selectedTemplateId === template.id ? "is-selected" : ""}`}>
@@ -949,12 +1228,10 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
             <div className="comparison-overview-sources">{renderOverviewSource("a")}{renderOverviewSource("b")}</div>
             <div className="comparison-overview-rule"><div><span className="comparison-eyebrow">MODÈLE SÉLECTIONNÉ</span><strong>{comparisonTemplateLabel(selectedTemplateId)}</strong><small>{comparisonTemplateSequenceLabel(selectedTemplateId)} · {currentDraft.targetDurationSeconds} s · blocs de 3 s · nouveau brouillon CapCut · audio source muet</small></div><button type="button" className="comparison-button" onClick={() => goToWorkflowStep(5)}>Modifier le modèle</button></div>
           </section>
-          <div className="comparison-status-items">{readinessItems.map((item) => <button type="button" key={item.label} className={`comparison-status-item ${item.ready ? "is-ready" : "is-pending"}`} onClick={() => goToWorkflowStep(readinessTargets[item.label] || 1)}><span className="comparison-status-icon" aria-hidden="true">{item.ready ? "✓" : "!"}</span><span><strong>{item.label}</strong><small>{item.ready ? "Contrôle validé" : "Action requise"}</small></span><span className="comparison-status-arrow" aria-hidden="true">›</span></button>)}</div>
-          <div className={`comparison-next-action ${canAutomateCapcut ? "is-ready" : ""}`}><span className="comparison-eyebrow">PROCHAINE ACTION</span><strong>{canAutomateCapcut ? "Prêt à créer le brouillon" : nextReadinessAction}</strong><p>{canAutomateCapcut ? "Tous les contrôles nécessaires sont validés. L’export final reste manuel dans CapCut." : "Commence par ce contrôle ; les options détaillées resteront disponibles dans la section concernée."}</p><button type="button" className="comparison-button comparison-button-primary" onClick={goToNextReadinessAction} disabled={canAutomateCapcut}>{canAutomateCapcut ? "Création disponible ci-dessous" : "Configurer maintenant"}</button></div>
           <div className="comparison-status-trust"><span aria-hidden="true">●</span><div><strong>Traitement local</strong><small>0 € · Médias traités localement</small></div></div>
         </aside>
       </div>
-      <div className="comparison-mobile-safety" role="note"><div><span>BROUILLON</span><span className={autosaveClassName}>{autosaveLabel}</span></div><p>Le projet affiché est le projet Studio actif « {project.title} ». « Nouveau montage » demandera un titre avant de créer le prochain projet actif.</p>{notice ? <strong>{notice}</strong> : null}</div>
+      <div className="comparison-mobile-safety" role="note"><div><span>{operationError ? (capcutPersistencePending ? "LIAISON EN ATTENTE" : capcutError ? "CRÉATION REFUSÉE" : "SYNCHRONISATION EN ATTENTE") : "BROUILLON"}</span><span className={autosaveClassName}>{autosaveLabel}</span></div><p>Le projet affiché est le projet Studio actif « {activeProject.title} ». « Nouveau montage » demandera un titre avant de créer le prochain projet actif.</p>{operationError ? <strong className="comparison-mobile-error">{operationError}</strong> : notice ? <strong>{notice}</strong> : null}</div>
       {newComparisonDialogOpen ? <div className="comparison-new-project-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewComparisonDialogOpen(false); }}>
         <section className="comparison-new-project-dialog" role="dialog" aria-modal="true" aria-labelledby="comparison-new-project-title">
           <div className="comparison-new-project-dialog-heading"><div><span className="comparison-eyebrow">NOUVEAU MONTAGE</span><h2 id="comparison-new-project-title">Nommer le nouveau projet</h2></div><button type="button" className="comparison-new-project-close" onClick={() => setNewComparisonDialogOpen(false)} aria-label="Fermer">×</button></div>

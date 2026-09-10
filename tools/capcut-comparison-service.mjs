@@ -12,6 +12,10 @@ const TIMELINE_NAMES = new Set(["draft_content.json", "template-2.tmp"]);
 const CAPCUT_ROOT = defaultCapcutRoots()[0] || "";
 const COMPARISON_MEDIA_ROOT = path.join(process.cwd(), "work", "comparison-media");
 const COMPARISON_BACKUP_ROOT = path.join(process.cwd(), "work", "capcut-comparison-backups");
+const FULL_SOURCES_ALIGNED_TIMELINE_MODE = "full-sources-aligned-v1";
+const COMPARISON_INTRO_SECONDS = 5;
+const COMPARISON_BLOCK_SECONDS = 3;
+const COMPARISON_OUTRO_SECONDS = 8;
 const CAPCUT_EXECUTABLE_CANDIDATES = [
   path.join(process.env.LOCALAPPDATA || "", "CapCut", "Apps", "CapCut.exe"),
   path.join(process.env.LOCALAPPDATA || "", "CapCut", "Apps", "9.3.0.3970", "CapCut.exe"),
@@ -19,6 +23,48 @@ const CAPCUT_EXECUTABLE_CANDIDATES = [
 ];
 
 let creationLock = Promise.resolve();
+const COMPARISON_IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
+const comparisonCreationRequests = new Map();
+
+function comparisonCreationFingerprint({ comparison, title, launch = true }) {
+  return JSON.stringify({ title, launch: Boolean(launch), comparison });
+}
+
+function enqueueComparisonCreation(options) {
+  const previous = creationLock;
+  let release;
+  creationLock = new Promise((resolve) => { release = resolve; });
+  return previous
+    .then(() => createComparisonUnlocked(options))
+    .finally(() => release());
+}
+
+function createComparisonWithIdempotency(options) {
+  const requestId = typeof options?.requestId === "string" ? options.requestId.trim() : "";
+  if (!requestId) return enqueueComparisonCreation(options);
+  const fingerprint = comparisonCreationFingerprint(options);
+  const existing = comparisonCreationRequests.get(requestId);
+  if (existing) {
+    if (existing.fingerprint !== fingerprint) {
+      return Promise.reject(new Error("La clé de création CapCut est déjà utilisée pour un autre montage."));
+    }
+    return existing.promise;
+  }
+  const entry = { fingerprint, promise: null };
+  entry.promise = enqueueComparisonCreation(options);
+  comparisonCreationRequests.set(requestId, entry);
+  void entry.promise.then(
+    () => {
+      setTimeout(() => {
+        if (comparisonCreationRequests.get(requestId) === entry) comparisonCreationRequests.delete(requestId);
+      }, COMPARISON_IDEMPOTENCY_TTL_MS).unref?.();
+    },
+    () => {
+      if (comparisonCreationRequests.get(requestId) === entry) comparisonCreationRequests.delete(requestId);
+    },
+  );
+  return entry.promise;
+}
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -247,7 +293,7 @@ function cleanClip(prototype, layout, role) {
   return clip;
 }
 
-function videoSegment(prototype, source, sourceMedia, item, role, materialId, trackRenderIndex, muteSourceAudio = true) {
+function videoSegment(prototype, source, sourceMedia, item, role, materialId, trackRenderIndex, muteSourceAudio = true, visible = true) {
   const startUs = microseconds(item.startSeconds);
   const durationUs = microseconds(item.endSeconds - item.startSeconds);
   const sourceStartUs = microseconds(role === "a" ? item.sourceAStartSeconds : item.sourceBStartSeconds);
@@ -277,7 +323,7 @@ function videoSegment(prototype, source, sourceMedia, item, role, materialId, tr
       on: !split,
       value: split || sourceAOverlay ? 0.5 : 1,
     },
-    visible: true,
+    visible,
     render_index: 10000 + trackRenderIndex,
     track_render_index: trackRenderIndex,
     enable_lut: false,
@@ -589,6 +635,142 @@ async function launchCapcut(projectPath = "") {
   return { launched: true, executable };
 }
 
+function roundSeconds(value) {
+  return Number(finiteNumber(value).toFixed(6));
+}
+
+function comparisonSequence(templateId) {
+  if (templateId === "alternating-3s-v1") return ["split", "source-a-full", "split", "source-b-full"];
+  if (templateId === "reverse-alternating-3s-v1") return ["split", "source-b-full", "split", "source-a-full"];
+  if (templateId === "fullscreen-duel-3s-v1") return ["source-a-full", "source-b-full"];
+  return ["source-a-full", "source-b-full", "split"];
+}
+
+function comparisonLayoutCaption(layout, blockNumber) {
+  if (layout === "split") return `Vue partagée · séquence ${blockNumber}`;
+  if (layout === "source-a-full") return `A plein écran · séquence ${blockNumber}`;
+  if (layout === "source-b-full") return `B plein écran · séquence ${blockNumber}`;
+  if (layout === "source-a-overlay-on-b-full") return `A incrustée · séquence ${blockNumber}`;
+  return `Texte seul · séquence ${blockNumber}`;
+}
+
+function comparisonLayoutNote(layout) {
+  if (layout === "split") return "A en haut et B en bas ; les deux sources montrent leur intervalle suivant.";
+  if (layout === "source-a-full") return "A occupe tout le cadre ; B attend sa propre séquence et n’avance pas pendant ce plan.";
+  if (layout === "source-b-full") return "B occupe tout le cadre ; A attend sa propre séquence et n’avance pas pendant ce plan.";
+  if (layout === "source-a-overlay-on-b-full") return "A est incrustée sur B plein écran ; les deux sources montrent leur intervalle suivant.";
+  return "Aucune vidéo pendant ce passage ; le texte CapCut occupe le cadre.";
+}
+
+function layoutShowsSource(layout, role) {
+  return layout === "split"
+    || layout === "source-a-overlay-on-b-full"
+    || (role === "a" && layout === "source-a-full")
+    || (role === "b" && layout === "source-b-full");
+}
+
+function alignedRemainderNote(role, duration) {
+  const label = role === "a" ? "A" : "B";
+  const other = role === "a" ? "B" : "A";
+  return `${label} continue seul(e) pendant le reste de ${duration} s après la fin de ${other} ; aucune image de ${other} n’est inventée.`;
+}
+
+function fullSourcesAlignedTimeline(comparison, sourceADuration, sourceBDuration) {
+  const sourceA = finiteNumber(sourceADuration);
+  const sourceB = finiteNumber(sourceBDuration);
+  if (sourceA <= 0 || sourceB <= 0) return comparison.timeline;
+  const first = comparison.timeline[0];
+  const introSeconds = first?.startSeconds === 0 && first.layout === "text-only" && first.endSeconds > 0
+    ? first.endSeconds
+    : COMPARISON_INTRO_SECONDS;
+  const outroSeconds = COMPARISON_OUTRO_SECONDS;
+  const sequence = comparisonSequence(comparison.comparisonTemplateId);
+  const timeline = [{
+    id: "comparison-segment-01",
+    startSeconds: 0,
+    endSeconds: roundSeconds(introSeconds),
+    layout: "text-only",
+    caption: "Accroche · choisir avant la révélation",
+    sourceAStartSeconds: 0,
+    sourceBStartSeconds: 0,
+    note: "Aucune vidéo pendant l’accroche : le texte CapCut occupe l’introduction.",
+  }];
+  let sourceACursor = 0;
+  let sourceBCursor = 0;
+  let outputCursor = introSeconds;
+  let blockIndex = 0;
+  while (sourceACursor < sourceA - 0.000001 && sourceBCursor < sourceB - 0.000001) {
+    const layout = sequence[blockIndex % sequence.length];
+    const showsA = layoutShowsSource(layout, "a");
+    const showsB = layoutShowsSource(layout, "b");
+    const availableDurations = [
+      showsA ? sourceA - sourceACursor : Number.POSITIVE_INFINITY,
+      showsB ? sourceB - sourceBCursor : Number.POSITIVE_INFINITY,
+    ];
+    const duration = roundSeconds(Math.min(COMPARISON_BLOCK_SECONDS, ...availableDurations));
+    if (duration <= 0.000001) break;
+    const blockNumber = String(blockIndex + 1).padStart(2, "0");
+    const startSeconds = roundSeconds(outputCursor);
+    timeline.push({
+      id: `comparison-segment-${String(timeline.length + 1).padStart(2, "0")}`,
+      startSeconds,
+      endSeconds: roundSeconds(startSeconds + duration),
+      layout,
+      caption: comparisonLayoutCaption(layout, blockNumber),
+      sourceAStartSeconds: roundSeconds(sourceACursor),
+      sourceBStartSeconds: roundSeconds(sourceBCursor),
+      note: comparisonLayoutNote(layout),
+    });
+    if (showsA) sourceACursor = roundSeconds(sourceACursor + duration);
+    if (showsB) sourceBCursor = roundSeconds(sourceBCursor + duration);
+    outputCursor = roundSeconds(startSeconds + duration);
+    blockIndex += 1;
+  }
+
+  const remainderRole = sourceACursor < sourceA - 0.000001 && sourceBCursor >= sourceB - 0.000001
+    ? "a"
+    : sourceBCursor < sourceB - 0.000001 && sourceACursor >= sourceA - 0.000001
+      ? "b"
+      : null;
+  if (remainderRole) {
+    const remainderEnd = remainderRole === "a" ? sourceA : sourceB;
+    let remainderCursor = remainderRole === "a" ? sourceACursor : sourceBCursor;
+    const remainderDuration = roundSeconds(remainderEnd - remainderCursor);
+    while (remainderCursor < remainderEnd - 0.000001) {
+      const duration = roundSeconds(Math.min(COMPARISON_BLOCK_SECONDS, remainderEnd - remainderCursor));
+      const startSeconds = roundSeconds(outputCursor);
+      const layout = remainderRole === "a" ? "source-a-full" : "source-b-full";
+      timeline.push({
+        id: `comparison-segment-${String(timeline.length + 1).padStart(2, "0")}`,
+        startSeconds,
+        endSeconds: roundSeconds(startSeconds + duration),
+        layout,
+        caption: `${remainderRole === "a" ? "Reste A" : "Reste B"} · séquence ${String(blockIndex + 1).padStart(2, "0")}`,
+        sourceAStartSeconds: roundSeconds(sourceACursor),
+        sourceBStartSeconds: roundSeconds(sourceBCursor),
+        note: alignedRemainderNote(remainderRole, remainderDuration),
+      });
+      remainderCursor = roundSeconds(remainderCursor + duration);
+      if (remainderRole === "a") sourceACursor = remainderCursor;
+      else sourceBCursor = remainderCursor;
+      outputCursor = roundSeconds(startSeconds + duration);
+      blockIndex += 1;
+    }
+  }
+  const outroStartSeconds = outputCursor;
+  timeline.push({
+    id: `comparison-segment-${String(timeline.length + 1).padStart(2, "0")}`,
+    startSeconds: outroStartSeconds,
+    endSeconds: roundSeconds(outroStartSeconds + outroSeconds),
+    layout: "text-only",
+    caption: "Révélation et appel à l’action",
+    sourceAStartSeconds: 0,
+    sourceBStartSeconds: 0,
+    note: "Aucune vidéo : révélation de la donnée comparative puis appel à l’action à la fin de la timeline.",
+  });
+  return timeline;
+}
+
 function normalizeComparison(comparison) {
   const timeline = (Array.isArray(comparison?.timeline) ? comparison.timeline : []).map((item) => ({
     ...item,
@@ -611,8 +793,8 @@ function normalizeComparison(comparison) {
 async function createComparisonUnlocked({ comparison, title, launch = true, capcutRoot = CAPCUT_ROOT, backupRoot = COMPARISON_BACKUP_ROOT, sourceMedia: sourceMediaOverride = null, audioMedia: audioMediaOverride = null, introMotionMedia: introMotionMediaOverride = null, templateProjectPath = "" }) {
   if (!capcutRoot) throw new Error("Le dossier local des projets CapCut est introuvable.");
   const capcut = capcutRunning();
-  if (capcut.open) throw new Error("CapCut est ouvert. Ferme-le avant de générer le brouillon automatique, afin d’éviter qu’il écrase le nouveau projet.");
-  const normalized = normalizeComparison(comparison);
+  if (capcut.open && normalizePath(capcutRoot) === normalizePath(CAPCUT_ROOT)) throw new Error("CapCut est ouvert. Ferme-le avant de générer le brouillon automatique, afin d’éviter qu’il écrase le nouveau projet.");
+  let normalized = normalizeComparison(comparison);
   const sourceAPath = await requireVideoFile(normalized.sourceA);
   const sourceBPath = await requireVideoFile(normalized.sourceB);
   if (normalizePath(sourceAPath) === normalizePath(sourceBPath)) throw new Error("Les deux sources doivent être différentes.");
@@ -643,6 +825,14 @@ async function createComparisonUnlocked({ comparison, title, launch = true, capc
     { path: sourceAPath, ...inspectVideo(sourceAPath) },
     { path: sourceBPath, ...inspectVideo(sourceBPath) },
   ];
+  if (normalized.timelineMode === FULL_SOURCES_ALIGNED_TIMELINE_MODE) {
+    const timeline = fullSourcesAlignedTimeline(normalized, originalSourceMedia[0]?.duration, originalSourceMedia[1]?.duration);
+    normalized = {
+      ...normalized,
+      timeline,
+      targetDurationSeconds: timeline.at(-1)?.endSeconds || normalized.targetDurationSeconds,
+    };
+  }
   const originalAudioMedia = audioEnabled
     ? (audioMediaOverride || { path: audioPath, ...inspectAudio(audioPath) })
     : null;
@@ -691,13 +881,26 @@ async function createComparisonUnlocked({ comparison, title, launch = true, capc
       settings.sourceAudioMuted !== false,
     )
     : null;
+  const roleVisibleForLayout = (role, layout) => layout === "split"
+    || layout === "source-a-overlay-on-b-full"
+    || (role === "a" && layout === "source-a-full")
+    || (role === "b" && layout === "source-b-full");
   const makeRoleSegments = (role, trackPrototype, trackRenderIndex) => normalized.timeline.flatMap((item) => {
-    const active = item.layout === "split"
-      || (role === "a" && ["source-a-full", "source-a-overlay-on-b-full"].includes(item.layout))
-      || (role === "b" && ["source-b-full", "source-a-overlay-on-b-full"].includes(item.layout));
-    if (!active) return [];
     const source = role === "a" ? normalized.sourceA : normalized.sourceB;
     const media = sourceMedia[role === "a" ? 0 : 1];
+    const active = roleVisibleForLayout(role, item.layout);
+    // Do not materialize hidden duplicates on the other video track. The
+    // timeline carries each source's own cursor, so inactive blocks would both
+    // clutter CapCut and make it look as if source material had been lost.
+    if (!active || item.layout === "text-only") return [];
+    const sourceStartSeconds = role === "a" ? item.sourceAStartSeconds : item.sourceBStartSeconds;
+    const sourceDuration = finiteNumber(media.duration || source.durationSeconds);
+    const availableSeconds = sourceDuration - sourceStartSeconds;
+    const durationSeconds = item.endSeconds - item.startSeconds;
+    if (durationSeconds <= 0.000001) return [];
+    if (durationSeconds > availableSeconds + 0.1) {
+      throw new Error(`Le plan « ${item.caption || "sans nom"} » dépasse la durée de ${source.label || `la source ${role.toUpperCase()}`}.`);
+    }
     const prototypeMaterial = templateVideos[used.length % Math.max(1, templateVideos.length)] || templateVideos[0];
     const material = videoMaterial(prototypeMaterial, { ...source, path: media.path }, media, videoMaterials.length);
     videoMaterials.push(material);
@@ -831,6 +1034,7 @@ async function createComparisonUnlocked({ comparison, title, launch = true, capc
       textTrackCount: textTracks.length,
       timelineSegmentCount: normalized.timeline.length,
       timelineProfile: "alternating-3s-v1",
+      timelineMode: normalized.timelineMode,
       emptyVideoTrackCount: introMotionSegment ? 0 : 1,
       rootMetadataBackup: rootBackup,
       launched: launched.launched,
@@ -848,11 +1052,7 @@ async function createComparisonUnlocked({ comparison, title, launch = true, capc
 }
 
 export async function createComparisonCapcutProject(options) {
-  const previous = creationLock;
-  let release;
-  creationLock = new Promise((resolve) => { release = resolve; });
-  await previous;
-  try { return await createComparisonUnlocked(options); } finally { release(); }
+  return createComparisonWithIdempotency(options || {});
 }
 
 async function createSpeechCapcutUnlocked({ sourcePath, title, launch = true, capcutRoot = CAPCUT_ROOT, backupRoot = COMPARISON_BACKUP_ROOT }) {

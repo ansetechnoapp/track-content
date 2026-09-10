@@ -121,11 +121,11 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.match(voicePanel, /Graves · 120 Hz/);
   assert.match(voicePanel, /Présence · 3 kHz/);
   assert.match(voicePanel, /settings: ttsSettings/);
-  assert.match(voicePanel, /1\. Tester la voix/);
-  assert.match(voicePanel, /2\. Valider et générer la narration/);
-  assert.match(voicePanel, /ttsPreviewListened/);
-  assert.match(voicePanel, /buildTtsPreviewText/);
-  assert.match(voicePanel, /LECTURE REQUISE/);
+  assert.match(voicePanel, /Générer et lire tout le texte/);
+  assert.match(voicePanel, /Tout le texte inséré sera lu/);
+  assert.match(voicePanel, /LECTURE DE TOUT LE TEXTE/);
+  assert.doesNotMatch(voicePanel, /buildTtsPreviewText/);
+  assert.doesNotMatch(voicePanel, /TEST COURT/);
   assert.match(voicePanel, /Écoute obligatoire/);
   assert.match(server, /discoverCapcutProjects/);
   assert.match(server, /remove-ripple/);

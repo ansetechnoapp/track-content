@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { normalizeStudioRoute, studioSearch, type StudioEnvironment, type StudioRoute } from "../features/studio/studio-session";
+import { normalizeStudioRoute, studioSearch, toolsHref, type StudioEnvironment, type StudioRoute } from "../features/studio/studio-session";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -20,5 +20,5 @@ export async function redirectLegacy(
     view: (first(source.view) || extra.view || "cockpit") as StudioRoute["view"],
     tool: (first(source.tool) || extra.tool || "speech") as StudioRoute["tool"],
   } satisfies Partial<StudioRoute>);
-  redirect(`/studio${studioSearch(route)}`);
+  redirect(environment === "tools" ? toolsHref(route) : `/studio${studioSearch(route)}`);
 }

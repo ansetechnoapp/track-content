@@ -21,12 +21,16 @@
 - Adaptation compacte des sources A/B et du profil à la largeur du panneau latéral.
 - Limitation du panneau sticky à la hauteur du viewport avec défilement vertical interne ; sous 1000 px, le panneau redevient statique et sans défilement interne.
 - Conservation du comportement mobile existant, où le grand panneau latéral reste masqué au profit du parcours compact.
+- Vérification de la checklist latérale : son rendu répétait les états déjà visibles dans les six étapes du workflow. Suppression de `comparison-status-items` et de ses styles dédiés, sans supprimer `readinessItems`, qui reste utilisé par le compteur, la progression et la prochaine action.
+- Vérification du bloc « Prochaine action » : son bouton ne faisait que conduire vers la première étape incomplète, déjà accessible par le stepper, les accordéons et les boutons de navigation du workflow. Suppression de `comparison-next-action`, de ses styles et de sa logique de navigation dédiée.
 
 ## Prévention
 
 - Garder un seul exemplaire de l’aperçu dans le DOM et le rendre à l’intérieur de `comparison-status-panel`.
 - Toute extension du panneau latéral doit préserver l’absence de débordement horizontal et l’accès à tous les contrôles par défilement.
 - Ne pas dupliquer l’état des sources ou du profil pour réaliser ce regroupement visuel.
+- Ne pas réintroduire une seconde checklist dans `comparison-status-panel` lorsque le workflow expose déjà les étapes et leur état.
+- Garder les contrôles de progression et les actions principales dans leurs surfaces dédiées ; ne pas ajouter un encart d’action qui répète la navigation du workflow.
 
 ## Validation
 
@@ -36,6 +40,8 @@
 - ESLint ciblé sur le composant et le test : réussi.
 - `pnpm run build` : réussi.
 - Contrôle navigateur local à 1265 × 712 : aperçu unique dans le panneau droit, largeur du panneau 286 px, aucun débordement horizontal du document et accès aux contrôles par le défilement interne.
+- Contrat de régression ajouté : la checklist `comparison-status-items` et ses styles ne sont plus présents, tandis que le compteur et le statut de traitement local restent présents ; suite ciblée : 25 tests réussis.
+- Contrat de régression étendu : `comparison-status-items`, `comparison-status-item` et `comparison-next-action` ne sont plus présents, et les variables/fonctions de navigation dédiées ont disparu ; la suite ciblée passe avec 25 tests.
 
 ## Limites / risques
 

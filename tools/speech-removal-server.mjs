@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync } from "node:fs";
-import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";
@@ -24,6 +24,16 @@ import { inspectCapcutProject, resolveCapcutCutPreview, summarizeCapcutControlAu
 import { cloneSpeechCapcutProject, createComparisonCapcutProject, createSpeechCapcutProject, findLatestComparisonSource, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
 import { buildTtsToneFilter, edgeTtsProsodyArgs, resolveTtsSettings } from "./tts-controls.mjs";
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
+import { buildWordSrt, validateWordCues, wordTimingAudit } from "./word-subtitles.mjs";
+import { applyCapcutVoiceSync, preflightCapcutVoiceSync } from "./capcut-voice-sync-service.mjs";
+import {
+  cancelCapcutExport,
+  CapcutExportError,
+  getCapcutExportFile,
+  getCapcutExportJob,
+  preflightCapcutExport,
+  startCapcutExport,
+} from "./capcut-export-service.mjs";
 
 const PORT = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
 const MAX_INPUT_BYTES = 250 * 1024 * 1024;
@@ -35,15 +45,27 @@ const MAX_PROJECT_JSON_BYTES = 8 * 1024 * 1024;
 const ANALYSIS_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_SPEECH_TIMEOUT_MS || String(15 * 60 * 1000), 10);
 const TTS_COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_TTS_TIMEOUT_MS || String(5 * 60 * 1000), 10);
+const TTS_API_VERSION = "word-sync-v3";
 const SPEECH_ANALYSIS_VERSION = "word-timecodes-v6-visual-context-speech-only";
 const PROJECTS_ROOT = path.join(process.cwd(), "work", "speech-projects");
 const VOICE_POLISH_ROOT = path.join(process.cwd(), "work", "voice-polish");
 const TTS_ROOT = path.join(process.cwd(), "work", "tts");
 const CAPCUT_CONTROL_ROOT = path.join(process.cwd(), "work", "capcut-control");
+const CAPCUT_COMPARISON_LOG_FILE = path.join(CAPCUT_CONTROL_ROOT, "comparison-creation.log");
 const CAPCUT_SPEECH_STATE_ROOT = path.join(CAPCUT_CONTROL_ROOT, "speech-state");
 const CAPCUT_ANALYSIS_SESSION_ROOT = path.join(CAPCUT_CONTROL_ROOT, "analysis-sessions");
 const CAPCUT_CONTROL_HISTORY_FILE = path.join(CAPCUT_CONTROL_ROOT, "history.json");
 const ACTIVE_PROJECT_FILE = path.join(PROJECTS_ROOT, "active-project.json");
+
+async function logComparisonEvent(event) {
+  const line = `${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`;
+  try {
+    await mkdir(CAPCUT_CONTROL_ROOT, { recursive: true });
+    await appendFile(CAPCUT_COMPARISON_LOG_FILE, line, "utf8");
+  } catch (error) {
+    console.error("[speech-remove] journal CapCut inaccessible", error);
+  }
+}
 const PROJECT_ID_PATTERN = /^speech-[a-z0-9-]+$/;
 const ANALYSIS_SESSION_ID_PATTERN = /^analysis-[a-f0-9-]{36}$/;
 const VOICE_JOB_ID_PATTERN = /^voice-[a-f0-9-]{36}$/;
@@ -456,6 +478,40 @@ function ttsSettings(value) {
   }
 }
 
+function buildTtsTextAudit(text) {
+  const normalized = String(text || "");
+  return {
+    characterCount: [...normalized].length,
+    wordCount: normalized.match(/\S+/gu)?.length || 0,
+    paragraphCount: normalized.split(/\n+/u).filter((paragraph) => paragraph.trim()).length,
+    textHash: createHash("sha256").update(normalized, "utf8").digest("hex"),
+  };
+}
+
+async function buildTtsAudioAudit(filePath) {
+  const stats = await stat(filePath);
+  if (!stats.isFile() || stats.size <= 0) throw new Error("Le moteur vocal a produit un fichier audio vide.");
+  const media = await inspectMedia(filePath, resolveFfmpegCommand());
+  if (!media.hasAudio || !media.duration) throw new Error("Le moteur vocal a produit un audio illisible ou sans durée.");
+  return {
+    byteCount: stats.size,
+    durationSeconds: Number(media.duration.toFixed(3)),
+  };
+}
+
+async function readWordCueMetadata(filePath, durationSeconds, expectedWordCount = 0) {
+  let parsed;
+  try {
+    parsed = JSON.parse(await readFile(filePath, "utf8"));
+  } catch {
+    throw new Error("Le moteur vocal n’a pas produit les métadonnées mot par mot.");
+  }
+  const cues = validateWordCues(parsed, Math.round(Number(durationSeconds) * 1_000_000));
+  if (!cues.length) throw new Error("Le moteur vocal n’a fourni aucun timecode mot par mot.");
+  if (expectedWordCount > 0 && cues.length !== expectedWordCount) throw new Error(`Le moteur vocal a fourni ${cues.length} mots horodatés au lieu des ${expectedWordCount} mots du texte.`);
+  return { cues, audit: wordTimingAudit(cues, durationSeconds) };
+}
+
 function voiceSource(value) {
   const source = String(value || "generated");
   if (!VOICE_SOURCES.has(source)) throw new HttpError("Profil vocal invalide : generated ou recorded.", 400);
@@ -482,12 +538,15 @@ async function polishVoice(request) {
   const pace = voicePace(formData.get("pace"));
   const hum = voiceHum(formData.get("hum"), source);
   const declip = String(formData.get("declip") || "false") === "true";
+  const ttsJobId = String(formData.get("ttsJobId") || "").trim();
   const jobId = `voice-${randomUUID()}`;
   const jobDirectory = voiceJobDirectory(jobId);
   const inputTempDirectory = await mkdtemp(path.join(os.tmpdir(), "track-content-voice-upload-"));
   const inputPath = path.join(inputTempDirectory, "source" + (path.extname(String(uploaded.name || "")) || ".audio"));
   const outputPath = path.join(jobDirectory, "voice-propre.wav");
   const reportPath = path.join(jobDirectory, "report.json");
+  const subtitlePath = path.join(jobDirectory, "narration-mot-par-mot.srt");
+  const wordCuePath = path.join(jobDirectory, "word-cues.json");
 
   try {
     await mkdir(jobDirectory, { recursive: true });
@@ -495,11 +554,32 @@ async function polishVoice(request) {
     const report = await polishVoiceFile({ inputPath, outputPath, source, pace, hum, declip, force: true });
     const publicReport = { ...report, input: String(uploaded.name || "audio"), output: "voice-propre.wav", ffmpeg: "FFmpeg local" };
     await writeFile(reportPath, `${JSON.stringify(publicReport, null, 2)}\n`, "utf8");
+    let sync = null;
+    if (source === "generated" && pace === "normal" && TTS_JOB_ID_PATTERN.test(ttsJobId)) {
+      const sourceAudioPath = path.join(ttsJobDirectory(ttsJobId), "narration.mp3");
+      const sourceCuePath = path.join(ttsJobDirectory(ttsJobId), "word-cues.json");
+      if (existsSync(sourceAudioPath) && existsSync(sourceCuePath)) {
+        const [uploadedHash, generatedHash] = await Promise.all([hashFile(inputPath), hashFile(sourceAudioPath)]);
+        if (uploadedHash === generatedHash) {
+          const outputDuration = (await buildTtsAudioAudit(outputPath)).durationSeconds;
+          const sourceDuration = (await buildTtsAudioAudit(sourceAudioPath)).durationSeconds;
+          const durationDeltaSeconds = Math.abs(outputDuration - sourceDuration);
+          if (durationDeltaSeconds > 0.05) throw new Error("Le nettoyage a modifié la durée de la narration de plus de 50 ms ; les timecodes mot par mot ne peuvent pas être conservés.");
+          const sourceText = await readFile(path.join(ttsJobDirectory(ttsJobId), "narration.txt"), "utf8");
+          const sourceTiming = await readWordCueMetadata(sourceCuePath, outputDuration, buildTtsTextAudit(sourceText).wordCount);
+          const cues = sourceTiming.cues;
+          await writeFile(wordCuePath, `${JSON.stringify({ cues }, null, 2)}\n`, "utf8");
+          await writeFile(subtitlePath, `${buildWordSrt(cues)}\n`, "utf8");
+          sync = { ttsJobId, cues, audit: wordTimingAudit(cues, outputDuration), durationDeltaSeconds: Number(durationDeltaSeconds.toFixed(3)), audioDurationSeconds: outputDuration };
+        }
+      }
+    }
     return Response.json({
       jobId,
       audioUrl: `/api/speech/voice-polish/${jobId}/audio`,
       reportUrl: `/api/speech/voice-polish/${jobId}/report`,
       report: publicReport,
+      ...(sync ? { subtitleUrl: `/api/speech/voice-polish/${jobId}/subtitles`, subtitleDownloadName: "narration-mot-par-mot.srt", wordCues: sync.cues, wordTimingAudit: sync.audit, sync } : {}),
     });
   } catch (error) {
     await rm(jobDirectory, { recursive: true, force: true }).catch(() => undefined);
@@ -524,6 +604,9 @@ function ttsHealth() {
     ready: Boolean(runner),
     service: "tts",
     engine: "edge-tts",
+    apiVersion: TTS_API_VERSION,
+    supportsFullTextAudit: true,
+    supportsWordTiming: true,
     languages: Object.values(TTS_LANGUAGE_PROFILES).map((profile) => ({
       key: profile.key,
       label: profile.label,
@@ -544,7 +627,8 @@ async function generateTts(request) {
   }
   const rawText = typeof payload?.text === "string" ? payload.text : "";
   const text = rawText.replace(/\r\n/g, "\n").trim();
-  const characterCount = [...text].length;
+  const textAudit = buildTtsTextAudit(text);
+  const characterCount = textAudit.characterCount;
   if (!text) throw new HttpError("Collez un texte avant de générer la voix.", 400);
   if (characterCount > MAX_TTS_CHARACTERS) throw new HttpError(`Le texte doit faire moins de ${MAX_TTS_CHARACTERS.toLocaleString("fr-FR")} caractères.`, 413);
   const voice = ttsVoice(payload?.voice, payload?.language, text);
@@ -557,16 +641,21 @@ async function generateTts(request) {
   const textPath = path.join(jobDirectory, "narration.txt");
   const rawOutputPath = path.join(jobDirectory, "narration-source.mp3");
   const outputPath = path.join(jobDirectory, "narration.mp3");
+  const wordCuePath = path.join(jobDirectory, "word-cues.json");
+  const subtitlePath = path.join(jobDirectory, "narration-mot-par-mot.srt");
   try {
     await mkdir(jobDirectory, { recursive: true });
     await writeFile(textPath, text, "utf8");
+    const wordSyncScript = path.join(process.cwd(), "tools", "edge-tts-word-sync.py");
+    if (!existsSync(wordSyncScript)) throw new Error("Le module local de synchronisation mot par mot est introuvable.");
     await runCommand(runner.command, [
       ...runner.prefix,
-      "-m", "edge_tts",
+      wordSyncScript,
       "--file", textPath,
       "--voice", voice.id,
       ...edgeTtsProsodyArgs(settings),
       "--write-media", rawOutputPath,
+      "--write-metadata", wordCuePath,
     ], process.cwd(), { timeoutMs: TTS_COMMAND_TIMEOUT_MS });
     const toneFilter = buildTtsToneFilter(settings);
     if (toneFilter) {
@@ -581,8 +670,9 @@ async function generateTts(request) {
     } else {
       await rename(rawOutputPath, outputPath);
     }
-    const outputStats = await stat(outputPath);
-    if (!outputStats.size) throw new Error("Le moteur vocal a produit un fichier audio vide.");
+    const audioAudit = await buildTtsAudioAudit(outputPath);
+    const wordTiming = await readWordCueMetadata(wordCuePath, audioAudit.durationSeconds, textAudit.wordCount);
+    await writeFile(subtitlePath, `${buildWordSrt(wordTiming.cues)}\n`, "utf8");
     return Response.json({
       jobId,
       audioUrl: `/api/speech/tts/${jobId}/audio`,
@@ -594,6 +684,12 @@ async function generateTts(request) {
       languageConfidence: voice.languageConfidence,
       languageSource: voice.languageSource,
       characterCount,
+      textAudit,
+      audioAudit,
+      wordCues: wordTiming.cues,
+      wordTimingAudit: wordTiming.audit,
+      subtitleUrl: `/api/speech/tts/${jobId}/subtitles`,
+      subtitleDownloadName: `narration-${voice.language}-${voice.key}-mot-par-mot.srt`,
       settings,
     });
   } catch (error) {
@@ -1961,6 +2057,12 @@ async function importCapcutComparisonIntroMotion(request) {
   return Response.json({ introMotion: { ...imported, durationSeconds: media.duration, width: media.width, height: media.height, hasAudio: media.hasAudio } });
 }
 
+function capcutComparisonErrorStatus(message) {
+  if (/CapCut est ouvert|clé de création CapCut/i.test(message)) return 409;
+  if (/timeline du comparatif|plan CapCut|sources doivent être différentes|chemin local|vidéo locale|fichier audio|modèle CapCut/i.test(message)) return 422;
+  return 500;
+}
+
 async function createCapcutComparison(request) {
   let payload = {};
   try { payload = await request.json(); } catch { payload = {}; }
@@ -1970,12 +2072,32 @@ async function createCapcutComparison(request) {
   if (!title) throw new HttpError("Le titre du projet CapCut est obligatoire.", 400);
   if (title !== rawTitle) throw new HttpError("Le titre CapCut ne doit pas être modifié automatiquement : retire les espaces au début ou à la fin.", 400);
   if (title.length > 120) throw new HttpError("Le titre exact du projet CapCut ne peut pas dépasser 120 caractères.", 400);
-  const result = await createComparisonCapcutProject({
-    comparison: payload.comparison,
-    title,
-    launch: payload.launch !== false,
-  });
-  return Response.json({ result });
+  const requestId = typeof payload.requestId === "string" ? payload.requestId.trim() : "";
+  if (requestId && (requestId.length > 160 || !/^[a-zA-Z0-9_.:-]+$/.test(requestId))) {
+    throw new HttpError("La clé de reprise CapCut est invalide. Recharge la page puis réessaie.", 400);
+  }
+  const startedAt = Date.now();
+  await logComparisonEvent({ event: "start", route: "/api/capcut/comparison/create", requestId: requestId || null, title });
+  console.info(`[speech-remove] POST /api/capcut/comparison/create start requestId=${requestId || "none"} title=${JSON.stringify(title)}`);
+  let result;
+  try {
+    result = await createComparisonCapcutProject({
+      comparison: payload.comparison,
+      title,
+      launch: payload.launch !== false,
+      requestId,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Le traitement local du comparatif a échoué.";
+    await logComparisonEvent({ event: "failed", route: "/api/capcut/comparison/create", requestId: requestId || null, title, status: capcutComparisonErrorStatus(message), durationMs: Date.now() - startedAt, message });
+    console.info(`[speech-remove] POST /api/capcut/comparison/create failed requestId=${requestId || "none"} durationMs=${Date.now() - startedAt} message=${JSON.stringify(message)}`);
+    if (/^CapCut est ouvert|clé de création CapCut/i.test(message)) throw new HttpError(message, 409);
+    if (/timeline du comparatif|plan CapCut|sources doivent être différentes|chemin local|vidéo locale|fichier audio|modèle CapCut/i.test(message)) throw new HttpError(message, 422);
+    throw error;
+  }
+  await logComparisonEvent({ event: "done", route: "/api/capcut/comparison/create", requestId: requestId || null, title, draftId: result?.draftId || null, projectPath: result?.projectPath || null, status: 200, durationMs: Date.now() - startedAt });
+  console.info(`[speech-remove] POST /api/capcut/comparison/create done requestId=${requestId || "none"} draftId=${result?.draftId || "none"} durationMs=${Date.now() - startedAt}`);
+  return Response.json({ result, requestId: requestId || null });
 }
 
 function capcutTimelineFingerprint(result) {
@@ -3148,6 +3270,137 @@ async function serveProjectFile(projectId, request) {
   return new Response(Readable.toWeb(createReadStream(filePath, { start, end })), { status, headers });
 }
 
+async function capcutVoiceSyncAction(request, draftId, action) {
+  let payload;
+  try { payload = await request.json(); } catch { throw new HttpError("La requête de synchronisation CapCut est invalide.", 400); }
+  const title = String(payload?.title || "");
+  const voiceJobId = String(payload?.voiceJobId || "");
+  if (!VOICE_JOB_ID_PATTERN.test(voiceJobId)) throw new HttpError("Le traitement vocal est introuvable.", 400);
+  const audioPath = path.join(voiceJobDirectory(voiceJobId), "voice-propre.wav");
+  const cuePath = path.join(voiceJobDirectory(voiceJobId), "word-cues.json");
+  let audioDurationSeconds;
+  try {
+    audioDurationSeconds = (await buildTtsAudioAudit(audioPath)).durationSeconds;
+  } catch {
+    throw new HttpError("Le fichier de voix propre est introuvable ou illisible ; aucune écriture CapCut n’a été effectuée.", 409);
+  }
+  let metadata;
+  try { metadata = JSON.parse(await readFile(cuePath, "utf8")); } catch { throw new HttpError("Ce résultat vocal ne contient pas de timecodes mot par mot. Garde la cadence normale puis relance le nettoyage.", 409); }
+  const cues = validateWordCues(metadata);
+  if (!cues.length) throw new HttpError("Ce résultat vocal ne contient aucun timecode mot par mot exploitable. Relance le nettoyage avec une narration générée à cadence normale.", 409);
+  const requestedOffsetSeconds = Number(payload?.offsetSeconds);
+  const offsetUs = Number.isFinite(requestedOffsetSeconds) ? Math.max(0, Math.round(requestedOffsetSeconds * 1_000_000)) : 0;
+  const options = { draftId: decodeURIComponent(draftId), title, cues, audioPath, audioDurationSeconds, offsetUs, operationId: String(payload?.operationId || "") };
+  try {
+    if (action === "preflight") return Response.json(await preflightCapcutVoiceSync(options));
+    const result = await applyCapcutVoiceSync({ ...options, operationId: String(payload?.operationId || "") });
+    await appendCapcutControlHistory({ type: "voice-sync", status: "verified", projectPath: result.result.projectPath, draftId: result.result.draftId, sourceDraftId: result.result.protectedSourceDraftId, operationId: result.operationId, textSegmentCount: result.result.textSegmentCount, audioTrackCount: result.result.audioTrackCount, safeCopy: true });
+    return Response.json(result);
+  } catch (error) {
+    throw new HttpError(error instanceof Error ? error.message : "La synchronisation CapCut a échoué.", 409);
+  }
+}
+
+async function capcutExportPreflight(requestUrl, draftId) {
+  try {
+    const preflight = await preflightCapcutExport(decodeURIComponent(draftId), {
+      resolution: requestUrl.searchParams.get("resolution") || "1080p",
+      quality: requestUrl.searchParams.get("quality") || "standard",
+    });
+    return Response.json({ preflight }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    throw new HttpError(
+      error instanceof Error ? error.message : "Le pré-contrôle de l’export CapCut a échoué.",
+      error instanceof CapcutExportError ? error.status : 500,
+    );
+  }
+}
+
+async function capcutExportStart(request, draftId) {
+  let payload;
+  try { payload = await request.json(); } catch { throw new HttpError("Les réglages d’export sont invalides.", 400); }
+  try {
+    const job = await startCapcutExport(decodeURIComponent(draftId), {
+      resolution: String(payload?.resolution || "1080p"),
+      quality: String(payload?.quality || "standard"),
+      rightsConfirmed: payload?.rightsConfirmed === true,
+    });
+    return Response.json({ job }, { status: job.status === "queued" ? 202 : 200, headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    throw new HttpError(
+      error instanceof Error ? error.message : "L’export CapCut local n’a pas pu démarrer.",
+      error instanceof CapcutExportError ? error.status : 500,
+    );
+  }
+}
+
+function capcutExportJobResponse(jobId) {
+  try {
+    return Response.json({ job: getCapcutExportJob(decodeURIComponent(jobId)) }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    throw new HttpError(
+      error instanceof Error ? error.message : "Le statut de l’export est indisponible.",
+      error instanceof CapcutExportError ? error.status : 500,
+    );
+  }
+}
+
+async function capcutExportCancel(jobId) {
+  try {
+    return Response.json({ job: await cancelCapcutExport(decodeURIComponent(jobId)) }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    throw new HttpError(
+      error instanceof Error ? error.message : "L’export n’a pas pu être annulé.",
+      error instanceof CapcutExportError ? error.status : 500,
+    );
+  }
+}
+
+async function serveCapcutExportFile(jobId, request) {
+  let file;
+  try {
+    file = getCapcutExportFile(decodeURIComponent(jobId));
+  } catch (error) {
+    throw new HttpError(
+      error instanceof Error ? error.message : "Le fichier d’export est indisponible.",
+      error instanceof CapcutExportError ? error.status : 500,
+    );
+  }
+  const stats = await stat(file.path);
+  const rangeHeader = request.headers.get("range");
+  const rangeMatch = rangeHeader?.match(/^bytes=(\d*)-(\d*)$/i);
+  let start = 0;
+  let end = stats.size - 1;
+  let status = 200;
+  if (rangeHeader) {
+    if (!rangeMatch || (!rangeMatch[1] && !rangeMatch[2])) {
+      return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${stats.size}`, "Accept-Ranges": "bytes" } });
+    }
+    if (rangeMatch[1]) {
+      start = Number(rangeMatch[1]);
+      end = rangeMatch[2] ? Number(rangeMatch[2]) : end;
+    } else {
+      start = Math.max(0, stats.size - Number(rangeMatch[2]));
+    }
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= stats.size || end < start) {
+      return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${stats.size}`, "Accept-Ranges": "bytes" } });
+    }
+    end = Math.min(end, stats.size - 1);
+    status = 206;
+  }
+  const downloadRequested = new URL(request.url).searchParams.get("download") === "1";
+  const headers = {
+    "Content-Type": "video/mp4",
+    "Content-Length": String(end - start + 1),
+    "Content-Disposition": `${downloadRequested ? "attachment" : "inline"}; filename="${file.fileName.replaceAll('"', "")}"`,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-store",
+    ...(status === 206 ? { "Content-Range": `bytes ${start}-${end}/${stats.size}` } : {}),
+  };
+  if (request.method === "HEAD") return new Response(null, { status, headers });
+  return new Response(Readable.toWeb(createReadStream(file.path, { start, end })), { status, headers });
+}
+
 async function serveVoicePolishJob(jobId, kind, request) {
   const directory = voiceJobDirectory(jobId);
   if (kind === "report") {
@@ -3157,6 +3410,18 @@ async function serveVoicePolishJob(jobId, kind, request) {
       return Response.json(report, { headers: { "Cache-Control": "no-store" } });
     } catch (error) {
       if (error?.code === "ENOENT") throw new HttpError("Le rapport vocal est introuvable.", 404);
+      throw error;
+    }
+  }
+  if (kind === "subtitles") {
+    const subtitlePath = path.join(directory, "narration-mot-par-mot.srt");
+    try {
+      const content = await readFile(subtitlePath, "utf8");
+      return new Response(request.method === "HEAD" ? null : content, {
+        headers: { "Content-Type": "application/x-subrip; charset=utf-8", "Content-Disposition": "attachment; filename=\"narration-mot-par-mot.srt\"", "Cache-Control": "no-store" },
+      });
+    } catch (error) {
+      if (error?.code === "ENOENT") throw new HttpError("Les sous-titres mot par mot sont introuvables.", 404);
       throw error;
     }
   }
@@ -3177,8 +3442,20 @@ async function serveVoicePolishJob(jobId, kind, request) {
   });
 }
 
-async function serveTtsJob(jobId, request) {
+async function serveTtsJob(jobId, kind, request) {
   const directory = ttsJobDirectory(jobId);
+  if (kind === "subtitles") {
+    const subtitlePath = path.join(directory, "narration-mot-par-mot.srt");
+    try {
+      const content = await readFile(subtitlePath, "utf8");
+      return new Response(request.method === "HEAD" ? null : content, {
+        headers: { "Content-Type": "application/x-subrip; charset=utf-8", "Content-Disposition": "attachment; filename=\"narration-mot-par-mot.srt\"", "Cache-Control": "no-store" },
+      });
+    } catch (error) {
+      if (error?.code === "ENOENT") throw new HttpError("Les sous-titres mot par mot sont introuvables.", 404);
+      throw error;
+    }
+  }
   const filePath = path.join(directory, "narration.mp3");
   let stats;
   try { stats = await stat(filePath); } catch (error) {
@@ -3207,12 +3484,12 @@ class HttpError extends Error {
 
 const server = createServer(async (request, response) => {
   if (!isAllowedOrigin(request.headers)) {
-    response.writeHead(403, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "GET, POST, OPTIONS") });
+    response.writeHead(403, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "GET, POST, DELETE, OPTIONS") });
     response.end(JSON.stringify({ error: "Origine locale non autorisée." }));
     return;
   }
   if (request.method === "OPTIONS") {
-    response.writeHead(204, localCorsHeaders(request.headers, "GET, POST, OPTIONS"));
+    response.writeHead(204, localCorsHeaders(request.headers, "GET, POST, DELETE, OPTIONS"));
     response.end();
     return;
   }
@@ -3225,11 +3502,16 @@ const server = createServer(async (request, response) => {
     if (Number.isFinite(contentLength) && contentLength > requestLimit) throw new HttpError("La requête dépasse la limite autorisée.", 413);
     const webRequest = toWebRequest(request);
     const projectFileMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/source$/);
-    const voicePolishJobMatch = pathname.match(/^\/api\/speech\/voice-polish\/([^/]+)\/(audio|report)$/);
-    const ttsJobMatch = pathname.match(/^\/api\/speech\/tts\/([^/]+)\/audio$/);
+    const voicePolishJobMatch = pathname.match(/^\/api\/speech\/voice-polish\/([^/]+)\/(audio|report|subtitles)$/);
+    const ttsJobMatch = pathname.match(/^\/api\/speech\/tts\/([^/]+)\/(audio|subtitles)$/);
     const projectCapcutActionMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/capcut\/(discover|preflight|apply|restore)$/);
     const capcutSpeechProjectMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/speech(?:\/(source))?$/);
     const capcutSpeechActionMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/speech\/(state|preflight|apply|restore|prepare-copy)$/);
+    const capcutVoiceSyncActionMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/voice-sync\/(preflight|apply)$/);
+    const capcutExportPreflightMatch = pathname.match(/^\/api\/capcut\/export\/projects\/([^/]+)\/preflight$/);
+    const capcutExportStartMatch = pathname.match(/^\/api\/capcut\/export\/projects\/([^/]+)\/jobs$/);
+    const capcutExportFileMatch = pathname.match(/^\/api\/capcut\/export\/jobs\/([^/]+)\/file$/);
+    const capcutExportJobMatch = pathname.match(/^\/api\/capcut\/export\/jobs\/([^/]+)$/);
     const capcutAnalysisSessionMatch = pathname.match(/^\/api\/capcut\/control\/analysis-sessions\/([^/]+)\/(analyze|create-draft|source)$/);
     const capcutControlActionMatch = pathname.match(/^\/api\/capcut\/control\/transitions\/(apply|restore|remove-all)$/);
     const capcutComparisonActionMatch = pathname.match(/^\/api\/capcut\/comparison\/(create|source|audio|intro-motion)$/);
@@ -3243,6 +3525,11 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && pathname === "/api/speech/tts/health") result = ttsHealth();
     else if (request.method === "GET" && pathname === "/api/speech/projects") result = Response.json({ error: "Les espaces speech autonomes ont été supprimés. Utilisez la bibliothèque CapCut réelle.", code: "CAPCUT_MIGRATION_REQUIRED" }, { status: 410 });
     else if (request.method === "GET" && pathname === "/api/capcut/control/projects") result = await capcutControlProjects();
+    else if (request.method === "GET" && capcutExportPreflightMatch) result = await capcutExportPreflight(requestUrl, capcutExportPreflightMatch[1]);
+    else if (request.method === "POST" && capcutExportStartMatch) result = await capcutExportStart(webRequest, capcutExportStartMatch[1]);
+    else if (request.method === "GET" && capcutExportJobMatch) result = capcutExportJobResponse(capcutExportJobMatch[1]);
+    else if (request.method === "DELETE" && capcutExportJobMatch) result = await capcutExportCancel(capcutExportJobMatch[1]);
+    else if ((request.method === "GET" || request.method === "HEAD") && capcutExportFileMatch) result = await serveCapcutExportFile(capcutExportFileMatch[1], webRequest);
     else if (request.method === "GET" && pathname === "/api/capcut/control/audit") result = await capcutControlAudit(requestUrl.searchParams.get("projectPath") || "");
     else if (request.method === "GET" && pathname === "/api/capcut/control/preview") result = await capcutControlPreview(requestUrl);
     else if (request.method === "GET" && pathname === "/api/capcut/control/history") {
@@ -3267,7 +3554,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "POST" && pathname === "/api/speech/voice-polish") result = await polishVoice(webRequest);
     else if ((request.method === "GET" || request.method === "HEAD") && voicePolishJobMatch) result = await serveVoicePolishJob(decodeURIComponent(voicePolishJobMatch[1]), voicePolishJobMatch[2], webRequest);
     else if (request.method === "POST" && pathname === "/api/speech/tts") result = await generateTts(webRequest);
-    else if ((request.method === "GET" || request.method === "HEAD") && ttsJobMatch) result = await serveTtsJob(decodeURIComponent(ttsJobMatch[1]), webRequest);
+    else if ((request.method === "GET" || request.method === "HEAD") && ttsJobMatch) result = await serveTtsJob(decodeURIComponent(ttsJobMatch[1]), ttsJobMatch[2], webRequest);
     else if (legacySpeechProjectRoute) result = legacySpeechMigrationResponse();
     else if ((request.method === "GET" || request.method === "HEAD") && projectFileMatch) result = await serveProjectFile(decodeURIComponent(projectFileMatch[1]), webRequest);
     else if (request.method === "GET" && projectDetailMatch) result = Response.json({ project: await getProject(decodeURIComponent(projectDetailMatch[1])) });
@@ -3284,6 +3571,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "POST" && capcutSpeechActionMatch && capcutSpeechActionMatch[2] === "preflight") result = await preflightCapcutSpeech(webRequest, decodeURIComponent(capcutSpeechActionMatch[1]));
     else if (request.method === "POST" && capcutSpeechActionMatch && capcutSpeechActionMatch[2] === "apply") result = await applyCapcutSpeech(webRequest, decodeURIComponent(capcutSpeechActionMatch[1]));
     else if (request.method === "POST" && capcutSpeechActionMatch && capcutSpeechActionMatch[2] === "restore") result = await restoreCapcutSpeech(webRequest, decodeURIComponent(capcutSpeechActionMatch[1]));
+    else if (request.method === "POST" && capcutVoiceSyncActionMatch) result = await capcutVoiceSyncAction(webRequest, capcutVoiceSyncActionMatch[1], capcutVoiceSyncActionMatch[2]);
     else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "state") result = await saveProjectState(webRequest, decodeURIComponent(projectActionMatch[1]));
     else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "reset") result = await resetProject(decodeURIComponent(projectActionMatch[1]));
     else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "restore") result = await restoreProject(decodeURIComponent(projectActionMatch[1]));
@@ -3302,11 +3590,14 @@ const server = createServer(async (request, response) => {
   } catch (error) {
     const status = error instanceof HttpError ? error.status : 500;
     const message = error instanceof Error ? error.message : "Le traitement local a échoué.";
+    const logPath = String(request.url || "/").split("?", 1)[0];
+    console.error(`[speech-remove] ${request.method} ${logPath} -> ${status}: ${message}`);
+    if (!(error instanceof HttpError)) console.error(error);
     if (response.headersSent) {
       response.destroy();
       return;
     }
-    response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "GET, POST, OPTIONS") });
+    response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "GET, POST, DELETE, OPTIONS") });
     response.end(JSON.stringify({ error: message.slice(0, 1600), ...(error instanceof HttpError && error.details ? { details: error.details } : {}) }));
   }
 });

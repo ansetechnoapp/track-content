@@ -26,3 +26,65 @@ test("une narration générée peut devenir automatiquement l’entrée du netto
   assert.match(panel, /Étape suivante : nettoyer la voix/);
   assert.match(panel, /Nettoyer la voix avant le rendu/);
 });
+
+test("la narration complète expose un audit du texte et un téléchargement fiable", async () => {
+  const [panel, server] = await Promise.all([
+    readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(panel, /Tout le texte inséré sera lu/);
+  assert.match(panel, /Générer et lire tout le texte/);
+  assert.match(panel, /LECTURE DE TOUT LE TEXTE/);
+  assert.doesNotMatch(panel, /buildTtsPreviewText/);
+  assert.doesNotMatch(panel, /TEST COURT/);
+  assert.match(panel, /textAudit/);
+  assert.match(panel, /TEXTE INTÉGRAL CONTRÔLÉ/);
+  assert.match(panel, /downloadTtsAudio/);
+  assert.match(panel, /Télécharger l’audio complet/);
+  assert.match(panel, /URL\.createObjectURL/);
+  assert.match(panel, /hashTtsText/);
+  assert.match(panel, /audioAudit/);
+  assert.match(panel, /formatAudioDuration/);
+  assert.match(panel, /supportsFullTextAudit/);
+  assert.match(panel, /setTtsStatus\("error"\)/);
+  assert.match(server, /buildTtsTextAudit/);
+  assert.match(server, /buildTtsAudioAudit/);
+  assert.match(server, /supportsFullTextAudit: true/);
+  assert.match(server, /durationSeconds: Number\(media\.duration\.toFixed\(3\)\)/);
+  assert.match(server, /textHash: createHash\("sha256"\)/);
+  assert.match(server, /textAudit,/);
+  assert.match(server, /audioAudit,/);
+});
+
+test("la vérification et la génération du moteur vocal ne peuvent pas rester bloquées indéfiniment", async () => {
+  const panel = await readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(panel, /LOCAL_HEALTH_TIMEOUT_MS = 8000/);
+  assert.match(panel, /controller\.abort\(\)/);
+  assert.match(panel, /Réessayer/);
+  assert.match(panel, /TTS_GENERATION_TIMEOUT_MS = 5 \* 60 \* 1000 \+ 15000/);
+  assert.match(panel, /Le serveur vocal n’a pas répondu à temps/);
+});
+
+test("la génération expose un timecode exact pour chaque mot et une sortie SRT", async () => {
+  const [panel, server, runner, subtitles] = await Promise.all([
+    readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/edge-tts-word-sync.py", import.meta.url), "utf8"),
+    readFile(new URL("../tools/word-subtitles.mjs", import.meta.url), "utf8"),
+  ]);
+  assert.match(runner, /boundary="WordBoundary"/);
+  assert.match(runner, /startUs/);
+  assert.match(server, /supportsWordTiming: true/);
+  assert.match(server, /subtitleUrl/);
+  assert.match(server, /voicePolishJobMatch.*subtitles/);
+  assert.match(panel, /activeWordIndex/);
+  assert.match(panel, /cueSequenceValid/);
+  assert.match(panel, /Télécharger les sous-titres/);
+  assert.match(panel, /wordTimingAudit/);
+  assert.match(panel, /voice-sync\/preflight/);
+  assert.match(panel, /Ajouter voix \+ mots dans une copie CapCut/);
+  assert.match(subtitles, /buildWordSrt/);
+  assert.match(subtitles, /word-boundary-exact/);
+});

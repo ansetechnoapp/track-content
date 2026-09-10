@@ -96,7 +96,7 @@ test("compile un comparatif en nouveau brouillon CapCut à deux pistes actives e
   await writeFile(audio, "audio", "utf8");
   const originalTemplate = await readFile(path.join(templatePath, "draft_content.json"), "utf8");
 
-  const result = await createComparisonCapcutProject({
+  const createOptions = {
     capcutRoot: root,
     backupRoot,
     launch: false,
@@ -107,7 +107,19 @@ test("compile un comparatif en nouveau brouillon CapCut à deux pistes actives e
       { path: sourceB, duration: 20, width: 720, height: 1280, hasAudio: true },
     ],
     audioMedia: { path: audio, duration: 20, width: 0, height: 0, hasAudio: true },
-  });
+    requestId: "comparison-idempotency-test",
+  };
+  const [result, replayed] = await Promise.all([
+    createComparisonCapcutProject(createOptions),
+    createComparisonCapcutProject({ ...createOptions, comparison: comparison(sourceA, sourceB, audio) }),
+  ]);
+  assert.equal(replayed.draftId, result.draftId);
+  assert.equal(replayed.projectPath, result.projectPath);
+  assert.equal((await readdir(root)).filter((name) => name.startsWith("Comparatif-test-")).length, 1);
+  await assert.rejects(
+    () => createComparisonCapcutProject({ ...createOptions, title: "Autre montage" }),
+    /clé de création CapCut/,
+  );
 
   const generated = JSON.parse(await readFile(path.join(result.projectPath, "draft_content.json"), "utf8"));
   const videoTracks = generated.tracks.filter((track) => track.type === "video");
@@ -146,6 +158,55 @@ test("compile un comparatif en nouveau brouillon CapCut à deux pistes actives e
   assert.equal(await readFile(path.join(templatePath, "draft_content.json"), "utf8"), originalTemplate);
   assert.equal((await readdir(backupRoot)).length, 1);
   assert.equal((await stat(result.projectPath)).isDirectory(), true);
+});
+
+test("construit le cycle A puis B puis deux plans sans matérialiser les segments cachés", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "track-content-capcut-aligned-sources-"));
+  const templatePath = path.join(root, "template");
+  const timelinePath = path.join(templatePath, "Timelines", "TEMPLATE-TIMELINE");
+  const backupRoot = path.join(root, "backups");
+  await mkdir(timelinePath, { recursive: true });
+  await writeFile(path.join(root, "root_meta_info.json"), JSON.stringify({ all_draft_store: [], draft_ids: 1, root_path: root }), "utf8");
+  await writeFile(path.join(templatePath, "draft_content.json"), JSON.stringify(draft()), "utf8");
+  await writeFile(path.join(templatePath, "draft_meta_info.json"), JSON.stringify({ draft_name: "template", draft_id: "DRAFT-TEMPLATE", draft_fold_path: templatePath }), "utf8");
+  await writeFile(path.join(templatePath, "timeline_layout.json"), JSON.stringify({ dockItems: [] }), "utf8");
+  await writeFile(path.join(templatePath, "draft_biz_config.json"), JSON.stringify({ timeline_settings: {}, track_settings: {} }), "utf8");
+  await writeFile(path.join(templatePath, "draft_settings"), "draft_last_edit_time=1\n", "utf8");
+  for (const name of ["draft_content.json", "template-2.tmp"]) await writeFile(path.join(timelinePath, name), JSON.stringify(draft()), "utf8");
+  const sourceA = path.join(root, "a.mp4");
+  const sourceB = path.join(root, "b.mp4");
+  await writeFile(sourceA, "source-a", "utf8");
+  await writeFile(sourceB, "source-b", "utf8");
+  const aligned = { ...comparison(sourceA, sourceB), timelineMode: "full-sources-aligned-v1" };
+
+  const result = await createComparisonCapcutProject({
+    capcutRoot: root,
+    backupRoot,
+    launch: false,
+    title: "Comparatif sources complètes",
+    comparison: aligned,
+    sourceMedia: [
+      { path: sourceA, duration: 20, width: 576, height: 1024, hasAudio: true },
+      { path: sourceB, duration: 23, width: 720, height: 1280, hasAudio: true },
+    ],
+  });
+
+  const generated = JSON.parse(await readFile(path.join(result.projectPath, "draft_content.json"), "utf8"));
+  const videoTracks = generated.tracks.filter((track) => track.type === "video");
+  assert.equal(result.durationSeconds, 47);
+  assert.equal(result.timelineSegmentCount, 14);
+  assert.deepEqual(videoTracks.map((track) => track.segments.length), [0, 7, 8]);
+  assert.deepEqual(videoTracks[1].segments.map((item) => [item.target_timerange.start, item.source_timerange.start, item.source_timerange.duration]), [
+    [5_000_000, 0, 3_000_000], [11_000_000, 3_000_000, 3_000_000], [14_000_000, 6_000_000, 3_000_000],
+    [20_000_000, 9_000_000, 3_000_000], [23_000_000, 12_000_000, 3_000_000], [29_000_000, 15_000_000, 3_000_000], [32_000_000, 18_000_000, 2_000_000],
+  ]);
+  assert.deepEqual(videoTracks[2].segments.map((item) => [item.target_timerange.start, item.source_timerange.start, item.source_timerange.duration]), [
+    [8_000_000, 0, 3_000_000], [11_000_000, 3_000_000, 3_000_000], [17_000_000, 6_000_000, 3_000_000],
+    [20_000_000, 9_000_000, 3_000_000], [26_000_000, 12_000_000, 3_000_000], [29_000_000, 15_000_000, 3_000_000],
+    [34_000_000, 18_000_000, 3_000_000], [37_000_000, 21_000_000, 2_000_000],
+  ]);
+  assert.equal(videoTracks[1].segments.every((item) => item.visible !== false), true);
+  assert.equal(videoTracks[2].segments.every((item) => item.visible !== false), true);
 });
 
 test("place l’intro motion réelle sur la piste basse et évite le texte hook dupliqué", async () => {

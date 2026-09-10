@@ -12,7 +12,10 @@ export type StudioTool =
   | "captures"
   | "voice"
   | "capcut"
+  | "export"
   | "comparison";
+
+export type StudioWorkspace = "content" | "tools";
 
 export type StudioView = "cockpit" | "matrix" | "validation";
 
@@ -27,13 +30,18 @@ export type StudioRoute = {
   tool: StudioTool;
 };
 
-export type StudioSession = StudioRoute;
+export type StudioSession = StudioRoute & {
+  toolsDashboard?: boolean;
+};
 
 // Navigation context is a per-tab concern. Keeping it in localStorage would
 // let the last tab opened overwrite the fallback session of every other tab.
 // The URL remains authoritative; sessionStorage only restores a tab after a
 // refresh or when that tab is opened without an explicit query string.
-export const STUDIO_SESSION_KEY = "track-content:studio-session:v2";
+export const STUDIO_SESSION_KEYS: Record<StudioWorkspace, string> = {
+  content: "track-content:studio-session:v3",
+  tools: "track-content:tools-session:v1",
+};
 
 const environments = new Set<StudioEnvironment>([
   "inbox",
@@ -49,6 +57,7 @@ const tools = new Set<StudioTool>([
   "captures",
   "voice",
   "capcut",
+  "export",
   "comparison",
 ]);
 const views = new Set<StudioView>(["cockpit", "matrix", "validation"]);
@@ -107,13 +116,13 @@ export function parseStudioSearch(search: string): StudioRoute {
   });
 }
 
-export function readStudioSession(): StudioSession | null {
+export function readStudioSession(workspace: StudioWorkspace = "content"): StudioSession | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.sessionStorage.getItem(STUDIO_SESSION_KEY);
+    const raw = window.sessionStorage.getItem(STUDIO_SESSION_KEYS[workspace]);
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<StudioSession>;
-    return parseStudioSearch(new URLSearchParams({
+    const sessionSearch = new URLSearchParams({
       environment: typeof value.environment === "string" ? value.environment : "",
       projectId: typeof value.projectId === "string" ? value.projectId : "",
       ideaId: typeof value.ideaId === "string" ? value.ideaId : "",
@@ -122,16 +131,26 @@ export function readStudioSession(): StudioSession | null {
       capcutMediaId: typeof value.capcutMediaId === "string" ? value.capcutMediaId : "",
       view: typeof value.view === "string" ? value.view : "",
       tool: typeof value.tool === "string" ? value.tool : "",
-    }).toString());
+    });
+    const parsedRoute = parseStudioSearch(sessionSearch.toString());
+    const route = workspace === "tools"
+      ? normalizeStudioRoute({ ...parsedRoute, environment: "tools" })
+      : parsedRoute.environment === "tools"
+        ? normalizeStudioRoute({ ...parsedRoute, environment: "inbox" })
+        : parsedRoute;
+    return {
+      ...route,
+      toolsDashboard: value.toolsDashboard === true,
+    };
   } catch {
     return null;
   }
 }
 
-export function writeStudioSession(session: StudioSession): void {
+export function writeStudioSession(session: StudioSession, workspace: StudioWorkspace = "content"): void {
   if (typeof window === "undefined") return;
   try {
-    window.sessionStorage.setItem(STUDIO_SESSION_KEY, JSON.stringify(session));
+    window.sessionStorage.setItem(STUDIO_SESSION_KEYS[workspace], JSON.stringify(session));
   } catch {
     // The studio remains usable when sessionStorage is disabled or full.
   }
@@ -154,4 +173,21 @@ export function studioSearch(route: StudioRoute): string {
 
 export function studioHref(route: StudioRoute): string {
   return `/studio${studioSearch(route)}`;
+}
+
+export function toolsSearch(route: StudioRoute, dashboard = false): string {
+  const safeRoute = normalizeStudioRoute({ ...route, environment: "tools" });
+  const params = new URLSearchParams();
+  if (safeRoute.projectId) params.set("projectId", safeRoute.projectId);
+  if (!dashboard) {
+    params.set("tool", safeRoute.tool);
+  }
+  if (safeRoute.capcutDraftId) params.set("capcutDraftId", safeRoute.capcutDraftId);
+  if (safeRoute.capcutMediaId) params.set("capcutMediaId", safeRoute.capcutMediaId);
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+export function toolsHref(route: StudioRoute, dashboard = false): string {
+  return `/tools${toolsSearch(route, dashboard)}`;
 }

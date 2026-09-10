@@ -6,6 +6,8 @@ import {
   parseStudioSearch,
   studioHref,
   studioSearch,
+  toolsHref,
+  toolsSearch,
 } from "../app/features/studio/studio-session.ts";
 
 test("studio route keeps the shared project while changing environments", () => {
@@ -52,4 +54,19 @@ test("legacy and browser values are canonicalized before entering the studio", (
   assert.equal(route.view, "cockpit");
   assert.equal(route.tool, "speech");
   assert.equal(studioHref(route), "/studio?environment=operations&projectId=project+with+spaces");
+});
+
+test("tools workspace has an independent dashboard URL and preserves CapCut identity", () => {
+  const route = {
+    ...defaultStudioRoute,
+    environment: "tools" as const,
+    projectId: "project-1",
+    tool: "speech" as const,
+    capcutDraftId: "draft-1",
+    capcutMediaId: "media-1",
+  };
+  assert.equal(toolsSearch(route, true), "?projectId=project-1&capcutDraftId=draft-1&capcutMediaId=media-1");
+  assert.equal(toolsHref(route, true), "/tools?projectId=project-1&capcutDraftId=draft-1&capcutMediaId=media-1");
+  assert.equal(toolsSearch(route), "?projectId=project-1&tool=speech&capcutDraftId=draft-1&capcutMediaId=media-1");
+  assert.equal(toolsHref({ ...route, tool: "comparison", capcutDraftId: "", capcutMediaId: "" }), "/tools?projectId=project-1&tool=comparison");
 });

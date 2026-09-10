@@ -37,6 +37,10 @@ test("CapCut comparison automation exposes source import and draft creation", as
   assert.match(compiler, /root_meta_info\.json/);
   assert.match(compiler, /launchCapcut/);
   assert.match(compiler, /audioTrackCount/);
+  assert.match(service, /console\.error\(`\[speech-remove\]/);
+  assert.match(service, /async function logComparisonEvent/);
+  assert.match(service, /await logComparisonEvent\(\{ event: "start"/);
+  assert.match(service, /status: capcutComparisonErrorStatus\(message\)/);
 });
 
 test("local video renderer declares a health endpoint and 1080x1920 output", async () => {

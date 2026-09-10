@@ -162,6 +162,36 @@ export const appApi = createApi({
       }),
       providesTags: [{ type: "CapCutProjects", id: "LIST" }],
     }),
+    capcutExportPreflight: builder.query<CapCutExportPreflight, { draftId: string; resolution: CapCutExportResolution; quality: CapCutExportQuality }>({
+      query: ({ draftId, resolution, quality }) => ({
+        url: `http://127.0.0.1:8789/api/capcut/export/projects/${encodeURIComponent(draftId)}/preflight?resolution=${encodeURIComponent(resolution)}&quality=${encodeURIComponent(quality)}`,
+        cache: "no-store",
+      }),
+      transformResponse: (payload: { preflight: CapCutExportPreflight }) => payload.preflight,
+    }),
+    startCapcutExport: builder.mutation<CapCutExportJob, { draftId: string; resolution: CapCutExportResolution; quality: CapCutExportQuality; rightsConfirmed: boolean }>({
+      query: ({ draftId, ...body }) => ({
+        url: `http://127.0.0.1:8789/api/capcut/export/projects/${encodeURIComponent(draftId)}/jobs`,
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+      transformResponse: (payload: { job: CapCutExportJob }) => payload.job,
+    }),
+    capcutExportJob: builder.query<CapCutExportJob, string>({
+      query: (jobId) => ({
+        url: `http://127.0.0.1:8789/api/capcut/export/jobs/${encodeURIComponent(jobId)}`,
+        cache: "no-store",
+      }),
+      transformResponse: (payload: { job: CapCutExportJob }) => payload.job,
+    }),
+    cancelCapcutExport: builder.mutation<CapCutExportJob, string>({
+      query: (jobId) => ({
+        url: `http://127.0.0.1:8789/api/capcut/export/jobs/${encodeURIComponent(jobId)}`,
+        method: "DELETE",
+      }),
+      transformResponse: (payload: { job: CapCutExportJob }) => payload.job,
+    }),
     createStudioPlan: builder.mutation<StudioPlan, {
       url: string;
       rightsStatus: RightsStatus;
@@ -196,6 +226,10 @@ export const {
   useStudioProjectsQuery,
   useStudioProjectQuery,
   useCapcutProjectsQuery,
+  useCapcutExportPreflightQuery,
+  useStartCapcutExportMutation,
+  useCapcutExportJobQuery,
+  useCancelCapcutExportMutation,
   useCreateStudioPlanMutation,
 } = appApi;
 
@@ -216,4 +250,56 @@ export type CapCutInventory = {
   projects: CapCutInventoryProject[];
   inventoryReady: boolean;
   checkedAt: string;
+};
+
+export type CapCutExportResolution = "1080p" | "720p";
+export type CapCutExportQuality = "standard" | "high";
+
+export type CapCutExportPreflight = {
+  draftId: string;
+  name: string;
+  appVersion: string;
+  schemaVersion: number;
+  fingerprint: string;
+  ready: boolean;
+  resolution: CapCutExportResolution;
+  quality: CapCutExportQuality;
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  counts: {
+    videoSegments: number;
+    audioSegments: number;
+    textSegments: number;
+    sourceFiles: number;
+  };
+  supportedFeatures: string[];
+  sources: Array<{ name: string; kind: "video" | "audio"; available: boolean; hasAudio: boolean }>;
+  blockers: string[];
+  warnings: string[];
+};
+
+export type CapCutExportJobStatus = "queued" | "running" | "verifying" | "completed" | "failed" | "cancelled";
+
+export type CapCutExportJob = {
+  jobId: string;
+  draftId: string;
+  name: string;
+  status: CapCutExportJobStatus;
+  phase: string;
+  progress: number;
+  resolution: CapCutExportResolution;
+  quality: CapCutExportQuality;
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  fileName: string;
+  fileSizeBytes: number;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  error: string;
+  downloadUrl: string;
 };

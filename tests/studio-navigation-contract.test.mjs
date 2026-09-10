@@ -23,6 +23,44 @@ test("legacy environment URLs redirect into the unified studio", async () => {
   }
 });
 
+test("tools have a dedicated authenticated dashboard and shell", async () => {
+  const [page, shell, legacy] = await Promise.all([
+    readFile(new URL("../app/tools/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/studio/legacy-redirect.ts", import.meta.url), "utf8"),
+  ]);
+  assert.match(page, /requireChatGPTUser\(toolsReturnPath\(resolvedSearchParams\)\)/);
+  assert.match(page, /UnifiedStudioShell workspace="tools"/);
+  assert.match(shell, /renderToolsDashboard/);
+  assert.match(shell, /ESPACE OUTILS/);
+  for (const label of ["Paroles et transcription", "Capture vidéo source", "Nettoyage voix off", "Transitions CapCut", "Assembler Vidéo A + Vidéo B"]) {
+    assert.match(shell, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+  assert.match(shell, /routeReady/);
+  assert.match(shell, /aria-busy="true"/);
+  assert.match(shell, /mobileMenuToggleRef/);
+  assert.match(shell, /toolsHref\(initialRoute, true\)/);
+  assert.match(shell, /requestedTool !== "analyse-cto"/);
+  assert.match(shell, /aria-label=\{`Ouvrir \$\{item\.label\}`\}/);
+  assert.match(shell, /Local · sans projet/);
+  assert.match(legacy, /environment === "tools" \? toolsHref\(route\)/);
+});
+
+test("the tools auth redirect keeps the requested query string", async () => {
+  const page = await readFile(new URL("../app/tools/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /searchParams/);
+  assert.match(page, /toolsReturnPath/);
+  assert.match(page, /requireChatGPTUser\(toolsReturnPath\(resolvedSearchParams\)\)/);
+});
+
+test("tools dashboard keeps a readable responsive card layout", async () => {
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  assert.match(styles, /\.tools-dashboard-grid \{[^}]*grid-template-columns:repeat\(3/);
+  assert.match(styles, /@media \(max-width: 1100px\) \{[\s\S]*\.tools-dashboard-grid \{ grid-template-columns: repeat\(2/);
+  assert.match(styles, /@media \(max-width: 760px\) \{[\s\S]*\.tools-dashboard-grid \{ grid-template-columns:1fr/);
+  assert.match(styles, /\.studio-shell-tools \.studio-nav-item\.active/);
+});
+
 test("the production guide page is retired from the studio", async () => {
   const paths = [
     "../app/components/unified-studio-shell.tsx",
@@ -189,6 +227,17 @@ test("comparison overview lives inside the montage status panel", async () => {
   assert.ok(overviewStart > statusPanelStart && overviewStart < statusPanelEnd);
 });
 
+test("comparison status panel does not duplicate the workflow guidance", async () => {
+  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+
+  assert.doesNotMatch(component, /comparison-status-items|comparison-status-item|comparison-next-action/);
+  assert.doesNotMatch(styles, /comparison-status-items|comparison-status-item|comparison-next-action/);
+  assert.doesNotMatch(component, /nextReadinessAction|nextReadinessTarget|readinessTargets|goToNextReadinessAction/);
+  assert.match(component, /readinessCompleted/);
+  assert.match(component, /comparison-status-trust/);
+});
+
 test("a new comparison asks for its Studio project title before creation", async () => {
   const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
   assert.match(component, /newComparisonDialogOpen/);
@@ -209,6 +258,41 @@ test("comparison sources are copied and reconnected automatically without a righ
   assert.match(component, /api\/capcut\/comparison\/source\?role=/);
   assert.doesNotMatch(component, /Droits d’usage|Droits documentés|Droits audio|Droits non confirmés/);
   assert.doesNotMatch(domain, /ComparisonRightsStatus|rightsStatus|Droits|licence/i);
+});
+
+test("comparison repairs a stale aligned timeline once and avoids a save loop", async () => {
+  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
+  assert.match(component, /const alignedTimelineChanged = Boolean\(initialAlignedTimeline &&/);
+  assert.match(component, /!comparisonTimelinesEqual\(initialDraft\.timeline, initialAlignedTimeline\)/);
+  assert.match(component, /if \(alignedTimelineChanged && initialAlignedTimeline\)/);
+  assert.doesNotMatch(component, /if \(initialAlignedTimeline\) \{\s*void dispatch\(upsertProject/);
+});
+
+test("comparison exposes CapCut failures, allows retry and times out a stuck local service", async () => {
+  const component = await readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8");
+  assert.match(component, /const CAPCUT_CREATE_TIMEOUT_MS = 120_000/);
+  assert.match(component, /new AbortController\(\)/);
+  assert.match(component, /capcutFailureMessage/);
+  assert.match(component, /role="alert"/);
+  assert.match(component, /Réessayer dans CapCut/);
+  assert.match(component, /Les 7 contrôles indiquent que le plan est prêt/);
+  assert.match(component, /await persistCapcutLink\(/);
+  assert.match(component, /flushWorkspaceDocument\(\{ kind: "project", id: nextProject\.projectId \}\)/);
+  assert.match(component, /async function retryCapcutLink\(\)/);
+  assert.match(component, /Réessayer la liaison Studio/);
+  assert.match(component, /capcutPersistencePending && capcutResult\?\.draftId && capcutAutomation !== "saving"/);
+  assert.match(component, /const capcutActionDisabled = !canAutomateCapcut && !canRetryCapcutLink/);
+  assert.doesNotMatch(component, /void dispatch\(upsertProject\(\{ \.\.\.project, comparison: updated/);
+  assert.match(component, /const operationError = capcutError \|\| persistenceError/);
+  assert.match(component, /const CAPCUT_REQUEST_TIMEOUT_MS = 120_000/);
+  assert.match(component, /async function fetchCapcut\(/);
+  assert.match(component, /const projectRef = useRef\(project\)/);
+  assert.match(component, /\}, \[dispatch, persistProjectDocument, project\?\.projectId\]\)/);
+  assert.match(component, /const requestId = capcutCreationRequestId\.current \|\| newCapcutRequestId\(\)/);
+  assert.match(component, /requestId \}/);
+  assert.match(component, /const persistProjectDocument = useCallback/);
+  assert.match(component, /await dispatch\(flushWorkspaceDocument\(\{ kind: "project", id: nextProject\.projectId \}\)\)\.unwrap\(\)/);
+  assert.doesNotMatch(component, /workspace\.projects\.find\(\(item\) => item\.projectId === projectId\) \|\| workspace\.projects\.find/);
 });
 
 test("the retired CTO analysis is no longer exposed by navigation", async () => {
