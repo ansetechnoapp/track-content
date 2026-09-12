@@ -1,4 +1,4 @@
-export type V2Module = "production" | "speech" | "captures" | "voice" | "capcut" | "motion" | "dola";
+export type V2Module = "production" | "speech" | "captures" | "voice" | "capcut" | "dola";
 type LocalState = "checking" | "ready" | "offline";
 
 type V2SidebarProps = {
@@ -16,7 +16,6 @@ const modules: Array<{ key: V2Module; href: string; icon: string; title: string;
   { key: "captures", href: "/v2/captures", icon: "▦", title: "Brief vidéo IA", detail: "Angle, rythme et plans" },
   { key: "voice", href: "/v2/voice", icon: "⌁", title: "Nettoyage voix off", detail: "Préparer la narration" },
   { key: "capcut", href: "/v2/capcut", icon: "✦", title: "Control Room CapCut", detail: "Pistes, raccords, transitions" },
-  { key: "motion", href: "/v2/motion", icon: "✳", title: "Motion Studio", detail: "Animations prêtes à monter" },
   { key: "dola", href: "/v2/dola", icon: "◫", title: "AI Operations Deck", detail: "Plateformes, file et validation" },
 ];
 
@@ -32,6 +31,7 @@ export default function V2Sidebar({ activeModule, projectName, sourceName, local
         <span className="ccs-module-link-icon" aria-hidden="true">{module.icon}</span><span><strong>{module.title}</strong><small>{module.detail}</small></span><i aria-hidden="true">{activeModule === module.key ? "●" : ""}</i>
       </a>)}
     </nav>
+    <a className="ccs-module-link" href="/tools?tool=motion"><span className="ccs-module-link-icon" aria-hidden="true">✳</span><span><strong>Motion Studio</strong><small>Animations prêtes à monter</small></span></a>
     <a className="ccs-module-link" href="/v3"><span className="ccs-module-link-icon" aria-hidden="true">✎</span><span><strong>Arbre de pensée</strong><small>Capturer et organiser les idées</small></span></a>
     <a className="ccs-module-link" href="/v4"><span className="ccs-module-link-icon" aria-hidden="true">◇</span><span><strong>Content Atlas V4</strong><small>Canvas multimédia spatial</small></span></a>
     <div className="ccs-sidebar-spacer" />

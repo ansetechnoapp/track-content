@@ -1,6 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { createToolRun } from "../domain/tools-workspace";
+import { useCreateToolsArtifactMutation } from "../store/api";
+import { useAppDispatch } from "../store/hooks";
+import { toolRunUpserted } from "../store/tools-slice";
 import { StudioContextBarSurface } from "./studio-context-bar";
 
 type VoiceSource = "generated" | "recorded";
@@ -138,7 +142,9 @@ function formatTtsSetting(value: number, unit: string) {
   return `${value > 0 ? "+" : ""}${value} ${unit}`;
 }
 
-export default function VoicePolishPanel({ embedded = false, studioProjectTitle = "", linkedCapcutDraftId = "", onReplaceCapcutDraft }: VoicePolishPanelProps = {}) {
+export default function VoicePolishPanel({ embedded = false, studioProjectId = "", studioProjectTitle = "", linkedCapcutDraftId = "", onReplaceCapcutDraft }: VoicePolishPanelProps = {}) {
+  const dispatch = useAppDispatch();
+  const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const [flow, setFlow] = useState<VoiceFlow>("choose");
   const [file, setFile] = useState<File | null>(null);
   const [source, setSource] = useState<VoiceSource>("generated");
@@ -288,6 +294,13 @@ export default function VoicePolishPanel({ embedded = false, studioProjectTitle 
     setCapcutSyncResult(null);
     setCapcutSyncStatus("idle");
     setCapcutSyncMessage(null);
+    const operation = createToolRun(
+      "voice",
+      { projectId: studioProjectId || undefined, mode: studioProjectId ? "project" : "quick" },
+      [`${file.name}:${file.size}:${file.lastModified}`],
+      { action: "polish", source, pace, hum: source === "recorded" ? hum : "off", declip },
+    );
+    dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
       const formData = new FormData();
       formData.set("audio", file);
@@ -300,11 +313,29 @@ export default function VoicePolishPanel({ embedded = false, studioProjectTitle 
       const payload = await response.json().catch(() => null) as Partial<VoiceResult> & { error?: string } | null;
       if (!response.ok || !payload?.jobId || !payload.audioUrl || !payload.reportUrl || !payload.report) throw new Error(payload?.error || "Le traitement vocal a échoué.");
       setResult(payload as VoiceResult);
+      let persisted = false;
+      try {
+        const artifact = await createToolsArtifact({
+          projectId: studioProjectId || undefined,
+          toolId: "voice",
+          name: `${file.name.replace(/\.[^.]+$/, "") || "voix"}-rapport.json`,
+          kind: "report",
+          mimeType: "application/json",
+          data: payload,
+          metadata: { action: "polish", sourceName: file.name, jobId: payload.jobId },
+          artifactId: operation.operationId + "-result",
+        }).unwrap();
+        dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { jobId: payload.jobId, persisted: true }, updatedAt: new Date().toISOString() }));
+        persisted = true;
+      } catch {
+        dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { jobId: payload.jobId, persisted: false }, nextAction: "Télécharger la voix et relancer l’enregistrement local.", updatedAt: new Date().toISOString() }));
+      }
       setStatus("ready");
-      setMessage("Voix nettoyée localement. Écoute l’avant / après avant de l’utiliser dans le rendu final.");
+      setMessage(`Voix nettoyée localement${persisted ? " et rapport conservé" : " ; télécharge le résultat avant de fermer"}. Écoute l’avant / après avant de l’utiliser dans le rendu final.`);
     } catch (reason) {
       setStatus("error");
       setMessage(reason instanceof Error ? reason.message : "Le traitement vocal a échoué.");
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: reason instanceof Error ? reason.message : "Le traitement vocal a échoué.", updatedAt: new Date().toISOString() }));
     }
   }
 
@@ -484,15 +515,39 @@ export default function VoicePolishPanel({ embedded = false, studioProjectTitle 
     setTtsStatus("processing");
     setTtsResult(null);
     setTtsMessage(null);
+    const operation = createToolRun(
+      "voice",
+      { projectId: studioProjectId || undefined, mode: studioProjectId ? "project" : "quick" },
+      [await hashTtsText(text) || `text:${text.length}`],
+      { action: "tts", voice: ttsVoice, language: ttsLanguage, settings: JSON.stringify(ttsSettings) },
+    );
+    dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
       const payload = await requestTts(text, TTS_GENERATION_TIMEOUT_MS);
       setTtsResult(payload);
+      try {
+        const artifact = await createToolsArtifact({
+          projectId: studioProjectId || undefined,
+          toolId: "voice",
+          name: `${payload.downloadName.replace(/\.[^.]+$/, "") || "narration"}-rapport.json`,
+          kind: "report",
+          mimeType: "application/json",
+          data: payload,
+          prompt: text,
+          metadata: { action: "tts", jobId: payload.jobId, voice: payload.voiceLabel, language: payload.languageLabel },
+          artifactId: operation.operationId + "-result",
+        }).unwrap();
+        dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { jobId: payload.jobId, persisted: true }, updatedAt: new Date().toISOString() }));
+      } catch {
+        dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { jobId: payload.jobId, persisted: false }, nextAction: "Télécharger l’audio et les sous-titres avant de fermer.", updatedAt: new Date().toISOString() }));
+      }
       setTtsStatus("ready");
       const confidenceNote = payload.languageConfidence === "low" ? " Vérifie la langue proposée pour éviter un accent incorrect." : "";
       setTtsMessage(`${payload.languageSource === "auto" ? "Langue détectée" : "Langue choisie"} : ${payload.languageLabel}.${confidenceNote} Tout le texte a été généré. Écoute la narration complète avant de continuer.`);
     } catch (reason) {
       setTtsStatus("error");
       setTtsMessage(reason instanceof Error ? reason.message : "La génération de la narration a échoué.");
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: reason instanceof Error ? reason.message : "La génération de la narration a échoué.", updatedAt: new Date().toISOString() }));
     }
   }
 

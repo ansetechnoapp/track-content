@@ -8,13 +8,18 @@ import { atlasReducer, type AtlasState } from "./atlas-slice";
 import { createListenerMiddleware } from "@reduxjs/toolkit";
 import { atlasCanvasChanged, atlasCanvasInitialized, atlasHistoryChanged, atlasRedo, atlasReset, atlasSnapshotHydrateRequested, atlasSnapshotLoaded, atlasUndo, atlasUndoRecorded, atlasStorageKey } from "./atlas-slice";
 import { motionReset, motionSnapshotChanged, motionSnapshotHydrateRequested, motionSnapshotLoaded, motionStorageKey } from "./motion-slice";
-import { capcutTemplatesChanged, preferencesHydrateRequested, preferencesHydrated, preferencesReducer, productionLibrariesChanged } from "./preferences-slice";
+import { capcutTemplatesChanged, frameAnimationTemplatesChanged, preferencesHydrateRequested, preferencesHydrated, preferencesReducer, productionLibrariesChanged } from "./preferences-slice";
+import type { FrameAnimationTemplate } from "../domain/frame-animation";
+import { mediaAssetUpserted, toolRunRemoved, toolRunUpserted, toolsHydrateRequested, toolsHydrated, toolsReducer, toolsReset } from "./tools-slice";
+import type { MediaAsset, ToolRun } from "../domain/tools-workspace";
 
 const persistenceMiddleware = createListenerMiddleware();
 const STUDIO_THEME_KEY = "track-content:studio-theme:v1";
 const CUSTOM_NICHES_KEY = "track-content-production-niches-v1";
 const CUSTOM_TYPES_KEY = "track-content-production-types-v1";
 const CUSTOM_TEMPLATES_KEY = "track-content-capcut-transition-templates";
+const FRAME_ANIMATION_TEMPLATES_KEY = "track-content-frame-animation-templates-v1";
+const TOOLS_STATE_KEY = "track-content:tools-state:v1";
 
 function safeRead<T>(key: string): T | null {
   if (typeof window === "undefined") return null;
@@ -53,6 +58,12 @@ function readTemplates(): ReturnType<typeof capcutTemplatesChanged>["payload"] {
   return value.filter((item): item is ReturnType<typeof capcutTemplatesChanged>["payload"][number] => Boolean(item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string" && typeof (item as { name?: unknown }).name === "string" && Array.isArray((item as { steps?: unknown }).steps) && (item as { steps: unknown[] }).steps.every((step) => typeof step === "string"))).slice(0, 100);
 }
 
+function readFrameAnimationTemplates(): FrameAnimationTemplate[] {
+  const value = safeRead<unknown>(FRAME_ANIMATION_TEMPLATES_KEY);
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is FrameAnimationTemplate => Boolean(item && typeof item === "object" && (item as { version?: unknown }).version === 1 && typeof (item as { id?: unknown }).id === "string" && typeof (item as { name?: unknown }).name === "string" && typeof (item as { layout?: unknown }).layout === "string" && typeof (item as { order?: unknown }).order === "string" && typeof (item as { motion?: unknown }).motion === "string" && typeof (item as { transition?: unknown }).transition === "string")).slice(0, 100);
+}
+
 persistenceMiddleware.startListening({
   actionCreator: preferencesHydrateRequested,
   effect: async (_action, listenerApi) => {
@@ -60,6 +71,7 @@ persistenceMiddleware.startListening({
       customProductionNiches: readStringArray(CUSTOM_NICHES_KEY),
       customProductionTypes: readStringArray(CUSTOM_TYPES_KEY),
       capcutTemplates: readTemplates(),
+      frameAnimationTemplates: readFrameAnimationTemplates(),
     }));
   },
 });
@@ -68,6 +80,13 @@ persistenceMiddleware.startListening({
   effect: async (action) => {
     if (typeof window === "undefined") return;
     try { window.localStorage.setItem(action.payload.kind === "niches" ? CUSTOM_NICHES_KEY : CUSTOM_TYPES_KEY, JSON.stringify(action.payload.values)); } catch { /* storage unavailable */ }
+  },
+});
+persistenceMiddleware.startListening({
+  actionCreator: frameAnimationTemplatesChanged,
+  effect: async (action) => {
+    if (typeof window === "undefined") return;
+    try { window.localStorage.setItem(FRAME_ANIMATION_TEMPLATES_KEY, JSON.stringify(action.payload)); } catch { /* storage unavailable */ }
   },
 });
 persistenceMiddleware.startListening({
@@ -127,6 +146,47 @@ persistenceMiddleware.startListening({
   },
 });
 
+persistenceMiddleware.startListening({
+  actionCreator: toolsHydrateRequested,
+  effect: async (_action, listenerApi) => {
+    const saved = safeRead<unknown>(TOOLS_STATE_KEY);
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+      listenerApi.dispatch(toolsHydrated({ assets: [], runs: [] }));
+      return;
+    }
+    const value = saved as { assets?: unknown; runs?: unknown };
+    const assets = Array.isArray(value.assets)
+      ? value.assets.filter((asset): asset is MediaAsset => Boolean(asset && typeof asset === "object" && typeof (asset as { assetId?: unknown }).assetId === "string" && typeof (asset as { name?: unknown }).name === "string" && typeof (asset as { fingerprint?: unknown }).fingerprint === "string"))
+      : [];
+    const runs = Array.isArray(value.runs)
+      ? value.runs.filter((run): run is ToolRun => Boolean(run && typeof run === "object" && typeof (run as { operationId?: unknown }).operationId === "string" && typeof (run as { toolId?: unknown }).toolId === "string" && typeof (run as { status?: unknown }).status === "string"))
+      : [];
+    listenerApi.dispatch(toolsHydrated({ assets, runs }));
+  },
+});
+
+for (const actionCreator of [toolRunUpserted, toolRunRemoved, mediaAssetUpserted] as const) {
+  persistenceMiddleware.startListening({
+    actionCreator,
+    effect: async (_action, listenerApi) => {
+      if (typeof window === "undefined") return;
+      const state = listenerApi.getState() as { tools: { assets: MediaAsset[]; runs: ToolRun[] } };
+      try {
+        window.localStorage.setItem(TOOLS_STATE_KEY, JSON.stringify({ assets: state.tools.assets.slice(0, 200), runs: state.tools.runs.slice(0, 100) }));
+      } catch {
+        // Tool history remains usable in memory if localStorage is unavailable.
+      }
+    },
+  });
+}
+persistenceMiddleware.startListening({
+  actionCreator: toolsReset,
+  effect: async () => {
+    if (typeof window === "undefined") return;
+    try { window.localStorage.removeItem(TOOLS_STATE_KEY); } catch { /* storage unavailable */ }
+  },
+});
+
 export const store = configureStore({
   reducer: {
     studio: studioReducer,
@@ -135,6 +195,7 @@ export const store = configureStore({
     motion: motionReducer,
     atlas: atlasReducer,
     preferences: preferencesReducer,
+    tools: toolsReducer,
     [appApi.reducerPath]: appApi.reducer,
   },
   middleware: (getDefaultMiddleware) => getDefaultMiddleware().prepend(persistenceMiddleware.middleware).concat(appApi.middleware),

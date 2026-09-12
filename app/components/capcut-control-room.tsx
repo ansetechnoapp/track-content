@@ -1,8 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createToolRun } from "../domain/tools-workspace";
+import { useCreateToolsArtifactMutation } from "../store/api";
 import { StudioContextBarSurface } from "./studio-context-bar";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { toolRunUpserted } from "../store/tools-slice";
 import { capcutTemplatesChanged, type CapCutTransitionTemplate } from "../store/preferences-slice";
 
 const API_ROOT = "http://127.0.0.1:8789";
@@ -69,7 +72,7 @@ type Suggestion = {
   basedOn: number;
 };
 
-type Project = { projectPath: string; name: string; duration?: number; auditError?: string };
+type Project = { projectPath: string; name: string; draftId?: string; duration?: number; auditError?: string };
 type HistoryEntry = { id?: string; operationId?: string; type: string; status: string; at: string; backup?: string; before?: AuditSummary; after?: AuditSummary };
 type AuditSummary = { videoTrackCount: number; segmentCountPerVideoTrack: number | null; cutCount: number; transitionRefCount: number; transitionMaterialCount: number; coveragePercent: number; mirrorsInSync: boolean };
 type TransitionRemovalResult = { removed_transition_reference_count?: number; removed_transition_material_count?: number };
@@ -137,8 +140,9 @@ function CutPreviewImage({ src, label }: { src: string; label: string }) {
   </div>;
 }
 
-export default function CapCutControlRoom({ embedded = false }: { embedded?: boolean } = {}) {
+export default function CapCutControlRoom({ embedded = false, projectId = "", linkedDraftId = "" }: { embedded?: boolean; projectId?: string; linkedDraftId?: string } = {}) {
   const dispatch = useAppDispatch();
+  const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const customTemplates = useAppSelector((state) => state.preferences.capcutTemplates);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectPath, setProjectPath] = useState("");
@@ -169,15 +173,16 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
       const result = await requestJson<{ projects: Project[]; defaultProject: string }>("/api/capcut/control/projects");
       const nextProjects = result.projects || [];
       setProjects(nextProjects);
-      setProjectPath((current) => current && nextProjects.some((project) => project.projectPath === current)
-        ? current
-        : result.defaultProject || nextProjects[0]?.projectPath || "");
+      const linkedProject = linkedDraftId ? nextProjects.find((project) => project.draftId === linkedDraftId) : undefined;
+      setProjectPath((current) => linkedDraftId
+        ? linkedProject?.projectPath || ""
+        : current && nextProjects.some((project) => project.projectPath === current) ? current : "");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Le service local CapCut est indisponible.");
     } finally {
       setBusy("");
     }
-  }, []);
+  }, [linkedDraftId]);
 
   const loadAudit = useCallback(async (pathValue = projectPath) => {
     if (!pathValue) return;
@@ -188,6 +193,13 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
     setNotice("");
     setAudit(null);
     setHistory([]);
+    const operation = createToolRun(
+      "capcut",
+      { projectId: projectId || undefined, draftId: linkedDraftId || undefined, mode: projectId ? "project" : "quick" },
+      [pathValue],
+      { action: "audit" },
+    );
+    dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
       const result = await requestJson<ApiEnvelope>(`/api/capcut/control/audit?projectPath=${encodeURIComponent(pathValue)}`);
       if (requestId !== auditRequestId.current) return;
@@ -200,13 +212,47 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
         ? slug
         : result.audit.availableTransitions[0]?.slug || "").filter(Boolean));
       setSelectedCut((current) => Math.min(Math.max(1, current), result.audit.cutCount || 1));
+      try {
+        const artifact = await createToolsArtifact({
+          projectId: projectId || undefined,
+          toolId: "capcut",
+          name: `${result.audit.name || "brouillon-capcut"}-audit.json`,
+          kind: "report",
+          mimeType: "application/json",
+          data: result.audit,
+          metadata: { action: "audit", draftId: linkedDraftId || "", cutCount: result.audit.cutCount, transitionCount: result.audit.transitionRefCount },
+          artifactId: operation.operationId + "-result",
+        }).unwrap();
+        dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { cutCount: result.audit.cutCount, persisted: true }, updatedAt: new Date().toISOString() }));
+      } catch {
+        dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { cutCount: result.audit.cutCount, persisted: false }, nextAction: "Télécharger ou conserver l’audit avant de fermer.", updatedAt: new Date().toISOString() }));
+      }
     } catch (cause) {
       if (requestId !== auditRequestId.current) return;
       setError(cause instanceof Error ? cause.message : "L’audit CapCut a échoué.");
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: cause instanceof Error ? cause.message : "L’audit CapCut a échoué.", updatedAt: new Date().toISOString() }));
     } finally {
       if (requestId === auditRequestId.current) setBusy("");
     }
-  }, [projectPath]);
+  }, [createToolsArtifact, dispatch, linkedDraftId, projectId, projectPath]);
+
+  async function persistAuditArtifact(operation: ReturnType<typeof createToolRun>, nextAudit: Audit, action: string) {
+    try {
+      const artifact = await createToolsArtifact({
+        projectId: projectId || undefined,
+        toolId: "capcut",
+        name: `${nextAudit.name || "brouillon-capcut"}-${action}.json`,
+        kind: "report",
+        mimeType: "application/json",
+        data: nextAudit,
+        metadata: { action, draftId: linkedDraftId || "", cutCount: nextAudit.cutCount, transitionCount: nextAudit.transitionRefCount },
+        artifactId: operation.operationId + "-result",
+      }).unwrap();
+      dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { cutCount: nextAudit.cutCount, persisted: true }, updatedAt: new Date().toISOString() }));
+    } catch {
+      dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { cutCount: nextAudit.cutCount, persisted: false }, nextAction: "Télécharger ou conserver l’audit affiché avant de fermer.", updatedAt: new Date().toISOString() }));
+    }
+  }
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadProjects(), 0);
@@ -226,6 +272,7 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
   const canWrite = Boolean(audit && !busy && audit.capcut.detectable && !audit.capcut.open && audit.mirrorsInSync && audit.aligned && audit.videoTrackCount === 2 && audit.cutCount > 0);
   const canApply = Boolean(canWrite && selectedTransition);
   const canRemoveAll = Boolean(audit && !busy && audit.capcut.detectable && !audit.capcut.open && audit.mirrorsInSync && audit.transitionRefCount > 0);
+  const linkedProjectMissing = Boolean(linkedDraftId && projects.length && !projects.some((project) => project.draftId === linkedDraftId));
   const selectedCutTransitions = (selectedCutData?.transitions || []).filter((transition): transition is Transition => Boolean(transition));
   const selectedCutType = selectedCutTransitions.length ? selectedCutTransitions.map((transition) => transition.name).join(" · ") : "Coupe franche";
   const selectedCutConfidence = audit?.mirrorsInSync && audit.aligned ? "Élevée" : audit?.mirrorsInSync ? "À vérifier" : "Non vérifiée";
@@ -244,7 +291,17 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
   const selectedCutPreviewPosition = selectedCutPreviewTrack?.atSeconds || selectedCutData?.atSeconds || 0;
   const cutPreviewUrl = (side: "before" | "after") => selectedCutData && projectPath
     ? `${API_ROOT}/api/capcut/control/preview?projectPath=${encodeURIComponent(projectPath)}&cut=${selectedCutData.number}&side=${side}${selectedCutPreviewTrack ? `&trackIndex=${selectedCutPreviewTrack.trackIndex}` : ""}`
-    : "";
+        : "";
+
+  function chooseProjectPath(nextPath: string) {
+    const nextProject = projects.find((project) => project.projectPath === nextPath);
+    if (linkedDraftId && nextProject?.draftId !== linkedDraftId) {
+      setError("Le dossier vidéo actif est lié à un autre brouillon CapCut. Change explicitement de dossier avant de choisir cette cible.");
+      return;
+    }
+    setError("");
+    setProjectPath(nextPath);
+  }
   const categoryRows = useMemo(() => Object.entries(audit?.categoryCounts || {}).sort((a, b) => b[1] - a[1]), [audit]);
 
   const applyTransitionPlan = async (label: string, selection: { transitionSlug?: string; transitionSequence?: string[] }) => {
@@ -254,14 +311,23 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
     setBusy("applying");
     setError("");
     setNotice("");
+    const operation = createToolRun(
+      "capcut",
+      { projectId: projectId || undefined, draftId: linkedDraftId || undefined, mode: projectId ? "project" : "quick" },
+      [projectPath, selectedTransitionSlug],
+      { action: "apply-transitions", selection: JSON.stringify(selection) },
+    );
+    dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
       const result = await requestJson<ApiEnvelope & { historyEntry?: HistoryEntry }>("/api/capcut/control/transitions/apply", { method: "POST", body: JSON.stringify({ projectPath, confirm: true, ...selection }) });
       setAudit(result.audit);
       setHistory(result.history || []);
+      await persistAuditArtifact(operation, result.audit, "transitions-apply");
       setNotice(`${label} appliqué et vérifié : ${result.audit.transitionRefCount} références de transitions. Backup créé automatiquement.`);
       setDangerArmed(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "L’écriture CapCut a échoué.");
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: cause instanceof Error ? cause.message : "L’écriture CapCut a échoué.", updatedAt: new Date().toISOString() }));
     } finally {
       setBusy("");
     }
@@ -279,13 +345,22 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
     setBusy("restoring");
     setError("");
     setNotice("");
+    const operation = createToolRun(
+      "capcut",
+      { projectId: projectId || undefined, draftId: linkedDraftId || undefined, mode: projectId ? "project" : "quick" },
+      [projectPath, latestBackup],
+      { action: "restore-transitions" },
+    );
+    dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
       const result = await requestJson<ApiEnvelope>("/api/capcut/control/transitions/restore", { method: "POST", body: JSON.stringify({ projectPath, backup: latestBackup, confirm: true }) });
       setAudit(result.audit);
       setHistory(result.history || []);
+      await persistAuditArtifact(operation, result.audit, "transitions-restore");
       setNotice("Sauvegarde restaurée et vérifiée.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "La restauration CapCut a échoué.");
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: cause instanceof Error ? cause.message : "La restauration CapCut a échoué.", updatedAt: new Date().toISOString() }));
     } finally {
       setBusy("");
     }
@@ -298,10 +373,18 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
     setBusy("removing");
     setError("");
     setNotice("");
+    const operation = createToolRun(
+      "capcut",
+      { projectId: projectId || undefined, draftId: linkedDraftId || undefined, mode: projectId ? "project" : "quick" },
+      [projectPath],
+      { action: "remove-transitions" },
+    );
+    dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
       const result = await requestJson<ApiEnvelope & { historyEntry?: HistoryEntry; result?: TransitionRemovalResult }>("/api/capcut/control/transitions/remove-all", { method: "POST", body: JSON.stringify({ projectPath, confirm: true }) });
       setAudit(result.audit);
       setHistory(result.history || []);
+      await persistAuditArtifact(operation, result.audit, "transitions-remove-all");
       const removedReferences = result.result?.removed_transition_reference_count ?? 0;
       const removedMaterials = result.result?.removed_transition_material_count ?? 0;
       const dryCuts = result.audit.cutCount;
@@ -309,6 +392,7 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
       setDangerArmed(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Le retrait des transitions CapCut a échoué.");
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: cause instanceof Error ? cause.message : "Le retrait des transitions CapCut a échoué.", updatedAt: new Date().toISOString() }));
     } finally {
       setBusy("");
     }
@@ -382,7 +466,7 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
   return <div className={`cch-room ${embedded ? "cch-embedded" : ""}`}>
     {embedded ? <StudioContextBarSurface surface="tool:capcut">
       <span className="studio-contextbar-label"><small>PROJET CAPCUT</small><strong>{audit?.name || "Transitions CapCut"}</strong></span>
-      <select className="studio-contextbar-select studio-contextbar-grow" aria-label="Projet CapCut actif" value={projectPath} onChange={(event) => setProjectPath(event.currentTarget.value)} disabled={!projects.length || busy !== ""}>{projects.map((project) => <option key={project.projectPath} value={project.projectPath}>{project.name}</option>)}</select>
+      <select className="studio-contextbar-select studio-contextbar-grow" aria-label="Brouillon CapCut actif" value={projectPath} onChange={(event) => chooseProjectPath(event.currentTarget.value)} disabled={!projects.length || busy !== ""}><option value="" disabled>Choisir un brouillon CapCut</option>{projects.map((project) => <option key={project.projectPath} value={project.projectPath}>{project.name}</option>)}</select>
       <button type="button" className="studio-contextbar-icon" aria-label="Actualiser l’audit" onClick={() => void loadAudit()} disabled={!projectPath || busy !== ""}>↻</button>
       <span className="studio-contextbar-chip">{audit ? `${audit.cutCount} raccords` : "Audit en attente"}</span>
       {audit && !audit.aligned ? <span className="studio-contextbar-chip studio-contextbar-chip-warning">! Pistes non alignées</span> : null}
@@ -402,10 +486,11 @@ export default function CapCutControlRoom({ embedded = false }: { embedded?: boo
       </div>
       <div className="cch-project-card">
         <div><span className="cch-kicker">BROUILLON CAPCUT AUDITÉ</span><strong title={audit?.name || "Détection en cours"}>{audit?.name || "Détection en cours"}</strong><small>{audit ? `${formatDuration(audit.duration)} · ${audit.fps} fps · ${audit.videoTrackCount} piste${audit.videoTrackCount === 1 ? "" : "s"} vidéo` : "Le service local cherche les projets disponibles."}</small></div>
-        <div className="cch-project-actions"><select aria-label="Projet CapCut" value={projectPath} onChange={(event) => setProjectPath(event.currentTarget.value)} disabled={!projects.length || busy !== ""}>{projects.map((project) => <option key={project.projectPath} value={project.projectPath}>{project.name}</option>)}</select><button className="cch-button subtle" type="button" onClick={() => void loadAudit()} disabled={!projectPath || busy !== ""}>↻ Actualiser</button></div>
+      <div className="cch-project-actions"><select aria-label="Brouillon CapCut" value={projectPath} onChange={(event) => chooseProjectPath(event.currentTarget.value)} disabled={!projects.length || busy !== ""}><option value="" disabled>Choisir un brouillon CapCut</option>{projects.map((project) => <option key={project.projectPath} value={project.projectPath}>{project.name}</option>)}</select><button className="cch-button subtle" type="button" onClick={() => void loadAudit()} disabled={!projectPath || busy !== ""}>↻ Actualiser</button></div>
       </div>
     </section>
 
+    {linkedProjectMissing ? <div className="cch-alert error" role="alert"><strong>Cible CapCut introuvable</strong><span>Le brouillon lié ({linkedDraftId}) n’est pas disponible. Aucun autre brouillon n’a été sélectionné automatiquement.</span><button type="button" onClick={() => void loadProjects()}>Actualiser</button></div> : null}
     {error ? <div className="cch-alert error"><strong>Service local</strong><span>{error}</span><button type="button" onClick={() => void loadProjects()}>Réessayer</button></div> : null}
     {notice ? <div className="cch-alert success"><strong>Opération vérifiée</strong><span>{notice}</span></div> : null}
 

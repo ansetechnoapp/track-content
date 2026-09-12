@@ -1,42 +1,254 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { auditCapcutExportPlan, repairCapcutExportPlan } from "../tools/capcut-export-service.mjs";
+import { auditCapcutExportPlan, buildCapcutCaptionSrt, buildCapcutExportPlan, buildCapcutReuseManifest, repairCapcutExportPlan } from "../tools/capcut-export-service.mjs";
+import { convertCapcutCaptionData } from "../tools/capcut-caption-conversion-service.mjs";
 
-test("the CapCut exporter is wired through the local service and RTK Query", async () => {
+test("the CapCut reuse tool is wired through the local service and RTK Query", async () => {
   const [service, server, api, component, shell, session] = await Promise.all([
     readFile(new URL("../tools/capcut-export-service.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/capcut-export-studio.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/capcut-reuse-studio.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8"),
   ]);
 
-  assert.match(service, /export async function preflightCapcutExport/);
-  assert.match(service, /export async function startCapcutExport/);
-  assert.match(service, /rightsConfirmed/);
-  assert.match(service, /proprietary|Pro/i);
-  assert.match(server, /capcutExportPreflightMatch/);
-  assert.match(server, /capcutExportFileMatch/);
-  assert.match(api, /useCapcutExportPreflightQuery/);
-  assert.match(api, /useStartCapcutExportMutation/);
-  assert.match(component, /Pas de contournement Pro/);
-  assert.match(component, /Je confirme avoir le droit/);
-  assert.match(component, /Télécharger le MP4 vérifié/);
-  assert.match(shell, /CapCutExportStudio/);
-  assert.match(shell, /Exporter un projet CapCut/);
-  assert.match(session, /\| "export"/);
+  assert.match(service, /export function buildCapcutReuseManifest/);
+  assert.match(service, /export async function preflightCapcutReuse/);
+  assert.match(service, /export async function getCapcutReuseManifest/);
+  assert.match(service, /metadata-only; original CapCut draft and local media are never modified or copied/);
+  assert.match(server, /capcutReuseReportMatch/);
+  assert.match(server, /capcutReuseManifestMatch/);
+  assert.match(server, /capcutExportLegacyRoute/);
+  assert.match(server, /CAPCUT_REUSE_REQUIRED/);
+  assert.match(server, /capcutReuseCaptionsMatch/);
+  assert.match(api, /useCapcutReuseReportQuery/);
+  assert.match(api, /CapCutReuseReport/);
+  assert.match(component, /CONVERSION CAPCUT/);
+  assert.match(component, /Original inchangé/);
+  assert.match(component, /Créer la copie avec textes standards/);
+  assert.match(component, /useConvertCapcutCaptionsMutation/);
+  assert.match(component, /Aucun export MP4/);
+  assert.match(shell, /CapCutReuseStudio/);
+  assert.match(shell, /Convertir les légendes CapCut/);
+  assert.match(shell, /rawTool === "export" \? "reuse"/);
+  assert.match(session, /\| "reuse"/);
+  assert.match(session, /requestedTool === "export" \? "reuse"/);
 });
 
-test("the local exporter exposes a safe preview and a separate download response", async () => {
-  const [service, component] = await Promise.all([
-    readFile(new URL("../tools/capcut-export-service.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/capcut-export-studio.tsx", import.meta.url), "utf8"),
+test("caption conversion changes only recognition markers on directly referenced captions", () => {
+  const source = {
+    version: 360000,
+    materials: {
+      texts: [
+        { id: "caption-1", type: "subtitle", recognize_task_id: "task-1", recognize_model: "model", content: "Bonjour", text_size: 30, text_color: "#fff" },
+        { id: "caption-orphan", type: "subtitle", recognize_task_id: "task-2", content: "Orphelin" },
+        { id: "ordinary-1", type: "text", content: "Titre" },
+      ],
+    },
+    tracks: [{ type: "text", segments: [
+      { material_id: "caption-1", target_timerange: { start: 100, duration: 900 }, clip: { transform: { x: 0, y: -0.7 } } },
+      { material_id: "ordinary-1", target_timerange: { start: 1200, duration: 500 } },
+    ] }],
+  };
+  const before = structuredClone(source);
+  const result = convertCapcutCaptionData(source);
+  assert.notStrictEqual(result.data, source);
+  assert.deepEqual(source, before);
+  assert.equal(result.captionMaterialCount, 1);
+  assert.equal(result.captionSegmentCount, 1);
+  assert.deepEqual(result.data.materials.texts[0], { ...source.materials.texts[0], type: "text", recognize_task_id: "" });
+  assert.deepEqual(result.data.materials.texts[1], source.materials.texts[1]);
+  assert.deepEqual(result.data.materials.texts[2], source.materials.texts[2]);
+  assert.deepEqual(result.data.tracks, source.tracks);
+});
+
+test("caption conversion fails closed for template-backed or future schemas", () => {
+  const templateBacked = {
+    version: 360000,
+    materials: { texts: [{ id: "caption-1", type: "subtitle", recognize_task_id: "task-1", content: "Texte" }] },
+    tracks: [{ type: "text", segments: [{ material_id: "template-1", target_timerange: { start: 0, duration: 1_000_000 } }] }],
+  };
+  const result = convertCapcutCaptionData(templateBacked);
+  assert.equal(result.captionMaterialCount, 0);
+  assert.equal(result.captionSegmentCount, 0);
+  assert.deepEqual(result.data, templateBacked);
+  assert.throws(() => convertCapcutCaptionData({ version: 999999, materials: {}, tracks: [] }), /Schéma CapCut 999999 non pris en charge/i);
+});
+
+test("caption conversion route and UI are exposed as a protected-copy workflow", async () => {
+  const [service, server, api, component] = await Promise.all([
+    readFile(new URL("../tools/capcut-caption-conversion-service.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/capcut-reuse-studio.tsx", import.meta.url), "utf8"),
   ]);
-  assert.match(service, /\/file` : ""/);
-  assert.match(component, /src=\{job\.downloadUrl\}/);
-  assert.match(component, /\$\{job\.downloadUrl\}\?download=1/);
+  assert.match(service, /cloneSpeechCapcutProject/);
+  assert.match(service, /safeCopy: true/);
+  assert.match(service, /mirrorsInSync: true/);
+  assert.match(service, /CONVERSION_FIELDS/);
+  assert.match(service, /SUPPORTED_SCHEMA/);
+  assert.match(server, /capcutCaptionConversionApplyMatch/);
+  assert.match(server, /appendCapcutControlHistory/);
+  assert.match(api, /convertCapcutCaptions: builder\.mutation/);
+  assert.match(component, /source reste intacte/);
+  assert.match(component, /changedFields\.join/);
+  assert.match(component, /Actualiser la bibliothèque/);
+});
+
+test("the local conversion tool keeps the old manifest service private", async () => {
+  const [service, server, component] = await Promise.all([
+    readFile(new URL("../tools/capcut-export-service.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/capcut-reuse-studio.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(service, /buildCapcutReuseManifest/);
+  assert.match(server, /serveCapcutReuseManifest/);
+  assert.match(server, /capcutReuseCaptionsMatch/);
+  assert.doesNotMatch(component, /Légendes détectées|capcut-reuse-(?:elements|captions?)-card/);
+  assert.match(component, /Copier l’identifiant de la copie/);
+  assert.match(component, /useConvertCapcutCaptionsMutation/);
+  assert.doesNotMatch(component, /manifestUrl|captionsUrl|startCapcutExport|downloadUrl/);
+});
+
+test("the reuse manifest keeps portable text while leaving proprietary templates intact", () => {
+  const plan = {
+    project: { draftId: "reuse", name: "reuse", appVersion: "", schemaVersion: 360000 },
+    duration: 2,
+    width: 1080,
+    height: 1920,
+    fps: 30,
+    videoSegments: [],
+    audioSegments: [],
+    textSegments: [
+      { trackIndex: 0, segmentIndex: 0, targetStart: 0, targetDuration: 1, value: "Normal", templateId: "", proprietary: false, automaticCaption: false, fontSize: 32, color: "#fff", textAlpha: 1, backgroundColor: "#000", backgroundAlpha: 0, borderColor: "#000", borderWidth: 0, x: 540, y: 960 },
+      { trackIndex: 0, segmentIndex: 1, targetStart: 1, targetDuration: 1, value: "Template", templateId: "template-1", proprietary: true, automaticCaption: false, fontSize: 32, color: "#fff", textAlpha: 1, backgroundColor: "#000", backgroundAlpha: 0, borderColor: "#000", borderWidth: 0, x: 540, y: 960 },
+    ],
+    automaticCaptionCount: 0,
+    sourcePaths: [],
+    missingSources: [],
+    blockers: ["Un modèle CapCut propriétaire est actif."],
+    warnings: [],
+    nonPortableElements: [{ kind: "text-template", group: "text_templates", id: "template-1", name: "Template", status: "left-intact", reason: "CapCut" }],
+    unknownElements: [],
+  };
+  const manifest = buildCapcutReuseManifest(plan);
+  assert.equal(manifest.counts.portable, 1);
+  assert.equal(manifest.portable[0].value, "Normal");
+  assert.equal(manifest.nonPortable[0].status, "left-intact");
+  assert.match(manifest.policy, /never modified/);
+});
+
+test("the reuse manifest fails closed for a future schema or material group", () => {
+  const plan = buildCapcutExportPlan({ version: 999999, duration: 1_000_000, materials: { future_magic: [{ id: "future-1" }] }, tracks: [] }, { draftId: "future", name: "future" });
+  const manifest = buildCapcutReuseManifest(plan);
+  assert.equal(manifest.status, "unknown");
+  assert.ok(manifest.unknown.some((entry) => entry.kind === "schema"));
+  assert.ok(manifest.unknown.some((entry) => entry.group === "future_magic"));
+  assert.equal(manifest.portable.length, 0);
+});
+
+test("the reuse manifest flags an unresolved timeline material instead of treating it as portable", () => {
+  const plan = buildCapcutExportPlan({
+    version: 360000,
+    duration: 1_000_000,
+    fps: 30,
+    canvas_config: { width: 1080, height: 1920 },
+    materials: { texts: [] },
+    tracks: [{ type: "text", segments: [{ material_id: "missing-text", target_timerange: { start: 0, duration: 1_000_000 } }] }],
+  }, { draftId: "missing", name: "missing" });
+  const manifest = buildCapcutReuseManifest(plan);
+  assert.equal(manifest.portable.length, 0);
+  assert.equal(manifest.status, "unknown");
+  assert.ok(manifest.unknown.some((entry) => entry.kind === "material-reference" && entry.group === "texts"));
+});
+
+test("the reuse manifest leaves known unsupported track types intact", () => {
+  const plan = buildCapcutExportPlan({
+    version: 360000,
+    duration: 1_000_000,
+    fps: 30,
+    canvas_config: { width: 1080, height: 1920 },
+    materials: {},
+    tracks: [{ type: "filter", segments: [{ target_timerange: { start: 0, duration: 1_000_000 } }] }],
+  }, { draftId: "filter", name: "filter" });
+  const manifest = buildCapcutReuseManifest(plan);
+  assert.equal(manifest.unknown.length, 0);
+  assert.ok(manifest.nonPortable.some((entry) => entry.kind === "track" && entry.group === "filter"));
+  assert.ok(manifest.warnings.some((warning) => /piste/i.test(warning)));
+});
+
+test("the exporter refuses approximation modes instead of replacing CapCut elements", () => {
+  const sourcePath = `${process.cwd()}\\package.json`;
+  const data = {
+    version: 360000,
+    duration: 1_000_000,
+    fps: 30,
+    canvas_config: { width: 1080, height: 1920 },
+    materials: {
+      videos: [{ id: "video-1", path: sourcePath }],
+      texts: [{ id: "text-1", content: JSON.stringify({ text: "LUCK" }), text_size: 30 }],
+      text_templates: [{
+        id: "template-1",
+        name: "Blue glow",
+        text_info_resources: [{
+          text_material_id: "text-1",
+          attach_info: { clip: { scale: { x: 3, y: 3 }, transform: { x: 0, y: 0 } } },
+          extra_material_refs: ["effect-1", "animation-1"],
+        }],
+      }],
+      effects: [{ id: "effect-1" }],
+      material_animations: [{ id: "animation-1", animations: [{ type: "in", duration: 1_000_000 }] }],
+    },
+    tracks: [
+      { type: "video", segments: [{ material_id: "video-1", target_timerange: { start: 0, duration: 1_000_000 }, source_timerange: { start: 0, duration: 1_000_000 } }] },
+      { type: "text", segments: [{ material_id: "template-1", target_timerange: { start: 0, duration: 1_000_000 }, extra_material_refs: ["effect-1", "animation-1"] }] },
+    ],
+  };
+  const strict = buildCapcutExportPlan(data, { draftId: "strict", name: "strict" }, { resolution: "720p", quality: "standard" });
+  assert.equal(strict.textSegments.length, 1);
+  assert.equal(strict.textSegments[0].value, "LUCK");
+  assert.equal(strict.textSegments[0].templateId, "template-1");
+  assert.equal(strict.textSegments[0].textMaterialId, "text-1");
+  assert.doesNotMatch(strict.warnings.join("\n"), /Texte 2\.1 est vide/i);
+  assert.ok(strict.blockers.some((message) => /propriétaire|effets visuels/i.test(message)));
+  assert.throws(
+    () => buildCapcutExportPlan(data, { draftId: "recovery", name: "recovery" }, { resolution: "720p", quality: "standard", mode: "recovery" }),
+    /mode de récupération approximatif est désactivé/i,
+  );
+});
+
+test("the plan identifies recognition-backed automatic captions as native-entitlement signals", () => {
+  const sourcePath = `${process.cwd()}\\package.json`;
+  const data = {
+    version: 360000,
+    duration: 1_000_000,
+    fps: 30,
+    canvas_config: { width: 1080, height: 1920 },
+    materials: {
+      videos: [{ id: "video-1", path: sourcePath }],
+      texts: [{ id: "caption-1", type: "subtitle", recognize_task_id: "recognition-task", content: JSON.stringify({ text: "salut" }) }],
+    },
+    tracks: [
+      { type: "video", segments: [{ material_id: "video-1", target_timerange: { start: 0, duration: 1_000_000 }, source_timerange: { start: 0, duration: 1_000_000 } }] },
+      { type: "text", segments: [{ material_id: "caption-1", target_timerange: { start: 0, duration: 1_000_000 } }] },
+    ],
+  };
+  const plan = buildCapcutExportPlan(data, { draftId: "captions", name: "captions" }, { resolution: "720p", quality: "standard" });
+  assert.equal(plan.automaticCaptionCount, 1);
+  assert.ok(plan.blockers.some((message) => /légende.*automatique.*reconnaissance/i.test(message)));
+});
+
+test("the free handoff keeps automatic-caption text and timing in a standard SRT", () => {
+  const srt = buildCapcutCaptionSrt({ textSegments: [
+    { value: "Bonjour", targetStart: 0.125, targetDuration: 0.875, automaticCaption: true, trackIndex: 1, segmentIndex: 0 },
+    { value: "Titre à exclure", targetStart: 1, targetDuration: 1, automaticCaption: false, trackIndex: 2, segmentIndex: 0 },
+    { value: "le monde", targetStart: 1.2, targetDuration: 0.8, automaticCaption: true, trackIndex: 1, segmentIndex: 1 },
+  ] });
+  assert.match(srt, /00:00:00,125 --> 00:00:01,000\nBonjour/);
+  assert.match(srt, /00:00:01,200 --> 00:00:02,000\nle monde/);
+  assert.doesNotMatch(srt, /Titre à exclure/);
 });
 
 test("the senior plan audit rejects overlaps and missing media before FFmpeg", () => {

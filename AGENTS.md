@@ -75,3 +75,9 @@
 24 - Ne pas importer Redux dans les routes serveur, routes API, services serveur, scripts vidéo, automatisations CapCut ou fonctions du domaine pur. Redux est une façade client ; les domaines restent testables et indépendants.
 
 25 - Après toute migration d’état, ajouter ou maintenir un test pour la sérialisation, la navigation, le hors-ligne, les conflits, les sauvegardes différées, l’invalidation RTK Query et l’isolation par `projectId`. Utiliser uniquement `pnpm` ou `bun` pour les validations et dépendances.
+
+## Décision de périmètre — 11 septembre 2026
+
+26 - La route `/studio` est déclarée en échec pour la suite du projet : ne plus y investir de temps ni ajouter de nouvelles fonctionnalités sur cette surface.
+27 - La route `/tools` devient la surface prioritaire et le point d’entrée de tout le travail à venir concernant les outils, l’automatisation vidéo et CapCut.
+28 - Cette décision est une décision de périmètre ; elle ne supprime pas `/studio` et ne modifie pas rétroactivement les données ou les projets CapCut existants.

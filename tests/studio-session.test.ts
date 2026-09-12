@@ -70,3 +70,10 @@ test("tools workspace has an independent dashboard URL and preserves CapCut iden
   assert.equal(toolsSearch(route), "?projectId=project-1&tool=speech&capcutDraftId=draft-1&capcutMediaId=media-1");
   assert.equal(toolsHref({ ...route, tool: "comparison", capcutDraftId: "", capcutMediaId: "" }), "/tools?projectId=project-1&tool=comparison");
 });
+
+test("Motion belongs to the tools workspace and legacy environment URLs are canonicalized", () => {
+  const route = parseStudioSearch("?environment=motion&projectId=motion-project");
+  assert.equal(route.environment, "tools");
+  assert.equal(route.tool, "motion");
+  assert.equal(toolsHref(route), "/tools?projectId=motion-project&tool=motion");
+});

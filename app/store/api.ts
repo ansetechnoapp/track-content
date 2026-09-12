@@ -9,6 +9,7 @@ import type { RightsStatus, StudioPlan, StudioProjectSummary } from "../domain/s
 import type { TrackChannelResponse } from "../features/tracking/api-client";
 import type { ChannelAuditResponse } from "../features/insights/api-client";
 import type { ReferenceComparison } from "../features/niches/niche-api";
+import type { ToolArtifact } from "../domain/tools-workspace";
 
 type ApiErrorPayload = { error?: string };
 
@@ -26,7 +27,10 @@ export const appApi = createApi({
     "StudioProjects",
     "StudioProject",
     "CapCutProjects",
+    "CapCutReuse",
     "NicheComparison",
+    "ToolsArtifacts",
+    "ToolsHealth",
   ],
   endpoints: (builder) => ({
     trackChannel: builder.mutation<TrackChannelResponse, string>({
@@ -162,14 +166,106 @@ export const appApi = createApi({
       }),
       providesTags: [{ type: "CapCutProjects", id: "LIST" }],
     }),
-    capcutExportPreflight: builder.query<CapCutExportPreflight, { draftId: string; resolution: CapCutExportResolution; quality: CapCutExportQuality }>({
-      query: ({ draftId, resolution, quality }) => ({
-        url: `http://127.0.0.1:8789/api/capcut/export/projects/${encodeURIComponent(draftId)}/preflight?resolution=${encodeURIComponent(resolution)}&quality=${encodeURIComponent(quality)}`,
+    capcutFrameAnimationProject: builder.query<FrameAnimationProjectReport, string>({
+      query: (draftId) => ({ url: `http://127.0.0.1:8789/api/capcut/frame-animation/projects/${encodeURIComponent(draftId)}`, cache: "no-store" }),
+      transformResponse: (payload: { report: FrameAnimationProjectReport }) => payload.report,
+      providesTags: (_result, _error, draftId) => [{ type: "CapCutProjects", id: draftId }],
+    }),
+    createFrameAnimationSession: builder.mutation<FrameAnimationSession, FrameAnimationSessionRequest>({
+      query: (body) => ({ url: "http://127.0.0.1:8789/api/capcut/frame-animation/sessions", method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      transformResponse: (payload: { session: FrameAnimationSession }) => payload.session,
+    }),
+    frameAnimationSession: builder.query<FrameAnimationSession, string>({
+      query: (sessionId) => ({ url: `http://127.0.0.1:8789/api/capcut/frame-animation/sessions/${encodeURIComponent(sessionId)}`, cache: "no-store" }),
+      transformResponse: (payload: { session: FrameAnimationSession }) => payload.session,
+    }),
+    renderFrameAnimation: builder.mutation<FrameAnimationRenderJob, { sessionId: string } & FrameAnimationRenderSettings>({
+      query: ({ sessionId, ...body }) => ({ url: `http://127.0.0.1:8789/api/capcut/frame-animation/sessions/${encodeURIComponent(sessionId)}/renders`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      transformResponse: (payload: { render: FrameAnimationRenderJob }) => payload.render,
+    }),
+    frameAnimationRender: builder.query<FrameAnimationRenderJob, string>({
+      query: (renderId) => ({ url: `http://127.0.0.1:8789/api/capcut/frame-animation/renders/${encodeURIComponent(renderId)}`, cache: "no-store" }),
+      transformResponse: (payload: { render: FrameAnimationRenderJob }) => payload.render,
+      providesTags: (_result, _error, renderId) => [{ type: "ToolsArtifacts", id: `frame-animation:${renderId}` }],
+    }),
+    insertFrameAnimation: builder.mutation<FrameAnimationInsertionResult, { renderId: string; outputTitle: string; insertAt?: number; replaceLinkedDraftId?: string }>({
+      query: ({ renderId, ...body }) => ({ url: `http://127.0.0.1:8789/api/capcut/frame-animation/renders/${encodeURIComponent(renderId)}/insert`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      transformResponse: (payload: { result: FrameAnimationInsertionResult }) => payload.result,
+      invalidatesTags: [{ type: "CapCutProjects", id: "LIST" }],
+    }),
+    capcutReuseReport: builder.query<CapCutReuseReport, string>({
+      query: (draftId) => ({
+        url: `http://127.0.0.1:8789/api/capcut/reuse/projects/${encodeURIComponent(draftId)}/report`,
+        cache: "no-store",
+      }),
+      transformResponse: (payload: { report: CapCutReuseReport }) => payload.report,
+      providesTags: (_result, _error, draftId) => [{ type: "CapCutReuse", id: draftId }],
+    }),
+    toolsArtifacts: builder.query<ToolArtifact[], { projectId?: string }>({
+      query: ({ projectId } = {}) => ({
+        url: "api/tools/artifacts" + (projectId ? "?projectId=" + encodeURIComponent(projectId) : ""),
+        cache: "no-store",
+      }),
+      transformResponse: (payload: { artifacts?: ToolArtifact[] }) => Array.isArray(payload.artifacts) ? payload.artifacts : [],
+      providesTags: (result, _error, arg) => result
+        ? [
+            ...result.map((artifact) => ({ type: "ToolsArtifacts" as const, id: artifact.artifactId })),
+            { type: "ToolsArtifacts" as const, id: "LIST:" + (arg.projectId || "quick") },
+          ]
+        : [{ type: "ToolsArtifacts" as const, id: "LIST:" + (arg.projectId || "quick") }],
+    }),
+    createToolsArtifact: builder.mutation<ToolArtifact, {
+      projectId?: string;
+      toolId: ToolArtifact["toolId"];
+      name: string;
+      kind: ToolArtifact["kind"];
+      mimeType: string;
+      data: unknown;
+      prompt?: string;
+      metadata?: ToolArtifact["metadata"];
+      artifactId?: string;
+    }>({
+      query: ({ projectId, ...body }) => ({
+        url: "api/tools/artifacts" + (projectId ? "?projectId=" + encodeURIComponent(projectId) : ""),
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+      transformResponse: (payload: { artifact: ToolArtifact }) => payload.artifact,
+      invalidatesTags: (_result, _error, arg) => [{ type: "ToolsArtifacts", id: "LIST:" + (arg.projectId || "quick") }],
+    }),
+    toolsHealth: builder.query<ToolsHealth, void>({
+      query: () => ({ url: "api/tools/health", cache: "no-store" }),
+      providesTags: ["ToolsHealth"],
+    }),
+    convertCapcutCaptions: builder.mutation<CapCutCaptionConversionResult, { draftId: string; outputTitle: string; operationId?: string }>({
+      query: ({ draftId, ...body }) => ({
+        url: `http://127.0.0.1:8789/api/capcut/caption-conversion/projects/${encodeURIComponent(draftId)}/apply`,
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+      transformResponse: (payload: { result: CapCutCaptionConversionResult }) => payload.result,
+      invalidatesTags: (_result, _error, arg) => [
+        { type: "CapCutProjects", id: "LIST" },
+        { type: "CapCutReuse", id: arg.draftId },
+      ],
+    }),
+    capcutExportPreflight: builder.query<CapCutExportPreflight, { draftId: string; resolution: CapCutExportResolution; quality: CapCutExportQuality; mode: CapCutExportMode }>({
+      query: ({ draftId, resolution, quality, mode }) => ({
+        url: `http://127.0.0.1:8789/api/capcut/export/projects/${encodeURIComponent(draftId)}/preflight?resolution=${encodeURIComponent(resolution)}&quality=${encodeURIComponent(quality)}&mode=${encodeURIComponent(mode)}`,
         cache: "no-store",
       }),
       transformResponse: (payload: { preflight: CapCutExportPreflight }) => payload.preflight,
     }),
-    startCapcutExport: builder.mutation<CapCutExportJob, { draftId: string; resolution: CapCutExportResolution; quality: CapCutExportQuality; rightsConfirmed: boolean }>({
+    capcutExportLatest: builder.query<CapCutExportJob | null, { draftId: string; resolution: CapCutExportResolution; quality: CapCutExportQuality; mode: CapCutExportMode }>({
+      query: ({ draftId, resolution, quality, mode }) => ({
+        url: `http://127.0.0.1:8789/api/capcut/export/projects/${encodeURIComponent(draftId)}/jobs/latest?resolution=${encodeURIComponent(resolution)}&quality=${encodeURIComponent(quality)}&mode=${encodeURIComponent(mode)}`,
+        cache: "no-store",
+      }),
+      transformResponse: (payload: { job: CapCutExportJob | null }) => payload.job || null,
+    }),
+    startCapcutExport: builder.mutation<CapCutExportJob, { draftId: string; resolution: CapCutExportResolution; quality: CapCutExportQuality; mode: CapCutExportMode; rightsConfirmed: boolean }>({
       query: ({ draftId, ...body }) => ({
         url: `http://127.0.0.1:8789/api/capcut/export/projects/${encodeURIComponent(draftId)}/jobs`,
         method: "POST",
@@ -226,7 +322,19 @@ export const {
   useStudioProjectsQuery,
   useStudioProjectQuery,
   useCapcutProjectsQuery,
+  useCapcutFrameAnimationProjectQuery,
+  useCreateFrameAnimationSessionMutation,
+  useFrameAnimationSessionQuery,
+  useRenderFrameAnimationMutation,
+  useFrameAnimationRenderQuery,
+  useInsertFrameAnimationMutation,
+  useCapcutReuseReportQuery,
+  useToolsArtifactsQuery,
+  useCreateToolsArtifactMutation,
+  useToolsHealthQuery,
+  useConvertCapcutCaptionsMutation,
   useCapcutExportPreflightQuery,
+  useCapcutExportLatestQuery,
   useStartCapcutExportMutation,
   useCapcutExportJobQuery,
   useCancelCapcutExportMutation,
@@ -252,8 +360,277 @@ export type CapCutInventory = {
   checkedAt: string;
 };
 
+export type FrameAnimationOccurrence = {
+  materialId: string;
+  trackId: string;
+  trackIndex: number;
+  segmentIndex: number;
+  sourceStart: number;
+  sourceDuration: number;
+  targetStart: number;
+  targetDuration: number;
+  speed: number;
+  reverse: boolean;
+  visible: boolean;
+  transform: { scaleX: number; scaleY: number; x: number; y: number; rotation: number; opacity: number; flipX: boolean; flipY: boolean };
+  warnings: string[];
+};
+
+export type FrameAnimationMedia = {
+  mediaId: string;
+  name: string;
+  fileName: string;
+  path: string;
+  available: boolean;
+  readable: boolean;
+  duration: number;
+  width: number;
+  height: number;
+  occurrenceCount: number;
+  occurrences: FrameAnimationOccurrence[];
+  blockers: string[];
+  warnings: string[];
+};
+
+export type FrameAnimationProjectReport = {
+  draftId: string;
+  name: string;
+  projectPath: string;
+  duration: number;
+  fps: number;
+  width: number;
+  height: number;
+  media: FrameAnimationMedia[];
+  blockers: string[];
+  warnings: string[];
+  checkedAt: string;
+};
+
+export type FrameAnimationTemplatePayload = {
+  version: 1;
+  id: string;
+  name: string;
+  layout: string;
+  order: string;
+  motion: string;
+  transition: string;
+  intensity: number;
+  background: string;
+  accent: string;
+  gap: number;
+  heroCount: number;
+};
+
+export type FrameAnimationSessionRequest = {
+  draftId: string;
+  mediaIds: string[];
+  mode: "single" | "multi" | "batch";
+  captureCount?: number;
+  captureDensity?: "auto" | "manual";
+  duration: number;
+  audio: boolean;
+  template: FrameAnimationTemplatePayload;
+};
+
+export type FrameAnimationCapture = {
+  frameId: string;
+  mediaId: string;
+  index: number;
+  timestamp: number;
+  sourceTimestamp: number;
+  url: string;
+  fileName: string;
+};
+
+export type FrameAnimationSession = {
+  sessionId: string;
+  draftId: string;
+  mode: "single" | "multi" | "batch";
+  captureCount: number;
+  duration: number;
+  audio: boolean;
+  template: FrameAnimationTemplatePayload;
+  captures: FrameAnimationCapture[];
+  mediaIds: string[];
+  status: "queued" | "capturing" | "ready" | "failed";
+  progress: number;
+  error: string;
+  createdAt: string;
+};
+
+export type FrameAnimationRenderSettings = {
+  outputTitle?: string;
+  insertAt?: number;
+  /** Snapshot of the editor template at render time; avoids a stale session template. */
+  template?: FrameAnimationTemplatePayload;
+};
+
+export type FrameAnimationRenderJob = {
+  renderId: string;
+  sessionId: string;
+  status: "queued" | "rendering" | "completed" | "failed";
+  progress: number;
+  duration: number;
+  outputs: Array<{ mediaId: string; fileName: string; duration: number; previewUrl: string; downloadUrl: string }>;
+  fileName: string;
+  previewUrl: string;
+  downloadUrl: string;
+  error: string;
+  createdAt: string;
+};
+
+export type FrameAnimationInsertionResult = {
+  safeCopy: boolean;
+  source: { draftId: string; name: string; projectPath: string };
+  copy: { draftId: string; name: string; projectPath: string };
+  inserted: Array<{ fileName: string; start: number; duration: number }>;
+  audit: { originalUnchanged: boolean; mirrorsInSync: boolean };
+};
+
+export type ToolsHealthService = {
+  id: string;
+  label: string;
+  ready: boolean;
+  detail: string;
+  activeJobs: number;
+};
+
+export type ToolsHealth = {
+  services: ToolsHealthService[];
+  ready: boolean;
+  checkedAt: string;
+};
+
+export type CapCutReuseStatus = "ready" | "partial" | "unknown" | "invalid";
+
+export type CapCutReuseSource = {
+  name: string;
+  path: string;
+  available: boolean;
+  readable: boolean;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  duration: number;
+  width: number;
+  height: number;
+  fps: number;
+};
+
+export type CapCutReusePortableEntry = {
+  kind: "video-segment" | "audio-segment" | "automatic-caption" | "text";
+  trackIndex: number;
+  segmentIndex: number;
+  targetStart: number;
+  targetDuration: number;
+  value?: string;
+  source?: CapCutReuseSource;
+  style?: {
+    fontSize: number;
+    color: string;
+    textAlpha: number;
+    backgroundColor: string;
+    backgroundAlpha: number;
+    borderColor: string;
+    borderWidth: number;
+    x: number;
+    y: number;
+  };
+  automaticCaption?: boolean;
+  templateId?: string | null;
+  sourceStart?: number;
+  sourceDuration?: number;
+  speed?: number;
+  volume?: number;
+  transform?: Record<string, number | boolean>;
+};
+
+export type CapCutReuseNonPortableEntry = {
+  kind: string;
+  group: string;
+  id: string;
+  name: string;
+  status: "left-intact";
+  reason: string;
+};
+
+export type CapCutReuseUnknownEntry = {
+  kind: string;
+  group?: string;
+  count?: number;
+  trackIndex?: number;
+  segmentIndex?: number;
+  materialId?: string;
+  id?: string;
+  version?: number;
+  expected?: number;
+  type?: string;
+  status: "unknown";
+};
+
+export type CapCutReuseReport = {
+  manifestVersion: number;
+  generatedAt: string;
+  status: CapCutReuseStatus;
+  sourceFingerprint: string;
+  project: {
+    draftId: string;
+    name: string;
+    appVersion: string;
+    schemaVersion: number;
+    duration: number;
+    fps: number;
+    width: number;
+    height: number;
+  };
+  counts: {
+    portable: number;
+    videoSegments: number;
+    audioSegments: number;
+    textSegments: number;
+    automaticCaptions: number;
+    nonPortable: number;
+    unknown: number;
+    sourceFiles: number;
+  };
+  portable: CapCutReusePortableEntry[];
+  nonPortable: CapCutReuseNonPortableEntry[];
+  unknown: CapCutReuseUnknownEntry[];
+  blockers: string[];
+  warnings: string[];
+  policy: string;
+};
+
+export type CapCutCaptionConversionResult = {
+  operationId: string;
+  safeCopy: boolean;
+  source: {
+    draftId: string;
+    name: string;
+    projectPath: string;
+    fingerprint: string;
+  };
+  copy: {
+    draftId: string;
+    name: string;
+    projectPath: string;
+    fingerprint: string;
+  };
+  conversion: {
+    timelineCount: number;
+    captionMaterialCount: number;
+    captionSegmentCount: number;
+    audit: {
+      ok: boolean;
+      mirrorsInSync: boolean;
+      automaticCaptionsRemaining: number;
+      changedFields: string[];
+    };
+  };
+};
+
 export type CapCutExportResolution = "1080p" | "720p";
 export type CapCutExportQuality = "standard" | "high";
+export type CapCutExportMode = "strict";
 
 export type CapCutExportAuditCheck = {
   name: string;
@@ -294,6 +671,8 @@ export type CapCutExportPreflight = {
   appVersion: string;
   schemaVersion: number;
   fingerprint: string;
+  mode: CapCutExportMode;
+  fidelity: "strict-compatible" | "exact-engine-required";
   ready: boolean;
   resolution: CapCutExportResolution;
   quality: CapCutExportQuality;
@@ -305,9 +684,11 @@ export type CapCutExportPreflight = {
     videoSegments: number;
     audioSegments: number;
     textSegments: number;
+    automaticCaptions: number;
     sourceFiles: number;
   };
   supportedFeatures: string[];
+  unsupportedFeatures: string[];
   sources: Array<{ name: string; kind: "video" | "audio"; available: boolean; readable?: boolean; hasVideo?: boolean; hasAudio: boolean; duration?: number; width?: number; height?: number; fps?: number }>;
   blockers: string[];
   warnings: string[];
@@ -325,6 +706,8 @@ export type CapCutExportJob = {
   progress: number;
   resolution: CapCutExportResolution;
   quality: CapCutExportQuality;
+  mode: CapCutExportMode;
+  fidelity: "strict-compatible";
   width: number;
   height: number;
   fps: number;

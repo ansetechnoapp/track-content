@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default async function V2MotionPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
-  return redirectLegacy("motion", searchParams);
+  return redirectLegacy("tools", searchParams, { tool: "motion" });
 }

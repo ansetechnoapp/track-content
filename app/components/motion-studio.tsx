@@ -2,9 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
+import { createToolRun } from "../domain/tools-workspace";
+import { useCreateToolsArtifactMutation } from "../store/api";
 import { StudioContextBarSurface } from "./studio-context-bar";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { motionSnapshotChanged, motionSnapshotHydrateRequested, selectMotionSnapshot } from "../store/motion-slice";
+import { toolRunUpserted } from "../store/tools-slice";
 import type {
   MotionAnimationMode,
   MotionBackgroundMode,
@@ -370,6 +373,7 @@ export default function MotionStudio({
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioName, setAudioName] = useState<string | null>(null);
   const dispatch = useAppDispatch();
+  const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const storedSnapshot = useAppSelector((state) => selectMotionSnapshot(state, projectId));
   const storageReadyRef = useRef(false);
   const hydratedProjectRef = useRef("");
@@ -646,6 +650,26 @@ export default function MotionStudio({
       exportedAt: new Date().toISOString(),
     };
     downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), "motion-studio-projet.json");
+    const operation = createToolRun(
+      "motion",
+      { projectId: projectId || undefined, mode: projectId ? "project" : "quick" },
+      [selectedKey, videoName || "", audioName || ""],
+      { action: "export-configuration", format, duration },
+    );
+    dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
+    void createToolsArtifact({
+      projectId: projectId || undefined,
+      toolId: "motion",
+      name: "motion-studio-projet.json",
+      kind: "json",
+      mimeType: "application/json",
+      data: payload,
+      prompt: typeof payload.prompt === "string" ? payload.prompt : undefined,
+      metadata: { action: "export-configuration", sequence: selectedSequence.title, format },
+      artifactId: operation.operationId + "-result",
+    }).unwrap()
+      .then((artifact) => dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true }, updatedAt: new Date().toISOString() })))
+      .catch(() => dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { persisted: false }, nextAction: "Conserver le fichier de configuration téléchargé.", updatedAt: new Date().toISOString() })));
     setMessage("Configuration .json exportée localement");
   }
 
@@ -796,7 +820,7 @@ export default function MotionStudio({
 
   return <section className={`motion-studio ${embedded ? "motion-studio-embedded" : ""}`} aria-label="Motion Studio" style={{ "--motion-font": `'${font}', Arial, sans-serif` } as CSSProperties}>
     {embedded ? (
-      <StudioContextBarSurface surface="motion">
+      <StudioContextBarSurface surface="tool:motion">
         <span className="studio-contextbar-label"><small>SÉQUENCE ACTIVE</small><strong>{hasActiveSequence ? selectedSequence.title : "Aucune séquence"}</strong></span>
         <button type="button" className="studio-contextbar-action" onClick={activateHousePro}><span>5 s</span> Preset pro</button>
         <button type="button" className={`studio-contextbar-action ${activeTab === "montage" ? "is-selected" : ""}`} onClick={() => setActiveTab((current) => current === "montage" ? "editor" : "montage")}>Montage · {montage.length}</button>
@@ -814,7 +838,7 @@ export default function MotionStudio({
       </StudioContextBarSurface>
     ) : null}
     <header className={`motion-appbar ${embedded ? "motion-appbar-embedded" : ""}`}>
-      {!embedded ? <div className="motion-wordmark"><Link href="/v2" className="motion-back-button">← V2</Link><span className="motion-logo">✦</span><div><strong>Motion Studio</strong><small>Design System</small></div></div> : <div className="motion-embedded-label"><span className="motion-logo">✦</span><strong>Motion workspace</strong><small>Configuration locale · liée au projet actif</small></div>}
+      {!embedded ? <div className="motion-wordmark"><Link href="/tools" className="motion-back-button">← Outils</Link><span className="motion-logo">✦</span><div><strong>Motion Studio</strong><small>Design System</small></div></div> : <div className="motion-embedded-label"><span className="motion-logo">✦</span><strong>Motion workspace</strong><small>Configuration locale · liée au projet actif</small></div>}
       <div className="motion-project-title"><strong>{hasActiveSequence ? selectedSequence.title : "Aucune séquence active"}</strong><small>{hasActiveSequence ? "Autosauvegarde locale · il y a quelques secondes" : "La bibliothèque est prête pour ce projet"}</small></div>
       <div className="motion-app-actions"><button type="button" className="motion-pro-button" onClick={activateHousePro}><span>5 s</span>Preset pro</button><button type="button" className="motion-add-montage-button" onClick={() => addToMontage()}>+ Montage</button><button type="button" className={`motion-top-montage-button ${activeTab === "montage" ? "active" : ""}`} onClick={() => setActiveTab((current) => current === "montage" ? "editor" : "montage")}>Montage <span>{montage.length}</span></button><div className="motion-format-tabs" aria-label="Format de sortie">{FORMATS.map((option) => <button type="button" className={format === option.value ? "active" : ""} key={option.value} onClick={() => setFormat(option.value)}>{option.label}</button>)}</div><button type="button" className="motion-preview-button" onClick={preview}>{isPlaying ? "Lecture…" : "Prévisualiser"}<span>▶</span></button><span className="motion-local-pill"><i /> LOCAL</span><label className="motion-ghost-button motion-import-label">Importer / exporter<input type="file" accept="application/json,.json" onChange={importConfiguration} /></label><button type="button" className="motion-export-button" onClick={() => void exportWebM()} disabled={exporting}>{exporting ? "Export…" : "Exporter"}<span>↗</span></button></div>
     </header>

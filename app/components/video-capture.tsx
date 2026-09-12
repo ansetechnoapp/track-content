@@ -2,6 +2,10 @@
 
 import type { ChangeEvent, FormEvent } from "react";
 import { useState } from "react";
+import { createToolRun, type ToolRun } from "../domain/tools-workspace";
+import { useAppDispatch } from "../store/hooks";
+import { mediaAssetUpserted, toolRunUpserted } from "../store/tools-slice";
+import { useCreateToolsArtifactMutation, useToolsArtifactsQuery } from "../store/api";
 import { StudioContextBarSurface } from "./studio-context-bar";
 
 type CaptureMode = "interval" | "scene";
@@ -43,13 +47,17 @@ type VideoCaptureProps = {
   sourceFile?: File | null;
   sourceUrl?: string | null;
   sourceName?: string | null;
+  projectId?: string;
   embedded?: boolean;
 };
 
 const MAX_FILE_SIZE = 250 * 1024 * 1024;
 const AI_BATCH_LIMIT = 9;
 
-export default function VideoCapture({ sourceFile = null, sourceUrl = null, sourceName = null, embedded = false }: VideoCaptureProps = {}) {
+export default function VideoCapture({ sourceFile = null, sourceUrl = null, sourceName = null, projectId = "", embedded = false }: VideoCaptureProps = {}) {
+  const dispatch = useAppDispatch();
+  const [createToolsArtifact] = useCreateToolsArtifactMutation();
+  const { data: storedArtifacts = [] } = useToolsArtifactsQuery({ projectId: projectId || undefined });
   const [localFile, setLocalFile] = useState<File | null>(null);
   const [mode, setMode] = useState<CaptureMode>("interval");
   const [intervalSeconds, setIntervalSeconds] = useState("2");
@@ -57,6 +65,7 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
   const [result, setResult] = useState<ContactSheetResult | null>(null);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [artifactSaveError, setArtifactSaveError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const activeFile = localFile || sourceFile;
@@ -66,6 +75,7 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
     setLocalFile(event.target.files?.[0] ?? null);
     setResult(null);
     setError(null);
+    setArtifactSaveError(null);
   }
 
   async function resolveSourceFile(): Promise<File> {
@@ -82,13 +92,61 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
     event?.preventDefault();
     setProcessing(true);
     setError(null);
+    setArtifactSaveError(null);
     setResult(null);
+    let operation: ToolRun | null = null;
     try {
       const file = await resolveSourceFile();
       if (file.size > MAX_FILE_SIZE) throw new Error("La vidéo doit faire moins de 250 Mo.");
       const interval = Number(intervalSeconds);
       if (mode === "interval" && (!Number.isFinite(interval) || interval < 0.1 || interval > 300)) {
         throw new Error("L’intervalle doit être compris entre 0,1 et 300 secondes.");
+      }
+      const fingerprint = sourceFingerprint(file);
+      operation = createToolRun(
+        "captures",
+        { projectId: projectId || undefined, mode: projectId ? "project" : "quick" },
+        [fingerprint],
+        { mode, intervalSeconds: interval, capturesPerSheet },
+      );
+      const assetId = "asset-" + operation.operationId;
+      const now = new Date().toISOString();
+      const asset = {
+        assetId,
+        projectId: projectId || undefined,
+        name: file.name,
+        kind: "video" as const,
+        fingerprint,
+        metadata: { size: file.size, lastModified: file.lastModified, source: "browser-upload" },
+        storageRef: "browser-upload",
+        derivedAssetIds: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      operation = { ...operation, inputAssetIds: [assetId], status: "running", updatedAt: now };
+      dispatch(mediaAssetUpserted(asset));
+      dispatch(toolRunUpserted(operation));
+
+      const cachedArtifact = storedArtifacts.find((artifact) => artifact.toolId === "captures"
+        && artifact.metadata.sourceFingerprint === fingerprint
+        && artifact.metadata.mode === mode
+        && Number(artifact.metadata.intervalSeconds || 0) === interval
+        && Number(artifact.metadata.capturesPerSheet || 0) === capturesPerSheet);
+      const cachedResult = cachedArtifact?.data && typeof cachedArtifact.data === "object" && !Array.isArray(cachedArtifact.data)
+        && Array.isArray((cachedArtifact.data as { sheets?: unknown }).sheets)
+        ? cachedArtifact.data as ContactSheetResult
+        : null;
+      if (cachedResult && cachedArtifact) {
+        setResult(cachedResult);
+        dispatch(toolRunUpserted({
+          ...operation,
+          status: "completed",
+          outputIds: [cachedArtifact.artifactId],
+          proof: { captureCount: cachedResult.captureCount, sheetCount: cachedResult.sheetCount, cached: true, persisted: true },
+          nextAction: "Résultat repris depuis le cache local.",
+          updatedAt: new Date().toISOString(),
+        }));
+        return;
       }
 
       const formData = new FormData();
@@ -101,8 +159,48 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
       const payload = await response.json() as ContactSheetResult & { error?: string };
       if (!response.ok) throw new Error(payload.error || "La création des captures a échoué.");
       setResult(payload);
+      try {
+        const artifact = await createToolsArtifact({
+          projectId: projectId || undefined,
+          toolId: "captures",
+          name: "captures-" + safeFileStem(file.name) + ".json",
+          kind: "report",
+          mimeType: "application/json",
+          data: payload,
+          prompt: payload.aiPrompt,
+          metadata: {
+            sourceName: file.name,
+            sourceFingerprint: fingerprint,
+            mode,
+            intervalSeconds: interval,
+            capturesPerSheet,
+            captureCount: payload.captureCount,
+            sheetCount: payload.sheetCount,
+            durationSeconds: payload.durationSeconds,
+          },
+          artifactId: operation.operationId + "-result",
+        }).unwrap();
+        dispatch(toolRunUpserted({
+          ...operation,
+          status: "completed",
+          outputIds: [artifact.artifactId],
+          proof: { captureCount: payload.captureCount, sheetCount: payload.sheetCount, persisted: true },
+          updatedAt: new Date().toISOString(),
+        }));
+      } catch {
+        setArtifactSaveError("Les planches sont prêtes, mais leur enregistrement local a échoué. Télécharge-les avant de fermer cette page.");
+        dispatch(toolRunUpserted({
+          ...operation,
+          status: "completed",
+          proof: { captureCount: payload.captureCount, sheetCount: payload.sheetCount, persisted: false },
+          nextAction: "Télécharger les planches et relancer l’enregistrement local.",
+          updatedAt: new Date().toISOString(),
+        }));
+      }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "La création des captures a échoué.");
+      const message = reason instanceof Error ? reason.message : "La création des captures a échoué.";
+      setError(message);
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, updatedAt: new Date().toISOString() }));
     } finally {
       setProcessing(false);
     }
@@ -170,7 +268,8 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
 
         <button className="primary-button video-capture-submit" type="submit" disabled={processing || (!activeFile && !sourceUrl)}>{processing ? "Analyse locale en cours…" : "Créer les planches IA"}</button>
         {error ? <div className="workspace-error" role="alert">{error}</div> : null}
-        <p className="video-capture-footnote">Les fichiers temporaires sont supprimés après génération. Le résultat reste dans le navigateur jusqu’à sa fermeture.</p>
+        <p className="video-capture-footnote">Le rush est traité localement. Les planches et le brief sont enregistrés dans le centre de résultats de ce dossier.</p>
+        {artifactSaveError ? <p className="workspace-error" role="alert">{artifactSaveError}</p> : null}
       </form>
 
       <div className="video-capture-preview-column">
@@ -198,6 +297,14 @@ function CaptureResult({ result, copied, onCopyPrompt }: { result: ContactSheetR
     </article>)}</div>
     <details className="video-capture-prompt-preview"><summary>Voir les consignes éditoriales envoyées à l’IA</summary><pre>{result.aiPrompt}</pre></details>
   </div>;
+}
+
+function sourceFingerprint(file: File): string {
+  return "file:" + file.name + ":" + file.size + ":" + file.lastModified;
+}
+
+function safeFileStem(name: string): string {
+  return (name.replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "rush").slice(0, 80);
 }
 
 function textDataUrl(value: string): string {

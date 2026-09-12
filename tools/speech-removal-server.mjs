@@ -26,11 +26,17 @@ import { buildTtsToneFilter, edgeTtsProsodyArgs, resolveTtsSettings } from "./tt
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
 import { buildWordSrt, validateWordCues, wordTimingAudit } from "./word-subtitles.mjs";
 import { applyCapcutVoiceSync, preflightCapcutVoiceSync } from "./capcut-voice-sync-service.mjs";
+import { applyCapcutCaptionConversion, preflightCapcutCaptionConversion } from "./capcut-caption-conversion-service.mjs";
+import { createFrameAnimationSession, createFrameAnimationRender, getFrameAnimationRender, getFrameAnimationSession, hydrateFrameAnimationJobs, inspectFrameAnimationProject, insertFrameAnimationRender, readFrameAnimationFrame, readFrameAnimationOutput } from "./capcut-frame-animation-service.mjs";
 import {
   cancelCapcutExport,
   CapcutExportError,
   getCapcutExportFile,
+  getCapcutCaptionHandoff,
+  getCapcutReuseManifest,
+  preflightCapcutReuse,
   getCapcutExportJob,
+  getLatestCapcutExportJob,
   preflightCapcutExport,
   startCapcutExport,
 } from "./capcut-export-service.mjs";
@@ -372,6 +378,13 @@ function legacySpeechMigrationResponse() {
   return Response.json({
     error: "Les espaces speech autonomes ont été supprimés. Utilisez la bibliothèque CapCut réelle.",
     code: "CAPCUT_MIGRATION_REQUIRED",
+  }, { status: 410 });
+}
+
+function capcutExportMigrationResponse() {
+  return Response.json({
+    error: "L’export MP4 CapCut a été retiré. Utilisez le rapport de réutilisation, le manifeste JSON ou le SRT.",
+    code: "CAPCUT_REUSE_REQUIRED",
   }, { status: 410 });
 }
 
@@ -3322,11 +3335,128 @@ async function capcutExportPreflight(requestUrl, draftId) {
     const preflight = await preflightCapcutExport(decodeURIComponent(draftId), {
       resolution: requestUrl.searchParams.get("resolution") || "1080p",
       quality: requestUrl.searchParams.get("quality") || "standard",
+      mode: requestUrl.searchParams.get("mode") || "strict",
     });
     return Response.json({ preflight }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     throw new HttpError(
       error instanceof Error ? error.message : "Le pré-contrôle de l’export CapCut a échoué.",
+      error instanceof CapcutExportError ? error.status : 500,
+    );
+  }
+}
+
+async function capcutReuseReport(draftId) {
+  try {
+    const report = await preflightCapcutReuse(decodeURIComponent(draftId));
+    return Response.json({ report }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    throw new HttpError(
+      error instanceof Error ? error.message : "L’analyse de réutilisation CapCut a échoué.",
+      error instanceof CapcutExportError ? error.status : 500,
+    );
+  }
+}
+
+async function capcutCaptionConversionPreflight(draftId) {
+  try {
+    const preflight = await preflightCapcutCaptionConversion(decodeURIComponent(draftId));
+    return Response.json({ preflight }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    throw new HttpError(
+      error instanceof Error ? error.message : "Le pré-contrôle des légendes CapCut a échoué.",
+      409,
+    );
+  }
+}
+
+async function capcutCaptionConversionApply(request, draftId) {
+  let payload;
+  try { payload = await request.json(); } catch { throw new HttpError("La demande de conversion CapCut est invalide.", 400); }
+  try {
+    const result = await applyCapcutCaptionConversion({
+      draftId: decodeURIComponent(draftId),
+      outputTitle: String(payload?.outputTitle || ""),
+      operationId: String(payload?.operationId || ""),
+    });
+    await appendCapcutControlHistory({
+      type: "caption-conversion",
+      status: "verified",
+      projectPath: result.copy.projectPath,
+      draftId: result.copy.draftId,
+      sourceDraftId: result.source.draftId,
+      operationId: result.operationId,
+      captionSegmentCount: result.conversion.captionSegmentCount,
+      safeCopy: true,
+    });
+    return Response.json({ result }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    throw new HttpError(
+      error instanceof Error ? error.message : "La conversion des légendes CapCut a échoué.",
+      409,
+    );
+  }
+}
+
+async function serveCapcutReuseManifest(draftId) {
+  try {
+    const handoff = await getCapcutReuseManifest(decodeURIComponent(draftId));
+    const fileName = `${String(handoff.name || "projet-capcut")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9_-]+/gi, "-")
+      .replace(/^-+|-+$/g, "") || "projet-capcut"}-manifeste.json`;
+    return new Response(handoff.json, {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${fileName}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (error) {
+    throw new HttpError(
+      error instanceof Error ? error.message : "Le manifeste CapCut est indisponible.",
+      error instanceof CapcutExportError ? error.status : 500,
+    );
+  }
+}
+
+async function serveCapcutCaptionHandoff(draftId) {
+  try {
+    const handoff = await getCapcutCaptionHandoff(decodeURIComponent(draftId));
+    const fileName = `${String(handoff.name || "projet-capcut")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9_-]+/gi, "-")
+      .replace(/^-+|-+$/g, "") || "projet-capcut"}-sous-titres.srt`;
+    return new Response(handoff.srt, {
+      headers: {
+        "Content-Type": "application/x-subrip; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${fileName}"`,
+        "Cache-Control": "no-store",
+        "X-CapCut-Caption-Count": String(handoff.captionCount),
+        "X-CapCut-Handoff-Warning": encodeURIComponent(handoff.warning),
+      },
+    });
+  } catch (error) {
+    throw new HttpError(
+      error instanceof Error ? error.message : "Le fichier SRT local est indisponible.",
+      error instanceof CapcutExportError ? error.status : 500,
+    );
+  }
+}
+
+async function capcutExportLatest(requestUrl, draftId) {
+  try {
+    const job = await getLatestCapcutExportJob(decodeURIComponent(draftId), {
+      resolution: requestUrl.searchParams.get("resolution") || "1080p",
+      quality: requestUrl.searchParams.get("quality") || "standard",
+      mode: requestUrl.searchParams.get("mode") || "strict",
+    });
+    return Response.json({ job }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    throw new HttpError(
+      error instanceof Error ? error.message : "Le dernier export CapCut est indisponible.",
       error instanceof CapcutExportError ? error.status : 500,
     );
   }
@@ -3339,6 +3469,7 @@ async function capcutExportStart(request, draftId) {
     const job = await startCapcutExport(decodeURIComponent(draftId), {
       resolution: String(payload?.resolution || "1080p"),
       quality: String(payload?.quality || "standard"),
+      mode: String(payload?.mode || "strict"),
       rightsConfirmed: payload?.rightsConfirmed === true,
     });
     return Response.json({ job }, { status: job.status === "queued" ? 202 : 200, headers: { "Cache-Control": "no-store" } });
@@ -3498,6 +3629,37 @@ class HttpError extends Error {
   constructor(message, status, details = null) { super(message); this.status = status; this.details = details; }
 }
 
+async function frameAnimationGuard(task) {
+  try { return await task(); } catch (error) {
+    if (error instanceof HttpError) throw error;
+    const message = error instanceof Error ? error.message : "Le traitement d’animation a échoué.";
+    // Service errors caused by the submitted draft/media/template are client
+    // errors, not opaque HTTP 500 responses. Keep actual FFmpeg/programming
+    // failures as 500 so they remain diagnosable in the server log.
+    if (/FFmpeg a échoué|ReferenceError|TypeError|SyntaxError|ENOENT|spawn/i.test(message)) throw error;
+    const status = /introuvable|illisible|n'est plus disponible|source.*disponible/i.test(message) ? 404 : 422;
+    throw new HttpError(message, status);
+  }
+}
+
+async function serveFrameAnimationFrame(sessionId, frameId, method = "GET") {
+  const file = await readFrameAnimationFrame(sessionId, frameId);
+  if (!file) return Response.json({ error: "Capture introuvable." }, { status: 404 });
+  const stream = Readable.toWeb(createReadStream(file.filePath));
+  const headers = { "Content-Type": file.contentType, "Cache-Control": "no-store" };
+  if (method === "HEAD") return new Response(null, { headers });
+  return new Response(stream, { headers });
+}
+
+async function serveFrameAnimationOutput(renderId, fileName, method = "GET") {
+  const file = await readFrameAnimationOutput(renderId, fileName);
+  if (!file) return Response.json({ error: "Vidéo générée introuvable." }, { status: 404 });
+  const stream = Readable.toWeb(createReadStream(file.filePath));
+  const headers = { "Content-Type": file.contentType, "Content-Disposition": `inline; filename="${file.fileName.replace(/"/g, "")}"`, "Cache-Control": "no-store" };
+  if (method === "HEAD") return new Response(null, { headers });
+  return new Response(stream, { headers });
+}
+
 const server = createServer(async (request, response) => {
   if (!isAllowedOrigin(request.headers)) {
     response.writeHead(403, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "GET, POST, DELETE, OPTIONS") });
@@ -3524,10 +3686,26 @@ const server = createServer(async (request, response) => {
     const capcutSpeechProjectMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/speech(?:\/(source))?$/);
     const capcutSpeechActionMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/speech\/(state|preflight|apply|restore|prepare-copy)$/);
     const capcutVoiceSyncActionMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/voice-sync\/(preflight|apply)$/);
+    const capcutCaptionConversionPreflightMatch = pathname.match(/^\/api\/capcut\/caption-conversion\/projects\/([^/]+)\/preflight$/);
+    const capcutCaptionConversionApplyMatch = pathname.match(/^\/api\/capcut\/caption-conversion\/projects\/([^/]+)\/apply$/);
+    const frameAnimationProjectMatch = pathname.match(/^\/api\/capcut\/frame-animation\/projects\/([^/]+)$/);
+    const frameAnimationSessionMatch = pathname.match(/^\/api\/capcut\/frame-animation\/sessions\/([^/]+)$/);
+    const frameAnimationSessionCreateMatch = pathname === "/api/capcut/frame-animation/sessions";
+    const frameAnimationFrameMatch = pathname.match(/^\/api\/capcut\/frame-animation\/sessions\/([^/]+)\/frames\/([^/]+)$/);
+    const frameAnimationRenderCreateMatch = pathname.match(/^\/api\/capcut\/frame-animation\/sessions\/([^/]+)\/renders$/);
+    const frameAnimationRenderMatch = pathname.match(/^\/api\/capcut\/frame-animation\/renders\/([^/]+)$/);
+    const frameAnimationInsertMatch = pathname.match(/^\/api\/capcut\/frame-animation\/renders\/([^/]+)\/insert$/);
+    const frameAnimationOutputMatch = pathname.match(/^\/api\/capcut\/frame-animation\/renders\/([^/]+)\/output$/);
     const capcutExportPreflightMatch = pathname.match(/^\/api\/capcut\/export\/projects\/([^/]+)\/preflight$/);
+    const capcutExportCaptionsMatch = pathname.match(/^\/api\/capcut\/export\/projects\/([^/]+)\/captions\.srt$/);
+    const capcutReuseReportMatch = pathname.match(/^\/api\/capcut\/reuse\/projects\/([^/]+)\/report$/);
+    const capcutReuseCaptionsMatch = pathname.match(/^\/api\/capcut\/reuse\/projects\/([^/]+)\/captions\.srt$/);
+    const capcutReuseManifestMatch = pathname.match(/^\/api\/capcut\/reuse\/projects\/([^/]+)\/manifest\.json$/);
+    const capcutExportLatestMatch = pathname.match(/^\/api\/capcut\/export\/projects\/([^/]+)\/jobs\/latest$/);
     const capcutExportStartMatch = pathname.match(/^\/api\/capcut\/export\/projects\/([^/]+)\/jobs$/);
     const capcutExportFileMatch = pathname.match(/^\/api\/capcut\/export\/jobs\/([^/]+)\/file$/);
     const capcutExportJobMatch = pathname.match(/^\/api\/capcut\/export\/jobs\/([^/]+)$/);
+    const capcutExportLegacyRoute = pathname === "/api/capcut/export" || pathname.startsWith("/api/capcut/export/");
     const capcutAnalysisSessionMatch = pathname.match(/^\/api\/capcut\/control\/analysis-sessions\/([^/]+)\/(analyze|create-draft|source)$/);
     const capcutControlActionMatch = pathname.match(/^\/api\/capcut\/control\/transitions\/(apply|restore|remove-all)$/);
     const capcutComparisonActionMatch = pathname.match(/^\/api\/capcut\/comparison\/(create|source|audio|intro-motion)$/);
@@ -3541,7 +3719,29 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && pathname === "/api/speech/tts/health") result = ttsHealth();
     else if (request.method === "GET" && pathname === "/api/speech/projects") result = Response.json({ error: "Les espaces speech autonomes ont été supprimés. Utilisez la bibliothèque CapCut réelle.", code: "CAPCUT_MIGRATION_REQUIRED" }, { status: 410 });
     else if (request.method === "GET" && pathname === "/api/capcut/control/projects") result = await capcutControlProjects();
+    else if (request.method === "GET" && frameAnimationProjectMatch) result = await frameAnimationGuard(async () => Response.json({ report: await inspectFrameAnimationProject(decodeURIComponent(frameAnimationProjectMatch[1])) }));
+    else if (request.method === "POST" && frameAnimationSessionCreateMatch) result = await frameAnimationGuard(async () => Response.json({ session: await createFrameAnimationSession(await webRequest.json()) }));
+    else if (request.method === "GET" && frameAnimationSessionMatch) {
+      const session = getFrameAnimationSession(decodeURIComponent(frameAnimationSessionMatch[1]));
+      result = session ? Response.json({ session }) : Response.json({ error: "Session de captures introuvable." }, { status: 404 });
+    }
+    else if ((request.method === "GET" || request.method === "HEAD") && frameAnimationFrameMatch) result = await serveFrameAnimationFrame(decodeURIComponent(frameAnimationFrameMatch[1]), decodeURIComponent(frameAnimationFrameMatch[2]), request.method);
+    else if (request.method === "POST" && frameAnimationRenderCreateMatch) result = await frameAnimationGuard(async () => Response.json({ render: await createFrameAnimationRender(decodeURIComponent(frameAnimationRenderCreateMatch[1]), await webRequest.json()) }));
+    else if (request.method === "GET" && frameAnimationRenderMatch) {
+      const render = getFrameAnimationRender(decodeURIComponent(frameAnimationRenderMatch[1]));
+      result = render ? Response.json({ render }) : Response.json({ error: "Rendu introuvable." }, { status: 404 });
+    }
+    else if (request.method === "POST" && frameAnimationInsertMatch) result = await frameAnimationGuard(async () => Response.json({ result: await insertFrameAnimationRender(decodeURIComponent(frameAnimationInsertMatch[1]), await webRequest.json()) }));
+    else if ((request.method === "GET" || request.method === "HEAD") && frameAnimationOutputMatch) result = await serveFrameAnimationOutput(decodeURIComponent(frameAnimationOutputMatch[1]), requestUrl.searchParams.get("file") || "", request.method);
+    else if (request.method === "GET" && capcutCaptionConversionPreflightMatch) result = await capcutCaptionConversionPreflight(capcutCaptionConversionPreflightMatch[1]);
+    else if (request.method === "POST" && capcutCaptionConversionApplyMatch) result = await capcutCaptionConversionApply(webRequest, capcutCaptionConversionApplyMatch[1]);
+    else if (request.method === "GET" && capcutReuseReportMatch) result = await capcutReuseReport(capcutReuseReportMatch[1]);
+    else if (request.method === "GET" && capcutReuseCaptionsMatch) result = await serveCapcutCaptionHandoff(capcutReuseCaptionsMatch[1]);
+    else if (request.method === "GET" && capcutReuseManifestMatch) result = await serveCapcutReuseManifest(capcutReuseManifestMatch[1]);
+    else if (capcutExportLegacyRoute) result = capcutExportMigrationResponse();
     else if (request.method === "GET" && capcutExportPreflightMatch) result = await capcutExportPreflight(requestUrl, capcutExportPreflightMatch[1]);
+    else if (request.method === "GET" && capcutExportCaptionsMatch) result = await serveCapcutCaptionHandoff(capcutExportCaptionsMatch[1]);
+    else if (request.method === "GET" && capcutExportLatestMatch) result = await capcutExportLatest(requestUrl, capcutExportLatestMatch[1]);
     else if (request.method === "POST" && capcutExportStartMatch) result = await capcutExportStart(webRequest, capcutExportStartMatch[1]);
     else if (request.method === "GET" && capcutExportJobMatch) result = capcutExportJobResponse(capcutExportJobMatch[1]);
     else if (request.method === "DELETE" && capcutExportJobMatch) result = await capcutExportCancel(capcutExportJobMatch[1]);
@@ -3619,6 +3819,7 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
+  void hydrateFrameAnimationJobs().catch((error) => console.error("[speech-remove] restauration des jobs frame-animation impossible", error));
   void cleanupAnalysisSessions().catch((error) => console.error("[speech-remove] nettoyage des sessions d’analyse impossible", error));
   const status = engineStatus();
   console.log(`[speech-remove] moteur local prêt sur http://127.0.0.1:${PORT} · whisper.cpp ${status.ready ? "configuré" : "à configurer"}`);

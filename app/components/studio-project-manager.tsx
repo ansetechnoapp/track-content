@@ -12,6 +12,7 @@ type ProjectManagerProps = {
   projects: ContentProductionProject[];
   activeProjectId: string;
   open: boolean;
+  startInCreateMode?: boolean;
   onClose: () => void;
   onSelect: (projectId: string) => void;
 };
@@ -39,6 +40,7 @@ export default function StudioProjectManager({
   projects,
   activeProjectId,
   open,
+  startInCreateMode = false,
   onClose,
   onSelect,
 }: ProjectManagerProps) {
@@ -46,7 +48,7 @@ export default function StudioProjectManager({
   const [filter, setFilter] = useState<ProjectFilter>("active");
   const [viewMode, setViewMode] = useState<ProjectViewMode>("grid");
   const [query, setQuery] = useState("");
-  const [isCreating, setIsCreating] = useState(false);
+  const [isCreating, setIsCreating] = useState(startInCreateMode);
   const [newProjectTitle, setNewProjectTitle] = useState("");
   const [notice, setNotice] = useState("");
   const [busyProjectId, setBusyProjectId] = useState("");
@@ -90,12 +92,6 @@ export default function StudioProjectManager({
       })
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   }, [filter, projects, query]);
-
-  function startCreating() {
-    setNotice("");
-    setNewProjectTitle("");
-    setIsCreating(true);
-  }
 
   function createProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -176,10 +172,6 @@ export default function StudioProjectManager({
                 placeholder="Titre, niche ou format…"
               />
             </label>
-            <button type="button" className="studio-project-create-button" onClick={startCreating}>
-              <span aria-hidden="true">＋</span>
-              Nouveau projet
-            </button>
           </div>
 
           {isCreating ? (

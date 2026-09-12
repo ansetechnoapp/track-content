@@ -10,7 +10,7 @@ test("legacy environment URLs redirect into the unified studio", async () => {
     ["../app/v2/dola/page.tsx", 'redirectLegacy("operations"'],
     ["../app/v2/dola/matrice/page.tsx", 'view: "matrix"'],
     ["../app/v2/dola/validation/page.tsx", 'view: "validation"'],
-    ["../app/v2/motion/page.tsx", 'redirectLegacy("motion"'],
+    ["../app/v2/motion/page.tsx", 'redirectLegacy("tools"'],
     ["../app/v2/speech/page.tsx", 'tool: "speech"'],
     ["../app/v2/captures/page.tsx", 'tool: "captures"'],
     ["../app/v2/voice/page.tsx", 'tool: "voice"'],
@@ -33,15 +33,15 @@ test("tools have a dedicated authenticated dashboard and shell", async () => {
   assert.match(page, /UnifiedStudioShell workspace="tools"/);
   assert.match(shell, /renderToolsDashboard/);
   assert.match(shell, /ESPACE OUTILS/);
-  for (const label of ["Paroles et transcription", "Capture vidéo source", "Nettoyage voix off", "Transitions CapCut", "Assembler Vidéo A + Vidéo B"]) {
+  for (const label of ["Paroles et transcription", "Capture vidéo source", "Nettoyage voix off", "Transitions CapCut", "Convertir les légendes CapCut", "Assembler Vidéo A + Vidéo B", "Motion"]) {
     assert.match(shell, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   assert.match(shell, /routeReady/);
   assert.match(shell, /aria-busy="true"/);
   assert.match(shell, /mobileMenuToggleRef/);
   assert.match(shell, /toolsHref\(initialRoute, true\)/);
-  assert.match(shell, /requestedTool !== "analyse-cto"/);
-  assert.match(shell, /aria-label=\{`Ouvrir \$\{item\.label\}`\}/);
+  assert.match(shell, /requestedTool === "analyse-cto"/);
+  assert.match(shell, /aria-label=\{(?:`Ouvrir \$\{item\.label\}`|"Ouvrir " \+ item\.label)\}/);
   assert.match(shell, /Local · sans projet/);
   assert.match(legacy, /environment === "tools" \? toolsHref\(route\)/);
 });
@@ -83,7 +83,7 @@ test("the unified shell owns every environment and keeps the existing tools moun
   }
   assert.match(source, /history\[replace \? "replaceState" : "pushState"\]/);
   assert.match(source, /features\/studio\/studio-session/);
-  assert.match(source, /visitedTools/);
+  assert.match(source, /mountedEnvironments/);
   assert.match(source, /studio-tool-environments/);
   assert.match(source, /key=\{activeProjectId\}/);
 });
@@ -104,7 +104,7 @@ test("legacy redirects preserve CapCut identity and project-scoped tool isolatio
   assert.match(legacy, /source\.capcutDraftId/);
   assert.match(legacy, /source\.capcutMediaId/);
   for (const scope of ["captures", "voice", "comparison", "motion", "atlas"]) {
-    assert.match(shell, new RegExp(`${scope}:\\$\\{activeProjectId`));
+    assert.match(shell, new RegExp(`${scope}[^\\n]*activeProjectId`));
   }
   assert.match(shell, /requestedProjectMissing/);
   assert.match(shell, /Aucun autre projet ne sera ouvert automatiquement/);
@@ -171,11 +171,71 @@ test("the project manager fills the viewport and lays projects out responsively"
   assert.match(styles, /\.studio-project-manager-list\.is-list \.studio-project-manager-item-actions > button \{ flex:0 0 auto; min-height:34px/);
 });
 
+test("the global project selector exposes enriched accessible project switching", async () => {
+  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const selector = await readFile(new URL("../app/components/studio-project-selector.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  assert.match(shell, /<StudioProjectSelector/);
+  assert.match(shell, /capcutInventory=\{capcutInventory\}/);
+  assert.match(shell, /onManage=\{\(\) => setProjectManagerOpen\(true\)\}/);
+  assert.doesNotMatch(shell, /studio-project-launcher/);
+  assert.match(selector, /role="combobox"/);
+  assert.match(selector, /aria-haspopup="listbox"/);
+  assert.match(selector, /aria-expanded=\{open\}/);
+  assert.match(selector, /aria-controls=\{listboxId\}/);
+  assert.match(selector, /aria-describedby=\{capcutStatusId\}/);
+  assert.match(selector, /aria-activedescendant=\{open && (?:highlightedProjectId|resolvedHighlightedProjectId)/);
+  assert.match(selector, /role="listbox"/);
+  assert.match(selector, /role="option"/);
+  assert.match(selector, /aria-selected=\{selected\}/);
+  assert.match(selector, /onKeyDown=\{handleTriggerKeyDown\}/);
+  assert.match(selector, /event\.key === "ArrowDown"/);
+  assert.match(selector, /event\.key === "ArrowUp"/);
+  assert.match(selector, /event\.key (?:===|!==) "Escape"/);
+  assert.match(selector, /onManage\(\)/);
+  assert.match(selector, /project\.archivedAt/);
+  assert.match(selector, /progress\.percent/);
+  assert.match(selector, /capcutDrafts\[0\]/);
+  assert.match(selector, /capcutInventory\.projects\.find\(\(project\) => project\.draftId === linkedCapCut\.draftId\)/);
+  assert.match(selector, /observedCapCut\?\.name\.trim\(\)/);
+  assert.match(selector, /Nom lu dans l’inventaire local CapCut/);
+  assert.match(selector, /NOM À VÉRIFIER/);
+  assert.match(selector, /CapCut lié/);
+  assert.match(selector, /Aucun projet CapCut lié/);
+  assert.match(selector, /studio-project-capcut-status/);
+  assert.match(selector, /role="status"/);
+  assert.match(styles, /\.studio-project-selector-menu \{/);
+  assert.match(styles, /\.studio-project-selector-link-chip/);
+  assert.match(styles, /\.studio-project-capcut-status/);
+  assert.match(styles, /\.studio-project-capcut-status\.is-unlinked/);
+  assert.match(styles, /\.studio-project-selector-options\s*\{[\s\S]*?max-height:\s*min\(420px,\s*60dvh\)/);
+  assert.match(styles, /\.studio-project-selector-trigger\s*\{[\s\S]*?min-height:\s*48px/);
+  assert.match(styles, /@media \(max-width:\s*760px\)[\s\S]*?\.studio-project-selector-trigger\s*\{[\s\S]*?min-height:\s*70px/);
+  assert.match(styles, /@media \(max-width:\s*760px\)[\s\S]*?\.studio-project-capcut-status\s*\{[\s\S]*?grid-column:\s*1 \/ -1/);
+  assert.match(styles, /\.studio-shell\[data-studio-theme="dark"\] \.studio-project-selector-menu/);
+});
+
 test("mobile studio navigation uses a compact grid without a horizontal scroller", async () => {
   const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
   assert.match(styles, /\.studio-mobile-nav nav \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(styles, /\.studio-mobile-nav-item \{ display: flex; min-width: 0;/);
   assert.doesNotMatch(styles, /\.studio-mobile-nav[^}]*overflow-x\s*:/);
+});
+
+test("the tools global bar owns the new project action", async () => {
+  const [shell, manager, styles] = await Promise.all([
+    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-project-manager.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+  assert.match(shell, /workspace === "tools" \? <button/);
+  assert.match(shell, /className="studio-new-project-button"/);
+  assert.match(shell, /onClick=\{openNewProjectManager\}/);
+  assert.match(shell, /startInCreateMode=\{projectManagerCreateMode\}/);
+  assert.match(manager, /startInCreateMode\?: boolean/);
+  assert.match(manager, /useState\(startInCreateMode\)/);
+  assert.doesNotMatch(manager, /className="studio-project-create-button"/);
+  assert.match(styles, /\.studio-new-project-button/);
 });
 
 test("mobile studio shell exposes a compact accessible menu", async () => {
@@ -213,6 +273,70 @@ test("comparison workflow keeps six single-panel mobile accordions", async () =>
   assert.match(styles, /\.comparison-workflow-accordion\s*\{\s*display:\s*grid/);
   assert.match(styles, /\.comparison-step-card\.is-active \.comparison-workflow-step/);
   assert.match(styles, /\.studio-environments \{ min-width: 0; overflow-x: clip; \}/);
+});
+
+test("optional intro motion is hidden behind a closed dropdown", async () => {
+  const [component, styles] = await Promise.all([
+    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+  const localStepStart = component.indexOf('id="comparison-step-local"');
+  const nextStepStart = component.indexOf('id="comparison-step-panel-3"', localStepStart);
+  const localStep = component.slice(localStepStart, nextStepStart);
+
+  assert.match(localStep, /<details className="comparison-intro-motion-dropdown">/);
+  assert.match(localStep, /<summary className="comparison-intro-motion-summary">/);
+  assert.match(localStep, /comparison-intro-motion-grid/);
+  assert.ok(localStep.indexOf("<details") < localStep.indexOf("renderIntroMotion()"));
+  assert.match(styles, /\.comparison-intro-motion-dropdown\s*\{/);
+  assert.match(styles, /\.comparison-intro-motion-dropdown\[open\]/);
+});
+
+test("optional voice and music notes are hidden behind a closed dropdown", async () => {
+  const [component, styles] = await Promise.all([
+    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+  const copyStepStart = component.indexOf('id="comparison-step-copy"');
+  const nextStepStart = component.indexOf('id="comparison-step-panel-4"', copyStepStart);
+  const copyStep = component.slice(copyStepStart, nextStepStart);
+
+  assert.match(copyStep, /<details className="comparison-narration-notes-dropdown">/);
+  assert.match(copyStep, /<summary className="comparison-narration-notes-summary">/);
+  assert.match(copyStep, /<label>Voix off/);
+  assert.match(copyStep, /<label>Musique/);
+  assert.ok(copyStep.indexOf("<details") < copyStep.indexOf("<label>Voix off"));
+  assert.match(styles, /\.comparison-narration-notes-dropdown\s*\{/);
+  assert.match(styles, /\.comparison-narration-notes-dropdown\[open\]/);
+});
+
+test("optional audio configuration is hidden behind a closed dropdown", async () => {
+  const [component, styles] = await Promise.all([
+    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+  const audioStepStart = component.indexOf('id="comparison-step-audio"');
+  const nextStepStart = component.indexOf('id="comparison-step-panel-5"', audioStepStart);
+  const audioStep = component.slice(audioStepStart, nextStepStart);
+
+  assert.match(audioStep, /<details className="comparison-audio-dropdown">/);
+  assert.match(audioStep, /<summary className="comparison-audio-summary">/);
+  assert.match(audioStep, /comparison-audio-card/);
+  assert.ok(audioStep.indexOf("<details") < audioStep.indexOf("comparison-audio-card"));
+  assert.match(styles, /\.comparison-audio-dropdown\s*\{/);
+  assert.match(styles, /\.comparison-audio-dropdown\[open\]/);
+});
+
+test("comparison timeline keeps its editable rows compact", async () => {
+  const [component, styles] = await Promise.all([
+    readFile(new URL("../app/components/video-comparison-builder.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(component, /className="comparison-timeline-note"[\s\S]*?rows=\{1\}/);
+  assert.match(styles, /\.comparison-timeline-head, \.comparison-timeline-row \{[^}]*minmax\(106px, \.9fr\)[^}]*gap: 5px[^}]*padding: 7px 8px/);
+  assert.match(styles, /\.comparison-timeline-row input, \.comparison-timeline-row select \{[^}]*font-size: 12px/);
+  assert.match(styles, /\.comparison-timeline-note \{[^}]*height: 36px[^}]*min-height: 36px/);
 });
 
 test("comparison overview lives inside the montage status panel", async () => {
@@ -341,7 +465,7 @@ test("the shell exposes contextual actions and a persistent theme toggle", async
   assert.match(shell, /studio-main-atlas/);
   assert.match(shell, /data-studio-theme=\{theme\}/);
   assert.match(sources.join("\n"), /track-content:studio-theme:v1/);
-  for (const marker of ["surface=\"idea\"", "surface=\"production\"", "surface=\"operations\"", "surface=\"motion\"", "surface=\"atlas\"", "surface=\"tool:speech\"", "surface=\"tool:captures\"", "surface=\"tool:voice\"", "surface=\"tool:capcut\"", "surface=\"tool:comparison\""]) {
+  for (const marker of ["surface=\"idea\"", "surface=\"production\"", "surface=\"operations\"", "surface=\"atlas\"", "surface=\"tool:speech\"", "surface=\"tool:captures\"", "surface=\"tool:voice\"", "surface=\"tool:capcut\"", "surface=\"tool:comparison\"", "surface=\"tool:motion\""]) {
     assert.match(sources.join("\n"), new RegExp(marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   assert.match(sources[2], /Archiver cette idée/);
@@ -376,6 +500,15 @@ test("Motion starts empty and scopes persistence to the active project", async (
   assert.match(motion, /if \(!storageReadyRef\.current \|\| !projectId \|\| !selectedKey\) return;/);
   assert.doesNotMatch(motion, /montage\.length \? montage : \["hook", "chapter", "bar-chart"\]/);
   assert.match(motion, /Aucune séquence active/);
+});
+
+test("Motion collapses its fixed columns before the editor can be squeezed", async () => {
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  assert.match(styles, /@container studio-environment \(max-width: 1100px\) \{[\s\S]*?\.motion-studio-embedded \.motion-workspace \{ height: auto; grid-template-columns: 165px minmax\(0, 1fr\); \}/);
+  assert.match(styles, /\.motion-studio-embedded \.motion-inspector \{ grid-column: 1 \/ -1; max-height: none; border-top: 1px solid var\(--motion-line\); border-left: 0; \}/);
+  assert.match(styles, /@container studio-environment \(max-width: 700px\) \{[\s\S]*?\.motion-studio-embedded \.motion-workspace \{ grid-template-columns: 1fr; \}/);
+  assert.match(styles, /\.motion-studio-embedded \.motion-library \{ max-height: 360px; border-right: 0; border-bottom: 1px solid var\(--motion-line\); \}/);
+  assert.match(styles, /\.motion-studio-embedded \.motion-empty-state p \{ max-width: 420px; font-size: 14px; line-height: 1\.5; \}/);
 });
 
 test("the embedded operations workspace follows the shell theme", async () => {

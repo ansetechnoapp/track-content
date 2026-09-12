@@ -3,7 +3,6 @@ export type StudioEnvironment =
   | "idea"
   | "production"
   | "operations"
-  | "motion"
   | "atlas"
   | "tools";
 
@@ -12,8 +11,10 @@ export type StudioTool =
   | "captures"
   | "voice"
   | "capcut"
-  | "export"
-  | "comparison";
+  | "reuse"
+  | "comparison"
+  | "motion"
+  | "frame-animation";
 
 export type StudioWorkspace = "content" | "tools";
 
@@ -48,7 +49,6 @@ const environments = new Set<StudioEnvironment>([
   "idea",
   "production",
   "operations",
-  "motion",
   "atlas",
   "tools",
 ]);
@@ -57,8 +57,10 @@ const tools = new Set<StudioTool>([
   "captures",
   "voice",
   "capcut",
-  "export",
+  "reuse",
   "comparison",
+  "motion",
+  "frame-animation",
 ]);
 const views = new Set<StudioView>(["cockpit", "matrix", "validation"]);
 
@@ -78,9 +80,13 @@ function valueFrom(value: string | null, allowed: Set<string>, fallback: string)
 }
 
 export function normalizeStudioRoute(value: Partial<StudioRoute>): StudioRoute {
+  const requestedEnvironment = typeof value.environment === "string" ? (value.environment as string) : null;
+  const legacyMotionEnvironment = requestedEnvironment === "motion";
+  const requestedTool = typeof value.tool === "string" ? String(value.tool) : null;
+  const normalizedTool = requestedTool === "export" ? "reuse" : requestedTool;
   return {
     environment: valueFrom(
-      typeof value.environment === "string" ? value.environment : null,
+      legacyMotionEnvironment ? "tools" : requestedEnvironment,
       environments,
       defaultStudioRoute.environment,
     ) as StudioEnvironment,
@@ -95,7 +101,7 @@ export function normalizeStudioRoute(value: Partial<StudioRoute>): StudioRoute {
       defaultStudioRoute.view,
     ) as StudioView,
     tool: valueFrom(
-      typeof value.tool === "string" ? value.tool : null,
+      legacyMotionEnvironment ? "motion" : normalizedTool,
       tools,
       defaultStudioRoute.tool,
     ) as StudioTool,
@@ -163,8 +169,8 @@ export function studioSearch(route: StudioRoute): string {
   if (safeRoute.projectId) params.set("projectId", safeRoute.projectId);
   if (safeRoute.ideaId) params.set("ideaId", safeRoute.ideaId);
   if (safeRoute.environment === "inbox" && safeRoute.draftId) params.set("draftId", safeRoute.draftId);
-  if (safeRoute.environment === "tools" && safeRoute.tool === "speech" && safeRoute.capcutDraftId) params.set("capcutDraftId", safeRoute.capcutDraftId);
-  if (safeRoute.environment === "tools" && safeRoute.tool === "speech" && safeRoute.capcutMediaId) params.set("capcutMediaId", safeRoute.capcutMediaId);
+  if (safeRoute.environment === "tools" && ["speech", "frame-animation"].includes(safeRoute.tool) && safeRoute.capcutDraftId) params.set("capcutDraftId", safeRoute.capcutDraftId);
+  if (safeRoute.environment === "tools" && ["speech", "frame-animation"].includes(safeRoute.tool) && safeRoute.capcutMediaId) params.set("capcutMediaId", safeRoute.capcutMediaId);
   if (safeRoute.environment === "operations" && safeRoute.view !== "cockpit") params.set("view", safeRoute.view);
   if (safeRoute.environment === "tools" && safeRoute.tool !== defaultStudioRoute.tool) params.set("tool", safeRoute.tool);
   const query = params.toString();

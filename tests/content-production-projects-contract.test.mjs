@@ -57,7 +57,8 @@ test("content production projects persist the complete editable graph", async ()
   assert.match(shell, /capcutDraftId: linkedCapcutDraftId/);
   assert.match(shell, /targetHasCapcutLink/);
   assert.match(shell, /Détachez explicitement le lien avant de modifier son titre/);
-  assert.match(comparisonBuilder, /!projectId \? workspace\.projects\.find/);
+  assert.match(comparisonBuilder, /const quickProject = useMemo\(\(\) => makeBlankProductionProject\("quick-mode", "Mode rapide"\), \[\]\)/);
+  assert.match(comparisonBuilder, /const project = selectedProject \|\| \(projectId \? undefined : quickProject\)/);
   assert.match(comparisonBuilder, /Le projet Studio « \$\{projectId\} » est introuvable/);
   assert.doesNotMatch(component, /production-project-library|toggleProjectArchive/);
   assert.match(manager, /toggleArchive/);

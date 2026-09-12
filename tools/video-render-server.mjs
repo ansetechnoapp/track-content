@@ -12,6 +12,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import ffmpegStatic from "ffmpeg-static";
 import { createContactSheets } from "./contact-sheet-service.mjs";
+import { handleToolArtifacts } from "./tool-artifact-service.mjs";
 import { runLocalCommand } from "./local-process.mjs";
 import { applyLocalCors, isAllowedOrigin, localCorsHeaders } from "./local-security.mjs";
 
@@ -245,6 +246,7 @@ async function serveLocalComparisonSource(request, response) {
 
 const server = createServer(async (request, response) => {
   if (await serveLocalComparisonSource(request, response)) return;
+  if (await handleToolArtifacts(request, response)) return;
   if (await handleProductionMedia(request,response)) return;
   if (!isAllowedOrigin(request.headers)) {
     response.writeHead(403, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "POST, OPTIONS") });

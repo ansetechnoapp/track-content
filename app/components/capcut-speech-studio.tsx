@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { createToolRun } from "../domain/tools-workspace";
+import { useCreateToolsArtifactMutation } from "../store/api";
+import { useAppDispatch } from "../store/hooks";
+import { toolRunUpserted } from "../store/tools-slice";
 import V2Sidebar from "./v2-sidebar";
 import { StudioContextBarSurface } from "./studio-context-bar";
 import type { CapCutDraftLink } from "../domain/content-production";
@@ -446,6 +450,8 @@ export default function CapCutSpeechStudio({
   onUnlinkDraft,
   onCreateStudioProject,
 }: CapCutSpeechStudioProps = {}) {
+  const dispatch = useAppDispatch();
+  const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const projectRequestRef = useRef(0);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const stateRevisionRef = useRef(0);
@@ -958,6 +964,13 @@ export default function CapCutSpeechStudio({
     setCapcutAutomationResult(null);
     setError(null);
     setMessage(null);
+    const operation = createToolRun(
+      "speech",
+      { projectId: studioProjectId || undefined, draftId: projectId || undefined, mode: studioProjectId ? "project" : "quick" },
+      [projectId || analysisSession?.sessionId || "direct-upload", selectedMediaId],
+      { action: "speech-analysis", sensitivity, keepAmbiguous, mergeShortGaps },
+    );
+    dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
       let response: Response;
       if (projectId) {
@@ -981,12 +994,28 @@ export default function CapCutSpeechStudio({
       setAnalysis(payload.analysis);
       if (payload.session) setAnalysisSession(payload.session);
       setAnalysisState("ready");
+      try {
+        const artifact = await createToolsArtifact({
+          projectId: studioProjectId || undefined,
+          toolId: "speech",
+          name: `${(payload.session?.sourceName || activeProject?.sourceName || projectName || "analyse-parole").replace(/[^a-zA-Z0-9À-ÿ._-]+/g, "-")}-rapport.json`,
+          kind: "report",
+          mimeType: "application/json",
+          data: payload.analysis,
+          metadata: { action: "speech-analysis", draftId: projectId || "", segmentCount: payload.analysis.segments.length, durationSeconds: payload.analysis.duration },
+          artifactId: operation.operationId + "-result",
+        }).unwrap();
+        dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { segmentCount: payload.analysis.segments.length, persisted: true }, updatedAt: new Date().toISOString() }));
+      } catch {
+        dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { segmentCount: payload.analysis.segments.length, persisted: false }, nextAction: "Télécharger ou conserver le rapport affiché avant de fermer.", updatedAt: new Date().toISOString() }));
+      }
       if (projectId) await refreshCapcutProjects();
        setMessage(projectId ? "Analyse terminée : les limites de coupe sont prêtes pour le projet sélectionné." : "Analyse terminée. Vérifie les plages avant de créer le projet CapCut.");
     } catch (reason) {
       setAnalysisState("idle");
       setLocalState("offline");
       setError(reason instanceof Error ? reason.message : "L’analyse de la parole a échoué.");
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: reason instanceof Error ? reason.message : "L’analyse de la parole a échoué.", updatedAt: new Date().toISOString() }));
     }
   }
 

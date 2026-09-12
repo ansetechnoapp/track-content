@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import ffmpegStatic from "ffmpeg-static";
@@ -39,6 +39,29 @@ const BLOCKING_MATERIAL_GROUPS = Object.freeze({
   plugin_effects: "modules d’effet CapCut",
   drafts: "séquences imbriquées CapCut",
 });
+// Only an exact CapCut render is allowed.  The former "recovery" mode used
+// FFmpeg to approximate proprietary elements; that output can never be the
+// edited result and must not be exposed as an export.
+const EXPORT_MODES = Object.freeze({ strict: "strict" });
+const EXACT_ENGINE_UNAVAILABLE = "Export exact refusé : le moteur de rendu CapCut local n’est pas initialisé dans ce service. Aucune approximation ni aucun remplacement ne sera produit.";
+
+// Kept as a single capability gate so a future, documented native bridge can
+// replace it without ever falling back to an approximate renderer.
+function nativeExactEngineReady() {
+  return false;
+}
+
+function assertExactExportMode(mode) {
+  if (mode && mode !== EXPORT_MODES.strict) {
+    throw new CapcutExportError("Le mode de récupération approximatif est désactivé : l’export doit rester strictement identique au montage.", 422);
+  }
+}
+
+function assertExactJob(job) {
+  if (job?.exactEngine !== true) {
+    throw new CapcutExportError("Ce résultat local n’est pas certifié par le moteur CapCut exact et reste masqué.", 410);
+  }
+}
 
 const jobs = new Map();
 let activeJobId = "";
@@ -468,6 +491,35 @@ function textValue(material) {
   }
 }
 
+/**
+ * A text-track segment can point either directly at materials.texts or at a
+ * materials.text_templates entry.  In the latter form CapCut stores the
+ * editable text material inside text_info_resources, so looking it up only by
+ * segment.material_id falsely reports the template text as empty.
+ */
+function resolveTextMaterial(textMaterials, textTemplates, materialId) {
+  const direct = textMaterials.get(materialId);
+  if (direct) return { material: direct, template: null, templateResource: null };
+
+  const template = textTemplates.get(materialId);
+  if (!template) return { material: null, template: null, templateResource: null };
+
+  const templateResource = (Array.isArray(template.text_info_resources) ? template.text_info_resources : [])
+    .find((resource) => textMaterials.has(String(resource?.text_material_id || "").trim())) || null;
+  const textMaterialId = String(templateResource?.text_material_id || "").trim();
+  return {
+    material: textMaterialId ? textMaterials.get(textMaterialId) || null : null,
+    template,
+    templateResource,
+  };
+}
+
+function templateClip(segment, templateResource) {
+  // For template-backed text, attach_info.clip contains the transform applied
+  // by the template.  Keep the segment clip as a fallback for older drafts.
+  return templateResource?.attach_info?.clip || segment?.clip || {};
+}
+
 function segmentSpeed(segment) {
   const sourceDuration = seconds(segment?.source_timerange?.duration);
   const targetDuration = seconds(segment?.target_timerange?.duration);
@@ -500,8 +552,10 @@ function unsupportedReferences(segment, referenceGroups) {
 }
 
 export function buildCapcutExportPlan(data, project, options = {}) {
+  assertExactExportMode(options.mode);
   const resolution = Object.hasOwn(RESOLUTIONS, options.resolution) ? options.resolution : "1080p";
   const quality = Object.hasOwn(QUALITY_PRESETS, options.quality) ? options.quality : "standard";
+  const mode = EXPORT_MODES.strict;
   const dimensions = outputDimensions(data, resolution);
   const fps = Math.min(60, Math.max(1, Math.round(finite(data?.fps, project?.fps || 30))));
   const totalDuration = Math.max(0, seconds(data?.duration) || finite(project?.duration));
@@ -509,22 +563,40 @@ export function buildCapcutExportPlan(data, project, options = {}) {
   const videoMaterials = mapById(materials.videos);
   const audioMaterials = mapById(materials.audios);
   const textMaterials = mapById(materials.texts);
+  const textTemplates = mapById(materials.text_templates);
   const references = materialReferenceGroups(materials);
   const blockers = [];
+  const unsupportedFeatures = [];
   const warnings = [];
+  const addUnsupported = (message) => {
+    unsupportedFeatures.push(message);
+    blockers.push(message);
+  };
 
   if (finite(data?.version) !== SUPPORTED_SCHEMA) blockers.push(`Schéma CapCut ${data?.version || "inconnu"} non pris en charge (attendu ${SUPPORTED_SCHEMA}).`);
   if (!Array.isArray(data?.tracks)) blockers.push("La timeline CapCut ne contient aucune liste de pistes lisible.");
   for (const [group, label] of Object.entries(BLOCKING_MATERIAL_GROUPS)) {
     const count = Array.isArray(materials?.[group]) ? materials[group].length : 0;
-    if (count) blockers.push(`${count} élément(s) « ${label} » ne peuvent pas être reproduits sans le moteur CapCut.`);
+    if (count) addUnsupported(`${count} élément(s) « ${label} » ne peuvent pas être reproduits sans le moteur CapCut.`);
+  }
+  // CapCut stores auto-caption output as ordinary subtitle materials, but the
+  // desktop exporter still checks the originating recognition task as a Pro
+  // entitlement. Keep the signal generic so it works for future drafts and do
+  // not mistake local text JSON for proof that the feature is exportable.
+  const automaticCaptionCount = (Array.isArray(materials?.texts) ? materials.texts : [])
+    .filter((material) => String(material?.type || "").toLowerCase() === "subtitle" && String(material?.recognize_task_id || "").trim())
+    .length;
+  if (automaticCaptionCount) {
+    addUnsupported(`${automaticCaptionCount} légende(s) automatique(s) issues de la reconnaissance CapCut nécessitent la vérification de l’autorisation d’export native.`);
   }
   const animationCount = activeAnimationCount(materials);
-  if (animationCount) blockers.push(`${animationCount} animation(s) CapCut active(s) ne peuvent pas être reproduites fidèlement.`);
+  if (animationCount) addUnsupported(`${animationCount} animation(s) CapCut active(s) ne peuvent pas être reproduites fidèlement.`);
 
   const videoSegments = [];
   const audioSegments = [];
   const textSegments = [];
+  const nonPortableElements = [];
+  const unknownElements = [];
   const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
   for (const [trackIndex, track] of tracks.entries()) {
     const type = String(track?.type || "");
@@ -534,16 +606,26 @@ export function buildCapcutExportPlan(data, project, options = {}) {
       if (targetDuration <= 0 || segment?.visible === false) continue;
       const common = { trackIndex, segmentIndex, targetStart, targetDuration };
       const referenceBlocks = unsupportedReferences(segment, references);
-      if (referenceBlocks.length) blockers.push(`Segment ${trackIndex + 1}.${segmentIndex + 1} : ${[...new Set(referenceBlocks)].join(", ")}.`);
-      if (Array.isArray(segment?.keyframe_refs) && segment.keyframe_refs.length) blockers.push(`Segment ${trackIndex + 1}.${segmentIndex + 1} : les images clés CapCut ne sont pas encore prises en charge.`);
-      if (Array.isArray(segment?.common_keyframes) && segment.common_keyframes.length) blockers.push(`Segment ${trackIndex + 1}.${segmentIndex + 1} : les images clés communes ne sont pas encore prises en charge.`);
-      if (segment?.reverse === true) blockers.push(`Segment ${trackIndex + 1}.${segmentIndex + 1} : la lecture inversée n’est pas encore prise en charge.`);
-      if (Math.abs(finite(segment?.clip?.rotation)) > 0.001) blockers.push(`Segment ${trackIndex + 1}.${segmentIndex + 1} : la rotation libre n’est pas encore prise en charge.`);
+      if (referenceBlocks.length) addUnsupported(`Segment ${trackIndex + 1}.${segmentIndex + 1} : ${[...new Set(referenceBlocks)].join(", ")}.`);
+      if (Array.isArray(segment?.keyframe_refs) && segment.keyframe_refs.length) addUnsupported(`Segment ${trackIndex + 1}.${segmentIndex + 1} : les images clés CapCut ne sont pas encore prises en charge.`);
+      if (Array.isArray(segment?.common_keyframes) && segment.common_keyframes.length) addUnsupported(`Segment ${trackIndex + 1}.${segmentIndex + 1} : les images clés communes ne sont pas encore prises en charge.`);
+      if (segment?.reverse === true) addUnsupported(`Segment ${trackIndex + 1}.${segmentIndex + 1} : la lecture inversée n’est pas encore prise en charge.`);
+      if (Math.abs(finite(segment?.clip?.rotation)) > 0.001) addUnsupported(`Segment ${trackIndex + 1}.${segmentIndex + 1} : la rotation libre n’est pas encore prise en charge.`);
 
       if (type === "video") {
         const material = videoMaterials.get(String(segment?.material_id || ""));
         const sourcePath = String(material?.path || material?.media_path || "");
-        if (!material || !sourcePath) blockers.push(`Segment vidéo ${trackIndex + 1}.${segmentIndex + 1} : média source introuvable dans le brouillon.`);
+        if (!material || !sourcePath) {
+          blockers.push(`Segment vidéo ${trackIndex + 1}.${segmentIndex + 1} : média source introuvable dans le brouillon.`);
+          unknownElements.push({
+            kind: "material-reference",
+            group: "videos",
+            trackIndex,
+            segmentIndex,
+            materialId: String(segment?.material_id || ""),
+            status: "unknown",
+          });
+        }
         videoSegments.push({
           ...common,
           materialId: String(segment?.material_id || ""),
@@ -564,7 +646,17 @@ export function buildCapcutExportPlan(data, project, options = {}) {
       } else if (type === "audio") {
         const material = audioMaterials.get(String(segment?.material_id || ""));
         const sourcePath = String(material?.path || material?.media_path || "");
-        if (!material || !sourcePath) blockers.push(`Segment audio ${trackIndex + 1}.${segmentIndex + 1} : média source introuvable dans le brouillon.`);
+        if (!material || !sourcePath) {
+          blockers.push(`Segment audio ${trackIndex + 1}.${segmentIndex + 1} : média source introuvable dans le brouillon.`);
+          unknownElements.push({
+            kind: "material-reference",
+            group: "audios",
+            trackIndex,
+            segmentIndex,
+            materialId: String(segment?.material_id || ""),
+            status: "unknown",
+          });
+        }
         audioSegments.push({
           ...common,
           materialId: String(segment?.material_id || ""),
@@ -576,25 +668,55 @@ export function buildCapcutExportPlan(data, project, options = {}) {
           volume: Math.max(0, finite(segment?.volume, 1)),
         });
       } else if (type === "text") {
-        const material = textMaterials.get(String(segment?.material_id || ""));
-        const value = textValue(material);
-        const template = material?.caption_template_info || {};
-        if (template.resource_id || template.third_resource_id || template.effect_id || template.path) {
-          blockers.push(`Texte ${trackIndex + 1}.${segmentIndex + 1} : un modèle CapCut propriétaire est actif.`);
+        const materialId = String(segment?.material_id || "");
+        const resolved = resolveTextMaterial(textMaterials, textTemplates, materialId);
+        const textMaterial = resolved.material;
+        const textTemplate = resolved.template;
+        const value = textValue(textMaterial);
+        const template = textMaterial?.caption_template_info || {};
+        const clip = templateClip(segment, resolved.templateResource);
+        const proprietaryText = Boolean(textTemplate || template.resource_id || template.third_resource_id || template.effect_id || template.path);
+        if (!textMaterial) {
+          unknownElements.push({
+            kind: "material-reference",
+            group: "texts",
+            trackIndex,
+            segmentIndex,
+            materialId,
+            status: "unknown",
+          });
+        }
+        if (proprietaryText) {
+          addUnsupported(`Texte ${trackIndex + 1}.${segmentIndex + 1} : un modèle CapCut propriétaire est actif.`);
+        }
+        const templateReferenceBlocks = unsupportedReferences(
+          { extra_material_refs: resolved.templateResource?.extra_material_refs },
+          references,
+        );
+        if (templateReferenceBlocks.length) {
+          addUnsupported(`Segment ${trackIndex + 1}.${segmentIndex + 1} : ${[...new Set(templateReferenceBlocks)].join(", ")}.`);
         }
         if (!value) warnings.push(`Le texte ${trackIndex + 1}.${segmentIndex + 1} est vide et sera ignoré.`);
         if (value) textSegments.push({
           ...common,
+          templateId: String(textTemplate?.id || ""),
+          textMaterialId: String(textMaterial?.id || ""),
           value,
-          fontSize: Math.max(26, Math.min(120, finite(material?.text_size || material?.font_size, 32) * finite(segment?.clip?.scale?.x, 1) * 1.5 * dimensions.width / 1080)),
-          color: String(material?.text_color || "#ffffff"),
-          textAlpha: Math.min(1, Math.max(0, finite(material?.text_alpha, 1))),
-          backgroundColor: String(material?.background_color || "#000000"),
-          backgroundAlpha: Math.min(1, Math.max(0, finite(material?.background_alpha, 0))),
-          borderColor: String(material?.border_color || "#000000"),
-          borderWidth: Math.max(0, finite(material?.border_width, 0) * 70 * dimensions.width / 1080),
-          x: dimensions.width / 2 + finite(segment?.clip?.transform?.x) * dimensions.width / 2,
-          y: dimensions.height / 2 - finite(segment?.clip?.transform?.y) * dimensions.height / 2,
+          automaticCaption: String(textMaterial?.type || "").toLowerCase() === "subtitle"
+            && Boolean(String(textMaterial?.recognize_task_id || "").trim()),
+          proprietary: proprietaryText,
+          fontSize: Math.max(26, Math.min(120, finite(textMaterial?.text_size || textMaterial?.font_size, 32) * finite(clip?.scale?.x, 1) * 1.5 * dimensions.width / 1080)),
+          sourceFontSize: Math.max(1, finite(textMaterial?.text_size || textMaterial?.font_size, 32) * finite(clip?.scale?.x, 1) * 1.5 * dimensions.sourceWidth / 1080),
+          color: String(textMaterial?.text_color || "#ffffff").slice(0, 7),
+          textAlpha: Math.min(1, Math.max(0, finite(textMaterial?.text_alpha, 1))),
+          backgroundColor: String(textMaterial?.background_color || "#000000"),
+          backgroundAlpha: Math.min(1, Math.max(0, finite(textMaterial?.background_alpha, 0))),
+          borderColor: String(textMaterial?.border_color || "#000000"),
+          borderWidth: Math.max(0, finite(textMaterial?.border_width, 0) * 70 * dimensions.width / 1080),
+          x: dimensions.width / 2 + finite(clip?.transform?.x) * dimensions.width / 2,
+          y: dimensions.height / 2 - finite(clip?.transform?.y) * dimensions.height / 2,
+          sourceX: dimensions.sourceWidth / 2 + finite(clip?.transform?.x) * dimensions.sourceWidth / 2,
+          sourceY: dimensions.sourceHeight / 2 - finite(clip?.transform?.y) * dimensions.sourceHeight / 2,
         });
       } else if (!new Set(["effect"]).has(type)) {
         warnings.push(`La piste « ${type || "inconnue"} » n’a pas de rendu utile dans cet export.`);
@@ -623,6 +745,72 @@ export function buildCapcutExportPlan(data, project, options = {}) {
   const missingSources = sourcePaths.filter((sourcePath) => !existsSync(sourcePath));
   for (const sourcePath of missingSources) blockers.push(`Média local manquant : ${path.basename(sourcePath)}.`);
   const unsupported = [...new Set(blockers)];
+  if (finite(data?.version) !== SUPPORTED_SCHEMA) {
+    unknownElements.push({ kind: "schema", version: finite(data?.version), expected: SUPPORTED_SCHEMA, status: "unknown" });
+  }
+  const knownMaterialGroups = new Set([
+    "videos", "audios", "texts", "effects", "video_effects", "text_templates",
+    "material_animations", "speeds", "canvases", "beats", "placeholder_infos",
+    "sound_channel_mappings", "material_colors", "vocal_separations",
+  ]);
+  for (const [group, entries] of Object.entries(materials)) {
+    if (!Array.isArray(entries) || knownMaterialGroups.has(group)) continue;
+    if (entries.length) unknownElements.push({ kind: "material-group", group, count: entries.length, status: "unknown" });
+  }
+  for (const [group, entries] of Object.entries(materials)) {
+    if (!Array.isArray(entries) || !BLOCKING_MATERIAL_GROUPS[group]) continue;
+    for (const [index, entry] of entries.entries()) {
+      nonPortableElements.push({
+        kind: group === "text_templates" ? "text-template" : group === "video_effects" ? "video-effect" : String(entry?.type || "effect"),
+        group,
+        id: String(entry?.id || `${group}-${index + 1}`),
+        name: String(entry?.name || entry?.category_name || "Élément CapCut"),
+        status: "left-intact",
+        reason: "Dépend d’un paquet ou du moteur CapCut ; aucune conversion automatique n’est appliquée.",
+      });
+    }
+  }
+  for (const [index, entry] of (Array.isArray(materials.material_animations) ? materials.material_animations : []).entries()) {
+    const animations = Array.isArray(entry?.animations) ? entry.animations : [];
+    if (!animations.length) continue;
+    nonPortableElements.push({
+      kind: "animation",
+      group: "material_animations",
+      id: String(entry?.id || `material-animations-${index + 1}`),
+      name: String(animations[0]?.name || animations[0]?.type || "Animation CapCut"),
+      status: "left-intact",
+      reason: "Animation dépendante du moteur CapCut ; aucune réécriture de comportement n’est tentée.",
+    });
+  }
+  for (const segment of textSegments) {
+    if (!segment.proprietary || segment.templateId) continue;
+    nonPortableElements.push({
+      kind: "text-style",
+      group: "texts",
+      id: String(segment.textMaterialId || `text-${segment.trackIndex + 1}-${segment.segmentIndex + 1}`),
+      name: `Texte ${segment.trackIndex + 1}.${segment.segmentIndex + 1}`,
+      status: "left-intact",
+      reason: "Le style de ce texte dépend d’une ressource CapCut non documentée ; le texte reste disponible sans conversion spéculative.",
+    });
+  }
+  const portableTrackTypes = new Set(["video", "audio", "text"]);
+  const knownNonPortableTrackTypes = new Set(["effect", "filter"]);
+  for (const [trackIndex, track] of tracks.entries()) {
+    const type = String(track?.type || "");
+    if (portableTrackTypes.has(type)) continue;
+    if (knownNonPortableTrackTypes.has(type)) {
+      nonPortableElements.push({
+        kind: "track",
+        group: type,
+        id: `track-${trackIndex + 1}`,
+        name: `Piste ${trackIndex + 1} (${type})`,
+        status: "left-intact",
+        reason: "Cette piste dépend du moteur CapCut et n’est pas réécrite dans le manifeste.",
+      });
+      continue;
+    }
+    unknownElements.push({ kind: "track", trackIndex, type: type || "unknown", status: "unknown" });
+  }
   return {
     project: {
       draftId: String(project?.draftId || ""),
@@ -635,17 +823,162 @@ export function buildCapcutExportPlan(data, project, options = {}) {
     quality,
     width: dimensions.width,
     height: dimensions.height,
+    canvasWidth: dimensions.sourceWidth,
+    canvasHeight: dimensions.sourceHeight,
     fps,
     duration: Math.max(totalDuration, cursor),
     videoSegments,
     audioSegments,
     textSegments,
+    automaticCaptionCount,
     timeline,
     sourcePaths,
     missingSources,
+    mode,
+    unsupportedFeatures: [...new Set(unsupportedFeatures)],
     blockers: unsupported,
     warnings: [...new Set(warnings)],
+    nonPortableElements,
+    unknownElements,
   };
+}
+
+function reuseSource(sourcePath, sourceMetadata) {
+  const metadata = sourceMetadata instanceof Map ? sourceMetadata.get(sourcePath) || {} : {};
+  return {
+    name: path.basename(sourcePath || "média-inconnu"),
+    path: String(sourcePath || ""),
+    available: existsSync(sourcePath),
+    readable: metadata.readable === true,
+    hasVideo: metadata.hasVideo === true,
+    hasAudio: metadata.hasAudio === true,
+    duration: compact(metadata.duration, 3),
+    width: metadata.width || 0,
+    height: metadata.height || 0,
+    fps: compact(metadata.fps, 3),
+  };
+}
+
+function reusableSource(sourcePath, sourceMetadata, kind) {
+  if (!(sourceMetadata instanceof Map) || sourceMetadata.size === 0) return true;
+  const metadata = sourceMetadata.get(sourcePath);
+  if (!metadata || metadata.readable !== true) return false;
+  return kind === "video" ? metadata.hasVideo === true : kind === "audio" ? metadata.hasAudio === true : true;
+}
+
+function reuseStatus(plan) {
+  const hasPortableTimeline = Boolean(plan?.textSegments?.length || plan?.videoSegments?.length || plan?.audioSegments?.length);
+  if (plan.unknownElements?.length) return hasPortableTimeline ? "partial" : "unknown";
+  if (plan.nonPortableElements?.length || plan.missingSources?.length || plan.blockers?.length) {
+    return hasPortableTimeline ? "partial" : "invalid";
+  }
+  return "ready";
+}
+
+/**
+ * Build a read-only, metadata-only handoff for the elements that can be
+ * reused without copying or rewriting a CapCut draft. Proprietary packages
+ * are described for the UI but never exported as raw resources.
+ */
+export function buildCapcutReuseManifest(plan, sourceMetadata = new Map(), fingerprint = "") {
+  const videoSegments = Array.isArray(plan?.videoSegments) ? plan.videoSegments : [];
+  const audioSegments = Array.isArray(plan?.audioSegments) ? plan.audioSegments : [];
+  const textSegments = Array.isArray(plan?.textSegments) ? plan.textSegments : [];
+  const reusableVideoSegments = videoSegments.filter((segment) => reusableSource(segment.sourcePath, sourceMetadata, "video"));
+  const reusableAudioSegments = audioSegments.filter((segment) => reusableSource(segment.sourcePath, sourceMetadata, "audio"));
+  const portableTextSegments = textSegments.filter((segment) => !segment.templateId && segment.proprietary !== true);
+  const portable = [
+    ...reusableVideoSegments.map((segment) => ({
+      kind: "video-segment",
+      trackIndex: segment.trackIndex,
+      segmentIndex: segment.segmentIndex,
+      targetStart: compact(segment.targetStart, 6),
+      targetDuration: compact(segment.targetDuration, 6),
+      source: reuseSource(segment.sourcePath, sourceMetadata),
+      sourceStart: compact(segment.sourceStart, 6),
+      sourceDuration: compact(segment.sourceDuration, 6),
+      speed: compact(segment.speed, 6),
+      volume: compact(segment.volume, 6),
+      transform: { x: compact(segment.transformX, 6), y: compact(segment.transformY, 6), scaleX: compact(segment.scaleX, 6), scaleY: compact(segment.scaleY, 6), alpha: compact(segment.alpha, 6), flipHorizontal: segment.flipHorizontal, flipVertical: segment.flipVertical },
+    })),
+    ...reusableAudioSegments.map((segment) => ({
+      kind: "audio-segment",
+      trackIndex: segment.trackIndex,
+      segmentIndex: segment.segmentIndex,
+      targetStart: compact(segment.targetStart, 6),
+      targetDuration: compact(segment.targetDuration, 6),
+      source: reuseSource(segment.sourcePath, sourceMetadata),
+      sourceStart: compact(segment.sourceStart, 6),
+      sourceDuration: compact(segment.sourceDuration, 6),
+      speed: compact(segment.speed, 6),
+      volume: compact(segment.volume, 6),
+    })),
+    ...portableTextSegments.map((segment) => ({
+      kind: segment.automaticCaption ? "automatic-caption" : "text",
+      trackIndex: segment.trackIndex,
+      segmentIndex: segment.segmentIndex,
+      targetStart: compact(segment.targetStart, 6),
+      targetDuration: compact(segment.targetDuration, 6),
+      value: segment.value,
+      style: {
+        fontSize: compact(segment.sourceFontSize || segment.fontSize, 3),
+        color: segment.color,
+        textAlpha: compact(segment.textAlpha, 6),
+        backgroundColor: segment.backgroundColor,
+        backgroundAlpha: compact(segment.backgroundAlpha, 6),
+        borderColor: segment.borderColor,
+        borderWidth: compact(segment.borderWidth, 3),
+        x: compact(Number.isFinite(segment.sourceX) ? segment.sourceX : segment.x, 3),
+        y: compact(Number.isFinite(segment.sourceY) ? segment.sourceY : segment.y, 3),
+      },
+      automaticCaption: segment.automaticCaption === true,
+      templateId: segment.templateId || null,
+    })),
+  ];
+  const nonPortable = Array.isArray(plan.nonPortableElements) ? plan.nonPortableElements : [];
+  const unknown = Array.isArray(plan.unknownElements) ? plan.unknownElements : [];
+  return {
+    manifestVersion: 1,
+    generatedAt: new Date().toISOString(),
+    status: reuseStatus(plan),
+    sourceFingerprint: fingerprint,
+    project: {
+      draftId: String(plan?.project?.draftId || ""),
+      name: String(plan?.project?.name || "Projet CapCut"),
+      appVersion: String(plan?.project?.appVersion || ""),
+      schemaVersion: finite(plan?.project?.schemaVersion),
+      duration: compact(plan?.duration, 6),
+      fps: finite(plan?.fps, 30),
+      width: finite(plan?.canvasWidth || plan?.width),
+      height: finite(plan?.canvasHeight || plan?.height),
+    },
+    counts: {
+      portable: portable.length,
+      videoSegments: videoSegments.length,
+      audioSegments: audioSegments.length,
+      textSegments: textSegments.length,
+      automaticCaptions: finite(plan?.automaticCaptionCount),
+      nonPortable: nonPortable.length,
+      unknown: unknown.length,
+      sourceFiles: Array.isArray(plan?.sourcePaths) ? plan.sourcePaths.length : 0,
+    },
+    portable,
+    nonPortable,
+    unknown,
+    blockers: [...new Set(Array.isArray(plan?.blockers) ? plan.blockers : [])],
+    warnings: [...new Set(Array.isArray(plan?.warnings) ? plan.warnings : [])],
+    policy: "metadata-only; original CapCut draft and local media are never modified or copied",
+  };
+}
+
+export async function preflightCapcutReuse(draftId, options = {}) {
+  const loaded = await loadPlan(draftId, options);
+  return buildCapcutReuseManifest(loaded.plan, loaded.sourceMetadata, loaded.fingerprint);
+}
+
+export async function getCapcutReuseManifest(draftId, options = {}) {
+  const manifest = await preflightCapcutReuse(draftId, options);
+  return { draftId: manifest.project.draftId, name: manifest.project.name, manifest, json: `${JSON.stringify(manifest, null, 2)}\n` };
 }
 
 async function projectAndDraft(draftId, options = {}) {
@@ -684,7 +1017,9 @@ function publicPreflight(plan, fingerprint, sourceMetadata, audit = auditCapcutE
     appVersion: plan.project.appVersion,
     schemaVersion: plan.project.schemaVersion,
     fingerprint,
-    ready: plan.blockers.length === 0 && (audit.status === "passed" || audit.autoRepairable === true),
+    mode: plan.mode,
+    fidelity: "exact-engine-required",
+    ready: false,
     resolution: plan.resolution,
     quality: plan.quality,
     width: plan.width,
@@ -695,8 +1030,10 @@ function publicPreflight(plan, fingerprint, sourceMetadata, audit = auditCapcutE
       videoSegments: plan.videoSegments.length,
       audioSegments: plan.audioSegments.length,
       textSegments: plan.textSegments.length,
+      automaticCaptions: plan.automaticCaptionCount || 0,
       sourceFiles: sources.length,
     },
+    unsupportedFeatures: plan.unsupportedFeatures || [],
     supportedFeatures: [
       "Découpes et ordre des plans",
       "Vitesses fixes",
@@ -705,12 +1042,12 @@ function publicPreflight(plan, fingerprint, sourceMetadata, audit = auditCapcutE
       "Sous-titres simples avec fond et bordure",
     ],
     sources,
-    blockers: plan.blockers,
+    blockers: [...new Set([...plan.blockers, EXACT_ENGINE_UNAVAILABLE])],
     warnings: [
       ...plan.warnings,
       ...(corrections.length ? [`Correction technique automatique disponible : ${corrections.join(" ")}`] : []),
       ...(initialAudit.status !== audit.status ? ["Le plan a été normalisé avant le rendu sans modifier le brouillon CapCut source."] : []),
-      "Le rendu est une reconstruction locale des éléments compatibles, pas un déverrouillage de CapCut.",
+      EXACT_ENGINE_UNAVAILABLE,
       "Les filigranes ou textes déjà intégrés aux pixels des médias sources restent inchangés.",
     ],
     audit,
@@ -734,7 +1071,7 @@ async function loadPlan(draftId, options = {}) {
   plan.blockers = [...new Set(plan.blockers)];
   const fingerprint = createHash("sha256")
     .update(raw)
-    .update(JSON.stringify({ resolution: plan.resolution, quality: plan.quality }))
+    .update(JSON.stringify({ resolution: plan.resolution, quality: plan.quality, mode: plan.mode }))
     .digest("hex");
   return { ffmpeg, plan, sourceMetadata, fingerprint };
 }
@@ -757,9 +1094,57 @@ function prepareLoadedPlan(loaded) {
 }
 
 export async function preflightCapcutExport(draftId, options = {}) {
+  assertExactExportMode(options.mode);
   const loaded = await loadPlan(draftId, options);
   const prepared = prepareLoadedPlan(loaded);
   return publicPreflight(prepared.plan, prepared.fingerprint, prepared.sourceMetadata, prepared.planAudit, prepared.corrections, prepared.initialAudit);
+}
+
+function srtTime(value) {
+  const totalMilliseconds = Math.max(0, Math.round(finite(value) * 1000));
+  const hours = Math.floor(totalMilliseconds / 3_600_000);
+  const minutes = Math.floor((totalMilliseconds % 3_600_000) / 60_000);
+  const secondsValue = Math.floor((totalMilliseconds % 60_000) / 1000);
+  const milliseconds = totalMilliseconds % 1000;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(secondsValue).padStart(2, "0")},${String(milliseconds).padStart(3, "0")}`;
+}
+
+/**
+ * Create a standard subtitle handoff for CapCut Desktop/Web. This does not
+ * alter the draft and deliberately carries only recognition-backed captions;
+ * the user imports the file into a copy through CapCut's supported UI.
+ */
+export function buildCapcutCaptionSrt(plan, { automaticOnly = true } = {}) {
+  const segments = (Array.isArray(plan?.textSegments) ? plan.textSegments : [])
+    .filter((segment) => !automaticOnly || segment?.automaticCaption === true)
+    .filter((segment) => String(segment?.value || "").trim())
+    .map((segment) => ({
+      start: Math.max(0, finite(segment?.targetStart)),
+      end: Math.max(0, finite(segment?.targetStart) + finite(segment?.targetDuration)),
+      value: String(segment.value).replace(/\r?\n/g, " ").trim(),
+      trackIndex: finite(segment?.trackIndex),
+      segmentIndex: finite(segment?.segmentIndex),
+    }))
+    .sort((left, right) => left.start - right.start || left.trackIndex - right.trackIndex || left.segmentIndex - right.segmentIndex);
+  return `${segments.map((segment, index) => {
+    const end = Math.max(segment.start + 0.001, segment.end);
+    return `${index + 1}\n${srtTime(segment.start)} --> ${srtTime(end)}\n${segment.value}\n`;
+  }).join("\n")}\n`;
+}
+
+export async function getCapcutCaptionHandoff(draftId, options = {}) {
+  const loaded = await projectAndDraft(draftId, options);
+  const plan = buildCapcutExportPlan(loaded.data, loaded.project, { mode: "strict" });
+  const srt = buildCapcutCaptionSrt(plan);
+  const captionCount = plan.textSegments.filter((segment) => segment.automaticCaption === true && String(segment.value || "").trim()).length;
+  if (!captionCount) throw new CapcutExportError("Aucune légende automatique exploitable n’a été trouvée dans ce projet.", 404);
+  return {
+    draftId: plan.project.draftId,
+    name: plan.project.name,
+    captionCount,
+    srt,
+    warning: "Fichier de transfert local : importe-le dans une copie du projet CapCut Desktop/Web. Le texte et les minutages sont conservés ; le style exact des légendes automatiques doit être vérifié dans CapCut.",
+  };
 }
 
 function assColor(value, alpha = 1) {
@@ -932,6 +1317,8 @@ function publicJob(job) {
     progress: compact(job.progress, 3),
     resolution: job.resolution,
     quality: job.quality,
+    mode: job.mode,
+    fidelity: "strict-compatible",
     width: job.width,
     height: job.height,
     fps: job.fps,
@@ -1007,6 +1394,7 @@ async function runFfmpegAttempt(job, loaded, assPath, outputPath, renderOptions 
 }
 
 async function runExportJob(job, loaded) {
+  if (!nativeExactEngineReady()) throw new Error(EXACT_ENGINE_UNAVAILABLE);
   let currentLoaded = loaded;
   const assPath = path.join(job.directory, "captions.ass");
   const outputPath = path.join(job.directory, job.fileName);
@@ -1032,7 +1420,7 @@ async function runExportJob(job, loaded) {
       job.correctionsApplied = [...new Set([...(job.correctionsApplied || []), "Relecture du brouillon et encodage FFmpeg en mode de compatibilité."])]
         ;
       try {
-        const refreshed = await loadPlan(job.draftId, { resolution: job.resolution, quality: job.quality });
+        const refreshed = await loadPlan(job.draftId, { resolution: job.resolution, quality: job.quality, mode: job.mode });
         if (refreshed.fingerprint !== currentLoaded.fingerprint) {
           throw new Error("La timeline CapCut a changé pendant l’export ; la reprise automatique est arrêtée pour éviter de mélanger deux versions du montage.");
         }
@@ -1066,7 +1454,7 @@ async function runExportJob(job, loaded) {
       audioSegments: currentLoaded.plan.audioSegments.length,
       textSegments: currentLoaded.plan.textSegments.length,
       sourceFiles: currentLoaded.plan.sourcePaths.map((sourcePath) => path.basename(sourcePath)),
-      renderer: "FFmpeg local · éléments CapCut compatibles uniquement",
+      renderer: "Aucun fichier produit : le moteur CapCut exact est requis",
       automaticRepair: safeMode,
       correctionsApplied: job.correctionsApplied || [],
       sourceFingerprint: currentLoaded.fingerprint,
@@ -1119,18 +1507,21 @@ async function runExportJob(job, loaded) {
 }
 
 export async function startCapcutExport(draftId, options = {}) {
+  assertExactExportMode(options.mode);
   if (options.rightsConfirmed !== true) {
     throw new CapcutExportError("Confirme que tu as le droit d’utiliser tous les médias avant de lancer l’export.", 422);
   }
   const resolution = Object.hasOwn(RESOLUTIONS, options.resolution) ? options.resolution : "1080p";
   const quality = Object.hasOwn(QUALITY_PRESETS, options.quality) ? options.quality : "standard";
+  const mode = EXPORT_MODES.strict;
   if (activeJobId) {
     const active = jobs.get(activeJobId);
-    if (active && active.draftId === draftId && active.resolution === resolution && active.quality === quality) return publicJob(active);
+    if (active && active.draftId === draftId && active.resolution === resolution && active.quality === quality && active.mode === mode) return publicJob(active);
     throw new CapcutExportError(`Un export local est déjà en cours${active?.name ? ` pour « ${active.name} »` : ""}.`, 409);
   }
-  const loaded = await loadPlan(draftId, { resolution, quality });
+  const loaded = await loadPlan(draftId, { resolution, quality, mode });
   const prepared = prepareLoadedPlan(loaded);
+  if (!nativeExactEngineReady()) throw new CapcutExportError(EXACT_ENGINE_UNAVAILABLE, 503);
   if (prepared.plan.blockers.length) {
     throw new CapcutExportError(`Export refusé : ${prepared.plan.blockers.join(" ")}`, 422);
   }
@@ -1150,6 +1541,7 @@ export async function startCapcutExport(draftId, options = {}) {
     progress: 0,
     resolution,
     quality,
+    mode,
     width: prepared.plan.width,
     height: prepared.plan.height,
     fps: prepared.plan.fps,
@@ -1198,7 +1590,39 @@ export function getCapcutExportJob(jobId) {
   let job = jobs.get(requested);
   if (!job) job = hydratePersistedJob(requested);
   if (!job) throw new CapcutExportError("Cet export local est introuvable ou le service a été redémarré.", 404);
+  assertExactJob(job);
   return publicJob(job);
+}
+
+export async function getLatestCapcutExportJob(draftId, options = {}) {
+  const requestedDraftId = String(draftId || "").trim();
+  if (!requestedDraftId) throw new CapcutExportError("Projet CapCut invalide.", 400);
+  let entries;
+  try {
+    entries = await readdir(EXPORT_ROOT, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+  const candidates = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !JOB_ID_PATTERN.test(entry.name)) continue;
+    let snapshot;
+    try {
+      snapshot = JSON.parse(await readFile(path.join(EXPORT_ROOT, entry.name, "job.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    if (!snapshot || snapshot.draftId !== requestedDraftId) continue;
+    if (snapshot.exactEngine !== true) continue;
+    if (options.mode && snapshot.mode !== options.mode) continue;
+    if (options.resolution && snapshot.resolution !== options.resolution) continue;
+    if (options.quality && snapshot.quality !== options.quality) continue;
+    const job = jobs.get(entry.name) || hydratePersistedJob(entry.name);
+    if (job) candidates.push(job);
+  }
+  candidates.sort((left, right) => String(right.createdAt || "").localeCompare(String(left.createdAt || "")));
+  return candidates[0] ? publicJob(candidates[0]) : null;
 }
 
 function hydratePersistedJob(jobId) {
