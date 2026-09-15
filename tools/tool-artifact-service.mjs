@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../work/tools-artifacts", import.meta.url)));
 const MAX_BODY_BYTES = 48 * 1024 * 1024;
-const TOOL_IDS = new Set(["speech", "captures", "voice", "capcut", "reuse", "comparison", "motion", "frame-animation"]);
+const TOOL_IDS = new Set(["speech", "captures", "voice", "capcut", "reuse", "comparison", "motion", "dynamic-text", "quiz-video", "frame-animation", "visual-variation"]);
 const ARTIFACT_KINDS = new Set(["image", "audio", "video", "subtitle", "text", "json", "report"]);
 
 function safeId(value, fallback = "") {
@@ -21,7 +21,7 @@ function ownerFolder(owner) {
 }
 
 function scopeFolder(owner, projectId) {
-  return path.join(ROOT, ownerFolder(owner), safeId(projectId, "quick"));
+  return path.join(ROOT, ownerFolder(owner), safeId(projectId));
 }
 
 async function readBody(request) {
@@ -55,6 +55,14 @@ async function readArtifact(dir, artifactId) {
   return JSON.parse(await readFile(path.join(dir, safeId(artifactId) + ".json"), "utf8"));
 }
 
+function withoutPromptFields(value) {
+  if (Array.isArray(value)) return value.map(withoutPromptFields);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !key.toLocaleLowerCase().includes("prompt"))
+    .map(([key, entry]) => [key, withoutPromptFields(entry)]));
+}
+
 export async function handleToolArtifacts(request, response) {
   const url = new URL(request.url, "http://127.0.0.1");
   if (!url.pathname.startsWith("/api/tools/artifacts")) return false;
@@ -67,8 +75,32 @@ export async function handleToolArtifacts(request, response) {
     const segments = url.pathname.split("/").filter(Boolean);
     const artifactId = segments.length === 4 ? decodeURIComponent(segments[3]) : "";
     const owner = request.headers["x-track-owner"];
-    const projectId = url.searchParams.get("projectId") || "quick";
+    const projectId = String(url.searchParams.get("projectId") || "").trim();
+    if (!projectId) throw new Error("Un projet Studio lié à CapCut est obligatoire pour enregistrer un résultat.");
     const dir = scopeFolder(owner, projectId);
+
+    if (url.pathname === "/api/tools/artifacts/purge-motion-prompts") {
+      if (request.method !== "POST") throw new Error("Méthode non prise en charge.");
+      const names = await readdir(dir).catch((error) => error?.code === "ENOENT" ? [] : Promise.reject(error));
+      let purged = 0;
+      for (const name of names.filter((item) => item.endsWith(".json"))) {
+        const target = path.join(dir, name);
+        try {
+          const artifact = JSON.parse(await readFile(target, "utf8"));
+          if (artifact.toolId !== "motion") continue;
+          const cleaned = withoutPromptFields(artifact);
+          if (JSON.stringify(cleaned) === JSON.stringify(artifact)) continue;
+          const temporary = path.join(dir, name + "." + randomUUID() + ".pending");
+          await writeFile(temporary, JSON.stringify(cleaned), { flag: "wx" });
+          await rename(temporary, target);
+          purged += 1;
+        } catch {
+          // Keep the result center usable when an old artifact is incomplete.
+        }
+      }
+      json(response, 200, { purged });
+      return true;
+    }
 
     if (request.method === "GET" && !artifactId) {
       const names = await readdir(dir).catch((error) => error?.code === "ENOENT" ? [] : Promise.reject(error));
@@ -113,7 +145,7 @@ export async function handleToolArtifacts(request, response) {
     const now = new Date().toISOString();
     const artifact = {
       artifactId: safeId(body.artifactId, "artifact-" + randomUUID()),
-      projectId: projectId === "quick" ? undefined : projectId,
+      projectId,
       toolId,
       name,
       kind,

@@ -29,7 +29,7 @@ test("Atlas snapshots and undo are isolated per project", () => {
 });
 
 test("Motion snapshots are isolated by project and contain only serializable metadata", () => {
-  const snapshot = { version: 1 as const, selectedKey: "hook", montage: ["hook"], format: "9:16" as const, drafts: {} };
+  const snapshot = { version: 2 as const, selectedKey: "hook", montage: ["hook"], format: "9:16" as const, drafts: {} };
   store.dispatch(motionSnapshotChanged({ projectId: "motion-a", snapshot }));
   store.dispatch(motionSnapshotChanged({ projectId: "motion-b", snapshot: { ...snapshot, selectedKey: "chapter" } }));
   assert.equal(store.getState().motion.byProjectId["motion-a"]?.selectedKey, "hook");

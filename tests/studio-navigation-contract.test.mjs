@@ -41,7 +41,7 @@ test("tools have a dedicated authenticated dashboard and shell", async () => {
   assert.match(shell, /mobileMenuToggleRef/);
   assert.match(shell, /toolsHref\(initialRoute, true\)/);
   assert.match(shell, /requestedTool === "analyse-cto"/);
-  assert.match(shell, /aria-label=\{(?:`Ouvrir \$\{item\.label\}`|"Ouvrir " \+ item\.label)\}/);
+  assert.match(shell, /aria-label=\{\(hasProject \? "Ouvrir " : "Configurer "\) \+ item\.label\}/);
   assert.match(shell, /Local · sans projet/);
   assert.match(legacy, /environment === "tools" \? toolsHref\(route\)/);
 });
@@ -108,6 +108,12 @@ test("legacy redirects preserve CapCut identity and project-scoped tool isolatio
   }
   assert.match(shell, /requestedProjectMissing/);
   assert.match(shell, /Aucun autre projet ne sera ouvert automatiquement/);
+  assert.match(shell, /workspace !== "tools" && Boolean\(route\.projectId\) && !activeProject/);
+  assert.match(shell, /staleToolsProject = workspace === "tools" && Boolean\(route\.projectId\) && !toolsProject/);
+  assert.match(shell, /nextCapcutDraftId = staleToolsProject/);
+  assert.match(shell, /canonicalToolsDraftId/);
+  assert.match(shell, /workspace === "tools"\s*\? canonicalToolsDraftId/);
+  assert.match(shell, /nextCapcutMediaId = staleToolsProject \? ""/);
 });
 
 test("the draft inbox is registered before the angle environment", async () => {
@@ -155,8 +161,7 @@ test("the project manager fills the viewport and lays projects out responsively"
   const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
   assert.match(styles, /\.studio-project-manager \{[^}]*width:100%;[^}]*height:100dvh;[^}]*flex-direction:column/);
   assert.match(styles, /\.studio-project-manager-body \{[^}]*flex:1 1 auto;[^}]*overflow-y:auto;[^}]*overscroll-behavior:contain/);
-  assert.match(styles, /\.studio-project-manager-list \{[^}]*grid-template-columns:repeat\(6,minmax\(0,1fr\)\)/);
-  assert.match(styles, /@media \(max-width: 1600px\) \{ \.studio-project-manager-list \{ grid-template-columns:repeat\(5,minmax\(0,1fr\)\); \} \}/);
+  assert.match(styles, /\.studio-project-manager-list \{[^}]*grid-template-columns:repeat\(auto-fit,minmax\(280px,1fr\)\)/);
   assert.match(styles, /@media \(max-width: 760px\) \{[^\n]*\.studio-project-manager-list \{ grid-template-columns:1fr/);
   assert.match(manager, /documentRoot\.style\.overflow = "hidden"/);
   assert.match(manager, /document\.body\.style\.overflow = "hidden"/);
@@ -167,8 +172,22 @@ test("the project manager fills the viewport and lays projects out responsively"
   assert.match(manager, /aria-pressed=\{viewMode === "list"\}/);
   assert.match(manager, /studio-project-manager-list is-\$\{viewMode\}/);
   assert.match(styles, /\.studio-project-manager-list\.is-list \{ display:flex; flex-direction:column/);
-  assert.match(styles, /\.studio-project-manager-list\.is-list \.studio-project-manager-item-main \{ display:grid;[^}]*grid-template-areas:"heading meta" "progress updated"/);
+  assert.match(styles, /\.studio-project-manager-list\.is-list \.studio-project-manager-item-main \{ display:grid;[^}]*grid-template-columns:minmax\(180px,.8fr\) minmax\(180px,1.2fr\)/);
   assert.match(styles, /\.studio-project-manager-list\.is-list \.studio-project-manager-item-actions > button \{ flex:0 0 auto; min-height:34px/);
+  assert.match(styles, /\.studio-project-info-button \{/);
+  assert.match(styles, /\.studio-project-details-dialog \{/);
+  assert.match(styles, /\.studio-project-details-grid \{/);
+  assert.match(manager, /studio-project-capcut-summary/);
+  assert.match(manager, /`CapCut lié · \$\{capcutLink\.label\} · \$\{capcutLink\.draftId\.slice\(0, 8\)\}`/);
+  assert.match(manager, /<span className="studio-project-item-format">\{project\.format \|\| "Format à définir"\}<\/span>/);
+  assert.match(manager, /aria-haspopup="dialog"/);
+  assert.match(manager, /aria-controls="studio-project-details-dialog"/);
+  assert.match(manager, /INFORMATIONS DU PROJET/);
+  assert.match(manager, /Identifiant CapCut/);
+  assert.match(manager, /Dernière mise à jour/);
+  assert.doesNotMatch(manager, /studio-project-item-meta/);
+  assert.doesNotMatch(manager, /studio-project-item-progress-row/);
+  assert.doesNotMatch(manager, />Actif<\/span>/);
 });
 
 test("the global project selector exposes enriched accessible project switching", async () => {
@@ -230,8 +249,9 @@ test("the tools global bar owns the new project action", async () => {
   ]);
   assert.match(shell, /workspace === "tools" \? <button/);
   assert.match(shell, /className="studio-new-project-button"/);
-  assert.match(shell, /onClick=\{openNewProjectManager\}/);
+  assert.match(shell, /onClick=\{\(\) => openNewProjectManager\(\)\}/);
   assert.match(shell, /startInCreateMode=\{projectManagerCreateMode\}/);
+  assert.match(shell, /initialTitle=\{projectManagerInitialTitle\}/);
   assert.match(manager, /startInCreateMode\?: boolean/);
   assert.match(manager, /useState\(startInCreateMode\)/);
   assert.doesNotMatch(manager, /className="studio-project-create-button"/);
@@ -269,7 +289,7 @@ test("comparison workflow keeps six single-panel mobile accordions", async () =>
   assert.match(component, /function updateSegment[\s\S]*?comparisonTemplateId: "custom"/);
   assert.match(component, /function removeSegment[\s\S]*?comparisonTemplateId: "custom"/);
   assert.match(component, /function addSegment[\s\S]*?comparisonTemplateId: "custom"/);
-  assert.match(component, /function applyComparisonTemplate[\s\S]*?setDraftDirty\(false\)[\s\S]*?upsertProject/);
+  assert.match(component, /function applyComparisonTemplate[\s\S]*?setDraftDirty\(false\)[\s\S]*?persistProjectDocument/);
   assert.match(styles, /\.comparison-workflow-accordion\s*\{\s*display:\s*grid/);
   assert.match(styles, /\.comparison-step-card\.is-active \.comparison-workflow-step/);
   assert.match(styles, /\.studio-environments \{ min-width: 0; overflow-x: clip; \}/);
@@ -367,7 +387,7 @@ test("a new comparison asks for its Studio project title before creation", async
   assert.match(component, /newComparisonDialogOpen/);
   assert.match(component, /newComparisonTitle/);
   assert.match(component, /Un nouveau montage crée un nouveau projet Studio/);
-  assert.match(component, /makeBlankProductionProject\(`montage-a-b-\$\{Date\.now\(\)\}`, title\)/);
+  assert.match(component, /onCreateStudioProject\?\.\(title\)/);
   assert.match(component, /onClick=\{openNewComparisonDialog\}/);
   assert.match(component, /Créer le projet actif/);
 });

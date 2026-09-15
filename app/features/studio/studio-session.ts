@@ -14,7 +14,11 @@ export type StudioTool =
   | "reuse"
   | "comparison"
   | "motion"
-  | "frame-animation";
+  | "dynamic-text"
+  | "quiz-video"
+  | "frame-animation"
+  | "visual-variation"
+  | "compilation";
 
 export type StudioWorkspace = "content" | "tools";
 
@@ -60,7 +64,11 @@ const tools = new Set<StudioTool>([
   "reuse",
   "comparison",
   "motion",
+  "dynamic-text",
+  "quiz-video",
   "frame-animation",
+  "visual-variation",
+  "compilation",
 ]);
 const views = new Set<StudioView>(["cockpit", "matrix", "validation"]);
 

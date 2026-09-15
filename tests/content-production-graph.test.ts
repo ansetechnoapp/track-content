@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { archiveAfterCapCutDeletion, capCutDraftLinkInvariantError, detachCapCutDraft, linkedCapCutDraftIds, makeBlankProductionProject, makeDefaultProductionProject, parseContentProductionProject } from "../app/domain/content-production.ts";
+import { activeCapCutLinkRequirementError, archiveAfterCapCutDeletion, capCutDraftLinkInvariantError, detachCapCutDraft, linkedCapCutDraftIds, makeBlankProductionProject, makeDefaultProductionProject, parseContentProductionProject } from "../app/domain/content-production.ts";
 import { blankVideoComparisonProject, COMPARISON_TIMELINE_PROFILE } from "../app/domain/video-comparison.ts";
 
 test("production graph preserves one-to-many and many-to-one connections", () => {
@@ -60,7 +60,26 @@ test("new production projects stay blank after parsing", () => {
   assert.equal(parsed.assets.length, 0);
   assert.equal(parsed.niche, "");
   assert.equal(parsed.rights, "unknown");
+  assert.equal(parsed.contentOrigin, "unclassified");
   assert.equal(parsed.archivedAt, null);
+});
+
+test("new project creation preserves the declared content origin", () => {
+  assert.equal(makeBlankProductionProject("original-project", "Original", "original").contentOrigin, "original");
+  assert.equal(makeBlankProductionProject("reused-project", "Reused", "reused").contentOrigin, "reused");
+  assert.equal(makeBlankProductionProject("mixed-project", "Mixed", "mixed").contentOrigin, "mixed");
+});
+
+test("active Studio projects require one canonical CapCut link while archives may be linkless", () => {
+  const project = makeBlankProductionProject("link-required", "Projet lié");
+  assert.match(activeCapCutLinkRequirementError(project) || "", /exactement un projet CapCut/);
+  assert.equal(activeCapCutLinkRequirementError({ ...project, archivedAt: "2026-09-12T10:00:00.000Z" }), null);
+
+  const linked = {
+    ...project,
+    capcutDrafts: [{ draftId: "draft-linked", label: project.title, linkedAt: project.updatedAt, relation: "linked" as const }],
+  };
+  assert.equal(activeCapCutLinkRequirementError(linked), null);
 });
 
 test("legacy projects migrate to one exact-title CapCut link", () => {

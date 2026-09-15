@@ -18,7 +18,7 @@
     "build": "vinext build",
     "start": "vinext start",
     "typecheck": "tsc --noEmit",
-    "test": "pnpm run build && node --experimental-strip-types --test tests/*.test.mjs tests/*.test.ts",
+    "test": "pnpm run build && node --test-concurrency=1 --experimental-strip-types --test tests/*.test.mjs tests/*.test.ts",
     "lint": "eslint app db tests tools types worker",
     "db:generate": "drizzle-kit generate",
     "schedule:dev": "wrangler dev --test-scheduled --local",
@@ -35,10 +35,20 @@
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.12.0",
+    "@remotion/bundler": "4.0.524",
+    "@remotion/cli": "4.0.524",
+    "@remotion/effects": "4.0.524",
+    "@remotion/player": "4.0.524",
+    "@remotion/renderer": "4.0.524",
+    "@remotion/shapes": "4.0.524",
+    "@remotion/transitions": "4.0.524",
+    "@remotion/zod-types": "4.0.524",
     "drizzle-orm": "0.45.2",
     "react": "19.2.6",
     "react-dom": "19.2.6",
-    "react-redux": "^9.3.0"
+    "react-redux": "^9.3.0",
+    "remotion": "4.0.524",
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.54.1",

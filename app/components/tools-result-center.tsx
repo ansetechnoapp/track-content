@@ -17,7 +17,11 @@ function artifactLabel(toolId: ToolArtifact["toolId"]): string {
     reuse: "Réutilisation",
     comparison: "Comparaison",
     motion: "Motion",
+    "dynamic-text": "Texte dynamique",
+    "quiz-video": "Quiz vidéo",
+    compilation: "Compilation",
     "frame-animation": "Animation captures",
+    "visual-variation": "Variations visuelles",
   }[toolId];
 }
 
@@ -45,7 +49,7 @@ function previewData(artifact: ToolArtifact): { image?: string; text?: string; v
 }
 
 export default function ToolsResultCenter({ projectId = "" }: { projectId?: string }) {
-  const { data: artifacts = [], isFetching, refetch } = useToolsArtifactsQuery({ projectId: projectId || undefined });
+  const { data: artifacts = [], isFetching, refetch } = useToolsArtifactsQuery({ projectId });
   const [copiedId, setCopiedId] = useState("");
   const visibleArtifacts = useMemo(() => artifacts.slice(0, 8), [artifacts]);
 
@@ -84,13 +88,13 @@ export default function ToolsResultCenter({ projectId = "" }: { projectId?: stri
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={preview.image} alt={"Aperçu de " + artifact.name} />
                 </a> : null}
-                {preview.video ? <video className="tools-result-video" controls preload="metadata" src={preview.video} /> : null}
+                {preview.video ? <video className="tools-result-video" controls preload="metadata" src={preview.video}><track kind="captions" srcLang="fr" label="Sous-titres indisponibles" src="data:text/vtt,WEBVTT%0A" /></video> : null}
                 {preview.text ? <pre className="tools-result-text">{preview.text.slice(0, 420)}{preview.text.length > 420 ? "…" : ""}</pre> : null}
                 <div className="tools-result-meta">
                   {artifact.metadata.sourceName ? <span>{String(artifact.metadata.sourceName)}</span> : null}
                   {artifact.metadata.captureCount ? <span>{String(artifact.metadata.captureCount)} captures</span> : null}
                   {artifact.prompt ? <button type="button" onClick={() => void copyPrompt(artifact)}>{copiedId === artifact.artifactId ? "Prompt copié" : "Copier le prompt"}</button> : null}
-                  <a href={artifactDownloadUrl(artifact)} download={artifact.name.endsWith(".json") || artifact.kind === "video" ? artifact.name : artifact.name + "." + (artifact.kind === "text" ? "txt" : "json")}>Télécharger</a>
+                  <a href={artifactDownloadUrl(artifact)} download={artifact.name.includes(".") || artifact.kind === "video" ? artifact.name : artifact.name + "." + (artifact.kind === "text" ? "txt" : artifact.kind === "subtitle" ? "srt" : "json")}>Télécharger</a>
                 </div>
               </article>
             );

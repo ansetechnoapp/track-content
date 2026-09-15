@@ -24,9 +24,8 @@ import {
   type ComparisonUsageStatus,
   type VideoComparisonProject,
 } from "../domain/video-comparison";
-import { makeBlankProductionProject, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
+import { type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
 import { createToolRun } from "../domain/tools-workspace";
-import type { StudioRoute } from "../features/studio/studio-session";
 import { failureMessage } from "../features/production/failure-message";
 import { downloadTextFile } from "../features/production/workspace-store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
@@ -158,13 +157,12 @@ function comparisonTimelinesEqual(
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-export default function VideoComparisonBuilder({ projectId = "", onNavigate, embedded = false }: { projectId?: string; onNavigate?: (next: Partial<StudioRoute>) => void; embedded?: boolean } = {}) {
+export default function VideoComparisonBuilder({ projectId = "", onCreateStudioProject, embedded = false }: { projectId?: string; onCreateStudioProject?: (title: string) => void; embedded?: boolean } = {}) {
   const dispatch = useAppDispatch();
   const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const workspace = useAppSelector((state) => state.workspace);
   const selectedProject = workspace.projects.find((item) => item.projectId === projectId);
-  const quickProject = useMemo(() => makeBlankProductionProject("quick-mode", "Mode rapide"), []);
-  const project = selectedProject || (projectId ? undefined : quickProject);
+  const project = selectedProject;
   const activeProject = project as ContentProductionProject;
   const projectRef = useRef(project);
   const [draft, setDraft] = useState<VideoComparisonProject | null>(null);
@@ -387,7 +385,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
   const capcutLinkBlocked = Boolean(capcutDraftId);
   const canPrepare = Boolean(sourcesReady && copyReady && structureReady);
   const filesUploading = Object.values(sourceUploadState).some((state) => state === "uploading");
-  const canAutomateCapcut = Boolean(canPrepare && filesReady && audioReady && introMotionReady && settingsReady && !capcutLinkBlocked && !filesUploading && !["uploading", "creating", "saving"].includes(capcutAutomation));
+  const canAutomateCapcut = Boolean(canPrepare && filesReady && audioReady && introMotionReady && settingsReady && !filesUploading && !["uploading", "creating", "saving"].includes(capcutAutomation));
   const canRetryCapcutLink = Boolean(capcutPersistencePending && capcutResult?.draftId && capcutAutomation !== "saving");
   const capcutActionDisabled = !canAutomateCapcut && !canRetryCapcutLink;
   const readinessItems = draft ? [
@@ -718,7 +716,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     setPersistenceError("");
     const operation = createToolRun(
       "comparison",
-      { projectId: projectId || undefined, draftId: saved.capcutDraftId || undefined, mode: projectId ? "project" : "quick" },
+      { projectId, draftId: saved.capcutDraftId || activeProject.capcutDrafts[0]?.draftId || "" },
       [saved.sourceA.fileName, saved.sourceB.fileName, saved.updatedAt],
       { action: "save-plan", template: saved.comparisonTemplateId || DEFAULT_COMPARISON_TEMPLATE_ID },
     );
@@ -727,7 +725,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       await persistProjectDocument({ ...activeProject, comparison: saved, updatedAt: saved.updatedAt });
       try {
         const artifact = await createToolsArtifact({
-          projectId: projectId || undefined,
+          projectId,
           toolId: "comparison",
           name: `${activeProject.title.replace(/[^a-zA-Z0-9À-ÿ._-]+/g, "-") || "comparaison"}-plan.json`,
           kind: "json",
@@ -741,7 +739,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       } catch {
         dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { persisted: false }, nextAction: "Télécharger le plan CapCut avant de fermer.", updatedAt: new Date().toISOString() }));
       }
-      setNotice(projectId ? "Montage enregistré dans le dossier vidéo et disponible pour les recherches futures." : "Plan conservé dans le mode rapide. Crée un dossier vidéo si tu veux le retrouver après fermeture.");
+      setNotice("Montage enregistré dans le dossier vidéo actif et disponible pour les recherches futures.");
     } catch (cause) {
       const message = workspaceFailureMessage(cause);
       setPersistenceError(message);
@@ -853,8 +851,9 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     if (!canAutomateCapcut) return;
     if (capcutCreationInFlight.current) return;
     if (capcutLinkBlocked) {
-      setNotice(`Le projet Studio « ${activeProject.title} » est déjà lié à un projet CapCut. Détache-le avant d’en créer un autre.`);
-      return;
+      const currentLinkLabel = activeProject.capcutDrafts[0]?.label || capcutDraftId || "existant";
+      const confirmed = window.confirm(`Le projet Studio « ${activeProject.title} » est déjà lié à « ${currentLinkLabel} ». Créer ce nouveau brouillon remplacera explicitement cette liaison. L’ancien projet CapCut ne sera pas supprimé. Continuer ?`);
+      if (!confirmed) return;
     }
     capcutCreationInFlight.current = true;
     setCapcutAutomation("creating");
@@ -962,25 +961,10 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
       setNotice("Le titre doit contenir au maximum 120 caractères.");
       return;
     }
-    const next = makeBlankProductionProject(`montage-a-b-${Date.now()}`, title);
-    const prepared: ContentProductionProject = {
-      ...next,
-      contentType: "Comparaison A/B",
-      format: "Vidéo verticale 9:16",
-      comparison: blankVideoComparisonProject(),
-    };
-    try {
-      await dispatch(upsertProject(prepared)).unwrap();
-      await dispatch(flushWorkspaceDocument({ kind: "project", id: prepared.projectId })).unwrap();
-      setNewComparisonDialogOpen(false);
-      setNewComparisonTitle("");
-      onNavigate?.({ environment: "tools", tool: "comparison", projectId: prepared.projectId });
-      setNotice(`Nouveau projet Studio actif créé : « ${prepared.title} ». Sélectionne maintenant la vidéo A puis la vidéo B.`);
-    } catch (cause) {
-      const message = workspaceFailureMessage(cause);
-      setPersistenceError(message);
-      setNotice(`Projet « ${prepared.title} » créé localement, mais non synchronisé : ${message}`);
-    }
+    setNewComparisonDialogOpen(false);
+    setNewComparisonTitle("");
+    onCreateStudioProject?.(title);
+    setNotice(`Le gestionnaire de projets va créer « ${title} » avec une liaison CapCut obligatoire.`);
   }
 
   function goToWorkflowStep(step: number) {
@@ -1144,7 +1128,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
         <button type="button" className="comparison-button" disabled={!canPrepare} onClick={prepareForCapCut}>Enregistrer le plan</button>
         <button type="button" className="comparison-button comparison-button-dark comparison-prepare-button" disabled={capcutActionDisabled} onClick={() => void capcutActionHandler()}>{capcutActionLabel}</button>
       </div>
-      {!canAutomateCapcut && !capcutPersistencePending ? <p className="comparison-help">{capcutLinkBlocked ? `Ce projet Studio est déjà lié au projet CapCut « ${activeProject.capcutDrafts[0]?.label || capcutDraftId || "existant"} ». Détache-le avant de créer un autre projet CapCut.` : "Pour activer l’automatisation : sélectionne les deux MP4, renseigne les textes et vérifie les paramètres. Les fichiers sélectionnés sont copiés et leurs chemins sont remplis automatiquement. Les données comparatives restent facultatives."}</p> : null}
+      {!canAutomateCapcut && !capcutPersistencePending ? <p className="comparison-help">{capcutLinkBlocked ? `Ce projet Studio est déjà lié à « ${activeProject.capcutDrafts[0]?.label || capcutDraftId || "un projet CapCut"} ». Le bouton de création demandera une confirmation avant de remplacer explicitement cette liaison ; l’ancien projet ne sera pas supprimé.` : "Pour activer l’automatisation : sélectionne les deux MP4, renseigne les textes et vérifie les paramètres. Les fichiers sélectionnés sont copiés et leurs chemins sont remplis automatiquement. Les données comparatives restent facultatives."}</p> : null}
       {operationError ? <div className="comparison-capcut-error" role="alert"><strong>{operationErrorTitle}</strong><span>{operationError}</span><small>{operationErrorNote}</small></div> : null}
       {capcutResult || currentDraft.capcutProjectPath ? <div className="comparison-capcut-result" role="status"><strong>Projet CapCut généré</strong><span>{capcutResult?.videoTrackCount ?? 2} pistes vidéo · {capcutResult?.audioTrackCount ?? 0} piste audio · {capcutResult?.textSegmentCount ?? 3} textes · {capcutResult?.textTrackCount ?? 2} pistes texte · {Math.round((capcutResult?.durationSeconds ?? currentDraft.targetDurationSeconds) * 10) / 10} s</span><code>{capcutResult?.projectPath || currentDraft.capcutProjectPath}</code><small>{capcutResult?.launched ? "CapCut a été ouvert automatiquement sur ce brouillon." : "Ouvre CapCut pour retrouver ce brouillon local."}</small></div> : null}
     </>;
@@ -1154,7 +1138,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
     <section className={`comparison-builder ${embedded ? "comparison-builder-embedded" : ""}`}>
       {embedded ? <StudioContextBarSurface surface="tool:comparison">
         <div className="studio-contextbar-workflow-head">
-          <span className="studio-contextbar-label"><small>{projectId ? "MONTAGE DANS LE DOSSIER ACTIF" : "MONTAGE AUTONOME · MODE RAPIDE"}</small><strong>{activeProject.title}</strong></span>
+          <span className="studio-contextbar-label"><small>MONTAGE DANS LE DOSSIER STUDIO LIÉ</small><strong>{activeProject.title}</strong></span>
           <span className={`studio-contextbar-status ${autosaveClassName}`}>{autosaveLabel}</span>
           <span className="studio-contextbar-chip studio-contextbar-chip-warning">{readinessCompleted}/{readinessItems.length} contrôles</span>
         </div>
@@ -1171,7 +1155,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
         <div className="studio-contextbar-stepper" aria-label="Étapes du comparateur">{workflowSteps.map((step) => <button type="button" key={step.number} className={workflowStep === step.number ? "active" : ""} onClick={() => goToWorkflowStep(step.number)}><b>{workflowStepCompletion[step.number] ? "✓" : String(step.number).padStart(2, "0")}</b><span>{step.label}</span></button>)}</div>
       </StudioContextBarSurface> : null}
       <header className="comparison-builder-header">
-        <div><p className="comparison-eyebrow">OUTIL D’ASSEMBLAGE · CAPCUT LOCAL · 0 €</p><h1>Assembler Vidéo A + Vidéo B</h1><p>Prépare un montage unique à partir de deux vidéos choisies par toi. {projectId ? "Le plan reste dans le dossier vidéo actif" : "Le plan reste autonome en mode rapide"} ; les deux sources sont identifiées comme Vidéo A et Vidéo B.</p></div>
+        <div><p className="comparison-eyebrow">OUTIL D’ASSEMBLAGE · CAPCUT LOCAL · 0 €</p><h1>Assembler Vidéo A + Vidéo B</h1><p>Prépare un montage unique à partir de deux vidéos choisies par toi dans le dossier Studio lié « {activeProject.title} » ; les deux sources sont identifiées comme Vidéo A et Vidéo B.</p></div>
         <div className="comparison-header-actions"><button type="button" className="comparison-button comparison-button-primary" onClick={save}>Enregistrer dans le projet actif</button><details className="comparison-more-actions"><summary>Plus d’actions</summary><div><button type="button" className="comparison-button" onClick={openNewComparisonDialog}>Nouveau montage</button><button type="button" className="comparison-button" onClick={() => void copyPlan()}>Copier le plan CapCut</button><button type="button" className="comparison-button" onClick={() => downloadTextFile(`${activeProject.projectId}-assemblage-capcut.md`, comparisonToCapCutMarkdown(currentDraft, activeProject.title), "text/markdown")}>Télécharger le plan</button><button type="button" className="comparison-button" onClick={() => void copyMemory()}>Copier memory/index.md</button><button type="button" className="comparison-button" onClick={() => void downloadMemory()}>Télécharger memory/index.md</button><a className="comparison-button comparison-button-dark" href="https://www.capcut.com/" target="_blank" rel="noreferrer">Ouvrir CapCut ↗</a></div></details></div>
       </header>
 
@@ -1181,7 +1165,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
         <div className="comparison-mobile-secondary-actions"><button type="button" className="comparison-button" disabled={!canPrepare} onClick={prepareForCapCut}>Enregistrer le plan</button><details className="comparison-more-actions comparison-mobile-more-actions"><summary className="comparison-button">Actions</summary>{renderMoreActions()}</details></div>
       </div>
 
-      <div className={`comparison-notice ${operationError ? "is-error" : ""}`} role={operationError ? "alert" : "status"}><span>{operationError ? (capcutPersistencePending ? "Liaison en attente" : capcutError ? "Création refusée" : "Synchronisation en attente") : currentDraft.planStatus}</span><span className={autosaveClassName}>{autosaveLabel}</span><p>{projectId ? `Le dossier vidéo affiché est le dossier actif « ${activeProject.title} ». ` : "Mode rapide : le plan n’est pas associé à un dossier. "}« Nouveau montage » demandera un titre, puis créera un dossier vidéo distinct. La création CapCut génère ensuite un brouillon séparé. CapCut doit être fermé pendant l’écriture.</p>{capcutNotice}</div>
+      <div className={`comparison-notice ${operationError ? "is-error" : ""}`} role={operationError ? "alert" : "status"}><span>{operationError ? (capcutPersistencePending ? "Liaison en attente" : capcutError ? "Création refusée" : "Synchronisation en attente") : currentDraft.planStatus}</span><span className={autosaveClassName}>{autosaveLabel}</span><p>{projectId ? `Le dossier vidéo affiché est le dossier actif « ${activeProject.title} ». ` : "Un dossier Studio lié à CapCut est obligatoire. "}« Nouveau montage » ouvre le gestionnaire central pour créer ou lier le prochain dossier. La création CapCut génère ensuite un brouillon séparé. CapCut doit être fermé pendant l’écriture.</p>{capcutNotice}</div>
       <div className="comparison-workspace-layout">
          <div className={`comparison-content-column comparison-content-step-${workflowStep}`}>
            <div id="comparison-workflow-panel" className="comparison-workflow-accordion" aria-label="Étapes de préparation CapCut">
@@ -1262,7 +1246,7 @@ export default function VideoComparisonBuilder({ projectId = "", onNavigate, emb
           <div className="comparison-status-trust"><span aria-hidden="true">●</span><div><strong>Traitement local</strong><small>0 € · Médias traités localement</small></div></div>
         </aside>
       </div>
-      <div className="comparison-mobile-safety" role="note"><div><span>{operationError ? (capcutPersistencePending ? "LIAISON EN ATTENTE" : capcutError ? "CRÉATION REFUSÉE" : "SYNCHRONISATION EN ATTENTE") : "BROUILLON"}</span><span className={autosaveClassName}>{autosaveLabel}</span></div><p>{projectId ? `Le dossier affiché est le dossier vidéo actif « ${activeProject.title} ».` : "Mode rapide : ce brouillon reste autonome jusqu’à une création explicite de dossier."} « Nouveau montage » demandera un titre avant de créer le prochain dossier vidéo.</p>{operationError ? <strong className="comparison-mobile-error">{operationError}</strong> : notice ? <strong>{notice}</strong> : null}</div>
+      <div className="comparison-mobile-safety" role="note"><div><span>{operationError ? (capcutPersistencePending ? "LIAISON EN ATTENTE" : capcutError ? "CRÉATION REFUSÉE" : "SYNCHRONISATION EN ATTENTE") : "BROUILLON"}</span><span className={autosaveClassName}>{autosaveLabel}</span></div><p>{projectId ? `Le dossier affiché est le dossier vidéo actif « ${activeProject.title} ».` : "Un dossier Studio lié à CapCut est obligatoire."} « Nouveau montage » ouvre le gestionnaire central avant toute nouvelle création.</p>{operationError ? <strong className="comparison-mobile-error">{operationError}</strong> : notice ? <strong>{notice}</strong> : null}</div>
       {newComparisonDialogOpen ? <div className="comparison-new-project-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewComparisonDialogOpen(false); }}>
         <section className="comparison-new-project-dialog" role="dialog" aria-modal="true" aria-labelledby="comparison-new-project-title">
           <div className="comparison-new-project-dialog-heading"><div><span className="comparison-eyebrow">NOUVEAU MONTAGE</span><h2 id="comparison-new-project-title">Nommer le nouveau projet</h2></div><button type="button" className="comparison-new-project-close" onClick={() => setNewComparisonDialogOpen(false)} aria-label="Fermer">×</button></div>

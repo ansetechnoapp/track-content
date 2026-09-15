@@ -8,6 +8,7 @@ import { StudioContextBarSurface } from "./studio-context-bar";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { motionSnapshotChanged, motionSnapshotHydrateRequested, selectMotionSnapshot } from "../store/motion-slice";
 import { toolRunUpserted } from "../store/tools-slice";
+import MotionTemplateWorkspace from "./motion-template-workspace";
 import type {
   MotionAnimationMode,
   MotionBackgroundMode,
@@ -15,11 +16,13 @@ import type {
   MotionDraftSnapshot,
   MotionProjectSnapshot,
 } from "../store/motion-slice";
+import { normalizeTemplateVideoDraft } from "../domain/motion-template-catalog";
 
 type CanvasFormat = MotionCanvasFormat;
 type BackgroundMode = MotionBackgroundMode;
 type AnimationMode = MotionAnimationMode;
 type StudioTab = "editor" | "montage";
+type WorkspaceTab = "templates" | "editor" | "advanced";
 
 type Sequence = {
   key: string;
@@ -145,11 +148,8 @@ const HOUSE_BEATS: HouseBeat[] = [
   { label: "Sortie", detail: "Accent + respiration", start: "04.2", end: "05.0", width: "16%", tone: "white" },
 ];
 
-const HOUSE_MOTION_PROMPT = `Vidéo verticale 9:16, durée exacte 5 secondes, 30 fps, motion graphics 2D premium sur fond sombre bleu nuit avec grille discrète et halos cyan / rose. Un pictogramme de maison minimaliste blanc, dans un carré arrondi rose, démarre à gauche à 00:00.00 et se déplace régulièrement vers le centre entre 00:00.80 et 00:01.80 avec une légère inertie réaliste, sans tremblement. À 00:01.80, un pictogramme de femme marche depuis la droite vers la maison entre 00:01.80 et 00:03.00 ; silhouette simple, veste corail, aucun visage détaillé, aucune nouvelle personne. Entre 00:03.00 et 00:04.20, le texte « UNE MAISON » arrive par glissement vertical puis « QUI BOUGE. » s’écrit par révélation mot par mot, blanc cassé avec un mot accentué en cyan. De 00:04.20 à 00:05.00, tous les éléments se stabilisent, la ligne de trajectoire pulse une seule fois et le cadre respire légèrement. Caméra fixe, composition centrée, mouvements propres synchronisés, easing fluide, profondeur légère, lisibilité mobile. Interdit : morphing, mains ou visages déformés, personnages ou objets supplémentaires, changements de vêtements ou de décor, mouvements brusques, coupe, zoom caméra agressif, texte parasite, sous-titres, logo, watermark ou rénovation instantanée.`;
-
 const HOUSE_VIDEO_TEXT_TOP = "Laquelle choisiriez-vous pour vivre ?";
 const HOUSE_VIDEO_TEXT_BOTTOM = "Combien pensez-vous que ces constructions valent ?";
-const HOUSE_VIDEO_MOTION_PROMPT = `À partir d’une vidéo source réelle montrant une femme qui compare deux maisons différentes, conserver exactement la vraie femme, son visage naturel, ses mains, ses vêtements, les deux architectures, la piscine, le jardin, le chemin et la lumière originale. Produire une vidéo verticale 9:16 de 5 secondes à 30 fps en utilisant les 5 premières secondes de la source. De 00:00.00 à 00:00.35, laisser apparaître le plan réel avec un léger fondu depuis le noir. De 00:00.35 à 00:02.45, afficher uniquement le texte « Laquelle choisiriez-vous pour vivre ? » dans une zone sombre translucide en haut, avec une entrée par glissement vertical, opacité 0 % vers 100 % et easing doux. De 00:02.45 à 00:02.75, garder la femme et les deux maisons parfaitement lisibles avec une respiration de caméra très légère. De 00:02.75 à 00:05.00, afficher uniquement le texte « Combien pensez-vous que ces constructions valent ? » dans une zone sombre translucide en bas, avec une révélation gauche-droite et une stabilisation avant la fin. Masquer proprement les éventuels textes déjà incrustés dans la vidéo source avant d’ajouter ces overlays afin qu’il n’y ait jamais de doublon. Ne modifier ni la femme ni les maisons ; conserver une image réaliste, une perspective stable, des mouvements de caméra très lents, des ombres cohérentes et une excellente lisibilité mobile. Interdit : autre texte, étiquette A/B, prix, logo, watermark, sous-titre, nouveau personnage, nouvelle maison, morphing, visage ou mains déformés, changement de vêtements, changement de décor, zoom agressif, tremblement, coupe brutale, objet ajouté ou disparition artificielle.`;
 
 function defaultValues(sequence: Sequence): Record<string, string> {
   const base: Record<string, string> = {
@@ -257,7 +257,7 @@ function normalizeDraft(value: unknown, sequence: Sequence): MotionDraft {
 }
 
 function normalizeProjectSnapshot(value: unknown): MotionProjectSnapshot | null {
-  if (!isRecord(value) || value.version !== 1) return null;
+  if (!isRecord(value) || (value.version !== 1 && value.version !== 2)) return null;
   const montage = Array.isArray(value.montage) ? value.montage.filter((key): key is string => typeof key === "string" && SEQUENCE_MAP.has(key)).slice(0, 100) : [];
   const storedSelectedKey = typeof value.selectedKey === "string" && SEQUENCE_MAP.has(value.selectedKey) ? value.selectedKey : "";
   const selectedKey = storedSelectedKey || montage[0] || "";
@@ -268,7 +268,16 @@ function normalizeProjectSnapshot(value: unknown): MotionProjectSnapshot | null 
       if (sequence) drafts[key] = normalizeDraft(draft, sequence);
     }
   }
-  return { version: 1, selectedKey, montage, format: isCanvasFormat(value.format) ? value.format : "16:9", drafts };
+  return {
+    version: 2,
+    selectedKey,
+    montage,
+    format: isCanvasFormat(value.format) ? value.format : "16:9",
+    drafts,
+    workspaceTab: value.workspaceTab === "editor" || value.workspaceTab === "advanced" ? value.workspaceTab : "templates",
+    selectedTemplateId: typeof value.selectedTemplateId === "string" ? value.selectedTemplateId.slice(0, 160) : undefined,
+    templateVideo: value.templateVideo ? normalizeTemplateVideoDraft(value.templateVideo) : undefined,
+  };
 }
 
 function fieldsFor(sequence: Sequence): FieldConfig[] {
@@ -339,9 +348,11 @@ function iconFor(sequence: Sequence) {
 export default function MotionStudio({
   embedded = false,
   projectId = "",
+  linkedDraftId = "",
 }: {
   embedded?: boolean;
   projectId?: string;
+  linkedDraftId?: string;
 } = {}) {
   const [selectedKey, setSelectedKey] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -360,6 +371,7 @@ export default function MotionStudio({
   const [selectedBeatIndex, setSelectedBeatIndex] = useState(0);
   const [transparent, setTransparent] = useState(false);
   const [activeTab, setActiveTab] = useState<StudioTab>("editor");
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("templates");
   const [montage, setMontage] = useState<string[]>([]);
   const [sceneDrafts, setSceneDrafts] = useState<Record<string, MotionDraft>>({});
   const [sceneMedia, setSceneMedia] = useState<Record<string, MotionMediaDraft>>({});
@@ -438,6 +450,7 @@ export default function MotionStudio({
     setAudioUrl(null);
     setAudioName(null);
     setActiveTab("editor");
+    setWorkspaceTab("templates");
     setMessage("Choisissez une séquence dans la bibliothèque");
     if (projectId) dispatch(motionSnapshotHydrateRequested({ projectId }));
     const timer = window.setTimeout(() => { storageReadyRef.current = true; }, 0);
@@ -457,6 +470,7 @@ export default function MotionStudio({
     setFormat(snapshot.format);
     setSceneDrafts(snapshot.drafts);
     setSceneMedia({});
+    setWorkspaceTab(snapshot.workspaceTab || "templates");
     const draft = sequence ? snapshot.drafts[sequence.key] || defaultDraft(sequence) : undefined;
     if (draft) applyDraft(draft);
     storageReadyRef.current = true;
@@ -465,9 +479,9 @@ export default function MotionStudio({
   useEffect(() => {
     if (!storageReadyRef.current || !projectId || !selectedKey) return;
     const drafts = { ...sceneDrafts, [selectedKey]: { values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent } };
-    const snapshot: MotionProjectSnapshot = { version: 1, selectedKey, montage, format, drafts };
+    const snapshot: MotionProjectSnapshot = { version: 2, selectedKey, montage, format, drafts, workspaceTab, templateVideo: storedSnapshot?.templateVideo, selectedTemplateId: storedSnapshot?.selectedTemplateId };
     dispatch(motionSnapshotChanged({ projectId, snapshot }));
-  }, [selectedKey, montage, format, values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent, sceneDrafts, dispatch, projectId]);
+  }, [selectedKey, montage, format, values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent, sceneDrafts, dispatch, projectId, storedSnapshot?.templateVideo, storedSnapshot?.selectedTemplateId, workspaceTab]);
 
   useEffect(() => () => {
     if (imageUrl) URL.revokeObjectURL(imageUrl);
@@ -644,7 +658,6 @@ export default function MotionStudio({
       sequence: { ...selectedSequence, values, duration, styleVariant },
       visual: { palette: palette.name, font, backgroundMode, backgroundColor, accentColor, secondaryColor, transparent, animationMode, intensity },
       montage: montage.map((key) => ({ ...SEQUENCE_MAP.get(key), duration: SEQUENCE_MAP.get(key)?.duration })),
-      prompt: selectedKey === "house-5s-pro" ? (videoUrl ? HOUSE_VIDEO_MOTION_PROMPT : HOUSE_MOTION_PROMPT) : undefined,
       videoFile: videoName,
       audioFile: audioName,
       exportedAt: new Date().toISOString(),
@@ -652,41 +665,24 @@ export default function MotionStudio({
     downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), "motion-studio-projet.json");
     const operation = createToolRun(
       "motion",
-      { projectId: projectId || undefined, mode: projectId ? "project" : "quick" },
+      { projectId, draftId: linkedDraftId },
       [selectedKey, videoName || "", audioName || ""],
       { action: "export-configuration", format, duration },
     );
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     void createToolsArtifact({
-      projectId: projectId || undefined,
+      projectId,
       toolId: "motion",
       name: "motion-studio-projet.json",
       kind: "json",
       mimeType: "application/json",
       data: payload,
-      prompt: typeof payload.prompt === "string" ? payload.prompt : undefined,
       metadata: { action: "export-configuration", sequence: selectedSequence.title, format },
       artifactId: operation.operationId + "-result",
     }).unwrap()
       .then((artifact) => dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true }, updatedAt: new Date().toISOString() })))
       .catch(() => dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { persisted: false }, nextAction: "Conserver le fichier de configuration téléchargé.", updatedAt: new Date().toISOString() })));
     setMessage("Configuration .json exportée localement");
-  }
-
-  async function copyHouseMotionPrompt() {
-    const prompt = videoUrl ? HOUSE_VIDEO_MOTION_PROMPT : HOUSE_MOTION_PROMPT;
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setMessage("Prompt vidéo 5 s copié");
-    } catch {
-      setMessage("Copie indisponible · utilisez Télécharger le prompt");
-    }
-  }
-
-  function downloadHouseMotionPrompt() {
-    const prompt = videoUrl ? HOUSE_VIDEO_MOTION_PROMPT : HOUSE_MOTION_PROMPT;
-    downloadBlob(new Blob([prompt], { type: "text/plain;charset=utf-8" }), "prompt-maison-motion-5s.txt");
-    setMessage("Prompt vidéo 5 s téléchargé");
   }
 
   async function exportWebM() {
@@ -819,6 +815,8 @@ export default function MotionStudio({
   }
 
   return <section className={`motion-studio ${embedded ? "motion-studio-embedded" : ""}`} aria-label="Motion Studio" style={{ "--motion-font": `'${font}', Arial, sans-serif` } as CSSProperties}>
+    {embedded ? <MotionTemplateWorkspace projectId={projectId} linkedDraftId={linkedDraftId} activeTab={workspaceTab} onTabChange={setWorkspaceTab} onStatus={setMessage} /> : null}
+    {!embedded || workspaceTab === "advanced" ? <>
     {embedded ? (
       <StudioContextBarSurface surface="tool:motion">
         <span className="studio-contextbar-label"><small>SÉQUENCE ACTIVE</small><strong>{hasActiveSequence ? selectedSequence.title : "Aucune séquence"}</strong></span>
@@ -872,7 +870,7 @@ export default function MotionStudio({
             <div className={`motion-art motion-animation-${animationMode} motion-style-${styleVariant}`} style={{ "--motion-accent": accentColor, "--motion-secondary": secondaryColor } as CSSProperties}>{renderPreview(selectedSequence, values, items, accentColor, secondaryColor, imageUrl, videoUrl)}</div>
             <div className="motion-canvas-corner top-left">{format}</div><div className="motion-canvas-corner bottom-right">{selectedSequence.key} · {styleVariant}/6</div>
           </div></div>
-          {selectedKey === "house-5s-pro" ? <><HouseMotionTimeline selectedBeatIndex={selectedBeatIndex} onSelect={setSelectedBeatIndex} /><HouseMotionPrompt prompt={videoUrl ? HOUSE_VIDEO_MOTION_PROMPT : HOUSE_MOTION_PROMPT} onCopy={() => void copyHouseMotionPrompt()} onDownload={downloadHouseMotionPrompt} /></> : null}
+          {selectedKey === "house-5s-pro" ? <HouseMotionTimeline selectedBeatIndex={selectedBeatIndex} onSelect={setSelectedBeatIndex} /> : null}
           <div className="motion-transport"><button type="button" aria-label="Rejouer la séquence" onClick={preview}>↺</button><button type="button" aria-label={isPlaying ? "Pause" : "Lire"} onClick={() => setIsPlaying((current) => !current)}>{isPlaying ? "Ⅱ" : "▶"}</button><div className="motion-transport-track"><span style={{ width: isPlaying ? "72%" : "18%" }} /></div><span>{isPlaying ? formatSeconds(duration) : "00:00"}</span><span>{formatSeconds(duration)}</span></div>
         </> : <div className="motion-empty-state"><span className="motion-empty-state-icon">✦</span><strong>Aucune séquence active</strong><p>Ce projet Motion ne contient encore aucune séquence. Choisissez une animation dans la bibliothèque pour commencer.</p><small>Les données sont enregistrées uniquement dans le projet Studio actif.</small></div> : <MontageView montage={montage} totalDuration={totalDuration} selectedKey={selectedKey} onSelect={selectSequence} onAdd={() => addToMontage()} onMove={moveMontage} onRemove={removeFromMontage} />}
         <div className="motion-editor-note"><span>ⓘ</span><p>Chaque séquence est indépendante : modifiez-la, ajoutez-la au montage, puis exportez le fichier local pour CapCut.</p><button type="button" onClick={() => setMessage("Utilisez Prévisualiser pour lire la scène et Exporter pour créer le fichier local.")}>Aide</button></div>
@@ -894,6 +892,7 @@ export default function MotionStudio({
         </> : <div className="motion-inspector-empty"><span>⌁</span><strong>Inspecteur vide</strong><p>Sélectionnez une animation dans la bibliothèque pour afficher ses réglages, ses médias et son timing.</p></div>}
       </aside>
     </div>
+    </> : null}
   </section>;
 }
 
@@ -1114,14 +1113,6 @@ function HouseMotionTimeline({ selectedBeatIndex, onSelect }: { selectedBeatInde
     <div className="motion-pro-section-heading"><div><span className="motion-kicker">DÉCOUPAGE · 5 SECONDES</span><strong>Une vraie micro-séquence</strong></div><span className="motion-pro-spec">9:16 · 30 FPS · 5.0 S</span></div>
     <div className="motion-pro-beat-bar">{HOUSE_BEATS.map((beat, index) => <button type="button" aria-pressed={selectedBeatIndex === index} className={`motion-pro-beat motion-pro-beat-${beat.tone} ${selectedBeatIndex === index ? "selected" : ""}`} key={beat.label} style={{ width: beat.width }} onClick={() => onSelect(index)}><strong>{beat.label}</strong><small>{beat.start}–{beat.end}</small></button>)}</div>
     <div className="motion-pro-beat-list">{HOUSE_BEATS.map((beat, index) => <button type="button" aria-pressed={selectedBeatIndex === index} className={selectedBeatIndex === index ? "selected" : ""} key={beat.label} onClick={() => onSelect(index)}><span>{String(index + 1).padStart(2, "0")}</span><div><strong>{beat.label}</strong><small>{beat.detail}</small></div><b>{beat.start} — {beat.end} s</b></button>)}</div>
-  </section>;
-}
-
-function HouseMotionPrompt({ prompt, onCopy, onDownload }: { prompt: string; onCopy: () => void; onDownload: () => void }) {
-  return <section className="motion-pro-prompt" aria-label="Prompt vidéo Maison 5 secondes">
-    <div className="motion-pro-section-heading"><div><span className="motion-kicker">PROMPT · PRÊT À REPRENDRE</span><strong>Continuité de scène</strong></div><span className="motion-pro-prompt-status"><i /> ORIGINAL · LOCAL</span></div>
-    <p>{prompt}</p>
-    <div className="motion-pro-prompt-actions"><button type="button" onClick={onCopy}>Copier le prompt</button><button type="button" onClick={onDownload}>Télécharger .txt</button></div>
   </section>;
 }
 

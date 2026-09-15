@@ -73,7 +73,7 @@ test("les sauvegardes précédentes restent bornées et récupérables", async (
   const { db, sqlite } = database();
   try {
     const repo = createProjectRepository(db);
-    let p = await repo.save("alice", makeDefaultProductionProject(), {
+    let p = await repo.save("alice", archivedDefaultProject(), {
       requestId: "history-start",
     });
     for (let i = 0; i < 23; i++)
@@ -103,7 +103,7 @@ test("la limite du document se mesure en octets avant d’écrire dans D1", asyn
   const { db, sqlite } = database();
   try {
     const repo = createProjectRepository(db),
-      p = makeDefaultProductionProject();
+      p = archivedDefaultProject();
     p.script = "é".repeat(800000);
     await assert.rejects(
       repo.save("alice", p, { requestId: "oversize" }),
@@ -162,6 +162,11 @@ function database() {
   return { db, sqlite };
 }
 const now = "2026-08-31T12:00:00.000Z";
+function archivedDefaultProject() {
+  const project = makeDefaultProductionProject();
+  project.archivedAt = now;
+  return project;
+}
 function command(p, c, options = {}) {
   return applyProductionCommand(p, c, "tester", now, options);
 }
@@ -299,7 +304,7 @@ test("D1 : révision, isolation par compte, conflits et requêtes rejouées", as
   const { db, sqlite } = database();
   try {
     const repo = createProjectRepository(db),
-      p = makeDefaultProductionProject();
+      p = archivedDefaultProject();
     const a = await repo.save("alice", p, { requestId: "first" });
     assert.equal(a.revision, 1);
     const replay = await repo.save("alice", p, { requestId: "first" });
@@ -434,6 +439,8 @@ test("D1 : la réparation de démarrage conserve un seul propriétaire par draft
     const repairedSecond = await repo.get("alice", "repair-b");
     assert.deepEqual(repairedFirst.capcutDrafts.map((link) => link.draftId), ["duplicate-draft"]);
     assert.deepEqual(repairedSecond.capcutDrafts, []);
+    assert.ok(repairedSecond.archivedAt, "le perdant d’une liaison en doublon doit être archivé");
+    assert.equal(repairedSecond.updatedAt, repairedSecond.archivedAt);
     const repairedMixed = await repo.get("alice", "repair-mixed");
     assert.deepEqual(repairedMixed.capcutDrafts, []);
     assert.equal(repairedMixed.comparison.capcutDraftId, "");
@@ -447,6 +454,12 @@ test("D1 : une écriture de page ne peut pas inventer ni écraser le registre de
   try {
     const repo = createProjectRepository(db),
       p = accepted();
+    p.capcutDrafts = [{
+      draftId: `capcut-${p.projectId}`,
+      label: p.title,
+      linkedAt: now,
+      relation: "linked",
+    }];
     await assert.rejects(repo.save("alice", p, { requestId: "bad" }));
     const saved = await repo.save("alice", p, {
       requestId: "trusted",
@@ -454,7 +467,7 @@ test("D1 : une écriture de page ne peut pas inventer ni écraser le registre de
     });
     const edit = {
       ...saved,
-      title: "nouveau titre",
+      script: "nouveau script",
       workflow: makeDefaultProductionProject().workflow,
     };
     const next = await repo.save("alice", edit, { requestId: "editor" });

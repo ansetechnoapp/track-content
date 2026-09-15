@@ -48,16 +48,17 @@ type VideoCaptureProps = {
   sourceUrl?: string | null;
   sourceName?: string | null;
   projectId?: string;
+  linkedDraftId?: string;
   embedded?: boolean;
 };
 
 const MAX_FILE_SIZE = 250 * 1024 * 1024;
 const AI_BATCH_LIMIT = 9;
 
-export default function VideoCapture({ sourceFile = null, sourceUrl = null, sourceName = null, projectId = "", embedded = false }: VideoCaptureProps = {}) {
+export default function VideoCapture({ sourceFile = null, sourceUrl = null, sourceName = null, projectId = "", linkedDraftId = "", embedded = false }: VideoCaptureProps = {}) {
   const dispatch = useAppDispatch();
   const [createToolsArtifact] = useCreateToolsArtifactMutation();
-  const { data: storedArtifacts = [] } = useToolsArtifactsQuery({ projectId: projectId || undefined });
+  const { data: storedArtifacts = [] } = useToolsArtifactsQuery({ projectId });
   const [localFile, setLocalFile] = useState<File | null>(null);
   const [mode, setMode] = useState<CaptureMode>("interval");
   const [intervalSeconds, setIntervalSeconds] = useState("2");
@@ -105,7 +106,7 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
       const fingerprint = sourceFingerprint(file);
       operation = createToolRun(
         "captures",
-        { projectId: projectId || undefined, mode: projectId ? "project" : "quick" },
+        { projectId, draftId: linkedDraftId },
         [fingerprint],
         { mode, intervalSeconds: interval, capturesPerSheet },
       );
@@ -113,7 +114,7 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
       const now = new Date().toISOString();
       const asset = {
         assetId,
-        projectId: projectId || undefined,
+        projectId,
         name: file.name,
         kind: "video" as const,
         fingerprint,
@@ -161,7 +162,7 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
       setResult(payload);
       try {
         const artifact = await createToolsArtifact({
-          projectId: projectId || undefined,
+          projectId,
           toolId: "captures",
           name: "captures-" + safeFileStem(file.name) + ".json",
           kind: "report",

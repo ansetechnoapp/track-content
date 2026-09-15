@@ -11,7 +11,7 @@ type VoiceSource = "generated" | "recorded";
 type VoicePace = "normal" | "calm" | "fast";
 type VoiceHum = "auto" | "off" | "50" | "60";
 type VoiceStatus = "idle" | "processing" | "ready" | "error";
-type TtsVoice = "male" | "female";
+type TtsVoice = "male" | "female" | "henri";
 type TtsLanguage = "auto" | "fr" | "en" | "es" | "it" | "de" | "pt";
 type TtsStatus = "idle" | "processing" | "ready" | "error";
 type VoiceFlow = "choose" | "generate" | "polish";
@@ -100,6 +100,7 @@ const TTS_GENERATION_TIMEOUT_MS = 5 * 60 * 1000 + 15000;
 const TTS_VOICES: Array<{ value: TtsVoice; label: string; note: string }> = [
   { value: "male", label: "Masculine", note: "voix masculine · Rémy en français · paire native selon la langue" },
   { value: "female", label: "Féminine", note: "voix féminine · Vivienne en français · paire native selon la langue" },
+  { value: "henri", label: "Henri", note: "voix masculine · Henri · option française supplémentaire" },
 ];
 const TTS_LANGUAGES: Array<{ value: TtsLanguage; label: string }> = [
   { value: "auto", label: "Détection automatique" },
@@ -296,7 +297,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
     setCapcutSyncMessage(null);
     const operation = createToolRun(
       "voice",
-      { projectId: studioProjectId || undefined, mode: studioProjectId ? "project" : "quick" },
+      { projectId: studioProjectId, draftId: linkedCapcutDraftId },
       [`${file.name}:${file.size}:${file.lastModified}`],
       { action: "polish", source, pace, hum: source === "recorded" ? hum : "off", declip },
     );
@@ -316,7 +317,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
       let persisted = false;
       try {
         const artifact = await createToolsArtifact({
-          projectId: studioProjectId || undefined,
+          projectId: studioProjectId,
           toolId: "voice",
           name: `${file.name.replace(/\.[^.]+$/, "") || "voix"}-rapport.json`,
           kind: "report",
@@ -517,7 +518,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
     setTtsMessage(null);
     const operation = createToolRun(
       "voice",
-      { projectId: studioProjectId || undefined, mode: studioProjectId ? "project" : "quick" },
+      { projectId: studioProjectId, draftId: linkedCapcutDraftId },
       [await hashTtsText(text) || `text:${text.length}`],
       { action: "tts", voice: ttsVoice, language: ttsLanguage, settings: JSON.stringify(ttsSettings) },
     );
@@ -527,7 +528,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
       setTtsResult(payload);
       try {
         const artifact = await createToolsArtifact({
-          projectId: studioProjectId || undefined,
+          projectId: studioProjectId,
           toolId: "voice",
           name: `${payload.downloadName.replace(/\.[^.]+$/, "") || "narration"}-rapport.json`,
           kind: "report",
@@ -612,6 +613,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
           <div className="ccs-choice-grid ccs-tts-voice-grid" aria-label="Voix de narration">
             {TTS_VOICES.map((option) => <button key={option.value} type="button" className={ttsVoice === option.value ? "selected" : ""} disabled={ttsBusy} onClick={() => { setTtsVoice(option.value); resetTtsValidation(); }} aria-pressed={ttsVoice === option.value}><strong>{option.label}</strong><small>{option.note}</small></button>)}
           </div>
+          {ttsVoice === "henri" ? <small className="ccs-field-note ccs-tts-voice-note">Henri reste une option séparée et fonctionne avec le français. Les voix Masculine et Féminine restent disponibles.</small> : null}
         </div>
         <div className="ccs-tts-generate-row">
           <button className="ccs-primary-button ccs-tts-full-button" type="submit" disabled={!canGenerateTts}>{ttsStatus === "processing" ? "Lecture complète en cours…" : "Générer et lire tout le texte"}<span>▶</span></button>

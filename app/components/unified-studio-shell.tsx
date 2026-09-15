@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { archiveAfterCapCutDeletion, linkedCapCutDraftIds, makeBlankProductionProject, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
+import { activeCapCutLinkRequirementError, archiveAfterCapCutDeletion, linkedCapCutDraftIds, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
 import type { ToolContext } from "../domain/tools-workspace";
 import {
   normalizeStudioRoute,
@@ -25,7 +25,7 @@ import {
   themeHydrateRequested,
 } from "../store/studio-slice";
 import { selectProjects, selectThoughtTrees, selectWorkspaceHydrated, selectWorkspacePhase } from "../store/workspace-slice";
-import { flushWorkspaceDocument, saveProject, upsertProject } from "../store/workspace-thunks";
+import { flushWorkspaceDocument, saveProject } from "../store/workspace-thunks";
 import { useCapcutProjectsQuery } from "../store/api";
 import ProductionSyncStatus from "./production-sync-status";
 import StudioProjectManager from "./studio-project-manager";
@@ -44,6 +44,8 @@ const loadContentProductionStudio = () => import("./content-production-studio");
 const CAPCUT_CONTROL_SERVER = "http://127.0.0.1:8789";
 const loadDolaOperationsDeck = () => import("./dola-operations-deck");
 const loadMotionStudio = () => import("./motion-studio");
+const loadDynamicTextWorkspace = () => import("./dynamic-text-workspace");
+const loadQuizVideoWorkspace = () => import("./quiz-video-workspace");
 const loadContentAtlasV4 = () => import("../v4/content-atlas-v4");
 const loadVideoCapture = () => import("./video-capture");
 const loadVoicePolishPanel = () => import("./voice-polish-panel");
@@ -52,12 +54,16 @@ const loadCapCutReuseStudio = () => import("./capcut-reuse-studio");
 const loadCapCutSpeechStudio = () => import("./capcut-speech-studio");
 const loadVideoComparisonBuilder = () => import("./video-comparison-builder");
 const loadCapCutFrameAnimationStudio = () => import("./capcut-frame-animation-studio");
+const loadVisualVariationStudio = () => import("./visual-variation-studio");
+const loadCapCutCompilationBuilder = () => import("./capcut-compilation-builder");
 
 const ContentThoughtTreeV3 = dynamic(loadContentThoughtTreeV3, { ssr: false, loading: StudioModuleLoading });
 const IdeaDraftsInbox = dynamic(loadIdeaDraftsInbox, { ssr: false, loading: StudioModuleLoading });
 const ContentProductionStudio = dynamic(loadContentProductionStudio, { ssr: false, loading: StudioModuleLoading });
 const DolaOperationsDeck = dynamic(loadDolaOperationsDeck, { ssr: false, loading: StudioModuleLoading });
 const MotionStudio = dynamic(loadMotionStudio, { ssr: false, loading: StudioModuleLoading });
+const DynamicTextWorkspace = dynamic(loadDynamicTextWorkspace, { ssr: false, loading: StudioModuleLoading });
+const QuizVideoWorkspace = dynamic(loadQuizVideoWorkspace, { ssr: false, loading: StudioModuleLoading });
 const ContentAtlasV4 = dynamic(loadContentAtlasV4, { ssr: false, loading: StudioModuleLoading });
 const VideoCapture = dynamic(loadVideoCapture, { ssr: false, loading: StudioModuleLoading });
 const VoicePolishPanel = dynamic(loadVoicePolishPanel, { ssr: false, loading: StudioModuleLoading });
@@ -66,6 +72,8 @@ const CapCutReuseStudio = dynamic(loadCapCutReuseStudio, { ssr: false, loading: 
 const CapCutSpeechStudio = dynamic(loadCapCutSpeechStudio, { ssr: false, loading: StudioModuleLoading });
 const VideoComparisonBuilder = dynamic(loadVideoComparisonBuilder, { ssr: false, loading: StudioModuleLoading });
 const CapCutFrameAnimationStudio = dynamic(loadCapCutFrameAnimationStudio, { ssr: false, loading: StudioModuleLoading });
+const VisualVariationStudio = dynamic(loadVisualVariationStudio, { ssr: false, loading: StudioModuleLoading });
+const CapCutCompilationBuilder = dynamic(loadCapCutCompilationBuilder, { ssr: false, loading: StudioModuleLoading });
 
 type EnvironmentMeta = {
   label: string;
@@ -136,7 +144,11 @@ const TOOL_OPTIONS: Array<{ key: StudioTool; label: string; detail: string }> = 
   { key: "reuse", label: "Convertir les légendes CapCut", detail: "Créer une copie avec des textes standards" },
   { key: "comparison", label: "Assembler Vidéo A + Vidéo B", detail: "Préparer un montage à partir de deux vidéos" },
   { key: "motion", label: "Motion", detail: "Créer des séquences et overlays animés" },
+  { key: "dynamic-text", label: "Texte dynamique", detail: "Créer des textes synchronisés et animés" },
+  { key: "quiz-video", label: "Quiz vidéo", detail: "Créer un quiz spécifique et animé" },
   { key: "frame-animation", label: "Animation des captures CapCut", detail: "Capturer les plans, créer un MP4 et l’insérer" },
+  { key: "visual-variation", label: "Variations visuelles", detail: "Miroir horizontal surveillé et filtres MP4" },
+  { key: "compilation", label: "Compilation rapide", detail: "Assembler plusieurs plans avec un template réutilisable" },
 ];
 
 function isToolsDashboardSearch(search: URLSearchParams): boolean {
@@ -286,6 +298,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
   const [projectManagerCreateMode, setProjectManagerCreateMode] = useState(false);
+  const [projectManagerInitialTitle, setProjectManagerInitialTitle] = useState("");
   const [capcutDeletionNotice, setCapcutDeletionNotice] = useState("");
   const mobileMenuToggleRef = useRef<HTMLButtonElement | null>(null);
   const mobileMenuWasOpenRef = useRef(false);
@@ -308,11 +321,14 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
 
   const activeProject = useMemo(() => {
     const requested = projects.find((item) => item.projectId === route.projectId);
-    if (route.projectId) return requested;
+    if (route.projectId) return requested && !requested.archivedAt ? requested : undefined;
     return workspace === "tools" ? undefined : projects.find((item) => !item.archivedAt);
   }, [route.projectId, projects, workspace]);
-  const requestedProjectMissing = hydrated && Boolean(route.projectId) && !activeProject;
-  const activeProjectId = requestedProjectMissing ? "" : activeProject?.projectId || (workspace === "tools" ? "" : route.projectId);
+  const requestedProjectMissing = hydrated && workspace !== "tools" && Boolean(route.projectId) && !activeProject;
+  const toolsProject = workspace === "tools" && activeProject && !activeCapCutLinkRequirementError(activeProject) ? activeProject : undefined;
+  const staleToolsProject = workspace === "tools" && Boolean(route.projectId) && !toolsProject;
+  const activeProjectForWorkspace = workspace === "tools" ? toolsProject : activeProject;
+  const activeProjectId = requestedProjectMissing ? "" : activeProjectForWorkspace?.projectId || (workspace === "tools" ? "" : route.projectId);
   const activeIdeaId = useMemo(() => {
     if (route.ideaId && trees.some((tree) => tree.ideaId === route.ideaId)) return route.ideaId;
     if (activeProject?.origin?.ideaId && trees.some((tree) => tree.ideaId === activeProject.origin?.ideaId)) return activeProject.origin.ideaId;
@@ -466,14 +482,26 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     const keepSpeechProjectExplicit = route.environment === "tools" && route.tool === "speech" && !route.projectId;
     const nextProjectId = keepSpeechProjectExplicit ? "" : activeProject?.projectId || "";
     const nextIdeaId = activeIdeaId;
-    if (route.projectId === nextProjectId && route.ideaId === nextIdeaId) return;
-    const next = { ...route, projectId: nextProjectId, ideaId: nextIdeaId };
+    // `/tools` is always scoped to the persisted Studio ↔ CapCut link.  The
+    // route may still contain an old/manual draft id from a previous version
+    // of the UI, but that id must never override the canonical link.
+    const canonicalToolsDraftId = workspace === "tools"
+      ? toolsProject?.capcutDrafts?.[0]?.draftId || toolsProject?.comparison?.capcutDraftId || ""
+      : "";
+    const nextCapcutDraftId = staleToolsProject
+      ? ""
+      : workspace === "tools"
+        ? canonicalToolsDraftId
+        : route.capcutDraftId;
+    const nextCapcutMediaId = staleToolsProject ? "" : route.capcutMediaId;
+    if (route.projectId === nextProjectId && route.ideaId === nextIdeaId && route.capcutDraftId === nextCapcutDraftId && route.capcutMediaId === nextCapcutMediaId) return;
+    const next = { ...route, projectId: nextProjectId, ideaId: nextIdeaId, capcutDraftId: nextCapcutDraftId, capcutMediaId: nextCapcutMediaId };
     const timer = window.setTimeout(() => {
       dispatch(routeChanged(next));
       window.history.replaceState(null, "", workspace === "tools" ? toolsHref(next, toolsDashboard) : studioHref(next));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [activeIdeaId, activeProject?.projectId, dispatch, hydrated, requestedProjectMissing, route, toolsDashboard, workspace]);
+  }, [activeIdeaId, activeProject?.projectId, dispatch, hydrated, requestedProjectMissing, route, staleToolsProject, toolsDashboard, toolsProject, workspace]);
 
   useEffect(() => {
     if (!hydrated || !sessionBootstrapReadyRef.current) return;
@@ -538,11 +566,15 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     window.history[replace ? "replaceState" : "pushState"](null, "", toolsHref(route, true));
   }
 
-  function selectProject(projectId: string) {
+  function selectProject(projectId: string, explicitCapcutDraftId = "") {
     const project = projects.find((item) => item.projectId === projectId);
     setProjectManagerOpen(false);
     setProjectManagerCreateMode(false);
-    const linkedCapcutDraftId = project?.capcutDrafts?.[0]?.draftId || "";
+    setProjectManagerInitialTitle("");
+    const linkedCapcutDraftId = explicitCapcutDraftId
+      || project?.capcutDrafts?.[0]?.draftId
+      || project?.comparison?.capcutDraftId
+      || "";
     navigate({
       projectId,
       ideaId: project?.origin?.ideaId || "",
@@ -551,7 +583,8 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     });
   }
 
-  function openNewProjectManager() {
+  function openNewProjectManager(initialTitle = "") {
+    setProjectManagerInitialTitle(initialTitle);
     setProjectManagerCreateMode(true);
     setProjectManagerOpen(true);
   }
@@ -559,6 +592,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
   function closeProjectManager() {
     setProjectManagerCreateMode(false);
     setProjectManagerOpen(false);
+    setProjectManagerInitialTitle("");
   }
 
   function selectEnvironment(environment: StudioEnvironment) {
@@ -620,30 +654,6 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     pendingStudioProjectsRef.current.delete(targetProjectId);
   }
 
-  async function unlinkCapcutDraft(draftId: string) {
-    const targetProjectId = route.projectId;
-    if (!targetProjectId) throw new Error("Aucun projet studio actif à mettre à jour.");
-    const target = projects.find((project) => project.projectId === targetProjectId);
-    if (!target) throw new Error("Le projet studio cible est introuvable.");
-    const comparison = target.comparison?.capcutDraftId === draftId
-      ? {
-          ...target.comparison,
-          planStatus: "brouillon" as const,
-          capcutProjectPath: "",
-          capcutDraftId: "",
-          capcutCreatedAt: "",
-          capcutTimelineProfile: undefined,
-        }
-      : target.comparison;
-    await dispatch(saveProject({
-      ...target,
-      capcutDrafts: target.capcutDrafts.filter((draft) => draft.draftId !== draftId),
-      comparison,
-      updatedAt: new Date().toISOString(),
-    })).unwrap();
-    await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProjectId })).unwrap();
-  }
-
   async function replaceCapcutDraft(previousDraftId: string, nextDraftId: string, label: string, projectPath = "") {
     const targetProjectId = route.projectId;
     if (!targetProjectId) throw new Error("Aucun projet Studio actif à mettre à jour.");
@@ -676,17 +686,8 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     navigate({ capcutDraftId: nextDraftId, capcutMediaId: "" });
   }
 
-  async function createStudioProjectFromVideo(title: string) {
-    const baseId = `studio-${crypto.randomUUID()}`;
-    const project = makeBlankProductionProject(baseId, title);
-    await dispatch(upsertProject(project)).unwrap();
-    pendingStudioProjectsRef.current.set(baseId, project);
-    await dispatch(flushWorkspaceDocument({ kind: "project", id: baseId })).unwrap();
-    navigate({ projectId: baseId, ideaId: "", capcutDraftId: "", capcutMediaId: "" }, true);
-    return baseId;
-  }
-
   function renderTool(tool: StudioTool) {
+    const currentLinkedDraftId = activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || "";
     switch (tool) {
       case "speech":
         return <CapCutSpeechStudio
@@ -695,99 +696,147 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
           studioProjectTitle={projects.find((project) => project.projectId === route.projectId)?.title || ""}
           linkedDrafts={projects.find((project) => project.projectId === route.projectId)?.capcutDrafts || []}
           studioComparisonDraftId={projects.find((project) => project.projectId === route.projectId)?.comparison?.capcutDraftId || ""}
-          initialCapcutDraftId={route.capcutDraftId}
-          initialCapcutMediaId={route.capcutMediaId}
-          onNavigate={navigate}
-          onLinkDraft={linkCapcutDraft}
-          onUnlinkDraft={unlinkCapcutDraft}
-          onCreateStudioProject={createStudioProjectFromVideo}
-        />;
-      case "captures":
-        return <VideoCapture key={"captures:" + (activeProjectId || "quick")} projectId={activeProjectId} embedded />;
-      case "voice":
-        return <VoicePolishPanel key={"voice:" + (activeProjectId || "quick")} embedded studioProjectId={activeProjectId} studioProjectTitle={activeProject?.title || ""} linkedCapcutDraftId={activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || ""} onReplaceCapcutDraft={replaceCapcutDraft} />;
-      case "capcut":
-        return <CapCutControlRoom embedded projectId={activeProjectId} linkedDraftId={route.capcutDraftId || activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || ""} />;
-      case "reuse":
-        return <CapCutReuseStudio
-          key={`reuse:${activeProjectId || "global"}:${route.capcutDraftId || activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || ""}`}
-          embedded
-          projectId={activeProjectId}
-          initialDraftId={route.capcutDraftId}
-          linkedDraftId={activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || ""}
-          onDraftChange={(capcutDraftId) => navigate({ capcutDraftId, capcutMediaId: "" }, true)}
-        />;
-      case "comparison":
-        return <VideoComparisonBuilder key={`comparison:${activeProjectId || "global"}`} embedded projectId={activeProjectId} onNavigate={navigate} />;
-      case "motion":
-        return <MotionStudio key={`motion:${activeProjectId || "global"}`} embedded projectId={activeProjectId} />;
-      case "frame-animation":
-        return <CapCutFrameAnimationStudio
-          key={`frame-animation:${activeProjectId || "global"}:${route.capcutDraftId || ""}`}
-          embedded
-          studioProjectId={activeProjectId}
-          studioProjectTitle={activeProject?.title || ""}
-          linkedDrafts={activeProject?.capcutDrafts || []}
-          studioComparisonDraftId={activeProject?.comparison?.capcutDraftId || ""}
-          initialCapcutDraftId={route.capcutDraftId}
+          initialCapcutDraftId={currentLinkedDraftId}
+          lockToLinkedDraft
           initialCapcutMediaId={route.capcutMediaId}
           onNavigate={navigate}
           onLinkDraft={linkCapcutDraft}
           onReplaceCapcutDraft={replaceCapcutDraft}
         />;
+      case "captures":
+        return <VideoCapture key={`captures:${activeProjectId}`} projectId={activeProjectId} linkedDraftId={currentLinkedDraftId} embedded />;
+      case "voice":
+        return <VoicePolishPanel key={`voice:${activeProjectId}`} embedded studioProjectId={activeProjectId} studioProjectTitle={activeProject?.title || ""} linkedCapcutDraftId={currentLinkedDraftId} onReplaceCapcutDraft={replaceCapcutDraft} />;
+      case "capcut":
+        return <CapCutControlRoom embedded projectId={activeProjectId} linkedDraftId={currentLinkedDraftId} />;
+      case "reuse":
+        return <CapCutReuseStudio
+          key={`reuse:${activeProjectId || "global"}:${currentLinkedDraftId}`}
+          embedded
+          projectId={activeProjectId}
+          initialDraftId={currentLinkedDraftId}
+          linkedDraftId={currentLinkedDraftId}
+          lockedDraftId={currentLinkedDraftId}
+        />;
+      case "comparison":
+        return <VideoComparisonBuilder key={`comparison:${activeProjectId}`} embedded projectId={activeProjectId} onCreateStudioProject={openNewProjectManager} />;
+      case "dynamic-text":
+        return <DynamicTextWorkspace key={"dynamic-text:" + activeProjectId} projectId={activeProjectId} linkedDraftId={currentLinkedDraftId} />;
+      case "quiz-video":
+        return <QuizVideoWorkspace key={"quiz-video:" + activeProjectId} projectId={activeProjectId} linkedDraftId={currentLinkedDraftId} />;
+      case "motion":
+        return <MotionStudio key={`motion:${activeProjectId}`} embedded projectId={activeProjectId} linkedDraftId={currentLinkedDraftId} />;
+      case "frame-animation":
+        return <CapCutFrameAnimationStudio
+          key={`frame-animation:${activeProjectId || "global"}:${currentLinkedDraftId}`}
+          embedded
+          studioProjectId={activeProjectId}
+          studioProjectTitle={activeProject?.title || ""}
+          linkedDrafts={activeProject?.capcutDrafts || []}
+          studioComparisonDraftId={activeProject?.comparison?.capcutDraftId || ""}
+          initialCapcutDraftId={currentLinkedDraftId}
+          initialCapcutMediaId={route.capcutMediaId}
+          lockedDraftId={currentLinkedDraftId}
+          onNavigate={navigate}
+          onLinkDraft={linkCapcutDraft}
+          onReplaceCapcutDraft={replaceCapcutDraft}
+        />;
+      case "visual-variation":
+        return <VisualVariationStudio
+          key={`visual-variation:${activeProjectId || "global"}:${currentLinkedDraftId}`}
+          embedded
+          studioProjectId={activeProjectId}
+          studioProjectTitle={activeProject?.title || ""}
+          linkedDrafts={activeProject?.capcutDrafts || []}
+          studioComparisonDraftId={activeProject?.comparison?.capcutDraftId || ""}
+          initialCapcutDraftId={currentLinkedDraftId}
+          lockedDraftId={currentLinkedDraftId}
+          contentOrigin={activeProject?.contentOrigin || "unclassified"}
+          onReplaceCapcutDraft={replaceCapcutDraft}
+        />;
+      case "compilation":
+        return <CapCutCompilationBuilder
+          key={`compilation:${activeProjectId || "global"}:${currentLinkedDraftId}`}
+          embedded
+          studioProjectId={activeProjectId}
+          studioProjectTitle={activeProject?.title || ""}
+          linkedDrafts={activeProject?.capcutDrafts || []}
+          initialCapcutDraftId={currentLinkedDraftId}
+          lockedDraftId={currentLinkedDraftId}
+          onNavigate={navigate}
+        />;
       default:
-        return <CapCutSpeechStudio embedded />;
+        return renderProjectRequired();
     }
   }
 
   function renderTools() {
+    const linkedDraftId = activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || "";
+    if (!activeProjectId || !activeProject || !linkedDraftId) return renderProjectRequired();
     const toolContext: ToolContext = {
-      projectId: activeProjectId || undefined,
-      draftId: route.capcutDraftId || activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || undefined,
-      mode: activeProjectId ? "project" : "quick",
+      projectId: activeProjectId,
+      draftId: linkedDraftId,
     };
-    const contextLabel = toolContext.mode === "project" ? activeProject?.title || "Dossier vidéo" : "Mode rapide";
-    const draftLabel = toolContext.draftId ? `Cible CapCut : ${toolContext.draftId}` : "Aucun brouillon CapCut imposé";
+    const contextLabel = activeProject.title || "Dossier vidéo";
+    const draftLabel = `Cible CapCut : ${toolContext.draftId}`;
     return <div className="studio-tool-environments"><section key={route.tool} className="studio-tool-environment is-active">
-      <div className="tools-scope-banner" data-mode={toolContext.mode}>
+      <div className="tools-scope-banner">
         <div><span>CONTEXTE EXPLICITE</span><strong>{contextLabel}</strong></div>
-        <div><span>{toolContext.mode === "project" ? "DOSSIER VIDÉO" : "IMPORT DIRECT"}</span><small>{draftLabel} · cet outil reste autonome</small></div>
+        <div><span>DOSSIER VIDÉO · CAPCUT</span><small>{draftLabel} · liaison obligatoire</small></div>
       </div>
       <StudioToolHeader>{renderTool(route.tool)}</StudioToolHeader>
     </section></div>;
   }
 
   function renderToolsDashboard() {
-    const quickMode = !activeProjectId;
+    const hasProject = Boolean(activeProjectId && activeProject);
     const groups: Array<{ label: string; detail: string; keys: StudioTool[] }> = [
       { label: "Analyser", detail: "Comprendre un rush et ses éléments utiles.", keys: ["captures", "speech"] },
       { label: "Préparer l’audio", detail: "Produire une voix et des sous-titres exploitables.", keys: ["voice"] },
-      { label: "Construire", detail: "Préparer une structure sans remplacer CapCut.", keys: ["comparison", "motion", "frame-animation"] },
+      { label: "Construire", detail: "Préparer une structure sans remplacer CapCut.", keys: ["comparison", "motion", "dynamic-text", "quiz-video", "frame-animation"] },
+      { label: "Différencier", detail: "Identifier les médias réutilisés et produire des variantes locales.", keys: ["visual-variation"] },
+      { label: "Assembler", detail: "Créer vite une première version réutilisable.", keys: ["compilation"] },
       { label: "Contrôler CapCut", detail: "Auditer, sécuriser et documenter un brouillon.", keys: ["capcut", "reuse"] },
     ];
     return (
-      <section className="tools-dashboard" aria-labelledby="tools-dashboard-title">
+      <section className={`tools-dashboard ${hasProject ? "is-ready" : "is-setup"}`} aria-labelledby="tools-dashboard-title" data-dashboard-state={hasProject ? "ready" : "setup"}>
         <header className="tools-dashboard-header">
           <div>
             <span className="tools-dashboard-eyebrow">ESPACE OUTILS · LOCAL · 0 €</span>
-            <h1 id="tools-dashboard-title">Préparer une vidéo, outil par outil.</h1>
-            <p>Chaque module peut être ouvert seul. Le dossier et le centre de résultats évitent seulement les réimports et les pertes de travail.</p>
+            <h1 id="tools-dashboard-title">{hasProject ? "Préparer une vidéo, outil par outil." : "Ton poste de préparation vidéo."}</h1>
+            <p>{hasProject ? "Chaque module a une mission distincte, mais s’ouvre dans le dossier Studio/CapCut actif. Le centre de résultats conserve les preuves et les livrables." : "Commence par rattacher un dossier CapCut. Ensuite, chaque outil sera accessible depuis ce même espace, avec ses résultats conservés localement."}</p>
           </div>
-          <div className="tools-dashboard-context" data-context-mode={quickMode ? "quick" : "project"}>
-            <span>{quickMode ? "MODE RAPIDE" : "DOSSIER VIDÉO ACTIF"}</span>
-            <strong>{activeProject?.title || "Aucun dossier sélectionné"}</strong>
-            <small>{quickMode ? "Aucun outil ne dépend d’un autre ; les résultats rapides sont conservés localement." : "Les résultats enregistrés restent dans ce dossier."}</small>
+          <div className={`tools-dashboard-context ${hasProject ? "" : "is-empty"}`} data-context-mode={hasProject ? "project" : "setup"}>
+            <span>{hasProject ? "DOSSIER VIDÉO ACTIF" : "PREMIÈRE ÉTAPE"}</span>
+            <strong>{hasProject ? activeProject?.title || "Dossier vidéo actif" : "Créer ou lier un dossier"}</strong>
+            <small>{hasProject ? "Projet CapCut lié · les résultats enregistrés restent dans ce dossier." : "Le titre Studio et le titre CapCut doivent être identiques."}</small>
           </div>
         </header>
-        <div className="tools-dashboard-actions" aria-label="Actions rapides">
-          <button type="button" className="tools-dashboard-primary-action" onClick={() => navigate({ environment: "tools", tool: "captures" })}><span aria-hidden="true">▣</span><span><strong>Analyser un nouveau rush</strong><small>Captures visuelles et brief éditorial</small></span><b aria-hidden="true">→</b></button>
-          <button type="button" className="tools-dashboard-secondary-action" onClick={() => navigate({ environment: "tools", tool: "capcut" })}><span aria-hidden="true">◇</span><span><strong>Ouvrir un brouillon CapCut</strong><small>Audit local et garde-fous d’écriture</small></span><b aria-hidden="true">→</b></button>
-        </div>
-        <div className="tools-dashboard-panels">
-          <ToolsHealthPanel />
-          <ToolsOperationsPanel projectId={activeProjectId} />
-          <ToolsResultCenter projectId={activeProjectId} />
-        </div>
+        {hasProject ? <>
+          <div className="tools-dashboard-actions" aria-label="Actions rapides">
+            <button type="button" className="tools-dashboard-primary-action" onClick={() => navigate({ environment: "tools", tool: "captures" })}><span aria-hidden="true">▣</span><span><strong>Analyser un nouveau rush</strong><small>Captures visuelles et brief éditorial</small></span><b aria-hidden="true">→</b></button>
+            <button type="button" className="tools-dashboard-secondary-action" onClick={() => navigate({ environment: "tools", tool: "capcut" })}><span aria-hidden="true">◇</span><span><strong>Ouvrir un brouillon CapCut</strong><small>Audit local et garde-fous d’écriture</small></span><b aria-hidden="true">→</b></button>
+          </div>
+          <div className="tools-dashboard-panels">
+            <ToolsHealthPanel />
+            <ToolsOperationsPanel projectId={activeProjectId} />
+            <ToolsResultCenter projectId={activeProjectId} />
+          </div>
+        </> : <section className="tools-dashboard-setup" aria-labelledby="tools-dashboard-setup-title">
+          <div className="tools-dashboard-setup-copy">
+            <span className="tools-dashboard-setup-icon" aria-hidden="true">01</span>
+            <span className="tools-dashboard-setup-kicker">À FAIRE POUR COMMENCER</span>
+            <h2 id="tools-dashboard-setup-title">Rattache ton espace à CapCut.</h2>
+            <p>Choisis un brouillon CapCut déjà présent sur cette machine ou crée un brouillon vertical vide. Rien n’est envoyé en ligne et aucun abonnement n’est requis.</p>
+            <button type="button" className="tools-dashboard-setup-action" onClick={() => openNewProjectManager()}>Créer ou lier un dossier <span aria-hidden="true">→</span></button>
+            <small>Tu pourras changer de dossier à tout moment depuis la barre supérieure.</small>
+          </div>
+          <ol className="tools-dashboard-setup-steps">
+            <li className="is-current"><span>01</span><div><strong>Choisir une destination</strong><small>Un projet CapCut existant ou un brouillon vide.</small></div></li>
+            <li><span>02</span><div><strong>Vérifier le titre exact</strong><small>Le nom Studio reprend exactement le nom CapCut.</small></div></li>
+            <li><span>03</span><div><strong>Ouvrir le bon outil</strong><small>Analyse, audio, construction ou contrôle CapCut.</small></div></li>
+          </ol>
+        </section>}
         <div className="tools-dashboard-groups">
           {groups.map((group) => (
             <section className="tools-dashboard-group" key={group.label} aria-labelledby={"tools-group-" + group.label.toLowerCase().replaceAll(" ", "-")}>
@@ -797,14 +846,14 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
                   const item = TOOL_OPTIONS.find((candidate) => candidate.key === toolKey);
                   if (!item) return null;
                   const index = TOOL_OPTIONS.indexOf(item);
-                  return <article className="tools-dashboard-card" key={item.key}>
-                    <div className="tools-dashboard-card-icon" aria-hidden="true">{item.key === "speech" ? "◌" : item.key === "captures" ? "▣" : item.key === "voice" ? "⌁" : item.key === "capcut" ? "◇" : item.key === "reuse" ? "↻" : item.key === "motion" ? "✧" : item.key === "frame-animation" ? "▤" : "⇄"}</div>
-                    <span className="tools-dashboard-card-kicker">OUTIL {String(index + 1).padStart(2, "0")} · AUTONOME</span>
+                  return <article className={`tools-dashboard-card tools-dashboard-card-${index + 1} ${hasProject ? "" : "is-locked"}`} key={item.key}>
+                    <div className="tools-dashboard-card-icon" aria-hidden="true">{item.key === "speech" ? "◌" : item.key === "captures" ? "▣" : item.key === "voice" ? "⌁" : item.key === "capcut" ? "◇" : item.key === "reuse" ? "↻" : item.key === "motion" ? "✧" : item.key === "quiz-video" ? "?" : item.key === "frame-animation" ? "▤" : item.key === "visual-variation" ? "↔" : item.key === "compilation" ? "▥" : "⇄"}</div>
+                    <span className="tools-dashboard-card-kicker">OUTIL {String(index + 1).padStart(2, "0")} · PROJET LIÉ</span>
                     <h3>{item.label}</h3>
                     <p>{item.detail}</p>
                     <div className="tools-dashboard-card-footer">
-                      <span><i aria-hidden="true" />{quickMode ? "Mode rapide · résultat local" : "Dossier vidéo · résultat partagé"}</span>
-                      <button type="button" aria-label={"Ouvrir " + item.label} onClick={() => navigate({ environment: "tools", tool: item.key })}>Ouvrir <span aria-hidden="true">→</span></button>
+                      <span className={hasProject ? "is-ready" : "is-pending"}><i aria-hidden="true" />{hasProject ? "Dossier CapCut lié" : "Après la liaison"}</span>
+                      <button type="button" aria-label={(hasProject ? "Ouvrir " : "Configurer ") + item.label} onClick={() => hasProject ? navigate({ environment: "tools", tool: item.key }) : openNewProjectManager()}>{hasProject ? "Ouvrir" : "Configurer"} <span aria-hidden="true">→</span></button>
                     </div>
                   </article>;
                 })}
@@ -814,6 +863,19 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
         </div>
       </section>
     );
+  }
+
+  function renderProjectRequired() {
+    return <section className="studio-empty tools-project-required" role="status" aria-live="polite">
+      <span className="tools-project-required-icon" aria-hidden="true">!</span>
+      <div className="tools-project-required-copy">
+        <span className="tools-project-required-kicker">ACCÈS À L’OUTIL</span>
+        <strong>Un projet Studio lié à CapCut est obligatoire</strong>
+        <span>Choisis un brouillon CapCut existant disponible, ou crée un brouillon CapCut vide. Aucun outil ne fonctionne en dehors d’un projet rattaché.</span>
+        {projects.some((project) => !project.archivedAt && !project.capcutDrafts.length) ? <small>Un ancien dossier sans liaison a été détecté : il doit être remplacé par un projet correctement lié.</small> : null}
+      </div>
+      <button type="button" onClick={() => openNewProjectManager()}>Créer ou lier un dossier <span aria-hidden="true">→</span></button>
+    </section>;
   }
 
 
@@ -838,7 +900,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
 
   function renderEnvironment(environment: StudioEnvironment) {
     if (requestedProjectMissing) {
-      return <section className="studio-empty" role="alert"><strong>{workspace === "tools" ? "Dossier vidéo introuvable" : "Projet Studio introuvable"}</strong><span>Le contexte de cet onglet pointe vers un dossier qui n’est plus disponible. Aucun autre projet ne sera ouvert automatiquement.</span><button type="button" onClick={() => navigate({ projectId: "", ideaId: "", capcutDraftId: "", capcutMediaId: "" })}>Retour à la bibliothèque</button></section>;
+      return <section className="studio-empty" role="alert"><strong>Projet Studio introuvable</strong><span>Le contexte de cet onglet pointe vers un dossier qui n’est plus disponible. Aucun autre projet ne sera ouvert automatiquement.</span><button type="button" onClick={() => navigate({ projectId: "", ideaId: "", capcutDraftId: "", capcutMediaId: "" })}>Retour à la bibliothèque</button></section>;
     }
     if (environment === "tools") return toolsDashboard ? renderToolsDashboard() : renderTools();
     if (environment === "inbox") {
@@ -893,7 +955,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
                 <span className="studio-mobile-nav-heading">ESPACE OUTILS</span>
                 <button type="button" className={`studio-mobile-nav-item ${toolsDashboard ? "active" : ""}`} onClick={() => openToolsDashboard()} aria-current={toolsDashboard ? "page" : undefined}>
                   <span className="studio-nav-icon studio-tone-slate" aria-hidden="true">⌂</span>
-                  <span><strong>Vue d’ensemble</strong><small>Les huit outils locaux</small></span>
+                  <span><strong>Vue d’ensemble</strong><small>Les outils locaux</small></span>
                   {toolsDashboard ? <i aria-hidden="true">●</i> : null}
                 </button>
                 {TOOL_OPTIONS.map((item) => (
@@ -904,9 +966,9 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
                   </button>
                 ))}
                 <span className="studio-mobile-nav-heading studio-mobile-nav-tools-heading">PARCOURS DU CONTENU</span>
-                <button type="button" className="studio-mobile-nav-item" onClick={() => window.location.assign(studioHref({ ...route, environment: "inbox" }))}>
+                <button type="button" className="studio-mobile-nav-item" onClick={() => openNewProjectManager()}>
                   <span className="studio-nav-icon studio-tone-violet" aria-hidden="true">←</span>
-                  <span><strong>Retour au studio</strong><small>Brouillons, idées et production</small></span>
+                  <span><strong>Gérer les projets</strong><small>Créer ou lier un projet CapCut</small></span>
                 </button>
               </> : <>
                 <span className="studio-mobile-nav-heading">PARCOURS DU CONTENU</span>
@@ -953,7 +1015,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
           {workspace === "tools" ? <>
             <span className="studio-nav-label">ESPACE OUTILS</span>
             <button type="button" className={`studio-nav-item ${toolsDashboard ? "active" : ""}`} onClick={() => openToolsDashboard()} aria-current={toolsDashboard ? "page" : undefined}>
-              <span className="studio-nav-icon studio-tone-slate" aria-hidden="true">⌂</span><span><strong>Vue d’ensemble</strong><small>Les huit outils locaux</small></span>
+              <span className="studio-nav-icon studio-tone-slate" aria-hidden="true">⌂</span><span><strong>Vue d’ensemble</strong><small>Les outils locaux</small></span>
               {toolsDashboard ? <i aria-hidden="true">●</i> : null}
             </button>
             {TOOL_OPTIONS.map((item) => <button key={item.key} type="button" className={`studio-nav-item ${!toolsDashboard && route.tool === item.key ? "active" : ""}`} onClick={() => navigate({ environment: "tools", tool: item.key })} aria-current={!toolsDashboard && route.tool === item.key ? "page" : undefined}>
@@ -961,9 +1023,9 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
               {!toolsDashboard && route.tool === item.key ? <i aria-hidden="true">●</i> : null}
             </button>)}
             <span className="studio-nav-label studio-tools-label">PARCOURS DU CONTENU</span>
-            <a className="studio-nav-item studio-workspace-link" href="/studio">
-              <span className="studio-nav-icon studio-tone-violet" aria-hidden="true">←</span><span><strong>Retour au studio</strong><small>Brouillons, idées et production</small></span>
-            </a>
+            <button type="button" className="studio-nav-item studio-workspace-link" onClick={() => openNewProjectManager()}>
+              <span className="studio-nav-icon studio-tone-violet" aria-hidden="true">＋</span><span><strong>Gérer les projets</strong><small>Créer ou lier un projet CapCut</small></span>
+            </button>
           </> : <>
             <span className="studio-nav-label">PARCOURS DU CONTENU</span>
             {ENVIRONMENTS.map(({ key, meta: item }) => (
@@ -991,7 +1053,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
             {workspace === "tools" ? <button
               type="button"
               className="studio-new-project-button"
-              onClick={openNewProjectManager}
+              onClick={() => openNewProjectManager()}
               title="Créer un nouveau projet Studio"
             >
               <span aria-hidden="true">＋</span>
@@ -1035,6 +1097,8 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
         activeProjectId={activeProjectId}
         open={projectManagerOpen}
         startInCreateMode={projectManagerCreateMode}
+        initialTitle={projectManagerInitialTitle}
+        capcutInventory={capcutInventory}
         onClose={closeProjectManager}
         onSelect={selectProject}
       />

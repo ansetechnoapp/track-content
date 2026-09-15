@@ -217,6 +217,11 @@ export async function promoteThought(
     next.niche = tree.niche;
     next.editorialLine = variant.title;
     next.publicationChannel = tree.destination;
+    // The legacy idea-to-production route cannot choose a real CapCut draft.
+    // Keep the promoted content recoverable, but never create an active Studio
+    // project that violates the mandatory Studio/CapCut relationship.
+    next.archivedAt = new Date().toISOString();
+    next.updatedAt = next.archivedAt;
   }
   try {
     return await saveContentProductionProject(owner, next, {

@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "title": "Correction visuelle du quiz · Nigeria",
+  "file": "quiz-correction-visual-v1-9s-1080x1920.mp4",
+  "format": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "durationSeconds": 9,
+  "keyframesAt2Fps": 18,
+  "changes": [
+    "Une seule question visible, sans accroche redondante.",
+    "L’indice affiche uniquement le drapeau : le nom du pays ne révèle plus la réponse.",
+    "Les trois choix restent neutres pendant le temps de réflexion.",
+    "Le compte à rebours et la barre de progression sont séparés du lecteur vidéo.",
+    "La bonne réponse et l’explication apparaissent uniquement après l’attente.",
+    "La composition remplit mieux le format mobile 9:16 et respecte des zones de sécurité."
+  ],
+  "storyboard": [
+    {
+      "time": "0–0,8 s",
+      "purpose": "Badge et question unique"
+    },
+    {
+      "time": "0,6–1,35 s",
+      "purpose": "Indice visuel central"
+    },
+    {
+      "time": "1,35–2,25 s",
+      "purpose": "Apparition des trois choix"
+    },
+    {
+      "time": "2,25–5,8 s",
+      "purpose": "Temps de réflexion sans réponse révélée"
+    },
+    {
+      "time": "5,8–6,65 s",
+      "purpose": "Révélation différée"
+    },
+    {
+      "time": "6,45–7,35 s",
+      "purpose": "Explication courte et lisible"
+    },
+    {
+      "time": "7,85–9 s",
+      "purpose": "CTA commentaire"
+    }
+  ],
+  "prompt": "Créer une vidéo quiz verticale 9:16 de 9 secondes, 30 fps, sur les drapeaux d’Afrique. Afficher une seule question lisible : « À quel pays appartient ce drapeau ? ». Montrer un drapeau du Nigeria sans écrire le nom du pays dans l’indice. Faire apparaître trois cartes neutres : A Nigeria, B Niger, C Côte d’Ivoire. Laisser un temps de réflexion clair avec une barre de progression et un compte à rebours. Révéler seulement ensuite la bonne réponse A en vert, puis l’explication courte « Trois bandes verticales : vert, blanc, vert. ». Terminer par « Tu avais bon ? Commente A, B ou C ». Interdire toute réponse visible avant la fin du compte à rebours, tout texte minuscule, toute question redondante, tout nouveau personnage ou objet, tout changement de drapeau, morphing, coupe brutale, logo et watermark."
+}

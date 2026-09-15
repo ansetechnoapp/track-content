@@ -27,6 +27,22 @@ test("une narration générée peut devenir automatiquement l’entrée du netto
   assert.match(panel, /Nettoyer la voix avant le rendu/);
 });
 
+test("Henri est ajouté comme option sans retirer les deux voix existantes", async () => {
+  const [panel, server] = await Promise.all([
+    readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(panel, /type TtsVoice = "male" \| "female" \| "henri"/);
+  assert.match(panel, /value: "male", label: "Masculine"/);
+  assert.match(panel, /value: "female", label: "Féminine"/);
+  assert.match(panel, /value: "henri", label: "Henri"/);
+  assert.match(panel, /Henri reste une option séparée/);
+  assert.match(server, /henri: \{ id: "fr-FR-HenriNeural", label: "Voix masculine · Henri" \}/);
+  assert.match(server, /const TTS_VOICE_KEYS = new Set\(\["male", "female", "henri"\]\)/);
+  assert.match(server, /voiceKey === "henri" && detection\.language !== "fr"/);
+});
+
 test("la narration complète expose un audit du texte et un téléchargement fiable", async () => {
   const [panel, server] = await Promise.all([
     readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),

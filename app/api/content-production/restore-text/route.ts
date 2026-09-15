@@ -72,13 +72,17 @@ export async function POST(request: Request) {
           p.origin && idMap.has(p.origin.ideaId)
             ? { ...p.origin, ideaId: idMap.get(p.origin.ideaId)! }
             : null;
+      const restoredAt = new Date().toISOString();
       const next = {
         ...p,
         projectId: id,
         revision: 0,
         title: p.title + " · secours textes",
         origin,
-        archivedAt: null,
+        // A text-only restore has no CapCut identity. Keep it recoverable in
+        // Archives until the user explicitly creates or selects the exact
+        // matching CapCut project.
+        archivedAt: restoredAt,
         workflow: emptyWorkflow(),
         stages: p.stages.map((s) => ({
           ...s,
@@ -108,9 +112,9 @@ export async function POST(request: Request) {
         id: crypto.randomUUID(),
         type: "text-restored",
         detail:
-          "Textes restaurés sans fichiers, sans validations actives ni liaison CapCut. Réimporter les médias et relier explicitement un projet CapCut portant le même titre.",
+          "Textes restaurés sans fichiers, sans validations actives ni liaison CapCut. Dossier archivé jusqu’à la création ou la liaison explicite d’un projet CapCut portant le même titre.",
         actor: user.userId,
-        createdAt: new Date().toISOString(),
+        createdAt: restoredAt,
       });
       savedProjects.push(
         await saveContentProductionProject(user.userId, next, {

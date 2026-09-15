@@ -269,6 +269,7 @@ export default function ContentProductionStudio({
     const reset = makeBlankProductionProject(
       crypto.randomUUID(),
       project.title + " · nouvelle version",
+      project.contentOrigin,
     );
     void dispatch(upsertProject(reset));
     setActiveProjectId(reset.projectId);

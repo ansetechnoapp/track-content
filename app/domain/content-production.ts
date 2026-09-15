@@ -21,6 +21,14 @@ export type ProductionStatus = "idee" | "brief" | "a-generer" | "genere" | "a-ve
 export type ProductionRole = "cœur" | "adjacent" | "expérimentation";
 export type RightsChoice = "creation-originale" | "owned" | "licensed" | "public-domain" | "permission-pending" | "unknown";
 export type AssetStatus = "à documenter" | "à vérifier" | "validée" | "rejetée";
+/** Provenance opérationnelle du média, utilisée par les outils de variation visuelle. */
+export type ContentOrigin = "original" | "reused" | "mixed" | "unclassified";
+
+export const CONTENT_ORIGIN_OPTIONS: Array<{ value: Exclude<ContentOrigin, "unclassified">; label: string; detail: string }> = [
+  { value: "original", label: "Contenu original", detail: "Aucun traitement miroir automatique." },
+  { value: "reused", label: "Contenu réutilisé", detail: "Les vidéos visibles sont surveillées et retournées horizontalement." },
+  { value: "mixed", label: "Projet mixte", detail: "Chaque média réutilisé sera marqué avant la surveillance." },
+];
 
 export type ProductionScene = {
   id: string;
@@ -82,6 +90,28 @@ export function linkedCapCutDraftIds(project: Pick<ContentProductionProject, "ca
 }
 
 /**
+ * Active Studio projects are usable only when their single canonical CapCut
+ * relationship is present. Archived projects may temporarily have no link
+ * when the linked CapCut draft disappeared outside Track Content.
+ */
+export function activeCapCutLinkRequirementError(
+  project: Pick<ContentProductionProject, "archivedAt" | "title" | "capcutDrafts" | "comparison">,
+): string | null {
+  if (project.archivedAt) return null;
+  const ids = linkedCapCutDraftIds(project);
+  if (ids.length !== 1 || project.capcutDrafts.length !== 1) {
+    return "Un projet Studio actif doit être lié à exactement un projet CapCut.";
+  }
+  if (project.capcutDrafts[0]?.draftId !== ids[0]) {
+    return "La liaison CapCut canonique du projet Studio est invalide.";
+  }
+  if (project.capcutDrafts[0].label !== project.title) {
+    return "Le titre du projet Studio doit être exactement identique au titre du projet CapCut lié.";
+  }
+  return null;
+}
+
+/**
  * Remove one external CapCut reference without changing the Studio content.
  * This is deliberately a pure operation so both the UI reconciliation and
  * tests use the same cleanup rules.
@@ -138,6 +168,7 @@ export type ContentProductionProject = {
   schemaVersion: 3;
   revision: number;
   origin: ProjectOrigin | null;
+  contentOrigin: ContentOrigin;
   workflow: ProductionWorkflow;
   publicationUrl: string;
   projectId: string;
@@ -261,6 +292,7 @@ export function makeDefaultProductionProject(): ContentProductionProject {
     schemaVersion: 3,
     revision: 0,
     origin: null,
+    contentOrigin: "original",
     workflow: emptyWorkflow(),
     publicationUrl: "",
     projectId: "maison-renovee-verticale",
@@ -301,12 +333,13 @@ export function makeDefaultProductionProject(): ContentProductionProject {
   };
 }
 
-export function makeBlankProductionProject(projectId: string, title: string): ContentProductionProject {
+export function makeBlankProductionProject(projectId: string, title: string, contentOrigin: ContentOrigin = "unclassified"): ContentProductionProject {
   const defaults = makeDefaultProductionProject();
   return {
     ...defaults,
     projectId: projectId.trim() || "projet-video",
     title: title.trim() || "Nouveau projet vidéo",
+    contentOrigin,
     updatedAt: new Date().toISOString(),
     niche: "",
     editorialLine: "",
@@ -579,6 +612,9 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     schemaVersion: 3,
     revision: Number.isSafeInteger(value.revision) && Number(value.revision) >= 0 ? Number(value.revision) : 0,
     origin: parseOrigin(value.origin),
+    contentOrigin: value.contentOrigin === "original" || value.contentOrigin === "reused" || value.contentOrigin === "mixed" || value.contentOrigin === "unclassified"
+      ? value.contentOrigin
+      : "unclassified",
     workflow: parseWorkflow(value.workflow),
     publicationUrl: typeof value.publicationUrl === "string" && /^https:\/\//.test(value.publicationUrl) ? value.publicationUrl : "",
     ...Object.fromEntries([

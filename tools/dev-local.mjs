@@ -2,6 +2,7 @@
 
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { createConnection } from "node:net";
 import path from "node:path";
 import { terminateProcessTree } from "./local-process.mjs";
 
@@ -85,6 +86,22 @@ async function httpServiceIsAvailable(port, pathname, requireReady = false) {
   }
 }
 
+function localPortIsOccupied(port) {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: "127.0.0.1", port });
+    let settled = false;
+    const finish = (occupied) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(occupied);
+    };
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+    socket.setTimeout(750, () => finish(false));
+  });
+}
+
 async function waitForService(check, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -98,25 +115,31 @@ await stopExistingAppServer();
 
 const rendererAlreadyAvailable = await httpServiceIsAvailable(videoPort, "/health", true);
 const speechAlreadyAvailable = await httpServiceIsAvailable(speechPort, "/health", true);
+const rendererPortOccupied = !rendererAlreadyAvailable && await localPortIsOccupied(videoPort);
+const speechPortOccupied = !speechAlreadyAvailable && await localPortIsOccupied(speechPort);
 const serviceEnv = {
   ...process.env,
   TRACK_ALLOWED_ORIGINS: process.env.TRACK_ALLOWED_ORIGINS || `http://localhost:${appPort},http://127.0.0.1:${appPort}`,
 };
 const renderer = rendererAlreadyAvailable
   ? null
-  : spawn(process.execPath, ["tools/video-render-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+  : rendererPortOccupied
+    ? null
+    : spawn(process.execPath, ["tools/video-render-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
 const speech = speechAlreadyAvailable
   ? null
-  : spawn(process.execPath, ["tools/speech-removal-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+  : speechPortOccupied
+    ? null
+    : spawn(process.execPath, ["tools/speech-removal-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
 
 if (!renderer) console.log(`[video-render] serveur déjà disponible sur http://127.0.0.1:${videoPort}`);
 if (!speech) console.log(`[speech-remove] serveur déjà disponible sur http://127.0.0.1:${speechPort}`);
-if (renderer && !(await waitForService(() => httpServiceIsAvailable(videoPort, "/health", true), serviceStartupTimeoutMs))) {
+if ((renderer || rendererPortOccupied) && !(await waitForService(() => httpServiceIsAvailable(videoPort, "/health", true), serviceStartupTimeoutMs))) {
   console.error(`[video-render] impossible de démarrer le moteur local sur http://127.0.0.1:${videoPort}`);
   terminateProcessTree(renderer);
   process.exit(1);
 }
-if (speech && !(await waitForService(() => httpServiceIsAvailable(speechPort, "/health", true), serviceStartupTimeoutMs))) {
+if ((speech || speechPortOccupied) && !(await waitForService(() => httpServiceIsAvailable(speechPort, "/health", true), serviceStartupTimeoutMs))) {
   console.error(`[speech-remove] impossible de démarrer le moteur local sur http://127.0.0.1:${speechPort}`);
   terminateProcessTree(speech);
   terminateProcessTree(renderer);

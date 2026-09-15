@@ -17,15 +17,15 @@ test("the tools cockpit exposes explicit independent context and durable surface
     source("app/components/tools-health-panel.tsx"),
   ]);
   assert.match(domain, /export type ToolContext/);
-  assert.match(domain, /mode: ToolContextMode/);
-  assert.match(domain, /projectId\?: string/);
-  assert.match(domain, /draftId\?: string/);
+  assert.match(domain, /projectId: string/);
+  assert.match(domain, /draftId: string/);
+  assert.doesNotMatch(domain, /ToolContextMode/);
   assert.match(slice, /toolRunUpserted/);
   assert.match(slice, /mediaAssetUpserted/);
   assert.match(shell, /ToolsHealthPanel/);
   assert.match(shell, /ToolsOperationsPanel/);
   assert.match(shell, /ToolsResultCenter/);
-  assert.match(shell, /data-mode=\{toolContext\.mode\}/);
+  assert.doesNotMatch(shell, /data-mode=\{toolContext\.mode\}/);
   assert.doesNotMatch(shell, /visitedTools|setVisitedTools/);
   assert.match(capture, /useToolsArtifactsQuery/);
   assert.match(capture, /cachedArtifact/);
@@ -36,7 +36,7 @@ test("the tools cockpit exposes explicit independent context and durable surface
   assert.match(health, /pollingInterval: 30_000/);
 });
 
-test("quick mode never falls back to an arbitrary project or CapCut draft", async () => {
+test("every tool requires the active Studio project and its linked CapCut draft", async () => {
   const [shell, comparison, reuse, control] = await Promise.all([
     source("app/components/unified-studio-shell.tsx"),
     source("app/components/video-comparison-builder.tsx"),
@@ -44,13 +44,24 @@ test("quick mode never falls back to an arbitrary project or CapCut draft", asyn
     source("app/components/capcut-control-room.tsx"),
   ]);
   assert.match(shell, /workspace === "tools" \? "" : route\.projectId/);
-  assert.match(comparison, /const quickProject = useMemo\(\(\) => makeBlankProductionProject\("quick-mode", "Mode rapide"/);
+  assert.match(shell, /activeCapCutLinkRequirementError/);
+  assert.match(comparison, /onCreateStudioProject/);
+  assert.match(comparison, /onCreateStudioProject\?\.\(title\)/);
+  assert.doesNotMatch(comparison, /Mode rapide/);
   assert.doesNotMatch(comparison, /!projectId\? workspace\.projects\.find/);
-  assert.match(reuse, /const activeDraftId = draftId;/);
+  assert.match(reuse, /const activeDraftId = lockedDraftId \|\| draftId \|\| linkedDraftId;/);
+  assert.match(reuse, /lockedDraftId\?: string/);
+  assert.match(reuse, /Projet CapCut lié au Studio actif/);
   assert.doesNotMatch(reuse, /inventory\?\.projects\[0\]\?\.draftId/);
   assert.match(control, /linkedProject\?\.projectPath \|\| ""/);
   assert.doesNotMatch(control, /result\.defaultProject \|\| nextProjects\[0\]/);
+  assert.match(control, /cch-linked-project-target/);
   assert.match(control, /Choisir un brouillon CapCut/);
+  assert.match(shell, /linkedDraftId=\{currentLinkedDraftId\}/);
+  assert.match(shell, /draftId: linkedDraftId/);
+  assert.match(shell, /lockToLinkedDraft/);
+  assert.match(shell, /lockedDraftId=\{currentLinkedDraftId\}/);
+  assert.doesNotMatch(shell, /linkedDraftId=\{route\.capcutDraftId \|\| currentLinkedDraftId\}/);
 });
 
 test("tool results are scoped to the signed-in owner and dossier", async () => {
@@ -78,7 +89,12 @@ test("frame animation keeps CapCut identity and applies template controls", asyn
     source("tools/capcut-frame-animation-service.mjs"),
   ]);
   assert.match(component, /function changeMode\(nextMode: Mode\)/);
-  assert.match(component, /const activeDraftId = draftId;/);
+  assert.match(component, /const linkedDraftId = linkedDrafts\[0\]\?\.draftId \|\| studioComparisonDraftId/);
+  assert.match(component, /useState\(lockedDraftId \|\| initialCapcutDraftId \|\| linkedDraftId \|\| ""\)/);
+  assert.match(component, /const activeDraftId = lockedDraftId \|\| draftId \|\| linkedDraftId/);
+  assert.match(component, /lockedDraftId\?: string/);
+  assert.match(component, /Cet outil est verrouillé sur le projet CapCut lié au Studio actif/);
+  assert.match(component, /Projet CapCut lié au Studio actif/);
   assert.doesNotMatch(component, /outputTitle\.trim\(\)/);
   assert.match(domain, /FRAME_ANIMATION_LAYOUTS/);
   assert.match(domain, /COLOR_PATTERN/);

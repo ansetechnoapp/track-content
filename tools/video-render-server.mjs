@@ -15,6 +15,7 @@ import { createContactSheets } from "./contact-sheet-service.mjs";
 import { handleToolArtifacts } from "./tool-artifact-service.mjs";
 import { runLocalCommand } from "./local-process.mjs";
 import { applyLocalCors, isAllowedOrigin, localCorsHeaders } from "./local-security.mjs";
+import { handleMotionRender, logMotionRenderRejection, motionRequestId } from "./remotion-render-service.mjs";
 
 const PORT = Number.parseInt(process.env.TRACK_VIDEO_PORT || "8788", 10);
 const ALLOWED_DURATIONS = new Set([15, 30, 45, 60]);
@@ -275,6 +276,54 @@ const server = createServer(async (request, response) => {
     response.end(Buffer.from(await result.arrayBuffer()));
     return;
   }
+  // Motion has its own hardened renderer and media/file routes. Keep its
+  // render work inside the same one-job guard as the legacy video endpoint.
+      if (pathname === "/api/motion/render") {
+        if (activeJobs >= 1) {
+          const requestId = motionRequestId(request);
+          await logMotionRenderRejection({ requestId, reason: "video-render-job-active" });
+      response.writeHead(429, { "Content-Type": "application/json; charset=utf-8", "X-Track-Request-Id": requestId, ...localCorsHeaders(request.headers, "POST, OPTIONS") });
+      response.end(JSON.stringify({ error: "Un autre rendu vidéo est déjà en cours. Réessayez après sa fin.", requestId }));
+      return;
+    }
+    activeJobs += 1;
+    try {
+      if (await handleMotionRender(request, response)) return;
+    } finally {
+          activeJobs -= 1;
+        }
+      }
+      if (pathname === "/api/dynamic-text/render") {
+        if (activeJobs >= 1) {
+          const requestId = motionRequestId(request);
+          await logMotionRenderRejection({ requestId, reason: "video-render-job-active" });
+          response.writeHead(429, { "Content-Type": "application/json; charset=utf-8", "X-Track-Request-Id": requestId, ...localCorsHeaders(request.headers, "POST, OPTIONS") });
+          response.end(JSON.stringify({ error: "Un autre rendu vidéo est déjà en cours. Réessayez après sa fin.", requestId }));
+          return;
+        }
+        activeJobs += 1;
+        try {
+          if (await handleMotionRender(request, response)) return;
+        } finally {
+          activeJobs -= 1;
+        }
+      }
+      if (pathname === "/api/quiz-video/render") {
+        if (activeJobs >= 1) {
+          const requestId = motionRequestId(request);
+          await logMotionRenderRejection({ requestId, reason: "video-render-job-active" });
+          response.writeHead(429, { "Content-Type": "application/json; charset=utf-8", "X-Track-Request-Id": requestId, ...localCorsHeaders(request.headers, "POST, OPTIONS") });
+          response.end(JSON.stringify({ error: "Un autre rendu vidéo est déjà en cours. Réessayez après sa fin.", requestId }));
+          return;
+        }
+        activeJobs += 1;
+        try {
+          if (await handleMotionRender(request, response)) return;
+        } finally {
+          activeJobs -= 1;
+        }
+      }
+  if (pathname.startsWith("/api/motion/") && await handleMotionRender(request, response)) return;
   if (request.method !== "POST" || !["/api/video/render", "/api/video/contact-sheet"].includes(pathname)) {
     response.writeHead(404, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ error: "Route vidéo introuvable." }));

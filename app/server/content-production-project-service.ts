@@ -1,4 +1,5 @@
 import {
+  activeCapCutLinkRequirementError,
   capCutDraftLinkInvariantError,
   parseContentProductionProject,
   type ContentProductionProject,
@@ -67,11 +68,22 @@ export function createProjectRepository(db: D1Database) {
       const current = winners.get(key);
       if (!current || `${candidate.link.linkedAt}:${candidate.row.project_id}` < `${current.link!.linkedAt}:${current.row.project_id}`) winners.set(key, candidate);
     }
+    const repairNow = new Date().toISOString();
     const statements = candidates.flatMap((candidate) => {
       const draftId = candidate.link?.draftId || "";
       const winner = draftId ? winners.get(`${candidate.row.owner}:${draftId}`) === candidate : false;
       const capcutDrafts = winner && candidate.link ? [candidate.link] : [];
-      const next = { ...candidate.raw, capcutDrafts } as Record<string, unknown>;
+      const hasValidArchive = typeof candidate.raw.archivedAt === "string"
+        && Number.isFinite(Date.parse(candidate.raw.archivedAt));
+      const shouldArchive = !winner && !hasValidArchive;
+      const next = {
+        ...candidate.raw,
+        capcutDrafts,
+        // A current Studio dossier without a winning one-to-one CapCut link is
+        // legacy data. This includes duplicate-link losers. Keep it
+        // recoverable in Archives, but never expose it as an active target.
+        ...(shouldArchive ? { archivedAt: repairNow, updatedAt: repairNow } : {}),
+      } as Record<string, unknown>;
       const comparison = candidate.comparison;
       if (comparison) {
         const comparisonDraftId = typeof comparison.capcutDraftId === "string" ? comparison.capcutDraftId.trim() : "";
@@ -88,7 +100,7 @@ export function createProjectRepository(db: D1Database) {
       }
       const changed = JSON.stringify(candidate.raw) !== JSON.stringify(next);
       return changed
-        ? [db.prepare("UPDATE content_production_projects SET project_json=? WHERE owner_user_id=? AND project_id=?").bind(JSON.stringify(next), candidate.row.owner, candidate.row.project_id)]
+        ? [db.prepare("UPDATE content_production_projects SET project_json=?,updated_at=? WHERE owner_user_id=? AND project_id=?").bind(JSON.stringify(next), typeof next.updatedAt === "string" ? next.updatedAt : repairNow, candidate.row.owner, candidate.row.project_id)]
         : [];
     });
     if (statements.length) await db.batch(statements);
@@ -228,6 +240,9 @@ export function createProjectRepository(db: D1Database) {
       { ...parsed, revision: expected + 1, updatedAt: now },
       existing ?? undefined,
     );
+    const activeLinkError = activeCapCutLinkRequirementError(next);
+    if (activeLinkError)
+      throw new ProductionError(activeLinkError, 409);
     if (next.capcutDrafts.length > 1)
       throw new ProductionError("Un projet Studio ne peut être lié qu’à un seul projet CapCut.", 409);
     const link = next.capcutDrafts[0];

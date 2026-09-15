@@ -25,6 +25,8 @@ const CAPCUT_EXECUTABLE_CANDIDATES = [
 let creationLock = Promise.resolve();
 const COMPARISON_IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
 const comparisonCreationRequests = new Map();
+const EMPTY_PROJECT_IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
+const emptyProjectCreationRequests = new Map();
 
 function comparisonCreationFingerprint({ comparison, title, launch = true }) {
   return JSON.stringify({ title, launch: Boolean(launch), comparison });
@@ -1053,6 +1055,130 @@ async function createComparisonUnlocked({ comparison, title, launch = true, capc
 
 export async function createComparisonCapcutProject(options) {
   return createComparisonWithIdempotency(options || {});
+}
+
+function emptyProjectCreationFingerprint({ title, launch = false }) {
+  return JSON.stringify({ title, launch: Boolean(launch) });
+}
+
+function enqueueEmptyProjectCreation(options) {
+  const previous = creationLock;
+  let release;
+  creationLock = new Promise((resolve) => { release = resolve; });
+  return previous
+    .then(() => createEmptyCapcutUnlocked(options))
+    .finally(() => release());
+}
+
+function createEmptyProjectWithIdempotency(options) {
+  const requestId = typeof options?.requestId === "string" ? options.requestId.trim() : "";
+  if (!requestId) return enqueueEmptyProjectCreation(options);
+  const fingerprint = emptyProjectCreationFingerprint(options);
+  const existing = emptyProjectCreationRequests.get(requestId);
+  if (existing) {
+    if (existing.fingerprint !== fingerprint) {
+      return Promise.reject(new Error("La clé de création CapCut est déjà utilisée pour un autre projet."));
+    }
+    return existing.promise;
+  }
+  const entry = { fingerprint, promise: null };
+  entry.promise = enqueueEmptyProjectCreation(options);
+  emptyProjectCreationRequests.set(requestId, entry);
+  void entry.promise.then(
+    () => setTimeout(() => {
+      if (emptyProjectCreationRequests.get(requestId) === entry) emptyProjectCreationRequests.delete(requestId);
+    }, EMPTY_PROJECT_IDEMPOTENCY_TTL_MS).unref?.(),
+    () => {
+      if (emptyProjectCreationRequests.get(requestId) === entry) emptyProjectCreationRequests.delete(requestId);
+    },
+  );
+  return entry.promise;
+}
+
+async function createEmptyCapcutUnlocked({ title, launch = false, capcutRoot = CAPCUT_ROOT, backupRoot = COMPARISON_BACKUP_ROOT }) {
+  if (!capcutRoot) throw new Error("Le dossier local des projets CapCut est introuvable.");
+  const requestedTitle = String(title || "");
+  if (!requestedTitle.trim()) throw new Error("Le titre du projet CapCut est obligatoire.");
+  if (requestedTitle !== requestedTitle.trim()) throw new Error("Le titre CapCut ne doit pas contenir d’espace au début ou à la fin.");
+  if (requestedTitle.length > 120) throw new Error("Le titre exact du projet CapCut ne peut pas dépasser 120 caractères.");
+  if (capcutRunning().open) throw new Error("CapCut est ouvert. Ferme-le avant de créer le brouillon vide.");
+
+  const discovered = await discoverCapcutProjects([capcutRoot]);
+  const projectsWithData = [];
+  for (const project of discovered) {
+    project._data = await readJson(project.draftPath);
+    if (project._data) projectsWithData.push(project);
+  }
+  const template = chooseTemplate(projectsWithData);
+  const templateData = clone(template._data);
+  const safeTitle = requestedTitle.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "nouveau-projet-capcut";
+  const projectPath = path.join(capcutRoot, `${safeTitle}-${Date.now()}-${randomUUID().slice(0, 8)}`);
+  const timelineId = String(templateData.id || "83099CD4-65B7-468a-BF08-5F52072AD1CC");
+  const draftId = randomUUID().toUpperCase();
+  const nestedTimelinePath = path.join(projectPath, "Timelines", timelineId);
+  const rootMetaPath = path.join(capcutRoot, "root_meta_info.json");
+  const rootMetadataExisted = existsSync(rootMetaPath);
+  let rootBackup = "";
+  try {
+    await cp(template.projectPath, projectPath, { recursive: true, force: false, filter: (candidate) => path.basename(candidate).toLowerCase() !== ".locked" });
+    const next = clone(templateData);
+    next.id = timelineId;
+    next.name = requestedTitle;
+    next.duration = 0;
+    next.fps = finiteNumber(templateData.fps, 30);
+    next.canvas_config = { ...(next.canvas_config || {}), ratio: "9:16", width: 1080, height: 1920, background: null };
+    next.update_time = Math.floor(Date.now() / 1000);
+    next.platform = { ...(next.platform || {}), app_source: "cc", os: "windows", app_version: template.appVersion || "9.2.0" };
+    next.last_modified_platform = clone(next.platform);
+    next.tracks = (Array.isArray(templateData.tracks) ? templateData.tracks : []).map((track) => ({ ...clone(track), segments: [] }));
+    next.materials = emptyMaterialGroups(next.materials);
+
+    const files = await timelineFiles(projectPath);
+    if (!files.length) throw new Error("Le modèle CapCut copié ne contient aucune timeline exploitable.");
+    for (const file of files) await writeJsonAtomic(file, next);
+    const oldNested = (await readdir(path.join(projectPath, "Timelines"), { withFileTypes: true })).find((entry) => entry.isDirectory());
+    if (oldNested && path.join(projectPath, "Timelines", oldNested.name) !== nestedTimelinePath) {
+      await rename(path.join(projectPath, "Timelines", oldNested.name), nestedTimelinePath);
+      for (const file of await timelineFiles(nestedTimelinePath)) await writeJsonAtomic(file, next);
+    }
+    const draftMetaPath = path.join(projectPath, "draft_meta_info.json");
+    const draftMeta = await readJson(draftMetaPath);
+    await writeJsonAtomic(draftMetaPath, {
+      ...updateProjectMetadata(draftMeta, projectPath, timelineId, draftId, requestedTitle, 0, capcutRoot, 0),
+      draft_materials: [],
+    });
+    await patchCompanionMetadata(projectPath, timelineId, (Array.isArray(next.tracks) ? next.tracks : []).map((track) => track.id).filter(Boolean), requestedTitle);
+    const rootMeta = (await readJson(rootMetaPath)) || { all_draft_store: [], draft_ids: 0, root_path: capcutRoot.replaceAll("\\", "/") };
+    rootBackup = await rootMetadataBackup(capcutRoot, backupRoot);
+    const templateRootEntry = (Array.isArray(rootMeta.all_draft_store) ? rootMeta.all_draft_store : [])
+      .find((item) => normalizePath(item.draft_fold_path) === normalizePath(template.projectPath))
+      || rootMeta.all_draft_store?.[0]
+      || {};
+    const entry = updateProjectMetadata(templateRootEntry, projectPath, timelineId, draftId, requestedTitle, 0, capcutRoot, 0);
+    entry.draft_root_path = capcutRoot.replaceAll("\\", "/");
+    const rootProjectPath = projectPath.replaceAll("\\", "/");
+    entry.draft_cover = `${rootProjectPath}\\draft_cover.jpg`;
+    entry.draft_json_file = `${rootProjectPath}\\draft_content.json`;
+    entry.streaming_edit_draft_ready = true;
+    rootMeta.all_draft_store = [...(Array.isArray(rootMeta.all_draft_store) ? rootMeta.all_draft_store : []), entry];
+    rootMeta.draft_ids = Math.max(finiteNumber(rootMeta.draft_ids), 0) + 1;
+    rootMeta.root_path = capcutRoot.replaceAll("\\", "/");
+    await writeJsonAtomic(rootMetaPath, rootMeta);
+    const launched = launch && !capcutRunning().open ? await launchCapcut(projectPath) : { launched: false, executable: "" };
+    return { projectPath, draftId, timelineId, name: requestedTitle, durationSeconds: 0, videoTrackCount: 0, audioTrackCount: 0, launched: launched.launched, executable: launched.executable, rootMetadataBackup: rootBackup };
+  } catch (error) {
+    await rm(projectPath, { recursive: true, force: true }).catch(() => undefined);
+    if (rootBackup) {
+      if (rootMetadataExisted) await cp(rootBackup, rootMetaPath, { force: true }).catch(() => undefined);
+      else await rm(rootMetaPath, { force: true }).catch(() => undefined);
+      await rm(rootBackup, { force: true }).catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+export async function createEmptyCapcutProject(options) {
+  return createEmptyProjectWithIdempotency(options || {});
 }
 
 async function createSpeechCapcutUnlocked({ sourcePath, title, launch = true, capcutRoot = CAPCUT_ROOT, backupRoot = COMPARISON_BACKUP_ROOT }) {

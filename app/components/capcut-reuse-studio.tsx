@@ -18,6 +18,8 @@ type CapCutReuseStudioProps = {
   projectId?: string;
   initialDraftId?: string;
   linkedDraftId?: string;
+  /** When embedded in `/tools`, only the persisted Studio link is in scope. */
+  lockedDraftId?: string;
   onDraftChange?: (draftId: string) => void;
 };
 
@@ -47,17 +49,17 @@ function statusLabel(report: CapCutReuseReport): string {
   return "Aucune légende automatique détectée";
 }
 
-export default function CapCutReuseStudio({ embedded = false, projectId = "", initialDraftId = "", linkedDraftId = "", onDraftChange }: CapCutReuseStudioProps) {
+export default function CapCutReuseStudio({ embedded = false, projectId = "", initialDraftId = "", linkedDraftId = "", lockedDraftId = "", onDraftChange }: CapCutReuseStudioProps) {
   const dispatch = useAppDispatch();
   const [draftId, setDraftId] = useState(initialDraftId || linkedDraftId);
   const [outputTitle, setOutputTitle] = useState("");
   const [conversionResult, setConversionResult] = useState<CapCutCaptionConversionResult | null>(null);
   const [copiedDraftId, setCopiedDraftId] = useState(false);
   const { data: inventory, isFetching: inventoryLoading, error: inventoryError, refetch: refreshInventory } = useCapcutProjectsQuery();
-  // A CapCut tool must never silently target the first local draft. The user
-  // chooses the draft explicitly, especially in quick mode where no dossier
-  // context exists.
-  const activeDraftId = draftId;
+  const isDraftLocked = Boolean(lockedDraftId);
+  // A CapCut tool must never silently target the first local draft. In the
+  // tools cockpit the persisted Studio link is the only valid target.
+  const activeDraftId = lockedDraftId || draftId || linkedDraftId;
   const { data: report, isFetching: reportLoading, error: reportError, refetch: refreshReport } = useCapcutReuseReportQuery(activeDraftId, {
     skip: !activeDraftId,
     refetchOnMountOrArgChange: true,
@@ -73,12 +75,13 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
   const effectiveOutputTitle = outputTitle || suggestedTitle;
 
   function chooseProject(nextDraftId: string) {
+    if (isDraftLocked && nextDraftId !== lockedDraftId) return;
     const nextProject = inventory?.projects.find((project) => project.draftId === nextDraftId);
     setDraftId(nextDraftId);
     setOutputTitle(nextProject ? defaultCopyTitle(nextProject.name) : "");
     setConversionResult(null);
     setCopiedDraftId(false);
-    onDraftChange?.(nextDraftId);
+    if (!isDraftLocked) onDraftChange?.(nextDraftId);
   }
 
   async function convertCaptions() {
@@ -87,7 +90,7 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
     setCopiedDraftId(false);
     const operation = createToolRun(
       "reuse",
-      { projectId: projectId || undefined, draftId: activeDraftId, mode: projectId ? "project" : "quick" },
+      { projectId, draftId: activeDraftId },
       [activeDraftId, String(automaticCaptions.length)],
       { action: "caption-conversion", outputTitle: effectiveOutputTitle.trim() },
     );
@@ -100,7 +103,7 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
       setConversionResult(result);
       try {
         const artifact = await createToolsArtifact({
-          projectId: projectId || undefined,
+          projectId,
           toolId: "reuse",
           name: `${effectiveOutputTitle.trim().replace(/[^a-zA-Z0-9À-ÿ._-]+/g, "-")}-rapport.json`,
           kind: "report",
@@ -144,7 +147,7 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
         <div>
           <p className="capcut-reuse-eyebrow">CONVERSION CAPCUT · LOCAL · 0 €</p>
           <h1>Transformer les légendes automatiques en textes standards.</h1>
-          <p>Choisis un brouillon CapCut, vérifie les légendes issues de la reconnaissance, puis crée une copie locale où elles deviennent des textes ordinaires.</p>
+          <p>{isDraftLocked ? "Vérifie les légendes du projet CapCut lié, puis crée une copie locale où elles deviennent des textes ordinaires." : "Choisis un brouillon CapCut, vérifie les légendes issues de la reconnaissance, puis crée une copie locale où elles deviennent des textes ordinaires."}</p>
         </div>
         <div className="capcut-reuse-safety">
           <span>COPIE PROTÉGÉE</span>
@@ -159,15 +162,23 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
             <div><span>01</span><h2>Projet source</h2></div>
             <button type="button" onClick={() => void refreshInventory()} disabled={inventoryLoading}>↻ Actualiser</button>
           </div>
-          <label className="capcut-reuse-field">
-            <span>Projet CapCut local</span>
-            <select value={activeDraftId} onChange={(event) => chooseProject(event.target.value)} disabled={inventoryLoading}>
-              <option value="" disabled>{inventory?.projects.length ? "Choisir un brouillon CapCut" : "Aucun projet détecté"}</option>
-              {inventory?.projects.map((project) => <option key={project.draftId} value={project.draftId}>{project.name}</option>)}
-            </select>
-          </label>
+          {isDraftLocked ? (
+            <div className="capcut-reuse-field" aria-label="Projet CapCut lié au Studio actif">
+              <span>Projet CapCut lié au Studio actif</span>
+              <output>{selectedProject?.name || activeDraftId || "Liaison CapCut indisponible"}</output>
+              <small>{activeDraftId}</small>
+            </div>
+          ) : (
+            <label className="capcut-reuse-field">
+              <span>Projet CapCut local</span>
+              <select value={activeDraftId} onChange={(event) => chooseProject(event.target.value)} disabled={inventoryLoading}>
+                <option value="" disabled>{inventory?.projects.length ? "Choisir un brouillon CapCut" : "Aucun projet détecté"}</option>
+                {inventory?.projects.map((project) => <option key={project.draftId} value={project.draftId}>{project.name}</option>)}
+              </select>
+            </label>
+          )}
           <div className="capcut-reuse-selection">
-            <span>SOURCE SÉLECTIONNÉE</span>
+            <span>{isDraftLocked ? "CIBLE LIÉE AU STUDIO" : "SOURCE SÉLECTIONNÉE"}</span>
             <strong>{selectedProject?.name || "En attente d’un projet CapCut"}</strong>
             <small>{activeDraftId || "Démarre le service local puis actualise la bibliothèque."}</small>
           </div>
@@ -175,7 +186,7 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
             <span>Nom de la copie</span>
             <input value={outputTitle} onChange={(event) => setOutputTitle(event.target.value)} placeholder={suggestedTitle || "Projet — textes standards"} disabled={!selectedProject || conversionLoading} />
           </label>
-          <p className="capcut-reuse-helper">Cette copie sera ajoutée à la bibliothèque CapCut sans remplacer la source.</p>
+          <p className="capcut-reuse-helper">{isDraftLocked ? "La copie part toujours du projet CapCut lié au Studio actif. Aucun autre brouillon ne peut être choisi ici." : "Cette copie sera ajoutée à la bibliothèque CapCut sans remplacer la source."}</p>
         </div>
 
         <div className={`capcut-reuse-card capcut-reuse-report-card is-${report ? "ready" : "empty"}`}>

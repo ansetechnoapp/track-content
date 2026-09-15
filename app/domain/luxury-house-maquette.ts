@@ -166,6 +166,7 @@ export function makeLuxuryHouseMaquetteProject(): ContentProductionProject {
     schemaVersion: 3,
     revision: 0,
     origin: null,
+    contentOrigin: "original",
     workflow: emptyWorkflow(),
     publicationUrl: "",
     projectId: LUXURY_HOUSE_PROJECT_ID,

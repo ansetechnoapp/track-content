@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import { requireChatGPTUser } from "../chatgpt-auth";
-import UnifiedStudioShell from "../components/unified-studio-shell";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -10,20 +9,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-function StudioLoading() {
-  return (
-    <main className="studio-loading">
-      <p>Ouverture du studio commun…</p>
-    </main>
-  );
-}
-
 export default async function StudioPage() {
   await requireChatGPTUser("/studio");
-  return (
-    <Suspense fallback={<StudioLoading />}>
-      <UnifiedStudioShell />
-    </Suspense>
-  );
+  redirect("/tools");
 }
-

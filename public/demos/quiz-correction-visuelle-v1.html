@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Correction visuelle du quiz · version 1</title>
+    <style>
+      :root { color-scheme: dark; font-family: Arial, Helvetica, sans-serif; background: #08111f; color: #f7fbff; }
+      body { max-width: 1120px; margin: 0 auto; padding: 32px 20px 60px; background: radial-gradient(circle at 90% 0%, #14384a 0, transparent 34rem), #08111f; }
+      h1 { margin: 0 0 10px; font-size: clamp(28px, 5vw, 52px); line-height: 1.05; }
+      p { color: #9ab0c4; line-height: 1.55; }
+      .layout { display: grid; grid-template-columns: minmax(280px, 540px) minmax(280px, 1fr); gap: 28px; align-items: start; margin-top: 28px; }
+      video { width: 100%; max-height: 760px; display: block; border: 1px solid #51e5d088; border-radius: 22px; background: #101d2f; box-shadow: 0 20px 70px #0008; }
+      .panel { border: 1px solid #ffffff1f; border-radius: 20px; padding: 22px; background: #101d2fcc; }
+      h2 { margin: 0 0 12px; font-size: 20px; }
+      .tag { display: inline-flex; margin-bottom: 14px; padding: 8px 12px; border-radius: 999px; background: #f8c84e1f; color: #f8c84e; font-size: 12px; font-weight: 900; letter-spacing: 1px; }
+      ul { margin: 12px 0 24px; padding-left: 20px; color: #d9e6f0; line-height: 1.65; }
+      .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+      a { display: inline-block; padding: 11px 14px; border-radius: 10px; background: #51e5d0; color: #08111f; font-weight: 900; text-decoration: none; }
+      a.secondary { background: #1b3348; color: #f7fbff; }
+      pre { white-space: pre-wrap; margin: 0; padding: 14px; border-radius: 12px; background: #08111f; color: #c6d8e8; font-size: 12px; line-height: 1.5; }
+      @media (max-width: 760px) { body { padding: 20px 14px 40px; } .layout { grid-template-columns: 1fr; } video { max-height: none; } }
+    </style>
+  </head>
+  <body>
+    <span class="tag">VERSION APPLIQUÉE · V1</span>
+    <h1>Correction visuelle du quiz</h1>
+    <p>Preuve du rendu appliqué à l’outil Quiz vidéo de <code>/tools</code>. Aucun changement n’a été ajouté à <code>/studio</code>.</p>
+    <div class="layout">
+      <div>
+        <video controls playsinline preload="metadata" src="quiz-correction-visual-v1-9s-1080x1920.mp4"></video>
+        <div class="actions" style="margin-top: 14px">
+          <a download href="quiz-correction-visual-v1-9s-1080x1920.mp4">Télécharger la vidéo</a>
+          <a class="secondary" href="correction-manifest.json" download>Télécharger le manifeste</a>
+        </div>
+      </div>
+      <section class="panel">
+        <h2>Corrections proposées</h2>
+        <ul>
+          <li>Une seule question, sans répétition entre l’accroche et la consigne.</li>
+          <li>L’indice montre le drapeau sans écrire le nom du pays.</li>
+          <li>Les trois réponses restent neutres pendant la réflexion.</li>
+          <li>Le compte à rebours est lisible et séparé du contenu.</li>
+          <li>La réponse correcte apparaît seulement après l’attente.</li>
+          <li>L’explication est courte, lisible et placée après la correction.</li>
+          <li>La composition utilise mieux le format vertical 9:16.</li>
+        </ul>
+        <h2>Prompt associé</h2>
+        <pre>Créer une vidéo quiz verticale 9:16 de 9 secondes, 30 fps, sur les drapeaux d’Afrique. Afficher une seule question lisible : « À quel pays appartient ce drapeau ? ». Montrer un drapeau du Nigeria sans écrire le nom du pays dans l’indice. Faire apparaître trois cartes neutres : A Nigeria, B Niger, C Côte d’Ivoire. Laisser un temps de réflexion clair avec une barre de progression et un compte à rebours. Révéler seulement ensuite la bonne réponse A en vert, puis l’explication courte « Trois bandes verticales : vert, blanc, vert. ». Terminer par « Tu avais bon ? Commente A, B ou C ». Interdire toute réponse visible avant la fin du compte à rebours, tout texte minuscule, toute question redondante, tout nouveau personnage ou objet, tout changement de drapeau, morphing, coupe brutale, logo et watermark.</pre>
+      </section>
+    </div>
+  </body>
+</html>

@@ -1,5 +1,5 @@
 import { createAsyncThunk } from "@reduxjs/toolkit";
-import type { ContentProductionProject } from "../domain/content-production";
+import { activeCapCutLinkRequirementError, type ContentProductionProject } from "../domain/content-production";
 import type { ThoughtTree } from "../domain/thought-tree";
 import { productionWorkspace } from "../features/production/workspace-store";
 
@@ -22,6 +22,8 @@ export const refreshWorkspace = createAsyncThunk(
 export const saveProject = createAsyncThunk(
   "workspace/saveProject",
   async (project: ContentProductionProject) => {
+    const linkError = activeCapCutLinkRequirementError(project);
+    if (linkError) throw new Error(linkError);
     productionWorkspace.setProjects((projects) => projects.map((current) =>
       current.projectId === project.projectId ? project : current,
     ));
@@ -32,6 +34,8 @@ export const saveProject = createAsyncThunk(
 export const upsertProject = createAsyncThunk(
   "workspace/upsertProject",
   async (project: ContentProductionProject) => {
+    const linkError = activeCapCutLinkRequirementError(project);
+    if (linkError) throw new Error(linkError);
     productionWorkspace.setProjects((projects) => projects.some((current) => current.projectId === project.projectId)
       ? projects.map((current) => current.projectId === project.projectId ? project : current)
       : [project, ...projects]);

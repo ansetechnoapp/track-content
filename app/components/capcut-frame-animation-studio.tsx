@@ -32,6 +32,8 @@ type Props = {
   studioComparisonDraftId?: string;
   initialCapcutDraftId?: string;
   initialCapcutMediaId?: string;
+  /** Locks the tool to the active Studio ↔ CapCut link in `/tools`. */
+  lockedDraftId?: string;
   onNavigate?: (route: Partial<StudioRoute>, replace?: boolean) => void;
   onLinkDraft?: (draftId: string, label: string, relation: CapCutDraftLink["relation"], explicitProjectId?: string, explicitStudioTitle?: string) => Promise<void>;
   onReplaceCapcutDraft?: (previousDraftId: string, nextDraftId: string, label: string, projectPath?: string) => Promise<void>;
@@ -47,12 +49,14 @@ function updateRun(run: ReturnType<typeof createToolRun>, status: "running" | "c
 }
 
 export default function CapCutFrameAnimationStudio({
-  studioProjectId = "", studioProjectTitle = "", linkedDrafts = [], studioComparisonDraftId = "", initialCapcutDraftId = "", initialCapcutMediaId = "", onNavigate, onLinkDraft, onReplaceCapcutDraft,
+  studioProjectId = "", studioProjectTitle = "", linkedDrafts = [], studioComparisonDraftId = "", initialCapcutDraftId = "", initialCapcutMediaId = "", lockedDraftId = "", onNavigate, onLinkDraft, onReplaceCapcutDraft,
 }: Props) {
   const dispatch = useAppDispatch();
   const storedTemplates = useAppSelector((state) => state.preferences.frameAnimationTemplates);
   const { data: inventory, isFetching: inventoryLoading } = useCapcutProjectsQuery();
-  const [draftId, setDraftId] = useState(initialCapcutDraftId || "");
+  const linkedDraftId = linkedDrafts[0]?.draftId || studioComparisonDraftId;
+  const isDraftLocked = Boolean(lockedDraftId);
+  const [draftId, setDraftId] = useState(lockedDraftId || initialCapcutDraftId || linkedDraftId || "");
   const [mediaIds, setMediaIds] = useState<string[]>(initialCapcutMediaId ? [initialCapcutMediaId] : []);
   const [mode, setMode] = useState<Mode>("single");
   const [captureDensity, setCaptureDensity] = useState<"auto" | "manual">("auto");
@@ -79,9 +83,20 @@ export default function CapCutFrameAnimationStudio({
     dispatch(frameAnimationTemplatesChanged([...storedTemplates.filter((item) => item.id !== customTemplate.id), customTemplate]));
   }, [customTemplate, dispatch, storedTemplates]);
 
-  // Never infer a CapCut project from inventory order: a draft is in scope only
-  // after an explicit route selection or user choice.
-  const activeDraftId = draftId;
+  useEffect(() => {
+    if (isDraftLocked) {
+      if (!lockedDraftId) return;
+      if (initialCapcutDraftId !== lockedDraftId) onNavigate?.({ capcutDraftId: lockedDraftId, capcutMediaId: "" }, true);
+      return;
+    }
+    if (initialCapcutDraftId || draftId || !linkedDraftId) return;
+    onNavigate?.({ capcutDraftId: linkedDraftId, capcutMediaId: "" }, true);
+  }, [draftId, initialCapcutDraftId, isDraftLocked, linkedDraftId, lockedDraftId, onNavigate]);
+
+  // Never infer a CapCut project from inventory order. In `/tools`, the locked
+  // prop is the persisted Studio link; standalone usage still requires an
+  // explicit route selection or user choice.
+  const activeDraftId = lockedDraftId || draftId || linkedDraftId;
   const { data: report, isFetching: reportLoading, refetch: refetchReport } = useCapcutFrameAnimationProjectQuery(activeDraftId, { skip: !activeDraftId });
   const { data: session } = useFrameAnimationSessionQuery(sessionId, { skip: !sessionId, pollingInterval: sessionId ? 1500 : 0 });
   const { data: render } = useFrameAnimationRenderQuery(renderId, { skip: !renderId, pollingInterval: renderId ? 1800 : 0 });
@@ -110,13 +125,11 @@ export default function CapCutFrameAnimationStudio({
   const selectedMedia = useMemo(() => report?.media.filter((item) => mediaIds.includes(item.mediaId)) || [], [mediaIds, report?.media]);
   const estimatedDuration = selectedMedia.reduce((sum, item) => sum + item.occurrences.filter((occurrence) => occurrence.visible && occurrence.targetDuration > 0).reduce((total, occurrence) => total + occurrence.targetDuration, 0), 0);
   const estimatedCaptures = captureDensity === "manual" ? Math.min(150, Math.max(30, captureCount)) : Math.min(150, Math.max(30, Math.ceil(estimatedDuration * 2)));
-  const linkedDraftId = linkedDrafts[0]?.draftId || studioComparisonDraftId;
-
   useEffect(() => {
     if (render?.status !== "completed" || artifactedRenderId.current === render.renderId) return;
     artifactedRenderId.current = render.renderId;
     void createArtifact({
-      projectId: studioProjectId || undefined,
+      projectId: studioProjectId,
       toolId: "frame-animation",
       name: render.fileName,
       kind: "video",
@@ -127,6 +140,10 @@ export default function CapCutFrameAnimationStudio({
   }, [createArtifact, estimatedCaptures, render, report?.name, session?.captures.length, studioProjectId, template.name]);
 
   function selectDraft(nextDraftId: string) {
+    if (isDraftLocked && nextDraftId !== lockedDraftId) {
+      setError("Cet outil est verrouillé sur le projet CapCut lié au Studio actif.");
+      return;
+    }
     setDraftId(nextDraftId); setMediaIds([]); setSessionId(""); setRenderId(""); captureRunRef.current = null; artifactedRenderId.current = ""; setError(""); setNotice("");
     onNavigate?.({ capcutDraftId: nextDraftId, capcutMediaId: "" }, true);
   }
@@ -175,7 +192,7 @@ export default function CapCutFrameAnimationStudio({
     if (session?.status === "capturing") { setError("Une capture est déjà en cours. Attendez sa fin avant de relancer."); return; }
     setError(""); setNotice("Capture automatique en cours…");
     if (customTemplate) dispatch(frameAnimationTemplatesChanged([...storedTemplates.filter((item) => item.id !== customTemplate.id), customTemplate]));
-    const run = createToolRun("frame-animation", { projectId: studioProjectId || undefined, draftId: activeDraftId, mode: studioProjectId ? "project" : "quick" }, mediaIds, { mode, duration, captureCount: estimatedCaptures, audio, template: template.id });
+    const run = createToolRun("frame-animation", { projectId: studioProjectId, draftId: activeDraftId }, mediaIds, { mode, duration, captureCount: estimatedCaptures, audio, template: template.id });
     dispatch(toolRunUpserted(updateRun(run, "running", { phase: "capture", captureCount: estimatedCaptures })));
     try {
       const result = await createSession({ draftId: activeDraftId, mediaIds, mode, captureDensity, captureCount, duration, audio, template }).unwrap();
@@ -206,21 +223,26 @@ export default function CapCutFrameAnimationStudio({
       const requestedTitle = outputTitle || studioProjectTitle || report?.name || "animation-captures";
       const result = await insertAnimation({ renderId, outputTitle: requestedTitle, insertAt: insertAt === "manual" ? insertTime : undefined }).unwrap();
       setNotice(`Copie créée : ${result.copy.name}. Le projet original reste intact.`);
+      let routeDraftId = activeDraftId;
       if (studioProjectId && onReplaceCapcutDraft && linkedDraftId) {
         const confirmed = window.confirm("Une liaison CapCut existe déjà. Remplacer cette liaison par la copie qui vient d’être créée ?");
-        if (confirmed) await onReplaceCapcutDraft(linkedDraftId, result.copy.draftId, result.copy.name, result.copy.projectPath);
+        if (confirmed) {
+          await onReplaceCapcutDraft(linkedDraftId, result.copy.draftId, result.copy.name, result.copy.projectPath);
+          routeDraftId = result.copy.draftId;
+        }
       } else if (studioProjectId && onLinkDraft) {
         await onLinkDraft(result.copy.draftId, result.copy.name, "created", studioProjectId, studioProjectTitle || result.copy.name);
+        routeDraftId = result.copy.draftId;
       }
-      onNavigate?.({ capcutDraftId: result.copy.draftId, capcutMediaId: "" }, true);
+      onNavigate?.({ capcutDraftId: routeDraftId, capcutMediaId: "" }, true);
     } catch (cause) { setError(failureMessage(cause, "L’insertion dans la copie CapCut a échoué.")); setNotice(""); }
   }
 
   return <section className="frame-animation-studio" aria-label="Animation des captures CapCut">
-    <header className="frame-animation-header"><div><span className="studio-eyebrow">CAPCUT · FRAME ANIMATION · LOCAL · 0 €</span><h2>Transformer les plans de la timeline en animation</h2><p>Les portions visibles, la vitesse, le cadrage et les positions sont lus depuis le projet CapCut sélectionné. Le MP4 est relu avant toute copie.</p></div><button type="button" className="tools-dashboard-quiet-button" onClick={() => void refetchReport()} disabled={!activeDraftId || reportLoading}>Actualiser</button></header>
+    <header className="frame-animation-header"><div><span className="studio-eyebrow">CAPCUT · FRAME ANIMATION · LOCAL · 0 €</span><h2>Transformer les plans de la timeline en animation</h2><p>Les portions visibles, la vitesse, le cadrage et les positions sont lus depuis le projet CapCut lié au Studio actif. Le MP4 est relu avant toute copie.</p></div><button type="button" className="tools-dashboard-quiet-button" onClick={() => void refetchReport()} disabled={!activeDraftId || reportLoading}>Actualiser</button></header>
     <div className="frame-animation-grid">
-      <section className="frame-animation-panel"><div className="frame-animation-panel-title"><span>01 · PROJET ET PLANS</span><strong>Choisir le projet CapCut réel</strong></div>
-        <label className="frame-animation-field"><span>Projet CapCut</span><select value={activeDraftId} onChange={(event) => selectDraft(event.target.value)} disabled={inventoryLoading}><option value="">Sélectionner…</option>{inventory?.projects.map((project) => <option key={project.draftId} value={project.draftId}>{project.name} · {project.draftId.slice(0, 8)}</option>)}</select></label>
+      <section className="frame-animation-panel"><div className="frame-animation-panel-title"><span>01 · PROJET ET PLANS</span><strong>{isDraftLocked ? "Projet CapCut lié au Studio actif" : "Choisir le projet CapCut réel"}</strong></div>
+        {isDraftLocked ? <div className="frame-animation-field" aria-label="Projet CapCut lié au Studio actif"><span>Projet CapCut lié au Studio actif</span><output>{inventory?.projects.find((project) => project.draftId === activeDraftId)?.name || studioProjectTitle || activeDraftId || "Liaison CapCut indisponible"}</output><small>{activeDraftId}</small></div> : <label className="frame-animation-field"><span>Projet CapCut</span><select value={activeDraftId} onChange={(event) => selectDraft(event.target.value)} disabled={inventoryLoading}><option value="">Sélectionner…</option>{inventory?.projects.map((project) => <option key={project.draftId} value={project.draftId}>{project.name} · {project.draftId.slice(0, 8)}</option>)}</select></label>}
         {report ? <div className="frame-animation-project-meta"><strong>{report.name}</strong><span>{displayDuration(report.duration)} · {report.width}×{report.height} · {report.fps} fps</span><small>{report.media.length} vidéo(s) avec portions visibles</small></div> : null}
         {report?.blockers.length ? <div className="frame-animation-warning is-error">{report.blockers.join(" ")}</div> : null}
         <div className="frame-animation-media-list">{report?.media.map((media) => <article key={media.mediaId} className={`frame-animation-media-card ${mediaIds.includes(media.mediaId) ? "is-selected" : ""}`}><label htmlFor={`frame-animation-media-${media.mediaId}`}><input id={`frame-animation-media-${media.mediaId}`} aria-label={media.name} type="checkbox" checked={mediaIds.includes(media.mediaId)} onChange={() => toggleMedia(media)} disabled={Boolean(media.blockers.length)} /><span><strong>{media.name}</strong><small>{media.occurrenceCount} occurrence(s) · {displayDuration(media.duration)}</small></span></label><div className="frame-animation-media-details"><span>{media.width}×{media.height}</span><span>{media.occurrences.map((item) => `${item.targetStart.toFixed(1)}–${(item.targetStart + item.targetDuration).toFixed(1)} s`).join(" · ") || "aucune portion"}</span></div>{media.blockers.length ? <small className="frame-animation-warning is-error">{media.blockers.join(" · ")}</small> : null}{media.warnings.length ? <small className="frame-animation-warning">{media.warnings.join(" · ")}</small> : null}</article>)}</div>

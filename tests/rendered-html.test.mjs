@@ -12,14 +12,19 @@ async function render(pathname = "/studio") {
   );
 }
 
-test("server-renders the unified Track Content Studio", async () => {
+test("the retired Studio route redirects to the tools workspace", async () => {
   const response = await render();
+  assert.equal(response.status, 307);
+  assert.equal(response.headers.get("location"), "/tools");
+});
+
+test("server-renders the authenticated tools workspace shell", async () => {
+  const response = await render("/tools");
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
   const html = await response.text();
-  assert.match(html, /TRACK CONTENT/i);
-  assert.match(html, /Ouverture du studio commun/i);
-  assert.match(html, /production|Environnements du studio/i);
+  assert.match(html, /<html lang="fr">/i);
+  assert.match(html, /_next\/static/);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton|Your site is taking shape/i);
 });
 

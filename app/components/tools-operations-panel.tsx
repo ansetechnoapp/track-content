@@ -13,7 +13,11 @@ const LABELS: Record<ToolRun["toolId"], string> = {
   reuse: "Réutilisation",
   comparison: "Comparaison",
   motion: "Motion",
+  "dynamic-text": "Texte dynamique",
+  "quiz-video": "Quiz vidéo",
+  compilation: "Compilation",
   "frame-animation": "Animation captures",
+  "visual-variation": "Variations visuelles",
 };
 
 function statusLabel(status: ToolRun["status"]): string {

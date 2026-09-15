@@ -21,13 +21,15 @@ import { buildPremiereEdl, buildPremiereXml } from "./premiere-handoff-export.mj
 import { buildOtioTimeline, buildTimelineDecisions, buildTimelineManifest, OTIO_TIMELINE_VERSION } from "./otio-timeline.mjs";
 import { capcutProjectSummary, defaultCapcutRoots, discoverCapcutProjects, findCapcutMedia, mapSourceRangesToTimelines, matchSourceToCapcut, normalizePath } from "./capcut-project-service.mjs";
 import { inspectCapcutProject, resolveCapcutCutPreview, summarizeCapcutControlAudit } from "./capcut-control-service.mjs";
-import { cloneSpeechCapcutProject, createComparisonCapcutProject, createSpeechCapcutProject, findLatestComparisonSource, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
+import { cloneSpeechCapcutProject, createComparisonCapcutProject, createEmptyCapcutProject as createEmptyCapcutDraft, createSpeechCapcutProject, findLatestComparisonSource, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
 import { buildTtsToneFilter, edgeTtsProsodyArgs, resolveTtsSettings } from "./tts-controls.mjs";
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
 import { buildWordSrt, validateWordCues, wordTimingAudit } from "./word-subtitles.mjs";
 import { applyCapcutVoiceSync, preflightCapcutVoiceSync } from "./capcut-voice-sync-service.mjs";
 import { applyCapcutCaptionConversion, preflightCapcutCaptionConversion } from "./capcut-caption-conversion-service.mjs";
 import { createFrameAnimationSession, createFrameAnimationRender, getFrameAnimationRender, getFrameAnimationSession, hydrateFrameAnimationJobs, inspectFrameAnimationProject, insertFrameAnimationRender, readFrameAnimationFrame, readFrameAnimationOutput } from "./capcut-frame-animation-service.mjs";
+import { acknowledgeVisualVariationWatcher, applyHorizontalMirror, configureVisualVariationWatcher, createVisualVariationRender, getVisualVariationRender, getVisualVariationWatcher, hydrateVisualVariationJobs, hydrateVisualVariationWatchers, inspectVisualVariationProject, readVisualVariationOutput } from "./capcut-visual-variation-service.mjs";
+import { createCompilationJob, getCompilationJob, hydrateCompilationJobs } from "./capcut-compilation-service.mjs";
 import {
   cancelCapcutExport,
   CapcutExportError,
@@ -88,6 +90,7 @@ const TTS_LANGUAGE_PROFILES = Object.freeze({
     voices: {
       male: { id: "fr-FR-RemyMultilingualNeural", label: "Voix masculine · Rémy" },
       female: { id: "fr-FR-VivienneMultilingualNeural", label: "Voix féminine · Vivienne" },
+      henri: { id: "fr-FR-HenriNeural", label: "Voix masculine · Henri" },
     },
   },
   en: {
@@ -157,7 +160,7 @@ const TTS_LANGUAGE_PROFILES = Object.freeze({
   },
 });
 const TTS_LANGUAGE_KEYS = new Set(Object.keys(TTS_LANGUAGE_PROFILES));
-const TTS_GENDER_KEYS = new Set(["male", "female"]);
+const TTS_VOICE_KEYS = new Set(["male", "female", "henri"]);
 const DEFAULT_PROJECT_ASSISTANTS = { mediaInfo: true, sceneDetection: true, visualHuman: true, subtitleSync: false };
 const CAPCUT_SPEECH_STATE_KEYS = new Set([
   "analysis", "editableSegments", "reviewApproved", "reviewFingerprint", "sourceMediaId", "sensitivity", "keepAmbiguous", "mergeShortGaps", "processingProfile", "assistants", "referenceSubtitle", "capcutLastPreflight", "capcutLastRun", "capcutLastRestore", "stateRevision", "originDraftId", "originProjectPath", "automationMode",
@@ -468,14 +471,17 @@ function ttsLanguage(value) {
 }
 
 function ttsVoice(value, language, text) {
-  const gender = String(value || "male");
-  if (!TTS_GENDER_KEYS.has(gender)) throw new HttpError("Voix invalide : choisissez la voix masculine ou féminine.", 400);
+  const voiceKey = String(value || "male");
+  if (!TTS_VOICE_KEYS.has(voiceKey)) throw new HttpError("Voix invalide : choisissez une voix proposée.", 400);
   const requestedLanguage = ttsLanguage(language);
   const detection = requestedLanguage === "auto" ? detectTtsLanguage(text) : { language: requestedLanguage, confidence: "manual" };
+  if (voiceKey === "henri" && detection.language !== "fr") throw new HttpError("La voix Henri est disponible uniquement pour le français. Choisissez Français (France) ou Détection automatique.", 400);
   const profile = TTS_LANGUAGE_PROFILES[detection.language] || TTS_LANGUAGE_PROFILES.fr;
+  const selectedVoice = profile.voices[voiceKey];
+  if (!selectedVoice) throw new HttpError("Cette voix n’est pas disponible pour la langue choisie.", 400);
   return {
-    key: gender,
-    ...profile.voices[gender],
+    key: voiceKey,
+    ...selectedVoice,
     language: profile.key,
     languageLabel: profile.label,
     languageConfidence: detection.confidence,
@@ -639,7 +645,7 @@ function ttsHealth() {
       locale: profile.locale,
       voices: Object.entries(profile.voices).map(([key, voice]) => ({ key, label: voice.label })),
     })),
-    testedOn: "2026-09-08",
+    testedOn: "2026-09-13",
     ...(runner ? {} : { error: "Le moteur de synthèse vocale est indisponible." }),
   }, { status: runner ? 200 : 503 });
 }
@@ -1635,6 +1641,22 @@ async function capcutControlProjects() {
     inventoryReady,
     checkedAt: new Date().toISOString(),
   });
+}
+
+async function createEmptyCapcutProject(request) {
+  let payload;
+  try { payload = await request.json(); } catch { throw new HttpError("La demande de création CapCut est invalide.", 400); }
+  const rawTitle = String(payload?.title || "");
+  const title = rawTitle.trim();
+  if (!title) throw new HttpError("Le titre du projet CapCut est obligatoire.", 400);
+  if (title !== rawTitle) throw new HttpError("Le titre CapCut ne doit pas contenir d’espace au début ou à la fin.", 400);
+  if (title.length > 120) throw new HttpError("Le titre exact du projet CapCut ne peut pas dépasser 120 caractères.", 400);
+  const requestId = String(payload?.requestId || "").trim();
+  if (requestId && (requestId.length > 160 || !/^[a-zA-Z0-9_.:-]+$/.test(requestId))) {
+    throw new HttpError("La clé de reprise CapCut est invalide.", 400);
+  }
+  const result = await createEmptyCapcutDraft({ title, launch: payload?.launch === true, requestId });
+  return Response.json({ project: result }, { status: 201 });
 }
 
 async function capcutSpeechStateResponse(draftId) {
@@ -3696,6 +3718,15 @@ const server = createServer(async (request, response) => {
     const frameAnimationRenderMatch = pathname.match(/^\/api\/capcut\/frame-animation\/renders\/([^/]+)$/);
     const frameAnimationInsertMatch = pathname.match(/^\/api\/capcut\/frame-animation\/renders\/([^/]+)\/insert$/);
     const frameAnimationOutputMatch = pathname.match(/^\/api\/capcut\/frame-animation\/renders\/([^/]+)\/output$/);
+    const compilationJobCreateMatch = pathname === "/api/capcut/compilation/jobs";
+    const compilationJobMatch = pathname.match(/^\/api\/capcut\/compilation\/jobs\/([^/]+)$/);
+    const visualVariationProjectMatch = pathname.match(/^\/api\/capcut\/visual-variation\/projects\/([^/]+)$/);
+    const visualVariationMirrorMatch = pathname.match(/^\/api\/capcut\/visual-variation\/projects\/([^/]+)\/mirror$/);
+    const visualVariationRenderCreateMatch = pathname.match(/^\/api\/capcut\/visual-variation\/projects\/([^/]+)\/renders$/);
+    const visualVariationWatcherMatch = pathname.match(/^\/api\/capcut\/visual-variation\/watchers\/([^/]+)$/);
+    const visualVariationWatcherCreateMatch = pathname === "/api/capcut/visual-variation/watchers";
+    const visualVariationRenderMatch = pathname.match(/^\/api\/capcut\/visual-variation\/renders\/([^/]+)$/);
+    const visualVariationOutputMatch = pathname.match(/^\/api\/capcut\/visual-variation\/renders\/([^/]+)\/output$/);
     const capcutExportPreflightMatch = pathname.match(/^\/api\/capcut\/export\/projects\/([^/]+)\/preflight$/);
     const capcutExportCaptionsMatch = pathname.match(/^\/api\/capcut\/export\/projects\/([^/]+)\/captions\.srt$/);
     const capcutReuseReportMatch = pathname.match(/^\/api\/capcut\/reuse\/projects\/([^/]+)\/report$/);
@@ -3719,7 +3750,13 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && pathname === "/api/speech/tts/health") result = ttsHealth();
     else if (request.method === "GET" && pathname === "/api/speech/projects") result = Response.json({ error: "Les espaces speech autonomes ont été supprimés. Utilisez la bibliothèque CapCut réelle.", code: "CAPCUT_MIGRATION_REQUIRED" }, { status: 410 });
     else if (request.method === "GET" && pathname === "/api/capcut/control/projects") result = await capcutControlProjects();
+    else if (request.method === "POST" && pathname === "/api/capcut/control/projects/create-empty") result = await createEmptyCapcutProject(webRequest);
     else if (request.method === "GET" && frameAnimationProjectMatch) result = await frameAnimationGuard(async () => Response.json({ report: await inspectFrameAnimationProject(decodeURIComponent(frameAnimationProjectMatch[1])) }));
+    else if (request.method === "POST" && compilationJobCreateMatch) result = await frameAnimationGuard(async () => Response.json({ job: await createCompilationJob(await webRequest.json()) }, { status: 202 }));
+    else if (request.method === "GET" && compilationJobMatch) {
+      const job = getCompilationJob(decodeURIComponent(compilationJobMatch[1]));
+      result = job ? Response.json({ job }) : Response.json({ error: "Compilation introuvable." }, { status: 404 });
+    }
     else if (request.method === "POST" && frameAnimationSessionCreateMatch) result = await frameAnimationGuard(async () => Response.json({ session: await createFrameAnimationSession(await webRequest.json()) }));
     else if (request.method === "GET" && frameAnimationSessionMatch) {
       const session = getFrameAnimationSession(decodeURIComponent(frameAnimationSessionMatch[1]));
@@ -3733,6 +3770,24 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "POST" && frameAnimationInsertMatch) result = await frameAnimationGuard(async () => Response.json({ result: await insertFrameAnimationRender(decodeURIComponent(frameAnimationInsertMatch[1]), await webRequest.json()) }));
     else if ((request.method === "GET" || request.method === "HEAD") && frameAnimationOutputMatch) result = await serveFrameAnimationOutput(decodeURIComponent(frameAnimationOutputMatch[1]), requestUrl.searchParams.get("file") || "", request.method);
+    else if (request.method === "GET" && visualVariationProjectMatch) result = await frameAnimationGuard(async () => {
+      if (!requestUrl.searchParams.get("projectId")) throw new Error("Le projet Studio est obligatoire pour lire cet outil.");
+      return Response.json({ report: await inspectVisualVariationProject(decodeURIComponent(visualVariationProjectMatch[1])) });
+    });
+    else if (request.method === "POST" && visualVariationMirrorMatch) result = await frameAnimationGuard(async () => Response.json({ result: await applyHorizontalMirror({ draftId: decodeURIComponent(visualVariationMirrorMatch[1]), ...(await webRequest.json()) }) }));
+    else if (request.method === "POST" && visualVariationRenderCreateMatch) result = await frameAnimationGuard(async () => Response.json({ render: await createVisualVariationRender(decodeURIComponent(visualVariationRenderCreateMatch[1]), await webRequest.json()) }));
+    else if (request.method === "GET" && visualVariationWatcherMatch) result = Response.json({ watcher: await getVisualVariationWatcher(decodeURIComponent(visualVariationWatcherMatch[1])) });
+    else if (request.method === "POST" && visualVariationWatcherCreateMatch) result = await frameAnimationGuard(async () => Response.json({ watcher: await configureVisualVariationWatcher(await webRequest.json()) }));
+    else if (request.method === "POST" && visualVariationWatcherMatch) result = await frameAnimationGuard(async () => Response.json({ watcher: await acknowledgeVisualVariationWatcher(decodeURIComponent(visualVariationWatcherMatch[1]), String((await webRequest.json()).draftId || "")) }));
+    else if (request.method === "GET" && visualVariationRenderMatch) {
+      const render = getVisualVariationRender(decodeURIComponent(visualVariationRenderMatch[1]));
+      result = render ? Response.json({ render }) : Response.json({ error: "Rendu de variation introuvable." }, { status: 404 });
+    }
+    else if ((request.method === "GET" || request.method === "HEAD") && visualVariationOutputMatch) {
+      const output = await readVisualVariationOutput(decodeURIComponent(visualVariationOutputMatch[1]), requestUrl.searchParams.get("file") || "");
+      if (!output) result = Response.json({ error: "Fichier de variation introuvable." }, { status: 404 });
+      else result = new Response(request.method === "HEAD" ? null : Readable.toWeb(createReadStream(output.path)), { headers: { "Content-Type": output.contentType, "Content-Length": String(output.sizeBytes), "Content-Disposition": requestUrl.searchParams.get("download") === "1" ? `attachment; filename="${output.fileName}"` : `inline; filename="${output.fileName}"`, "Cache-Control": "no-store" } });
+    }
     else if (request.method === "GET" && capcutCaptionConversionPreflightMatch) result = await capcutCaptionConversionPreflight(capcutCaptionConversionPreflightMatch[1]);
     else if (request.method === "POST" && capcutCaptionConversionApplyMatch) result = await capcutCaptionConversionApply(webRequest, capcutCaptionConversionApplyMatch[1]);
     else if (request.method === "GET" && capcutReuseReportMatch) result = await capcutReuseReport(capcutReuseReportMatch[1]);
@@ -3820,6 +3875,9 @@ const server = createServer(async (request, response) => {
 
 server.listen(PORT, "127.0.0.1", () => {
   void hydrateFrameAnimationJobs().catch((error) => console.error("[speech-remove] restauration des jobs frame-animation impossible", error));
+  void hydrateCompilationJobs().catch((error) => console.error("[speech-remove] restauration des compilations impossible", error));
+  void hydrateVisualVariationJobs().catch((error) => console.error("[speech-remove] restauration des jobs de variation impossible", error));
+  void hydrateVisualVariationWatchers().catch((error) => console.error("[speech-remove] restauration de la surveillance visuelle impossible", error));
   void cleanupAnalysisSessions().catch((error) => console.error("[speech-remove] nettoyage des sessions d’analyse impossible", error));
   const status = engineStatus();
   console.log(`[speech-remove] moteur local prêt sur http://127.0.0.1:${PORT} · whisper.cpp ${status.ready ? "configuré" : "à configurer"}`);

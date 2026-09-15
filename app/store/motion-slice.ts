@@ -1,4 +1,5 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import type { TemplateVideoDraft } from "../domain/motion-template-catalog";
 
 export type MotionCanvasFormat = "16:9" | "1:1" | "9:16";
 export type MotionBackgroundMode = "solid" | "gradient" | "transparent";
@@ -20,11 +21,15 @@ export type MotionDraftSnapshot = {
 };
 
 export type MotionProjectSnapshot = {
-  version: 1;
+  version: 2;
   selectedKey: string;
   montage: string[];
   format: MotionCanvasFormat;
   drafts: Record<string, MotionDraftSnapshot>;
+  workspaceTab?: "templates" | "editor" | "advanced";
+  selectedTemplateId?: string;
+  /** Project-scoped, serializable template configuration. Media binaries stay local. */
+  templateVideo?: TemplateVideoDraft;
 };
 
 type MotionState = {
@@ -63,6 +68,6 @@ export const selectMotionSnapshot = (state: { motion: MotionState }, projectId: 
   state.motion.byProjectId[storageId(projectId)];
 
 export const motionStorageKey = (projectId: string) =>
-  projectId ? `track-content:motion-studio:v2:${projectId}` : "track-content:motion-studio:v1";
+  projectId ? `track-content:motion-studio:v2:${projectId}` : "track-content:motion-studio:v2";
 
 export type { MotionState };

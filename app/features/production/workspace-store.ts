@@ -2,14 +2,9 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import {
-  makeDefaultProductionProject,
   parseContentProductionProject,
   type ContentProductionProject,
 } from "../../domain/content-production";
-import {
-  LUXURY_HOUSE_PROJECT_ID,
-  makeLuxuryHouseMaquetteProject,
-} from "../../domain/luxury-house-maquette";
 import {
   initialThoughtTree,
   parseThoughtTree,
@@ -559,10 +554,6 @@ async function initialize() {
             migrationNote: `${recovered} dossier(s) repris du navigateur. Les anciennes sauvegardes n’ont pas été supprimées.`,
           });
       }
-      if (!state.projects.length)
-        enqueue("project", makeDefaultProductionProject());
-      if (!state.projects.some((project) => project.projectId === LUXURY_HOUSE_PROJECT_ID))
-        enqueue("project", makeLuxuryHouseMaquetteProject());
       if (!state.trees.length)
         enqueue("idea", structuredClone(initialThoughtTree));
       if (typeof BroadcastChannel !== "undefined") {

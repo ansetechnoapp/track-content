@@ -3,7 +3,9 @@
 3-  pour réaliser ou généré une video de 5 seconds, il faut 9 images qui illustre chaque détaille et positionnement de la scéne donc pour une video d'une minute, il faut 120 images.
 4- Pense toujours à l'automatisation quand tu travailles. 
 5- Utilise des outils pour automatiser les processus, comme les scripts, les macros, les outils de montage, etc.
-
+La route `/studio` est déclarée en échec pour la suite du projet : ne plus y investir de temps ni ajouter de nouvelles fonctionnalités sur cette surface.
+La route `/studio` est déclarée en échec pour la suite du projet : ne plus y investir de temps ni ajouter de nouvelles fonctionnalités sur cette surface.
+La route `/studio` est déclarée en échec pour la suite du projet : ne plus y investir de temps ni ajouter de nouvelles fonctionnalités sur cette surface.
 ## Découvertes du projet — 20 août 2026
 
 3 - La machine est adaptée au montage vertical 1080p simple, mais pas à la génération locale régulière de vidéos IA : HP ProBook 640 G5, Intel UHD 620 sans carte graphique dédiée, 32 Go de RAM.

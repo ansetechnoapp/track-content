@@ -6,21 +6,22 @@ export type ToolId =
   | "reuse"
   | "comparison"
   | "motion"
-  | "frame-animation";
-
-export type ToolContextMode = "project" | "quick";
+  | "dynamic-text"
+  | "quiz-video"
+  | "frame-animation"
+  | "visual-variation"
+  | "compilation";
 
 export type ToolContext = {
-  projectId?: string;
-  draftId?: string;
-  mode: ToolContextMode;
+  projectId: string;
+  draftId: string;
 };
 
 export type MediaAssetKind = "video" | "audio" | "image" | "subtitle" | "document";
 
 export type MediaAsset = {
   assetId: string;
-  projectId?: string;
+  projectId: string;
   name: string;
   kind: MediaAssetKind;
   fingerprint: string;
@@ -36,8 +37,8 @@ export type ToolRunStatus = "queued" | "running" | "completed" | "failed" | "can
 export type ToolRun = {
   operationId: string;
   toolId: ToolId;
-  projectId?: string;
-  draftId?: string;
+  projectId: string;
+  draftId: string;
   inputAssetIds: string[];
   inputFingerprints: string[];
   settings: Record<string, string | number | boolean | null>;
@@ -54,7 +55,7 @@ export type ToolArtifactKind = "image" | "audio" | "video" | "subtitle" | "text"
 
 export type ToolArtifact = {
   artifactId: string;
-  projectId?: string;
+  projectId: string;
   toolId: ToolId;
   name: string;
   kind: ToolArtifactKind;
@@ -66,8 +67,10 @@ export type ToolArtifact = {
   updatedAt: string;
 };
 
-export function toolScope(projectId?: string): string {
-  return projectId?.trim() || "quick";
+export function toolScope(projectId: string): string {
+  const normalized = projectId.trim();
+  if (!normalized) throw new Error("Un projet Studio est obligatoire pour enregistrer un résultat d’outil.");
+  return normalized;
 }
 
 export function createToolRun(

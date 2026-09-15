@@ -31,7 +31,7 @@ export async function POST(request: Request) {
     const body = (await response.json()) as { project: unknown; tree: unknown };
     const invariantError = capCutDraftLinkInvariantError(body.project);
     if (invariantError) throw new ProductionError(invariantError, 409);
-    const project = parseContentProductionProject(body.project);
+    let project = parseContentProductionProject(body.project);
     if (!project) throw new ProductionError("Projet sauvegardé invalide.");
     if (body.tree) {
       const tree = parseThoughtTree(body.tree);
@@ -54,6 +54,10 @@ export async function POST(request: Request) {
           angle: v.angle,
           sourceIds: saved.sources.map((s) => s.id),
         };
+    }
+    if (!project.capcutDrafts.length && !project.archivedAt) {
+      const archivedAt = new Date().toISOString();
+      project = { ...project, archivedAt, updatedAt: archivedAt };
     }
     return productionResponse(
       {

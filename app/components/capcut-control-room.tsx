@@ -195,7 +195,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     setHistory([]);
     const operation = createToolRun(
       "capcut",
-      { projectId: projectId || undefined, draftId: linkedDraftId || undefined, mode: projectId ? "project" : "quick" },
+      { projectId, draftId: linkedDraftId },
       [pathValue],
       { action: "audit" },
     );
@@ -214,7 +214,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
       setSelectedCut((current) => Math.min(Math.max(1, current), result.audit.cutCount || 1));
       try {
         const artifact = await createToolsArtifact({
-          projectId: projectId || undefined,
+          projectId,
           toolId: "capcut",
           name: `${result.audit.name || "brouillon-capcut"}-audit.json`,
           kind: "report",
@@ -239,7 +239,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
   async function persistAuditArtifact(operation: ReturnType<typeof createToolRun>, nextAudit: Audit, action: string) {
     try {
       const artifact = await createToolsArtifact({
-        projectId: projectId || undefined,
+        projectId,
         toolId: "capcut",
         name: `${nextAudit.name || "brouillon-capcut"}-${action}.json`,
         kind: "report",
@@ -313,7 +313,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     setNotice("");
     const operation = createToolRun(
       "capcut",
-      { projectId: projectId || undefined, draftId: linkedDraftId || undefined, mode: projectId ? "project" : "quick" },
+      { projectId, draftId: linkedDraftId },
       [projectPath, selectedTransitionSlug],
       { action: "apply-transitions", selection: JSON.stringify(selection) },
     );
@@ -347,7 +347,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     setNotice("");
     const operation = createToolRun(
       "capcut",
-      { projectId: projectId || undefined, draftId: linkedDraftId || undefined, mode: projectId ? "project" : "quick" },
+      { projectId, draftId: linkedDraftId },
       [projectPath, latestBackup],
       { action: "restore-transitions" },
     );
@@ -375,7 +375,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     setNotice("");
     const operation = createToolRun(
       "capcut",
-      { projectId: projectId || undefined, draftId: linkedDraftId || undefined, mode: projectId ? "project" : "quick" },
+      { projectId, draftId: linkedDraftId },
       [projectPath],
       { action: "remove-transitions" },
     );
@@ -466,7 +466,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
   return <div className={`cch-room ${embedded ? "cch-embedded" : ""}`}>
     {embedded ? <StudioContextBarSurface surface="tool:capcut">
       <span className="studio-contextbar-label"><small>PROJET CAPCUT</small><strong>{audit?.name || "Transitions CapCut"}</strong></span>
-      <select className="studio-contextbar-select studio-contextbar-grow" aria-label="Brouillon CapCut actif" value={projectPath} onChange={(event) => chooseProjectPath(event.currentTarget.value)} disabled={!projects.length || busy !== ""}><option value="" disabled>Choisir un brouillon CapCut</option>{projects.map((project) => <option key={project.projectPath} value={project.projectPath}>{project.name}</option>)}</select>
+      {linkedDraftId ? <span className="studio-contextbar-select studio-contextbar-grow cch-linked-project-target" aria-label="Projet CapCut lié au Studio actif" title={linkedDraftId}>{audit?.name || linkedDraftId}</span> : <select className="studio-contextbar-select studio-contextbar-grow" aria-label="Brouillon CapCut actif" value={projectPath} onChange={(event) => chooseProjectPath(event.currentTarget.value)} disabled={!projects.length || busy !== ""}><option value="" disabled>Choisir un brouillon CapCut</option>{projects.map((project) => <option key={project.projectPath} value={project.projectPath}>{project.name}</option>)}</select>}
       <button type="button" className="studio-contextbar-icon" aria-label="Actualiser l’audit" onClick={() => void loadAudit()} disabled={!projectPath || busy !== ""}>↻</button>
       <span className="studio-contextbar-chip">{audit ? `${audit.cutCount} raccords` : "Audit en attente"}</span>
       {audit && !audit.aligned ? <span className="studio-contextbar-chip studio-contextbar-chip-warning">! Pistes non alignées</span> : null}

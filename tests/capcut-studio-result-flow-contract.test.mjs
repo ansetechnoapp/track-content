@@ -8,7 +8,7 @@ test("CapCut follows the active Studio project and names the final copy after it
     readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
   ]);
 
-  assert.match(shell, /const linkedCapcutDraftId = project\?\.capcutDrafts\?\.\[0\]\?\.draftId \|\| ""/);
+  assert.match(shell, /const linkedCapcutDraftId = explicitCapcutDraftId[\s\S]*project\?\.capcutDrafts\?\.\[0\]\?\.draftId[\s\S]*project\?\.comparison\?\.capcutDraftId/);
   assert.match(shell, /capcutDraftId: linkedCapcutDraftId/);
   assert.match(component, /Source et résultat CapCut/);
   assert.match(component, /RÉSULTAT DU PROJET ACTIF/);

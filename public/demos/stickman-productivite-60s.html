@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prototype stickman V2 · Productivité</title>
+  <style>
+    :root { color-scheme: dark; font-family: Arial, sans-serif; background: #080914; color: #f8fafc; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 28px; box-sizing: border-box; background: radial-gradient(circle at 50% 0%, #25204a, #080914 70%); }
+    main { width: min(100%, 720px); }
+    h1 { margin: 0; font-size: clamp(28px, 5vw, 48px); line-height: 1; }
+    p { color: rgba(255,255,255,.7); line-height: 1.5; }
+    video { display: block; width: min(100%, 420px); max-height: 76vh; margin: 24px auto; border: 2px solid #c4b5fd; border-radius: 18px; background: #000; box-shadow: 0 24px 80px rgba(0,0,0,.4); }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+    .meta span { padding: 8px 12px; border: 1px solid rgba(196,181,253,.45); border-radius: 999px; color: #ddd6fe; font-size: 13px; }
+    a { color: #c4b5fd; }
+    .scenes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; padding: 0; list-style: none; }
+    .scenes li { padding: 11px 13px; border-radius: 12px; background: rgba(255,255,255,.07); font-size: 14px; }
+    .scenes small { display: block; color: rgba(255,255,255,.48); margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Le stickman qui voulait devenir productif · V2</h1>
+    <p>Version corrigée après le premier test : personnage plus grand, déplacements continus, cycles de marche et de course, saut de surprise, respiration, effets d’impact et texte réduit pour laisser la place au mouvement.</p>
+    <div class="meta"><span>MP4 · 60 s</span><span>1080 × 1920</span><span>30 fps</span><span>Remotion + SVG</span><span>Animation renforcée</span><span>Sans audio</span></div>
+    <video controls playsinline preload="metadata" src="/demos/stickman-productivite-60s-v2.mp4"></video>
+    <p><a href="/demos/stickman-productivite-60s-v2.mp4" download>Télécharger le MP4 V2</a> · <a href="/demos/stickman-productivite-60s-v2.json" download>Télécharger le manifeste V2</a> · <a href="/demos/stickman-productivite-60s.mp4">Comparer avec la V1</a></p>
+    <ol class="scenes">
+      <li><small>00–06 s</small>Objectif du jour</li>
+      <li><small>06–14 s</small>Planifier</li>
+      <li><small>14–23 s</small>Optimiser</li>
+      <li><small>23–32 s</small>Pause stratégique</li>
+      <li><small>32–41 s</small>Dans sa tête</li>
+      <li><small>41–49 s</small>Retour à la réalité</li>
+      <li><small>49–57 s</small>Ranger le bureau</li>
+      <li><small>57–60 s</small>Bilan</li>
+    </ol>
+  </main>
+</body>
+</html>
