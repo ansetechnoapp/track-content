@@ -255,7 +255,7 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (request.method === "OPTIONS") {
-    response.writeHead(204, localCorsHeaders(request.headers, "POST, OPTIONS"));
+    response.writeHead(204, localCorsHeaders(request.headers, "GET, POST, DELETE, OPTIONS"));
     response.end();
     return;
   }

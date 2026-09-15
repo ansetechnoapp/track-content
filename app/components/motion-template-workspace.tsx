@@ -1,6 +1,7 @@
 "use client";
 
 import { Player } from "@remotion/player";
+import { Download, ImagePlus, SquarePen, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
 import { createToolRun } from "../domain/tools-workspace";
 import {
@@ -188,6 +189,9 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
   const [rendering, setRendering] = useState(false);
   const [activeSlot, setActiveSlot] = useState(0);
   const [dragging, setDragging] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedSlots, setSelectedSlots] = useState<number[]>([]);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const storedSnapshotRef = useRef(storedSnapshot);
   const promptPurgeProjectRef = useRef("");
   const activeProjectIdRef = useRef(projectId);
@@ -221,6 +225,8 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
     const timer = window.setTimeout(() => {
       setDraft(saved);
       setHydratedProjectId(projectId);
+      setSelectMode(false);
+      setSelectedSlots([]);
       setStatus(saved.imageMode === "provided-images"
          ? `Prêt · ${saved.durationSeconds} s · ${saved.slots.filter((slot) => Boolean(slot.mediaId)).length} image(s) fournie(s)`
          : `Prêt · ${saved.durationSeconds} s · ${expectedImageCount(saved.durationSeconds)} images à fournir`);
@@ -256,6 +262,8 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
     const currentDuration = draft.durationSeconds;
     setDraft((current) => switchTemplateDraft(current, selected.id));
     setActiveSlot(0);
+    setSelectMode(false);
+    setSelectedSlots([]);
     onTabChange("editor");
     setStatusMessage(draft.imageMode === "provided-images"
       ? `Template « ${selected.name} » sélectionné · images fournies conservées`
@@ -269,6 +277,8 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
     const resized = resizeTemplateDraft(draft, next);
     setDraft(resized);
     setActiveSlot((current) => Math.min(current, resized.slots.length - 1));
+    setSelectMode(false);
+    setSelectedSlots([]);
     setStatusMessage(resized.imageMode === "provided-images"
       ? `${resized.durationSeconds} s · ${resized.slots.filter((slot) => Boolean(slot.mediaId)).length} image(s) fournies · durée répartie`
       : `${resized.durationSeconds} s · ${expectedImageCount(resized.durationSeconds)} images attendues`);
@@ -427,6 +437,53 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
     await importImageFiles(files, importStartIndex, "importée(s) par glisser-déposer");
   }
 
+  async function deleteSlotMedia(slotIndex: number, { confirm = true }: { confirm?: boolean } = {}): Promise<boolean> {
+    const slot = draft.slots[slotIndex];
+    if (!slot?.mediaId || !projectId) {
+      setStatusMessage("Aucune image à supprimer sur cet emplacement");
+      return false;
+    }
+    if (confirm && !window.confirm(`Supprimer l’image « ${slot.mediaName || slot.mediaId} » de l’emplacement ${slotIndex + 1} ?`)) return false;
+    const targetProjectId = projectId;
+    try {
+      const response = await fetch(`${MEDIA_ORIGIN}/api/motion/media/${encodeURIComponent(slot.mediaId)}?projectId=${encodeURIComponent(targetProjectId)}`, { method: "DELETE" });
+      const body = await response.json().catch(() => null) as { deleted?: string; error?: string } | null;
+      if (!response.ok) throw new Error(body?.error || "Suppression impossible · le service média local est peut-être hors ligne.");
+      updateSlot(slotIndex, { mediaId: "", mediaName: "", width: 0, height: 0, aspectRatio: 0 });
+      setActiveSlot(slotIndex);
+      setStatusForProject(targetProjectId, `Image supprimée · emplacement ${slotIndex + 1}`);
+      return true;
+    } catch (error) {
+      setStatusForProject(targetProjectId, error instanceof Error ? error.message : "Suppression d’image impossible");
+      return false;
+    }
+  }
+
+  function toggleSlotSelection(index: number) {
+    setSelectedSlots((current) => current.includes(index) ? current.filter((item) => item !== index) : [...current, index]);
+  }
+
+  function exitSelectMode() {
+    setSelectMode(false);
+    setSelectedSlots([]);
+  }
+
+  async function deleteSelectedSlotsMedia() {
+    const targetProjectId = projectId;
+    if (!targetProjectId) return setStatusMessage("Sélectionnez d’abord un projet Studio actif");
+    const indices = [...selectedSlots].sort((a, b) => a - b).filter((index) => draft.slots[index]?.mediaId);
+    if (!indices.length) return setStatusMessage("Aucune image remplie dans la sélection");
+    if (!window.confirm(`Supprimer ${indices.length} image(s) sélectionnée(s) ? Cette action est définitive.`)) return;
+    setBulkDeleting(true);
+    let deleted = 0;
+    for (const index of indices) {
+      if (await deleteSlotMedia(index, { confirm: false })) deleted += 1;
+    }
+    setBulkDeleting(false);
+    exitSelectMode();
+    setStatusForProject(targetProjectId, `${deleted} image(s) supprimée(s) d’un coup`);
+  }
+
   function exportManifest() {
     const manifest = templateVideoManifest(draft);
     downloadText(JSON.stringify(manifest, null, 2), `${draft.templateId}-${draft.durationSeconds}s-manifest.json`);
@@ -514,19 +571,22 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
       <header className="motion-template-editor-head"><div><span className="motion-template-kicker">ÉDITEUR · {template.categoryName}</span><h2>{template.name}</h2><p>{template.description} Mouvement : {motionTemplateMotionLabel(template.motion)} — {motionTemplateMotionProfileLabel(template.motionProfile)} · transition : {motionTemplateTransitionLabel(template.transition)} · effet : {motionTemplateEffectLabel(template.effect)}. Toutes les images sont choisies par vous.</p></div><button type="button" onClick={() => onTabChange("templates")}>Changer de template</button></header>
       <div className="motion-template-editor-controls"><label>Titre du projet<input value={draft.title} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value.slice(0, 160), updatedAt: new Date().toISOString() }))} /></label><label>Durée finale (secondes)<input type="number" min={MOTION_TEMPLATE_MIN_DURATION_SECONDS} max={MOTION_TEMPLATE_MAX_DURATION_SECONDS} step="1" value={draft.durationSeconds} onChange={(event) => updateDuration(event.target.value)} /><small>{draft.imageMode === "provided-images" ? `${preflight.imageCount} image(s) fournies · durée répartie` : `${expectedImageCount(draft.durationSeconds)} images · ${durationInFrames(draft.durationSeconds)} frames`} · 30 fps</small></label><label>Sous-titre optionnel<input value={draft.subtitle} onChange={(event) => setDraft((current) => ({ ...current, subtitle: event.target.value.slice(0, 600), updatedAt: new Date().toISOString() }))} /></label><label className="motion-template-check"><input type="checkbox" checked={draft.showSubtitles} onChange={(event) => setDraft((current) => ({ ...current, showSubtitles: event.target.checked, updatedAt: new Date().toISOString() }))} /> Afficher le sous-titre</label></div>
       {template.id === "audio-centered-cards" ? <fieldset className="motion-template-audio-mode"><legend>Audio de référence</legend><div className="motion-template-audio-control"><div><strong>{draft.voiceName || "Aucun audio fourni"}</strong><small>Le son est intégré au MP4. Les cartes suivent l’ordre des textes fournis.</small></div><label>Importer un audio<input type="file" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/x-m4a" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void uploadAudio(file); }} /></label></div></fieldset> : null}
-      <fieldset className="motion-template-format-mode"><legend>Format de sortie</legend><div className="motion-template-format-options">{MOTION_TEMPLATE_FORMATS.map((option) => <label className={`motion-template-format-option ${draft.format === option ? "active" : ""}`} key={option}><input type="radio" name="motion-template-format" checked={draft.format === option} onChange={() => updateFormat(option)} /><strong>{option}</strong><small>{motionTemplateDimensions(option).width} × {motionTemplateDimensions(option).height}</small></label>)}</div><p className="motion-template-format-note">Le même template conserve ses cartes centrées et recalcule la composition pour le vertical ou le paysage.</p></fieldset>
+      <div className="motion-template-mode-row"><fieldset className="motion-template-format-mode"><legend>Format de sortie</legend><div className="motion-template-format-options">{MOTION_TEMPLATE_FORMATS.map((option) => <label className={`motion-template-format-option ${draft.format === option ? "active" : ""}`} key={option}><input type="radio" name="motion-template-format" checked={draft.format === option} onChange={() => updateFormat(option)} /><strong>{option}</strong><small>{motionTemplateDimensions(option).width} × {motionTemplateDimensions(option).height}</small></label>)}</div><p className="motion-template-format-note">Le même template conserve ses cartes centrées et recalcule la composition pour le vertical ou le paysage.</p></fieldset>
       <fieldset className="motion-template-background-mode"><legend>Arrière-plan</legend><div className="motion-template-background-options"><label className={`motion-template-background-option ${draft.backgroundMode === "image-series" ? "active" : ""}`}><input type="radio" name="motion-template-background" checked={draft.backgroundMode === "image-series"} onChange={() => updateBackgroundMode("image-series")} /><strong>Série d’images</strong><small>{draft.imageMode === "provided-images" ? "Vos images deviennent le fond de chaque carte." : "Le storyboard fournit les fonds successifs."}</small></label><label className={`motion-template-background-option ${draft.backgroundMode === "video" ? "active" : ""}`}><input type="radio" name="motion-template-background" checked={draft.backgroundMode === "video"} onChange={() => updateBackgroundMode("video")} /><strong>Vidéo de fond</strong><small>{draft.backgroundVideoName || "MP4 / WebM · proxy court recommandé · la vidéo boucle si nécessaire"}</small><input type="file" accept="video/mp4,video/webm" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void uploadBackgroundVideo(file); }} /></label></div></fieldset>
-      <fieldset className="motion-template-image-mode"><legend>Organisation des images</legend><div className="motion-template-image-mode-option"><input id="motion-image-mode-fixed" type="radio" name="motion-image-mode" checked={draft.imageMode === "fixed-cadence"} onChange={() => updateImageMode("fixed-cadence")} /><label htmlFor="motion-image-mode-fixed"><strong>Storyboard fixe</strong><small>Conserver le mode actuel : 2 images par seconde.</small></label></div><div className="motion-template-image-mode-option"><input id="motion-image-mode-provided" type="radio" name="motion-image-mode" checked={draft.imageMode === "provided-images"} onChange={() => updateImageMode("provided-images")} /><label htmlFor="motion-image-mode-provided"><strong>Images fournies</strong><small>Utiliser uniquement vos images et répartir la durée automatiquement.</small></label></div></fieldset>
+      <fieldset className="motion-template-image-mode"><legend>Organisation des images</legend><div className="motion-template-image-mode-option"><input id="motion-image-mode-fixed" type="radio" name="motion-image-mode" checked={draft.imageMode === "fixed-cadence"} onChange={() => updateImageMode("fixed-cadence")} /><label htmlFor="motion-image-mode-fixed"><strong>Storyboard fixe</strong><small>Conserver le mode actuel : 2 images par seconde.</small></label></div><div className="motion-template-image-mode-option"><input id="motion-image-mode-provided" type="radio" name="motion-image-mode" checked={draft.imageMode === "provided-images"} onChange={() => updateImageMode("provided-images")} /><label htmlFor="motion-image-mode-provided"><strong>Images fournies</strong><small>Utiliser uniquement vos images et répartir la durée automatiquement.</small></label></div></fieldset></div>
       <section className="motion-template-automation" aria-label="Recette d’automatisation"><div className="motion-template-automation-head"><div><span className="motion-template-kicker">AUTOMATISATION · {automationLevelLabel(template.automation.level)}</span><h3>{template.automation.label}</h3><p>{template.automation.shortDescription} Déclencheur : {template.automation.trigger}.</p></div><span className={template.automation.batchable ? "motion-template-batch-badge" : "motion-template-batch-badge manual"}>{template.automation.batchable ? "Série prête" : "Guidé"}</span></div><div className="motion-template-automation-grid"><label>Mot ou libellé<input value={draft.automationText} onChange={(event) => updateAutomation({ automationText: event.target.value.slice(0, 180) })} placeholder="Ex. Le parcours réel" /></label><label>Point d’ancrage<input value={draft.automationAnchor} onChange={(event) => updateAutomation({ automationAnchor: event.target.value.slice(0, 180) })} placeholder="Ex. objet central, arête, miroir" /></label><label>Variante<input type="number" min="1" max="3" step="1" value={draft.automationVariant} onChange={(event) => updateAutomation({ automationVariant: Math.min(3, Math.max(1, Number(event.target.value) || 1)) })} /></label></div><div className="motion-template-automation-columns"><div><strong>Entrées</strong><ul>{template.automation.inputs.map((item) => <li key={item}>{item}</li>)}</ul></div><div><strong>Sorties automatiques</strong><ul>{template.automation.outputs.map((item) => <li key={item}>{item}</li>)}</ul></div><div><strong>Paramètres</strong><ul>{template.automation.parameters.map((item) => <li key={item}>{item}</li>)}</ul></div></div></section>
       <div className="motion-template-dropzone" onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => void handleDrop(event)} data-dragging={dragging}><strong>Déposez vos images ici</strong><span>{draft.imageMode === "provided-images" ? `${preflight.imageCount} image(s) fournie(s) · aucune quantité imposée` : `Import multiple automatique dans l’ordre chronologique · ${preflight.imageCount}/${preflight.expectedImageCount}`}</span><label>Importer plusieurs images<input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={(event) => void importImages(event)} /></label></div>
-       <div className="motion-template-editor-grid"><div className="motion-template-slots"><div className="motion-template-slots-head"><strong>Storyboard manuel</strong><small>{draft.imageMode === "provided-images" ? "Une carte par image fournie · durée répartie" : "Chaque emplacement = 0,5 seconde"} · Sélectionnez une carte puis collez avec Ctrl+V</small></div><div className="motion-template-slot-grid">{visibleSlotEntries.map(({ slot, index }, displayIndex) => {
+       <div className="motion-template-editor-grid"><div className="motion-template-slots"><div className="motion-template-slots-head"><strong>Storyboard manuel</strong><small>{draft.imageMode === "provided-images" ? "Une carte par image fournie · durée répartie" : "Chaque emplacement = 0,5 seconde"} · Sélectionnez une carte puis collez avec Ctrl+V</small></div>{selectMode ? <div className="motion-template-select-bar" role="toolbar" aria-label="Suppression multiple"><strong>{selectedSlots.length} sélectionnée(s)</strong><span>Cliquez les cartes remplies pour cocher</span><button type="button" disabled={!selectedSlots.some((index) => draft.slots[index]?.mediaId) || bulkDeleting} onClick={() => void deleteSelectedSlotsMedia()}>{bulkDeleting ? "Suppression…" : `Supprimer (${selectedSlots.filter((index) => draft.slots[index]?.mediaId).length})`}</button><button type="button" onClick={exitSelectMode}>Annuler</button></div> : null}<div className={`motion-template-slot-grid ${selectMode ? "select-mode" : ""}`}>{visibleSlotEntries.map(({ slot, index }, displayIndex) => {
             const slotMediaUrl = slot.mediaId ? mediaUrl(slot.mediaId, projectId) : "";
-            return <article className={`motion-template-slot ${index === activeSlot ? "active" : ""} ${slot.mediaId ? "filled" : ""}`} key={slot.id}>
-              <button type="button" className="motion-template-slot-select" aria-label={`Sélectionner l’emplacement ${displayIndex + 1}, ${slot.role}${index === activeSlot ? ", sélectionné" : ""}`} onClick={() => setActiveSlot(index)}>
+            const isSelected = selectedSlots.includes(index);
+            const slotCardClass = `motion-template-slot ${index === activeSlot && !selectMode ? "active" : ""} ${slot.mediaId ? "filled" : ""} ${selectMode && slot.mediaId ? "selectable" : ""} ${isSelected ? "selected" : ""}`;
+            return <article className={slotCardClass} key={slot.id}>
+              <button type="button" className="motion-template-slot-select" aria-pressed={selectMode && slot.mediaId ? isSelected : undefined} aria-label={selectMode && slot.mediaId ? `${isSelected ? "Désélectionner" : "Sélectionner pour suppression"} l’emplacement ${displayIndex + 1}, ${slot.role}` : `Sélectionner l’emplacement ${displayIndex + 1}, ${slot.role}${index === activeSlot ? ", sélectionné" : ""}`} onClick={() => (selectMode && slot.mediaId ? toggleSlotSelection(index) : setActiveSlot(index))}>
                 <div className="motion-template-slot-top"><b>{String(displayIndex + 1).padStart(3, "0")}</b><span>{slot.role}</span></div>
                 {slot.mediaId ? <SlotImage src={slotMediaUrl} alt={`${index + 1} · ${slot.role}`} /> : <div className="motion-template-slot-placeholder">+</div>}
+                {selectMode && slot.mediaId ? <span className="motion-template-slot-check" aria-hidden="true">✓</span> : null}
               </button>
-               <div className="motion-template-slot-actions"><label>Remplacer<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void importImages(event, index)} /></label><button type="button" onClick={() => void pasteFromClipboard(index)} aria-label={`Coller une image dans l’emplacement ${displayIndex + 1}`}>Coller</button>{slot.mediaId ? <a href={mediaDownloadUrl(slot.mediaId, projectId)} download={slot.mediaName}>Télécharger</a> : null}</div>
+               <div className="motion-template-slot-actions"><label title="Remplacer l’image"><ImagePlus aria-hidden="true" size={13} strokeWidth={1.9} /><span className="motion-template-sr-only">Remplacer</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void importImages(event, index)} /></label><button type="button" title="Coller une image depuis le presse-papiers" onClick={() => void pasteFromClipboard(index)} aria-label={`Coller une image dans l’emplacement ${displayIndex + 1}`}><SquarePen aria-hidden="true" size={13} strokeWidth={1.9} /><span className="motion-template-sr-only">Coller</span></button>{slot.mediaId ? <a href={mediaDownloadUrl(slot.mediaId, projectId)} download={slot.mediaName} title={`Télécharger ${slot.mediaName || "l’image"}`} aria-label={`Télécharger l’image de l’emplacement ${displayIndex + 1}`}><Download aria-hidden="true" size={13} strokeWidth={1.9} /><span className="motion-template-sr-only">Télécharger</span></a> : null}{slot.mediaId ? <button type="button" className="danger" title={selectMode ? "Terminer la sélection multiple" : "Supprimer plusieurs images d’un coup"} onClick={() => (selectMode ? exitSelectMode() : (setSelectMode(true), setSelectedSlots([])))} aria-label={selectMode ? `Terminer la sélection multiple (emplacement ${displayIndex + 1})` : `Supprimer plusieurs images d’un coup (emplacement ${displayIndex + 1})`}><Trash2 aria-hidden="true" size={13} strokeWidth={1.9} /><span className="motion-template-sr-only">Supprimer</span></button> : null}</div>
               <small>{slot.mediaName || "Image manuelle à fournir"}</small>
             </article>;
       })}</div></div><aside className="motion-template-preview"><Player component={TemplateVideoComposition} inputProps={{ draft, template, mediaBaseUrl: projectMediaBaseUrl }} durationInFrames={durationInFrames(draft.durationSeconds)} fps={MOTION_TEMPLATE_FPS} compositionWidth={previewDimensions.width} compositionHeight={previewDimensions.height} controls loop style={{ width: "100%", aspectRatio: draft.format.replace(":", " / "), background: draft.background }} /><p className="motion-template-preview-note" role="status">{preflight.imageCount ? "Aperçu animé du rendu : vos images, la structure, le mouvement et l’effet du template sont affichés." : "Démonstration animée de structure : les cartes colorées suivent le vrai mouvement, la vraie mise en page et le vrai effet du template. Importez vos images pour le rendu final."}</p><div className="motion-template-preflight"><div><strong>Contrôle qualité</strong><span className={preflight.ready && !preflight.warnings.length ? "ok" : "warning"}>{preflight.ready ? (preflight.warnings.length ? "Prêt · vérifier" : "Prêt") : "À compléter"}</span></div><p>{draft.imageMode === "provided-images" ? `${preflight.imageCount} image(s) fournie(s) · durée répartie · ${draft.durationSeconds} s` : `${preflight.imageCount}/${preflight.expectedImageCount} images · ${draft.durationSeconds} s`} · {previewDimensions.width}×{previewDimensions.height} final</p>{preflight.warnings.slice(0, 3).map((warning) => <small key={warning}>• {warning}</small>)}</div></aside></div>

@@ -453,6 +453,24 @@ export async function createMotionMediaRequest(request) {
   return { status: 200, body: { assetId, url: `http://127.0.0.1:8788/api/motion/media/${assetId}?projectId=${encodeURIComponent(projectId)}` } };
 }
 
+export async function deleteMotionMediaRequest(request) {
+  const url = new URL(request.url || "/", "http://127.0.0.1");
+  const match = /^\/api\/motion\/media\/(media-[a-f0-9-]{20,80})$/.exec(url.pathname);
+  if (!match) return { status: 404, body: { error: "Image Motion introuvable." } };
+  const requestedProject = url.searchParams.get("projectId")?.trim();
+  if (!requestedProject) return { status: 400, body: { error: "Projet Studio obligatoire pour supprimer le média." } };
+  const paths = mediaPaths(match[1]);
+  try {
+    const metadataRaw = await readFile(paths.meta, "utf8");
+    const metadata = readRecord(JSON.parse(metadataRaw));
+    if (metadata.projectIdHash !== projectHash(requestedProject)) return { status: 404, body: { error: "Image Motion introuvable." } };
+  } catch {
+    return { status: 404, body: { error: "Image Motion introuvable." } };
+  }
+  await Promise.all([rm(paths.data, { force: true }), rm(paths.meta, { force: true })]);
+  return { status: 200, body: { deleted: match[1] } };
+}
+
 export async function serveMotionMedia(request, response) {
   const url = new URL(request.url || "/", "http://127.0.0.1");
   const match = /^\/api\/motion\/media\/(media-[a-f0-9-]{20,80})$/.exec(url.pathname);
@@ -696,7 +714,31 @@ export async function serveVisualStoryFile(request, response) {
 export async function handleMotionRender(request, response) {
   const url = new URL(request.url || "/", "http://127.0.0.1");
   if (url.pathname.startsWith("/api/motion/files/")) return serveVisualStoryFile(request, response);
-  if (url.pathname.startsWith("/api/motion/media/")) return serveMotionMedia(request, response);
+  if (url.pathname.startsWith("/api/motion/media/")) {
+    if (request.method === "OPTIONS") {
+      response.writeHead(204, localCorsHeaders(request.headers, "GET, DELETE, OPTIONS"));
+      response.end();
+      return true;
+    }
+    if (request.method === "DELETE") {
+      if (!isAllowedOrigin(request.headers)) {
+        response.writeHead(403, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "DELETE, OPTIONS") });
+        response.end(JSON.stringify({ error: "Origine locale requise." }));
+        return true;
+      }
+      try {
+        const result = await deleteMotionMediaRequest(request);
+        response.writeHead(result.status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...localCorsHeaders(request.headers, "DELETE, OPTIONS") });
+        response.end(JSON.stringify(result.body));
+      } catch (error) {
+        const status = Number(error?.statusCode) || 500;
+        response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...localCorsHeaders(request.headers, "DELETE, OPTIONS") });
+        response.end(JSON.stringify({ error: error instanceof Error ? error.message.slice(0, 240) : "Suppression média impossible." }));
+      }
+      return true;
+    }
+    return serveMotionMedia(request, response);
+  }
   if (url.pathname === "/api/motion/media") {
     if (request.method === "OPTIONS") {
       response.writeHead(204, localCorsHeaders(request.headers, "POST, OPTIONS"));
