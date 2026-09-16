@@ -19,7 +19,8 @@ export type StudioTool =
   | "frame-animation"
   | "visual-variation"
   | "compilation"
-  | "hyperframes";
+  | "hyperframes"
+  | "vectorize";
 
 export type StudioWorkspace = "content" | "tools";
 
@@ -71,6 +72,7 @@ const tools = new Set<StudioTool>([
   "visual-variation",
   "compilation",
   "hyperframes",
+  "vectorize",
 ]);
 const views = new Set<StudioView>(["cockpit", "matrix", "validation"]);
 

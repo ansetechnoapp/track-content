@@ -15,6 +15,8 @@ const CONVERSION_FIELDS = Object.freeze([
   "materials.texts[].id",
   "materials.texts[].type",
   "materials.texts[].recognize_task_id",
+  "materials.texts[].simple-text-markers",
+  "materials.texts[].layout.fixed_width",
   "tracks[].source-caption.visible",
 ]);
 
@@ -153,6 +155,67 @@ function sameJson(left, right) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function simpleTextMaterial(material, id, { canvasWidth = 0 } = {}) {
+  const normalized = clone(material || {});
+  normalized.id = id;
+  normalized.type = "text";
+  normalized.recognize_task_id = "";
+  normalized.recognize_text = "";
+  normalized.group_id = "";
+  normalized.language = "";
+  normalized.sub_type = 0;
+  const lineMaxWidth = finite(material?.line_max_width);
+  if (normalized.fixed_width === -1 && canvasWidth > 0 && lineMaxWidth > 0 && lineMaxWidth <= 1) {
+    normalized.fixed_width = Number((canvasWidth * lineMaxWidth).toFixed(6));
+  }
+  return normalized;
+}
+
+function canvasWidth(data) {
+  return finite(data?.canvas_config?.width || data?.width);
+}
+
+function normalizeGeneratedTrackMaterials(data, signature, expectedEntries, draftId) {
+  const track = findGeneratedTrack(data, signature);
+  if (!track || !Array.isArray(track.segments)) return false;
+  const materials = Array.isArray(data?.materials?.texts) ? data.materials.texts : [];
+  const materialIndexes = new Map(materials.map((material, index) => [String(material?.id || ""), index]));
+  let changed = false;
+  for (const [index, entry] of expectedEntries.entries()) {
+    const segment = track.segments[index];
+    const expectedMaterialId = generatedMaterialId(draftId, signature, entry.materialId);
+    const materialIndex = materialIndexes.get(expectedMaterialId);
+    const sourceMaterial = textMaterials(data).get(entry.materialId);
+    if (!segment || String(segment.material_id || "") !== expectedMaterialId || materialIndex === undefined || !sourceMaterial) continue;
+    const normalized = simpleTextMaterial(sourceMaterial, expectedMaterialId, { canvasWidth: canvasWidth(data) });
+    if (!sameJson(materials[materialIndex], normalized)) {
+      materials[materialIndex] = normalized;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function generatedTrackNeedsSimpleTextRepair(data, signature) {
+  const track = findGeneratedTrack(data, signature);
+  if (!track || !Array.isArray(track.segments)) return false;
+  const materials = textMaterials(data);
+  return track.segments.some((segment) => {
+    const material = materials.get(String(segment?.material_id || ""));
+    const expectedFixedWidth = material && material.fixed_width === -1 && canvasWidth(data) > 0 && finite(material.line_max_width) > 0 && finite(material.line_max_width) <= 1
+      ? Number((canvasWidth(data) * finite(material.line_max_width)).toFixed(6))
+      : material?.fixed_width;
+    return !material
+      || String(material.type || "").toLowerCase() !== "text"
+      || material.recognize_task_id !== ""
+      || material.recognize_text !== ""
+      || material.group_id !== ""
+      || material.language !== ""
+      || material.sub_type !== 0
+      || (expectedFixedWidth !== undefined && material.fixed_width !== expectedFixedWidth);
+  });
+}
+
 function generatedTrackAudit(data, signature, expectedEntries, draftId) {
   const track = findGeneratedTrack(data, signature);
   if (!track) return { ok: false, reason: "La piste de textes standards est absente." };
@@ -162,14 +225,14 @@ function generatedTrackAudit(data, signature, expectedEntries, draftId) {
   for (const [index, segment] of track.segments.entries()) {
     const entry = expected[index];
     const material = materials.get(String(segment?.material_id || ""));
-    if (!material || String(material.type || "").toLowerCase() !== "text" || String(material.recognize_task_id || "").trim()) return { ok: false, reason: "La piste de textes standards référence un matériau non standard." };
+    if (!material || String(material.type || "").toLowerCase() !== "text" || String(material.recognize_task_id || "").trim() || String(material.recognize_text || "").trim() || String(material.group_id || "").trim() || String(material.language || "").trim() || finite(material.sub_type) !== 0) return { ok: false, reason: "La piste de textes standards référence encore un sous-titre Pro/bilingue." };
     const sourceMaterial = materials.get(entry.materialId);
     const sourceSegment = data.tracks?.[entry.trackIndex]?.segments?.[entry.segmentIndex];
     const expectedMaterialId = generatedMaterialId(draftId, signature, entry.materialId);
     const expectedSegmentId = generatedSegmentId(draftId, signature, entry.segmentId);
     if (!sourceMaterial || !sourceSegment || String(material.id || "") !== expectedMaterialId || String(segment.id || "") !== expectedSegmentId) return { ok: false, reason: "La piste de textes standards contient un identifiant incohérent." };
     if (captionText(material) !== entry.text || Math.abs(seconds(segment.target_timerange?.start) - entry.targetStart) > 1e-9 || Math.abs(seconds(segment.target_timerange?.duration) - entry.targetDuration) > 1e-9) return { ok: false, reason: "La piste de textes standards ne conserve pas le texte ou le minutage source." };
-    if (!sameJson(withoutKeys(material, ["id", "type", "recognize_task_id"]), withoutKeys(sourceMaterial, ["id", "type", "recognize_task_id"]))) return { ok: false, reason: "Le style ou les propriétés du matériau source n’ont pas été conservés." };
+    if (!sameJson(material, simpleTextMaterial(sourceMaterial, expectedMaterialId, { canvasWidth: canvasWidth(data) }))) return { ok: false, reason: "Le matériau généré conserve des marqueurs de sous-titre Pro ou un cadrage différent de la source." };
     if (!sameJson(withoutKeys(segment, ["id", "material_id", "track_render_index", "render_index", "visible"]), withoutKeys(sourceSegment, ["id", "material_id", "track_render_index", "render_index", "visible"]))) return { ok: false, reason: "Le style ou les propriétés du segment source n’ont pas été conservés." };
   }
   return { ok: true, trackId: String(track.id || ""), trackName: String(track.name || ""), segmentCount: track.segments.length };
@@ -204,11 +267,12 @@ export function appendCapcutCaptionTrackData(source, { draftId } = {}) {
   if (existing) {
     const next = clone(source);
     const visibilityChanged = hideSourceCaptionSegments(next, entries);
+    const simpleTextChanged = normalizeGeneratedTrackMaterials(next, signature, entries, draftId);
     const audit = generatedTrackAudit(next, signature, entries, draftId);
     if (!audit.ok) throw new Error(audit.reason);
     const sourceAudit = sourceCaptionVisibilityAudit(next, entries);
     if (!sourceAudit.ok) throw new Error(sourceAudit.reason);
-    return { data: next, created: false, changed: visibilityChanged, visibilityChanged, idempotent: !visibilityChanged, signature, track: audit, captionMaterialCount: new Set(entries.map((entry) => entry.materialId)).size, captionSegmentCount: entries.length };
+    return { data: next, created: false, changed: visibilityChanged || simpleTextChanged, visibilityChanged, simpleTextChanged, idempotent: !(visibilityChanged || simpleTextChanged), signature, track: audit, captionMaterialCount: new Set(entries.map((entry) => entry.materialId)).size, captionSegmentCount: entries.length };
   }
 
   const next = clone(source);
@@ -224,7 +288,7 @@ export function appendCapcutCaptionTrackData(source, { draftId } = {}) {
     const id = generatedMaterialId(draftId, signature, entry.materialId);
     if (ids.has(id)) throw new Error("Un identifiant réservé à un texte standard existe déjà dans ce brouillon.");
     newMaterialIds.set(entry.materialId, id);
-    newMaterials.push({ ...clone(sourceMaterials.get(entry.materialId)), id, type: "text", recognize_task_id: "" });
+    newMaterials.push(simpleTextMaterial(sourceMaterials.get(entry.materialId), id, { canvasWidth: canvasWidth(source) }));
   }
 
   const renderTrackIndex = maxSegmentNumber(source, "track_render_index") + 1;
@@ -332,7 +396,8 @@ export async function preflightCapcutCaptionConversion(draftId, options = {}) {
   const capcut = capcutRunning();
   const sourceFingerprint = await fingerprintFiles(files);
   const existingTrack = findGeneratedTrack(data, signature);
-  return { draftId: project.draftId, name: project.name, projectPath: project.projectPath, duration: seconds(data.duration), fps: finite(data.fps, 30), schemaVersion: finite(data.version), timelineCount: files.length, sourceFingerprint, captionSignature: signature, targetTrackName: generatedTrackName(signature), existingTrackId: existingTrack ? String(existingTrack.id || "") : "", captionMaterialCount: counts.captionMaterialCount, captionSegmentCount: counts.captionSegmentCount, capcut, ready: counts.captionSegmentCount > 0 && !capcut.open };
+  const needsSimpleTextRepair = generatedTrackNeedsSimpleTextRepair(data, signature);
+  return { draftId: project.draftId, name: project.name, projectPath: project.projectPath, duration: seconds(data.duration), fps: finite(data.fps, 30), schemaVersion: finite(data.version), timelineCount: files.length, sourceFingerprint, captionSignature: signature, targetTrackName: generatedTrackName(signature), existingTrackId: existingTrack ? String(existingTrack.id || "") : "", needsSimpleTextRepair, captionMaterialCount: counts.captionMaterialCount, captionSegmentCount: counts.captionSegmentCount, capcut, ready: !capcut.open && (counts.captionSegmentCount > 0 || needsSimpleTextRepair) };
 }
 
 async function restoreSnapshots(snapshots) {
@@ -389,7 +454,7 @@ async function applyUnlocked(options) {
       operationId: options.operationId,
       target: { draftId: preflight.draftId, name: preflight.name, projectPath: preflight.projectPath, fingerprint: afterFingerprint },
       track: { id: canonicalAudit?.trackId || "", name: canonicalAudit?.trackName || preflight.targetTrackName, type: "text", created, segmentCount: preflight.captionSegmentCount },
-      conversion: { timelineCount: afterFiles.length, captionMaterialCount: preflight.captionMaterialCount, captionSegmentCount: preflight.captionSegmentCount, audit: { ok: true, mirrorsInSync: true, existingTracksUntouched: !sourceCaptionsHidden, existingTracksPreserved: true, appendedTrack: true, sourceCaptionsPreserved: true, sourceCaptionSegmentsHidden: true, automaticCaptionsRemaining: preflight.captionSegmentCount, changedFields: [...CONVERSION_FIELDS] } },
+      conversion: { timelineCount: afterFiles.length, captionMaterialCount: preflight.captionMaterialCount, captionSegmentCount: preflight.captionSegmentCount, audit: { ok: true, mirrorsInSync: true, existingTracksUntouched: !sourceCaptionsHidden, existingTracksPreserved: true, appendedTrack: true, sourceCaptionsPreserved: true, sourceCaptionSegmentsHidden: true, proMarkersCleared: true, automaticCaptionsRemaining: preflight.captionSegmentCount, changedFields: [...CONVERSION_FIELDS] } },
     };
   } catch (error) {
     await restoreSnapshots(snapshots).catch((restoreError) => {

@@ -71,7 +71,8 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
     () => report?.portable.filter((entry) => entry.kind === "automatic-caption") || [],
     [report],
   );
-  const standardTrackAlreadyPresent = Boolean(conversionPreflight?.existingTrackId);
+  const standardTrackNeedsRepair = Boolean(conversionPreflight?.existingTrackId && conversionPreflight.needsSimpleTextRepair);
+  const standardTrackAlreadyPresent = Boolean(conversionPreflight?.existingTrackId && !standardTrackNeedsRepair);
 
   function chooseProject(nextDraftId: string) {
     if (isDraftLocked && nextDraftId !== lockedDraftId) return;
@@ -82,13 +83,13 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
   }
 
   async function convertCaptions() {
-    if (!activeDraftId || !automaticCaptions.length) return;
+    if (!activeDraftId || (!automaticCaptions.length && !standardTrackNeedsRepair)) return;
     setConversionResult(null);
     setCopiedTrackId(false);
     const operation = createToolRun(
       "reuse",
       { projectId, draftId: activeDraftId },
-      [activeDraftId, String(automaticCaptions.length)],
+      [activeDraftId, String(automaticCaptions.length), standardTrackNeedsRepair ? "repair-simple-text" : "append-simple-text"],
       { action: "caption-track-append" },
     );
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
@@ -187,9 +188,9 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
             <button type="button" onClick={() => void refreshReport()} disabled={!activeDraftId || reportLoading}>↻ Vérifier</button>
           </div>
           {reportLoading ? <div className="capcut-reuse-loading" role="status"><i /><span>Lecture des légendes et de la timeline…</span></div> : report ? <>
-            <div className={`capcut-reuse-verdict ${automaticCaptions.length || standardTrackAlreadyPresent ? "is-ready" : "is-empty"}`}>
-              <span aria-hidden="true">{automaticCaptions.length || standardTrackAlreadyPresent ? "✓" : "!"}</span>
-              <div><strong>{standardTrackAlreadyPresent ? "Piste standard déjà présente" : statusLabel(report)}</strong><small>{report.project.width}×{report.project.height} · {report.project.fps} fps · {secondsLabel(report.project.duration)} · {report.counts.textSegments} textes détectés</small></div>
+            <div className={`capcut-reuse-verdict ${automaticCaptions.length || standardTrackAlreadyPresent || standardTrackNeedsRepair ? "is-ready" : "is-empty"}`}>
+              <span aria-hidden="true">{automaticCaptions.length || standardTrackAlreadyPresent || standardTrackNeedsRepair ? "✓" : "!"}</span>
+              <div><strong>{standardTrackNeedsRepair ? "Piste standard à nettoyer" : standardTrackAlreadyPresent ? "Piste standard déjà présente" : statusLabel(report)}</strong><small>{report.project.width}×{report.project.height} · {report.project.fps} fps · {secondsLabel(report.project.duration)} · {report.counts.textSegments} textes détectés</small></div>
             </div>
             <div className="capcut-reuse-stats">
               <span><strong>{report.counts.automaticCaptions}</strong> légendes automatiques</span>
@@ -199,11 +200,11 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
             </div>
             <div className="capcut-reuse-conversion-note">
               <span>RÉSULTAT ATTENDU</span>
-              <strong>{standardTrackAlreadyPresent ? "La piste est déjà ajoutée" : automaticCaptions.length ? "Ajouter une piste de textes standards" : "Aucune insertion possible"}</strong>
-              <small>Les pistes et matériaux sont conservés ; les anciennes légendes sont masquées et restent récupérables. Ferme CapCut avant l’insertion ; l’opération est refusée s’il est ouvert.</small>
+              <strong>{standardTrackNeedsRepair ? "Retirer les marqueurs de sous-titres Pro" : standardTrackAlreadyPresent ? "La piste est déjà ajoutée" : automaticCaptions.length ? "Ajouter une piste de textes simples CapCut" : "Aucune insertion possible"}</strong>
+              <small>Les textes générés sont de vrais textes simples, sans métadonnées de sous-titres bilingues/Pro. Les pistes et matériaux sources sont conservés ; ferme CapCut avant l’opération.</small>
             </div>
-            <button className="capcut-reuse-primary-action" type="button" onClick={() => void convertCaptions()} disabled={!automaticCaptions.length || standardTrackAlreadyPresent || conversionLoading}>
-              {conversionLoading ? "Ajout de la piste…" : standardTrackAlreadyPresent ? "Piste déjà ajoutée" : "Ajouter la piste de textes standards"}
+            <button className="capcut-reuse-primary-action" type="button" onClick={() => void convertCaptions()} disabled={(!automaticCaptions.length && !standardTrackNeedsRepair) || standardTrackAlreadyPresent || conversionLoading}>
+              {conversionLoading ? (standardTrackNeedsRepair ? "Nettoyage des marqueurs Pro…" : "Ajout de la piste…") : standardTrackNeedsRepair ? "Nettoyer les marqueurs Pro" : standardTrackAlreadyPresent ? "Piste déjà ajoutée" : "Ajouter la piste de textes standards simples"}
             </button>
           </> : <p className="capcut-reuse-empty">Sélectionne un projet pour lancer le pré-contrôle local.</p>}
         </div>

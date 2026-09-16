@@ -23,7 +23,19 @@ type TtsSettings = {
   presence: number;
   brilliance: number;
 };
-type TtsSettingKey = keyof TtsSettings;
+type TtsProfileValue = "natural" | "warm" | "clear" | "dynamic";
+type TtsBatchStatus = "processing" | "ready" | "error";
+type TtsBatchEntry = {
+  batchId: string;
+  profileValue: TtsProfileValue;
+  profileLabel: string;
+  profileNote: string;
+  settings: TtsSettings;
+  status: TtsBatchStatus;
+  result: TtsResult | null;
+  error: string | null;
+  inputVersion: number;
+};
 
 type VolumeAnalysis = {
   maxVolumeDb: number | null;
@@ -51,6 +63,7 @@ type VoiceResult = {
   wordCues?: WordCue[];
   wordTimingAudit?: WordTimingAudit;
   sync?: { ttsJobId: string; audioDurationSeconds?: number; durationDeltaSeconds?: number };
+  syncSkipped?: { reason: string; message: string };
 };
 
 type WordCue = { index: number; text: string; startUs: number; durationUs: number };
@@ -82,6 +95,7 @@ type TtsResult = {
   subtitleUrl: string;
   subtitleDownloadName: string;
   settings?: TtsSettings;
+  syncSkipped?: { reason: string; message: string };
 };
 
 type VoicePolishPanelProps = {
@@ -124,21 +138,12 @@ async function fetchLocalHealth<T>(url: string): Promise<{ ok: boolean; payload:
   }
 }
 
-const TTS_PRESETS: Array<{ value: string; label: string; note: string; settings: TtsSettings }> = [
+const TTS_PRESETS: Array<{ value: TtsProfileValue; label: string; note: string; settings: TtsSettings }> = [
   { value: "natural", label: "Naturelle", note: "équilibre d’origine", settings: DEFAULT_TTS_SETTINGS },
   { value: "warm", label: "Chaleureuse", note: "plus grave et douce", settings: { rate: 0, pitch: -4, volume: 0, bass: 3, presence: -1, brilliance: -2 } },
   { value: "clear", label: "Claire", note: "diction plus présente", settings: { rate: 2, pitch: 2, volume: 0, bass: -1, presence: 3, brilliance: 2 } },
   { value: "dynamic", label: "Dynamique", note: "rythme plus énergique", settings: { rate: 8, pitch: 3, volume: 2, bass: 0, presence: 2, brilliance: 1 } },
 ];
-const TTS_CONTROLS: Array<{ key: TtsSettingKey; label: string; note: string; min: number; max: number; unit: string }> = [
-  { key: "rate", label: "Vitesse", note: "Rythme de lecture", min: -30, max: 30, unit: "%" },
-  { key: "pitch", label: "Hauteur", note: "Grave ou aigu, sans accélérer", min: -40, max: 40, unit: "Hz" },
-  { key: "volume", label: "Volume", note: "Niveau envoyé par la synthèse", min: -20, max: 20, unit: "%" },
-  { key: "bass", label: "Graves · 120 Hz", note: "Corps et chaleur de la voix", min: -6, max: 6, unit: "dB" },
-  { key: "presence", label: "Présence · 3 kHz", note: "Intelligibilité des mots", min: -6, max: 6, unit: "dB" },
-  { key: "brilliance", label: "Brillance · 8 kHz", note: "Air et détail des aigus", min: -6, max: 6, unit: "dB" },
-];
-
 function formatTtsSetting(value: number, unit: string) {
   return `${value > 0 ? "+" : ""}${value} ${unit}`;
 }
@@ -160,9 +165,12 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
   const [ttsText, setTtsText] = useState("");
   const [ttsVoice, setTtsVoice] = useState<TtsVoice>("male");
   const [ttsLanguage, setTtsLanguage] = useState<TtsLanguage>("auto");
-  const [ttsSettings, setTtsSettings] = useState<TtsSettings>(DEFAULT_TTS_SETTINGS);
   const [ttsStatus, setTtsStatus] = useState<TtsStatus>("idle");
-  const [ttsResult, setTtsResult] = useState<TtsResult | null>(null);
+  const [ttsBatches, setTtsBatches] = useState<TtsBatchEntry[]>([]);
+  const [ttsBatchWordIndexes, setTtsBatchWordIndexes] = useState<Record<string, number>>({});
+  const [ttsInputVersion, setTtsInputVersion] = useState(0);
+  const [polishedSource, setPolishedSource] = useState<{ entryKey: string; jobId: string; profileLabel: string } | null>(null);
+  const [groupPlaying, setGroupPlaying] = useState(false);
   const [ttsMessage, setTtsMessage] = useState<string | null>(null);
   const [ttsEngineState, setTtsEngineState] = useState<"checking" | "ready" | "offline" | "outdated">("checking");
   const [loadingGeneratedVoice, setLoadingGeneratedVoice] = useState(false);
@@ -173,9 +181,9 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
   const [capcutSyncResult, setCapcutSyncResult] = useState<{ draftId: string; projectPath: string; timelineCount: number; textSegmentCount: number } | null>(null);
   const [capcutOperationId, setCapcutOperationId] = useState("");
   const [capcutOffsetSeconds, setCapcutOffsetSeconds] = useState(0);
-  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
-  const [activeWordIndex, setActiveWordIndex] = useState(-1);
-  const [ttsPlaying, setTtsPlaying] = useState(false);
+  const groupAudioRefs = useRef(new Map<string, HTMLAudioElement | null>());
+  const groupPlaybackActiveRef = useRef(false);
+  const groupPlaybackFailuresRef = useRef(new Set<string>());
 
   useEffect(() => {
     let cancelled = false;
@@ -198,35 +206,30 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
   }, [inputUrl]);
 
   const outputUrl = result ? `${SPEECH_SERVER}${result.audioUrl}` : null;
-  const ttsOutputUrl = ttsResult ? `${SPEECH_SERVER}${ttsResult.audioUrl}` : null;
-  const ttsCharacterCount = [...ttsText].length;
+  // Le serveur normalise \r\n en \n avant ses audits ; le client doit compter et
+  // hacher exactement la même chaîne ou l’audit complet rejette les quatre profils.
+  const ttsCharacterCount = [...ttsText.replace(/\r\n/g, "\n")].length;
   const downloadName = useMemo(() => `${file?.name.replace(/\.[^.]+$/, "") || "voix"}-propre.wav`, [file]);
   const canProcess = Boolean(file) && voiceServerState === "ready" && status !== "processing";
   const ttsBusy = ttsStatus === "processing";
   const hasValidTtsText = Boolean(ttsText.trim()) && ttsCharacterCount <= MAX_TTS_CHARACTERS;
   const canGenerateTts = hasValidTtsText && ttsEngineState === "ready" && !ttsBusy;
-  const activeTtsPreset = TTS_PRESETS.find((preset) => TTS_CONTROLS.every((control) => preset.settings[control.key] === ttsSettings[control.key]))?.value;
-  const ttsFlowStatus = ttsBusy ? "creating" : ttsStatus === "error" ? "error" : ttsStatus === "ready" ? "ready" : "";
-  const ttsFlowLabel = ttsStatus === "processing" ? "LECTURE COMPLÈTE EN COURS" : ttsStatus === "ready" ? "TEXTE INTÉGRAL PRÊT" : ttsStatus === "error" ? "À VÉRIFIER" : "EN ATTENTE";
+  const ttsReadyCount = ttsBatches.filter((entry) => entry.status === "ready" && entry.result).length;
+  const latestBatchId = ttsBatches[0]?.batchId ?? "";
+  const latestBatchReadyCount = ttsBatches.filter((entry) => entry.batchId === latestBatchId && entry.status === "ready" && entry.result).length;
+  const staleBatchCount = ttsBatches.filter((entry) => entry.inputVersion !== ttsInputVersion).length;
+  const ttsFlowStatus = ttsBusy ? "creating" : ttsStatus === "error" ? "error" : ttsReadyCount ? "ready" : "";
+  const ttsFlowLabel = ttsBusy ? "GÉNÉRATION PARALLÈLE" : latestBatchReadyCount ? `${latestBatchReadyCount} ${latestBatchReadyCount > 1 ? "VERSIONS" : "VERSION"} PRÊTE${latestBatchReadyCount > 1 ? "S" : ""}` : ttsStatus === "error" ? "À VÉRIFIER" : "EN ATTENTE";
 
-  const syncActiveWord = useCallback(() => {
-    const current = ttsAudioRef.current?.currentTime ?? 0;
-    const index = ttsResult?.wordCues?.findIndex((cue) => current * 1_000_000 >= cue.startUs && current * 1_000_000 < cue.startUs + cue.durationUs) ?? -1;
-    setActiveWordIndex(index);
-  }, [ttsResult]);
+  const syncBatchWord = useCallback((entry: TtsBatchEntry) => {
+    const element = groupAudioRefs.current.get(ttsEntryKey(entry));
+    if (!entry.result || !element) return;
+    const currentUs = element.currentTime * 1_000_000;
+    const index = entry.result.wordCues.findIndex((cue) => currentUs >= cue.startUs && currentUs < cue.startUs + cue.durationUs);
+    setTtsBatchWordIndexes((previous) => (previous[ttsEntryKey(entry)] === index ? previous : { ...previous, [ttsEntryKey(entry)]: index }));
+  }, []);
 
-  useEffect(() => {
-    if (!ttsPlaying) return undefined;
-    let frame = 0;
-    const tick = () => {
-      syncActiveWord();
-      frame = window.requestAnimationFrame(tick);
-    };
-    frame = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(frame);
-  }, [syncActiveWord, ttsPlaying]);
-
-  function replaceVoiceFile(nextFile: File | null) {
+  function replaceVoiceFile(nextFile: File | null, options: { keepPolishedSource?: boolean } = {}) {
     if (inputUrl?.startsWith("blob:")) URL.revokeObjectURL(inputUrl);
     setFile(nextFile);
     setInputUrl(nextFile ? URL.createObjectURL(nextFile) : null);
@@ -237,6 +240,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
     setCapcutSyncResult(null);
     setCapcutSyncStatus("idle");
     setCapcutSyncMessage(null);
+    if (!options.keepPolishedSource) setPolishedSource(null);
   }
 
   function chooseGenerate() {
@@ -253,15 +257,6 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
   function returnToChoice() {
     setFlow("choose");
     setMessage(null);
-  }
-
-  function applyTtsSettings(settings: TtsSettings) {
-    setTtsSettings({ ...settings });
-    resetTtsValidation();
-  }
-
-  function updateTtsSetting(key: TtsSettingKey, value: number) {
-    applyTtsSettings({ ...ttsSettings, [key]: value });
   }
 
   function selectAudio(event: ChangeEvent<HTMLInputElement>) {
@@ -309,7 +304,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
       formData.set("pace", pace);
       formData.set("hum", source === "recorded" ? hum : "off");
       formData.set("declip", String(declip));
-      if (source === "generated" && ttsResult?.jobId) formData.set("ttsJobId", ttsResult.jobId);
+      if (source === "generated" && polishedSource?.jobId) formData.set("ttsJobId", polishedSource.jobId);
       const response = await fetch(`${SPEECH_SERVER}/api/speech/voice-polish`, { method: "POST", body: formData });
       const payload = await response.json().catch(() => null) as Partial<VoiceResult> & { error?: string } | null;
       if (!response.ok || !payload?.jobId || !payload.audioUrl || !payload.reportUrl || !payload.report) throw new Error(payload?.error || "Le traitement vocal a échoué.");
@@ -342,18 +337,18 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
 
   function resetTtsValidation() {
     setTtsStatus("idle");
-    setTtsResult(null);
     setTtsMessage(null);
+    setTtsInputVersion((version) => version + 1);
   }
 
-  async function requestTts(text: string, timeoutMs: number): Promise<TtsResult> {
+  async function requestTts(text: string, timeoutMs: number, settings: TtsSettings): Promise<TtsResult> {
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(`${SPEECH_SERVER}/api/speech/tts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, voice: ttsVoice, language: ttsLanguage, settings: ttsSettings }),
+        body: JSON.stringify({ text, voice: ttsVoice, language: ttsLanguage, settings }),
         signal: controller.signal,
       });
       const payload = await response.json().catch(() => null) as Partial<TtsResult> & { error?: string } | null;
@@ -428,26 +423,121 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
     }
   }
 
-  async function downloadTtsAudio() {
-    if (!ttsOutputUrl || !ttsResult) return;
+  function ttsEntryAudioUrl(entry: TtsBatchEntry): string {
+    return entry.result ? `${SPEECH_SERVER}${entry.result.audioUrl}` : "";
+  }
+
+  function isStaleEntry(entry: TtsBatchEntry): boolean {
+    return entry.inputVersion !== ttsInputVersion;
+  }
+
+  function profiledDownloadName(entry: TtsBatchEntry): string {
+    const base = entry.result?.downloadName || "narration.mp3";
+    return base.replace(/(\.[^./]+)$/, `-${entry.profileValue}$1`);
+  }
+
+  function profiledSubtitleName(entry: TtsBatchEntry): string {
+    const base = entry.result?.subtitleDownloadName || "narration-mot-par-mot.srt";
+    return base.replace(/(\.[^./]+)$/, `-${entry.profileValue}$1`);
+  }
+
+  async function downloadBatchAudio(entry: TtsBatchEntry) {
+    if (!entry.result || !ttsEntryAudioUrl(entry)) return;
     try {
-      await downloadAudioFile(ttsOutputUrl, ttsResult.downloadName);
-      setTtsMessage("La narration complète a été exportée sur ton appareil.");
+      await downloadAudioFile(ttsEntryAudioUrl(entry), profiledDownloadName(entry));
+      setTtsMessage(`La narration « ${entry.profileLabel} » a été exportée sur ton appareil.`);
     } catch (reason) {
       setTtsStatus("error");
       setTtsMessage(reason instanceof Error ? reason.message : "L’export de la narration a échoué.");
     }
   }
 
-  async function downloadTtsSubtitles() {
-    if (!ttsResult) return;
+  async function downloadBatchSubtitles(entry: TtsBatchEntry) {
+    if (!entry.result) return;
     try {
-      await downloadAudioFile(`${SPEECH_SERVER}${ttsResult.subtitleUrl}`, ttsResult.subtitleDownloadName);
-      setTtsMessage("Les sous-titres mot par mot ont été exportés.");
+      await downloadAudioFile(`${SPEECH_SERVER}${entry.result.subtitleUrl}`, profiledSubtitleName(entry));
+      setTtsMessage(`Les sous-titres mot par mot de « ${entry.profileLabel} » ont été exportés.`);
     } catch (reason) {
       setTtsStatus("error");
       setTtsMessage(reason instanceof Error ? reason.message : "L’export des sous-titres a échoué.");
     }
+  }
+
+  function registerGroupAudio(entry: TtsBatchEntry, element: HTMLAudioElement | null) {
+    if (!element) {
+      groupAudioRefs.current.delete(ttsEntryKey(entry));
+      return;
+    }
+    groupAudioRefs.current.set(ttsEntryKey(entry), element);
+  }
+
+  function startGroupPlayback() {
+    const latestBatchId = ttsBatches[0]?.batchId;
+    const elements = ttsBatches
+      .filter((entry) => entry.batchId === latestBatchId && entry.status === "ready" && entry.result)
+      .map((entry) => groupAudioRefs.current.get(ttsEntryKey(entry)))
+      .filter((element): element is HTMLAudioElement => Boolean(element));
+    if (!elements.length) return;
+    // Les quatre événements « play » déclenchés ici passent par handleCardPlayAudio :
+    // ce marqueur évite qu’ils effacent l’état groupé juste après son activation.
+    groupPlaybackActiveRef.current = true;
+    groupPlaybackFailuresRef.current.clear();
+    setGroupPlaying(true);
+    setTtsMessage("Lecture groupée : les quatre versions démarrent en même temps. Utilise « Arrêt groupé » pour tout couper.");
+    for (const entry of ttsBatches) {
+      if (entry.batchId !== latestBatchId || entry.status !== "ready" || !entry.result) continue;
+      const element = groupAudioRefs.current.get(ttsEntryKey(entry));
+      if (!element) continue;
+      element.currentTime = 0;
+      void element.play().catch(() => {
+        groupPlaybackFailuresRef.current.add(ttsEntryKey(entry));
+        evaluateGroupState();
+      });
+    }
+  }
+
+  // Un seul endroit décide si la lecture groupée est terminée : un élément qui
+  // démarre lentement (mise en mémoire tampon, readyState bas) reste compté
+  // comme membre du groupe jusqu’à ce qu’il joue, se termine ou échoue.
+  function evaluateGroupState() {
+    if (!groupPlaybackActiveRef.current) return;
+    const latestBatchId = ttsBatches[0]?.batchId;
+    const stillGrouped = [...groupAudioRefs.current.entries()].some(([key, element]) => {
+      if (!element || !key.startsWith(`${latestBatchId}:`) || !element.src) return false;
+      if (groupPlaybackFailuresRef.current.has(key)) return false;
+      const entryByKey = ttsBatches.find((item) => ttsEntryKey(item) === key);
+      if (entryByKey?.status !== "ready") return false;
+      if (!element.paused && !element.ended) return true;
+      return !element.ended && !element.error && element.readyState < 3;
+    });
+    if (!stillGrouped) {
+      groupPlaybackActiveRef.current = false;
+      setGroupPlaying(false);
+    }
+  }
+
+  function handleCardPlayAudio() {
+    if (groupPlaybackActiveRef.current) return;
+    setGroupPlaying(false);
+    setTtsMessage("Lecture mot par mot : un seul mot reste visible pendant sa prononciation.");
+  }
+
+  function handleGroupElementEnded(entry: TtsBatchEntry) {
+    syncBatchWord(entry);
+    evaluateGroupState();
+  }
+
+  function stopGroupPlayback() {
+    for (const element of groupAudioRefs.current.values()) {
+      if (!element) continue;
+      element.pause();
+      element.currentTime = 0;
+    }
+    groupPlaybackActiveRef.current = false;
+    groupPlaybackFailuresRef.current.clear();
+    setGroupPlaying(false);
+    setTtsBatchWordIndexes({});
+    setTtsMessage("Lecture groupée arrêtée. Les versions générées restent disponibles dans leurs lecteurs.");
   }
 
   async function downloadPolishedSubtitles() {
@@ -500,9 +590,11 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
     }
   }
 
-  async function generateTts(event?: FormEvent<HTMLFormElement>) {
+  async function generateAllVoiceProfiles(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
-    const text = ttsText.trim();
+    // Même normalisation que le serveur (\r\n → \n) : le hachage et les compteurs
+    // envoyés doivent correspondre octet pour octet à ce que le serveur audite.
+    const text = ttsText.replace(/\r\n/g, "\n").trim();
     if (!text) {
       setTtsStatus("error");
       setTtsMessage("Colle un texte avant de générer la voix.");
@@ -514,57 +606,80 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
       return;
     }
     setTtsStatus("processing");
-    setTtsResult(null);
     setTtsMessage(null);
-    const operation = createToolRun(
-      "voice",
-      { projectId: studioProjectId, draftId: linkedCapcutDraftId },
-      [await hashTtsText(text) || `text:${text.length}`],
-      { action: "tts", voice: ttsVoice, language: ttsLanguage, settings: JSON.stringify(ttsSettings) },
-    );
-    dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
-    try {
-      const payload = await requestTts(text, TTS_GENERATION_TIMEOUT_MS);
-      setTtsResult(payload);
+    const textFingerprint = await hashTtsText(text) || `text:${text.length}`;
+    const batchId = `batch-${crypto.randomUUID()}`;
+    const entries: TtsBatchEntry[] = TTS_PRESETS.map((preset) => ({
+      batchId,
+      profileValue: preset.value,
+      profileLabel: preset.label,
+      profileNote: preset.note,
+      settings: { ...preset.settings },
+      status: "processing" as TtsBatchStatus,
+      result: null,
+      error: null,
+      inputVersion: ttsInputVersion,
+    }));
+    setTtsBatches((previous) => [...entries, ...previous]);
+    const failures: string[] = [];
+    await Promise.all(entries.map(async (entry) => {
+      const operation = createToolRun(
+        "voice",
+        { projectId: studioProjectId, draftId: linkedCapcutDraftId },
+        [textFingerprint],
+        { action: "tts", profile: entry.profileValue, voice: ttsVoice, language: ttsLanguage, settings: JSON.stringify(entry.settings) },
+      );
+      dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
       try {
-        const artifact = await createToolsArtifact({
-          projectId: studioProjectId,
-          toolId: "voice",
-          name: `${payload.downloadName.replace(/\.[^.]+$/, "") || "narration"}-rapport.json`,
-          kind: "report",
-          mimeType: "application/json",
-          data: payload,
-          prompt: text,
-          metadata: { action: "tts", jobId: payload.jobId, voice: payload.voiceLabel, language: payload.languageLabel },
-          artifactId: operation.operationId + "-result",
-        }).unwrap();
-        dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { jobId: payload.jobId, persisted: true }, updatedAt: new Date().toISOString() }));
-      } catch {
-        dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { jobId: payload.jobId, persisted: false }, nextAction: "Télécharger l’audio et les sous-titres avant de fermer.", updatedAt: new Date().toISOString() }));
+        const payload = await requestTts(text, TTS_GENERATION_TIMEOUT_MS, entry.settings);
+        setTtsBatches((previous) => previous.map((item) => item.batchId === entry.batchId && item.profileValue === entry.profileValue ? { ...item, status: "ready" as TtsBatchStatus, result: payload, error: null } : item));
+        try {
+          const artifact = await createToolsArtifact({
+            projectId: studioProjectId,
+            toolId: "voice",
+            name: `${payload.downloadName.replace(/\.[^.]+$/, "") || "narration"}-${entry.profileValue}-rapport.json`,
+            kind: "report",
+            mimeType: "application/json",
+            data: payload,
+            prompt: text,
+            metadata: { action: "tts", jobId: payload.jobId, profile: entry.profileLabel, voice: payload.voiceLabel, language: payload.languageLabel },
+            artifactId: operation.operationId + "-result",
+          }).unwrap();
+          dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { jobId: payload.jobId, persisted: true, profile: entry.profileValue }, updatedAt: new Date().toISOString() }));
+        } catch {
+          dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { jobId: payload.jobId, persisted: false, profile: entry.profileValue }, nextAction: "Télécharge l’audio et les sous-titres avant de fermer.", updatedAt: new Date().toISOString() }));
+        }
+      } catch (reason) {
+        const reasonMessage = reason instanceof Error ? reason.message : "La génération de la narration a échoué.";
+        setTtsBatches((previous) => previous.map((item) => item.batchId === entry.batchId && item.profileValue === entry.profileValue ? { ...item, status: "error" as TtsBatchStatus, error: reasonMessage } : item));
+        failures.push(`${entry.profileLabel} : ${reasonMessage}`);
+        dispatch(toolRunUpserted({ ...operation, status: "failed", error: reasonMessage, updatedAt: new Date().toISOString() }));
       }
-      setTtsStatus("ready");
-      const confidenceNote = payload.languageConfidence === "low" ? " Vérifie la langue proposée pour éviter un accent incorrect." : "";
-      setTtsMessage(`${payload.languageSource === "auto" ? "Langue détectée" : "Langue choisie"} : ${payload.languageLabel}.${confidenceNote} Tout le texte a été généré. Écoute la narration complète avant de continuer.`);
-    } catch (reason) {
+    }));
+    if (failures.length === TTS_PRESETS.length) {
       setTtsStatus("error");
-      setTtsMessage(reason instanceof Error ? reason.message : "La génération de la narration a échoué.");
-      dispatch(toolRunUpserted({ ...operation, status: "failed", error: reason instanceof Error ? reason.message : "La génération de la narration a échoué.", updatedAt: new Date().toISOString() }));
+      setTtsMessage(`Aucune version n’a été générée. ${failures[0]}`);
+      return;
     }
+    setTtsStatus("ready");
+    const failureNote = failures.length ? ` Versions en échec : ${failures.join(" · ")}.` : "";
+    setTtsMessage(`Les quatre profils ont été générés séparément avec le même texte, la même langue et la même voix.${failureNote} Compare-les avec les quatre lecteurs côte à côte.`);
   }
 
-  async function prepareGeneratedVoice() {
-    if (!ttsResult || !ttsOutputUrl) return;
+  async function prepareEntryForPolish(entry: TtsBatchEntry) {
+    if (!entry.result || !ttsEntryAudioUrl(entry)) return;
     setLoadingGeneratedVoice(true);
     setTtsMessage(null);
     try {
-      const response = await fetch(ttsOutputUrl, { cache: "no-store" });
+      const response = await fetch(ttsEntryAudioUrl(entry), { cache: "no-store" });
       if (!response.ok) throw new Error("La narration générée est introuvable. Génère-la à nouveau.");
       const blob = await response.blob();
-      const generatedFile = new File([blob], ttsResult.downloadName || "narration.mp3", { type: blob.type || "audio/mpeg" });
-      replaceVoiceFile(generatedFile);
+      const generatedFile = new File([blob], profiledDownloadName(entry), { type: blob.type || "audio/mpeg" });
+      replaceVoiceFile(generatedFile, { keepPolishedSource: true });
       setSource("generated");
       setFlow("polish");
-      setMessage("Voix générée chargée. Nettoie-la maintenant avant le rendu final.");
+      setPolishedSource({ entryKey: ttsEntryKey(entry), jobId: entry.result.jobId, profileLabel: entry.profileLabel });
+      setMessage(`Version « ${entry.profileLabel} » chargée. Nettoie-la maintenant avant le rendu final.`);
     } catch (reason) {
       setTtsStatus("error");
       setTtsMessage(reason instanceof Error ? reason.message : "La narration générée ne peut pas être préparée pour le nettoyage.");
@@ -584,7 +699,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
       <span className="studio-contextbar-spacer" />
       <span className="studio-contextbar-note">{flow === "polish" && file ? file.name : flow === "generate" ? "Texte vers voix" : "Une seule étape à la fois"}</span>
     </StudioContextBarSurface> : null}
-    <div className="ccs-voice-heading"><div><p className="ccs-eyebrow">MODULE LOCAL · VOIX OFF</p><h1 id="ccs-voice-title">Préparer une voix pour le rendu.</h1><p>Choisis d’abord une seule source : générer une voix à partir d’un texte ou importer une voix existante à nettoyer.</p></div><span className={`ccs-inline-state ${ttsBusy || status === "processing" ? "creating" : ttsStatus === "ready" || status === "ready" ? "ready" : ttsStatus === "error" || status === "error" ? "error" : ""}`}>{flow === "choose" ? "CHOIX À FAIRE" : ttsStatus === "processing" ? "LECTURE COMPLÈTE" : status === "processing" ? "TRAITEMENT" : ttsStatus === "ready" ? "TEXTE INTÉGRAL PRÊT" : status === "ready" ? "PRÊT À ÉCOUTER" : ttsStatus === "error" || status === "error" ? "À VÉRIFIER" : flow === "generate" ? "ÉTAPE 2 · GÉNÉRER" : "ÉTAPE 2 · NETTOYER"}</span></div>
+    <div className="ccs-voice-heading"><div><p className="ccs-eyebrow">MODULE LOCAL · VOIX OFF</p><h1 id="ccs-voice-title">Préparer une voix pour le rendu.</h1><p>Choisis d’abord une seule source : générer une voix à partir d’un texte ou importer une voix existante à nettoyer.</p></div><span className={`ccs-inline-state ${ttsBusy || status === "processing" ? "creating" : ttsStatus === "ready" || status === "ready" ? "ready" : ttsStatus === "error" || status === "error" ? "error" : ""}`}>{flow === "choose" ? "CHOIX À FAIRE" : ttsStatus === "processing" ? "GÉNÉRATION PARALLÈLE" : status === "processing" ? "TRAITEMENT" : ttsStatus === "ready" ? "TEXTE INTÉGRAL PRÊT" : status === "ready" ? "PRÊT À ÉCOUTER" : ttsStatus === "error" || status === "error" ? "À VÉRIFIER" : flow === "generate" ? "ÉTAPE 2 · GÉNÉRER" : "ÉTAPE 2 · NETTOYER"}</span></div>
     {flow === "choose" ? <section className="ccs-voice-chooser" aria-labelledby="ccs-voice-choice-title">
       <div className="ccs-voice-chooser-heading"><div><p className="ccs-eyebrow">ÉTAPE 1 · SOURCE</p><h2 id="ccs-voice-choice-title">Comment veux-tu préparer ta voix ?</h2><p>Choisis un parcours pour continuer. L’autre formulaire restera masqué jusqu’à ton choix.</p></div><span className="ccs-voice-chooser-count">1 choix</span></div>
       <div className="ccs-voice-route-grid">
@@ -596,8 +711,8 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
     {flow === "generate" ? <>
     <div className="ccs-voice-step-heading"><div><span>ÉTAPE 2</span><strong>Générer la voix</strong><small>Crée d’abord la narration. Le nettoyage viendra ensuite, si tu le demandes.</small></div><button type="button" className="ccs-secondary-button" onClick={returnToChoice}>Changer de parcours</button></div>
     <section className="ccs-tts-card" aria-labelledby="ccs-tts-title">
-      <div className="ccs-tts-heading"><div><p className="ccs-eyebrow">NOUVEAU · TEXTE VERS VOIX</p><h2 id="ccs-tts-title">Colle ton texte puis génère sa lecture complète.</h2><p>Le site lit toute la narration, du début à la fin. Il détecte la langue et choisit la paire locale la plus naturelle.</p></div><span className={`ccs-inline-state ${ttsFlowStatus}`}>{ttsFlowLabel}</span></div>
-      <form className="ccs-tts-body" onSubmit={generateTts}>
+      <div className="ccs-tts-heading"><div><p className="ccs-eyebrow">NOUVEAU · TEXTE VERS VOIX</p><h2 id="ccs-tts-title">Colle ton texte puis génère ses quatre versions de lecture.</h2><p>Une seule action envoie le même texte intégral, avec la même langue et la même voix, aux quatre profils Naturelle, Chaleureuse, Claire et Dynamique en parallèle.</p></div><span className={`ccs-inline-state ${ttsFlowStatus}`}>{ttsFlowLabel}</span></div>
+      <form className="ccs-tts-body" onSubmit={generateAllVoiceProfiles}>
         <div className="ccs-tts-text-column">
           <label className="ccs-field-label" htmlFor="ccs-tts-text">Texte de la narration</label>
           <textarea id="ccs-tts-text" className="ccs-tts-textarea" rows={7} value={ttsText} maxLength={MAX_TTS_CHARACTERS + 200} disabled={ttsBusy} onChange={(event) => { setTtsText(event.target.value); resetTtsValidation(); }} placeholder="Colle ici le texte que la voix doit lire…" aria-describedby="ccs-tts-text-note" />
@@ -616,30 +731,18 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
           {ttsVoice === "henri" ? <small className="ccs-field-note ccs-tts-voice-note">Henri reste une option séparée et fonctionne avec le français. Les voix Masculine et Féminine restent disponibles.</small> : null}
         </div>
         <div className="ccs-tts-generate-row">
-          <button className="ccs-primary-button ccs-tts-full-button" type="submit" disabled={!canGenerateTts}>{ttsStatus === "processing" ? "Lecture complète en cours…" : "Générer et lire tout le texte"}<span>▶</span></button>
-          <div className="ccs-tts-engine-status"><small className="ccs-field-note">{ttsEngineState === "checking" ? "Vérification du moteur vocal…" : ttsEngineState === "ready" ? ttsStatus === "ready" ? "Le texte intégral est prêt dans le lecteur ci-dessous." : "Le moteur générera toute la narration en une seule fois avec ces réglages." : ttsEngineState === "outdated" ? "Le serveur vocal est ancien. Redémarre-le puis recharge cette page pour activer l’audit complet et l’export." : "Le moteur vocal est hors ligne. Redémarre le serveur local."}</small>{ttsEngineState !== "ready" && !ttsBusy ? <button className="ccs-inline-retry" type="button" onClick={() => setHealthCheckAttempt((attempt) => attempt + 1)} disabled={ttsEngineState === "checking"}>{ttsEngineState === "checking" ? "Vérification…" : "Réessayer"}</button> : null}</div>
+          <button className="ccs-primary-button ccs-tts-full-button" type="submit" disabled={!canGenerateTts}>{ttsStatus === "processing" ? "Génération des quatre profils en cours…" : "Générer et lire tout le texte"}<span>▶</span></button>
+          <div className="ccs-tts-engine-status"><small className="ccs-field-note">{ttsEngineState === "checking" ? "Vérification du moteur vocal…" : ttsEngineState === "ready" ? ttsStatus === "processing" ? "Les quatre versions démarrent en parallèle ; elles resteront côte à côte une fois prêtes." : ttsReadyCount ? "Les versions générées restent disponibles dans leurs lecteurs jusqu’à la prochaine génération." : "Le moteur générera les quatre profils Naturelle, Chaleureuse, Claire et Dynamique en parallèle." : ttsEngineState === "outdated" ? "Le serveur vocal est ancien. Redémarre-le puis recharge cette page pour activer l’audit complet et l’export." : "Le moteur vocal est hors ligne. Redémarre le serveur local."}</small>{ttsEngineState !== "ready" && !ttsBusy ? <button className="ccs-inline-retry" type="button" onClick={() => setHealthCheckAttempt((attempt) => attempt + 1)} disabled={ttsEngineState === "checking"}>{ttsEngineState === "checking" ? "Vérification…" : "Réessayer"}</button> : null}</div>
         </div>
-        <fieldset className="ccs-tts-settings" disabled={ttsBusy}>
-          <legend className="sr-only">Réglages de la voix</legend>
-          <div className="ccs-tts-settings-heading">
-            <div><span className="ccs-field-label" id="ccs-tts-settings-title">Réglages de la voix</span><small>Choisis un profil rapide ou ajuste chaque paramètre. Les fréquences sont appliquées à l’audio généré.</small></div>
-            <button type="button" onClick={() => applyTtsSettings(DEFAULT_TTS_SETTINGS)} disabled={ttsBusy}>Réinitialiser</button>
-          </div>
-          <div className="ccs-tts-presets" aria-label="Profils de voix">
-            {TTS_PRESETS.map((preset) => <button key={preset.value} type="button" className={activeTtsPreset === preset.value ? "selected" : ""} onClick={() => applyTtsSettings(preset.settings)} aria-pressed={activeTtsPreset === preset.value}><strong>{preset.label}</strong><small>{preset.note}</small></button>)}
-          </div>
-          <div className="ccs-tts-sliders" aria-labelledby="ccs-tts-settings-title">
-            {TTS_CONTROLS.map((control) => <label key={control.key} htmlFor={`ccs-tts-${control.key}`}>
-              <span><strong>{control.label}</strong><output htmlFor={`ccs-tts-${control.key}`}>{formatTtsSetting(ttsSettings[control.key], control.unit)}</output></span>
-              <input id={`ccs-tts-${control.key}`} type="range" min={control.min} max={control.max} step={1} value={ttsSettings[control.key]} onChange={(event) => updateTtsSetting(control.key, Number(event.target.value))} />
-              <small>{control.note}</small>
-            </label>)}
-          </div>
-        </fieldset>
       </form>
-      {ttsResult && ttsOutputUrl ? <div className="ccs-tts-result"><div><span>LECTURE DE TOUT LE TEXTE · {ttsResult.languageLabel} · {ttsResult.voiceLabel}</span>{ttsResult.settings ? <small>Vitesse {formatTtsSetting(ttsResult.settings.rate, "%")} · hauteur {formatTtsSetting(ttsResult.settings.pitch, "Hz")} · volume {formatTtsSetting(ttsResult.settings.volume, "%")} · graves {formatTtsSetting(ttsResult.settings.bass, "dB")} · présence {formatTtsSetting(ttsResult.settings.presence, "dB")} · brillance {formatTtsSetting(ttsResult.settings.brilliance, "dB")}</small> : null}<audio ref={ttsAudioRef} controls preload="metadata" src={ttsOutputUrl} onTimeUpdate={syncActiveWord} onPlay={() => { setTtsPlaying(true); setTtsMessage("Lecture mot par mot : un seul mot reste visible pendant sa prononciation."); syncActiveWord(); }} onPause={() => { setTtsPlaying(false); setActiveWordIndex(-1); }} onEnded={() => { setTtsPlaying(false); setActiveWordIndex(-1); }}><track kind="captions" srcLang={ttsResult.language} label="Sous-titres mot par mot" src={`${SPEECH_SERVER}${ttsResult.subtitleUrl}`} />Ton navigateur ne peut pas lire cet audio.</audio><div className="ccs-tts-active-word" aria-live="polite">{activeWordIndex >= 0 ? ttsResult.wordCues[activeWordIndex]?.text : " "}</div><div className="ccs-tts-text-audit"><strong>✓ TEXTE INTÉGRAL + MOTS SYNCHRONISÉS</strong><span>{ttsResult.textAudit.characterCount.toLocaleString("fr-FR")} caractères · {ttsResult.textAudit.wordCount.toLocaleString("fr-FR")} mots · {ttsResult.wordTimingAudit.cueCount.toLocaleString("fr-FR")} mots horodatés · {formatAudioDuration(ttsResult.audioAudit.durationSeconds)} · {formatAudioSize(ttsResult.audioAudit.byteCount)}</span><small>Chaque mot possède son intervalle WordBoundary exact ; les pauses restent vides.</small></div></div><div className="ccs-tts-result-actions"><button className="ccs-primary-button ccs-step-submit" type="button" onClick={() => void prepareGeneratedVoice()} disabled={loadingGeneratedVoice}>{loadingGeneratedVoice ? "Préparation…" : "Étape suivante : nettoyer la voix"}<span>→</span></button><button className="ccs-voice-download" type="button" onClick={() => void downloadTtsAudio()} disabled={downloadingAudio}>{downloadingAudio ? "Export en cours…" : "Télécharger l’audio complet"}<span>↓</span></button><button className="ccs-voice-download" type="button" onClick={() => void downloadTtsSubtitles()} disabled={downloadingAudio}>Télécharger les sous-titres <span>↓</span></button></div></div> : null}
-       <span className="sr-only">TEXTE INTÉGRAL CONTRÔLÉ</span>
-       {ttsMessage ? <p className={`ccs-tts-message ${ttsStatus === "error" ? "is-error" : ""}`} role={ttsStatus === "error" ? "alert" : "status"}>{ttsMessage}</p> : null}
+      {ttsBatches.length ? <div className="ccs-tts-batch-bar">
+        <span>{ttsBusy ? "Génération parallèle : 4 profils" : `${latestBatchReadyCount}/4 versions prêtes · lecteurs indépendants`}{!ttsBusy && staleBatchCount ? ` · ${staleBatchCount} d’un texte antérieur` : ""}</span>
+        {groupPlaying ? <button type="button" onClick={stopGroupPlayback}>Arrêt groupé</button> : <button type="button" onClick={startGroupPlayback} disabled={!latestBatchReadyCount || ttsBusy}>Tout écouter en même temps</button>}
+      </div> : null}
+      {ttsBatches.length ? <div className="ccs-tts-profile-grid">
+        {ttsBatches.map((entry) => <ProfileResultCard key={ttsEntryKey(entry)} entry={entry} busy={ttsBusy} stale={isStaleEntry(entry)} downloadingAudio={downloadingAudio} loadingGeneratedVoice={loadingGeneratedVoice} wordIndex={ttsBatchWordIndexes[ttsEntryKey(entry)] ?? -1} onSyncWord={() => syncBatchWord(entry)} onRegisterAudio={(element) => registerGroupAudio(entry, element)} onPlayAudio={handleCardPlayAudio} onStopAudio={() => syncBatchWord(entry)} onEndedAudio={() => handleGroupElementEnded(entry)} onDownloadAudio={() => void downloadBatchAudio(entry)} onDownloadSubtitles={() => void downloadBatchSubtitles(entry)} onPreparePolish={() => void prepareEntryForPolish(entry)} />)}
+      </div> : null}
+      {ttsMessage ? <p className={`ccs-tts-message ${ttsStatus === "error" ? "is-error" : ""}`} role={ttsStatus === "error" ? "alert" : "status"}>{ttsMessage}</p> : null}
     </section>
     </> : null}
     {flow === "polish" ? <>
@@ -649,7 +752,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
         <label className="ccs-file-picker ccs-voice-file-picker" htmlFor="ccs-voice-file"><span>{file ? "Changer la voix" : "Importer une voix"}</span><small>{file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} Mo` : "WAV, MP3, M4A, FLAC, OGG ou WEBM · 100 Mo maximum"}</small></label>
         <input id="ccs-voice-file" className="sr-only" type="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.opus,.aac,.webm" onChange={selectAudio} />
 
-        <div className="ccs-voice-source-badge"><span>{source === "generated" ? "VOIX GÉNÉRÉE" : "VOIX IMPORTÉE"}</span><strong>{source === "generated" ? "Nettoyage doux du timbre" : "Réduction du bruit et régularisation"}</strong></div>
+        <div className="ccs-voice-source-badge"><span>{source === "generated" ? `VOIX GÉNÉRÉE${polishedSource ? ` · ${polishedSource.profileLabel}` : ""}` : "VOIX IMPORTÉE"}</span><strong>{source === "generated" ? "Nettoyage doux du timbre" : "Réduction du bruit et régularisation"}</strong></div>
 
         <span className="ccs-field-label">Cadence</span>
         <div className="ccs-choice-grid ccs-voice-pace-grid" aria-label="Cadence de la voix">
@@ -696,4 +799,50 @@ function formatAudioDuration(seconds: number): string {
 function formatAudioSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "taille inconnue";
   return `${(bytes / 1024).toLocaleString("fr-FR", { maximumFractionDigits: 0 })} Ko`;
+}
+
+function ttsEntryKey(entry: TtsBatchEntry): string {
+  return `${entry.batchId}:${entry.profileValue}`;
+}
+
+const PROFILE_CARD_STATUS_LABEL: Record<TtsBatchStatus, string> = { processing: "GÉNÉRATION…", ready: "PRÊTE", error: "ÉCHEC" };
+
+function ProfileResultCard({ entry, busy, stale, downloadingAudio, loadingGeneratedVoice, wordIndex, onSyncWord, onRegisterAudio, onPlayAudio, onStopAudio, onEndedAudio, onDownloadAudio, onDownloadSubtitles, onPreparePolish }: {
+  entry: TtsBatchEntry;
+  busy: boolean;
+  stale: boolean;
+  downloadingAudio: boolean;
+  loadingGeneratedVoice: boolean;
+  wordIndex: number;
+  onSyncWord: () => void;
+  onRegisterAudio: (element: HTMLAudioElement | null) => void;
+  onPlayAudio: () => void;
+  onStopAudio: () => void;
+  onEndedAudio: () => void;
+  onDownloadAudio: () => void;
+  onDownloadSubtitles: () => void;
+  onPreparePolish: () => void;
+}) {
+  const settings = entry.result?.settings ?? entry.settings;
+  return <article className={`ccs-profile-card is-${entry.status}`}>
+    <header className="ccs-profile-card-head">
+      <div><span>PROFIL · {entry.profileLabel}</span><strong>{entry.profileLabel}</strong><small>{entry.profileNote}</small></div>
+      <em>{PROFILE_CARD_STATUS_LABEL[entry.status]}</em>
+    </header>
+    <small className="ccs-profile-card-settings">Vitesse {formatTtsSetting(settings.rate, "%")} · hauteur {formatTtsSetting(settings.pitch, "Hz")} · volume {formatTtsSetting(settings.volume, "%")} · graves {formatTtsSetting(settings.bass, "dB")} · présence {formatTtsSetting(settings.presence, "dB")} · brillance {formatTtsSetting(settings.brilliance, "dB")}</small>
+    {stale ? <small className="ccs-profile-card-stale">Version générée avec un texte ou une voix antérieurs ; elle reste écoutable et téléchargeable, mais « Nettoyer cette version » rechargera l’audio d’origine, pas le texte affiché.</small> : null}
+    {entry.status === "ready" && entry.result ? <>
+      <audio controls preload="metadata" src={`${SPEECH_SERVER}${entry.result.audioUrl}`} onTimeUpdate={onSyncWord} onPlay={onPlayAudio} onPause={onStopAudio} onEnded={onEndedAudio} ref={onRegisterAudio}><track kind="captions" srcLang={entry.result.language} label={`Sous-titres mot par mot · ${entry.profileLabel}`} src={`${SPEECH_SERVER}${entry.result.subtitleUrl}`} />Ton navigateur ne peut pas lire cet audio.</audio>
+      <small className="ccs-profile-card-voice">{entry.result.languageLabel} · {entry.result.voiceLabel} · {entry.result.languageSource === "auto" ? `détection ${entry.result.languageConfidence}` : "langue choisie manuellement"}</small>
+      <div className="ccs-profile-card-word" aria-live="polite">{wordIndex >= 0 ? entry.result.wordCues[wordIndex]?.text : " "}</div>
+      <div className="ccs-tts-text-audit"><span className="sr-only">TEXTE INTÉGRAL CONTRÔLÉ</span><strong>✓ {entry.result.textAudit.characterCount.toLocaleString("fr-FR")} caractères · {entry.result.textAudit.wordCount.toLocaleString("fr-FR")} mots · {entry.result.wordTimingAudit.cueCount.toLocaleString("fr-FR")} mots horodatés · {formatAudioDuration(entry.result.audioAudit.durationSeconds)} · {formatAudioSize(entry.result.audioAudit.byteCount)}</strong></div>
+      {entry.result.syncSkipped ? <small className="ccs-profile-card-sync-note">Synchronisation mot par mot non conservée ({entry.result.syncSkipped.reason}). Le montage dans CapCut utilisera l’audio sans timecodes.</small> : null}
+      <div className="ccs-profile-card-actions">
+        <button className="ccs-profile-card-step" type="button" onClick={onPreparePolish} disabled={loadingGeneratedVoice || busy}>{loadingGeneratedVoice ? "Préparation…" : "Nettoyer cette version"}<span>→</span></button>
+        <button className="ccs-voice-download" type="button" onClick={onDownloadAudio} disabled={downloadingAudio || busy}>{downloadingAudio ? "Export en cours…" : `Télécharger « ${entry.profileLabel} »`}<span>↓</span></button>
+        <button className="ccs-voice-download" type="button" onClick={onDownloadSubtitles} disabled={downloadingAudio || busy}>Sous-titres <span>↓</span></button>
+      </div>
+    </> : entry.status === "error" ? <p className="ccs-profile-card-error" role="alert">{entry.error}</p> : <div className="ccs-profile-card-pending" aria-live="polite"><span aria-hidden="true">◌</span>La version « {entry.profileLabel} » est en cours de génération…</div>
+    }
+  </article>;
 }

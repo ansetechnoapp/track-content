@@ -69,8 +69,50 @@ test("caption insertion appends one standard text track and hides only duplicate
   assert.equal(result.data.materials.texts.at(-1).id, newMaterialId);
   assert.equal(result.data.materials.texts.at(-1).type, "text");
   assert.equal(result.data.materials.texts.at(-1).recognize_task_id, "");
+  assert.equal(result.data.materials.texts.at(-1).recognize_text, "");
+  assert.equal(result.data.materials.texts.at(-1).group_id, "");
+  assert.equal(result.data.materials.texts.at(-1).language, "");
+  assert.equal(result.data.materials.texts.at(-1).sub_type, 0);
   assert.equal(result.data.tracks.at(-1).segments[0].target_timerange.start, 100);
   assert.equal(result.data.tracks.at(-1).segments[0].target_timerange.duration, 900);
+});
+
+test("caption insertion repairs Pro or bilingual markers on an existing generated track", () => {
+  const source = {
+    version: 360000,
+    materials: { texts: [{ id: "caption-1", type: "subtitle", content: "Bonjour", group_id: "en-US_1", language: "en-US", recognize_text: "Bonjour", sub_type: 5 }] },
+    tracks: [{ type: "text", segments: [{ material_id: "caption-1", target_timerange: { start: 0, duration: 1_000_000 } }] }],
+  };
+  const first = appendCapcutCaptionTrackData(source, { draftId: "draft-pro-markers" });
+  const stale = structuredClone(first.data);
+  const generatedId = stale.tracks.at(-1).segments[0].material_id;
+  const generated = stale.materials.texts.find((material) => material.id === generatedId);
+  generated.group_id = "en-US_1";
+  generated.language = "en-US";
+  generated.recognize_text = "Bonjour";
+  generated.sub_type = 5;
+  const repaired = appendCapcutCaptionTrackData(stale, { draftId: "draft-pro-markers" });
+  assert.equal(repaired.created, false);
+  assert.equal(repaired.simpleTextChanged, true);
+  assert.equal(repaired.idempotent, false);
+  assert.equal(repaired.data.materials.texts.find((material) => material.id === generatedId).group_id, "");
+  assert.equal(repaired.data.materials.texts.find((material) => material.id === generatedId).language, "");
+  assert.equal(repaired.data.materials.texts.find((material) => material.id === generatedId).recognize_text, "");
+  assert.equal(repaired.data.materials.texts.find((material) => material.id === generatedId).sub_type, 0);
+});
+
+test("caption insertion freezes the source caption line width for simple text", () => {
+  const source = {
+    version: 360000,
+    canvas_config: { width: 1080, height: 1920 },
+    materials: { texts: [{ id: "caption-geometry", type: "subtitle", content: "Une légende assez longue pour vérifier le cadrage", line_max_width: 0.82, fixed_width: -1, fixed_height: -1 }] },
+    tracks: [{ type: "text", segments: [{ material_id: "caption-geometry", clip: { transform: { x: 0.1, y: -0.56 } }, target_timerange: { start: 0, duration: 1_000_000 } }] }],
+  };
+  const result = appendCapcutCaptionTrackData(source, { draftId: "draft-geometry" });
+  const generated = result.data.materials.texts.find((material) => material.id === result.data.tracks.at(-1).segments[0].material_id);
+  assert.equal(generated.fixed_width, 885.6);
+  assert.equal(generated.line_max_width, 0.82);
+  assert.deepEqual(result.data.tracks.at(-1).segments[0].clip, source.tracks[0].segments[0].clip);
 });
 
 test("caption insertion is idempotent when the same draft is processed twice", () => {

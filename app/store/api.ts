@@ -325,6 +325,59 @@ export const appApi = createApi({
       transformResponse: (payload: { render: HyperFramesRender }) => payload.render,
       providesTags: (_result, _error, renderId) => [{ type: "ToolsArtifacts", id: `hyperframes:${renderId}` }],
     }),
+    createVectorizeSourceFromCapcut: builder.mutation<
+      { source: { sourceId: string; projectId: string; fileName: string; bytes: number; mimeType: string } },
+      { projectId: string; mediaId: string }
+    >({
+      query: (body) => ({
+        url: "api/vectorize/source-capcut",
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+    }),
+    createVectorizeJob: builder.mutation<
+      VectorizeJob,
+      { projectId: string; sourceId: string; profile: string; animate?: boolean; prompt?: string }
+    >({
+      query: (body) => ({
+        url: "api/vectorize/jobs",
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+      transformResponse: (payload: { job: VectorizeJob }) => payload.job,
+      invalidatesTags: ["ToolsArtifacts"],
+    }),
+    vectorizeJobs: builder.query<VectorizeJob[], string>({
+      query: (projectId) => ({ url: `api/vectorize/jobs?projectId=${encodeURIComponent(projectId)}`, cache: "no-store" }),
+      transformResponse: (payload: { jobs: VectorizeJob[] }) => payload.jobs,
+      providesTags: ["ToolsArtifacts"],
+    }),
+    vectorizeJob: builder.query<VectorizeJob, string>({
+      query: (jobId) => ({ url: `api/vectorize/jobs/${encodeURIComponent(jobId)}`, cache: "no-store" }),
+      transformResponse: (payload: { job: VectorizeJob }) => payload.job,
+      providesTags: (_result, _error, jobId) => [{ type: "ToolsArtifacts", id: `vectorize:${jobId}` }],
+    }),
+    vectorizeDraftImages: builder.query<VectorizeDraftImages, { draftId: string }>({
+      // passe par le proxy même origine : fiabilité CORS (voir mémoire 2026-09-13)
+      query: ({ draftId }) => ({
+        url: `api/capcut/vectorize/projects/${encodeURIComponent(draftId)}/images`,
+        cache: "no-store",
+      }),
+    }),
+    exportVectorizeTrack: builder.mutation<
+      VectorizeTrackExportResult,
+      { draftId: string; jobId: string; projectId: string; trackName?: string }
+    >({
+      // écriture de timeline : proxy même origine, qui transmet X-Track-Owner
+      query: ({ draftId, ...body }) => ({
+        url: `api/capcut/vectorize/projects/${encodeURIComponent(draftId)}/export-track`,
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+    }),
     renderQuizVideo: builder.mutation<{
       renderId: string;
       fileName: string;
@@ -420,6 +473,15 @@ export const appApi = createApi({
     }),
   }),
 });
+
+export const {
+  useCreateVectorizeSourceFromCapcutMutation,
+  useCreateVectorizeJobMutation,
+  useVectorizeJobsQuery,
+  useVectorizeJobQuery,
+  useVectorizeDraftImagesQuery,
+  useExportVectorizeTrackMutation,
+} = appApi;
 
 export const {
   useTrackChannelMutation,
@@ -554,6 +616,94 @@ export type HyperFramesRender = {
   error: string;
   createdAt: string;
   completedAt: string | null;
+};
+
+// Métadonnées de job vectorize uniquement (règle Redux : aucun binaire, aucune
+// URL temporaire, aucune image/vidéo dans le store ; les fichiers restent sur
+// disque et sont servis par la route de téléchargement protégée).
+export type VectorizeJobStatus =
+  | "queued"
+  | "running"
+  | "cleaning"
+  | "optimizing"
+  | "rendering"
+  | "completed"
+  | "failed";
+
+export type VectorizeSvgStats = {
+  paths: number;
+  points: number;
+  bytes: number;
+  groups: string[];
+};
+
+export type VectorizeJob = {
+  jobId: string;
+  projectId: string;
+  ownerId: string;
+  status: VectorizeJobStatus;
+  phase: string;
+  progress: number;
+  profile: string;
+  colors: { distinctColors: number; verdict: string; warning: string; width: number; height: number } | null;
+  traced: VectorizeSvgStats | null;
+  cleaned: VectorizeSvgStats | null;
+  optimized: VectorizeSvgStats | null;
+  mp4: { codec: string; width: number; height: number; fps: string; durationSeconds: number; bytes: number } | null;
+  prompt: string;
+  warning: string;
+  error: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  downloadUrls: {
+    sourceUrl: string;
+    svgUrl: string;
+    cleanedSvgUrl: string;
+    tracedSvgUrl: string;
+    mp4Url: string;
+    reportUrl: string;
+    poseUrlTemplate: string;
+  } | null;
+};
+
+// Ressources internes du brouillon CapCut lié : aucune importation externe,
+// seules les images/vidéos réellement présentes dans le projet courant.
+export type VectorizeDraftImage = {
+  mediaId: string;
+  kind: "photo" | "video";
+  fileName: string;
+  path: string;
+  width: number;
+  height: number;
+  duration: number;
+  available: boolean;
+};
+
+export type VectorizeDraftImages = {
+  draftId: string;
+  name: string;
+  images: VectorizeDraftImage[];
+  fingerprint: string;
+  checkedAt: string;
+};
+
+export type VectorizeTrackExportResult = {
+  draftId: string;
+  name: string;
+  projectPath: string;
+  created: boolean;
+  idempotent: boolean;
+  track: { id: string; name: string; type: string };
+  inserted: { start: number; duration: number } | null;
+  mediaPath: string;
+  audit: {
+    existingTracksUntouched: boolean;
+    appendedTrack: boolean;
+    idempotent: boolean;
+    mediaEmbeddedInDraft: boolean;
+    timelineMirrorsInSync: boolean;
+  };
 };
 
 export type FrameAnimationOccurrence = {
@@ -917,6 +1067,7 @@ export type CapCutCaptionConversionPreflight = {
   captionSignature: string;
   targetTrackName: string;
   existingTrackId: string;
+  needsSimpleTextRepair: boolean;
   captionMaterialCount: number;
   captionSegmentCount: number;
   capcut: { open: boolean; processes: string[]; detectable: boolean };
@@ -950,6 +1101,7 @@ export type CapCutCaptionConversionResult = {
       appendedTrack: boolean;
       sourceCaptionsPreserved: boolean;
       sourceCaptionSegmentsHidden: boolean;
+      proMarkersCleared: boolean;
       automaticCaptionsRemaining: number;
       changedFields: string[];
     };

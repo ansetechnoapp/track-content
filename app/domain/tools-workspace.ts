@@ -11,7 +11,8 @@ export type ToolId =
   | "frame-animation"
   | "visual-variation"
   | "compilation"
-  | "hyperframes";
+  | "hyperframes"
+  | "vectorize";
 
 export type ToolContext = {
   projectId: string;

@@ -41,3 +41,47 @@ Pour éviter la superposition visuelle demandée ensuite, les 11 segments `subti
 ## Limites / risques
 
 La nouvelle piste est créée visible pour que le résultat soit immédiatement utilisable. La piste originale et ses matériaux restent présents ; seuls les 11 segments `subtitle` sources sont masqués. Les 2 textes ordinaires de la piste restent visibles.
+
+## Correctif du 16 septembre 2026 : distinction texte simple / sous-titre Pro
+
+### Contexte
+
+Après la première conversion dans `0915 (1)`, CapCut affichait encore une alerte « Sous-titres bilingues » lors de l’export, alors que la nouvelle piste avait `type: "text"`.
+
+### Symptôme observé
+
+La piste générée contenait bien 11 segments et était visible dans la timeline, mais CapCut la classait encore comme fonctionnalité de sous-titres Pro/bilingues.
+
+### Cause confirmée
+
+La conversion changeait `type` et `recognize_task_id`, mais clonait encore quatre marqueurs propres aux sous-titres : `group_id: "en-US_1789510135045"`, `language: "en-US"`, `recognize_text` renseigné et `sub_type: 5`. Le simple changement de type ne suffisait donc pas à produire un texte CapCut ordinaire.
+
+### Résolution
+
+Les matériaux générés sont maintenant normalisés avec `type: "text"`, `recognize_task_id: ""`, `recognize_text: ""`, `group_id: ""`, `language: ""` et `sub_type: 0`, tout en conservant le contenu, le style, la position et le minutage source. Une piste déjà créée avec les anciens marqueurs est réparée sur place, sans nouvelle piste ni nouveau projet. Le pré-contrôle expose `needsSimpleTextRepair` pour permettre cette réparation depuis `/tools`.
+
+### Validation
+
+Les 22 tests ciblés passent. Le projet réel `0915 (1)` a été réparé dans ses quatre miroirs ; la piste `E7324FE6-3E2E-55E5-AB2D-B46829ED776E` conserve 11 segments, tous les marqueurs Pro sont neutralisés, les 11 segments sources restent masqués et les 2 textes ordinaires restent inchangés. L’audit de sortie confirme `mirrorsInSync: true`, `existingTracksPreserved: true` et `proMarkersCleared: true`.
+
+### Limites / risques
+
+CapCut doit être fermé puis rouvert pour recharger les fichiers modifiés. La vérification finale de l’export reste à refaire dans CapCut après ce rechargement ; l’alerte précédente était toutefois rattachée à des marqueurs désormais supprimés de la piste générée.
+
+## Correctif du 16 septembre 2026 : cadrage explicite des textes simples
+
+### Symptôme observé
+
+Après la neutralisation des marqueurs Pro, certains textes simples pouvaient être recadrés ou revenir à la ligne différemment de la légende source, malgré la conservation du transform de segment.
+
+### Cause confirmée
+
+Les matériaux source utilisaient `fixed_width: -1` avec `line_max_width: 0.82`. Cette largeur automatique est interprétée différemment par le moteur de texte ordinaire de CapCut après le passage de `subtitle` à `text`.
+
+### Résolution
+
+Lorsqu’un canvas et un `line_max_width` normalisé sont disponibles, la conversion fixe maintenant `fixed_width` à `canvas_width × line_max_width`, tout en conservant `fixed_height`, alignement, styles, fond, `line_max_width` et transform X/Y du segment. Pour `0915 (1)`, la largeur explicite est `885.6` px (`1080 × 0.82`). Les matériaux existants sont réparés par la même voie idempotente.
+
+### Validation
+
+23 tests ciblés passent. Les quatre miroirs réels de `0915 (1)` contiennent 11 matériaux avec `fixed_width: 885.6`, `line_max_width: 0.82`, les transforms source et aucun marqueur Pro. La seconde exécution n’a créé aucune nouvelle piste et le pré-contrôle renvoie `needsSimpleTextRepair: false`.

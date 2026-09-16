@@ -18,12 +18,13 @@ test("le parcours voix demande une source avant d’afficher un formulaire", asy
 test("une narration générée peut devenir automatiquement l’entrée du nettoyage", async () => {
   const panel = await readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8");
 
-  assert.match(panel, /async function prepareGeneratedVoice/);
-  assert.match(panel, /response = await fetch\(ttsOutputUrl/);
+  assert.match(panel, /async function prepareEntryForPolish/);
+  assert.match(panel, /response = await fetch\(ttsEntryAudioUrl\(entry\)/);
   assert.match(panel, /new File\(\[blob\]/);
   assert.match(panel, /setSource\("generated"\)/);
   assert.match(panel, /setFlow\("polish"\)/);
-  assert.match(panel, /Étape suivante : nettoyer la voix/);
+  assert.match(panel, /async function prepareEntryForPolish/);
+  assert.match(panel, /Nettoyer cette version/);
   assert.match(panel, /Nettoyer la voix avant le rendu/);
 });
 
@@ -51,13 +52,13 @@ test("la narration complète expose un audit du texte et un téléchargement fia
 
   assert.match(panel, /Tout le texte inséré sera lu/);
   assert.match(panel, /Générer et lire tout le texte/);
-  assert.match(panel, /LECTURE DE TOUT LE TEXTE/);
+  assert.match(panel, /PROFIL · /);
   assert.doesNotMatch(panel, /buildTtsPreviewText/);
   assert.doesNotMatch(panel, /TEST COURT/);
   assert.match(panel, /textAudit/);
   assert.match(panel, /TEXTE INTÉGRAL CONTRÔLÉ/);
-  assert.match(panel, /downloadTtsAudio/);
-  assert.match(panel, /Télécharger l’audio complet/);
+  assert.match(panel, /downloadBatchAudio/);
+  assert.match(panel, /Télécharger « \$\{entry\.profileLabel\} »/);
   assert.match(panel, /URL\.createObjectURL/);
   assert.match(panel, /hashTtsText/);
   assert.match(panel, /audioAudit/);
@@ -97,9 +98,10 @@ test("la génération expose un timecode exact pour chaque mot et une sortie SRT
   assert.match(server, /supportsWordTiming: true/);
   assert.match(server, /subtitleUrl/);
   assert.match(server, /voicePolishJobMatch.*subtitles/);
-  assert.match(panel, /activeWordIndex/);
+  assert.match(panel, /ttsBatchWordIndexes/);
+  assert.match(panel, /syncBatchWord/);
   assert.match(panel, /cueSequenceValid/);
-  assert.match(panel, /Télécharger les sous-titres/);
+  assert.match(panel, /Sous-titres mot par mot · /);
   assert.match(panel, /wordTimingAudit/);
   assert.match(panel, /voice-sync\/preflight/);
   assert.match(panel, /Ajouter voix \+ mots dans une copie CapCut/);

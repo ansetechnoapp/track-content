@@ -1,0 +1,147 @@
+{
+  "date": "2026-09-16",
+  "objectif": "Test complet de vectorisation sur une seule image avant création de /tools?tool=vectorize",
+  "image_source": {
+    "fichier": "input.png",
+    "origine": "illustration plate originale créée pour le test (aucune image plate dans le projet ; toutes les images existantes sont photo-réalistes)",
+    "dimensions": "1080x1920",
+    "octets": 13854,
+    "couleurs_plates": 14
+  },
+  "etapes": {
+    "1_vtracer": {
+      "temps_secondes": 1.012,
+      "svg": {
+        "paths": 27,
+        "points": 2485,
+        "longest_path_points": 463,
+        "bytes": 38767,
+        "kilobytes": 37.9
+      },
+      "incident_kwargs": {
+        "incident": "segfault vtracer 0.6.15 sur Python 3.14 avec arguments nommés",
+        "contournement": "appel positionnel des 13 parametres (ordre vtracer.pyi)"
+      }
+    },
+    "2_nettoyage_groupes": {
+      "fichier": "cleaned.svg",
+      "svg": {
+        "bytes": 40125,
+        "kilobytes": 39.2,
+        "paths": 27,
+        "points": 2485,
+        "containers": [
+          "background",
+          "character",
+          "prop"
+        ],
+        "groups": {
+          "background-sky": 1,
+          "background-ground": 1,
+          "character-body": 1,
+          "background-tree-foliage": 1,
+          "character-head": 1,
+          "character-shadow": 1,
+          "background-bushes": 1,
+          "background-sun": 1,
+          "character-right-arm": 1,
+          "background-tree-trunk": 1,
+          "character-left-arm": 1,
+          "character-pants": 2,
+          "character-hair": 3,
+          "prop-phone-screen": 1,
+          "prop-phone": 1,
+          "character-left-hand": 1,
+          "character-shoes": 2,
+          "character-right-hand": 1,
+          "character-eyes": 2,
+          "character-mouth": 3
+        }
+      },
+      "ordre_peinture_repare": {
+        "moved_paths": {
+          "14": [
+            "background-ground->character-hair"
+          ],
+          "15": [
+            "background-bushes->character-hair"
+          ],
+          "25": [
+            "background-sky->character-mouth"
+          ],
+          "26": [
+            "background-sky->character-mouth"
+          ]
+        },
+        "sequence_identical_to_vtracer": true
+      },
+      "diff_vs_original": {
+        "changed_ratio": 0.0035,
+        "max_delta": 187,
+        "bbox": [
+          9,
+          149,
+          1080,
+          1792
+        ]
+      },
+      "identique_a_traced": true
+    },
+    "3_svgo": {
+      "fichier": "optimized.svg",
+      "octets": 22218,
+      "ids_chemins_conserves": 27,
+      "groupes_conserves": 24,
+      "diff_vs_cleaned": [
+        0.0,
+        "pixel-identique"
+      ]
+    },
+    "4_animation_5s": {
+      "composition": "VectorizationTest5s (Remotion, 150 frames, 30 fps)",
+      "temps_rendu_540x960_secondes": 12.6,
+      "sortie": {
+        "path": "work/vectorization-test/output.mp4",
+        "codec": "h264",
+        "width": 1080,
+        "height": 1920,
+        "fps": "30/1",
+        "pix_fmt": "yuvj420p",
+        "duration_seconds": 5,
+        "bytes": 1660116,
+        "decode_check": "ffmpeg -frames:v 1 → aucune erreur"
+      },
+      "animation_reelle_par_region": {
+        "tete_0.3_vs_1.4s": "8,29%",
+        "yeux_0.3_vs_3.3s": "19,31%",
+        "bras_0.3_vs_2.4s": "12,31%",
+        "global_0.3_vs_4.3s": "7,46%"
+      }
+    }
+  },
+  "verdict_objectifs": {
+    "qualite_svg": "OK - ecart de rendu 0,35% vs original (contours lisses, spline)",
+    "chemins_points": "OK - 27 chemins / 2 485 points pour 14 couleurs plates",
+    "taille_fichier": "OK - 21,7 Ko optimise (original PNG 13,5 Ko, cleaned 39,2 Ko)",
+    "facilite_animation": "OK - 24 groupes animes par id (tete imbriquee, bras, yeux, bouche, telephone, parallaxe, zoom)",
+    "temps_traitement": "OK - vectorisation 1,3 s + rendu 150 frames 12,6 s sur i5-8365U",
+    "qualite_rendu_video": "OK - MP4 1080x1920 30 fps 5,000 s, decodage sans erreur"
+  },
+  "lecons": [
+    "vtracer 0.6.15 segfault sous Python 3.14 si arguments nommes -> appel positionnel obligatoire",
+    "VTracer fusionne les formes adjacentes de meme couleur -> dissocier les formes dans l image source",
+    "VTracer entrelace les couleurs -> reparation automatique de l ordre de peinture pendant le regroupement",
+    "imbriquer un groupe (tete) a la position du DERNIER de ses membres preserve l ordre de peinture",
+    "SVGO 4.x : config par fichier casse (resolution racine projet) -> API node svgo.optimize()",
+    "les photos realistes produiraient des centaines de chemins : limiter /tools aux illustrations plates au debut"
+  ],
+  "artifacts": {
+    "svg_optimise": "work/vectorization-test/optimized.svg",
+    "mp4_1080x1920": "work/vectorization-test/output.mp4",
+    "mp4_540x960": "work/vectorization-test/preview-540x960.mp4",
+    "images_reference_9": "work/vectorization-test/ref-images/",
+    "comparaison": "work/vectorization-test/preview.png",
+    "public": "public/demos/vectorization-test/"
+  },
+  "prochaine_etape": "creer /tools?tool=vectorize (une image, un rendu) une fois ce test valide par l utilisateur"
+}

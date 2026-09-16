@@ -21,8 +21,11 @@ import { buildPremiereEdl, buildPremiereXml } from "./premiere-handoff-export.mj
 import { buildOtioTimeline, buildTimelineDecisions, buildTimelineManifest, OTIO_TIMELINE_VERSION } from "./otio-timeline.mjs";
 import { capcutProjectSummary, defaultCapcutRoots, discoverCapcutProjects, findCapcutMedia, mapSourceRangesToTimelines, matchSourceToCapcut, normalizePath } from "./capcut-project-service.mjs";
 import { inspectCapcutProject, resolveCapcutCutPreview, summarizeCapcutControlAudit } from "./capcut-control-service.mjs";
+import { exportVectorizeToCapcutTrack, listCapcutDraftImages, readCapcutDraftImage } from "./capcut-track-export-service.mjs";
+import { createVectorizeJob, createVectorizeSource, getVectorizeJob, getVectorizeJobFile, listVectorizeJobs } from "./vectorize-service.mjs";
 import { cloneSpeechCapcutProject, createComparisonCapcutProject, createEmptyCapcutProject as createEmptyCapcutDraft, createSpeechCapcutProject, findLatestComparisonSource, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
 import { buildTtsToneFilter, edgeTtsProsodyArgs, resolveTtsSettings } from "./tts-controls.mjs";
+import { TTS_LANGUAGE_HINTS, detectTtsLanguage } from "./tts-language-detection.mjs";
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
 import { buildWordSrt, validateWordCues, wordTimingAudit } from "./word-subtitles.mjs";
 import { applyCapcutVoiceSync, preflightCapcutVoiceSync } from "./capcut-voice-sync-service.mjs";
@@ -52,6 +55,7 @@ const VIDEO_FILE_EXTENSIONS = /\.(mp4|mov|m4v|avi|mkv|webm|mpeg|mpg|wmv|ts|mts|m
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_PROJECT_JSON_BYTES = 8 * 1024 * 1024;
 const ANALYSIS_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const TTS_JOB_TTL_MS = Number.parseInt(process.env.TRACK_TTS_TTL_MS || String(24 * 60 * 60 * 1000), 10);
 const COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_SPEECH_TIMEOUT_MS || String(15 * 60 * 1000), 10);
 const TTS_COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_TTS_TIMEOUT_MS || String(5 * 60 * 1000), 10);
 const TTS_API_VERSION = "word-sync-v3";
@@ -84,10 +88,7 @@ const TTS_LANGUAGE_PROFILES = Object.freeze({
     key: "fr",
     label: "Français (France)",
     locale: "fr-FR",
-    hints: {
-      strong: ["bienvenue", "maison", "lumiere", "naturelle", "volumes", "ouverts", "elegante", "chaleureuse", "narration", "voix"],
-      common: ["dans", "avec", "pour", "cette", "une", "des", "les", "et", "est", "sur", "vous", "nous", "qui"],
-    },
+    hints: TTS_LANGUAGE_HINTS.fr,
     voices: {
       male: { id: "fr-FR-RemyMultilingualNeural", label: "Voix masculine · Rémy" },
       female: { id: "fr-FR-VivienneMultilingualNeural", label: "Voix féminine · Vivienne" },
@@ -98,10 +99,7 @@ const TTS_LANGUAGE_PROFILES = Object.freeze({
     key: "en",
     label: "English (United States)",
     locale: "en-US",
-    hints: {
-      strong: ["welcome", "house", "home", "natural", "light", "spaces", "elegant", "warm", "atmosphere", "narration", "voice"],
-      common: ["the", "this", "with", "for", "and", "is", "are", "to", "of", "in", "on", "you", "we", "that"],
-    },
+    hints: TTS_LANGUAGE_HINTS.en,
     voices: {
       male: { id: "en-US-AndrewMultilingualNeural", label: "Voix masculine · Andrew" },
       female: { id: "en-US-AvaMultilingualNeural", label: "Voix féminine · Ava" },
@@ -111,10 +109,7 @@ const TTS_LANGUAGE_PROFILES = Object.freeze({
     key: "es",
     label: "Español (España)",
     locale: "es-ES",
-    hints: {
-      strong: ["bienvenidos", "casa", "natural", "espacios", "abiertos", "elegante", "acogedora", "narracion", "voz"],
-      common: ["esta", "una", "el", "la", "los", "las", "y", "con", "para", "que", "es", "en", "por", "usted"],
-    },
+    hints: TTS_LANGUAGE_HINTS.es,
     voices: {
       male: { id: "es-ES-AlvaroNeural", label: "Voix masculine · Álvaro" },
       female: { id: "es-ES-ElviraNeural", label: "Voix féminine · Elvira" },
@@ -124,10 +119,7 @@ const TTS_LANGUAGE_PROFILES = Object.freeze({
     key: "it",
     label: "Italiano (Italia)",
     locale: "it-IT",
-    hints: {
-      strong: ["benvenuti", "casa", "luce", "naturale", "spazi", "aperti", "elegante", "accogliente", "narrazione", "voce"],
-      common: ["questa", "una", "il", "la", "gli", "le", "e", "con", "per", "che", "è", "in", "di", "sono"],
-    },
+    hints: TTS_LANGUAGE_HINTS.it,
     voices: {
       male: { id: "it-IT-GiuseppeMultilingualNeural", label: "Voix masculine · Giuseppe" },
       female: { id: "it-IT-IsabellaNeural", label: "Voix féminine · Isabella" },
@@ -137,10 +129,7 @@ const TTS_LANGUAGE_PROFILES = Object.freeze({
     key: "de",
     label: "Deutsch (Deutschland)",
     locale: "de-DE",
-    hints: {
-      strong: ["willkommen", "haus", "modernen", "natürliches", "licht", "räume", "elegante", "atmosphäre", "erzählung", "stimme"],
-      common: ["diesem", "eine", "der", "die", "das", "und", "mit", "für", "ist", "in", "auf", "sie", "wir", "zu"],
-    },
+    hints: TTS_LANGUAGE_HINTS.de,
     voices: {
       male: { id: "de-DE-FlorianMultilingualNeural", label: "Voix masculine · Florian" },
       female: { id: "de-DE-SeraphinaMultilingualNeural", label: "Voix féminine · Seraphina" },
@@ -150,10 +139,7 @@ const TTS_LANGUAGE_PROFILES = Object.freeze({
     key: "pt",
     label: "Português (Brasil)",
     locale: "pt-BR",
-    hints: {
-      strong: ["bem-vindo", "casa", "contemporanea", "natural", "espacos", "abertos", "elegante", "acolhedora", "narracao", "voz"],
-      common: ["esta", "uma", "o", "a", "os", "as", "e", "com", "para", "que", "é", "em", "por", "voce"],
-    },
+    hints: TTS_LANGUAGE_HINTS.pt,
     voices: {
       male: { id: "pt-BR-AntonioNeural", label: "Voix masculine · Antônio" },
       female: { id: "pt-BR-FranciscaNeural", label: "Voix féminine · Francisca" },
@@ -441,30 +427,6 @@ function ttsJobDirectory(jobId) {
   return path.join(TTS_ROOT, jobId);
 }
 
-function normalizeTtsTokens(value) {
-  return String(value || "")
-    .toLocaleLowerCase("fr-FR")
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .match(/\p{L}+/gu) || [];
-}
-
-function detectTtsLanguage(text) {
-  const tokens = normalizeTtsTokens(text);
-  const tokenSet = new Set(tokens);
-  const ranked = Object.values(TTS_LANGUAGE_PROFILES).map((profile) => {
-    const strong = new Set(profile.hints.strong.map((hint) => normalizeTtsTokens(hint).join(" ")));
-    const common = new Set(profile.hints.common.map((hint) => normalizeTtsTokens(hint).join(" ")));
-    const strongHits = [...tokenSet].filter((token) => strong.has(token)).length;
-    const commonHits = [...tokenSet].filter((token) => common.has(token)).length;
-    return { key: profile.key, score: strongHits * 4 + commonHits, strongHits, commonHits };
-  }).sort((a, b) => b.score - a.score || b.strongHits - a.strongHits);
-  const best = ranked[0] || { key: "fr", score: 0, strongHits: 0, commonHits: 0 };
-  const runnerUp = ranked[1] || { score: 0 };
-  const confidence = best.score >= 8 && best.score - runnerUp.score >= 2 ? "high" : best.score >= 3 ? "medium" : "low";
-  return { language: best.key, confidence };
-}
-
 function ttsLanguage(value) {
   const key = String(value || "auto");
   if (key !== "auto" && !TTS_LANGUAGE_KEYS.has(key)) throw new HttpError("Langue invalide : choisissez une langue proposée.", 400);
@@ -588,12 +550,17 @@ async function polishVoice(request) {
     const publicReport = { ...report, input: String(uploaded.name || "audio"), output: "voice-propre.wav", ffmpeg: "FFmpeg local" };
     await writeFile(reportPath, `${JSON.stringify(publicReport, null, 2)}\n`, "utf8");
     let sync = null;
+    let syncSkipped = null;
     if (source === "generated" && pace === "normal" && TTS_JOB_ID_PATTERN.test(ttsJobId)) {
       const sourceAudioPath = path.join(ttsJobDirectory(ttsJobId), "narration.mp3");
       const sourceCuePath = path.join(ttsJobDirectory(ttsJobId), "word-cues.json");
-      if (existsSync(sourceAudioPath) && existsSync(sourceCuePath)) {
+      if (!existsSync(sourceAudioPath) || !existsSync(sourceCuePath)) {
+        syncSkipped = { reason: "source introuvable", message: "La narration générée d’origine n’est plus sur le disque ; les timecodes mot par mot n’ont pas pu être conservés." };
+      } else {
         const [uploadedHash, generatedHash] = await Promise.all([hashFile(inputPath), hashFile(sourceAudioPath)]);
-        if (uploadedHash === generatedHash) {
+        if (uploadedHash !== generatedHash) {
+          syncSkipped = { reason: "audio d’une autre narration", message: "Le fichier envoyé ne correspond pas à la narration générée référencée ; les timecodes mot par mot n’ont pas été appliqués." };
+        } else {
           const outputDuration = (await buildTtsAudioAudit(outputPath)).durationSeconds;
           const sourceDuration = (await buildTtsAudioAudit(sourceAudioPath)).durationSeconds;
           const durationDeltaSeconds = Math.abs(outputDuration - sourceDuration);
@@ -606,13 +573,17 @@ async function polishVoice(request) {
           sync = { ttsJobId, cues, audit: wordTimingAudit(cues, outputDuration), durationDeltaSeconds: Number(durationDeltaSeconds.toFixed(3)), audioDurationSeconds: outputDuration };
         }
       }
+    } else if (source === "generated" && TTS_JOB_ID_PATTERN.test(ttsJobId) && pace !== "normal") {
+      syncSkipped = { reason: "cadence modifiée", message: "La cadence a été modifiée pendant le nettoyage ; les timecodes mot par mot ne peuvent pas rester exacts." };
+    } else if (source === "generated" && !TTS_JOB_ID_PATTERN.test(ttsJobId)) {
+      syncSkipped = { reason: "narration d’origine inconnue", message: "Cette version a été nettoyée sans référence à sa narration générée ; les timecodes mot par mot ne sont pas disponibles." };
     }
     return Response.json({
       jobId,
       audioUrl: `/api/speech/voice-polish/${jobId}/audio`,
       reportUrl: `/api/speech/voice-polish/${jobId}/report`,
       report: publicReport,
-      ...(sync ? { subtitleUrl: `/api/speech/voice-polish/${jobId}/subtitles`, subtitleDownloadName: "narration-mot-par-mot.srt", wordCues: sync.cues, wordTimingAudit: sync.audit, sync } : {}),
+      ...(sync ? { subtitleUrl: `/api/speech/voice-polish/${jobId}/subtitles`, subtitleDownloadName: "narration-mot-par-mot.srt", wordCues: sync.cues, wordTimingAudit: sync.audit, sync } : { syncSkipped }),
     });
   } catch (error) {
     await rm(jobDirectory, { recursive: true, force: true }).catch(() => undefined);
@@ -806,6 +777,28 @@ async function cleanupAnalysisSessions() {
     try { await readAnalysisSession(entry.name); } catch (error) {
       if (error instanceof HttpError && [404, 410].includes(error.status)) continue;
     }
+  }
+}
+
+// Les narrations générées ne sont plus modifiées après la réponse : le temps de
+// création du dossier reste donc une datation fiable pour purger work/tts.
+// Passé le TTL, « Nettoyer cette version » perdra la sync mot par mot (le
+// serveur l’explique alors explicitement via syncSkipped « source introuvable »).
+async function cleanupTtsJobs() {
+  await mkdir(TTS_ROOT, { recursive: true });
+  let entries = [];
+  try { entries = await readdir(TTS_ROOT, { withFileTypes: true }); } catch { return; }
+  const now = Date.now();
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !TTS_JOB_ID_PATTERN.test(entry.name)) continue;
+    const directory = path.join(TTS_ROOT, entry.name);
+    try {
+      const stats = await stat(directory);
+      const createdAtMs = Number(stats.birthtimeMs) || Number(stats.mtimeMs) || 0;
+      if (createdAtMs && now - createdAtMs > TTS_JOB_TTL_MS) {
+        await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+      }
+    } catch { /* dossier supprimé en parallèle */ }
   }
 }
 
@@ -3518,6 +3511,7 @@ async function capcutCaptionConversionApply(request, draftId) {
         existingTracksUntouched: result.conversion.audit.existingTracksUntouched,
         existingTracksPreserved: result.conversion.audit.existingTracksPreserved,
         sourceCaptionSegmentsHidden: result.conversion.audit.sourceCaptionSegmentsHidden,
+        proMarkersCleared: result.conversion.audit.proMarkersCleared,
       });
       return Response.json({ result }, { headers: { "Cache-Control": "no-store" } });
     } catch (error) {
@@ -3847,6 +3841,12 @@ const server = createServer(async (request, response) => {
     const capcutExportStartMatch = pathname.match(/^\/api\/capcut\/export\/projects\/([^/]+)\/jobs$/);
     const capcutExportFileMatch = pathname.match(/^\/api\/capcut\/export\/jobs\/([^/]+)\/file$/);
     const capcutExportJobMatch = pathname.match(/^\/api\/capcut\/export\/jobs\/([^/]+)$/);
+    const vectorizeTrackExportMatch = pathname.match(/^\/api\/capcut\/vectorize\/projects\/([^/]+)\/export-track$/);
+    const vectorizeDraftImagesMatch = pathname.match(/^\/api\/capcut\/vectorize\/projects\/([^/]+)\/images$/);
+    const vectorizeSourceCapcutMatch = pathname.match(/^\/api\/capcut\/vectorize\/projects\/([^/]+)\/source$/);
+    const vectorizeJobsMatch = pathname === "/api/capcut/vectorize/jobs";
+    const vectorizeJobMatch = pathname.match(/^\/api\/capcut\/vectorize\/jobs\/([^/]+)$/);
+    const vectorizeJobFileMatch = pathname.match(/^\/api\/capcut\/vectorize\/jobs\/([^/]+)\/file$/);
     const capcutExportLegacyRoute = pathname === "/api/capcut/export" || pathname.startsWith("/api/capcut/export/");
     const capcutAnalysisSessionMatch = pathname.match(/^\/api\/capcut\/control\/analysis-sessions\/([^/]+)\/(analyze|create-draft|source)$/);
     const capcutControlActionMatch = pathname.match(/^\/api\/capcut\/control\/transitions\/(apply|restore|remove-all)$/);
@@ -3912,6 +3912,53 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && capcutExportJobMatch) result = capcutExportJobResponse(capcutExportJobMatch[1]);
     else if (request.method === "DELETE" && capcutExportJobMatch) result = await capcutExportCancel(capcutExportJobMatch[1]);
     else if ((request.method === "GET" || request.method === "HEAD") && capcutExportFileMatch) result = await serveCapcutExportFile(capcutExportFileMatch[1], webRequest);
+    else if (request.method === "GET" && vectorizeDraftImagesMatch) result = Response.json(await listCapcutDraftImages(decodeURIComponent(vectorizeDraftImagesMatch[1])), { headers: { "Cache-Control": "no-store, no-cache, must-revalidate", Pragma: "no-cache" } });
+    else if (request.method === "POST" && vectorizeSourceCapcutMatch) {
+      const payload = await webRequest.json().catch(() => ({}));
+      const ownerUserId = String(request.headers["x-track-owner"] || "").trim();
+      const projectId = String(payload.projectId || "").trim();
+      const mediaId = String(payload.mediaId || "").trim();
+      if (!ownerUserId || !projectId || !mediaId) throw new HttpError("Projet, utilisateur et ressource CapCut requis.", 400);
+      const { image, bytes, mimeType } = await readCapcutDraftImage(decodeURIComponent(vectorizeSourceCapcutMatch[1]), mediaId);
+      if (image.width && image.width > 8000) throw new HttpError("Image du brouillon trop grande (8000 px de large maximum).", 413);
+      const source = await createVectorizeSource({
+        projectId,
+        ownerId: ownerUserId,
+        dataUrl: `data:${mimeType};base64,${bytes.toString("base64")}`,
+        fileName: image.fileName || "image-capcut",
+      });
+      result = Response.json({ source }, { status: 201, headers: { "Cache-Control": "no-store" } });
+    }
+    else if (request.method === "POST" && vectorizeJobsMatch) {
+      const payload = await webRequest.json().catch(() => ({}));
+      const ownerId = String(request.headers["x-track-owner"] || "").trim();
+      if (!ownerId) throw new HttpError("Utilisateur requis pour créer le job de vectorisation.", 400);
+      result = Response.json({ job: await createVectorizeJob({ ...payload, ownerId }) }, { status: 202, headers: { "Cache-Control": "no-store" } });
+    }
+    else if (request.method === "GET" && vectorizeJobsMatch) {
+      const ownerId = String(request.headers["x-track-owner"] || "").trim();
+      if (!ownerId) throw new HttpError("Utilisateur requis pour lire les jobs de vectorisation.", 400);
+      result = Response.json({ jobs: await listVectorizeJobs({ ownerId, projectId: requestUrl.searchParams.get("projectId") || "" }) }, { headers: { "Cache-Control": "no-store" } });
+    }
+    else if (request.method === "GET" && vectorizeJobFileMatch) {
+      const ownerId = String(request.headers["x-track-owner"] || "").trim();
+      if (!ownerId) throw new HttpError("Utilisateur requis pour lire le fichier de vectorisation.", 400);
+      const file = await getVectorizeJobFile(decodeURIComponent(vectorizeJobFileMatch[1]), requestUrl.searchParams.get("name") || "", ownerId);
+      if (!file) result = Response.json({ error: "Fichier de vectorisation indisponible." }, { status: 404 });
+      else result = new Response(request.method === "HEAD" ? null : Readable.toWeb(createReadStream(file.filePath)), { headers: { "Content-Type": file.contentType, "Content-Length": String(file.size), "Content-Disposition": `inline; filename="${file.fileName}"`, "Cache-Control": "private, max-age=3600" } });
+    }
+    else if (request.method === "GET" && vectorizeJobMatch) {
+      const ownerId = String(request.headers["x-track-owner"] || "").trim();
+      if (!ownerId) throw new HttpError("Utilisateur requis pour lire le job de vectorisation.", 400);
+      const job = await getVectorizeJob(decodeURIComponent(vectorizeJobMatch[1]), ownerId);
+      result = job ? Response.json({ job }, { headers: { "Cache-Control": "no-store" } }) : Response.json({ error: "Job de vectorisation introuvable." }, { status: 404 });
+    }
+    else if (request.method === "POST" && vectorizeTrackExportMatch) {
+      // écriture de timeline : seul le propriétaire du job vectorize peut exporter
+      const payload = await webRequest.json().catch(() => ({}));
+      const ownerHeader = String(request.headers["x-track-owner"] || "");
+      result = Response.json({ result: await exportVectorizeToCapcutTrack({ ...payload, draftId: decodeURIComponent(vectorizeTrackExportMatch[1]), ownerUserId: ownerHeader }) });
+    }
     else if (request.method === "GET" && pathname === "/api/capcut/control/audit") result = await capcutControlAudit(requestUrl.searchParams.get("projectPath") || "");
     else if (request.method === "GET" && pathname === "/api/capcut/control/preview") result = await capcutControlPreview(requestUrl);
     else if (request.method === "GET" && pathname === "/api/capcut/control/history") {
@@ -3992,6 +4039,9 @@ server.listen(PORT, "127.0.0.1", () => {
   void hydrateVisualVariationJobs().catch((error) => console.error("[speech-remove] restauration des jobs de variation impossible", error));
   void hydrateVisualVariationWatchers().catch((error) => console.error("[speech-remove] restauration de la surveillance visuelle impossible", error));
   void cleanupAnalysisSessions().catch((error) => console.error("[speech-remove] nettoyage des sessions d’analyse impossible", error));
+  void cleanupTtsJobs().catch((error) => console.error("[speech-remove] nettoyage des narrations générées impossible", error));
+  const ttsCleanupTimer = setInterval(() => { void cleanupTtsJobs().catch((error) => console.error("[speech-remove] nettoyage des narrations générées impossible", error)); }, 60 * 60 * 1000);
+  ttsCleanupTimer.unref();
   const status = engineStatus();
   console.log(`[speech-remove] moteur local prêt sur http://127.0.0.1:${PORT} · whisper.cpp ${status.ready ? "configuré" : "à configurer"}`);
 });
