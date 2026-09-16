@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 
 import { existsSync } from "node:fs";
-import { appendFile, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, cp, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
-import { Readable, Writable } from "node:stream";
+import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import ffmpegStatic from "ffmpeg-static";
 import { runLocalCommand } from "./local-process.mjs";
@@ -48,6 +48,7 @@ const MAX_INPUT_BYTES = 250 * 1024 * 1024;
 const MAX_VOICE_INPUT_BYTES = 100 * 1024 * 1024;
 const MAX_TTS_CHARACTERS = 20000;
 const MAX_REQUEST_BYTES = MAX_INPUT_BYTES + 16 * 1024 * 1024;
+const VIDEO_FILE_EXTENSIONS = /\.(mp4|mov|m4v|avi|mkv|webm|mpeg|mpg|wmv|ts|mts|m2ts)$/i;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_PROJECT_JSON_BYTES = 8 * 1024 * 1024;
 const ANALYSIS_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1909,6 +1910,108 @@ async function serveCapcutAnalysisSessionSource(sessionId, request) {
   });
 }
 
+async function capcutCapturesMediaList(draftId) {
+  const project = await capcutProjectByDraftId(draftId);
+  const materials = Array.isArray(project.materials) ? project.materials : [];
+  const media = materials
+    .filter((material) => String(material?.path || "") && VIDEO_FILE_EXTENSIONS.test(String(material?.path || "")))
+    .map((material) => ({
+      mediaId: String(material.mediaId || ""),
+      path: String(material.path || ""),
+      fileName: String(material.fileName || material.name || "Média sans nom"),
+      name: String(material.name || ""),
+      duration: Number(material.duration) || 0,
+      width: Number(material.width) || 0,
+      height: Number(material.height) || 0,
+      materialIds: Array.isArray(material.materialIds) ? material.materialIds.map(String) : [],
+      occurrenceCount: Number(material.occurrenceCount) || 0,
+      trackIndexes: Array.isArray(material.trackIndexes) ? material.trackIndexes.map(Number) : [],
+      occurrences: Array.isArray(material.occurrences) ? material.occurrences : [],
+      sourceEncoding: capcutSourceEncoding(String(material.path || "")),
+    }))
+    .filter((material) => material.mediaId);
+  return Response.json({ draftId: project.draftId, name: project.name, media, checkedAt: new Date().toISOString() });
+}
+
+// CapCut encrypts "online" stock media cached under User Data/Cache/onlineMaterial
+// with a fixed single-byte XOR (0xD1): the first bytes of a valid MP4
+// (00 00 00 xx 66 74 79 70 = "....ftyp") become D1 D1 D1 (xx^D1) B7 A5 A8 A1.
+// Detection is signature-based (never path-based): a real user file that happens
+// to live under the cache folder stays untouched.
+const CAPCUT_XOR_KEY = 0xd1;
+const MEDIA_HEADER_BYTES = 64;
+
+function isOnlineMaterialPath(filePath) {
+  return /[/\\]onlineMaterial[/\\]/i.test(String(filePath || ""));
+}
+
+async function readMediaHeader(filePath) {
+  const handle = await open(filePath, "r");
+  try {
+    const header = Buffer.alloc(MEDIA_HEADER_BYTES);
+    const { bytesRead } = await handle.read(header, 0, MEDIA_HEADER_BYTES, 0);
+    return header.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+function looksLikeCapcutEncryptedHeader(header) {
+  // "00 00 00 <boxSize> ftyp" XORed with 0xD1 => "D1 D1 D1 <size^D1> B7 A5 A8 A1".
+  // The box size byte varies, so check the 3-byte prefix then the "ftyp" bytes.
+  return header.length >= 8
+    && header[0] === 0xd1 && header[1] === 0xd1 && header[2] === 0xd1
+    && header[4] === 0xb7 && header[5] === 0xa5 && header[6] === 0xa8 && header[7] === 0xa1;
+}
+
+function capcutSourceEncoding(filePath) {
+  return isOnlineMaterialPath(filePath) ? "capcut-online-material" : "plain";
+}
+
+async function capcutSourceEncodingChecked(filePath) {
+  const nominal = capcutSourceEncoding(filePath);
+  if (nominal !== "capcut-online-material") return "plain";
+  try {
+    return looksLikeCapcutEncryptedHeader(await readMediaHeader(filePath)) ? "capcut-xor-encrypted" : "plain";
+  } catch {
+    return nominal;
+  }
+}
+
+function decryptXor0xd1() {
+  return new Transform({
+    transform(chunk, _encoding, callback) {
+      for (let index = 0; index < chunk.length; index += 1) chunk[index] ^= CAPCUT_XOR_KEY;
+      callback(null, chunk);
+    },
+  });
+}
+
+function capcutMediaStream(filePath, encoding) {
+  const stream = createReadStream(filePath);
+  return encoding === "capcut-xor-encrypted" ? stream.pipe(decryptXor0xd1()) : stream;
+}
+
+function capcutSourceContentType(filePath, encoding) {
+  if (encoding === "capcut-xor-encrypted") return "video/mp4";
+  return path.extname(filePath).toLowerCase() === ".webm" ? "video/webm" : "video/mp4";
+}
+
+async function serveCapcutCapturesSource(draftId, request) {
+  const project = await capcutProjectByDraftId(draftId);
+  const requestedMediaId = new URL(request.url).searchParams.get("mediaId") || "";
+  const material = capcutMediaById(project, requestedMediaId);
+  if (!material) throw new HttpError("Sélectionne une vidéo du projet CapCut avant de lancer les captures.", 409);
+  if (!material.path || !existsSync(material.path)) throw new HttpError("Le média du brouillon CapCut est introuvable.", 404);
+  let mediaStats;
+  try { mediaStats = await stat(material.path); } catch { throw new HttpError("Le média du brouillon CapCut est introuvable.", 404); }
+  if (!mediaStats.isFile()) throw new HttpError("Le média du brouillon CapCut est invalide.", 404);
+  const encoding = await capcutSourceEncodingChecked(material.path);
+  return new Response(request.method === "HEAD" ? null : Readable.toWeb(capcutMediaStream(material.path, encoding)), {
+    headers: { "Content-Type": capcutSourceContentType(material.path, encoding), "Content-Length": String(mediaStats.size), "Content-Disposition": "inline", "Cache-Control": "no-store", "X-Source-Encoding": encoding },
+  });
+}
+
 async function serveCapcutSpeechSource(draftId, request) {
   const project = await capcutProjectByDraftId(draftId);
   const state = await readCapcutSpeechState(project.draftId);
@@ -1918,9 +2021,9 @@ async function serveCapcutSpeechSource(draftId, request) {
   let stats;
   try { stats = await stat(filePath); } catch { throw new HttpError("Le média du brouillon CapCut est introuvable.", 404); }
   if (!stats.isFile()) throw new HttpError("Le média du brouillon CapCut est invalide.", 404);
-  const type = path.extname(filePath).toLowerCase() === ".webm" ? "video/webm" : "video/mp4";
-  return new Response(request.method === "HEAD" ? null : Readable.toWeb(createReadStream(filePath)), {
-    headers: { "Content-Type": type, "Content-Length": String(stats.size), "Content-Disposition": "inline", "Cache-Control": "no-store" },
+  const encoding = await capcutSourceEncodingChecked(filePath);
+  return new Response(request.method === "HEAD" ? null : Readable.toWeb(capcutMediaStream(filePath, encoding)), {
+    headers: { "Content-Type": capcutSourceContentType(filePath, encoding), "Content-Length": String(stats.size), "Content-Disposition": "inline", "Cache-Control": "no-store", "X-Source-Encoding": encoding },
   });
 }
 
@@ -3395,29 +3498,35 @@ async function capcutCaptionConversionPreflight(draftId) {
 async function capcutCaptionConversionApply(request, draftId) {
   let payload;
   try { payload = await request.json(); } catch { throw new HttpError("La demande de conversion CapCut est invalide.", 400); }
-  try {
-    const result = await applyCapcutCaptionConversion({
-      draftId: decodeURIComponent(draftId),
-      outputTitle: String(payload?.outputTitle || ""),
-      operationId: String(payload?.operationId || ""),
-    });
-    await appendCapcutControlHistory({
-      type: "caption-conversion",
-      status: "verified",
-      projectPath: result.copy.projectPath,
-      draftId: result.copy.draftId,
-      sourceDraftId: result.source.draftId,
-      operationId: result.operationId,
-      captionSegmentCount: result.conversion.captionSegmentCount,
-      safeCopy: true,
-    });
-    return Response.json({ result }, { headers: { "Cache-Control": "no-store" } });
-  } catch (error) {
-    throw new HttpError(
-      error instanceof Error ? error.message : "La conversion des légendes CapCut a échoué.",
-      409,
-    );
-  }
+  const requestedDraftId = decodeURIComponent(draftId);
+  const project = await capcutProjectByDraftId(requestedDraftId);
+  return withCapcutControlLock(project.projectPath, async () => {
+    try {
+      const result = await applyCapcutCaptionConversion({
+        draftId: requestedDraftId,
+        operationId: String(payload?.operationId || ""),
+      });
+      await appendCapcutControlHistory({
+        type: "caption-track-append",
+        status: "verified",
+        projectPath: result.target.projectPath,
+        draftId: result.target.draftId,
+        operationId: result.operationId,
+        trackId: result.track.id,
+        captionSegmentCount: result.conversion.captionSegmentCount,
+        inPlace: true,
+        existingTracksUntouched: result.conversion.audit.existingTracksUntouched,
+        existingTracksPreserved: result.conversion.audit.existingTracksPreserved,
+        sourceCaptionSegmentsHidden: result.conversion.audit.sourceCaptionSegmentsHidden,
+      });
+      return Response.json({ result }, { headers: { "Cache-Control": "no-store" } });
+    } catch (error) {
+      throw new HttpError(
+        error instanceof Error ? error.message : "L’ajout de la piste de légendes CapCut a échoué.",
+        409,
+      );
+    }
+  });
 }
 
 async function serveCapcutReuseManifest(draftId) {
@@ -3706,6 +3815,8 @@ const server = createServer(async (request, response) => {
     const ttsJobMatch = pathname.match(/^\/api\/speech\/tts\/([^/]+)\/(audio|subtitles)$/);
     const projectCapcutActionMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/capcut\/(discover|preflight|apply|restore)$/);
     const capcutSpeechProjectMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/speech(?:\/(source))?$/);
+    const capcutCapturesMediaMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/captures\/media$/);
+    const capcutCapturesSourceMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/captures\/source$/);
     const capcutSpeechActionMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/speech\/(state|preflight|apply|restore|prepare-copy)$/);
     const capcutVoiceSyncActionMatch = pathname.match(/^\/api\/capcut\/control\/projects\/([^/]+)\/voice-sync\/(preflight|apply)$/);
     const capcutCaptionConversionPreflightMatch = pathname.match(/^\/api\/capcut\/caption-conversion\/projects\/([^/]+)\/preflight$/);
@@ -3835,6 +3946,8 @@ const server = createServer(async (request, response) => {
     else if (request.method === "POST" && projectCapcutActionMatch && projectCapcutActionMatch[2] === "preflight") result = await preflightCapcut(webRequest, decodeURIComponent(projectCapcutActionMatch[1]));
     else if (request.method === "POST" && projectCapcutActionMatch && projectCapcutActionMatch[2] === "apply") result = await applyCapcut(webRequest, decodeURIComponent(projectCapcutActionMatch[1]));
     else if (request.method === "POST" && projectCapcutActionMatch && projectCapcutActionMatch[2] === "restore") result = await restoreCapcut(webRequest, decodeURIComponent(projectCapcutActionMatch[1]));
+    else if (request.method === "GET" && capcutCapturesMediaMatch) result = await capcutCapturesMediaList(decodeURIComponent(capcutCapturesMediaMatch[1]));
+    else if ((request.method === "GET" || request.method === "HEAD") && capcutCapturesSourceMatch) result = await serveCapcutCapturesSource(decodeURIComponent(capcutCapturesSourceMatch[1]), webRequest);
     else if ((request.method === "GET" || request.method === "HEAD") && capcutSpeechProjectMatch && capcutSpeechProjectMatch[2] === "source") result = await serveCapcutSpeechSource(decodeURIComponent(capcutSpeechProjectMatch[1]), webRequest);
     else if (request.method === "GET" && capcutSpeechProjectMatch) result = await capcutSpeechStateResponse(decodeURIComponent(capcutSpeechProjectMatch[1]));
     else if (request.method === "POST" && capcutSpeechActionMatch && capcutSpeechActionMatch[2] === "state") result = await saveCapcutSpeechState(webRequest, decodeURIComponent(capcutSpeechActionMatch[1]));

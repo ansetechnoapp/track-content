@@ -1,7 +1,7 @@
 "use client";
 
-import type { ChangeEvent, FormEvent } from "react";
-import { useState } from "react";
+import type { FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createToolRun, type ToolRun } from "../domain/tools-workspace";
 import { useAppDispatch } from "../store/hooks";
 import { mediaAssetUpserted, toolRunUpserted } from "../store/tools-slice";
@@ -43,23 +43,51 @@ type ContactSheetResult = {
   sheets: ContactSheet[];
 };
 
+type CapCutMedia = {
+  mediaId: string;
+  path: string;
+  fileName: string;
+  name: string;
+  duration: number;
+  width: number;
+  height: number;
+  materialIds: string[];
+  occurrenceCount: number;
+  trackIndexes: number[];
+  occurrences: CapCutOccurrence[];
+  sourceEncoding: string;
+};
+
+type CapCutOccurrence = {
+  materialId: string;
+  trackId: string;
+  segmentId: string;
+  trackIndex: number;
+  segmentIndex: number;
+  sourceStart: number;
+  sourceDuration: number;
+  targetStart: number;
+  targetDuration: number;
+};
+
 type VideoCaptureProps = {
   sourceFile?: File | null;
   sourceUrl?: string | null;
   sourceName?: string | null;
   projectId?: string;
   linkedDraftId?: string;
+  initialCapcutMediaId?: string;
   embedded?: boolean;
+  onNavigateCapcutMedia?: (draftId: string, capcutMediaId: string) => void;
 };
 
 const MAX_FILE_SIZE = 250 * 1024 * 1024;
 const AI_BATCH_LIMIT = 9;
 
-export default function VideoCapture({ sourceFile = null, sourceUrl = null, sourceName = null, projectId = "", linkedDraftId = "", embedded = false }: VideoCaptureProps = {}) {
+export default function VideoCapture({ sourceFile = null, sourceUrl = null, sourceName = null, projectId = "", linkedDraftId = "", initialCapcutMediaId = "", embedded = false, onNavigateCapcutMedia }: VideoCaptureProps = {}) {
   const dispatch = useAppDispatch();
   const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const { data: storedArtifacts = [] } = useToolsArtifactsQuery({ projectId });
-  const [localFile, setLocalFile] = useState<File | null>(null);
   const [mode, setMode] = useState<CaptureMode>("interval");
   const [intervalSeconds, setIntervalSeconds] = useState("2");
   const [capturesPerSheet, setCapturesPerSheet] = useState<CapturesPerSheet>(6);
@@ -68,20 +96,63 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
   const [error, setError] = useState<string | null>(null);
   const [artifactSaveError, setArtifactSaveError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [capcutMedia, setCapcutMedia] = useState<CapCutMedia[]>([]);
+  const [capcutMediaLoading, setCapcutMediaLoading] = useState(false);
+  const [capcutMediaError, setCapcutMediaError] = useState<string | null>(null);
+  const [selectedMediaId, setSelectedMediaId] = useState(initialCapcutMediaId);
+  const [expandedMediaId, setExpandedMediaId] = useState<string | null>(null);
+  const mediaListRequestIdRef = useRef(0);
 
-  const activeFile = localFile || sourceFile;
-  const activeSourceName = localFile?.name || sourceFile?.name || sourceName || null;
+  const activeFile = sourceFile;
+  const activeSourceName = sourceFile?.name || sourceName || null;
+  const selectedMedia = capcutMedia.find((media) => media.mediaId === selectedMediaId) || null;
+  const capcutMode = Boolean(linkedDraftId);
 
-  function selectFile(event: ChangeEvent<HTMLInputElement>) {
-    setLocalFile(event.target.files?.[0] ?? null);
+  async function refreshCapcutMedia() {
+    if (!linkedDraftId) return;
+    const requestId = mediaListRequestIdRef.current + 1;
+    mediaListRequestIdRef.current = requestId;
+    setCapcutMediaLoading(true);
+    setCapcutMediaError(null);
+    try {
+      const response = await fetch(`/api/capcut/control/projects/${encodeURIComponent(linkedDraftId)}/captures/media`, { cache: "no-store" });
+      const payload = await response.json().catch(() => null) as { media?: CapCutMedia[]; error?: string } | null;
+      if (!response.ok) throw new Error(payload?.error || "La liste des médias CapCut n’a pas pu être lue.");
+      const media = Array.isArray(payload?.media) ? payload.media : [];
+      if (requestId !== mediaListRequestIdRef.current) return;
+      setCapcutMedia(media);
+      setSelectedMediaId((current) => (current && media.some((item) => item.mediaId === current) ? current : ""));
+    } catch (reason) {
+      if (requestId !== mediaListRequestIdRef.current) return;
+      setCapcutMediaError(reason instanceof Error ? reason.message : "La liste des médias CapCut n’a pas pu être lue.");
+    } finally {
+      if (requestId === mediaListRequestIdRef.current) setCapcutMediaLoading(false);
+    }
+  }
+
+  function selectCapcutMedia(mediaId: string) {
+    setSelectedMediaId(mediaId);
     setResult(null);
     setError(null);
     setArtifactSaveError(null);
+    const media = capcutMedia.find((item) => item.mediaId === mediaId);
+    if (linkedDraftId && media && onNavigateCapcutMedia) onNavigateCapcutMedia(linkedDraftId, mediaId);
   }
 
   async function resolveSourceFile(): Promise<File> {
+    if (linkedDraftId && selectedMediaId) {
+      const response = await fetch(`/api/capcut/control/projects/${encodeURIComponent(linkedDraftId)}/captures/source?mediaId=${encodeURIComponent(selectedMediaId)}`, { cache: "no-store" });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(payload?.error || "La vidéo CapCut choisie ne peut pas être lue par le moteur local.");
+      }
+      const blob = await response.blob();
+      if (blob.size > MAX_FILE_SIZE) throw new Error("La vidéo doit faire moins de 250 Mo.");
+      const fileName = selectedMedia?.fileName || "rush-capcut.mp4";
+      return new File([blob], fileName, { type: blob.type || "video/mp4" });
+    }
     if (activeFile) return activeFile;
-    if (!sourceUrl) throw new Error("Choisissez d’abord un rush vidéo.");
+    if (!sourceUrl) throw new Error("Choisis d’abord une vidéo dans le projet CapCut.");
     const response = await fetch(sourceUrl, { cache: "no-store" });
     if (!response.ok) throw new Error("Le rush actif ne peut pas être relu par le moteur local.");
     const blob = await response.blob();
@@ -103,7 +174,9 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
       if (mode === "interval" && (!Number.isFinite(interval) || interval < 0.1 || interval > 300)) {
         throw new Error("L’intervalle doit être compris entre 0,1 et 300 secondes.");
       }
-      const fingerprint = sourceFingerprint(file);
+      const fingerprint = capcutMode && selectedMediaId
+        ? `capcut:${linkedDraftId}:${selectedMediaId}:${selectedMedia ? selectedMedia.duration : "unknown"}`
+        : sourceFingerprint(file);
       operation = createToolRun(
         "captures",
         { projectId, draftId: linkedDraftId },
@@ -118,8 +191,10 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
         name: file.name,
         kind: "video" as const,
         fingerprint,
-        metadata: { size: file.size, lastModified: file.lastModified, source: "browser-upload" },
-        storageRef: "browser-upload",
+        metadata: capcutMode && selectedMediaId
+          ? ({ capcutMediaId: selectedMediaId, draftId: linkedDraftId, size: file.size, durationSeconds: selectedMedia?.duration || 0, width: selectedMedia?.width || 0, height: selectedMedia?.height || 0, source: "capcut-project" } as Record<string, string | number | boolean | null>)
+          : { size: file.size, lastModified: file.lastModified, source: "browser-upload" },
+        storageRef: capcutMode && selectedMediaId ? "capcut-project" : "browser-upload",
         derivedAssetIds: [],
         createdAt: now,
         updatedAt: now,
@@ -218,17 +293,34 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
     }
   }
 
+  const canSubmit = !processing && (Boolean(linkedDraftId && selectedMediaId) || Boolean(sourceUrl));
+
+  useEffect(() => {
+    if (!linkedDraftId) {
+      // A draft change must not keep the previous project's media selection.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCapcutMedia([]);
+      setCapcutMediaError(null);
+      setSelectedMediaId("");
+      setExpandedMediaId(null);
+      return;
+    }
+    void refreshCapcutMedia();
+    return () => { mediaListRequestIdRef.current += 1; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedDraftId]);
+
   return <section className={`workspace-frame video-capture-space ${embedded ? "video-capture-embedded" : ""}`} aria-labelledby="video-capture-title">
     {embedded ? <StudioContextBarSurface surface="tool:captures">
       <span className="studio-contextbar-label"><small>OUTIL ACTIF</small><strong>Capture vidéo source</strong></span>
       <div className="studio-contextbar-linear studio-contextbar-grow">
         <span className="studio-contextbar-step">1</span>
-        <label className="studio-contextbar-action studio-contextbar-primary studio-contextbar-file" htmlFor="video-capture-file">{activeSourceName ? "Changer le rush" : "Importer une vidéo"}</label>
+        <span className={`studio-contextbar-action ${selectedMedia || activeSourceName ? "studio-contextbar-primary" : ""}`}>{selectedMedia ? selectedMedia.fileName || selectedMedia.name : activeSourceName ? activeSourceName : "Média CapCut requis"}</span>
         <span className="studio-contextbar-arrow" aria-hidden="true">→</span>
         <span className="studio-contextbar-step">2</span>
-        <button type="button" className="studio-contextbar-action" onClick={() => void createCaptures()} disabled={processing || (!activeFile && !sourceUrl)}>{processing ? "Analyse…" : "Créer les planches IA"}</button>
+        <button type="button" className="studio-contextbar-action" onClick={() => void createCaptures()} disabled={processing || !canSubmit}>{processing ? "Analyse…" : "Créer les planches IA"}</button>
       </div>
-      <span className="studio-contextbar-note">{activeSourceName || "En attente du rush"}</span>
+      <span className="studio-contextbar-note">{selectedMedia ? "Média du projet CapCut" : activeSourceName || "En attente du rush"}</span>
     </StudioContextBarSurface> : null}
     <div className="workspace-heading">
       <div>
@@ -241,12 +333,53 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
 
     <div className="video-capture-layout">
       <form className="video-capture-controls" onSubmit={createCaptures}>
-        <div className="composer-step"><span>01</span><div><strong>Choisir le rush source</strong><p>{activeSourceName ? "Le rush actif sera traité localement ; tu peux le remplacer ci-dessous." : "Le fichier sera traité localement dans le studio."}</p></div></div>
-        <label className="composer-file-picker" htmlFor="video-capture-file">
-          <span>{activeFile ? "Changer le rush" : activeSourceName ? "Utiliser le rush actif" : "Importer une vidéo"}</span>
-          <small>{activeSourceName ? `${activeSourceName} · ${activeFile ? `${(activeFile.size / 1024 / 1024).toFixed(1)} Mo` : "projet local"}` : "MP4, MOV, WebM · 250 Mo maximum"}</small>
-        </label>
-        <input id="video-capture-file" className="sr-only" type="file" accept="video/*,.mkv,.avi,.webm" onChange={selectFile} />
+        {capcutMode ? <>
+          <div className="composer-step"><span>01</span><div><strong>Choisir la vidéo du projet CapCut</strong><p>Les vidéos du projet CapCut lié au Studio actif sont traitées localement, sans import externe.</p></div></div>
+          {capcutMedia.length ? <>
+            <div className="video-capture-capcut-toolbar"><span>{capcutMedia.length} vidéo{capcutMedia.length === 1 ? "" : "s"} dans le projet CapCut</span><button type="button" onClick={() => void refreshCapcutMedia()} disabled={capcutMediaLoading}>{capcutMediaLoading ? "Actualisation…" : "Actualiser"}</button></div>
+            <div className="video-capture-capcut-grid" role="list" aria-label="Vidéos du projet CapCut">
+            {capcutMedia.map((media) => {
+              const expanded = expandedMediaId === media.mediaId;
+              const displayFileName = media.fileName || media.name || "Média sans nom";
+              const trackLabel = media.trackIndexes.length
+                ? media.trackIndexes.map((trackIndex) => `Piste vidéo ${trackIndex + 1}`).join(" · ")
+                : "Piste vidéo non identifiée";
+              return <article key={media.mediaId} role="listitem" className={`video-capture-capcut-card ${selectedMediaId === media.mediaId ? "selected" : ""}`}>
+                <div className="video-capture-capcut-copy">
+                  <strong title={`${displayFileName}${media.name && media.name !== displayFileName ? ` · ${media.name}` : ""}`}>{displayFileName}</strong>
+                  {media.name && media.name !== displayFileName ? <small title={media.name}>Nom CapCut : {media.name}</small> : null}
+                  <small>{formatClock(media.duration)} · {media.width || "?"}×{media.height || "?"}</small>
+                  <small>{media.occurrenceCount || 0} occurrence{(media.occurrenceCount || 0) === 1 ? "" : "s"} · {trackLabel}</small>
+                  <small className="video-capture-capcut-path" title={media.path}>{abbreviatePath(media.path)}</small>
+                  {media.sourceEncoding === "capcut-xor-encrypted" || media.sourceEncoding === "capcut-online-material" ? <small className="video-capture-capcut-stock-note">Stock CapCut · décodage automatique au traitement</small> : null}
+                </div>
+                <div className="video-capture-capcut-actions">
+                  <button type="button" className="video-capture-capcut-details" aria-expanded={expanded} aria-controls={`video-capture-occurrences-${media.mediaId}`} onClick={() => setExpandedMediaId(expanded ? null : media.mediaId)}>{expanded ? "Masquer les segments" : "Voir les segments"}<span aria-hidden="true">{expanded ? "↑" : "↓"}</span></button>
+                  <button type="button" className="video-capture-capcut-select" onClick={() => selectCapcutMedia(media.mediaId)}>{selectedMediaId === media.mediaId ? "Vidéo sélectionnée" : "Sélectionner cette vidéo"}<span aria-hidden="true">→</span></button>
+                </div>
+                {expanded ? <div id={`video-capture-occurrences-${media.mediaId}`} className="video-capture-capcut-occurrences">
+                  <strong>{media.occurrenceCount || 0} segment{(media.occurrenceCount || 0) === 1 ? "" : "s"} sur la timeline</strong>
+                  {media.occurrences?.length ? <ol>{media.occurrences.map((occurrence, occurrenceIndex) => <li key={`${occurrence.materialId}-${occurrence.trackId}-${occurrence.segmentId}-${occurrenceIndex}`}>
+                    <strong>Piste vidéo {occurrence.trackIndex + 1} · segment {occurrence.segmentIndex + 1}</strong>
+                    <span>Timeline {formatClock(occurrence.targetStart)} → {formatClock(occurrence.targetStart + occurrence.targetDuration)} · source {formatClock(occurrence.sourceStart)} → {formatClock(occurrence.sourceStart + occurrence.sourceDuration)}</span>
+                  </li>)}</ol> : <p>La position de ce média n’est pas disponible dans la timeline.</p>}
+                </div> : null}
+              </article>;
+            })}
+            </div>
+          </> : <div className="video-capture-capcut-empty" role="status">
+            <strong>{capcutMediaLoading ? "Lecture des médias CapCut…" : capcutMediaError ? "Liste CapCut indisponible" : "Ce projet CapCut ne contient aucun média vidéo exploitable."}</strong>
+            <p>{capcutMediaError ? capcutMediaError : "Ajoute d’abord une vidéo dans la timeline CapCut, puis actualise la liste ici."}</p>
+            <button type="button" onClick={() => void refreshCapcutMedia()} disabled={capcutMediaLoading}>{capcutMediaLoading ? "Actualisation…" : "Actualiser la liste"}</button>
+          </div>}
+          {capcutMediaError ? <div className="workspace-error" role="alert">{capcutMediaError}</div> : null}
+        </> : <>
+          <div className="composer-step"><span>01</span><div><strong>Choisir le rush source</strong><p>Cet outil lit uniquement la vidéo du projet CapCut lié au Studio actif.</p></div></div>
+          <div className="ccs-file-picker ccs-file-picker-locked" role="status">
+            <span>Import externe désactivé dans cet outil</span>
+            <small>Lie un projet CapCut au Studio actif, puis choisis la vidéo à traiter dans la liste du projet.</small>
+          </div>
+        </>}
 
         <div className="composer-step"><span>02</span><div><strong>Choisir la densité de lecture</strong><p>Une planche est un seul fichier image envoyé à l’IA. Plus il y a de vignettes, plus elles deviennent petites.</p></div></div>
         <fieldset className="video-capture-density">
@@ -267,9 +400,9 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
         </fieldset>
         {mode === "interval" ? <label className="video-capture-interval" htmlFor="video-capture-interval-input"><span>Intervalle en secondes</span><input id="video-capture-interval-input" type="number" min="0.1" max="300" step="0.5" value={intervalSeconds} onChange={(event) => setIntervalSeconds(event.target.value)} /><small>2 secondes est un bon point de départ pour une vidéo courte.</small></label> : null}
 
-        <button className="primary-button video-capture-submit" type="submit" disabled={processing || (!activeFile && !sourceUrl)}>{processing ? "Analyse locale en cours…" : "Créer les planches IA"}</button>
+        <button className="primary-button video-capture-submit" type="submit" disabled={processing || !canSubmit}>{processing ? "Analyse locale en cours…" : "Créer les planches IA"}</button>
         {error ? <div className="workspace-error" role="alert">{error}</div> : null}
-        <p className="video-capture-footnote">Le rush est traité localement. Les planches et le brief sont enregistrés dans le centre de résultats de ce dossier.</p>
+        <p className="video-capture-footnote">{capcutMode ? "La vidéo choisie reste dans son projet CapCut : aucune copie d’import n’est créée. Les planches et le brief sont enregistrés dans le centre de résultats de ce dossier." : "Le rush est traité localement. Les planches et le brief sont enregistrés dans le centre de résultats de ce dossier."}</p>
         {artifactSaveError ? <p className="workspace-error" role="alert">{artifactSaveError}</p> : null}
       </form>
 
@@ -310,4 +443,17 @@ function safeFileStem(name: string): string {
 
 function textDataUrl(value: string): string {
   return `data:text/plain;charset=utf-8,${encodeURIComponent(value)}`;
+}
+
+function formatClock(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "--:--";
+  const safe = Math.max(0, Math.round(seconds));
+  return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(safe % 60).padStart(2, "0")}`;
+}
+
+function abbreviatePath(value: string): string {
+  const normalized = String(value || "").replace(/\\/g, "/");
+  if (!normalized) return "Chemin local indisponible";
+  if (normalized.length <= 72) return normalized;
+  return `…/${normalized.split("/").slice(-2).join("/")}`;
 }

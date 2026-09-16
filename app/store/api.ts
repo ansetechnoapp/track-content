@@ -311,6 +311,20 @@ export const appApi = createApi({
         headers: { "Content-Type": "application/json" },
       }),
     }),
+    createHyperFramesRender: builder.mutation<HyperFramesRender, { projectId: string; quality: "preview" | "final" }>({
+      query: (body) => ({
+        url: "api/hyperframes/render",
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+      transformResponse: (payload: { render: HyperFramesRender }) => payload.render,
+    }),
+    hyperFramesRender: builder.query<HyperFramesRender, string>({
+      query: (renderId) => ({ url: `api/hyperframes/render/${encodeURIComponent(renderId)}`, cache: "no-store" }),
+      transformResponse: (payload: { render: HyperFramesRender }) => payload.render,
+      providesTags: (_result, _error, renderId) => [{ type: "ToolsArtifacts", id: `hyperframes:${renderId}` }],
+    }),
     renderQuizVideo: builder.mutation<{
       renderId: string;
       fileName: string;
@@ -334,7 +348,15 @@ export const appApi = createApi({
       query: () => ({ url: "api/tools/health", cache: "no-store" }),
       providesTags: ["ToolsHealth"],
     }),
-    convertCapcutCaptions: builder.mutation<CapCutCaptionConversionResult, { draftId: string; outputTitle: string; operationId?: string }>({
+    capcutCaptionConversionPreflight: builder.query<CapCutCaptionConversionPreflight, string>({
+      query: (draftId) => ({
+        url: `http://127.0.0.1:8789/api/capcut/caption-conversion/projects/${encodeURIComponent(draftId)}/preflight`,
+        cache: "no-store",
+      }),
+      transformResponse: (payload: { preflight: CapCutCaptionConversionPreflight }) => payload.preflight,
+      providesTags: (_result, _error, draftId) => [{ type: "CapCutReuse", id: draftId }],
+    }),
+    convertCapcutCaptions: builder.mutation<CapCutCaptionConversionResult, { draftId: string; operationId?: string }>({
       query: ({ draftId, ...body }) => ({
         url: `http://127.0.0.1:8789/api/capcut/caption-conversion/projects/${encodeURIComponent(draftId)}/apply`,
         method: "POST",
@@ -422,6 +444,8 @@ export const {
   useCapcutFrameAnimationProjectQuery,
   useCreateCompilationJobMutation,
   useCompilationJobQuery,
+  useCreateHyperFramesRenderMutation,
+  useHyperFramesRenderQuery,
   useCapcutVisualVariationProjectQuery,
   useVisualVariationWatcherQuery,
   useConfigureVisualVariationWatcherMutation,
@@ -440,6 +464,7 @@ export const {
   useRenderDynamicTextMutation,
   useRenderQuizVideoMutation,
   useToolsHealthQuery,
+  useCapcutCaptionConversionPreflightQuery,
   useConvertCapcutCaptionsMutation,
   useCapcutExportPreflightQuery,
   useCapcutExportLatestQuery,
@@ -513,6 +538,19 @@ export type CompilationJob = {
   outputTitle: string;
   fileName: string;
   copy: { draftId: string; name: string; projectPath: string } | null;
+  error: string;
+  createdAt: string;
+  completedAt: string | null;
+};
+
+export type HyperFramesRender = {
+  jobId: string;
+  projectId: string;
+  status: "queued" | "running" | "completed" | "failed";
+  phase: string;
+  progress: number;
+  quality: "preview" | "final";
+  output: { mp4Url: string; webmUrl: string; fileName: string } | null;
   error: string;
   createdAt: string;
   completedAt: string | null;
@@ -867,20 +905,38 @@ export type CapCutReuseReport = {
   policy: string;
 };
 
+export type CapCutCaptionConversionPreflight = {
+  draftId: string;
+  name: string;
+  projectPath: string;
+  duration: number;
+  fps: number;
+  schemaVersion: number;
+  timelineCount: number;
+  sourceFingerprint: string;
+  captionSignature: string;
+  targetTrackName: string;
+  existingTrackId: string;
+  captionMaterialCount: number;
+  captionSegmentCount: number;
+  capcut: { open: boolean; processes: string[]; detectable: boolean };
+  ready: boolean;
+};
+
 export type CapCutCaptionConversionResult = {
   operationId: string;
-  safeCopy: boolean;
-  source: {
+  target: {
     draftId: string;
     name: string;
     projectPath: string;
     fingerprint: string;
   };
-  copy: {
-    draftId: string;
+  track: {
+    id: string;
     name: string;
-    projectPath: string;
-    fingerprint: string;
+    type: "text";
+    created: boolean;
+    segmentCount: number;
   };
   conversion: {
     timelineCount: number;
@@ -889,6 +945,11 @@ export type CapCutCaptionConversionResult = {
     audit: {
       ok: boolean;
       mirrorsInSync: boolean;
+      existingTracksUntouched: boolean;
+      existingTracksPreserved: boolean;
+      appendedTrack: boolean;
+      sourceCaptionsPreserved: boolean;
+      sourceCaptionSegmentsHidden: boolean;
       automaticCaptionsRemaining: number;
       changedFields: string[];
     };

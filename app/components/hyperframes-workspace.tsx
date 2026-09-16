@@ -1,0 +1,168 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { failureMessage } from "../features/production/failure-message";
+import { createToolRun } from "../domain/tools-workspace";
+import { useAppDispatch } from "../store/hooks";
+import { toolRunUpserted } from "../store/tools-slice";
+import { useCreateHyperFramesRenderMutation, useCreateToolsArtifactMutation, useHyperFramesRenderQuery } from "../store/api";
+
+type HyperFramesWorkspaceProps = {
+  projectId: string;
+  projectTitle: string;
+  linkedDraftId: string;
+};
+
+const CHECK_COMMAND = "$env:HYPERFRAMES_NO_TELEMETRY = '1'\npnpm dlx hyperframes@0.8.41 browser ensure\npnpm dlx hyperframes@0.8.41 check --no-browser-gpu";
+const RENDER_COMMAND = "$env:HYPERFRAMES_NO_TELEMETRY = '1'\npnpm dlx hyperframes@0.8.41 browser ensure\npnpm dlx hyperframes@0.8.41 render --no-browser-gpu --quality draft --format webm --workers 4 --output renders/hyperframes-lab.webm";
+const MP4_COMMAND = "ffmpeg -y -i renders/hyperframes-lab.webm -c:v libopenh264 -pix_fmt yuv420p -r 30 -an renders/hyperframes-lab.mp4";
+
+function CommandCard({ label, command }: { label: string; command: string }) {
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
+
+  async function copyCommand() {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopyState("copied");
+    } catch {
+      setCopyState("error");
+    }
+  }
+
+  return (
+    <article className="hyperframes-command-card">
+      <div><strong>{label}</strong><button type="button" onClick={() => void copyCommand()}>{copyState === "copied" ? "Copié" : copyState === "error" ? "Copie impossible" : "Copier"}</button></div>
+      <pre><code>{command}</code></pre>
+    </article>
+  );
+}
+
+export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDraftId }: HyperFramesWorkspaceProps) {
+  const dispatch = useAppDispatch();
+  const [quality, setQuality] = useState<"preview" | "final">("preview");
+  const [renderId, setRenderId] = useState("");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const runRef = useRef<ReturnType<typeof createToolRun> | null>(null);
+  const artifactedRenderId = useRef("");
+  const [createRender, createRenderState] = useCreateHyperFramesRenderMutation();
+  const [createArtifact] = useCreateToolsArtifactMutation();
+  const { data: render } = useHyperFramesRenderQuery(renderId, { skip: !renderId, pollingInterval: renderId ? 2000 : 0 });
+  const renderBusy = createRenderState.isLoading || Boolean(renderId && render && (render.status === "queued" || render.status === "running"));
+
+  useEffect(() => {
+    if (!render || !runRef.current) return;
+    if (render.status === "queued" || render.status === "running") {
+      dispatch(toolRunUpserted({ ...runRef.current, status: "running", proof: { ...(runRef.current.proof || {}), phase: render.phase, progress: render.progress, jobId: render.jobId }, updatedAt: new Date().toISOString() }));
+      return;
+    }
+    if (render.status === "completed") {
+      dispatch(toolRunUpserted({ ...runRef.current, status: "completed", proof: { ...(runRef.current.proof || {}), phase: render.phase, progress: 1, jobId: render.jobId, fileName: render.output?.fileName || "" }, updatedAt: new Date().toISOString() }));
+      runRef.current = null;
+      // The RTK Query job state is the external source of truth for this notice.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setNotice("Rendu terminé. Le MP4 est disponible ci-dessous et dans « Derniers résultats ».");
+    } else if (render.status === "failed") {
+      const message = render.error || "Le rendu HyperFrames a échoué.";
+      dispatch(toolRunUpserted({ ...runRef.current, status: "failed", error: message, updatedAt: new Date().toISOString() }));
+      runRef.current = null;
+      setNotice("");
+      setError(message);
+    }
+  }, [dispatch, render]);
+
+  useEffect(() => {
+    if (render?.status !== "completed" || artifactedRenderId.current === render.jobId || !render.output) return;
+    artifactedRenderId.current = render.jobId;
+    void createArtifact({
+      projectId,
+      toolId: "hyperframes",
+      name: render.output.fileName,
+      kind: "video",
+      mimeType: "video/mp4",
+      data: { downloadUrl: render.output.mp4Url, webmUrl: render.output.webmUrl, renderId: render.jobId, quality: render.quality },
+      metadata: { sourceName: "HyperFrames", duration: 10, width: 1080, height: 1920, quality: render.quality },
+    }).unwrap().catch(() => undefined);
+  // The mutation trigger is stable for this mounted tool surface.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, render]);
+
+  async function startRender() {
+    if (renderBusy) return;
+    if (!projectId) {
+      setError("Un projet Studio actif est nécessaire pour lancer le rendu.");
+      return;
+    }
+    const run = createToolRun("hyperframes", { projectId, draftId: linkedDraftId }, [], { quality, duration: 10, width: 1080, height: 1920 });
+    runRef.current = run;
+    dispatch(toolRunUpserted({ ...run, status: "running", proof: { phase: "Démarrage", progress: 0 }, updatedAt: new Date().toISOString() }));
+    setError("");
+    setNotice("Le rendu local démarre. Cette machine peut prendre environ 1 à 2 minutes…");
+    setRenderId("");
+    try {
+      const created = await createRender({ projectId, quality }).unwrap();
+      setRenderId(created.jobId);
+    } catch (cause) {
+      runRef.current = null;
+      const message = failureMessage(cause, "Le rendu HyperFrames n’a pas pu démarrer.");
+      setError(message);
+      setNotice("");
+      dispatch(toolRunUpserted({ ...run, status: "failed", error: message, updatedAt: new Date().toISOString() }));
+    }
+  }
+
+  return (
+    <section className="hyperframes-workspace" aria-labelledby="hyperframes-title">
+      <header className="hyperframes-workspace-header">
+        <div>
+          <span className="studio-eyebrow">HYPERFRAMES · HTML → VIDÉO · LOCAL · 0 €</span>
+          <h2 id="hyperframes-title">Créer une composition vidéo HTML contrôlable</h2>
+          <p>HyperFrames rend chaque frame depuis Chrome puis encode localement. Le résultat reste éditable et peut être téléchargé depuis cet espace.</p>
+        </div>
+        <span className="hyperframes-status">RENDU LOCAL · 10 s · 1080×1920</span>
+      </header>
+
+      <div className="hyperframes-context" role="status">
+        <span>PROJET ACTIF</span><strong>{projectTitle}</strong><small>Projet Studio : {projectId || "non renseigné"} · Cible CapCut : {linkedDraftId || "facultative pour HyperFrames"}</small>
+      </div>
+
+      <div className="hyperframes-grid">
+        <section className="hyperframes-preview-card" aria-labelledby="hyperframes-preview-title">
+          <div className="hyperframes-card-heading"><div><span>RÉSULTAT RÉCUPÉRABLE</span><h3 id="hyperframes-preview-title">Prototype HyperFrames</h3></div><a href="/demos/hyperframes-lab.mp4" download="hyperframes-lab.mp4">Télécharger MP4</a></div>
+          <video controls playsInline preload="metadata" className="hyperframes-preview" aria-label="Rendu vidéo HyperFrames de dix secondes">
+            <source src={render?.status === "completed" && render.output ? render.output.mp4Url : "/demos/hyperframes-lab.mp4"} type="video/mp4" />
+            <source src={render?.status === "completed" && render.output ? render.output.webmUrl : "/demos/hyperframes-lab.webm"} type="video/webm" />
+            <track kind="captions" src="/demos/hyperframes-lab.vtt" srcLang="fr" label="Français" default />
+          </video>
+          <p>{render?.status === "completed" ? "Rendu généré depuis cette interface : 30 fps, format vertical 9:16, conversion locale OpenH264." : "Aperçu de référence : 30 fps, format vertical 9:16. Le bouton ci-dessous lance maintenant un rendu local réel."}</p>
+          {render?.status === "completed" && render.output ? <div className="hyperframes-downloads"><a href={render.output.mp4Url} download={render.output.fileName}>Télécharger le rendu MP4</a><a href={render.output.webmUrl} download> Télécharger le WebM</a></div> : null}
+        </section>
+
+        <section className="hyperframes-info-card" aria-labelledby="hyperframes-info-title">
+          <span>CONTRAT DE COMPOSITION</span><h3 id="hyperframes-info-title">Comment l’utiliser ici</h3>
+          <ol><li>Écrire une composition dans <code>work/hyperframes-lab/index.html</code>.</li><li>Déclarer les durées avec <code>data-start</code>, <code>data-duration</code> et un timeline seekable.</li><li>Lancer le contrôle puis le rendu depuis les commandes ci-dessous.</li><li>Récupérer le MP4 dans l’interface ou l’insérer ensuite dans CapCut.</li></ol>
+          <a href="/demos/hyperframes-lab.webm" download="hyperframes-lab.webm">Télécharger aussi le WebM original</a>
+        </section>
+      </div>
+
+      <section className="hyperframes-render-panel" aria-labelledby="hyperframes-render-title">
+        <div className="hyperframes-card-heading"><div><span>RENDU DIRECT</span><h3 id="hyperframes-render-title">Générer depuis l’interface</h3></div><small>Chrome + FFmpeg locaux</small></div>
+        <div className="hyperframes-render-controls">
+          <label htmlFor="hyperframes-quality">Qualité</label>
+          <select id="hyperframes-quality" value={quality} onChange={(event) => setQuality(event.target.value as "preview" | "final")} disabled={renderBusy}>
+            <option value="preview">Aperçu rapide</option>
+            <option value="final">Standard</option>
+          </select>
+          <button type="button" className="studio-primary-button" onClick={() => void startRender()} disabled={renderBusy || !projectId}>{renderBusy ? `${render?.phase || "Rendu"} · ${Math.round((render?.progress || 0) * 100)} %` : "Lancer le rendu local"}</button>
+        </div>
+        {notice ? <p className="hyperframes-render-notice" role="status">{notice}</p> : null}
+        {error ? <p className="hyperframes-render-error" role="alert">{error}</p> : null}
+      </section>
+
+      <section className="hyperframes-commands" aria-labelledby="hyperframes-commands-title">
+        <div className="hyperframes-card-heading"><div><span>AUTOMATISATION LOCALE</span><h3 id="hyperframes-commands-title">Commandes reproductibles</h3></div><small>pnpm · aucune clé API</small></div>
+        <div className="hyperframes-command-grid"><CommandCard label="1 · Contrôler" command={CHECK_COMMAND} /><CommandCard label="2 · Rendre WebM" command={RENDER_COMMAND} /><CommandCard label="3 · Convertir MP4" command={MP4_COMMAND} /></div>
+      </section>
+    </section>
+  );
+}

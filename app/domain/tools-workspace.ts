@@ -10,7 +10,8 @@ export type ToolId =
   | "quiz-video"
   | "frame-animation"
   | "visual-variation"
-  | "compilation";
+  | "compilation"
+  | "hyperframes";
 
 export type ToolContext = {
   projectId: string;

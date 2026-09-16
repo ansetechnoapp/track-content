@@ -579,22 +579,14 @@ export function buildCapcutExportPlan(data, project, options = {}) {
     const count = Array.isArray(materials?.[group]) ? materials[group].length : 0;
     if (count) addUnsupported(`${count} élément(s) « ${label} » ne peuvent pas être reproduits sans le moteur CapCut.`);
   }
-  // CapCut stores auto-caption output as ordinary subtitle materials, but the
-  // desktop exporter still checks the originating recognition task as a Pro
-  // entitlement. Keep the signal generic so it works for future drafts and do
-  // not mistake local text JSON for proof that the feature is exportable.
-  const automaticCaptionCount = (Array.isArray(materials?.texts) ? materials.texts : [])
-    .filter((material) => String(material?.type || "").toLowerCase() === "subtitle" && String(material?.recognize_task_id || "").trim())
-    .length;
-  if (automaticCaptionCount) {
-    addUnsupported(`${automaticCaptionCount} légende(s) automatique(s) issues de la reconnaissance CapCut nécessitent la vérification de l’autorisation d’export native.`);
-  }
   const animationCount = activeAnimationCount(materials);
   if (animationCount) addUnsupported(`${animationCount} animation(s) CapCut active(s) ne peuvent pas être reproduites fidèlement.`);
 
   const videoSegments = [];
   const audioSegments = [];
   const textSegments = [];
+  const captionMaterialIds = new Set();
+  const nativeRecognitionCaptionMaterialIds = new Set();
   const nonPortableElements = [];
   const unknownElements = [];
   const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
@@ -697,13 +689,21 @@ export function buildCapcutExportPlan(data, project, options = {}) {
           addUnsupported(`Segment ${trackIndex + 1}.${segmentIndex + 1} : ${[...new Set(templateReferenceBlocks)].join(", ")}.`);
         }
         if (!value) warnings.push(`Le texte ${trackIndex + 1}.${segmentIndex + 1} est vide et sera ignoré.`);
+        // A subtitle with real content is a caption candidate even when a
+        // copied CapCut draft no longer contains recognize_task_id.
+        const automaticCaption = String(textMaterial?.type || "").toLowerCase() === "subtitle"
+          && Boolean(value);
+        if (automaticCaption) {
+          const captionId = String(textMaterial?.id || materialId).trim();
+          if (captionId) captionMaterialIds.add(captionId);
+          if (String(textMaterial?.recognize_task_id || "").trim()) nativeRecognitionCaptionMaterialIds.add(captionId);
+        }
         if (value) textSegments.push({
           ...common,
           templateId: String(textTemplate?.id || ""),
           textMaterialId: String(textMaterial?.id || ""),
           value,
-          automaticCaption: String(textMaterial?.type || "").toLowerCase() === "subtitle"
-            && Boolean(String(textMaterial?.recognize_task_id || "").trim()),
+          automaticCaption,
           proprietary: proprietaryText,
           fontSize: Math.max(26, Math.min(120, finite(textMaterial?.text_size || textMaterial?.font_size, 32) * finite(clip?.scale?.x, 1) * 1.5 * dimensions.width / 1080)),
           sourceFontSize: Math.max(1, finite(textMaterial?.text_size || textMaterial?.font_size, 32) * finite(clip?.scale?.x, 1) * 1.5 * dimensions.sourceWidth / 1080),
@@ -722,6 +722,11 @@ export function buildCapcutExportPlan(data, project, options = {}) {
         warnings.push(`La piste « ${type || "inconnue"} » n’a pas de rendu utile dans cet export.`);
       }
     }
+  }
+
+  const automaticCaptionCount = captionMaterialIds.size;
+  if (nativeRecognitionCaptionMaterialIds.size) {
+    addUnsupported(`${nativeRecognitionCaptionMaterialIds.size} légende(s) automatique(s) issues de la reconnaissance CapCut nécessitent la vérification de l’autorisation d’export native.`);
   }
 
   videoSegments.sort((left, right) => left.targetStart - right.targetStart || left.trackIndex - right.trackIndex || left.segmentIndex - right.segmentIndex);

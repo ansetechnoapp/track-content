@@ -36,7 +36,7 @@ test("the tools cockpit exposes explicit independent context and durable surface
   assert.match(health, /pollingInterval: 30_000/);
 });
 
-test("every tool requires the active Studio project and its linked CapCut draft", async () => {
+test("CapCut tools require the active Studio project and linked draft while HyperFrames only requires Studio", async () => {
   const [shell, comparison, reuse, control] = await Promise.all([
     source("app/components/unified-studio-shell.tsx"),
     source("app/components/video-comparison-builder.tsx"),
@@ -59,9 +59,62 @@ test("every tool requires the active Studio project and its linked CapCut draft"
   assert.match(control, /Choisir un brouillon CapCut/);
   assert.match(shell, /linkedDraftId=\{currentLinkedDraftId\}/);
   assert.match(shell, /draftId: linkedDraftId/);
+  assert.match(shell, /route\.tool === "hyperframes"/);
+  assert.match(shell, /liaison CapCut facultative/);
   assert.match(shell, /lockToLinkedDraft/);
   assert.match(shell, /lockedDraftId=\{currentLinkedDraftId\}/);
   assert.doesNotMatch(shell, /linkedDraftId=\{route\.capcutDraftId \|\| currentLinkedDraftId\}/);
+});
+
+test("HyperFrames rendering is owner-scoped, asynchronous, and local-only", async () => {
+  const [service, createRoute, statusRoute, fileRoute, component] = await Promise.all([
+    source("tools/hyperframes-render-service.mjs"),
+    source("app/api/hyperframes/render/route.ts"),
+    source("app/api/hyperframes/render/[renderId]/route.ts"),
+    source("app/api/hyperframes/render/[renderId]/file/route.ts"),
+    source("app/components/hyperframes-workspace.tsx"),
+  ]);
+  assert.match(service, /HYPERFRAMES_VERSION = "0\.8\.41"/);
+  assert.match(service, /ownerId/);
+  assert.match(service, /activeJobId/);
+  assert.match(service, /libopenh264/);
+  assert.match(service, /shell: process\.platform === "win32"/);
+  assert.match(createRoute, /getStudioProject/);
+  assert.match(createRoute, /ownerId: user\.userId/);
+  assert.match(statusRoute, /getHyperFramesRender\(decodeURIComponent\(renderId\), user\.userId\)/);
+  assert.match(fileRoute, /Readable\.toWeb/);
+  assert.match(component, /useCreateHyperFramesRenderMutation/);
+  assert.match(component, /pollingInterval: renderId \? 2000 : 0/);
+  assert.match(component, /Lancer le rendu local/);
+});
+
+test("captures tool imports only from the linked CapCut project", async () => {
+  const [component, server] = await Promise.all([
+    source("app/components/video-capture.tsx"),
+    source("tools/speech-removal-server.mjs"),
+  ]);
+  assert.match(component, /Import externe d\u00e9sactiv\u00e9 dans cet outil/);
+  assert.match(component, /Choisir la vid\u00e9o du projet CapCut/);
+  assert.match(component, /captures\/media/);
+  assert.match(component, /captures\/source/);
+  assert.match(component, /S\u00e9lectionner cette vid\u00e9o/);
+  assert.match(component, /Voir les segments/);
+  assert.match(component, /Nom CapCut : /);
+  assert.match(component, /occurrence/);
+  assert.match(component, /capcut:\$\{linkedDraftId\}:\$\{selectedMediaId\}/);
+  assert.match(component, /source: "capcut-project"/);
+  assert.match(component, /Stock CapCut \u00b7 d\u00e9codage automatique/);
+  assert.match(server, /capcutCapturesMediaMatch/);
+  assert.match(server, /capcutCapturesSourceMatch/);
+  assert.match(server, /capcutCapturesMediaList/);
+  assert.match(server, /serveCapcutCapturesSource/);
+  assert.match(server, /S\u00e9lectionne une vid\u00e9o du projet CapCut avant de lancer les captures/);
+  // CapCut online-material stock videos are XOR-0xD1 encrypted on disk; the source
+  // endpoint must stream them decrypted (signature-based detection, never path-only).
+  assert.match(server, /CAPCUT_XOR_KEY = 0xd1/);
+  assert.match(server, /function looksLikeCapcutEncryptedHeader/);
+  assert.match(server, /function capcutMediaStream/);
+  assert.match(server, /capcutSourceEncodingChecked/);
 });
 
 test("tool results are scoped to the signed-in owner and dossier", async () => {

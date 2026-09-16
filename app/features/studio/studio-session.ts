@@ -18,7 +18,8 @@ export type StudioTool =
   | "quiz-video"
   | "frame-animation"
   | "visual-variation"
-  | "compilation";
+  | "compilation"
+  | "hyperframes";
 
 export type StudioWorkspace = "content" | "tools";
 
@@ -69,6 +70,7 @@ const tools = new Set<StudioTool>([
   "frame-animation",
   "visual-variation",
   "compilation",
+  "hyperframes",
 ]);
 const views = new Set<StudioView>(["cockpit", "matrix", "validation"]);
 

@@ -56,6 +56,7 @@ const loadVideoComparisonBuilder = () => import("./video-comparison-builder");
 const loadCapCutFrameAnimationStudio = () => import("./capcut-frame-animation-studio");
 const loadVisualVariationStudio = () => import("./visual-variation-studio");
 const loadCapCutCompilationBuilder = () => import("./capcut-compilation-builder");
+const loadHyperFramesWorkspace = () => import("./hyperframes-workspace");
 
 const ContentThoughtTreeV3 = dynamic(loadContentThoughtTreeV3, { ssr: false, loading: StudioModuleLoading });
 const IdeaDraftsInbox = dynamic(loadIdeaDraftsInbox, { ssr: false, loading: StudioModuleLoading });
@@ -74,6 +75,7 @@ const VideoComparisonBuilder = dynamic(loadVideoComparisonBuilder, { ssr: false,
 const CapCutFrameAnimationStudio = dynamic(loadCapCutFrameAnimationStudio, { ssr: false, loading: StudioModuleLoading });
 const VisualVariationStudio = dynamic(loadVisualVariationStudio, { ssr: false, loading: StudioModuleLoading });
 const CapCutCompilationBuilder = dynamic(loadCapCutCompilationBuilder, { ssr: false, loading: StudioModuleLoading });
+const HyperFramesWorkspace = dynamic(loadHyperFramesWorkspace, { ssr: false, loading: StudioModuleLoading });
 
 type EnvironmentMeta = {
   label: string;
@@ -149,6 +151,7 @@ const TOOL_OPTIONS: Array<{ key: StudioTool; label: string; detail: string }> = 
   { key: "frame-animation", label: "Animation des captures CapCut", detail: "Capturer les plans, créer un MP4 et l’insérer" },
   { key: "visual-variation", label: "Variations visuelles", detail: "Miroir horizontal surveillé et filtres MP4" },
   { key: "compilation", label: "Compilation rapide", detail: "Assembler plusieurs plans avec un template réutilisable" },
+  { key: "hyperframes", label: "HyperFrames", detail: "Créer et contrôler une composition HTML vidéo locale" },
 ];
 
 function isToolsDashboardSearch(search: URLSearchParams): boolean {
@@ -325,7 +328,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     return workspace === "tools" ? undefined : projects.find((item) => !item.archivedAt);
   }, [route.projectId, projects, workspace]);
   const requestedProjectMissing = hydrated && workspace !== "tools" && Boolean(route.projectId) && !activeProject;
-  const toolsProject = workspace === "tools" && activeProject && !activeCapCutLinkRequirementError(activeProject) ? activeProject : undefined;
+    const toolsProject = workspace === "tools" && activeProject && (route.tool === "hyperframes" || !activeCapCutLinkRequirementError(activeProject)) ? activeProject : undefined;
   const staleToolsProject = workspace === "tools" && Boolean(route.projectId) && !toolsProject;
   const activeProjectForWorkspace = workspace === "tools" ? toolsProject : activeProject;
   const activeProjectId = requestedProjectMissing ? "" : activeProjectForWorkspace?.projectId || (workspace === "tools" ? "" : route.projectId);
@@ -686,6 +689,11 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     navigate({ capcutDraftId: nextDraftId, capcutMediaId: "" });
   }
 
+  function navigateToCapcutMedia(draftId: string, capcutMediaId: string) {
+    if (route.capcutDraftId === draftId && route.capcutMediaId === capcutMediaId) return;
+    navigate({ capcutDraftId: draftId, capcutMediaId }, true);
+  }
+
   function renderTool(tool: StudioTool) {
     const currentLinkedDraftId = activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || "";
     switch (tool) {
@@ -704,7 +712,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
           onReplaceCapcutDraft={replaceCapcutDraft}
         />;
       case "captures":
-        return <VideoCapture key={`captures:${activeProjectId}`} projectId={activeProjectId} linkedDraftId={currentLinkedDraftId} embedded />;
+        return <VideoCapture key={`captures:${activeProjectId}`} projectId={activeProjectId} linkedDraftId={currentLinkedDraftId} initialCapcutMediaId={route.capcutMediaId} onNavigateCapcutMedia={navigateToCapcutMedia} embedded />;
       case "voice":
         return <VoicePolishPanel key={`voice:${activeProjectId}`} embedded studioProjectId={activeProjectId} studioProjectTitle={activeProject?.title || ""} linkedCapcutDraftId={currentLinkedDraftId} onReplaceCapcutDraft={replaceCapcutDraft} />;
       case "capcut":
@@ -765,6 +773,13 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
           lockedDraftId={currentLinkedDraftId}
           onNavigate={navigate}
         />;
+      case "hyperframes":
+        return <HyperFramesWorkspace
+          key={`hyperframes:${activeProjectId || "global"}`}
+          projectId={activeProjectId}
+          projectTitle={activeProject?.title || "Dossier vidéo actif"}
+          linkedDraftId={currentLinkedDraftId}
+        />;
       default:
         return renderProjectRequired();
     }
@@ -772,7 +787,8 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
 
   function renderTools() {
     const linkedDraftId = activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || "";
-    if (!activeProjectId || !activeProject || !linkedDraftId) return renderProjectRequired();
+    const hyperFramesTool = route.tool === "hyperframes";
+    if (!activeProjectId || !activeProject || (!hyperFramesTool && !linkedDraftId)) return renderProjectRequired();
     const toolContext: ToolContext = {
       projectId: activeProjectId,
       draftId: linkedDraftId,
@@ -782,7 +798,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     return <div className="studio-tool-environments"><section key={route.tool} className="studio-tool-environment is-active">
       <div className="tools-scope-banner">
         <div><span>CONTEXTE EXPLICITE</span><strong>{contextLabel}</strong></div>
-        <div><span>DOSSIER VIDÉO · CAPCUT</span><small>{draftLabel} · liaison obligatoire</small></div>
+        <div><span>{hyperFramesTool ? "COMPOSITION HTML · LOCAL" : "DOSSIER VIDÉO · CAPCUT"}</span><small>{hyperFramesTool ? "Rendu HyperFrames local · liaison CapCut facultative" : `${draftLabel} · liaison obligatoire`}</small></div>
       </div>
       <StudioToolHeader>{renderTool(route.tool)}</StudioToolHeader>
     </section></div>;
@@ -795,7 +811,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
       { label: "Préparer l’audio", detail: "Produire une voix et des sous-titres exploitables.", keys: ["voice"] },
       { label: "Construire", detail: "Préparer une structure sans remplacer CapCut.", keys: ["comparison", "motion", "dynamic-text", "quiz-video", "frame-animation"] },
       { label: "Différencier", detail: "Identifier les médias réutilisés et produire des variantes locales.", keys: ["visual-variation"] },
-      { label: "Assembler", detail: "Créer vite une première version réutilisable.", keys: ["compilation"] },
+      { label: "Assembler", detail: "Créer vite une première version réutilisable.", keys: ["compilation", "hyperframes"] },
       { label: "Contrôler CapCut", detail: "Auditer, sécuriser et documenter un brouillon.", keys: ["capcut", "reuse"] },
     ];
     return (
@@ -847,7 +863,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
                   if (!item) return null;
                   const index = TOOL_OPTIONS.indexOf(item);
                   return <article className={`tools-dashboard-card tools-dashboard-card-${index + 1} ${hasProject ? "" : "is-locked"}`} key={item.key}>
-                    <div className="tools-dashboard-card-icon" aria-hidden="true">{item.key === "speech" ? "◌" : item.key === "captures" ? "▣" : item.key === "voice" ? "⌁" : item.key === "capcut" ? "◇" : item.key === "reuse" ? "↻" : item.key === "motion" ? "✧" : item.key === "quiz-video" ? "?" : item.key === "frame-animation" ? "▤" : item.key === "visual-variation" ? "↔" : item.key === "compilation" ? "▥" : "⇄"}</div>
+                    <div className="tools-dashboard-card-icon" aria-hidden="true">{item.key === "speech" ? "◌" : item.key === "captures" ? "▣" : item.key === "voice" ? "⌁" : item.key === "capcut" ? "◇" : item.key === "reuse" ? "↻" : item.key === "motion" ? "✧" : item.key === "quiz-video" ? "?" : item.key === "frame-animation" ? "▤" : item.key === "visual-variation" ? "↔" : item.key === "compilation" ? "▥" : item.key === "hyperframes" ? "◆" : "⇄"}</div>
                     <span className="tools-dashboard-card-kicker">OUTIL {String(index + 1).padStart(2, "0")} · PROJET LIÉ</span>
                     <h3>{item.label}</h3>
                     <p>{item.detail}</p>
@@ -1084,7 +1100,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
           </div>
         </header>
         <nav id="studio-context-nav" className={`studio-contextbar ${activeSurfaceClass}`} aria-label={`Actions de ${meta.label}`}>
-        {route.environment === "tools" && !toolsDashboard ? renderToolContextNavigation() : route.environment === "inbox" ? <div className="studio-contextbar-surface studio-contextbar-inbox-fallback" data-context-source="fallback" data-surface="inbox"><span className="studio-contextbar-label"><small>CAPTURE LIBRE</small><strong>Boîte de brouillons</strong></span><span className="studio-contextbar-spacer" /><button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={() => navigate({ environment: "inbox", draftId: "" })}>+ Nouvelle carte</button><span className="studio-contextbar-note">Écris sans choisir l’angle</span></div> : toolsDashboard ? <div className="studio-contextbar-surface studio-contextbar-tools-dashboard" data-context-source="fallback" data-surface="tools-dashboard"><span className="studio-contextbar-label"><small>ESPACE OUTILS</small><strong>Vue d’ensemble</strong></span><span className="studio-contextbar-spacer" /><span className="studio-contextbar-note">Huit modules locaux · aucun abonnement</span></div> : null}
+        {route.environment === "tools" && !toolsDashboard ? renderToolContextNavigation() : route.environment === "inbox" ? <div className="studio-contextbar-surface studio-contextbar-inbox-fallback" data-context-source="fallback" data-surface="inbox"><span className="studio-contextbar-label"><small>CAPTURE LIBRE</small><strong>Boîte de brouillons</strong></span><span className="studio-contextbar-spacer" /><button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={() => navigate({ environment: "inbox", draftId: "" })}>+ Nouvelle carte</button><span className="studio-contextbar-note">Écris sans choisir l’angle</span></div> : toolsDashboard ? <div className="studio-contextbar-surface studio-contextbar-tools-dashboard" data-context-source="fallback" data-surface="tools-dashboard"><span className="studio-contextbar-label"><small>ESPACE OUTILS</small><strong>Vue d’ensemble</strong></span><span className="studio-contextbar-spacer" /><span className="studio-contextbar-note">Modules locaux · aucun abonnement</span></div> : null}
         </nav>
         {route.environment !== "tools" ? <StudioPageHeader meta={meta} completedStages={completedStages} totalStages={totalStages} assetCount={assetCount} inbox={route.environment === "inbox"} /> : null}
         <div className="studio-environments" aria-live="polite">

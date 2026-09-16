@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { auditCapcutExportPlan, buildCapcutCaptionSrt, buildCapcutExportPlan, buildCapcutReuseManifest, repairCapcutExportPlan } from "../tools/capcut-export-service.mjs";
-import { convertCapcutCaptionData } from "../tools/capcut-caption-conversion-service.mjs";
+import { appendCapcutCaptionTrackData } from "../tools/capcut-caption-conversion-service.mjs";
 
 test("the CapCut reuse tool is wired through the local service and RTK Query", async () => {
   const [service, server, api, component, shell, session] = await Promise.all([
@@ -26,10 +26,10 @@ test("the CapCut reuse tool is wired through the local service and RTK Query", a
   assert.match(api, /useCapcutReuseReportQuery/);
   assert.match(api, /CapCutReuseReport/);
   assert.match(component, /CONVERSION CAPCUT/);
-  assert.match(component, /Original inchangé/);
-  assert.match(component, /Créer la copie avec textes standards/);
+  assert.match(component, /Projet lié conservé/);
+  assert.match(component, /Ajouter la piste de textes standards/);
   assert.match(component, /useConvertCapcutCaptionsMutation/);
-  assert.match(component, /Aucun export MP4/);
+  assert.match(component, /Aucun nouveau projet CapCut/);
   assert.match(shell, /CapCutReuseStudio/);
   assert.match(shell, /Convertir les légendes CapCut/);
   assert.match(shell, /rawTool === "export" \? "reuse"/);
@@ -37,7 +37,7 @@ test("the CapCut reuse tool is wired through the local service and RTK Query", a
   assert.match(session, /requestedTool === "export" \? "reuse"/);
 });
 
-test("caption conversion changes only recognition markers on directly referenced captions", () => {
+test("caption insertion appends one standard text track and hides only duplicate source captions", () => {
   const source = {
     version: 360000,
     materials: {
@@ -53,48 +53,124 @@ test("caption conversion changes only recognition markers on directly referenced
     ] }],
   };
   const before = structuredClone(source);
-  const result = convertCapcutCaptionData(source);
+  const result = appendCapcutCaptionTrackData(source, { draftId: "draft-1" });
   assert.notStrictEqual(result.data, source);
   assert.deepEqual(source, before);
+  assert.equal(result.created, true);
   assert.equal(result.captionMaterialCount, 1);
   assert.equal(result.captionSegmentCount, 1);
-  assert.deepEqual(result.data.materials.texts[0], { ...source.materials.texts[0], type: "text", recognize_task_id: "" });
-  assert.deepEqual(result.data.materials.texts[1], source.materials.texts[1]);
-  assert.deepEqual(result.data.materials.texts[2], source.materials.texts[2]);
-  assert.deepEqual(result.data.tracks, source.tracks);
+  assert.equal(result.data.tracks.length, source.tracks.length + 1);
+  assert.equal(result.data.tracks[0].segments[0].visible, false);
+  assert.equal(result.data.tracks[0].segments[1].visible, undefined);
+  assert.equal(result.data.tracks.at(-1).type, "text");
+  assert.equal(result.data.tracks.at(-1).segments.length, 1);
+  const newMaterialId = result.data.tracks.at(-1).segments[0].material_id;
+  assert.notEqual(newMaterialId, "caption-1");
+  assert.equal(result.data.materials.texts.at(-1).id, newMaterialId);
+  assert.equal(result.data.materials.texts.at(-1).type, "text");
+  assert.equal(result.data.materials.texts.at(-1).recognize_task_id, "");
+  assert.equal(result.data.tracks.at(-1).segments[0].target_timerange.start, 100);
+  assert.equal(result.data.tracks.at(-1).segments[0].target_timerange.duration, 900);
 });
 
-test("caption conversion fails closed for template-backed or future schemas", () => {
+test("caption insertion is idempotent when the same draft is processed twice", () => {
+  const source = {
+    version: 360000,
+    materials: { texts: [{ id: "caption-1", type: "subtitle", content: "Bonjour" }] },
+    tracks: [{ type: "text", segments: [{ material_id: "caption-1", target_timerange: { start: 0, duration: 1_000_000 } }] }],
+  };
+  const first = appendCapcutCaptionTrackData(source, { draftId: "draft-idempotent" });
+  const second = appendCapcutCaptionTrackData(first.data, { draftId: "draft-idempotent" });
+  assert.equal(first.created, true);
+  assert.equal(second.created, false);
+  assert.equal(second.idempotent, true);
+  assert.deepEqual(second.data, first.data);
+});
+
+test("caption insertion rejects a tampered generated track instead of trusting its name", () => {
+  const source = {
+    version: 360000,
+    materials: { texts: [{ id: "caption-1", type: "subtitle", content: "Bonjour" }] },
+    tracks: [{ type: "text", segments: [{ material_id: "caption-1", target_timerange: { start: 0, duration: 1_000_000 } }] }],
+  };
+  const first = appendCapcutCaptionTrackData(source, { draftId: "draft-audit" });
+  const tampered = structuredClone(first.data);
+  tampered.tracks.at(-1).segments[0].target_timerange.duration += 1;
+  assert.throws(() => appendCapcutCaptionTrackData(tampered, { draftId: "draft-audit" }), /texte ou le minutage source/i);
+});
+
+test("caption insertion accepts subtitle materials whose recognition marker was stripped", () => {
+  const source = {
+    version: 360000,
+    materials: {
+      texts: [
+        { id: "caption-without-task", type: "subtitle", recognize_task_id: "", recognize_text: "Bonjour", content: JSON.stringify({ text: "Bonjour" }), text_size: 30 },
+        { id: "ordinary-1", type: "text", content: JSON.stringify({ text: "Titre" }) },
+      ],
+    },
+    tracks: [{ type: "text", segments: [
+      { material_id: "caption-without-task", target_timerange: { start: 100, duration: 900 } },
+      { material_id: "ordinary-1", target_timerange: { start: 1200, duration: 500 } },
+    ] }],
+  };
+  const result = appendCapcutCaptionTrackData(source, { draftId: "draft-without-task" });
+  assert.equal(result.captionMaterialCount, 1);
+  assert.equal(result.captionSegmentCount, 1);
+  assert.equal(result.data.tracks.length, 2);
+  const generatedMaterial = result.data.materials.texts.find((material) => material.id === result.data.tracks.at(-1).segments[0].material_id);
+  assert.equal(generatedMaterial.type, "text");
+  assert.equal(generatedMaterial.recognize_task_id, "");
+  assert.equal(generatedMaterial.content, source.materials.texts[0].content);
+});
+
+test("caption insertion reads subtitle content supplied as an object", () => {
+  const source = {
+    version: 360000,
+    materials: { texts: [{ id: "caption-object", type: "subtitle", content: { text: "Objet lisible" } }] },
+    tracks: [{ type: "text", segments: [{ material_id: "caption-object", target_timerange: { start: 0, duration: 1_000_000 } }] }],
+  };
+  const result = appendCapcutCaptionTrackData(source, { draftId: "draft-object-content" });
+  assert.equal(result.captionSegmentCount, 1);
+  assert.equal(result.data.tracks.at(-1).segments.length, 1);
+});
+
+test("caption insertion fails closed for orphan captions or future schemas", () => {
   const templateBacked = {
     version: 360000,
     materials: { texts: [{ id: "caption-1", type: "subtitle", recognize_task_id: "task-1", content: "Texte" }] },
     tracks: [{ type: "text", segments: [{ material_id: "template-1", target_timerange: { start: 0, duration: 1_000_000 } }] }],
   };
-  const result = convertCapcutCaptionData(templateBacked);
+  const result = appendCapcutCaptionTrackData(templateBacked, { draftId: "template" });
+  assert.equal(result.created, false);
   assert.equal(result.captionMaterialCount, 0);
   assert.equal(result.captionSegmentCount, 0);
   assert.deepEqual(result.data, templateBacked);
-  assert.throws(() => convertCapcutCaptionData({ version: 999999, materials: {}, tracks: [] }), /Schéma CapCut 999999 non pris en charge/i);
+  assert.throws(() => appendCapcutCaptionTrackData({ version: 999999, materials: {}, tracks: [] }, { draftId: "future" }), /Schéma CapCut 999999 non pris en charge/i);
 });
 
-test("caption conversion route and UI are exposed as a protected-copy workflow", async () => {
+test("caption insertion route and UI target the linked project in place", async () => {
   const [service, server, api, component] = await Promise.all([
     readFile(new URL("../tools/capcut-caption-conversion-service.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/components/capcut-reuse-studio.tsx", import.meta.url), "utf8"),
   ]);
-  assert.match(service, /cloneSpeechCapcutProject/);
-  assert.match(service, /safeCopy: true/);
+  assert.match(service, /appendCapcutCaptionTrackData/);
+  assert.match(service, /sourceCaptionSegmentsHidden: true/);
+  assert.match(service, /existingTracksPreserved: true/);
+  assert.match(service, /sourceCaptionsPreserved: true/);
+  assert.doesNotMatch(service, /cloneSpeechCapcutProject/);
+  assert.doesNotMatch(service, /safeCopy: true/);
   assert.match(service, /mirrorsInSync: true/);
   assert.match(service, /CONVERSION_FIELDS/);
   assert.match(service, /SUPPORTED_SCHEMA/);
   assert.match(server, /capcutCaptionConversionApplyMatch/);
   assert.match(server, /appendCapcutControlHistory/);
   assert.match(api, /convertCapcutCaptions: builder\.mutation/);
-  assert.match(component, /source reste intacte/);
+  assert.match(api, /capcutCaptionConversionPreflight: builder\.query/);
+  assert.match(component, /anciennes légendes sont masquées/);
   assert.match(component, /changedFields\.join/);
-  assert.match(component, /Actualiser la bibliothèque/);
+  assert.match(component, /Piste vérifiée/);
 });
 
 test("the local conversion tool keeps the old manifest service private", async () => {
@@ -107,7 +183,7 @@ test("the local conversion tool keeps the old manifest service private", async (
   assert.match(server, /serveCapcutReuseManifest/);
   assert.match(server, /capcutReuseCaptionsMatch/);
   assert.doesNotMatch(component, /Légendes détectées|capcut-reuse-(?:elements|captions?)-card/);
-  assert.match(component, /Copier l’identifiant de la copie/);
+  assert.match(component, /Copier l’identifiant de la piste/);
   assert.match(component, /useConvertCapcutCaptionsMutation/);
   assert.doesNotMatch(component, /manifestUrl|captionsUrl|startCapcutExport|downloadUrl/);
 });
@@ -238,6 +314,25 @@ test("the plan identifies recognition-backed automatic captions as native-entitl
   const plan = buildCapcutExportPlan(data, { draftId: "captions", name: "captions" }, { resolution: "720p", quality: "standard" });
   assert.equal(plan.automaticCaptionCount, 1);
   assert.ok(plan.blockers.some((message) => /légende.*automatique.*reconnaissance/i.test(message)));
+});
+
+test("the reuse plan detects referenced subtitle text after CapCut strips recognition metadata", () => {
+  const data = {
+    version: 360000,
+    duration: 2_000_000,
+    fps: 30,
+    canvas_config: { width: 1080, height: 1920 },
+    materials: {
+      texts: [{ id: "caption-1", type: "subtitle", recognize_task_id: "", recognize_text: "salut", content: JSON.stringify({ text: "salut" }) }],
+    },
+    tracks: [{ type: "text", segments: [{ material_id: "caption-1", target_timerange: { start: 250_000, duration: 1_250_000 } }] }],
+  };
+  const plan = buildCapcutExportPlan(data, { draftId: "captions-without-task", name: "captions-without-task" }, { resolution: "720p", quality: "standard" });
+  assert.equal(plan.automaticCaptionCount, 1);
+  assert.equal(plan.textSegments[0].automaticCaption, true);
+  assert.equal(plan.textSegments[0].targetStart, 0.25);
+  assert.equal(plan.textSegments[0].targetDuration, 1.25);
+  assert.doesNotMatch(plan.blockers.join("\n"), /issues de la reconnaissance CapCut/i);
 });
 
 test("the free handoff keeps automatic-caption text and timing in a standard SRT", () => {

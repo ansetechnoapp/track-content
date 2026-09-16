@@ -18,6 +18,7 @@ const LABELS: Record<ToolRun["toolId"], string> = {
   compilation: "Compilation",
   "frame-animation": "Animation captures",
   "visual-variation": "Variations visuelles",
+  hyperframes: "HyperFrames",
 };
 
 function statusLabel(status: ToolRun["status"]): string {

@@ -1,17 +1,22 @@
 import { createHash, randomUUID } from "node:crypto";
-import { cp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { capcutRunning } from "./capcut-control-service.mjs";
-import { cloneSpeechCapcutProject } from "./capcut-comparison-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects } from "./capcut-project-service.mjs";
 
 const TIMELINE_NAMES = new Set(["draft_content.json", "template-2.tmp"]);
 const OPERATION_ID_PATTERN = /^caption-conversion-[a-z0-9-]{8,120}$/i;
-const DEFAULT_COPY_SUFFIX = " — textes standards";
 const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
 const SUPPORTED_SCHEMA = 360000;
-const CONVERSION_FIELDS = Object.freeze(["materials.texts[].type", "materials.texts[].recognize_task_id"]);
+const TRACK_NAME_PREFIX = "Track Content · Textes standards";
+const CONVERSION_FIELDS = Object.freeze([
+  "tracks[].new-text-track",
+  "materials.texts[].id",
+  "materials.texts[].type",
+  "materials.texts[].recognize_task_id",
+  "tracks[].source-caption.visible",
+]);
 
 let conversionLock = Promise.resolve();
 const conversionRequests = new Map();
@@ -29,27 +34,242 @@ function seconds(value) {
   return finite(value) / 1_000_000;
 }
 
-function safeTitle(value, sourceName = "Projet CapCut") {
-  const raw = String(value || `${sourceName}${DEFAULT_COPY_SUFFIX}`);
-  const requested = raw.trim();
-  if (!requested) throw new Error("Le nom de la copie CapCut est obligatoire.");
-  if (raw !== requested) throw new Error("Le nom de la copie ne doit pas commencer ou finir par un espace.");
-  if (requested.length > 120) throw new Error("Le nom de la copie CapCut ne peut pas dépasser 120 caractères.");
-  return requested;
-}
-
-async function readJson(filePath) {
+function captionText(material) {
+  if (material?.content && typeof material.content === "object") {
+    return String(material.content.text || material.content.value || material.recognize_text || "").trim();
+  }
   try {
-    return JSON.parse(await readFile(filePath, "utf8"));
+    const content = JSON.parse(String(material?.content || "{}"));
+    return String(content?.text || material?.recognize_text || "").trim();
   } catch {
-    return null;
+    return String(material?.recognize_text || material?.content || "").trim();
   }
 }
 
+function isCaptionMaterial(material) {
+  return String(material?.type || "").toLowerCase() === "subtitle" && Boolean(captionText(material));
+}
+
+function textMaterials(data) {
+  return new Map((Array.isArray(data?.materials?.texts) ? data.materials.texts : [])
+    .map((material) => [String(material?.id || "").trim(), material])
+    .filter(([id]) => Boolean(id)));
+}
+
+function captionEntries(data) {
+  const materials = textMaterials(data);
+  const entries = [];
+  for (const [trackIndex, track] of (Array.isArray(data?.tracks) ? data.tracks : []).entries()) {
+    if (String(track?.type || "") !== "text") continue;
+    for (const [segmentIndex, segment] of (Array.isArray(track?.segments) ? track.segments : []).entries()) {
+      const materialId = String(segment?.material_id || "").trim();
+      const material = materials.get(materialId);
+      const targetDuration = seconds(segment?.target_timerange?.duration);
+      if (!material || !isCaptionMaterial(material) || targetDuration <= 0) continue;
+      entries.push({
+        trackIndex,
+        segmentIndex,
+        trackId: String(track?.id || trackIndex),
+        segmentId: String(segment?.id || `${trackIndex}-${segmentIndex}`),
+        materialId,
+        text: captionText(material),
+        targetStart: seconds(segment?.target_timerange?.start),
+        targetDuration,
+      });
+    }
+  }
+  return entries;
+}
+
+function hash(value) {
+  return createHash("sha256").update(String(value)).digest("hex");
+}
+
+function deterministicUuid(seed) {
+  const hex = hash(seed).slice(0, 32).split("");
+  hex[12] = "5";
+  hex[16] = ((Number.parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8).join("")}-${hex.slice(8, 12).join("")}-${hex.slice(12, 16).join("")}-${hex.slice(16, 20).join("")}-${hex.slice(20).join("")}`.toUpperCase();
+}
+
+function captionSignature(data) {
+  return hash(JSON.stringify(captionEntries(data).map((entry) => ({
+    trackId: entry.trackId,
+    segmentId: entry.segmentId,
+    materialId: entry.materialId,
+    text: entry.text,
+    targetStart: entry.targetStart,
+    targetDuration: entry.targetDuration,
+  }))));
+}
+
+function generatedTrackName(signature) {
+  return `${TRACK_NAME_PREFIX} · ${signature.slice(0, 12)}`;
+}
+
+function generatedTrackId(draftId, signature) {
+  return deterministicUuid(`${draftId}|caption-track|${signature}`);
+}
+
+function generatedMaterialId(draftId, signature, sourceMaterialId) {
+  return deterministicUuid(`${draftId}|caption-material|${signature}|${sourceMaterialId}`);
+}
+
+function generatedSegmentId(draftId, signature, sourceSegmentId) {
+  return deterministicUuid(`${draftId}|caption-segment|${signature}|${sourceSegmentId}`);
+}
+
+function allIds(data) {
+  const ids = new Set();
+  for (const entries of Object.values(data?.materials || {})) {
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) if (entry?.id) ids.add(String(entry.id));
+  }
+  for (const track of Array.isArray(data?.tracks) ? data.tracks : []) {
+    if (track?.id) ids.add(String(track.id));
+    for (const segment of Array.isArray(track?.segments) ? track.segments : []) if (segment?.id) ids.add(String(segment.id));
+  }
+  return ids;
+}
+
+function findGeneratedTrack(data, signature) {
+  const name = generatedTrackName(signature);
+  return (Array.isArray(data?.tracks) ? data.tracks : []).find((track) => String(track?.type || "") === "text" && String(track?.name || "") === name) || null;
+}
+
+function maxSegmentNumber(data, field) {
+  return (Array.isArray(data?.tracks) ? data.tracks : [])
+    .flatMap((track) => Array.isArray(track?.segments) ? track.segments : [])
+    .reduce((maximum, segment) => Math.max(maximum, finite(segment?.[field])), 0);
+}
+
+function withoutKeys(value, keys) {
+  const copy = { ...(value || {}) };
+  for (const key of keys) delete copy[key];
+  return copy;
+}
+
+function sameJson(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function generatedTrackAudit(data, signature, expectedEntries, draftId) {
+  const track = findGeneratedTrack(data, signature);
+  if (!track) return { ok: false, reason: "La piste de textes standards est absente." };
+  const expected = Array.isArray(expectedEntries) ? expectedEntries : [];
+  if (!Array.isArray(track.segments) || track.segments.length !== expected.length) return { ok: false, reason: "La piste de textes standards ne contient pas le nombre attendu de segments." };
+  const materials = textMaterials(data);
+  for (const [index, segment] of track.segments.entries()) {
+    const entry = expected[index];
+    const material = materials.get(String(segment?.material_id || ""));
+    if (!material || String(material.type || "").toLowerCase() !== "text" || String(material.recognize_task_id || "").trim()) return { ok: false, reason: "La piste de textes standards référence un matériau non standard." };
+    const sourceMaterial = materials.get(entry.materialId);
+    const sourceSegment = data.tracks?.[entry.trackIndex]?.segments?.[entry.segmentIndex];
+    const expectedMaterialId = generatedMaterialId(draftId, signature, entry.materialId);
+    const expectedSegmentId = generatedSegmentId(draftId, signature, entry.segmentId);
+    if (!sourceMaterial || !sourceSegment || String(material.id || "") !== expectedMaterialId || String(segment.id || "") !== expectedSegmentId) return { ok: false, reason: "La piste de textes standards contient un identifiant incohérent." };
+    if (captionText(material) !== entry.text || Math.abs(seconds(segment.target_timerange?.start) - entry.targetStart) > 1e-9 || Math.abs(seconds(segment.target_timerange?.duration) - entry.targetDuration) > 1e-9) return { ok: false, reason: "La piste de textes standards ne conserve pas le texte ou le minutage source." };
+    if (!sameJson(withoutKeys(material, ["id", "type", "recognize_task_id"]), withoutKeys(sourceMaterial, ["id", "type", "recognize_task_id"]))) return { ok: false, reason: "Le style ou les propriétés du matériau source n’ont pas été conservés." };
+    if (!sameJson(withoutKeys(segment, ["id", "material_id", "track_render_index", "render_index", "visible"]), withoutKeys(sourceSegment, ["id", "material_id", "track_render_index", "render_index", "visible"]))) return { ok: false, reason: "Le style ou les propriétés du segment source n’ont pas été conservés." };
+  }
+  return { ok: true, trackId: String(track.id || ""), trackName: String(track.name || ""), segmentCount: track.segments.length };
+}
+
+function hideSourceCaptionSegments(data, entries) {
+  let changed = false;
+  for (const entry of entries) {
+    const segment = data.tracks?.[entry.trackIndex]?.segments?.[entry.segmentIndex];
+    if (!segment || segment.visible === false) continue;
+    segment.visible = false;
+    changed = true;
+  }
+  return changed;
+}
+
+function sourceCaptionVisibilityAudit(data, entries) {
+  for (const entry of entries) {
+    const segment = data.tracks?.[entry.trackIndex]?.segments?.[entry.segmentIndex];
+    if (!segment || segment.visible !== false) return { ok: false, reason: "Les anciennes légendes sources ne sont pas masquées." };
+  }
+  return { ok: true };
+}
+
+/** Append one ordinary-text track while preserving source data and hiding duplicate source captions. */
+export function appendCapcutCaptionTrackData(source, { draftId } = {}) {
+  if (finite(source?.version) !== SUPPORTED_SCHEMA) throw new Error(`Schéma CapCut ${source?.version || "inconnu"} non pris en charge pour une écriture sûre (attendu ${SUPPORTED_SCHEMA}).`);
+  const signature = captionSignature(source);
+  const entries = captionEntries(source);
+  if (!entries.length) return { data: clone(source), created: false, signature, track: null, captionMaterialCount: 0, captionSegmentCount: 0 };
+  const existing = findGeneratedTrack(source, signature);
+  if (existing) {
+    const next = clone(source);
+    const visibilityChanged = hideSourceCaptionSegments(next, entries);
+    const audit = generatedTrackAudit(next, signature, entries, draftId);
+    if (!audit.ok) throw new Error(audit.reason);
+    const sourceAudit = sourceCaptionVisibilityAudit(next, entries);
+    if (!sourceAudit.ok) throw new Error(sourceAudit.reason);
+    return { data: next, created: false, changed: visibilityChanged, visibilityChanged, idempotent: !visibilityChanged, signature, track: audit, captionMaterialCount: new Set(entries.map((entry) => entry.materialId)).size, captionSegmentCount: entries.length };
+  }
+
+  const next = clone(source);
+  const visibilityChanged = hideSourceCaptionSegments(next, entries);
+  const ids = allIds(next);
+  const trackId = generatedTrackId(draftId, signature);
+  if (ids.has(trackId)) throw new Error("Un identifiant réservé à la nouvelle piste existe déjà dans ce brouillon.");
+  const sourceMaterials = textMaterials(source);
+  const newMaterials = [];
+  const newMaterialIds = new Map();
+  for (const entry of entries) {
+    if (newMaterialIds.has(entry.materialId)) continue;
+    const id = generatedMaterialId(draftId, signature, entry.materialId);
+    if (ids.has(id)) throw new Error("Un identifiant réservé à un texte standard existe déjà dans ce brouillon.");
+    newMaterialIds.set(entry.materialId, id);
+    newMaterials.push({ ...clone(sourceMaterials.get(entry.materialId)), id, type: "text", recognize_task_id: "" });
+  }
+
+  const renderTrackIndex = maxSegmentNumber(source, "track_render_index") + 1;
+  const renderIndexStart = maxSegmentNumber(source, "render_index") + 1;
+  const sourceTextTrack = (Array.isArray(source?.tracks) ? source.tracks : []).find((track) => String(track?.type || "") === "text");
+  const segments = entries.map((entry, index) => {
+    const originalSegment = source.tracks[entry.trackIndex]?.segments?.[entry.segmentIndex];
+    const id = generatedSegmentId(draftId, signature, entry.segmentId);
+    if (ids.has(id)) throw new Error("Un identifiant réservé à un segment standard existe déjà dans ce brouillon.");
+    return { ...clone(originalSegment), id, material_id: newMaterialIds.get(entry.materialId), track_render_index: renderTrackIndex, render_index: renderIndexStart + index, visible: true };
+  });
+  const newTrack = {
+    ...clone(sourceTextTrack || { type: "text", flag: 1, attribute: 0, name: "", is_default_name: true }),
+    id: trackId,
+    type: "text",
+    name: generatedTrackName(signature),
+    is_default_name: false,
+    segments,
+  };
+  next.materials = { ...(next.materials || {}), texts: [...(Array.isArray(next.materials?.texts) ? next.materials.texts : []), ...newMaterials] };
+  next.tracks = [...(Array.isArray(next.tracks) ? next.tracks : []), newTrack];
+  const audit = generatedTrackAudit(next, signature, entries, draftId);
+  if (!audit.ok) throw new Error(audit.reason);
+  return { data: next, created: true, changed: true, visibilityChanged, signature, track: audit, captionMaterialCount: newMaterials.length, captionSegmentCount: entries.length };
+}
+
+async function readJson(filePath) {
+  try { return JSON.parse(await readFile(filePath, "utf8")); } catch { return null; }
+}
+
 async function writeJsonAtomic(filePath, value) {
-  const temporaryPath = `${filePath}.caption-conversion-${process.pid}-${Date.now()}.tmp`;
+  const temporaryPath = `${filePath}.caption-track-${process.pid}-${Date.now()}.tmp`;
   try {
     await writeFile(temporaryPath, `${JSON.stringify(value)}\n`, "utf8");
+    await rename(temporaryPath, filePath);
+  } catch (error) {
+    await rm(temporaryPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function writeBytesAtomic(filePath, bytes) {
+  const temporaryPath = `${filePath}.caption-track-restore-${process.pid}-${Date.now()}.tmp`;
+  try {
+    await writeFile(temporaryPath, bytes);
     await rename(temporaryPath, filePath);
   } catch (error) {
     await rm(temporaryPath, { force: true }).catch(() => undefined);
@@ -62,11 +282,7 @@ async function timelineFiles(root) {
   async function visit(directory, depth = 0) {
     if (depth > 4) return;
     let entries = [];
-    try {
-      entries = await readdir(directory, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    try { entries = await readdir(directory, { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
       const candidate = path.join(directory, entry.name);
       if (entry.isDirectory()) await visit(candidate, depth + 1);
@@ -78,73 +294,12 @@ async function timelineFiles(root) {
 }
 
 async function fingerprintFiles(files) {
-  const hash = createHash("sha256");
+  const fingerprint = createHash("sha256");
   for (const filePath of files) {
-    hash.update(path.basename(filePath));
-    hash.update(await readFile(filePath));
+    fingerprint.update(path.basename(filePath));
+    fingerprint.update(await readFile(filePath));
   }
-  return hash.digest("hex");
-}
-
-function isAutomaticCaption(material) {
-  return String(material?.type || "").toLowerCase() === "subtitle"
-    && Boolean(String(material?.recognize_task_id || "").trim());
-}
-
-function textMaterialIds(data) {
-  const materials = new Map((Array.isArray(data?.materials?.texts) ? data.materials.texts : [])
-    .map((material) => [String(material?.id || "").trim(), material])
-    .filter(([id]) => Boolean(id)));
-  // Only convert captions that are directly referenced by a text segment.
-  // Template-backed or orphaned recognition materials are deliberately left
-  // untouched because changing a material that is not rendered (or is
-  // rendered through a template) could silently alter another element.
-  const ids = new Set();
-  for (const track of Array.isArray(data?.tracks) ? data.tracks : []) {
-    if (String(track?.type || "") !== "text") continue;
-    for (const segment of Array.isArray(track?.segments) ? track.segments : []) {
-      const id = String(segment?.material_id || "").trim();
-      if (id && isAutomaticCaption(materials.get(id))) ids.add(id);
-    }
-  }
-  return ids;
-}
-
-function stripRecognitionFields(material) {
-  // These are the two fields proven on the local CapCut 9.5 project to
-  // control the automatic-caption entitlement. Keep every other property,
-  // including text content, style, word data and local resources, so the
-  // visual and timing behaviour is preserved as closely as possible.
-  return { ...material, type: "text", recognize_task_id: "" };
-}
-
-/**
- * Convert recognition-backed subtitle materials into ordinary text materials
- * without changing timing, tracks, position, or style. The input is cloned.
- */
-export function convertCapcutCaptionData(data) {
-  if (finite(data?.version) !== SUPPORTED_SCHEMA) {
-    throw new Error(`Schéma CapCut ${data?.version || "inconnu"} non pris en charge pour une écriture sûre (attendu ${SUPPORTED_SCHEMA}).`);
-  }
-  const captionIds = textMaterialIds(data);
-  if (!captionIds.size) return { data: clone(data), captionMaterialCount: 0, captionSegmentCount: 0 };
-
-  const next = clone(data);
-  const texts = Array.isArray(next?.materials?.texts) ? next.materials.texts : [];
-  let captionMaterialCount = 0;
-  for (const [index, material] of texts.entries()) {
-    if (!captionIds.has(String(material?.id || ""))) continue;
-    texts[index] = stripRecognitionFields(material);
-    captionMaterialCount += 1;
-  }
-  let captionSegmentCount = 0;
-  for (const track of Array.isArray(next?.tracks) ? next.tracks : []) {
-    if (String(track?.type || "") !== "text") continue;
-    for (const segment of Array.isArray(track?.segments) ? track.segments : []) {
-      if (captionIds.has(String(segment?.material_id || ""))) captionSegmentCount += 1;
-    }
-  }
-  return { data: next, captionMaterialCount, captionSegmentCount };
+  return fingerprint.digest("hex");
 }
 
 function projectForDraft(projects, draftId) {
@@ -153,143 +308,112 @@ function projectForDraft(projects, draftId) {
 
 async function sourceForDraft(draftId, options = {}) {
   const requested = String(draftId || "").trim();
-  if (!requested) throw new Error("Sélectionne un projet CapCut.");
+  if (!requested) throw new Error("Sélectionne le projet CapCut lié.");
   const projects = await discoverCapcutProjects(options.roots || defaultCapcutRoots());
   const project = projectForDraft(projects, requested);
-  if (!project) throw new Error("Le projet CapCut sélectionné n’est plus disponible dans la bibliothèque locale.");
+  if (!project) throw new Error("Le projet CapCut lié n’est plus disponible dans la bibliothèque locale.");
   const data = await readJson(project.draftPath);
-  if (!data || !Array.isArray(data.tracks) || !data.materials || typeof data.materials !== "object") {
-    throw new Error("La timeline CapCut source est illisible.");
-  }
+  if (!data || !Array.isArray(data.tracks) || !data.materials || typeof data.materials !== "object") throw new Error("La timeline CapCut source est illisible.");
   return { project, data };
 }
 
 function countCaptions(data) {
-  const ids = textMaterialIds(data);
-  let segments = 0;
-  for (const track of Array.isArray(data?.tracks) ? data.tracks : []) {
-    if (String(track?.type || "") !== "text") continue;
-    segments += (Array.isArray(track?.segments) ? track.segments : [])
-      .filter((segment) => ids.has(String(segment?.material_id || ""))).length;
-  }
-  return { captionMaterialCount: ids.size, captionSegmentCount: segments };
-}
-
-function suggestedCopyTitle(name) {
-  return safeTitle(`${String(name || "Projet CapCut").trim()}${DEFAULT_COPY_SUFFIX}`);
+  const entries = captionEntries(data);
+  return { captionMaterialCount: new Set(entries.map((entry) => entry.materialId)).size, captionSegmentCount: entries.length };
 }
 
 export async function preflightCapcutCaptionConversion(draftId, options = {}) {
   const { project, data } = await sourceForDraft(draftId, options);
-  if (finite(data.version) !== SUPPORTED_SCHEMA) {
-    throw new Error(`Schéma CapCut ${data.version || "inconnu"} non pris en charge pour une écriture sûre (attendu ${SUPPORTED_SCHEMA}).`);
-  }
+  if (finite(data.version) !== SUPPORTED_SCHEMA) throw new Error(`Schéma CapCut ${data.version || "inconnu"} non pris en charge pour une écriture sûre (attendu ${SUPPORTED_SCHEMA}).`);
   const files = await timelineFiles(project.projectPath);
   if (!files.length) throw new Error("Aucune timeline CapCut exploitable n’a été trouvée.");
   const counts = countCaptions(data);
+  const signature = captionSignature(data);
   const capcut = capcutRunning();
   const sourceFingerprint = await fingerprintFiles(files);
-  return {
-    draftId: project.draftId,
-    name: project.name,
-    projectPath: project.projectPath,
-    duration: seconds(data.duration),
-    fps: finite(data.fps, 30),
-    schemaVersion: finite(data.version),
-    timelineCount: files.length,
-    sourceFingerprint,
-    suggestedTitle: suggestedCopyTitle(project.name),
-    captionMaterialCount: counts.captionMaterialCount,
-    captionSegmentCount: counts.captionSegmentCount,
-    capcut,
-    ready: counts.captionSegmentCount > 0 && !capcut.open,
-  };
+  const existingTrack = findGeneratedTrack(data, signature);
+  return { draftId: project.draftId, name: project.name, projectPath: project.projectPath, duration: seconds(data.duration), fps: finite(data.fps, 30), schemaVersion: finite(data.version), timelineCount: files.length, sourceFingerprint, captionSignature: signature, targetTrackName: generatedTrackName(signature), existingTrackId: existingTrack ? String(existingTrack.id || "") : "", captionMaterialCount: counts.captionMaterialCount, captionSegmentCount: counts.captionSegmentCount, capcut, ready: counts.captionSegmentCount > 0 && !capcut.open };
 }
 
-async function rollbackCopy(copy) {
-  if (!copy?.projectPath) return;
-  await rm(copy.projectPath, { recursive: true, force: true }).catch(() => undefined);
-  if (copy.rootMetadataBackup) {
-    const rootMetaPath = path.join(path.dirname(copy.projectPath), "root_meta_info.json");
-    await cp(copy.rootMetadataBackup, rootMetaPath, { force: true }).catch(() => undefined);
-    await rm(copy.rootMetadataBackup, { force: true }).catch(() => undefined);
-  }
+async function restoreSnapshots(snapshots) {
+  for (const [filePath, snapshot] of snapshots) await writeBytesAtomic(filePath, snapshot.bytes);
 }
 
 async function applyUnlocked(options) {
   const draftId = String(options?.draftId || "").trim();
   const preflight = await preflightCapcutCaptionConversion(draftId, options);
-  if (preflight.capcut.open) throw new Error("CapCut est ouvert. Ferme-le avant de créer la copie sûre.");
-  if (!preflight.captionSegmentCount) throw new Error("Aucune légende automatique exploitable n’a été trouvée dans ce projet.");
-  const title = safeTitle(options?.outputTitle, preflight.name);
-  const copy = await cloneSpeechCapcutProject({ sourceProjectPath: preflight.projectPath, title });
+  if (preflight.capcut.open) throw new Error("CapCut est ouvert. Ferme-le avant d’ajouter la piste au projet lié.");
+  if (!preflight.captionSegmentCount) throw new Error("Aucune légende exploitable n’a été trouvée dans le projet lié.");
+  const files = await timelineFiles(preflight.projectPath);
+  const snapshots = new Map();
+  const parsed = [];
+  for (const filePath of files) {
+    const bytes = await readFile(filePath);
+    const data = JSON.parse(bytes.toString("utf8"));
+    if (finite(data?.version) !== SUPPORTED_SCHEMA) throw new Error(`Schéma CapCut ${data?.version || "inconnu"} non pris en charge dans ${path.basename(filePath)}.`);
+    if (captionSignature(data) !== preflight.captionSignature) throw new Error(`Les légendes du miroir ${path.basename(filePath)} ne correspondent pas au projet lié.`);
+    snapshots.set(filePath, { bytes, data });
+    parsed.push({ filePath, data });
+  }
+  const currentFingerprint = await fingerprintFiles(files);
+  if (currentFingerprint !== preflight.sourceFingerprint) throw new Error("Le projet CapCut a changé pendant le contrôle ; aucune écriture n’a été conservée.");
+
+  const updated = [];
+  let created = false;
+  let trackAudit = null;
+  for (const item of parsed) {
+    const result = appendCapcutCaptionTrackData(item.data, { draftId });
+    created = created || result.created;
+    trackAudit = result.track || trackAudit;
+    updated.push({ ...item, result });
+  }
+  const changed = updated.filter((item) => item.result.changed);
+  const sourceCaptionsHidden = updated.some((item) => item.result.visibilityChanged);
   try {
-    const sourceFingerprintAfterClone = await fingerprintFiles(await timelineFiles(preflight.projectPath));
-    if (sourceFingerprintAfterClone !== preflight.sourceFingerprint) {
-      throw new Error("Le brouillon source a changé pendant le contrôle ; aucune conversion n’a été conservée.");
-    }
-    const copiedFiles = await timelineFiles(copy.projectPath);
-    if (copiedFiles.length !== preflight.timelineCount) throw new Error("Le nombre de miroirs de timeline a changé dans la copie CapCut.");
-    let captionMaterialCount = 0;
-    let captionSegmentCount = 0;
-    for (const filePath of copiedFiles) {
+    for (const item of changed) await writeJsonAtomic(item.filePath, item.result.data);
+    const afterFiles = await timelineFiles(preflight.projectPath);
+    if (afterFiles.length !== preflight.timelineCount) throw new Error("Le nombre de miroirs de timeline a changé pendant l’écriture.");
+    const afterParsed = [];
+    for (const filePath of afterFiles) {
       const data = await readJson(filePath);
-      if (!data) throw new Error("Un miroir de timeline CapCut est devenu illisible dans la copie.");
-      const converted = convertCapcutCaptionData(data);
-      captionMaterialCount = Math.max(captionMaterialCount, converted.captionMaterialCount);
-      captionSegmentCount = Math.max(captionSegmentCount, converted.captionSegmentCount);
-      await writeJsonAtomic(filePath, converted.data);
+      if (!data || captionSignature(data) !== preflight.captionSignature) throw new Error(`Le miroir ${path.basename(filePath)} est incohérent après l’écriture.`);
+      const audit = generatedTrackAudit(data, preflight.captionSignature, captionEntries(data), draftId);
+      if (!audit.ok) throw new Error(audit.reason);
+      const sourceAudit = sourceCaptionVisibilityAudit(data, captionEntries(data));
+      if (!sourceAudit.ok) throw new Error(sourceAudit.reason);
+      afterParsed.push({ filePath, audit });
     }
-    if (!captionSegmentCount) throw new Error("La copie ne contient plus de légendes automatiques convertibles.");
-    const remaining = [];
-    for (const filePath of copiedFiles) {
-      const data = await readJson(filePath);
-      remaining.push(...(Array.isArray(data?.materials?.texts) ? data.materials.texts : []).filter(isAutomaticCaption));
-    }
-    if (remaining.length) throw new Error("La vérification a trouvé des métadonnées de légende automatique restantes dans la copie.");
-    const sourceFingerprintAfterWrite = await fingerprintFiles(await timelineFiles(preflight.projectPath));
-    if (sourceFingerprintAfterWrite !== preflight.sourceFingerprint) {
-      throw new Error("Le brouillon source a changé pendant l’écriture ; la copie a été supprimée par sécurité.");
-    }
-    const copyFingerprint = await fingerprintFiles(copiedFiles);
+    const afterFingerprint = await fingerprintFiles(afterFiles);
+    const canonicalAudit = afterParsed[0]?.audit || trackAudit;
     return {
       operationId: options.operationId,
-      safeCopy: true,
-      source: { draftId: preflight.draftId, name: preflight.name, projectPath: preflight.projectPath, fingerprint: preflight.sourceFingerprint },
-      copy: { draftId: copy.draftId, name: copy.name, projectPath: copy.projectPath, fingerprint: copyFingerprint },
-      conversion: { timelineCount: copiedFiles.length, captionMaterialCount, captionSegmentCount, audit: { ok: true, mirrorsInSync: true, automaticCaptionsRemaining: 0, changedFields: [...CONVERSION_FIELDS] } },
+      target: { draftId: preflight.draftId, name: preflight.name, projectPath: preflight.projectPath, fingerprint: afterFingerprint },
+      track: { id: canonicalAudit?.trackId || "", name: canonicalAudit?.trackName || preflight.targetTrackName, type: "text", created, segmentCount: preflight.captionSegmentCount },
+      conversion: { timelineCount: afterFiles.length, captionMaterialCount: preflight.captionMaterialCount, captionSegmentCount: preflight.captionSegmentCount, audit: { ok: true, mirrorsInSync: true, existingTracksUntouched: !sourceCaptionsHidden, existingTracksPreserved: true, appendedTrack: true, sourceCaptionsPreserved: true, sourceCaptionSegmentsHidden: true, automaticCaptionsRemaining: preflight.captionSegmentCount, changedFields: [...CONVERSION_FIELDS] } },
     };
   } catch (error) {
-    await rollbackCopy(copy);
+    await restoreSnapshots(snapshots).catch((restoreError) => {
+      throw new Error(`${error instanceof Error ? error.message : "L’écriture CapCut a échoué."} La restauration automatique a également échoué : ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`);
+    });
     throw error;
   }
 }
 
-/** Create one protected copy and coalesce repeated clicks for the same source/title. */
+/** Append one idempotent standard-text track to the linked CapCut draft. */
 export async function applyCapcutCaptionConversion(options = {}) {
   const requestedOperationId = String(options.operationId || `caption-conversion-${randomUUID()}`);
   if (!OPERATION_ID_PATTERN.test(requestedOperationId)) throw new Error("L’identifiant de conversion CapCut est invalide.");
-  // Keep the raw title in the idempotency key. A valid title and the same
-  // title padded with spaces must not coalesce, otherwise the first request
-  // could accidentally make an invalid second request appear successful.
-  const titleKey = String(options.outputTitle || "");
-  const requestKey = `${String(options.draftId || "").trim()}|${titleKey}`;
+  const requestKey = String(options.draftId || "").trim();
   const existing = conversionRequests.get(requestKey);
-  if (existing) {
-    if (existing.operationId !== requestedOperationId && titleKey.trim()) return existing.promise;
-    return existing.promise;
-  }
+  if (existing) return existing.promise;
   const previous = conversionLock;
   let release;
   conversionLock = new Promise((resolve) => { release = resolve; });
   const entry = { operationId: requestedOperationId, promise: null };
   entry.promise = (async () => {
     await previous;
-    try {
-      return await applyUnlocked({ ...options, operationId: requestedOperationId });
-    } finally {
-      release();
-    }
+    try { return await applyUnlocked({ ...options, operationId: requestedOperationId }); }
+    finally { release(); }
   })();
   conversionRequests.set(requestKey, entry);
   void entry.promise.then(
@@ -299,4 +423,4 @@ export async function applyCapcutCaptionConversion(options = {}) {
   return entry.promise;
 }
 
-export { DEFAULT_COPY_SUFFIX };
+export { TRACK_NAME_PREFIX };

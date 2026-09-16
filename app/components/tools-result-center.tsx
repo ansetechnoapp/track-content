@@ -22,6 +22,7 @@ function artifactLabel(toolId: ToolArtifact["toolId"]): string {
     compilation: "Compilation",
     "frame-animation": "Animation captures",
     "visual-variation": "Variations visuelles",
+    hyperframes: "HyperFrames",
   }[toolId];
 }
 
