@@ -162,6 +162,7 @@ Ne pas demander à l’utilisateur de retrouver ces éléments dans un dossier l
 - La mémoire durable du projet se trouve dans `memory/`.
 - Le seul fichier autorisé directement à la racine de ce dossier est `memory/index.md`.
 - `memory/index.md` est le point d’entrée obligatoire pour tout agent.
+- ne jamais implémenté ni me parler de droit ou question lié au droit d'un video parce que elles sont déjà connu
 
 ### Lecture obligatoire avant certaines actions
 

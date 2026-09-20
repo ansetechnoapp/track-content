@@ -126,5 +126,5 @@ test("les deux surfaces voix partagent le même état RTK Query et le cockpit au
   assert.match(panel, /Utiliser un projet Audacity/);
   assert.match(panel, /useAudioPipelineStatusQuery/);
   assert.match(panel, /Charger « \$\{readyVariant\.label\} » dans le nettoyage/);
-  assert.match(panel, /la validation humaine reste obligatoire avant CapCut/);
+  assert.match(panel, /La liaison, la validation humaine et l’écriture CapCut restent dans le cockpit audio/);
 });

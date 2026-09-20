@@ -40,7 +40,7 @@ function formatDb(value: number | null | undefined): string {
 
 export default function AudioPipelineWorkspace({ studioProjectId, studioProjectTitle, linkedCapcutDraftId, audacityLink, onAudacityLinkChanged }: AudioPipelineWorkspaceProps) {
   const { data: health } = useAudacityHealthQuery();
-  const { data: projects = [], error: projectsError } = useAudacityProjectsQuery();
+  const { data: projects = [], error: projectsError, isFetching: projectsFetching, refetch: refetchProjects } = useAudacityProjectsQuery();
   const [preflight] = useAudacityLinkPreflightMutation();
   const [configureWatcher] = useConfigureAudacityWatcherMutation();
   const [approveRun] = useApproveAudioPipelineRunMutation();
@@ -65,6 +65,7 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
     { skip: !selectedProjectPath },
   );
   const tracks = useMemo(() => linkedProjectInfo?.tracks || [], [linkedProjectInfo]);
+  const projectsEmpty = !projectsError && !projectsFetching && projects.length === 0;
   const gatewayError = projectsError
     ? "La passerelle Audacity est indisponible. Vérifie que le serveur local est démarré."
     : projectInfoError
@@ -194,12 +195,15 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
         <span className={`ccs-inline-state ${watcher?.watcherEnabled ? "ready" : ""}`}>{watcher?.watcherEnabled ? "SURVEILLANCE ACTIVE" : "NON LIÉ"}</span></div>
       <div className="ccs-tts-body">
         <div className="ccs-tts-text-column">
-          <label className="ccs-field-label" htmlFor="audacity-project-select">Projet Audacity (.aup3)</label>
-          <select id="audacity-project-select" className="ccs-text-input" value={selectedProjectPath} onChange={(event) => setSelectedProjectPath(event.target.value)}>
-            <option value="">Sélectionner un projet détecté…</option>
-            {projects.map((project) => <option key={project.projectPath} value={project.projectPath}>{project.title} · {new Date(project.modifiedAt).toLocaleString("fr-FR")}</option>)}
-          </select>
+          {!projectsEmpty ? <>
+            <label className="ccs-field-label" htmlFor="audacity-project-select">Projet Audacity (.aup3)</label>
+            <select id="audacity-project-select" className="ccs-text-input" value={selectedProjectPath} onChange={(event) => setSelectedProjectPath(event.target.value)}>
+              <option value="">Sélectionner un projet détecté…</option>
+              {projects.map((project) => <option key={project.projectPath} value={project.projectPath}>{project.title} · {new Date(project.modifiedAt).toLocaleString("fr-FR")}</option>)}
+            </select>
+          </> : null}
           {gatewayError ? <small className="ccs-field-note">{gatewayError}</small> : null}
+          {projectsEmpty ? <p className="ccs-audacity-empty" role="status"><strong>Aucun projet .aup3 détecté</strong> La détection n’a rien trouvé sous Documents. Dans Audacity, ouvre (ou crée) ton projet puis enregistre-le une fois avec <em>Fichier → Enregistrer le projet</em> en le nommant exactement « {studioProjectTitle} » : il apparaîtra ici. <button type="button" onClick={() => void refetchProjects()}>Relancer la détection</button></p> : null}
           {audacityLink ? <small className="ccs-field-note">Lié : {audacityLink.title} · {audacityLink.appVersion} · piste « {audacityLink.selectedTrackName || "?"} »</small> : null}
         </div>
         <div className="ccs-tts-options">
@@ -208,7 +212,7 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
             <option value="">Sélectionner une piste…</option>
             {tracks.map((track) => <option key={track.trackId} value={track.trackId}>{track.name} ({track.endSeconds.toFixed(1)} s)</option>)}
           </select>
-          <small className="ccs-field-note">Piste sélectionnée : « {selectedTrackName || "aucune"} » · Version détectée : {health?.detectedVersion || health?.error || "aucune"} · {health?.running ? "Audacity ouvert" : "Audacity fermé"} · pipe {health?.scriptPipeAvailable ? "disponible" : "indisponible (active mod-script-pipe)"}</small>
+          <small className="ccs-field-note">Piste sélectionnée : « {selectedTrackName || "aucune"} » · Version : {health?.detectedVersion || (health?.installations?.length ? health.installations.map((install) => install.label).join(", ") : "aucune installation détectée")} · {health?.running ? "Audacity ouvert" : "Audacity fermé"} · pipe {health?.scriptPipeAvailable ? "disponible" : "indisponible (active mod-script-pipe)"}</small>
         </div>
         <div className="ccs-tts-generate-row">
           <button className="ccs-primary-button ccs-tts-full-button" type="button" onClick={() => void linkProject()} disabled={linkBusy || !studioProjectTitle}>{linkBusy ? "Liaison en cours…" : "Lier et surveiller ce projet"}<span>→</span></button>

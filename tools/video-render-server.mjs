@@ -13,6 +13,7 @@ import { pipeline } from "node:stream/promises";
 import ffmpegStatic from "ffmpeg-static";
 import { createContactSheets } from "./contact-sheet-service.mjs";
 import { handleToolArtifacts } from "./tool-artifact-service.mjs";
+import { handleAgentScripts } from "./agent-script-runner.mjs";
 import { runLocalCommand } from "./local-process.mjs";
 import { applyLocalCors, isAllowedOrigin, localCorsHeaders } from "./local-security.mjs";
 import { handleMotionRender, logMotionRenderRejection, motionRequestId } from "./remotion-render-service.mjs";
@@ -247,6 +248,7 @@ async function serveLocalComparisonSource(request, response) {
 
 const server = createServer(async (request, response) => {
   if (await serveLocalComparisonSource(request, response)) return;
+  if (await handleAgentScripts(request, response)) return;
   if (await handleToolArtifacts(request, response)) return;
   if (await handleProductionMedia(request,response)) return;
   if (!isAllowedOrigin(request.headers)) {

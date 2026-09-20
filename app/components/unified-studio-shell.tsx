@@ -59,6 +59,7 @@ const loadVisualVariationStudio = () => import("./visual-variation-studio");
 const loadCapCutCompilationBuilder = () => import("./capcut-compilation-builder");
 const loadHyperFramesWorkspace = () => import("./hyperframes-workspace");
 const loadVectorizeWorkspace = () => import("./vectorize-workspace");
+const loadAgentScriptManager = () => import("./agent-script-manager");
 
 const ContentThoughtTreeV3 = dynamic(loadContentThoughtTreeV3, { ssr: false, loading: StudioModuleLoading });
 const IdeaDraftsInbox = dynamic(loadIdeaDraftsInbox, { ssr: false, loading: StudioModuleLoading });
@@ -80,6 +81,7 @@ const VisualVariationStudio = dynamic(loadVisualVariationStudio, { ssr: false, l
 const CapCutCompilationBuilder = dynamic(loadCapCutCompilationBuilder, { ssr: false, loading: StudioModuleLoading });
 const HyperFramesWorkspace = dynamic(loadHyperFramesWorkspace, { ssr: false, loading: StudioModuleLoading });
 const VectorizeWorkspace = dynamic(loadVectorizeWorkspace, { ssr: false, loading: StudioModuleLoading });
+const AgentScriptManager = dynamic(loadAgentScriptManager, { ssr: false, loading: StudioModuleLoading });
 
 type EnvironmentMeta = {
   label: string;
@@ -158,6 +160,7 @@ const TOOL_OPTIONS: Array<{ key: StudioTool; label: string; detail: string }> = 
   { key: "compilation", label: "Compilation rapide", detail: "Assembler plusieurs plans avec un template réutilisable" },
   { key: "hyperframes", label: "HyperFrames", detail: "Créer et contrôler une composition HTML vidéo locale" },
   { key: "vectorize", label: "Vectoriser une illustration", detail: "Image plate → SVG groupé → animation 5 s → MP4" },
+  { key: "scripts", label: "Scripts agents", detail: "Tâches, workflows et templates exécutés localement" },
 ];
 
 function isToolsDashboardSearch(search: URLSearchParams): boolean {
@@ -334,7 +337,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     return workspace === "tools" ? undefined : projects.find((item) => !item.archivedAt);
   }, [route.projectId, projects, workspace]);
   const requestedProjectMissing = hydrated && workspace !== "tools" && Boolean(route.projectId) && !activeProject;
-    const toolsProject = workspace === "tools" && activeProject && (route.tool === "hyperframes" || route.tool === "vectorize" || !activeCapCutLinkRequirementError(activeProject)) ? activeProject : undefined;
+    const toolsProject = workspace === "tools" && activeProject && (route.tool === "hyperframes" || route.tool === "vectorize" || route.tool === "scripts" || !activeCapCutLinkRequirementError(activeProject)) ? activeProject : undefined;
   const staleToolsProject = workspace === "tools" && Boolean(route.projectId) && !toolsProject;
   const activeProjectForWorkspace = workspace === "tools" ? toolsProject : activeProject;
   const activeProjectId = requestedProjectMissing ? "" : activeProjectForWorkspace?.projectId || (workspace === "tools" ? "" : route.projectId);
@@ -720,7 +723,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
       case "captures":
         return <VideoCapture key={`captures:${activeProjectId}`} projectId={activeProjectId} linkedDraftId={currentLinkedDraftId} initialCapcutMediaId={route.capcutMediaId} onNavigateCapcutMedia={navigateToCapcutMedia} embedded />;
       case "voice":
-        return <VoicePolishPanel key={`voice:${activeProjectId}`} embedded studioProjectId={activeProjectId} studioProjectTitle={activeProject?.title || ""} linkedCapcutDraftId={currentLinkedDraftId} onReplaceCapcutDraft={replaceCapcutDraft} />;
+        return <VoicePolishPanel key={`voice:${activeProjectId}`} embedded studioProjectId={activeProjectId} studioProjectTitle={activeProject?.title || ""} linkedCapcutDraftId={currentLinkedDraftId} onReplaceCapcutDraft={replaceCapcutDraft} onOpenAudioCockpit={() => navigate({ environment: "tools", tool: "audio" })} />;
       case "audio":
         return <AudioPipelineWorkspace
           key={`audio:${activeProjectId}`}
@@ -839,6 +842,8 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
           projectTitle={activeProject?.title || "Dossier vidéo actif"}
           linkedDraftId={currentLinkedDraftId}
         />;
+      case "scripts":
+        return <AgentScriptManager key={`scripts:${activeProjectId}`} projectId={activeProjectId} />;
       default:
         return renderProjectRequired();
     }
@@ -848,7 +853,8 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     const linkedDraftId = activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || "";
     const hyperFramesTool = route.tool === "hyperframes";
     const vectorizeTool = route.tool === "vectorize";
-    if (!activeProjectId || !activeProject || (!hyperFramesTool && !vectorizeTool && !linkedDraftId)) return renderProjectRequired();
+    const scriptsTool = route.tool === "scripts";
+    if (!activeProjectId || !activeProject || (!hyperFramesTool && !vectorizeTool && !scriptsTool && !linkedDraftId)) return renderProjectRequired();
     const toolContext: ToolContext = {
       projectId: activeProjectId,
       draftId: linkedDraftId,
@@ -858,7 +864,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     return <div className="studio-tool-environments"><section key={route.tool} className="studio-tool-environment is-active">
       <div className="tools-scope-banner">
         <div><span>CONTEXTE EXPLICITE</span><strong>{contextLabel}</strong></div>
-        <div><span>{hyperFramesTool || vectorizeTool ? "OUTIL LOCAL" : "DOSSIER VIDÉO · CAPCUT"}</span><small>{hyperFramesTool ? "Rendu HyperFrames local · liaison CapCut facultative" : vectorizeTool ? "Vectorisation locale · liaison CapCut facultative" : `${draftLabel} · liaison obligatoire`}</small></div>
+        <div><span>{hyperFramesTool || vectorizeTool || scriptsTool ? "OUTIL LOCAL" : "DOSSIER VIDÉO · CAPCUT"}</span><small>{hyperFramesTool ? "Rendu HyperFrames local · liaison CapCut facultative" : vectorizeTool ? "Vectorisation locale · liaison CapCut facultative" : scriptsTool ? "Registre déclaré · exécution terminal sans shell arbitraire" : `${draftLabel} · liaison obligatoire`}</small></div>
       </div>
       <StudioToolHeader>{renderTool(route.tool)}</StudioToolHeader>
     </section></div>;
@@ -872,6 +878,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
       { label: "Construire", detail: "Préparer une structure sans remplacer CapCut.", keys: ["comparison", "motion", "dynamic-text", "quiz-video", "frame-animation"] },
       { label: "Différencier", detail: "Identifier les médias réutilisés et produire des variantes locales.", keys: ["visual-variation"] },
       { label: "Assembler", detail: "Créer vite une première version réutilisable.", keys: ["compilation", "hyperframes", "vectorize"] },
+      { label: "Orchestrer", detail: "Donner aux agents des tâches et workflows reproductibles.", keys: ["scripts"] },
       { label: "Contrôler CapCut", detail: "Auditer, sécuriser et documenter un brouillon.", keys: ["capcut", "reuse"] },
     ];
     return (
@@ -891,7 +898,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
         {hasProject ? <>
           <div className="tools-dashboard-actions" aria-label="Actions rapides">
             <button type="button" className="tools-dashboard-primary-action" onClick={() => navigate({ environment: "tools", tool: "captures" })}><span aria-hidden="true">▣</span><span><strong>Analyser un nouveau rush</strong><small>Captures visuelles et brief éditorial</small></span><b aria-hidden="true">→</b></button>
-            <button type="button" className="tools-dashboard-secondary-action" onClick={() => navigate({ environment: "tools", tool: "capcut" })}><span aria-hidden="true">◇</span><span><strong>Ouvrir un brouillon CapCut</strong><small>Audit local et garde-fous d’écriture</small></span><b aria-hidden="true">→</b></button>
+            <button type="button" className="tools-dashboard-secondary-action" onClick={() => navigate({ environment: "tools", tool: "scripts" })}><span aria-hidden="true">⌘</span><span><strong>Orchestrer avec des scripts</strong><small>Tâches, workflows et templates agent</small></span><b aria-hidden="true">→</b></button>
           </div>
           <div className="tools-dashboard-panels">
             <ToolsHealthPanel />

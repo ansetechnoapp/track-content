@@ -1,0 +1,151 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import type { AgentScriptRun, AgentScriptType } from "../domain/agent-scripts";
+import { useAgentScriptsQuery, useCancelAgentScriptMutation, useStartAgentScriptMutation } from "../store/api";
+
+const TYPE_LABELS: Record<AgentScriptType, string> = {
+  task: "Tâche précise",
+  workflow: "Workflow",
+  template: "Template",
+  utility: "Utilitaire",
+};
+
+const STATUS_LABELS: Record<AgentScriptRun["status"], string> = {
+  queued: "En attente",
+  running: "En cours",
+  completed: "Terminé",
+  failed: "Échec",
+  cancelled: "Annulé",
+};
+
+function runStatus(run: AgentScriptRun | undefined): string {
+  return run ? STATUS_LABELS[run.status] : "Aucune exécution";
+}
+
+function typeIcon(type: AgentScriptType): string {
+  return { task: "↗", workflow: "◎", template: "◇", utility: "⌘" }[type];
+}
+
+function errorMessage(error: unknown): string {
+  if (error && typeof error === "object" && "data" in error) {
+    const data = (error as { data?: { error?: string } }).data;
+    if (data?.error) return data.error;
+  }
+  return error instanceof Error ? error.message : "Le script n’a pas pu être lancé.";
+}
+
+export default function AgentScriptManager({ projectId }: { projectId: string }) {
+  const { data, isFetching, refetch } = useAgentScriptsQuery({ projectId }, { pollingInterval: 2000, refetchOnFocus: true });
+  const [startScript, startState] = useStartAgentScriptMutation();
+  const [cancelScript, cancelState] = useCancelAgentScriptMutation();
+  const [selectedId, setSelectedId] = useState("video.preflight");
+  const [filter, setFilter] = useState<AgentScriptType | "all">("all");
+  const [inputsByScript, setInputsByScript] = useState<Record<string, Record<string, string>>>({});
+  const [dryRun, setDryRun] = useState(false);
+  const [message, setMessage] = useState("");
+
+  const scripts = useMemo(() => data?.scripts || [], [data?.scripts]);
+  const runs = useMemo(() => data?.runs || [], [data?.runs]);
+  const filteredScripts = useMemo(
+    () => scripts.filter((script) => filter === "all" || script.type === filter),
+    [filter, scripts],
+  );
+  const selected = scripts.find((script) => script.id === selectedId) || filteredScripts[0] || scripts[0];
+  const selectedRuns = useMemo(
+    () => runs.filter((run) => run.scriptId === selected?.id).slice(0, 3),
+    [runs, selected?.id],
+  );
+  const latestRun = selectedRuns[0];
+  const activeRun = runs.find((run) => run.status === "queued" || run.status === "running");
+
+  const inputs = selected ? inputsByScript[selected.id] || {} : {};
+
+  async function launch(planOnly = false) {
+    if (!selected) return;
+    setMessage("");
+    try {
+      await startScript({ projectId, scriptId: selected.id, inputs, dryRun: planOnly || dryRun || selected.type === "template" }).unwrap();
+      setMessage(planOnly || dryRun || selected.type === "template" ? "Plan enregistré dans le journal." : "Script lancé. Le journal se met à jour automatiquement.");
+      await refetch();
+    } catch (error) {
+      setMessage(errorMessage(error));
+    }
+  }
+
+  async function cancel() {
+    if (!activeRun) return;
+    try {
+      await cancelScript({ projectId, runId: activeRun.runId }).unwrap();
+      setMessage("Annulation demandée.");
+      await refetch();
+    } catch (error) {
+      setMessage(errorMessage(error));
+    }
+  }
+
+  return (
+    <section className="agent-script-manager" aria-labelledby="agent-script-manager-title">
+      <header className="agent-script-manager-header">
+        <div>
+          <span className="agent-script-eyebrow">REGISTRE LOCAL · AGENTS VIDÉO · 0 €</span>
+          <h1 id="agent-script-manager-title">Gestionnaire de scripts</h1>
+          <p>Les agents choisissent une tâche déclarée, préparent un plan puis l’exécutent dans le terminal local. Les workflows restent séquentiels et chaque sortie est journalisée.</p>
+        </div>
+        <div className="agent-script-manager-stats" aria-label="Statistiques du registre">
+          <strong>{scripts.length}<small>scripts</small></strong>
+          <strong>{scripts.filter((script) => script.type === "workflow").length}<small>workflows</small></strong>
+          <strong>{runs.length}<small>runs</small></strong>
+        </div>
+      </header>
+
+      <div className="agent-script-manager-layout">
+        <div className="agent-script-catalog">
+          <div className="agent-script-toolbar">
+            <div className="agent-script-filters" aria-label="Filtrer les scripts">
+              {(["all", "task", "workflow", "template", "utility"] as const).map((value) => (
+                <button key={value} type="button" className={filter === value ? "is-active" : ""} onClick={() => setFilter(value)}>
+                  {value === "all" ? "Tous" : TYPE_LABELS[value]}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="agent-script-refresh" onClick={() => void refetch()} disabled={isFetching}>{isFetching ? "Lecture…" : "Actualiser"}</button>
+          </div>
+          <div className="agent-script-list" role="listbox" aria-label="Scripts disponibles">
+            {filteredScripts.map((script) => {
+              const run = runs.find((candidate) => candidate.scriptId === script.id);
+              return <button
+                type="button"
+                role="option"
+                aria-selected={selected?.id === script.id}
+                className={`agent-script-card ${selected?.id === script.id ? "is-selected" : ""}`}
+                key={script.id}
+                onClick={() => setSelectedId(script.id)}
+              >
+                <span className="agent-script-card-icon" aria-hidden="true">{typeIcon(script.type)}</span>
+                <span className="agent-script-card-copy"><small>{script.family} · {TYPE_LABELS[script.type]}</small><strong>{script.name}</strong><span>{script.description}</span></span>
+                <span className={`agent-script-card-status ${run ? "is-" + run.status : ""}`}>{run ? STATUS_LABELS[run.status] : "Prêt"}</span>
+              </button>;
+            })}
+          </div>
+        </div>
+
+        {selected ? <aside className="agent-script-inspector" aria-labelledby="agent-script-inspector-title">
+          <div className="agent-script-inspector-heading"><div><span>{TYPE_LABELS[selected.type]} · {selected.family}</span><h2 id="agent-script-inspector-title">{selected.name}</h2></div><span className={`agent-script-risk is-${selected.risk}`}>{selected.risk === "read" ? "Lecture seule" : selected.risk === "write" ? "Écriture" : "Rendu"}</span></div>
+          <p className="agent-script-description">{selected.description}</p>
+          <div className="agent-script-meta"><span><small>Rôle agent</small><strong>{selected.agentRole}</strong></span><span><small>Entrée</small><strong>{selected.entrypoint}</strong></span><span><small>Durée estimée</small><strong>{selected.estimatedDurationSeconds}s</strong></span></div>
+
+          <div className="agent-script-inspector-block"><span className="agent-script-block-label">COMMANDE RÉSOLUE PAR LE REGISTRE</span>{selected.commandPreview ? <code>{selected.commandPreview}</code> : null}{selected.steps.length ? <ol className="agent-script-steps">{selected.steps.map((step, index) => <li key={step.scriptId}><i>{String(index + 1).padStart(2, "0")}</i><span>{step.label}<small>{step.scriptId}</small></span></li>)}</ol> : null}</div>
+
+          {selected.inputs.length ? <div className="agent-script-inputs"><span className="agent-script-block-label">ENTRÉES DU SCRIPT</span>{selected.inputs.map((definition) => <label key={definition.id}><span>{definition.label}{definition.required ? " *" : ""}</span><input type={definition.type === "path" ? "text" : "text"} value={inputs[definition.id] || ""} placeholder={definition.placeholder} onChange={(event) => setInputsByScript((current) => ({ ...current, [selected.id]: { ...(current[selected.id] || {}), [definition.id]: event.target.value } }))} /><small>{definition.description || (definition.type === "path" ? "Chemin local, aucun copier-coller shell." : "Valeur transmise comme argument isolé.")}</small></label>)}</div> : null}
+
+          <div className="agent-script-outputs"><span className="agent-script-block-label">SORTIES ATTENDUES</span><div>{selected.outputs.map((output) => <span key={output}>✓ {output}</span>)}</div></div>
+          <div className="agent-script-actions"><label className="agent-script-dry-run"><input type="checkbox" checked={dryRun} onChange={(event) => setDryRun(event.target.checked)} /> Prévisualiser sans exécuter</label><div><button type="button" className="agent-script-plan" onClick={() => void launch(true)} disabled={Boolean(activeRun) || startState.isLoading}>{startState.isLoading ? "Préparation…" : "Préparer le plan"}</button><button type="button" className="agent-script-run-button" onClick={() => void launch(false)} disabled={Boolean(activeRun) || startState.isLoading || selected.type === "template"}>{startState.isLoading ? "Lancement…" : "Lancer le script"}</button>{activeRun ? <button type="button" className="agent-script-cancel" onClick={() => void cancel()} disabled={cancelState.isLoading}>{cancelState.isLoading ? "Annulation…" : "Arrêter"}</button> : null}</div></div>
+          {message ? <p className="agent-script-message" role="status">{message}</p> : null}
+
+          <div className="agent-script-log-panel"><div><span className="agent-script-block-label">DERNIÈRE EXÉCUTION</span><strong>{runStatus(latestRun)}</strong></div>{latestRun ? <><div className="agent-script-progress">{latestRun.steps.map((step) => <span className={`is-${step.status}`} key={step.stepId} title={step.label} />)}</div><pre>{latestRun.logs.slice(-12).map((line) => `[${line.stream}] ${line.message}`).join("\n") || "En attente du premier journal…"}</pre></> : <p>Aucune exécution pour ce script. Le plan et les logs restent séparés par projet.</p>}</div>
+        </aside> : <div className="agent-script-empty">Aucun script dans ce filtre.</div>}
+      </div>
+    </section>
+  );
+}

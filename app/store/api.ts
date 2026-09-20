@@ -10,6 +10,7 @@ import type { TrackChannelResponse } from "../features/tracking/api-client";
 import type { ChannelAuditResponse } from "../features/insights/api-client";
 import type { ReferenceComparison } from "../features/niches/niche-api";
 import type { ToolArtifact } from "../domain/tools-workspace";
+import type { AgentScriptCatalogResponse, AgentScriptRun } from "../domain/agent-scripts";
 import type { ContentOrigin } from "../domain/content-production";
 import type { DynamicTextDraft, DynamicTextTemplate } from "../domain/dynamic-text";
 import type { QuizVideoDraft, QuizVideoTemplate } from "../domain/quiz-video";
@@ -46,6 +47,7 @@ export const appApi = createApi({
     "NicheComparison",
     "ToolsArtifacts",
     "ToolsHealth",
+    "AgentScripts",
   ],
   endpoints: (builder) => ({
     trackChannel: builder.mutation<TrackChannelResponse, string>({
@@ -282,6 +284,41 @@ export const appApi = createApi({
             { type: "ToolsArtifacts" as const, id: "LIST:" + arg.projectId },
           ]
         : [{ type: "ToolsArtifacts" as const, id: "LIST:" + arg.projectId }],
+    }),
+    agentScripts: builder.query<AgentScriptCatalogResponse, { projectId: string }>({
+      query: ({ projectId }) => ({
+        url: "api/agent-scripts?projectId=" + encodeURIComponent(projectId),
+        cache: "no-store",
+      }),
+      transformResponse: (payload: Partial<AgentScriptCatalogResponse>) => ({
+        scripts: Array.isArray(payload.scripts) ? payload.scripts : [],
+        runs: Array.isArray(payload.runs) ? payload.runs : [],
+      }),
+      providesTags: (_result, _error, arg) => [{ type: "AgentScripts", id: "LIST:" + arg.projectId }],
+    }),
+    startAgentScript: builder.mutation<AgentScriptRun, {
+      projectId: string;
+      scriptId: string;
+      inputs?: Record<string, string>;
+      dryRun?: boolean;
+    }>({
+      query: ({ projectId, ...body }) => ({
+        url: "api/agent-scripts?projectId=" + encodeURIComponent(projectId),
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+      transformResponse: (payload: { run: AgentScriptRun }) => payload.run,
+      invalidatesTags: (_result, _error, arg) => [{ type: "AgentScripts", id: "LIST:" + arg.projectId }],
+    }),
+    cancelAgentScript: builder.mutation<AgentScriptRun, { projectId: string; runId: string }>({
+      query: ({ projectId, runId }) => ({
+        url: "api/agent-scripts/runs/" + encodeURIComponent(runId) + "?projectId=" + encodeURIComponent(projectId),
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      }),
+      transformResponse: (payload: { run: AgentScriptRun }) => payload.run,
+      invalidatesTags: (_result, _error, arg) => [{ type: "AgentScripts", id: "LIST:" + arg.projectId }],
     }),
     createToolsArtifact: builder.mutation<ToolArtifact, {
       projectId: string;
@@ -583,6 +620,9 @@ export const {
   useCapcutReuseReportQuery,
   useToolsArtifactsQuery,
   useCreateToolsArtifactMutation,
+  useAgentScriptsQuery,
+  useStartAgentScriptMutation,
+  useCancelAgentScriptMutation,
   useRenderDynamicTextMutation,
   useRenderQuizVideoMutation,
   useToolsHealthQuery,

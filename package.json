@@ -26,6 +26,7 @@
     "studio:prepare": "node tools/studio-prepare.mjs",
     "studio:render": "node tools/studio-render.mjs",
     "voice:polish": "node tools/voice-polish.mjs",
+    "agent:scripts": "node tools/agent-script-manager.mjs",
     "capcut:adapters": "python tools/capcut_split.py adapters",
     "capcut:preflight": "python tools/capcut_split.py preflight",
     "capcut:inspect": "python tools/capcut_split.py inspect",

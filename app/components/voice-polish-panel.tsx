@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { createToolRun } from "../domain/tools-workspace";
+import { AUDIO_PIPELINE_STATE_LABELS } from "../domain/audacity-pipeline";
 import { useAudioPipelineStatusQuery, useCreateToolsArtifactMutation } from "../store/api";
 import { useAppDispatch } from "../store/hooks";
 import { toolRunUpserted } from "../store/tools-slice";
@@ -104,6 +105,7 @@ type VoicePolishPanelProps = {
   studioProjectTitle?: string;
   linkedCapcutDraftId?: string;
   onReplaceCapcutDraft?: (previousDraftId: string, nextDraftId: string, label: string, projectPath?: string) => Promise<void>;
+  onOpenAudioCockpit?: () => void;
 };
 
 const SPEECH_SERVER = "http://127.0.0.1:8789";
@@ -148,7 +150,7 @@ function formatTtsSetting(value: number, unit: string) {
   return `${value > 0 ? "+" : ""}${value} ${unit}`;
 }
 
-export default function VoicePolishPanel({ embedded = false, studioProjectId = "", studioProjectTitle = "", linkedCapcutDraftId = "", onReplaceCapcutDraft }: VoicePolishPanelProps = {}) {
+export default function VoicePolishPanel({ embedded = false, studioProjectId = "", studioProjectTitle = "", linkedCapcutDraftId = "", onReplaceCapcutDraft, onOpenAudioCockpit }: VoicePolishPanelProps = {}) {
   const dispatch = useAppDispatch();
   const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const [flow, setFlow] = useState<VoiceFlow>("choose");
@@ -710,11 +712,18 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
       <div className="ccs-voice-route-grid">
         <button type="button" className="ccs-voice-route-card" onClick={chooseGenerate}><span className="ccs-voice-route-icon">✦</span><span><strong>Générer une voix</strong><small>Voix générée depuis un texte, avec choix de la langue et du timbre.</small></span><span className="ccs-voice-route-arrow">→</span></button>
         <button type="button" className="ccs-voice-route-card" onClick={chooseImport}><span className="ccs-voice-route-icon">↥</span><span><strong>Importer ma voix</strong><small>Ma voix existante à nettoyer localement avant de l’utiliser.</small></span><span className="ccs-voice-route-arrow">→</span></button>
-        <button type="button" className="ccs-voice-route-card" onClick={chooseAudacity}><span className="ccs-voice-route-icon">◉</span><span><strong>Utiliser un projet Audacity</strong><small>Suivre une prise du projet .aup3 lié dans le cockpit audio complet.</small></span><span className="ccs-voice-route-arrow">→</span></button>
+        <button type="button" className="ccs-voice-route-card" onClick={chooseAudacity}><span className="ccs-voice-route-icon">◉</span><span><strong>Utiliser un projet Audacity</strong><small>Charger une prise déjà traitée par le pipeline, ou rejoindre le cockpit audio.</small></span><span className="ccs-voice-route-arrow">→</span></button>
       </div>
       <p className="ccs-voice-chooser-note"><strong>Parcours possible :</strong> générer une voix maintenant, importer un fichier, ou suivre le projet Audacity lié dans le cockpit audio. Une seule source à la fois.</p>
     </section> : null}
-    {flow === "audacity" ? <AudacitySourcePanel studioProjectId={studioProjectId} studioProjectTitle={studioProjectTitle} linkedCapcutDraftId={linkedCapcutDraftId} onBack={returnToChoice} onFileReady={(nextFile) => { replaceVoiceFile(nextFile); setSource("recorded"); setFlow("polish"); setMessage("Variante Audacity chargée : poursuis le nettoyage ci-dessous ou retourne au cockpit audio pour la validation."); }} /> : null}
+    {flow === "audacity" ? <AudacitySourcePanel
+      studioProjectId={studioProjectId}
+      studioProjectTitle={studioProjectTitle}
+      linkedCapcutDraftId={linkedCapcutDraftId}
+      onBack={returnToChoice}
+      onOpenAudioCockpit={onOpenAudioCockpit}
+      onFileReady={(nextFile) => { replaceVoiceFile(nextFile); setSource("recorded"); setFlow("polish"); setMessage("Variante Audacity chargée : poursuis le nettoyage ci-dessous ou retourne au cockpit audio pour la validation."); }}
+    /> : null}
     {flow === "generate" ? <>
     <div className="ccs-voice-step-heading"><div><span>ÉTAPE 2</span><strong>Générer la voix</strong><small>Crée d’abord la narration. Le nettoyage viendra ensuite, si tu le demandes.</small></div><button type="button" className="ccs-secondary-button" onClick={returnToChoice}>Changer de parcours</button></div>
     <section className="ccs-tts-card" aria-labelledby="ccs-tts-title">
@@ -815,19 +824,21 @@ function ttsEntryKey(entry: TtsBatchEntry): string {
 const PROFILE_CARD_STATUS_LABEL: Record<TtsBatchStatus, string> = { processing: "GÉNÉRATION…", ready: "PRÊTE", error: "ÉCHEC" };
 
 /**
- * Source « Utiliser un projet Audacity » du parcours voix : sélection du
- * projet .aup3 lié, aperçu de la dernière prise traitée et transfert d'une
- * variante vers l'étape de nettoyage. Les mêmes jobs et variantes que le
- * cockpit /tools?tool=audio sont réutilisés via la même API locale.
+ * Source « Utiliser un projet Audacity » du parcours voix : aperçu de la
+ * dernière prise traitée par le pipeline, transfert d'une variante vers
+ * l'étape de nettoyage et raccourci vers le cockpit audio pour la liaison,
+ * la validation humaine et l'écriture CapCut. Les mêmes jobs et variantes
+ * que le cockpit /tools?tool=audio sont réutilisés via la même API locale.
  */
-function AudacitySourcePanel({ studioProjectId, studioProjectTitle, linkedCapcutDraftId, onBack, onFileReady }: {
+function AudacitySourcePanel({ studioProjectId, studioProjectTitle, linkedCapcutDraftId, onBack, onFileReady, onOpenAudioCockpit }: {
   studioProjectId: string;
   studioProjectTitle: string;
   linkedCapcutDraftId: string;
   onBack: () => void;
   onFileReady: (file: File) => void;
+  onOpenAudioCockpit?: () => void;
 }) {
-  const { data: status } = useAudioPipelineStatusQuery(
+  const { data: status, isLoading: statusLoading } = useAudioPipelineStatusQuery(
     { projectId: studioProjectId },
     { skip: !studioProjectId, pollingInterval: 5000 },
   );
@@ -836,6 +847,8 @@ function AudacitySourcePanel({ studioProjectId, studioProjectTitle, linkedCapcut
   const latestRun = status?.runs?.[0] || null;
   const readyVariant = latestRun?.variants.find((variant) => variant.state === "ready") || null;
   const watcher = status?.watcher || null;
+  const pipelineStateLabel = latestRun ? AUDIO_PIPELINE_STATE_LABELS[latestRun.state] || latestRun.state : "";
+  const capcutWritten = latestRun?.state === "verified";
 
   async function loadVariantIntoPolish(runId: string, profile: string, fileName: string) {
     setBusy(true);
@@ -853,16 +866,44 @@ function AudacitySourcePanel({ studioProjectId, studioProjectTitle, linkedCapcut
   }
 
   return <section className="ccs-tts-card" aria-labelledby="audacity-source-title">
-    <div className="ccs-tts-heading"><div><p className="ccs-eyebrow">SOURCE · PROJET AUDACITY</p><h2 id="audacity-source-title">Prise du projet Audacity lié</h2><p>Le même projet, les mêmes jobs et les mêmes variantes que le cockpit audio complet : la validation humaine reste obligatoire avant CapCut.</p></div><button type="button" className="ccs-secondary-button" onClick={onBack}>Changer de parcours</button></div>
-    {studioProjectTitle ? <small className="ccs-field-note">Projet Studio : {studioProjectTitle} · liaison CapCut : {linkedCapcutDraftId || "aucune"}</small> : <small className="ccs-field-note">Sélectionne d’abord un projet Studio actif.</small>}
-    {watcher?.watcherEnabled ? <small className="ccs-field-note">Surveillance active : {watcher.title} · {watcher.appVersion} · piste « {watcher.selectedTrackName || "?"} »</small> : <small className="ccs-field-note">Aucune surveillance active. Lie le projet .aup3 depuis le cockpit audio (/tools?tool=audio).</small>}
-    {latestRun ? <div className="ccs-tts-text-audit">
-      <strong>Dernière prise : {latestRun.take.durationSeconds.toFixed(1)} s sur « {latestRun.selectedTrackName} » · {latestRun.state}</strong>
-      {readyVariant ? <div className="ccs-profile-card-actions">
-        <button className="ccs-profile-card-step" type="button" disabled={busy} onClick={() => void loadVariantIntoPolish(latestRun.runId, readyVariant.profile, readyVariant.fileName)}>{busy ? "Chargement…" : `Charger « ${readyVariant.label} » dans le nettoyage`}<span>→</span></button>
-      </div> : <small className="ccs-field-note">Aucune variante prête pour le moment.</small>}
-    </div> : <small className="ccs-field-note">Aucune prise traitée. Enregistre dans Audacity, la surveillance déclenchera le pipeline automatiquement.</small>}
-    {panelMessage ? <p className={`ccs-tts-message ${""}`} role="alert">{panelMessage}</p> : null}
+    <div className="ccs-tts-heading">
+      <div>
+        <p className="ccs-eyebrow">SOURCE · PRISE AUDACITY</p>
+        <h2 id="audacity-source-title">Charger une prise Audacity déjà traitée</h2>
+        <p>Ce panneau réutilise le pipeline audio du cockpit : il montre la dernière prise traitée et charge une variante dans le nettoyage. La liaison, la validation humaine et l’écriture CapCut restent dans le cockpit audio.</p>
+      </div>
+      <div className="ccs-audacity-source-actions">
+        {latestRun ? <span className={`ccs-inline-state ${capcutWritten ? "ready" : latestRun.state === "failed" ? "error" : "creating"}`}>{pipelineStateLabel.toUpperCase()}</span> : null}
+        <button type="button" className="ccs-secondary-button" onClick={onBack}>Changer de parcours</button>
+      </div>
+    </div>
+    <div className="ccs-tts-body ccs-audacity-source-body">
+      <div className="ccs-audacity-source-status">
+        <span className="ccs-field-label">Projet surveillé</span>
+        {watcher?.watcherEnabled ? <>
+          <p className="ccs-audacity-source-strong">{watcher.title}</p>
+          <small className="ccs-field-note">{watcher.appVersion} · piste « {watcher.selectedTrackName || "?"} » · {watcher.projectPath}</small>
+        </> : <p className="ccs-audacity-source-strong">Aucune surveillance active</p>}
+        {!watcher?.watcherEnabled ? <>{onOpenAudioCockpit ? <button type="button" className="ccs-audacity-source-cockpit" onClick={onOpenAudioCockpit}>Lier le projet .aup3 dans le cockpit audio<span aria-hidden="true">→</span></button> : <small className="ccs-field-note">Lie le projet .aup3 depuis le cockpit audio (/tools?tool=audio).</small>}</> : null}
+        <small className="ccs-field-note">Projet Studio : {studioProjectTitle || "aucun"} · liaison CapCut : {linkedCapcutDraftId || "aucune"}</small>
+      </div>
+      <div className="ccs-audacity-source-take">
+        <span className="ccs-field-label">Dernière prise traitée</span>
+        {statusLoading ? <p className="ccs-audacity-source-strong">Lecture de l’état du pipeline…</p>
+          : latestRun ? <>
+            <p className="ccs-audacity-source-strong">{latestRun.take.durationSeconds.toFixed(1)} s · piste « {latestRun.selectedTrackName} »</p>
+            <small className="ccs-field-note">État du pipeline : {pipelineStateLabel} · prise {latestRun.takeId.slice(0, 13)}</small>
+            {readyVariant ? <div className="ccs-profile-card-actions">
+              <button className="ccs-profile-card-step" type="button" disabled={busy} onClick={() => void loadVariantIntoPolish(latestRun.runId, readyVariant.profile, readyVariant.fileName)}>{busy ? "Chargement…" : `Charger « ${readyVariant.label} » dans le nettoyage`}<span>→</span></button>
+              {onOpenAudioCockpit ? <button className="ccs-audacity-source-cockpit" type="button" onClick={onOpenAudioCockpit}>Comparer les 3 variantes dans le cockpit audio<span aria-hidden="true">→</span></button> : null}
+            </div> : <small className="ccs-field-note">Aucune variante prête pour cette prise. Suis l’avancement dans le cockpit audio.</small>}
+            {capcutWritten && latestRun.capcut?.draftId ? <small className="ccs-field-note ccs-audacity-source-written">✓ Écrite dans CapCut ({latestRun.capcut.variantProfile || "variante validée"}) · {latestRun.capcut.appliedAt ? new Date(latestRun.capcut.appliedAt).toLocaleString("fr-FR") : "date inconnue"}</small> : null}
+          </>
+          : <p className="ccs-audacity-source-strong">Aucune prise traitée pour ce projet</p>}
+        {!latestRun && !statusLoading ? <small className="ccs-field-note">Enregistre une prise dans Audacity : la surveillance déclenche automatiquement le pipeline (3 variantes + transcription). Ce panneau se mettra à jour tout seul.</small> : null}
+      </div>
+    </div>
+    {panelMessage ? <p className="ccs-tts-message is-error" role="alert">{panelMessage}</p> : null}
   </section>;
 }
 

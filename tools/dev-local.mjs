@@ -67,6 +67,23 @@ async function stopExistingAppServer() {
   }
 }
 
+// Un serveur laissé par une session précédente peut dater d'avant le code actuel :
+// il répond à /health mais ignore les routes ajoutées depuis (ex. Audacity).
+// On exige donc une preuve que l'instance répond avec le code d'aujourd'hui.
+async function localServiceIsCurrent(port, route, requiredString) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}${route}`, { signal: controller.signal, cache: "no-store" });
+    if (!response.ok) return false;
+    return (await response.text()).includes(requiredString);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function httpServiceIsAvailable(port, pathname, requireReady = false) {
   const controller = new AbortController();
   // Le endpoint /health vérifie plusieurs exécutables locaux (Whisper,
@@ -113,10 +130,15 @@ async function waitForService(check, timeoutMs = 30000) {
 
 await stopExistingAppServer();
 
+const speechCurrent = await localServiceIsCurrent(speechPort, "/api/audio-pipeline/status", "\"concurrencyLimit\"");
 const rendererAlreadyAvailable = await httpServiceIsAvailable(videoPort, "/health", true);
-const speechAlreadyAvailable = await httpServiceIsAvailable(speechPort, "/health", true);
+const speechAlreadyAvailable = await httpServiceIsAvailable(speechPort, "/health", true) && speechCurrent;
 const rendererPortOccupied = !rendererAlreadyAvailable && await localPortIsOccupied(videoPort);
 const speechPortOccupied = !speechAlreadyAvailable && await localPortIsOccupied(speechPort);
+if (speechPortOccupied && !speechCurrent) {
+  console.error(`[speech-remove] le port ${speechPort} est occupé par une instance obsolète du serveur local (elle ne répond pas avec le code actuel). Arrête ce processus puis relance : « netstat -ano | findstr :${speechPort} » puis « taskkill /PID <pid> ».`);
+  process.exit(1);
+}
 const serviceEnv = {
   ...process.env,
   TRACK_ALLOWED_ORIGINS: process.env.TRACK_ALLOWED_ORIGINS || `http://localhost:${appPort},http://127.0.0.1:${appPort}`,

@@ -56,8 +56,10 @@ async function aup3Stats(projectPath) {
 export function detectAudacityInstallations() {
   const candidates = [
     { version: "4.x", label: "Audacity 4", paths: [
-      process.env.AUDACITY_4_BIN || "C:\\Program Files\\Audacity 4\\bin\\audacity.exe",
+      process.env.AUDACITY_4_BIN || "C:\\Program Files\\Audacity 4\\bin\\Audacity4.exe",
+      "C:\\Program Files\\Audacity 4\\bin\\audacity.exe",
       "C:\\Program Files\\Audacity 4\\Audacity.exe",
+      "C:\\Program Files\\Audacity\\bin\\Audacity4.exe",
     ] },
     { version: "3.7.x", label: "Audacity 3.7", paths: [
       process.env.AUDACITY_3_BIN || "",
@@ -78,7 +80,9 @@ function audacityRunning() {
   if (process.platform !== "win32") return { open: false, detectable: false };
   const result = spawnSync("tasklist", ["/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true, timeout: 5000 });
   const lines = String(result.stdout || "").split(/\r?\n/).filter(Boolean);
-  const processes = lines.filter((line) => /"?audacity(?:\.exe)"?/i.test(line)).map((line) => line.split(",")[0].replaceAll('"', "")).filter(Boolean);
+  const processes = lines
+    .map((line) => (line.split(",")[0] || "").replaceAll('"', "").trim())
+    .filter((name) => /audacity/i.test(name));
   return { open: processes.length > 0, processes, detectable: !result.error };
 }
 

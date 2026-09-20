@@ -21,7 +21,8 @@ export type StudioTool =
   | "visual-variation"
   | "compilation"
   | "hyperframes"
-  | "vectorize";
+  | "vectorize"
+  | "scripts";
 
 export type StudioWorkspace = "content" | "tools";
 
@@ -75,6 +76,7 @@ const tools = new Set<StudioTool>([
   "compilation",
   "hyperframes",
   "vectorize",
+  "scripts",
 ]);
 const views = new Set<StudioView>(["cockpit", "matrix", "validation"]);
 
