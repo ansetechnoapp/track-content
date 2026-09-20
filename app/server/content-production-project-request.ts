@@ -1,5 +1,5 @@
 import { ProductionError } from "../domain/production-workflow.ts";
-import { activeCapCutLinkRequirementError, capCutDraftLinkInvariantError, parseContentProductionProject, type ContentProductionProject } from "../domain/content-production.ts";
+import { activeCapCutLinkRequirementError, audacityLinkInvariantError, capCutDraftLinkInvariantError, parseContentProductionProject, type ContentProductionProject } from "../domain/content-production.ts";
 
 export class ContentProductionRequestError extends ProductionError {
   constructor(message = "Projet de production invalide.") {
@@ -16,6 +16,8 @@ export function readContentProductionProjectBody(value: unknown): ContentProduct
   const rawProject = (value as { project?: unknown }).project;
   const invariantError = capCutDraftLinkInvariantError(rawProject);
   if (invariantError) throw new ProductionError(invariantError, 409);
+  const audacityInvariantError = audacityLinkInvariantError(rawProject);
+  if (audacityInvariantError) throw new ProductionError(audacityInvariantError, 409);
   const project = parseContentProductionProject(rawProject);
   if (!project) throw new ContentProductionRequestError();
   const activeLinkError = activeCapCutLinkRequirementError(project);

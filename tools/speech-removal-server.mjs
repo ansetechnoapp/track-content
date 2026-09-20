@@ -45,6 +45,24 @@ import {
   preflightCapcutExport,
   startCapcutExport,
 } from "./capcut-export-service.mjs";
+import {
+  audacityAdapterFor,
+  discoverAudacityProjects,
+  preflightAudacityLink,
+  probeAudacityCapabilities,
+  readAudacityProjectWithGuard,
+} from "./audacity-gateway.mjs";
+import {
+  approveAudacityRun,
+  configureAudacityWatcher,
+  getAudacityRun,
+  hydrateAudacityPipeline,
+  listAudacityRunFiles,
+  pipelineEventBus,
+  pipelineStatus,
+  readAudacityRunFile,
+} from "./audacity-pipeline-service.mjs";
+import { applyAudacityRunToCapcut } from "./audacity-capcut-apply.mjs";
 
 const PORT = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
 const MAX_INPUT_BYTES = 250 * 1024 * 1024;
@@ -376,6 +394,159 @@ function capcutExportMigrationResponse() {
     error: "L’export MP4 CapCut a été retiré. Utilisez le rapport de réutilisation, le manifeste JSON ou le SRT.",
     code: "CAPCUT_REUSE_REQUIRED",
   }, { status: 410 });
+}
+
+// ——— Passerelle Audacity + pipeline audio —————————————————————————————————
+
+async function audacityHealth() {
+  try {
+    const status = await probeAudacityCapabilities();
+    return Response.json({ ready: true, service: "audacity", ...status });
+  } catch (error) {
+    return Response.json({ ready: false, service: "audacity", error: error instanceof Error ? error.message : "Audacity indisponible." }, { status: 200 });
+  }
+}
+
+async function audacityProjects() {
+  const extraRoots = [process.env.AUDACITY_EXTRA_PROJECTS_DIR || ""].filter(Boolean);
+  const projects = await discoverAudacityProjects(extraRoots);
+  return Response.json({ projects });
+}
+
+async function audacityProjectInfo(projectId, requestUrl) {
+  const projectPath = requestUrl.searchParams.get("projectPath") || "";
+  const adapterVersion = requestUrl.searchParams.get("appVersion") || "3.7.x";
+  const expectedFingerprint = requestUrl.searchParams.get("fingerprint") || "";
+  if (!projectPath) throw new HttpError("Un chemin de projet .aup3 est requis.", 400);
+  const info = await readAudacityProjectWithGuard({ projectPath, expectedFingerprint, adapterVersion });
+  return Response.json({ project: info });
+}
+
+async function audacityLinkPreflight(request) {
+  let payload;
+  try { payload = await request.json(); } catch { throw new HttpError("Requête de préflight invalide.", 400); }
+  const projectPath = String(payload?.projectPath || "").trim();
+  const title = String(payload?.title || "").trim();
+  if (!projectPath || !title) throw new HttpError("Le chemin .aup3 et le titre Studio exact sont requis.", 400);
+  const preflight = await preflightAudacityLink({ projectPath, expectedTitle: title, expectedFingerprint: String(payload?.fingerprint || ""), adapterVersion: String(payload?.appVersion || "3.7.x") });
+  return Response.json(preflight);
+}
+
+async function audacityExport(request) {
+  let payload;
+  try { payload = await request.json(); } catch { throw new HttpError("Requête d'export invalide.", 400); }
+  const projectPath = String(payload?.projectPath || "").trim();
+  const takeId = String(payload?.takeId || "manual").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 60) || "manual";
+  const format = payload?.format === "flac" ? "flac" : "wav";
+  if (!projectPath) throw new HttpError("Un chemin de projet .aup3 est requis.", 400);
+  const adapter = audacityAdapterFor(String(payload?.appVersion || "3.7.x"));
+  const outputDirectory = path.join(process.cwd(), "work", "audacity-pipeline", String(payload?.projectId || "manuel").replace(/[^a-zA-Z0-9-]/g, ""), takeId, "exports");
+  await mkdir(outputDirectory, { recursive: true });
+  const outputPath = path.join(outputDirectory, `selection-${Date.now()}.${format}`);
+  const result = await adapter.exportSelection({ projectPath, outputPath, trackName: String(payload?.trackName || ""), format });
+  return Response.json({ export: result });
+}
+
+async function audacityWatcherCreate(request) {
+  let payload;
+  try { payload = await request.json(); } catch { throw new HttpError("Requête de surveillance invalide.", 400); }
+  const watcher = await configureAudacityWatcher({
+    projectId: String(payload?.projectId || ""),
+    projectPath: String(payload?.projectPath || ""),
+    title: String(payload?.title || ""),
+    fingerprint: String(payload?.fingerprint || ""),
+    appVersion: String(payload?.appVersion || "3.7.x"),
+    selectedTrackId: String(payload?.selectedTrackId || ""),
+    selectedTrackName: String(payload?.selectedTrackName || ""),
+    watcherEnabled: payload?.watcherEnabled === undefined ? true : Boolean(payload.watcherEnabled),
+    snapshot: payload?.snapshot || null,
+  });
+  return Response.json({ watcher }, { status: 201 });
+}
+
+async function audioPipelineStatus(requestUrl) {
+  const projectId = requestUrl.searchParams.get("projectId") || "";
+  return Response.json(pipelineStatus(projectId));
+}
+
+async function audioPipelineEvents(request) {
+  const projectId = requestUrl(request).searchParams.get("projectId") || "";
+  const encoder = new TextEncoder();
+  const bus = pipelineEventBus();
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (event) => {
+        try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); } catch { /* flux fermé */ }
+      };
+      send({ type: "connected", projectId, at: new Date().toISOString() });
+      const listener = (event) => {
+        if (projectId && event.projectId !== projectId) return;
+        send(event);
+      };
+      bus.on("event", listener);
+      const closeTimer = setTimeout(() => {
+        bus.off("event", listener);
+        try { controller.close(); } catch { /* déjà fermé */ }
+      }, 10 * 60 * 1000);
+      closeTimer.unref?.();
+    },
+  });
+  return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" } });
+}
+
+function requestUrl(request) {
+  return new URL(request.url || "http://127.0.0.1/", "http://127.0.0.1");
+}
+
+async function audioPipelineApprove(request, runId) {
+  let payload;
+  try { payload = await request.json(); } catch { payload = {}; }
+  const run = await approveAudacityRun(decodeURIComponent(runId), {
+    variantProfile: payload?.variantProfile ? String(payload.variantProfile) : null,
+    audioApproved: Boolean(payload?.audioApproved),
+    transcriptionApproved: Boolean(payload?.transcriptionApproved),
+  });
+  return Response.json({ run });
+}
+
+async function audioPipelineCapcutApply(request, runId) {
+  let payload;
+  try { payload = await request.json(); } catch { throw new HttpError("Requête d'écriture CapCut invalide.", 400); }
+  const result = await applyAudacityRunToCapcut({
+    runId: decodeURIComponent(runId),
+    projectId: String(payload?.projectId || ""),
+    title: String(payload?.title || ""),
+    draftId: String(payload?.draftId || ""),
+    variantProfile: String(payload?.variantProfile || ""),
+  });
+  return Response.json({ result });
+}
+
+async function audioPipelineRunFile(runId, kind, request) {
+  const resolved = readAudacityRunFile(decodeURIComponent(runId), decodeURIComponent(kind));
+  if (!resolved) throw new HttpError("Fichier du run introuvable.", 404);
+  const stats = await stat(resolved.file);
+  const download = new URL(request.url || "http://127.0.0.1/", "http://127.0.0.1").searchParams.get("download") === "1";
+  const headers = {
+    "Content-Type": resolved.mime,
+    "Content-Length": String(stats.size),
+    "Cache-Control": "no-store",
+    "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${encodeURIComponent(resolved.name)}"`,
+  };
+  if (request.method === "HEAD") return new Response(null, { status: 200, headers });
+  return new Response(Readable.toWeb(createReadStream(resolved.file)), { status: 200, headers });
+}
+
+async function audioPipelineRunFiles(runId) {
+  const files = await listAudacityRunFiles(decodeURIComponent(runId));
+  if (!files) throw new HttpError("Le run audio est introuvable.", 404);
+  return Response.json({ files });
+}
+
+async function audioPipelineRun(runId) {
+  const run = await getAudacityRun(decodeURIComponent(runId));
+  if (!run) throw new HttpError("Le run audio est introuvable.", 404);
+  return Response.json({ run });
 }
 
 async function health() {
@@ -3854,6 +4025,11 @@ const server = createServer(async (request, response) => {
     const projectActionMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/(state|reset|reference|restore)$/);
     const projectActivationMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)\/activate$/);
     const projectDetailMatch = pathname.match(/^\/api\/speech\/projects\/([^/]+)$/);
+    const audacityPipelineRunMatch = pathname.match(/^\/api\/audio-pipeline\/runs\/([^/]+)$/);
+    const audacityPipelineApproveMatch = pathname.match(/^\/api\/audio-pipeline\/runs\/([^/]+)\/approve$/);
+    const audacityPipelineCapcutMatch = pathname.match(/^\/api\/audio-pipeline\/runs\/([^/]+)\/capcut\/apply$/);
+    const audacityPipelineFileMatch = pathname.match(/^\/api\/audio-pipeline\/runs\/([^/]+)\/file\/([^/]+)$/);
+    const audacityPipelineFilesMatch = pathname.match(/^\/api\/audio-pipeline\/runs\/([^/]+)\/files$/);
     const legacySpeechProjectRoute = Boolean(projectFileMatch || projectCapcutActionMatch || projectActionMatch || projectActivationMatch || projectDetailMatch);
     let result;
     if (request.method === "GET" && pathname === "/health") result = await health();
@@ -4009,6 +4185,19 @@ const server = createServer(async (request, response) => {
     else if (request.method === "POST" && projectActionMatch && projectActionMatch[2] === "reference") result = await saveProjectReference(webRequest, decodeURIComponent(projectActionMatch[1]));
     else if (request.method === "POST" && pathname === "/api/speech/analyze") result = await analyzeSpeech(webRequest);
     else if (request.method === "POST" && pathname === "/api/speech/timeline") result = legacySpeechMigrationResponse();
+    else if (request.method === "GET" && pathname === "/api/audacity/health") result = await audacityHealth();
+    else if (request.method === "GET" && pathname === "/api/audacity/projects") result = await audacityProjects();
+    else if (request.method === "GET" && pathname === "/api/audacity/projects/info") result = await audacityProjectInfo("info", requestUrl);
+    else if (request.method === "POST" && pathname === "/api/audacity/link/preflight") result = await audacityLinkPreflight(webRequest);
+    else if (request.method === "POST" && pathname === "/api/audacity/projects/export") result = await audacityExport(webRequest);
+    else if (request.method === "POST" && pathname === "/api/audacity/watchers") result = await audacityWatcherCreate(webRequest);
+    else if (request.method === "GET" && pathname === "/api/audio-pipeline/status") result = await audioPipelineStatus(requestUrl);
+    else if (request.method === "GET" && pathname === "/api/audio-pipeline/events") result = await audioPipelineEvents(webRequest);
+    else if (request.method === "POST" && audacityPipelineApproveMatch) result = await audioPipelineApprove(webRequest, audacityPipelineApproveMatch[1]);
+    else if (request.method === "POST" && audacityPipelineCapcutMatch) result = await audioPipelineCapcutApply(webRequest, audacityPipelineCapcutMatch[1]);
+    else if ((request.method === "GET" || request.method === "HEAD") && audacityPipelineFileMatch) result = await audioPipelineRunFile(audacityPipelineFileMatch[1], audacityPipelineFileMatch[2], webRequest);
+    else if (request.method === "GET" && audacityPipelineFilesMatch) result = await audioPipelineRunFiles(audacityPipelineFilesMatch[1]);
+    else if (request.method === "GET" && audacityPipelineRunMatch) result = await audioPipelineRun(audacityPipelineRunMatch[1]);
     else result = Response.json({ error: "Route vidéo introuvable." }, { status: 404 });
     result = addCorsHeaders(result, request.headers.origin);
     response.statusCode = result.status;
@@ -4038,6 +4227,7 @@ server.listen(PORT, "127.0.0.1", () => {
   void hydrateCompilationJobs().catch((error) => console.error("[speech-remove] restauration des compilations impossible", error));
   void hydrateVisualVariationJobs().catch((error) => console.error("[speech-remove] restauration des jobs de variation impossible", error));
   void hydrateVisualVariationWatchers().catch((error) => console.error("[speech-remove] restauration de la surveillance visuelle impossible", error));
+  void hydrateAudacityPipeline().catch((error) => console.error("[speech-remove] restauration de la surveillance Audacity impossible", error));
   void cleanupAnalysisSessions().catch((error) => console.error("[speech-remove] nettoyage des sessions d’analyse impossible", error));
   void cleanupTtsJobs().catch((error) => console.error("[speech-remove] nettoyage des narrations générées impossible", error));
   const ttsCleanupTimer = setInterval(() => { void cleanupTtsJobs().catch((error) => console.error("[speech-remove] nettoyage des narrations générées impossible", error)); }, 60 * 60 * 1000);

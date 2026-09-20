@@ -191,6 +191,7 @@ export function makeLuxuryHouseMaquetteProject(): ContentProductionProject {
     voiceChecks: Object.fromEntries(PRODUCTION_VOICE_CHECKS.map((label) => [label, false])),
     capcutNote: "Montage final exclusivement dans CapCut : importer les 12 clips, régler la durée totale à 60,0 secondes, ajouter la voix et une musique dont la licence autorise TikTok et YouTube Shorts, puis exporter en 1080×1920 à 30 fps.",
     capcutDrafts: [],
+    audacityLink: null,
     comparison: null,
     qualityChecks: {
       "Format 9:16 et durée contrôlés": false,

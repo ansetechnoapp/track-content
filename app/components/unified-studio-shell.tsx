@@ -49,6 +49,7 @@ const loadQuizVideoWorkspace = () => import("./quiz-video-workspace");
 const loadContentAtlasV4 = () => import("../v4/content-atlas-v4");
 const loadVideoCapture = () => import("./video-capture");
 const loadVoicePolishPanel = () => import("./voice-polish-panel");
+const loadAudioPipelineWorkspace = () => import("./audio-pipeline-workspace");
 const loadCapCutControlRoom = () => import("./capcut-control-room");
 const loadCapCutReuseStudio = () => import("./capcut-reuse-studio");
 const loadCapCutSpeechStudio = () => import("./capcut-speech-studio");
@@ -69,6 +70,7 @@ const QuizVideoWorkspace = dynamic(loadQuizVideoWorkspace, { ssr: false, loading
 const ContentAtlasV4 = dynamic(loadContentAtlasV4, { ssr: false, loading: StudioModuleLoading });
 const VideoCapture = dynamic(loadVideoCapture, { ssr: false, loading: StudioModuleLoading });
 const VoicePolishPanel = dynamic(loadVoicePolishPanel, { ssr: false, loading: StudioModuleLoading });
+const AudioPipelineWorkspace = dynamic(loadAudioPipelineWorkspace, { ssr: false, loading: StudioModuleLoading });
 const CapCutControlRoom = dynamic(loadCapCutControlRoom, { ssr: false, loading: StudioModuleLoading });
 const CapCutReuseStudio = dynamic(loadCapCutReuseStudio, { ssr: false, loading: StudioModuleLoading });
 const CapCutSpeechStudio = dynamic(loadCapCutSpeechStudio, { ssr: false, loading: StudioModuleLoading });
@@ -144,6 +146,7 @@ const TOOL_OPTIONS: Array<{ key: StudioTool; label: string; detail: string }> = 
   { key: "speech", label: "Paroles et transcription", detail: "Nettoyer et relire une transcription" },
   { key: "captures", label: "Capture vidéo source", detail: "Importer et documenter une source" },
   { key: "voice", label: "Nettoyage voix off", detail: "Préparer une narration claire" },
+  { key: "audio", label: "Pipeline audio Audacity", detail: "Prises Audacity → variantes → CapCut" },
   { key: "capcut", label: "Transitions CapCut", detail: "Auditer et appliquer les transitions" },
   { key: "reuse", label: "Convertir les légendes CapCut", detail: "Créer une copie avec des textes standards" },
   { key: "comparison", label: "Assembler Vidéo A + Vidéo B", detail: "Préparer un montage à partir de deux vidéos" },
@@ -718,6 +721,52 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
         return <VideoCapture key={`captures:${activeProjectId}`} projectId={activeProjectId} linkedDraftId={currentLinkedDraftId} initialCapcutMediaId={route.capcutMediaId} onNavigateCapcutMedia={navigateToCapcutMedia} embedded />;
       case "voice":
         return <VoicePolishPanel key={`voice:${activeProjectId}`} embedded studioProjectId={activeProjectId} studioProjectTitle={activeProject?.title || ""} linkedCapcutDraftId={currentLinkedDraftId} onReplaceCapcutDraft={replaceCapcutDraft} />;
+      case "audio":
+        return <AudioPipelineWorkspace
+          key={`audio:${activeProjectId}`}
+          studioProjectId={activeProjectId}
+          studioProjectTitle={activeProject?.title || ""}
+          linkedCapcutDraftId={currentLinkedDraftId}
+          audacityLink={activeProject?.audacityLink
+            ? {
+              projectPath: activeProject.audacityLink.projectPath,
+              title: activeProject.audacityLink.title,
+              fingerprint: activeProject.audacityLink.fingerprint,
+              appVersion: activeProject.audacityLink.appVersion,
+              selectedTrackId: activeProject.audacityLink.selectedTrackId,
+              selectedTrackName: activeProject.audacityLink.selectedTrackName,
+              watcherEnabled: activeProject.audacityLink.watcherEnabled,
+            }
+            : null}
+          onAudacityLinkChanged={(link) => {
+            if (!activeProject) return;
+            const targetProject = activeProject;
+            void (async () => {
+              try {
+                await dispatch(saveProject({
+                  ...targetProject,
+                  audacityLink: link
+                    ? {
+                      projectPath: link.projectPath,
+                      title: link.title,
+                      fingerprint: link.fingerprint,
+                      appVersion: link.appVersion,
+                      linkedAt: targetProject.audacityLink?.linkedAt || new Date().toISOString(),
+                      lastSeenAt: new Date().toISOString(),
+                      selectedTrackId: link.selectedTrackId,
+                      selectedTrackName: link.selectedTrackName,
+                      watcherEnabled: link.watcherEnabled,
+                    }
+                    : null,
+                  updatedAt: new Date().toISOString(),
+                })).unwrap();
+                await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProject.projectId })).unwrap();
+              } catch (error) {
+                console.error("[tools] enregistrement de la liaison Audacity impossible", error);
+              }
+            })();
+          }}
+        />;
       case "capcut":
         return <CapCutControlRoom embedded projectId={activeProjectId} linkedDraftId={currentLinkedDraftId} />;
       case "reuse":

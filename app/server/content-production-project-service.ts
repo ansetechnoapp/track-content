@@ -1,5 +1,6 @@
 import {
   activeCapCutLinkRequirementError,
+  audacityLinkInvariantError,
   capCutDraftLinkInvariantError,
   parseContentProductionProject,
   type ContentProductionProject,
@@ -124,6 +125,13 @@ export function createProjectRepository(db: D1Database) {
           "CREATE UNIQUE INDEX IF NOT EXISTS idx_content_production_capcut_draft_owner ON content_production_projects(owner_user_id,json_extract(project_json,'$.capcutDrafts[0].draftId')) WHERE json_extract(project_json,'$.capcutDrafts[0].draftId') IS NOT NULL AND json_extract(project_json,'$.capcutDrafts[0].draftId') != ''",
         )
         .run();
+      // Unicité Audacity : un projet .aup3 (chemin exact) ne peut être lié
+      // qu'à un seul projet Studio par propriétaire.
+      await db
+        .prepare(
+          "CREATE UNIQUE INDEX IF NOT EXISTS idx_content_production_audacity_path_owner ON content_production_projects(owner_user_id,json_extract(project_json,'$.audacityLink.projectPath')) WHERE json_extract(project_json,'$.audacityLink.projectPath') IS NOT NULL AND json_extract(project_json,'$.audacityLink.projectPath') != ''",
+        )
+        .run();
       await ensureProductionHistory(db);
     })().catch((error) => {
       schemaReady = undefined;
@@ -182,6 +190,8 @@ export function createProjectRepository(db: D1Database) {
     await ensureSchema();
     const invariantError = capCutDraftLinkInvariantError(input);
     if (invariantError) throw new ProductionError(invariantError, 409);
+    const audacityInvariantError = audacityLinkInvariantError(input);
+    if (audacityInvariantError) throw new ProductionError(audacityInvariantError, 409);
     const requestId = safeId(options.requestId),
       parsed = parseContentProductionProject(input);
     if (!parsed) throw new ProductionError("Projet invalide.");
@@ -258,6 +268,17 @@ export function createProjectRepository(db: D1Database) {
       if (conflict)
         throw new ProductionError(`Ce projet CapCut est déjà lié au projet Studio « ${conflict.title} ».`, 409);
     }
+    const audacityPath = next.audacityLink?.projectPath?.trim() || "";
+    if (audacityPath) {
+      const audacityConflict = await db
+        .prepare(
+          "SELECT project_id AS projectId,title FROM content_production_projects WHERE owner_user_id=? AND project_id<>? AND json_extract(project_json,'$.audacityLink.projectPath')=? LIMIT 1",
+        )
+        .bind(owner, next.projectId, audacityPath)
+        .first<{ projectId: string; title: string }>();
+      if (audacityConflict)
+        throw new ProductionError(`Ce projet Audacity est déjà lié au projet Studio « ${audacityConflict.title} ».`, 409);
+    }
     const json = JSON.stringify(next);
     if (new TextEncoder().encode(json).length > 1500000)
       throw new ProductionError(
@@ -332,6 +353,9 @@ export function createProjectRepository(db: D1Database) {
               .first<{ projectId: string; title: string }>()
           : null;
         if (conflict) throw new ProductionError("Ce projet CapCut est déjà lié à un autre projet Studio.", 409);
+      }
+      if (message.includes("idx_content_production_audacity_path_owner")) {
+        throw new ProductionError("Ce projet Audacity est déjà lié à un autre projet Studio.", 409);
       }
       throw error;
     });

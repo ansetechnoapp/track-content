@@ -69,6 +69,24 @@ export type ProductionConnection = {
   targetStageId: ProductionStageId;
 };
 
+/**
+ * Liaison Studio ↔ projet Audacity (.aup3), versionnée et rétrocompatible :
+ * un projet existant sans `audacityLink` reste valide. Un projet Audacity ne
+ * peut être lié qu'à un seul projet Studio (unicité contrôlée côté domaine,
+ * Redux, API et D1). Le titre doit être exactement identique au titre Studio.
+ */
+export type AudacityProjectLink = {
+  projectPath: string;
+  title: string;
+  fingerprint: string;
+  appVersion: string;
+  linkedAt: string;
+  lastSeenAt: string;
+  selectedTrackId: string;
+  selectedTrackName: string;
+  watcherEnabled: boolean;
+};
+
 export type CapCutDraftLink = {
   draftId: string;
   /** Exact CapCut project title. It must equal the Studio project title. */
@@ -193,6 +211,8 @@ export type ContentProductionProject = {
   voiceChecks: Record<string, boolean>;
   capcutNote: string;
   capcutDrafts: CapCutDraftLink[];
+  /** Optional Audacity (.aup3) project link, versioned and backward compatible. */
+  audacityLink: AudacityProjectLink | null;
   /** Optional preparation record for a two-video comparison edited manually in CapCut. */
   comparison: VideoComparisonProject | null;
   qualityChecks: Record<string, boolean>;
@@ -317,6 +337,7 @@ export function makeDefaultProductionProject(): ContentProductionProject {
     voiceChecks: Object.fromEntries(PRODUCTION_VOICE_CHECKS.map((label) => [label, false])),
     capcutNote: "Assembler les clips image-vers-vidéo dans CapCut en 9:16, ajouter voix, sous-titres et musique sous licence. Export manuel.",
     capcutDrafts: [],
+    audacityLink: null,
     comparison: null,
     qualityChecks: {
       "Format 9:16 et durée contrôlés": false,
@@ -435,6 +456,27 @@ export function capCutDraftLinkInvariantError(value: unknown): string | null {
   if (comparisonDraftId && explicitDraftId && comparisonDraftId !== explicitDraftId) {
     return "Un projet Studio ne peut pas référencer deux projets CapCut différents.";
   }
+  return null;
+}
+
+/**
+ * Invariant de la liaison Studio ↔ Audacity : titre exact obligatoire et
+ * structure complète. Appelée en même temps que l'invariant CapCut avant
+ * chaque écriture ; les projets sans liaison Audacity restent valides.
+ */
+export function audacityLinkInvariantError(value: unknown): string | null {
+  if (!isRecord(value)) return null;
+  if (value.audacityLink === undefined || value.audacityLink === null) return null;
+  const link = value.audacityLink;
+  if (!isRecord(link)) return "La liaison Audacity est invalide.";
+  const projectPath = readString(link.projectPath, "").trim();
+  const title = readString(link.title, "").trim();
+  if (!projectPath) return "Une liaison Audacity doit contenir le chemin du projet .aup3.";
+  if (!projectPath.toLowerCase().endsWith(".aup3")) return "La liaison Audacity doit pointer vers un fichier .aup3.";
+  if (!title) return "Une liaison Audacity doit contenir le titre exact du projet Audacity.";
+  if (typeof value.title !== "string" || title !== value.title) return "Le titre du projet Studio doit être exactement identique au titre du projet Audacity lié.";
+  if (!readString(link.fingerprint, "").trim()) return "Une liaison Audacity doit contenir l'empreinte du fichier .aup3.";
+  if (!readString(link.appVersion, "").trim()) return "Une liaison Audacity doit contenir la version d'Audacity détectée.";
   return null;
 }
 
@@ -566,6 +608,30 @@ export function parseContentProductionProject(value: unknown): ContentProduction
         }];
       })
     : [];
+  // Liaison Audacity optionnelle : absente ou null dans les projets plus
+  // anciens, elle reste rétrocompatible. Un enregistrement partiellement
+  // corrompu est déchargé (null) plutôt que réparé en silence.
+  let audacityLink: AudacityProjectLink | null = null;
+  if (isRecord(value.audacityLink)) {
+    const rawLink = value.audacityLink;
+    const projectPath = readString(rawLink.projectPath, "").trim();
+    const linkTitle = readString(rawLink.title, "").trim();
+    const fingerprint = readString(rawLink.fingerprint, "").trim();
+    const appVersion = readString(rawLink.appVersion, "").trim();
+    if (projectPath && linkTitle && fingerprint && appVersion && linkTitle === value.title) {
+      audacityLink = {
+        projectPath,
+        title: linkTitle,
+        fingerprint,
+        appVersion,
+        linkedAt: readTimestamp(rawLink.linkedAt, readTimestamp(value.updatedAt, new Date(0).toISOString())),
+        lastSeenAt: readTimestamp(rawLink.lastSeenAt, readTimestamp(rawLink.linkedAt, new Date(0).toISOString())),
+        selectedTrackId: readString(rawLink.selectedTrackId, ""),
+        selectedTrackName: readString(rawLink.selectedTrackName, ""),
+        watcherEnabled: readBoolean(rawLink.watcherEnabled, true),
+      };
+    }
+  }
   const comparison = parseVideoComparisonProject(value.comparison);
   const exactTitleCapcutDrafts = parsedCapcutDrafts.filter((link) => link.label === value.title);
   const comparisonDraftId = readString(comparison?.capcutDraftId, "").trim();
@@ -632,6 +698,7 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     voiceChecks: mergeBooleanRecord(defaults.voiceChecks, value.voiceChecks),
     comparison: normalizedComparison,
     capcutDrafts,
+    audacityLink,
     scenes,
     assets,
     stages,

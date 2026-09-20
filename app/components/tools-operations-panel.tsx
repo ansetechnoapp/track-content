@@ -9,6 +9,7 @@ const LABELS: Record<ToolRun["toolId"], string> = {
   speech: "Paroles",
   captures: "Captures",
   voice: "Voix",
+  audio: "Pipeline audio",
   capcut: "CapCut",
   reuse: "Réutilisation",
   comparison: "Comparaison",

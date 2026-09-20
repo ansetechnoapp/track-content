@@ -6,6 +6,7 @@ Ce fichier définit les règles de travail applicables au projet `C:\Users\kevin
 
 ### Budget
 
+- utilisation des scripts par les agents pour le montage de contenu video en manipulant tous les logiciels utilisé dans le projet via le terminal
 - Ne dépenser aucun argent pour ce projet.
 - Ne jamais ajouter de carte bancaire à un service.
 - Si un service demande un paiement, arrêter l’opération et choisir une solution gratuite vérifiée.

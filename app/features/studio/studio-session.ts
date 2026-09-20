@@ -10,6 +10,7 @@ export type StudioTool =
   | "speech"
   | "captures"
   | "voice"
+  | "audio"
   | "capcut"
   | "reuse"
   | "comparison"
@@ -62,6 +63,7 @@ const tools = new Set<StudioTool>([
   "speech",
   "captures",
   "voice",
+  "audio",
   "capcut",
   "reuse",
   "comparison",

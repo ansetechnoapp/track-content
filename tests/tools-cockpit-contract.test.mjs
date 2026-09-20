@@ -79,7 +79,8 @@ test("HyperFrames rendering is owner-scoped, asynchronous, and local-only", asyn
   assert.match(service, /activeJobId/);
   assert.match(service, /libopenh264/);
   assert.match(service, /shell: process\.platform === "win32"/);
-  assert.match(createRoute, /getStudioProject/);
+  // 3de99609 起 route 统一改用 content project 查找，契约同步更新。
+  assert.match(createRoute, /getStudioContentProject/);
   assert.match(createRoute, /ownerId: user\.userId/);
   assert.match(statusRoute, /getHyperFramesRender\(decodeURIComponent\(renderId\), user\.userId\)/);
   assert.match(fileRoute, /Readable\.toWeb/);

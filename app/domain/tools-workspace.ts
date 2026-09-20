@@ -2,6 +2,7 @@ export type ToolId =
   | "speech"
   | "captures"
   | "voice"
+  | "audio"
   | "capcut"
   | "reuse"
   | "comparison"

@@ -14,6 +14,17 @@ import type { ContentOrigin } from "../domain/content-production";
 import type { DynamicTextDraft, DynamicTextTemplate } from "../domain/dynamic-text";
 import type { QuizVideoDraft, QuizVideoTemplate } from "../domain/quiz-video";
 import type { CompilationTemplate } from "../domain/compilation";
+import type {
+  AudacityCapcutApplyResult,
+  AudacityHealth,
+  AudacityLinkPreflight,
+  AudacityLinkPreflightRequest,
+  AudacityProjectInfo,
+  AudacityProjectSummary,
+  AudacityWatcher,
+  AudioPipelineRun,
+  AudioPipelineStatus,
+} from "../domain/audacity-pipeline";
 
 type ApiErrorPayload = { error?: string };
 
@@ -471,10 +482,59 @@ export const appApi = createApi({
       transformResponse: (payload: { plan: StudioPlan }) => payload.plan,
       invalidatesTags: [{ type: "StudioProjects", id: "LIST" }],
     }),
+    // ——— Passerelle Audacity + pipeline audio ———————————————————————
+    audacityProjects: builder.query<AudacityProjectSummary[], void>({
+      query: () => ({ url: "api/audacity/projects", cache: "no-store" }),
+      transformResponse: (payload: { projects: AudacityProjectSummary[] }) => payload.projects || [],
+      providesTags: [{ type: "ToolsHealth" as const, id: "audacity-projects" }],
+    }),
+    audacityHealth: builder.query<AudacityHealth, void>({
+      query: () => ({ url: "api/audacity/health", cache: "no-store" }),
+    }),
+    audacityLinkPreflight: builder.mutation<AudacityLinkPreflight, AudacityLinkPreflightRequest>({
+      query: (body) => ({ url: "api/audacity/link/preflight", method: "POST", body, headers: { "Content-Type": "application/json" } }),
+    }),
+    configureAudacityWatcher: builder.mutation<AudacityWatcher, Record<string, unknown>>({
+      query: (body) => ({ url: "api/audacity/watchers", method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      invalidatesTags: [{ type: "ToolsHealth" as const, id: "audacity-projects" }],
+    }),
+    audacityProjectInfo: builder.query<AudacityProjectInfo, { projectPath: string; appVersion?: string }>({
+      query: ({ projectPath, appVersion }) => ({ url: `api/audacity/projects/info?projectPath=${encodeURIComponent(projectPath)}${appVersion ? `&appVersion=${encodeURIComponent(appVersion)}` : ""}`, cache: "no-store" }),
+      transformResponse: (payload: { project: AudacityProjectInfo }) => payload.project,
+    }),
+    audioPipelineStatus: builder.query<AudioPipelineStatus, { projectId: string; refetchMs?: number }>({
+      query: ({ projectId }) => ({ url: `api/audio-pipeline/status?projectId=${encodeURIComponent(projectId)}`, cache: "no-store" }),
+      providesTags: (_result, _error, arg) => [{ type: "ToolsHealth" as const, id: `audio-pipeline-${arg.projectId}` }],
+    }),
+    approveAudioPipelineRun: builder.mutation<{ run: AudioPipelineRun }, { runId: string; variantProfile: string | null; audioApproved: boolean; transcriptionApproved: boolean }>({
+      query: ({ runId, ...body }) => ({
+        url: `api/audio-pipeline/runs/${encodeURIComponent(runId)}/approve`,
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+      invalidatesTags: () => [{ type: "ToolsHealth" as const, id: "audio-pipeline-pending" }],
+    }),
+    applyAudioPipelineRunToCapcut: builder.mutation<{ result: AudacityCapcutApplyResult }, { runId: string; projectId: string; title: string; draftId: string; variantProfile: string }>({
+      query: ({ runId, ...body }) => ({
+        url: `api/audio-pipeline/runs/${encodeURIComponent(runId)}/capcut/apply`,
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+    }),
   }),
 });
 
 export const {
+  useAudacityProjectsQuery,
+  useAudacityHealthQuery,
+  useAudacityLinkPreflightMutation,
+  useConfigureAudacityWatcherMutation,
+  useAudacityProjectInfoQuery,
+  useAudioPipelineStatusQuery,
+  useApproveAudioPipelineRunMutation,
+  useApplyAudioPipelineRunToCapcutMutation,
   useCreateVectorizeSourceFromCapcutMutation,
   useCreateVectorizeJobMutation,
   useVectorizeJobsQuery,
