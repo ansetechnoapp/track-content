@@ -14,7 +14,10 @@ const JOBS_ROOT = path.join(ROOT, "jobs");
 const REGISTRY_FILE = path.join(ROOT, "watchers.json");
 const VIDEO_EXTENSIONS = /\.(mp4|mov|m4v|avi|mkv|webm|mpeg|mpg|wmv|ts|mts|m2ts)$/i;
 const TIMELINE_NAMES = ["draft_content.json", "template-2.tmp", "draft_info.json"];
-const MIRROR_ORIGINS = new Set(["reused", "mixed"]);
+const MIRROR_ORIGINS = new Set(["reused", "mixed", "hybrid"]);
+// v5 : hybrid désigne un média qui combine réutilisé et créé ici ; mixed reste
+// accepté pour des reçus historiques et exige une sélection explicite.
+const EXPLICIT_SELECTION_ORIGINS = new Set(["mixed", "hybrid"]);
 const RECIPES = new Set(["reframe-soft", "warm", "cool", "soft-contrast"]);
 const jobs = new Map();
 const watchers = new Map();
@@ -262,6 +265,48 @@ function publicMedia(media) {
   };
 }
 
+function catalogKind(group) {
+  if (group === "photos") return "image";
+  if (group === "audios") return "audio";
+  return "video";
+}
+
+/**
+ * Returns every CapCut material that can be identified from the timeline,
+ * while keeping the visual-variation report itself video-only.
+ */
+export function inspectCapcutMediaCatalog(data) {
+  const videos = inspectVisualVariationData(data).map((media) => ({ ...publicMedia(media), kind: "video" }));
+  const seen = new Set(videos.map((media) => media.mediaId));
+  const extras = [];
+  for (const group of ["photos", "audios"]) {
+    const materials = Array.isArray(data?.materials?.[group]) ? data.materials[group] : [];
+    for (const [index, material] of materials.entries()) {
+      const aliases = materialAliases(material, index);
+      const sourcePath = materialPath(material);
+      const alias = aliases[0] || `${group}-${index}`;
+      const mediaId = mediaIdFor(`${group}:${sourcePath}`, `${group}:${alias}`);
+      if (seen.has(mediaId)) continue;
+      seen.add(mediaId);
+      extras.push({
+        mediaId,
+        kind: catalogKind(group),
+        path: sourcePath,
+        fileName: path.win32.basename(sourcePath) || path.basename(sourcePath) || String(material?.material_name || material?.name || alias),
+        name: String(material?.material_name || material?.name || path.basename(sourcePath) || alias),
+        available: Boolean(sourcePath && existsSync(sourcePath)),
+        duration: number(material?.duration) / 1_000_000,
+        width: number(material?.width),
+        height: number(material?.height),
+        occurrenceCount: 0,
+        mirrored: false,
+        occurrences: [],
+      });
+    }
+  }
+  return [...videos, ...extras];
+}
+
 export async function inspectVisualVariationProject(draftId) {
   const project = await projectByDraftId(draftId);
   const timeline = await readProjectTimeline(project.projectPath);
@@ -276,6 +321,7 @@ export async function inspectVisualVariationProject(draftId) {
     height: number(timeline.canonical.canvas_config?.height, 1920),
     sourceFingerprint: timeline.fingerprint,
     media,
+    catalog: inspectCapcutMediaCatalog(timeline.canonical),
     filters: availableVisualVariationFilters(),
     checkedAt: now(),
   };
@@ -290,7 +336,7 @@ async function mirrorUnlocked({ draftId, title = "", contentOrigin = "original",
   const timeline = await readProjectTimeline(source.projectPath);
   const report = inspectVisualVariationData(timeline.canonical);
   const selected = desiredMedia(report, contentOrigin, reusedMediaIds);
-  if (normalizeContentOrigin(contentOrigin) === "mixed" && !selected.length) {
+  if (EXPLICIT_SELECTION_ORIGINS.has(normalizeContentOrigin(contentOrigin)) && !selected.length) {
     return { operationId: `visual-mirror-${randomUUID()}`, safeCopy: true, alreadyApplied: false, status: "needs-media-selection", source: { draftId: source.draftId, name: source.name, projectPath: source.projectPath, fingerprint: timeline.fingerprint }, copy: null, mirror: { desiredHorizontal, mediaIds: [], changedSegmentCount: 0, targetedSegmentCount: 0 }, audit: { originalUnchanged: true, timelinesInSync: true } };
   }
   if (!selected.length) {
@@ -463,7 +509,7 @@ async function scanWatcher(watcher) {
     const report = await inspectVisualVariationProject(watcher.draftId);
     const selected = desiredMedia(report, watcher.contentOrigin, watcher.reusedMediaIds);
     if (!selected.length) {
-      watcher.status = watcher.contentOrigin === "mixed" ? "needs-media-selection" : "up-to-date";
+      watcher.status = EXPLICIT_SELECTION_ORIGINS.has(watcher.contentOrigin) ? "needs-media-selection" : "up-to-date";
       watcher.error = "";
       watcher.updatedAt = now();
       return;

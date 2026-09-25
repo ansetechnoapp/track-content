@@ -1,0 +1,1 @@
+Parcours le résumé et le diff. Vérifie les fichiers modifiés, puis demande une explication sur les points importants.

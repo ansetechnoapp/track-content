@@ -60,14 +60,39 @@ test("new production projects stay blank after parsing", () => {
   assert.equal(parsed.assets.length, 0);
   assert.equal(parsed.niche, "");
   assert.equal(parsed.rights, "unknown");
-  assert.equal(parsed.contentOrigin, "unclassified");
+  assert.equal(parsed.media.length, 0);
+  assert.equal(parsed.classificationSummary.classification, "unclassified");
   assert.equal(parsed.archivedAt, null);
+  assert.equal(parsed.schemaVersion, 5);
+  assert.equal(parsed.productionIntent, null);
 });
 
-test("new project creation preserves the declared content origin", () => {
-  assert.equal(makeBlankProductionProject("original-project", "Original", "original").contentOrigin, "original");
-  assert.equal(makeBlankProductionProject("reused-project", "Reused", "reused").contentOrigin, "reused");
-  assert.equal(makeBlankProductionProject("mixed-project", "Mixed", "mixed").contentOrigin, "mixed");
+test("restauration v3 : l'origine globale héritée est convertie en segments par média", () => {
+  const now = new Date().toISOString();
+  const media = [
+    { mediaId: "media-a", sourceRef: "C:\\media\\a.mp4", label: "a.mp4", kind: "video", surface: "capcut", lineage: null, classification: "unclassified", segments: [], treatments: [], addedAt: now, updatedAt: now },
+  ];
+  const reused = parseContentProductionProject({ ...makeBlankProductionProject("legacy-reused", "Reused"), schemaVersion: 3, contentOrigin: "reused", media });
+  assert.equal(reused?.media[0]?.classification, "classified");
+  assert.equal(reused?.media[0]?.segments[0]?.kind, "source-existante");
+  assert.equal(reused?.media[0]?.segments[0]?.detail, "brut");
+  assert.equal(reused?.classificationSummary.classification, "reused");
+
+  const original = parseContentProductionProject({ ...makeBlankProductionProject("legacy-original", "Original"), schemaVersion: 3, contentOrigin: "original", media });
+  assert.equal(original?.media[0]?.segments[0]?.kind, "source-ia");
+  assert.equal(original?.media[0]?.segments[0]?.detail, "creee-par-toi");
+  assert.equal(original?.classificationSummary.classification, "original");
+
+  // Le champ v3 n'est jamais conservé comme origine globale en v5.
+  assert.equal("contentOrigin" in (original as unknown as Record<string, unknown>), false);
+
+  const unclassified = parseContentProductionProject({ ...makeBlankProductionProject("legacy-none", "None"), schemaVersion: 3, contentOrigin: "unclassified", media });
+  assert.equal(unclassified?.media[0]?.classification, "unclassified");
+  assert.equal(unclassified?.classificationSummary.classification, "unclassified");
+
+  const mixed = parseContentProductionProject({ ...makeBlankProductionProject("legacy-mixed", "Mixed"), schemaVersion: 3, contentOrigin: "mixed", media });
+  assert.equal(mixed?.media[0]?.classification, "unclassified");
+  assert.equal(mixed?.classificationSummary.classification, "unclassified");
 });
 
 test("active Studio projects require one canonical CapCut link while archives may be linkless", () => {
@@ -89,7 +114,7 @@ test("legacy projects migrate to one exact-title CapCut link", () => {
     schemaVersion: 2,
     capcutDrafts: undefined,
   });
-  assert.equal(parsed?.schemaVersion, 3);
+  assert.equal(parsed?.schemaVersion, 5);
   assert.deepEqual(parsed?.capcutDrafts, []);
 
   const linked = parseContentProductionProject({
@@ -102,6 +127,29 @@ test("legacy projects migrate to one exact-title CapCut link", () => {
   });
   assert.deepEqual(linked?.capcutDrafts.map((draft) => draft.draftId), ["draft-a"]);
   assert.equal(linked?.capcutDrafts[0]?.relation, "created");
+});
+
+test("les projets v1 à v4 deviennent v5 sans intention et sans changement des médias", () => {
+  const project = makeBlankProductionProject("migration-v1-v4", "Migration intention");
+  const media = [{
+    mediaId: "migration-media",
+    sourceRef: "C:\\media\\existing.mp4",
+    label: "existing.mp4",
+    kind: "video",
+    surface: "capcut",
+    lineage: null,
+    classification: "classified",
+    segments: [{ id: "source-existing", kind: "source-existante", detail: "reposte", note: "conserver", addedAt: project.updatedAt }],
+    treatments: [{ id: "treat-existing", treatment: "compilation", note: "", addedAt: project.updatedAt }],
+    addedAt: project.updatedAt,
+    updatedAt: project.updatedAt,
+  }];
+  for (const version of [1, 2, 3, 4]) {
+    const parsed = parseContentProductionProject({ ...project, schemaVersion: version, productionIntent: undefined, media });
+    assert.equal(parsed?.schemaVersion, 5, "v" + version + " doit migrer vers v5");
+    assert.equal(parsed?.productionIntent, null, "v" + version + " n'invente pas d'intention");
+    assert.deepEqual(parsed?.media, media, "v" + version + " conserve intégralement le catalogue média");
+  }
 });
 
 test("comparison CapCut output becomes the canonical Studio link", () => {

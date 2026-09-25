@@ -11,7 +11,7 @@ import type { ChannelAuditResponse } from "../features/insights/api-client";
 import type { ReferenceComparison } from "../features/niches/niche-api";
 import type { ToolArtifact } from "../domain/tools-workspace";
 import type { AgentScriptCatalogResponse, AgentScriptRun } from "../domain/agent-scripts";
-import type { ContentOrigin } from "../domain/content-production";
+import type { MediaOriginSummary, MediaProjectionRow } from "../domain/content-media";
 import type { DynamicTextDraft, DynamicTextTemplate } from "../domain/dynamic-text";
 import type { QuizVideoDraft, QuizVideoTemplate } from "../domain/quiz-video";
 import type { CompilationTemplate } from "../domain/compilation";
@@ -46,6 +46,7 @@ export const appApi = createApi({
     "CapCutReuse",
     "NicheComparison",
     "ToolsArtifacts",
+    "ContentMedia",
     "ToolsHealth",
     "AgentScripts",
   ],
@@ -208,7 +209,7 @@ export const appApi = createApi({
       transformResponse: (payload: { job: CompilationJob }) => payload.job,
       providesTags: (_result, _error, jobId) => [{ type: "ToolsArtifacts", id: `compilation:${jobId}` }],
     }),
-    capcutVisualVariationProject: builder.query<VisualVariationProjectReport, { projectId: string; draftId: string; contentOrigin?: ContentOrigin; reusedMediaIds?: string[] }>({
+    capcutVisualVariationProject: builder.query<VisualVariationProjectReport, { projectId: string; draftId: string; contentOrigin?: MediaOriginSummary; reusedMediaIds?: string[] }>({
       query: ({ projectId, draftId }) => ({ url: `http://127.0.0.1:8789/api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}?projectId=${encodeURIComponent(projectId)}`, cache: "no-store" }),
       transformResponse: (payload: { report: VisualVariationProjectReport }) => payload.report,
       providesTags: (_result, _error, arg) => [{ type: "CapCutProjects", id: `visual-variation:${arg.draftId}` }],
@@ -449,6 +450,18 @@ export const appApi = createApi({
       query: () => ({ url: "api/tools/health", cache: "no-store" }),
       providesTags: ["ToolsHealth"],
     }),
+    contentProductionMedia: builder.query<MediaProjectionRow[], { projectId?: string; classification?: string; origin?: string; detail?: string; treatment?: string; surface?: string } | void>({
+      query: (filters = {}) => {
+        const params = new URLSearchParams();
+        for (const [key, value] of Object.entries(filters || {})) if (value) params.set(key, String(value));
+        const query = params.toString();
+        return { url: `api/content-production/media${query ? `?${query}` : ""}`, cache: "no-store" };
+      },
+      transformResponse: (payload: { media?: MediaProjectionRow[] }) => Array.isArray(payload.media) ? payload.media : [],
+      providesTags: (result) => result
+        ? [...result.slice(0, 100).map((row) => ({ type: "ContentMedia" as const, id: `media:${row.ownerUserId}:${row.projectId}:${row.mediaId}` })), { type: "ContentMedia" as const, id: "media:LIST" }]
+        : [{ type: "ContentMedia" as const, id: "media:LIST" }],
+    }),
     capcutCaptionConversionPreflight: builder.query<CapCutCaptionConversionPreflight, string>({
       query: (draftId) => ({
         url: `http://127.0.0.1:8789/api/capcut/caption-conversion/projects/${encodeURIComponent(draftId)}/preflight`,
@@ -618,6 +631,7 @@ export const {
   useFrameAnimationRenderQuery,
   useInsertFrameAnimationMutation,
   useCapcutReuseReportQuery,
+  useContentProductionMediaQuery,
   useToolsArtifactsQuery,
   useCreateToolsArtifactMutation,
   useAgentScriptsQuery,
@@ -977,7 +991,7 @@ export type VisualVariationWatcher = {
   projectId: string;
   draftId: string;
   title: string;
-  contentOrigin: ContentOrigin;
+  contentOrigin: MediaOriginSummary;
   reusedMediaIds: string[];
   enabled: boolean;
   status: string;
@@ -994,7 +1008,7 @@ export type VisualVariationWatcherRequest = {
   projectId: string;
   draftId: string;
   title: string;
-  contentOrigin: ContentOrigin;
+  contentOrigin: MediaOriginSummary;
   reusedMediaIds: string[];
   enabled: boolean;
 };
@@ -1003,7 +1017,7 @@ export type VisualVariationMirrorRequest = {
   projectId: string;
   draftId: string;
   title: string;
-  contentOrigin: ContentOrigin;
+  contentOrigin: MediaOriginSummary;
   reusedMediaIds: string[];
   desiredHorizontal?: boolean;
 };
@@ -1022,7 +1036,7 @@ export type VisualVariationMirrorResult = {
 export type VisualVariationRenderRequest = {
   projectId: string;
   draftId: string;
-  contentOrigin: ContentOrigin;
+  contentOrigin: MediaOriginSummary;
   reusedMediaIds: string[];
   mediaIds?: string[];
   recipeId: "reframe-soft" | "warm" | "cool" | "soft-contrast";

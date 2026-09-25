@@ -1,0 +1,1 @@
+Ouvre d’abord le bon projet ou dossier. Ajoute le contexte utile et indique où Codex doit concentrer ses recherches.

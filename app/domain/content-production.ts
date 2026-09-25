@@ -1,6 +1,14 @@
 import { RENOVATION_VIDEO_ASSETS } from "./renovation-video-prompts.ts";
 import { emptyWorkflow, parseWorkflow, parseOrigin, type ProductionWorkflow, type ProjectOrigin } from "./production-workflow.ts";
 import { parseVideoComparisonProject, type VideoComparisonProject } from "./video-comparison.ts";
+import {
+  computeProjectClassification,
+  mergeProjectMediaCatalog,
+  parseMediaList,
+  type ContentMediaRecord,
+  type ProjectClassificationSummary,
+} from "./content-media.ts";
+import { parseProductionIntent, type ProductionIntent } from "./production-intent.ts";
 
 export type ProductionStageId =
   | "idea"
@@ -183,10 +191,19 @@ export function archiveAfterCapCutDeletion(project: ContentProductionProject, dr
 }
 
 export type ContentProductionProject = {
-  schemaVersion: 3;
+  schemaVersion: 5;
   revision: number;
   origin: ProjectOrigin | null;
-  contentOrigin: ContentOrigin;
+  /**
+   * v4 : la classification du projet est calculée en lecture seule depuis ses
+   * médias. Le champ `contentOrigin` v3 n'est plus écrit ; le parseur le
+   * convertit en segments des médias existants à la restauration.
+   */
+  readonly classificationSummary: ProjectClassificationSummary;
+  /** Catalogue de médias persistant du projet (autorité métier). */
+  media: ContentMediaRecord[];
+  /** Intention du parcours de création; distincte des classifications réelles du catalogue média. */
+  productionIntent: ProductionIntent | null;
   workflow: ProductionWorkflow;
   publicationUrl: string;
   projectId: string;
@@ -308,11 +325,14 @@ export function makeDefaultProductionProject(): ContentProductionProject {
     { id: "quality-publication", sourceStageId: "quality", targetStageId: "publication" },
   ];
 
+  const media = mergeProjectMediaCatalog([], assets, [], new Date().toISOString());
   return {
-    schemaVersion: 3,
+    schemaVersion: 5,
     revision: 0,
     origin: null,
-    contentOrigin: "original",
+    media,
+    productionIntent: null,
+    classificationSummary: computeProjectClassification(media),
     workflow: emptyWorkflow(),
     publicationUrl: "",
     projectId: "maison-renovee-verticale",
@@ -354,13 +374,34 @@ export function makeDefaultProductionProject(): ContentProductionProject {
   };
 }
 
-export function makeBlankProductionProject(projectId: string, title: string, contentOrigin: ContentOrigin = "unclassified"): ContentProductionProject {
+/**
+ * Convertit l'ancienne classification globale v3 en segments des médias
+ * existants, uniquement en restauration ou import explicite. Aucune nouvelle
+ * donnée n'est écrite en v3. `legacyOrigin` provient du document brut relu,
+ * car le type v4 ne porte plus ce champ.
+ */
+function mediaFromLegacyContentOrigin(value: ContentProductionProject, legacyOrigin: ContentOrigin): ContentMediaRecord[] {
+  // `mixed` never stored the list of reused media in the v3 project JSON.
+  // Do not invent a provenance for every record: leave those media pending so
+  // the v4 classifier can establish the truth one record at a time.
+  if (!value.media.length || legacyOrigin === "unclassified" || legacyOrigin === "mixed") return value.media;
+  const origin = legacyOrigin;
+  const now = new Date().toISOString();
+  return value.media.map((media) => {
+    if (media.classification === "classified") return media;
+    const segments = origin === "reused"
+        ? [{ id: `segment-${media.mediaId.slice(0, 8)}-a`, kind: "source-existante" as const, detail: "brut" as const, note: "Segment migré depuis l'ancienne origine réutilisée.", addedAt: now }]
+        : [{ id: `segment-${media.mediaId.slice(0, 8)}-a`, kind: "source-ia" as const, detail: "creee-par-toi" as const, note: "Segment migré depuis l'ancienne origine originale.", addedAt: now }];
+    return { ...media, classification: "classified" as const, segments };
+  });
+}
+
+export function makeBlankProductionProject(projectId: string, title: string): ContentProductionProject {
   const defaults = makeDefaultProductionProject();
   return {
     ...defaults,
     projectId: projectId.trim() || "projet-video",
     title: title.trim() || "Nouveau projet vidéo",
-    contentOrigin,
     updatedAt: new Date().toISOString(),
     niche: "",
     editorialLine: "",
@@ -385,6 +426,8 @@ export function makeBlankProductionProject(projectId: string, title: string, con
     publicationNote: "",
     scenes: [],
     assets: [],
+    media: [],
+    classificationSummary: computeProjectClassification([]),
     stages: defaults.stages.map((stage) => ({
       ...stage,
       status: stage.id === "idea" ? "idee" : stage.id === "brief" ? "brief" : "a-verifier",
@@ -393,6 +436,13 @@ export function makeBlankProductionProject(projectId: string, title: string, con
     })),
     connections: defaults.connections,
   };
+}
+
+/**
+ * Classification globale calculée du projet, en lecture seule depuis ses médias.
+ */
+export function projectClassificationSummary(project: Pick<ContentProductionProject, "media">): ProjectClassificationSummary {
+  return computeProjectClassification(project.media);
 }
 
 export function cloneProductionProject(project: ContentProductionProject): ContentProductionProject {
@@ -520,7 +570,7 @@ function parseConnections(value: unknown, fallback: ProductionConnection[]): Pro
  */
 export function parseContentProductionProject(value: unknown): ContentProductionProject | null {
   if (!isRecord(value)) return null;
-  if (value.schemaVersion !== undefined && value.schemaVersion !== 1 && value.schemaVersion !== 2 && value.schemaVersion !== 3) return null;
+  if (value.schemaVersion !== undefined && value.schemaVersion !== 1 && value.schemaVersion !== 2 && value.schemaVersion !== 3 && value.schemaVersion !== 4 && value.schemaVersion !== 5) return null;
   if (typeof value.projectId !== "string" || !value.projectId.trim() || typeof value.title !== "string") return null;
   if (!Array.isArray(value.stages) || !Array.isArray(value.scenes) || !Array.isArray(value.assets)) return null;
 
@@ -673,15 +723,27 @@ export function parseContentProductionProject(value: unknown): ContentProduction
       }
     : comparison;
 
-  return {
+  const parsedNow = readTimestamp(value.updatedAt, defaults.updatedAt);
+  const parsedWorkflow = parseWorkflow(value.workflow);
+  const parsedMedia = mergeProjectMediaCatalog(
+    parseMediaList(value.media, parsedNow),
+    assets,
+    parsedWorkflow.media,
+    parsedNow,
+  );
+  const legacyContentOrigin = value.contentOrigin === "original" || value.contentOrigin === "reused" || value.contentOrigin === "mixed"
+    ? value.contentOrigin
+    : "unclassified";
+  const draft = {
     ...defaults,
-    schemaVersion: 3,
+    schemaVersion: 5 as const,
     revision: Number.isSafeInteger(value.revision) && Number(value.revision) >= 0 ? Number(value.revision) : 0,
     origin: parseOrigin(value.origin),
-    contentOrigin: value.contentOrigin === "original" || value.contentOrigin === "reused" || value.contentOrigin === "mixed" || value.contentOrigin === "unclassified"
-      ? value.contentOrigin
-      : "unclassified",
-    workflow: parseWorkflow(value.workflow),
+    media: parsedMedia,
+    // v1-v4 did not define productionIntent; never import an incidental field
+    // from a stale/unversioned payload as if it had the v5 contract.
+    productionIntent: value.schemaVersion === 5 ? parseProductionIntent(value.productionIntent) : null,
+    workflow: parsedWorkflow,
     publicationUrl: typeof value.publicationUrl === "string" && /^https:\/\//.test(value.publicationUrl) ? value.publicationUrl : "",
     ...Object.fromEntries([
       "niche", "editorialLine", "contentType", "format", "style", "audience", "promise",
@@ -704,6 +766,15 @@ export function parseContentProductionProject(value: unknown): ContentProduction
     stages,
     connections: parseConnections(value.connections, defaults.connections),
   };
+  // Restauration/import explicite : l'ancienne classification globale v3 est
+  // convertie en segments des médias existants, jamais réécrite telle quelle.
+  const withLegacyOrigin = mediaFromLegacyContentOrigin(draft as ContentProductionProject, legacyContentOrigin);
+  const media = withLegacyOrigin;
+  return {
+    ...draft,
+    media,
+    classificationSummary: computeProjectClassification(media),
+  } as ContentProductionProject;
 }
 
 export function isContentProductionProject(value: unknown): value is ContentProductionProject {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inspectVisualVariationData, mergeVisualVariationWatcher, removeVisualVariationRootEntry, selectVisualMedia, setHorizontalMirror } from "../tools/capcut-visual-variation-service.mjs";
+import { inspectCapcutMediaCatalog, inspectVisualVariationData, mergeVisualVariationWatcher, removeVisualVariationRootEntry, selectVisualMedia, setHorizontalMirror } from "../tools/capcut-visual-variation-service.mjs";
 
 function fixture() {
   return {
@@ -22,6 +22,15 @@ test("the visual inspector groups visible video media and returns stable ids", (
   assert.equal(report[0].occurrences.length, 1);
   assert.match(report[0].mediaId, /^visual-media-/);
   assert.deepEqual(new Set(selectVisualMedia({ media: report }, "reused").map((media) => media.name)), new Set(["réutilisé.mp4", "original.mp4"]));
+});
+
+test("the CapCut catalog includes photos and audio while the mirror report stays video-only", () => {
+  const data = fixture();
+  data.materials.photos = [{ id: "photo-1", material_name: "photo.png", path: "C:\\media\\photo.png" }];
+  data.materials.audios = [{ id: "audio-1", material_name: "voice.wav", path: "C:\\media\\voice.wav" }];
+  const catalog = inspectCapcutMediaCatalog(data);
+  assert.deepEqual(new Set(catalog.map((media) => media.kind)), new Set(["video", "image", "audio"]));
+  assert.equal(catalog.filter((media) => media.kind === "video").length, 2);
 });
 
 test("horizontal mirror sets a desired state and is idempotent", () => {

@@ -2,7 +2,10 @@
 
 import { useMemo, useState } from "react";
 import type { AgentScriptRun, AgentScriptType } from "../domain/agent-scripts";
+import type { ContentMediaRecord } from "../domain/content-media";
+import { createProductionPlan, type ProductionIntent } from "../domain/production-intent";
 import { useAgentScriptsQuery, useCancelAgentScriptMutation, useStartAgentScriptMutation } from "../store/api";
+import ProductionPlanPreview from "./production-plan-preview";
 
 const TYPE_LABELS: Record<AgentScriptType, string> = {
   task: "Tâche précise",
@@ -35,7 +38,16 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Le script n’a pas pu être lancé.";
 }
 
-export default function AgentScriptManager({ projectId }: { projectId: string }) {
+type AgentScriptManagerProps = {
+  projectId: string;
+  productionIntent?: ProductionIntent | null;
+  format?: string;
+  channel?: string;
+  referenceUrl?: string;
+  media?: ContentMediaRecord[];
+};
+
+export default function AgentScriptManager({ projectId, productionIntent = null, format = "", channel = "", referenceUrl = "", media = [] }: AgentScriptManagerProps) {
   const { data, isFetching, refetch } = useAgentScriptsQuery({ projectId }, { pollingInterval: 2000, refetchOnFocus: true });
   const [startScript, startState] = useStartAgentScriptMutation();
   const [cancelScript, cancelState] = useCancelAgentScriptMutation();
@@ -52,6 +64,14 @@ export default function AgentScriptManager({ projectId }: { projectId: string })
     [filter, scripts],
   );
   const selected = scripts.find((script) => script.id === selectedId) || filteredScripts[0] || scripts[0];
+  const productionPlan = useMemo(() => productionIntent ? createProductionPlan({
+    intent: productionIntent,
+    format,
+    channel,
+    referenceUrl,
+    media,
+    registeredScriptIds: scripts.map((script) => script.id),
+  }) : null, [channel, format, media, productionIntent, referenceUrl, scripts]);
   const selectedRuns = useMemo(
     () => runs.filter((run) => run.scriptId === selected?.id).slice(0, 3),
     [runs, selected?.id],
@@ -98,6 +118,11 @@ export default function AgentScriptManager({ projectId }: { projectId: string })
           <strong>{runs.length}<small>runs</small></strong>
         </div>
       </header>
+
+      {productionPlan ? <ProductionPlanPreview plan={productionPlan} onSelectScript={(scriptId) => {
+        setFilter("all");
+        setSelectedId(scriptId);
+      }} /> : <p className="agent-script-project-no-intent">Ce projet n’a pas d’intention de production enregistrée. Les projets créés avec l’assistant de /tools afficheront ici leur plan et les scripts associés.</p>}
 
       <div className="agent-script-manager-layout">
         <div className="agent-script-catalog">

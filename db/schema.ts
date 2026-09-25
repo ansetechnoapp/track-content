@@ -195,3 +195,28 @@ export const contentProductionProjects = sqliteTable("content_production_project
   ownerProject: uniqueIndex("idx_content_production_projects_owner_project").on(table.ownerUserId, table.projectId),
   ownerUpdated: index("idx_content_production_projects_owner_updated").on(table.ownerUserId, table.updatedAt),
 }));
+
+// Projection v4 par média : filtres rapides par origine, détail, traitement
+// et statut de classification. Le JSON du projet reste l'autorité métier ;
+// cette table est une projection reconstruite à chaque sauvegarde.
+export const contentMediaProjection = sqliteTable("content_media_projection", {
+  ownerUserId: text("owner_user_id").notNull(),
+  projectId: text("project_id").notNull(),
+  mediaId: text("media_id").notNull(),
+  sourceRef: text("source_ref").notNull().default(""),
+  label: text("label").notNull().default(""),
+  kind: text("kind").notNull().default("other"),
+  surface: text("surface").notNull().default("workflow"),
+  classification: text("classification").notNull().default("unclassified"),
+  originSummary: text("origin_summary").notNull().default("unclassified"),
+  segmentKinds: text("segment_kinds").notNull().default(""),
+  segmentDetails: text("segment_details").notNull().default(""),
+  treatments: text("treatments").notNull().default(""),
+  parentMediaId: text("parent_media_id").notNull().default(""),
+  addedAt: text("added_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => ({
+  identity: uniqueIndex("idx_content_media_projection_identity").on(table.ownerUserId, table.projectId, table.mediaId),
+  ownerSummary: index("idx_content_media_projection_owner_summary").on(table.ownerUserId, table.originSummary, table.classification),
+  ownerProject: index("idx_content_media_projection_owner_project").on(table.ownerUserId, table.projectId),
+}));

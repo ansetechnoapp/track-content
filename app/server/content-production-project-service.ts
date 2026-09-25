@@ -11,6 +11,10 @@ import {
   safeId,
 } from "../domain/production-workflow.ts";
 import {
+  mediaOriginSummary,
+  type MediaProjectionRow,
+} from "../domain/content-media.ts";
+import {
   ensureProductionHistory,
   payloadHash,
   productionDatabase,
@@ -18,6 +22,38 @@ import {
   requestAlreadyApplied,
   RevisionConflict,
 } from "./production-database.ts";
+
+function projectionStatements(db: D1Database, owner: string, project: ContentProductionProject, now: string): D1PreparedStatement[] {
+  const statements: D1PreparedStatement[] = [
+    db.prepare("DELETE FROM content_media_projection WHERE owner_user_id=? AND project_id=?").bind(owner, project.projectId),
+  ];
+  for (const media of project.media) {
+    statements.push(
+      db
+        .prepare(
+          "INSERT INTO content_media_projection (owner_user_id,project_id,media_id,source_ref,label,kind,surface,classification,origin_summary,segment_kinds,segment_details,treatments,parent_media_id,added_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        )
+        .bind(
+          owner,
+          project.projectId,
+          media.mediaId.slice(0, 200),
+          media.sourceRef.slice(0, 400),
+          media.label.slice(0, 300),
+          media.kind,
+          media.surface,
+          media.classification,
+          mediaOriginSummary(media),
+          [...new Set(media.segments.map((segment) => segment.kind))].join(",").slice(0, 200),
+          [...new Set(media.segments.map((segment) => segment.detail))].join(",").slice(0, 400),
+          [...new Set(media.treatments.map((step) => step.treatment))].join(",").slice(0, 400),
+          (media.lineage?.parentMediaId || "").slice(0, 200),
+          media.addedAt,
+          media.updatedAt || now,
+        ),
+    );
+  }
+  return statements;
+}
 
 export function createProjectRepository(db: D1Database) {
   let schemaReady: Promise<void> | undefined;
@@ -112,6 +148,17 @@ export function createProjectRepository(db: D1Database) {
         db.prepare(
           "CREATE TABLE IF NOT EXISTS content_production_projects (owner_user_id TEXT NOT NULL,project_id TEXT NOT NULL,title TEXT NOT NULL,project_json TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'idee',niche TEXT NOT NULL DEFAULT '',content_type TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(owner_user_id,project_id))",
         ),
+        // Projection v4 par média : filtres rapides par origine, détail,
+        // traitement et statut de classification sans relire tout le JSON.
+        db.prepare(
+          "CREATE TABLE IF NOT EXISTS content_media_projection (owner_user_id TEXT NOT NULL,project_id TEXT NOT NULL,media_id TEXT NOT NULL,source_ref TEXT NOT NULL DEFAULT '',label TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL DEFAULT 'other',surface TEXT NOT NULL DEFAULT 'workflow',classification TEXT NOT NULL DEFAULT 'unclassified',origin_summary TEXT NOT NULL DEFAULT 'unclassified',segment_kinds TEXT NOT NULL DEFAULT '',segment_details TEXT NOT NULL DEFAULT '',treatments TEXT NOT NULL DEFAULT '',parent_media_id TEXT NOT NULL DEFAULT '',added_at TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(owner_user_id,project_id,media_id))",
+        ),
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS idx_content_media_projection_owner_summary ON content_media_projection(owner_user_id,origin_summary,classification)",
+        ),
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS idx_content_media_projection_owner_project ON content_media_projection(owner_user_id,project_id)",
+        ),
         db.prepare(
           "CREATE INDEX IF NOT EXISTS idx_content_production_projects_owner_updated ON content_production_projects(owner_user_id,updated_at DESC)",
         ),
@@ -119,6 +166,14 @@ export function createProjectRepository(db: D1Database) {
           "CREATE UNIQUE INDEX IF NOT EXISTS idx_production_origin ON content_production_projects(owner_user_id,json_extract(project_json,'$.origin.ideaId'),json_extract(project_json,'$.origin.variantId')) WHERE json_extract(project_json,'$.origin.ideaId') IS NOT NULL",
         ),
       ]);
+      // Les bases locales créées avant `segment_details` reçoivent le
+      // complément hors du batch : « duplicate column » est neutre une fois
+      // la table déjà à jour, et n'interrompt pas les autres statements.
+      try {
+        await db.prepare("ALTER TABLE content_media_projection ADD COLUMN segment_details TEXT NOT NULL DEFAULT ''").run();
+      } catch {
+        /* colonne déjà présente */
+      }
       await repairCapCutLinks();
       await db
         .prepare(
@@ -156,7 +211,11 @@ export function createProjectRepository(db: D1Database) {
       );
     return reconcileProduction(project);
   }
-  async function list(owner: string, includeArchived = false) {
+  async function list(
+    owner: string,
+    includeArchived = false,
+    filters: { origin?: string; classification?: string } = {},
+  ) {
     await ensureSchema();
     const result = await db
       .prepare(
@@ -168,7 +227,7 @@ export function createProjectRepository(db: D1Database) {
       )
       .bind(owner)
       .all<{ json: string }>();
-    return result.results.map((row) => {
+    const projects = result.results.map((row) => {
       const project = parseContentProductionProject(JSON.parse(row.json));
       if (!project)
         throw new ProductionError(
@@ -176,6 +235,18 @@ export function createProjectRepository(db: D1Database) {
           422,
         );
       return reconcileProduction(project);
+    });
+    // v4 : les filtres de liste portent sur le résumé calculé en lecture seule
+    // (classificationSummary), jamais sur une classification manuelle globale.
+    // `classification` reprend l'axe par média : un projet est « classified »
+    // dès qu'il porte au moins un média classé.
+    if (!filters.origin && !filters.classification) return projects;
+    return projects.filter((project) => {
+      const summary = project.classificationSummary;
+      if (filters.origin && summary.classification !== filters.origin) return false;
+      if (filters.classification === "classified" && summary.classifiedCount === 0) return false;
+      if (filters.classification === "unclassified" && summary.classifiedCount > 0) return false;
+      return true;
     });
   }
   async function save(
@@ -341,6 +412,8 @@ export function createProjectRepository(db: D1Database) {
         now,
       ),
     );
+    // Sauvegarde simultanée du document projet et de sa projection média.
+    statements.push(...projectionStatements(db, owner, next, now));
     const results = await db.batch(statements).catch(async (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes("UNIQUE constraint failed") || message.includes("idx_content_production_capcut_draft_owner")) {
@@ -382,7 +455,33 @@ export function createProjectRepository(db: D1Database) {
       .run();
     return next;
   }
-  return { get, list, save };
+  async function listMedia(
+    owner: string,
+    filters: {
+      projectId?: string;
+      classification?: string;
+      origin?: string;
+      detail?: string;
+      treatment?: string;
+      surface?: string;
+    } = {},
+  ): Promise<MediaProjectionRow[]> {
+    await ensureSchema();
+    const conditions = ["owner_user_id=?"];
+    const values: string[] = [owner];
+    if (filters.projectId) { conditions.push("project_id=?"); values.push(filters.projectId); }
+    if (filters.classification) { conditions.push("classification=?"); values.push(filters.classification); }
+    if (filters.origin) { conditions.push("origin_summary=?"); values.push(filters.origin); }
+    if (filters.detail) { conditions.push("INSTR(','||segment_details||',', ?)>0"); values.push(filters.detail); }
+    if (filters.treatment) { conditions.push("INSTR(','||treatments||',', ?)>0"); values.push(filters.treatment); }
+    if (filters.surface) { conditions.push("surface=?"); values.push(filters.surface); }
+    const rows = await db
+      .prepare(`SELECT owner_user_id AS ownerUserId,project_id AS projectId,media_id AS mediaId,source_ref AS sourceRef,label,kind,surface,classification,origin_summary AS originSummary,segment_kinds AS segmentKinds,segment_details AS segmentDetails,treatments,parent_media_id AS parentMediaId,added_at AS addedAt,updated_at AS updatedAt FROM content_media_projection WHERE ${conditions.join(" AND ")} ORDER BY project_id,added_at`)
+      .bind(...values)
+      .all<MediaProjectionRow>();
+    return rows.results;
+  }
+  return { get, list, save, listMedia };
 }
 let repository: ReturnType<typeof createProjectRepository> | undefined;
 async function repo() {
@@ -405,13 +504,29 @@ export async function saveContentProductionProject(
 }
 export async function listContentProductionProjects(
   ownerUserId: string,
-  options: { includeArchived?: boolean } = {},
+  options: { includeArchived?: boolean; origin?: string; classification?: string } = {},
 ) {
-  return (await repo()).list(ownerUserId, options.includeArchived);
+  return (await repo()).list(ownerUserId, options.includeArchived, {
+    origin: options.origin,
+    classification: options.classification,
+  });
 }
 export async function getContentProductionProject(
   ownerUserId: string,
   projectId: string,
 ) {
   return (await repo()).get(ownerUserId, projectId);
+}
+export async function listContentProductionMedia(
+  ownerUserId: string,
+  filters: {
+    projectId?: string;
+    classification?: string;
+    origin?: string;
+    detail?: string;
+    treatment?: string;
+    surface?: string;
+  } = {},
+): Promise<MediaProjectionRow[]> {
+  return (await repo()).listMedia(ownerUserId, filters);
 }

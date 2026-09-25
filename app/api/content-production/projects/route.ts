@@ -1,3 +1,4 @@
+import { ProductionError } from "../../../domain/production-workflow";
 import {
   listContentProductionProjects,
   saveContentProductionProject,
@@ -10,13 +11,23 @@ import {
   readProductionJson,
 } from "../../../server/production-http";
 export const dynamic = "force-dynamic";
+
+const ORIGIN_FILTERS = new Set(["unclassified", "original", "reused", "hybrid"]);
+const CLASSIFICATION_FILTERS = new Set(["unclassified", "classified"]);
+
 export async function GET(request: Request) {
   try {
     const user = await requireRequestUser();
+    const params = new URL(request.url).searchParams;
+    const origin = params.get("origin") || "";
+    const classification = params.get("classification") || "";
+    if (origin && !ORIGIN_FILTERS.has(origin)) throw new ProductionError("Filtre d'origine invalide.", 422);
+    if (classification && !CLASSIFICATION_FILTERS.has(classification)) throw new ProductionError("Filtre de classification invalide.", 422);
     return productionResponse({
       projects: await listContentProductionProjects(user.userId, {
-        includeArchived:
-          new URL(request.url).searchParams.get("includeArchived") === "true",
+        includeArchived: params.get("includeArchived") === "true",
+        origin: origin || undefined,
+        classification: classification || undefined,
       }),
       ownerKey: user.userId,
     });

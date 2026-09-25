@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { activeCapCutLinkRequirementError, archiveAfterCapCutDeletion, linkedCapCutDraftIds, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
+import { capcutReportToMediaRecords, mediaOriginSummary, mergeCapcutMedia, mergeToolMediaCatalog, type ContentMediaRecord } from "../domain/content-media";
 import type { ToolContext } from "../domain/tools-workspace";
 import {
   normalizeStudioRoute,
@@ -25,6 +26,7 @@ import {
   themeHydrateRequested,
 } from "../store/studio-slice";
 import { selectProjects, selectThoughtTrees, selectWorkspaceHydrated, selectWorkspacePhase } from "../store/workspace-slice";
+import { selectToolsAssets, selectToolsHydrated } from "../store/tools-slice";
 import { flushWorkspaceDocument, saveProject } from "../store/workspace-thunks";
 import { useCapcutProjectsQuery } from "../store/api";
 import ProductionSyncStatus from "./production-sync-status";
@@ -60,6 +62,9 @@ const loadCapCutCompilationBuilder = () => import("./capcut-compilation-builder"
 const loadHyperFramesWorkspace = () => import("./hyperframes-workspace");
 const loadVectorizeWorkspace = () => import("./vectorize-workspace");
 const loadAgentScriptManager = () => import("./agent-script-manager");
+const loadProjectDossierPanel = () => import("./project-dossier-panel");
+const loadContentMediaClassifier = () => import("./content-media-classifier");
+const loadLocalResetPanel = () => import("./local-reset-panel");
 
 const ContentThoughtTreeV3 = dynamic(loadContentThoughtTreeV3, { ssr: false, loading: StudioModuleLoading });
 const IdeaDraftsInbox = dynamic(loadIdeaDraftsInbox, { ssr: false, loading: StudioModuleLoading });
@@ -82,6 +87,9 @@ const CapCutCompilationBuilder = dynamic(loadCapCutCompilationBuilder, { ssr: fa
 const HyperFramesWorkspace = dynamic(loadHyperFramesWorkspace, { ssr: false, loading: StudioModuleLoading });
 const VectorizeWorkspace = dynamic(loadVectorizeWorkspace, { ssr: false, loading: StudioModuleLoading });
 const AgentScriptManager = dynamic(loadAgentScriptManager, { ssr: false, loading: StudioModuleLoading });
+const ProjectDossierPanel = dynamic(loadProjectDossierPanel, { ssr: false, loading: StudioModuleLoading });
+const ContentMediaClassifier = dynamic(loadContentMediaClassifier, { ssr: false, loading: StudioModuleLoading });
+const LocalResetPanel = dynamic(loadLocalResetPanel, { ssr: false, loading: StudioModuleLoading });
 
 type EnvironmentMeta = {
   label: string;
@@ -161,6 +169,8 @@ const TOOL_OPTIONS: Array<{ key: StudioTool; label: string; detail: string }> = 
   { key: "hyperframes", label: "HyperFrames", detail: "Créer et contrôler une composition HTML vidéo locale" },
   { key: "vectorize", label: "Vectoriser une illustration", detail: "Image plate → SVG groupé → animation 5 s → MP4" },
   { key: "scripts", label: "Scripts agents", detail: "Tâches, workflows et templates exécutés localement" },
+  { key: "dossiers", label: "Dossiers et prompts", detail: "Lire le plan, copier les prompts et noter tes retours" },
+  { key: "media", label: "Classification des médias", detail: "Origine par média, traitements et résumé calculé" },
 ];
 
 function isToolsDashboardSearch(search: URLSearchParams): boolean {
@@ -294,6 +304,8 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
   const trees = useAppSelector(selectThoughtTrees);
   const hydrated = useAppSelector(selectWorkspaceHydrated);
   const phase = useAppSelector(selectWorkspacePhase);
+  const toolAssets = useAppSelector(selectToolsAssets);
+  const toolsHydrated = useAppSelector(selectToolsHydrated);
   const route = useAppSelector((state) => state.studio.route);
   const theme = useAppSelector((state) => state.studio.theme);
   const initialRoute = useMemo(() => {
@@ -337,7 +349,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     return workspace === "tools" ? undefined : projects.find((item) => !item.archivedAt);
   }, [route.projectId, projects, workspace]);
   const requestedProjectMissing = hydrated && workspace !== "tools" && Boolean(route.projectId) && !activeProject;
-    const toolsProject = workspace === "tools" && activeProject && (route.tool === "hyperframes" || route.tool === "vectorize" || route.tool === "scripts" || !activeCapCutLinkRequirementError(activeProject)) ? activeProject : undefined;
+  const toolsProject = workspace === "tools" && activeProject && (route.tool === "hyperframes" || route.tool === "vectorize" || route.tool === "scripts" || route.tool === "dossiers" || !activeCapCutLinkRequirementError(activeProject)) ? activeProject : undefined;
   const staleToolsProject = workspace === "tools" && Boolean(route.projectId) && !toolsProject;
   const activeProjectForWorkspace = workspace === "tools" ? toolsProject : activeProject;
   const activeProjectId = requestedProjectMissing ? "" : activeProjectForWorkspace?.projectId || (workspace === "tools" ? "" : route.projectId);
@@ -353,6 +365,25 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
   const assetCount = activeProject?.assets.length || 0;
   const activeSurface = route.environment === "tools" ? (toolsDashboard ? "tools-dashboard" : `tool:${route.tool}`) : route.environment;
   const activeSurfaceClass = `studio-contextbar-active-${activeSurface.replace(":", "-")}`;
+
+  useEffect(() => {
+    if (!hydrated || !toolsHydrated || !activeProject) return;
+    const nextMedia = mergeToolMediaCatalog(activeProject.media, toolAssets, activeProject.projectId, new Date().toISOString());
+    const changed = nextMedia.length !== activeProject.media.length
+      || nextMedia.some((media, index) => {
+        const previous = activeProject.media[index];
+        return !previous
+          || previous.mediaId !== media.mediaId
+          || previous.sourceRef !== media.sourceRef
+          || previous.label !== media.label
+          || previous.kind !== media.kind;
+      });
+    if (!changed) return;
+    void dispatch(saveProject({ ...activeProject, media: nextMedia, updatedAt: new Date().toISOString() })).unwrap().catch(() => {
+      // Le catalogue local des outils reste disponible ; il sera resynchronisé
+      // au prochain passage lorsque la sauvegarde serveur redevient possible.
+    });
+  }, [activeProject, dispatch, hydrated, toolAssets, toolsHydrated]);
 
   useEffect(() => {
     if (!hydrated || !capcutInventory?.inventoryReady || !capcutInventory.projects.length && !projects.some((project) => linkedCapCutDraftIds(project).length)) return;
@@ -655,10 +686,24 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     const nextLink: CapCutDraftLink = existing
       ? { ...existing, label: capcutProject.name, relation: existing.relation || relation }
       : { draftId, label: capcutProject.name, linkedAt: new Date().toISOString(), relation };
+    // Sélection du draft : enregistrer les médias CapCut visibles dans le
+    // catalogue du projet (les classifications déjà éditées sont conservées).
+    let visibleMedia: ContentMediaRecord[] | null = null;
+    try {
+      const mediaResponse = await fetch(`http://127.0.0.1:8789/api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}?projectId=${encodeURIComponent(targetProjectId)}`, { cache: "no-store" });
+      const mediaPayload = await mediaResponse.json().catch(() => null) as { report?: unknown } | null;
+      if (mediaResponse.ok && mediaPayload?.report) {
+        visibleMedia = mergeCapcutMedia(target.media, capcutReportToMediaRecords(mediaPayload.report, new Date().toISOString()));
+      }
+    } catch {
+      // L'inventaire média est facultatif à la liaison : le catalogue reste
+      // éditable depuis l'outil de classification.
+    }
     const nextProject = {
       ...target,
       title: targetTitle,
       capcutDrafts: [nextLink],
+      ...(visibleMedia ? { media: visibleMedia } : {}),
       updatedAt: new Date().toISOString(),
     };
     await dispatch(saveProject(nextProject)).unwrap();
@@ -705,6 +750,10 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
 
   function renderTool(tool: StudioTool) {
     const currentLinkedDraftId = activeProject?.capcutDrafts?.[0]?.draftId || activeProject?.comparison?.capcutDraftId || "";
+    // Cibles du miroir : médias classés réutilisés ou hybrides (classification v4).
+    const reusedMediaIds = (activeProject?.media || [])
+      .filter((media) => mediaOriginSummary(media) === "reused" || mediaOriginSummary(media) === "hybrid")
+      .map((media) => media.mediaId);
     switch (tool) {
       case "speech":
         return <CapCutSpeechStudio
@@ -814,7 +863,8 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
           studioComparisonDraftId={activeProject?.comparison?.capcutDraftId || ""}
           initialCapcutDraftId={currentLinkedDraftId}
           lockedDraftId={currentLinkedDraftId}
-          contentOrigin={activeProject?.contentOrigin || "unclassified"}
+          classification={activeProject?.classificationSummary?.classification || "unclassified"}
+          reusedMediaIds={reusedMediaIds}
           onReplaceCapcutDraft={replaceCapcutDraft}
         />;
       case "compilation":
@@ -843,7 +893,35 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
           linkedDraftId={currentLinkedDraftId}
         />;
       case "scripts":
-        return <AgentScriptManager key={`scripts:${activeProjectId}`} projectId={activeProjectId} />;
+        return <AgentScriptManager
+          key={`scripts:${activeProjectId}`}
+          projectId={activeProjectId}
+          productionIntent={activeProject?.productionIntent}
+          format={activeProject?.format || ""}
+          channel={activeProject?.publicationChannel || ""}
+          referenceUrl={activeProject?.referenceUrl || ""}
+          media={activeProject?.media || []}
+        />;
+      case "dossiers":
+        return <ProjectDossierPanel />;
+      case "media":
+        return <ContentMediaClassifier
+          key={`media:${activeProjectId}:${currentLinkedDraftId}`}
+          projectId={activeProjectId}
+          projectTitle={activeProject?.title || ""}
+          linkedDraftId={currentLinkedDraftId}
+          media={activeProject?.media || []}
+          onMediaChanged={(nextMedia) => {
+            if (!activeProject) return;
+            void (async () => {
+              try {
+                await dispatch(saveProject({ ...activeProject, media: nextMedia, updatedAt: new Date().toISOString() })).unwrap();
+              } catch {
+                // Le classeur affiche déjà l'erreur de sauvegarde si besoin.
+              }
+            })();
+          }}
+        />;
       default:
         return renderProjectRequired();
     }
@@ -854,7 +932,10 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     const hyperFramesTool = route.tool === "hyperframes";
     const vectorizeTool = route.tool === "vectorize";
     const scriptsTool = route.tool === "scripts";
-    if (!activeProjectId || !activeProject || (!hyperFramesTool && !vectorizeTool && !scriptsTool && !linkedDraftId)) return renderProjectRequired();
+    const dossiersTool = route.tool === "dossiers";
+    const mediaTool = route.tool === "media";
+    if (dossiersTool) return <div className="studio-tool-environments"><section key="dossiers" className="studio-tool-environment is-active"><ProjectDossierPanel /></section></div>;
+    if (!activeProjectId || !activeProject || (!hyperFramesTool && !vectorizeTool && !scriptsTool && !mediaTool && !linkedDraftId)) return renderProjectRequired();
     const toolContext: ToolContext = {
       projectId: activeProjectId,
       draftId: linkedDraftId,
@@ -864,7 +945,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     return <div className="studio-tool-environments"><section key={route.tool} className="studio-tool-environment is-active">
       <div className="tools-scope-banner">
         <div><span>CONTEXTE EXPLICITE</span><strong>{contextLabel}</strong></div>
-        <div><span>{hyperFramesTool || vectorizeTool || scriptsTool ? "OUTIL LOCAL" : "DOSSIER VIDÉO · CAPCUT"}</span><small>{hyperFramesTool ? "Rendu HyperFrames local · liaison CapCut facultative" : vectorizeTool ? "Vectorisation locale · liaison CapCut facultative" : scriptsTool ? "Registre déclaré · exécution terminal sans shell arbitraire" : `${draftLabel} · liaison obligatoire`}</small></div>
+        <div><span>{hyperFramesTool || vectorizeTool || scriptsTool || mediaTool ? "OUTIL LOCAL" : "DOSSIER VIDÉO · CAPCUT"}</span><small>{hyperFramesTool ? "Rendu HyperFrames local · liaison CapCut facultative" : vectorizeTool ? "Vectorisation locale · liaison CapCut facultative" : scriptsTool ? "Registre déclaré · exécution terminal sans shell arbitraire" : mediaTool ? "Catalogue média · liaison CapCut facultative" : `${draftLabel} · liaison obligatoire`}</small></div>
       </div>
       <StudioToolHeader>{renderTool(route.tool)}</StudioToolHeader>
     </section></div>;
@@ -878,7 +959,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
       { label: "Construire", detail: "Préparer une structure sans remplacer CapCut.", keys: ["comparison", "motion", "dynamic-text", "quiz-video", "frame-animation"] },
       { label: "Différencier", detail: "Identifier les médias réutilisés et produire des variantes locales.", keys: ["visual-variation"] },
       { label: "Assembler", detail: "Créer vite une première version réutilisable.", keys: ["compilation", "hyperframes", "vectorize"] },
-      { label: "Orchestrer", detail: "Donner aux agents des tâches et workflows reproductibles.", keys: ["scripts"] },
+      { label: "Dossiers et automatisation", detail: "Suivre les projets, copier les prompts et lancer des tâches locales déclarées.", keys: ["dossiers", "scripts"] },
       { label: "Contrôler CapCut", detail: "Auditer, sécuriser et documenter un brouillon.", keys: ["capcut", "reuse"] },
     ];
     return (
@@ -904,6 +985,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
             <ToolsHealthPanel />
             <ToolsOperationsPanel projectId={activeProjectId} />
             <ToolsResultCenter projectId={activeProjectId} />
+            <LocalResetPanel />
           </div>
         </> : <section className="tools-dashboard-setup" aria-labelledby="tools-dashboard-setup-title">
           <div className="tools-dashboard-setup-copy">
@@ -929,14 +1011,16 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
                   const item = TOOL_OPTIONS.find((candidate) => candidate.key === toolKey);
                   if (!item) return null;
                   const index = TOOL_OPTIONS.indexOf(item);
-                  return <article className={`tools-dashboard-card tools-dashboard-card-${index + 1} ${hasProject ? "" : "is-locked"}`} key={item.key}>
-                    <div className="tools-dashboard-card-icon" aria-hidden="true">{item.key === "speech" ? "◌" : item.key === "captures" ? "▣" : item.key === "voice" ? "⌁" : item.key === "capcut" ? "◇" : item.key === "reuse" ? "↻" : item.key === "motion" ? "✧" : item.key === "quiz-video" ? "?" : item.key === "frame-animation" ? "▤" : item.key === "visual-variation" ? "↔" : item.key === "compilation" ? "▥" : item.key === "hyperframes" ? "◆" : item.key === "vectorize" ? "⬡" : "⇄"}</div>
+                  const standalone = item.key === "dossiers";
+                  const usable = hasProject || standalone;
+                  return <article className={`tools-dashboard-card tools-dashboard-card-${index + 1} ${usable ? "" : "is-locked"}`} key={item.key}>
+                    <div className="tools-dashboard-card-icon" aria-hidden="true">{item.key === "speech" ? "◌" : item.key === "captures" ? "▣" : item.key === "voice" ? "⌁" : item.key === "capcut" ? "◇" : item.key === "reuse" ? "↻" : item.key === "motion" ? "✧" : item.key === "quiz-video" ? "?" : item.key === "frame-animation" ? "▤" : item.key === "visual-variation" ? "↔" : item.key === "compilation" ? "▥" : item.key === "hyperframes" ? "◆" : item.key === "vectorize" ? "⬡" : standalone ? "▤" : "⇄"}</div>
                     <span className="tools-dashboard-card-kicker">OUTIL {String(index + 1).padStart(2, "0")} · PROJET LIÉ</span>
                     <h3>{item.label}</h3>
                     <p>{item.detail}</p>
                     <div className="tools-dashboard-card-footer">
-                      <span className={hasProject ? "is-ready" : "is-pending"}><i aria-hidden="true" />{hasProject ? "Dossier CapCut lié" : "Après la liaison"}</span>
-                      <button type="button" aria-label={(hasProject ? "Ouvrir " : "Configurer ") + item.label} onClick={() => hasProject ? navigate({ environment: "tools", tool: item.key }) : openNewProjectManager()}>{hasProject ? "Ouvrir" : "Configurer"} <span aria-hidden="true">→</span></button>
+                      <span className={usable ? "is-ready" : "is-pending"}><i aria-hidden="true" />{standalone ? "Index local" : hasProject ? "Dossier CapCut lié" : "Après la liaison"}</span>
+                      <button type="button" aria-label={(usable ? "Ouvrir " : "Configurer ") + item.label} onClick={() => usable ? navigate({ environment: "tools", tool: item.key }) : openNewProjectManager()}>{usable ? "Ouvrir" : "Configurer"} <span aria-hidden="true">→</span></button>
                     </div>
                   </article>;
                 })}

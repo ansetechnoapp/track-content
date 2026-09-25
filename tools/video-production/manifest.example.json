@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "localProjectId": "<identifiant-local-8-chiffres>",
+  "projectId": "<projectId-lu-dans-Info.md>",
+  "draftId": "<draftId-lu-dans-Info.md>",
+  "title": "<titre-exact-lu-dans-Info.md>",
+  "trackName": "Track Content · <sujet> · Montage",
+  "format": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "durationSeconds": 12,
+  "renderer": "Médias locaux préparés par scripts; montage final dans CapCut",
+  "clips": [
+    {
+      "scene": 1,
+      "title": "Accroche",
+      "durationSeconds": 8,
+      "file": "production/capcut-media/scene-01.mp4",
+      "fileName": "scene-01.mp4",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "hasAudio": true
+    },
+    {
+      "scene": 2,
+      "title": "Conclusion",
+      "durationSeconds": 4,
+      "file": "production/capcut-media/scene-02.mp4",
+      "fileName": "scene-02.mp4",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "hasAudio": false
+    }
+  ]
+}

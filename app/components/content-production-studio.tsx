@@ -269,7 +269,6 @@ export default function ContentProductionStudio({
     const reset = makeBlankProductionProject(
       crypto.randomUUID(),
       project.title + " · nouvelle version",
-      project.contentOrigin,
     );
     void dispatch(upsertProject(reset));
     setActiveProjectId(reset.projectId);
@@ -1731,6 +1730,8 @@ function SelectField<T extends string>({
         value={value}
         onChange={(event) => onChange(event.target.value as T)}
       >
+        {!value ? <option value="" disabled>À définir</option> : null}
+        {value && !options.includes(value) ? <option value={value}>{value}</option> : null}
         {options.map((option) => (
           <option key={option} value={option}>
             {optionLabels?.[option] || option}

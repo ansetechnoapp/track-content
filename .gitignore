@@ -86,3 +86,6 @@ yarn-error.log*
 *.rmvb
 *.divx
 *.y4m
+
+# audio files (keep source code repositories lightweight)
+*.mp3

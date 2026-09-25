@@ -6,7 +6,7 @@ Ce fichier définit les règles de travail applicables au projet `C:\Users\kevin
 
 ### Budget
 
-- utilisation des scripts par les agents pour le montage de contenu video en manipulant tous les logiciels utilisé dans le projet via le terminal
+- utilisation des scripts par les agents(LLM qui sont des Larges Languages Models, ou « grand modèle de langage ») pour le montage de contenu video en manipulant tous les logiciels utilisé dans le projet via le terminal
 - Ne dépenser aucun argent pour ce projet.
 - Ne jamais ajouter de carte bancaire à un service.
 - Si un service demande un paiement, arrêter l’opération et choisir une solution gratuite vérifiée.
@@ -19,8 +19,15 @@ Ce fichier définit les règles de travail applicables au projet `C:\Users\kevin
 
 ### Automatisation
 
+- Ne jamais utiliser le navigateur ni une automatisation de navigateur pour consulter ou piloter une interface. Lire le code et privilégier les scripts, CLI et API. Si un chemin manque, diagnostiquer le code et créer ou corriger un script adapté; signaler précisément le blocage si aucun chemin sûr n’existe.
 - Toujours rechercher une possibilité d’automatisation avant d’effectuer une tâche répétitive.
 - Utiliser des scripts, macros, outils de montage ou autres outils appropriés pour automatiser les processus.
+- Pour chaque nouvelle production vidéo, réutiliser d’abord les scripts et modèles disponibles. Concevoir les nouveaux scripts en fonction d’un manifeste et de paramètres projet; ne pas figer le titre, l’identifiant, le nombre de scènes ou la durée d’un seul projet dans un outil générique.
+- Tout nouveau script vidéo réutilisable doit être ajouté à `package.json`, au registre `tools/agent-script-registry.mjs` et au guide `tools/video-production/README.md`. Après chaque production, transformer les étapes répétables en commande réutilisable et garder les détails créatifs dans le dossier du projet.
+- Pour toute tâche de création, d’audit ou de réparation d’un dossier de production, lire `project/AGENTS.md`, `project/Index.md` et la mémoire indiquée dans `memory/index.md` avant d’agir.
+- La création de nouveaux projets passe par `tools/project-dossier-manager.mjs`, aussi enregistré comme `project.dossier-create` dans le registre des scripts agents. Ne pas recréer manuellement la paire Studio/CapCut ou le dossier en contournant cet orchestrateur.
+- L’agent LLM vérifie l’aperçu et le prochain identifiant, transmet uniquement les faits déjà connus, lance la création, complète les documents du projet puis relance l’audit.
+- En cas d’échec ou d’incohérence, diagnostiquer le script et ses contrats, puis corriger le script, son entrée de registre et les consignes concernées avant de reprendre. Ne jamais contourner une garde, forcer un identifiant ou masquer un écart.
 
 ### Gestion des dépendances
 
@@ -43,12 +50,17 @@ Ce fichier définit les règles de travail applicables au projet `C:\Users\kevin
 
 ### Densité d’images
 
-- Pour produire une vidéo de 5 secondes, prévoir 9 images illustrant les détails et le positionnement de chaque scène.
-- Pour une vidéo d’une minute, prévoir 120 images selon cette règle de production.
+- Pour chaque clip vidéo de 8 secondes, préparer exactement 12 prompts image distincts, un par image de repère du clip.
+- Ranger chaque clip/scène dans son propre fichier avec ses 12 prompts image et son prompt vidéo de 8 secondes. Pour N clips, prévoir N fichiers, 12 × N prompts image et N prompts vidéo. Exemple : 9 clips = 9 fichiers, 108 prompts image et 9 prompts vidéo.
+- Cette convention remplace les anciennes règles « 9 images pour 5 secondes » et « 120 images par minute ». Calculer le besoin à partir du nombre de clips planifiés de 8 secondes; la durée totale reste une décision de montage.
 
 ### Workflow recommandé
 
-- Générer 5 à 10 clips image-vers-vidéo de quelques secondes à partir des images originales du projet.
+- Ne jamais supposer que l’utilisateur veut une vidéo entièrement générée. Avant de produire les médias, proposer plusieurs approches et recommander un mélange adapté au sujet.
+- Présenter notamment : démonstration réelle de l’application si une capture source est disponible; titres, formes, schémas et animations natifs de CapCut; images fixes originales avec mouvement de caméra dans CapCut; clips image-vers-vidéo ciblés; approche hybride.
+- Pour une formation à un logiciel, privilégier une combinaison de démonstration réelle, d’annotations animées dans CapCut et de schémas simples. Garder la génération vidéo comme option pour les plans où elle apporte une valeur claire, pas comme hypothèse pour tout le montage.
+- Les 12 prompts image et le prompt vidéo par clip décrivent le dossier de préproduction; ils n’imposent pas de générer toutes les images ni toute la vidéo avec l’IA.
+- Si le concept s’y prête, générer 5 à 10 clips image-vers-vidéo de quelques secondes à partir des images originales du projet; sinon, retenir une approche mêlant démonstration, images et animation native dans CapCut.
 - Réaliser ensuite le montage uniquement dans CapCut, au format vertical 9:16.
 - Utiliser FFmpeg uniquement pour les conversions ou les contrôles techniques, jamais comme éditeur de montage.
 - Utiliser uniquement une musique de la bibliothèque TikTok ou une piste dont la licence autorise l’usage.
@@ -161,7 +173,7 @@ Ne pas demander à l’utilisateur de retrouver ces éléments dans un dossier l
 
 - La mémoire durable du projet se trouve dans `memory/`.
 - Le seul fichier autorisé directement à la racine de ce dossier est `memory/index.md`.
-- `memory/index.md` est le point d’entrée obligatoire pour tout agent.
+- `memory/index.md` est le point d’entrée obligatoire pour tout agent(LLM).
 - ne jamais implémenté ni me parler de droit ou question lié au droit d'un video parce que elles sont déjà connu
 
 ### Lecture obligatoire avant certaines actions

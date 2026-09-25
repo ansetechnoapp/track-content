@@ -22,7 +22,9 @@ export type StudioTool =
   | "compilation"
   | "hyperframes"
   | "vectorize"
-  | "scripts";
+  | "scripts"
+  | "dossiers"
+  | "media";
 
 export type StudioWorkspace = "content" | "tools";
 
@@ -77,6 +79,8 @@ const tools = new Set<StudioTool>([
   "hyperframes",
   "vectorize",
   "scripts",
+  "dossiers",
+  "media",
 ]);
 const views = new Set<StudioView>(["cockpit", "matrix", "validation"]);
 

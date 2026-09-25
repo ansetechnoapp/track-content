@@ -163,10 +163,12 @@ const stages: ProductionStage[] = PRODUCTION_STAGE_DEFINITIONS.map((definition) 
 
 export function makeLuxuryHouseMaquetteProject(): ContentProductionProject {
   return {
-    schemaVersion: 3,
+    schemaVersion: 5,
     revision: 0,
     origin: null,
-    contentOrigin: "original",
+    media: [],
+    productionIntent: null,
+    classificationSummary: { classification: "unclassified", mediaCount: 0, classifiedCount: 0, unclassifiedCount: 0, originalCount: 0, reusedCount: 0, hybridCount: 0 },
     workflow: emptyWorkflow(),
     publicationUrl: "",
     projectId: LUXURY_HOUSE_PROJECT_ID,

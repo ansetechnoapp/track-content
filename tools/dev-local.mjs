@@ -10,6 +10,7 @@ const appPort = process.env.TRACK_APP_PORT || "3100";
 const appPortNumber = Number.parseInt(appPort, 10);
 const videoPort = Number.parseInt(process.env.TRACK_VIDEO_PORT || "8788", 10);
 const speechPort = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
+const projectDossierPort = 8790;
 const serviceStartupTimeoutMs = Math.max(
   30000,
   Number.parseInt(process.env.TRACK_SERVICE_STARTUP_TIMEOUT_MS || "90000", 10),
@@ -131,12 +132,19 @@ async function waitForService(check, timeoutMs = 30000) {
 await stopExistingAppServer();
 
 const speechCurrent = await localServiceIsCurrent(speechPort, "/api/audio-pipeline/status", "\"concurrencyLimit\"");
+const projectDossierCurrent = await localServiceIsCurrent(projectDossierPort, "/health", "project-dossier-v1");
 const rendererAlreadyAvailable = await httpServiceIsAvailable(videoPort, "/health", true);
 const speechAlreadyAvailable = await httpServiceIsAvailable(speechPort, "/health", true) && speechCurrent;
+const projectDossierAlreadyAvailable = projectDossierCurrent;
 const rendererPortOccupied = !rendererAlreadyAvailable && await localPortIsOccupied(videoPort);
 const speechPortOccupied = !speechAlreadyAvailable && await localPortIsOccupied(speechPort);
+const projectDossierPortOccupied = !projectDossierAlreadyAvailable && await localPortIsOccupied(projectDossierPort);
 if (speechPortOccupied && !speechCurrent) {
   console.error(`[speech-remove] le port ${speechPort} est occupé par une instance obsolète du serveur local (elle ne répond pas avec le code actuel). Arrête ce processus puis relance : « netstat -ano | findstr :${speechPort} » puis « taskkill /PID <pid> ».`);
+  process.exit(1);
+}
+if (projectDossierPortOccupied) {
+  console.error(`[project-dossiers] le port ${projectDossierPort} est occupé par un service non reconnu; aucun processus n’a été arrêté.`);
   process.exit(1);
 }
 const serviceEnv = {
@@ -153,9 +161,13 @@ const speech = speechAlreadyAvailable
   : speechPortOccupied
     ? null
     : spawn(process.execPath, ["tools/speech-removal-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
+const projectDossiers = projectDossierAlreadyAvailable
+  ? null
+  : spawn(process.execPath, ["tools/project-dossier-server.mjs"], { stdio: "inherit", windowsHide: true, env: serviceEnv });
 
 if (!renderer) console.log(`[video-render] serveur déjà disponible sur http://127.0.0.1:${videoPort}`);
 if (!speech) console.log(`[speech-remove] serveur déjà disponible sur http://127.0.0.1:${speechPort}`);
+if (!projectDossiers) console.log(`[project-dossiers] serveur déjà disponible sur http://127.0.0.1:${projectDossierPort}`);
 if ((renderer || rendererPortOccupied) && !(await waitForService(() => httpServiceIsAvailable(videoPort, "/health", true), serviceStartupTimeoutMs))) {
   console.error(`[video-render] impossible de démarrer le moteur local sur http://127.0.0.1:${videoPort}`);
   terminateProcessTree(renderer);
@@ -163,6 +175,13 @@ if ((renderer || rendererPortOccupied) && !(await waitForService(() => httpServi
 }
 if ((speech || speechPortOccupied) && !(await waitForService(() => httpServiceIsAvailable(speechPort, "/health", true), serviceStartupTimeoutMs))) {
   console.error(`[speech-remove] impossible de démarrer le moteur local sur http://127.0.0.1:${speechPort}`);
+  terminateProcessTree(speech);
+  terminateProcessTree(renderer);
+  process.exit(1);
+}
+if (projectDossiers && !(await waitForService(() => localServiceIsCurrent(projectDossierPort, "/health", "project-dossier-v1"), serviceStartupTimeoutMs))) {
+  console.error(`[project-dossiers] impossible de démarrer le service local sur http://127.0.0.1:${projectDossierPort}`);
+  terminateProcessTree(projectDossiers);
   terminateProcessTree(speech);
   terminateProcessTree(renderer);
   process.exit(1);
@@ -190,6 +209,7 @@ function shutdown(code = 0) {
   shuttingDown = true;
   terminateProcessTree(renderer);
   terminateProcessTree(speech);
+  terminateProcessTree(projectDossiers);
   terminateProcessTree(app);
   process.exit(code);
 }
@@ -199,3 +219,4 @@ process.once("SIGTERM", () => shutdown(0));
 app.once("exit", (code) => shutdown(code || 0));
 watchRequiredProcess(renderer, "video-render");
 watchRequiredProcess(speech, "speech-remove");
+watchRequiredProcess(projectDossiers, "project-dossiers");
