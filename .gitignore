@@ -88,4 +88,5 @@ yarn-error.log*
 *.y4m
 
 # audio files (keep source code repositories lightweight)
+*.wav
 *.mp3
