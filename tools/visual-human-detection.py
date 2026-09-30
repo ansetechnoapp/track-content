@@ -122,7 +122,8 @@ def read_frames(process: subprocess.Popen[bytes], frame_bytes: int) -> Iterable[
 
 def create_session(model: Path) -> tuple[ort.InferenceSession, int]:
     options = ort.SessionOptions()
-    options.intra_op_num_threads = max(1, min(4, os.cpu_count() or 1))
+    configured_threads = int(os.environ.get("TRACK_CONTENT_RESERVED_CPU_THREADS", "2"))
+    options.intra_op_num_threads = max(1, min(4, configured_threads, os.cpu_count() or 1))
     options.inter_op_num_threads = 1
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     session = ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])

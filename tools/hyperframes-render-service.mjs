@@ -3,11 +3,14 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 
 const ROOT = path.join(process.cwd(), "work", "hyperframes-renders");
 const LAB = path.join(process.cwd(), "work", "hyperframes-lab");
 const PUBLIC_ROOT = path.join(process.cwd(), "public", "demos", "hyperframes-renders");
 const HYPERFRAMES_VERSION = "0.8.41";
+const HYPERFRAMES_WORKERS = Math.max(1, Math.min(3, Number.parseInt(process.env.HYPERFRAMES_RENDER_WORKERS || "2", 10) || 2));
+const HYPERFRAMES_RESOURCES = Object.freeze({ profile: "render", memoryMiB: 4096, cpuThreads: HYPERFRAMES_WORKERS + 1, locks: ["heavy-render"] });
 const jobs = new Map();
 let activeJobId = "";
 let persistChain = Promise.resolve();
@@ -78,9 +81,11 @@ async function resolveBrowserPath() {
   );
 }
 
-function run(command, args, env, onLine) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd: LAB, env, shell: process.platform === "win32" && command.toLowerCase().endsWith(".cmd"), windowsHide: true });
+function run(command, args, env, onLine, onWaiting = () => undefined, onAcquired = () => undefined) {
+  return withResourceLease(HYPERFRAMES_RESOURCES, () => new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd: LAB, env: resourceLeaseEnvironment(env), shell: process.platform === "win32" && command.toLowerCase().endsWith(".cmd"), windowsHide: true });
+    let unregisterChild = () => undefined;
+    if (child.pid) void registerResourceProcess(child.pid).then((release) => { unregisterChild = release; }).catch(() => undefined);
     let buffer = "";
     const consume = (chunk) => {
       buffer += String(chunk);
@@ -92,11 +97,12 @@ function run(command, args, env, onLine) {
     child.stderr.on("data", consume);
     child.on("error", reject);
     child.on("close", (code) => {
+      void unregisterChild();
       if (buffer) onLine(buffer);
       if (code === 0) resolve();
       else reject(new Error(`${path.basename(command)} a terminé avec le code ${code ?? "inconnu"}.`));
     });
-  });
+  }), { onWaiting, onAcquired });
 }
 
 function update(job, patch) {
@@ -108,22 +114,24 @@ function update(job, patch) {
 async function execute(job) {
   const env = { ...process.env, HYPERFRAMES_NO_TELEMETRY: "1" };
   const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+  const onResourceWaiting = () => { void update(job, { status: "queued", phase: "En attente du budget RAM/CPU partagé" }); };
+  const onResourceAcquired = () => { void update(job, { status: "running" }); };
   try {
     await update(job, { status: "running", phase: "Préparation du moteur local", progress: 0.04 });
     let browser = await resolveBrowserPath();
     if (!browser) {
-      await run(pnpm, ["dlx", `hyperframes@${HYPERFRAMES_VERSION}`, "browser", "ensure"], env, () => undefined);
+      await run(pnpm, ["dlx", `hyperframes@${HYPERFRAMES_VERSION}`, "browser", "ensure"], env, () => undefined, onResourceWaiting, onResourceAcquired);
       browser = await resolveBrowserPath();
     }
     if (browser) env.HYPERFRAMES_BROWSER_PATH = browser;
 
     await update(job, { phase: "Validation de la composition", progress: 0.08 });
-    await run(pnpm, ["dlx", `hyperframes@${HYPERFRAMES_VERSION}`, "check", "--no-browser-gpu"], env, () => undefined);
+    await run(pnpm, ["dlx", `hyperframes@${HYPERFRAMES_VERSION}`, "check", "--no-browser-gpu"], env, () => undefined, onResourceWaiting, onResourceAcquired);
 
     await update(job, { phase: "Rendu des images", progress: 0.12 });
     await run(
       pnpm,
-      ["dlx", `hyperframes@${HYPERFRAMES_VERSION}`, "render", "--no-browser-gpu", "--quality", job.quality === "final" ? "standard" : "draft", "--format", "webm", "--workers", "4", "--output", `renders/hyperframes-${job.jobId}.webm`],
+      ["dlx", `hyperframes@${HYPERFRAMES_VERSION}`, "render", "--no-browser-gpu", "--quality", job.quality === "final" ? "standard" : "draft", "--format", "webm", "--workers", String(HYPERFRAMES_WORKERS), "--output", `renders/hyperframes-${job.jobId}.webm`],
       env,
       (line) => {
         const match = line.match(/Capturing frame (\d+)\/(\d+)/);
@@ -132,11 +140,13 @@ async function execute(job) {
           void update(job, { phase: `Rendu des images · ${match[1]}/${match[2]}`, progress });
         } else if (/Encoding video/i.test(line)) void update(job, { phase: "Encodage WebM", progress: 0.84 });
       },
+      onResourceWaiting,
+      onResourceAcquired,
     );
 
     await update(job, { phase: "Conversion MP4 locale", progress: 0.9 });
     const ffmpeg = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
-    await run(ffmpeg, ["-y", "-i", sourceWebm(job.jobId), "-c:v", "libopenh264", "-pix_fmt", "yuv420p", "-r", "30", "-an", sourceMp4(job.jobId)], env, () => undefined);
+    await run(ffmpeg, ["-y", "-i", sourceWebm(job.jobId), "-threads", "2", "-c:v", "libopenh264", "-pix_fmt", "yuv420p", "-r", "30", "-an", sourceMp4(job.jobId)], env, () => undefined, onResourceWaiting, onResourceAcquired);
     await mkdir(PUBLIC_ROOT, { recursive: true });
     await copyFile(sourceWebm(job.jobId), publicWebm(job.jobId));
     await copyFile(sourceMp4(job.jobId), publicMp4(job.jobId));

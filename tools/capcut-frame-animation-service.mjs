@@ -7,6 +7,7 @@ import ffmpegStatic from "ffmpeg-static";
 import { capcutRunning } from "./capcut-control-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects, normalizePath } from "./capcut-project-service.mjs";
 import { cloneSpeechCapcutProject } from "./capcut-comparison-service.mjs";
+import { runLocalCommand } from "./local-process.mjs";
 
 const ROOT = path.join(process.cwd(), "work", "capcut-frame-animation");
 const JOBS = path.join(ROOT, "jobs");
@@ -53,12 +54,14 @@ function videoEncoder() {
 }
 
 function runFfmpeg(args) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(ffmpegCommand(), args, { windowsHide: true });
-    let stderr = "";
-    child.stderr?.on("data", (chunk) => { stderr += String(chunk); if (stderr.length > 12_000) stderr = stderr.slice(-12_000); });
-    child.once("error", reject);
-    child.once("close", (code) => code === 0 ? resolve({ stderr }) : reject(new Error(`FFmpeg a échoué (${code}) : ${stderr.slice(-800)}`)));
+  const outputArgs = args.length > 0 ? [...args.slice(0, -1), "-threads", "2", args.at(-1)] : args;
+  return runLocalCommand(ffmpegCommand(), outputArgs, {
+    timeoutMs: 30 * 60 * 1000,
+    maxStderrBytes: 12_000,
+    resources: { profile: "render", memoryMiB: 2048, cpuThreads: 2, locks: ["heavy-render"] },
+  }).then((result) => {
+    if (result.code !== 0) throw new Error(`FFmpeg a échoué (${result.code}) : ${result.stderr.slice(-800)}`);
+    return { stderr: result.stderr };
   });
 }
 

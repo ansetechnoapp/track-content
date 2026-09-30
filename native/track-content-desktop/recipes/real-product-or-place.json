@@ -1,0 +1,68 @@
+{
+  "schema_version": 3,
+  "id": "real-product-or-place",
+  "version": 2,
+  "title": "Présentation d’un produit ou d’un lieu réel",
+  "content_family": "Démonstration / présentation",
+  "production_approach": "Sources réelles du projet",
+  "summary": "Présente des caractéristiques observables à partir des médias réels disponibles dans le projet.",
+  "inputs": [
+    {
+      "id": "source_media",
+      "label": "Images ou vidéos sources",
+      "description": "Indique un fichier ou un dossier de médias déjà disponible pour ce projet.",
+      "required": true,
+      "kind": "file_or_directory",
+      "agent_can_create": false
+    }
+  ],
+  "tasks": [
+    {
+      "id": "inventory-media",
+      "title": "Inventorier les médias sources",
+      "executor": "read_only_tool",
+      "depends_on": [],
+      "resource_locks": [
+        "io:source-media"
+      ],
+      "resource_estimate": {
+        "memory_mib": 256,
+        "cpu_threads": 1
+      },
+      "local_operation": "inventory_media"
+    },
+    {
+      "id": "classify-brief",
+      "title": "Classifier le brief et les points à présenter",
+      "executor": "agent_plan",
+      "output_contract": "classification_v1",
+      "depends_on": [
+        "inventory-media"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "build-sequence",
+      "title": "Construire la séquence de présentation",
+      "executor": "agent_plan",
+      "output_contract": "production_plan_v1",
+      "depends_on": [
+        "classify-brief",
+        "inventory-media"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "review-capcut-plan",
+      "title": "Préparer les opérations de montage pour CapCut",
+      "executor": "human_review",
+      "depends_on": [
+        "build-sequence"
+      ],
+      "resource_locks": [
+        "capcut:draft"
+      ]
+    }
+  ],
+  "media_mode": "user_source_required"
+}

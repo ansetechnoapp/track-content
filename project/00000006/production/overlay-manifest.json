@@ -1,0 +1,300 @@
+{
+  "schemaVersion": 1,
+  "projectId": "projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d",
+  "draftId": "4BAA8E76-A93B-438a-9657-D2B1F4A18A4A",
+  "title": "0927",
+  "canvas": { "width": 1920, "height": 1080, "fps": 30 },
+  "trackName": "Track Content · 0927 · Cartes de données",
+  "sceneCount": 14,
+  "notes": "Premier lot valide de cartes de donnees (couche reagir avec des chiffres). Chaque valeur et chaque libelle sont relus dans la piste de textes standards du brouillon 0927 (fenetre temporelle indiquee). Seuls les noms de modeles et de benchmarks orthographies de facon coherente dans le corpus sont affiches (Opus 5.5, Fable 5.1, GPT-6 Astra, GPT-6 SOL) ; le nom de la societe, transcrit de facon incoherente (Entropique / Anthropique / Anthropx), n'apparait sur aucune carte tant que sa correction n'est pas tranchee. Placement en tiers superieur : la piste de sous-titres est centree en bas (960 x 972).",
+  "scenes": [
+    {
+      "scene": 1,
+      "id": "terminal-bench",
+      "kind": "compare-bars",
+      "label": "Terminal bench",
+      "startSeconds": 183,
+      "endSeconds": 199,
+      "narration": "Opus 5.5 obtient 66,4% ; Fable 5.1 est a 55,6% ; GPT-6 Astra est a 57,9%.",
+      "concept": "Trois barres comparatives du score Terminal bench, Opus 5.5 mis en avant (cyan).",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top",
+      "elements": {
+        "title": "TERMINAL BENCH",
+        "unit": " %",
+        "decimals": 1,
+        "maxValue": 100,
+        "bars": [
+          { "label": "Opus 5.5", "value": 66.4 },
+          { "label": "GPT-6 Astra", "value": 57.9 },
+          { "label": "Fable 5.1", "value": 55.6 }
+        ]
+      }
+    },
+    {
+      "scene": 2,
+      "id": "gdpval-elo",
+      "kind": "compare-bars",
+      "label": "GDP Val, score Elo",
+      "startSeconds": 222,
+      "endSeconds": 238,
+      "narration": "1846.2 Elo pour Opus 5.5, contre 1735 pour Fable 5.1 ; GPT-6 Astra reste a 1542.",
+      "concept": "Trois barres du score Elo GDP Val.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top-right",
+      "elements": {
+        "title": "GDP VAL · ELO",
+        "unit": "",
+        "decimals": 1,
+        "maxValue": 2000,
+        "bars": [
+          { "label": "Opus 5.5", "value": 1846.2 },
+          { "label": "Fable 5.1", "value": 1735 },
+          { "label": "GPT-6 Astra", "value": 1542 }
+        ]
+      }
+    },
+    {
+      "scene": 3,
+      "id": "index-artificial-analysis",
+      "kind": "compare-bars",
+      "label": "Index d'intelligence Artificial Analysis",
+      "startSeconds": 243,
+      "endSeconds": 259,
+      "narration": "Opus 5.5 prend la premiere place avec un score de 58 ; Fable 5.1 et GPT-6 Astra etaient a egalite a 53,5 ; plus tard SOL obtient 48.",
+      "concept": "Trois barres de l'index agrege, Opus 5.5 en tete.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top",
+      "elements": {
+        "title": "INDEX ARTIFICIAL ANALYSIS",
+        "unit": "",
+        "decimals": 1,
+        "bars": [
+          { "label": "Opus 5.5", "value": 58 },
+          { "label": "Fable 5.1", "value": 53.5 },
+          { "label": "GPT-6 SOL", "value": 48 }
+        ]
+      }
+    },
+    {
+      "scene": 4,
+      "id": "prix-million-entree",
+      "kind": "compare-bars",
+      "label": "Prix par million de tokens (entree)",
+      "startSeconds": 400,
+      "endSeconds": 416,
+      "narration": "Opus 5.5 coute 4$ par million de tokens en entree ; Fable 5.1 est facture 10$ en entree.",
+      "concept": "Deux barres de prix a l'entree, le moins cher (Opus 5.5) mis en avant : ici la valeur basse est la victoire.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top-right",
+      "elements": {
+        "title": "PRIX / MILLION TOKENS · ENTREE",
+        "unit": " $",
+        "decimals": 0,
+        "lowerIsBetter": true,
+        "bars": [
+          { "label": "Opus 5.5", "value": 4 },
+          { "label": "Fable 5.1", "value": 10 }
+        ]
+      }
+    },
+    {
+      "scene": 5,
+      "id": "lignes-migrees",
+      "kind": "counter",
+      "label": "680 000 lignes migrees",
+      "startSeconds": 420,
+      "endSeconds": 436,
+      "narration": "un testeur a fait migrer 680 000 lignes de code entieres en moins d'une journee.",
+      "concept": "Compteur 0 vers 680 000 avec anneaux pulses ; silhouettes desactivees (peopleAt hors fenetre).",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top",
+      "elements": {
+        "kicker": "MIGRATION",
+        "target": 680000,
+        "unit": "LIGNES DE CODE",
+        "startNumberAt": 0.8,
+        "peopleAt": 9999
+      }
+    },
+    {
+      "scene": 6,
+      "id": "haproxy-duree",
+      "kind": "compare-bars",
+      "label": "Reecriture HAProxy, duree",
+      "startSeconds": 440,
+      "endSeconds": 456,
+      "narration": "Opus 5.5 a termine en 9h30, Fable 5.1 en 12h ; Opus 5.5 a coute 51% moins cher.",
+      "concept": "Deux barres de duree en heures, la plus courte (Opus 5.5) mise en avant ; badge delta -51 %.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top",
+      "elements": {
+        "title": "REECRITURE HAPROXY · DUREE",
+        "unit": " h",
+        "decimals": 1,
+        "lowerIsBetter": true,
+        "delta": "-51 %",
+        "bars": [
+          { "label": "Opus 5.5", "value": 9.5 },
+          { "label": "Fable 5.1", "value": 12 }
+        ]
+      }
+    },
+    {
+      "scene": 7,
+      "id": "auto-evolution",
+      "kind": "stat-big",
+      "label": "Auto-evolution, 15 heures",
+      "startSeconds": 20,
+      "endSeconds": 35,
+      "narration": "10 agents Opus 5.5 ont collabore entre eux pendant 15 heures.",
+      "concept": "Chiffre isole : duree de collaboration autonome.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top-left",
+      "elements": {
+        "kicker": "AUTO-EVOLUTION",
+        "value": 15,
+        "unit": " HEURES",
+        "caption": "10 agents Opus 5.5 en collaboration"
+      }
+    },
+    {
+      "scene": 8,
+      "id": "opus-vs-fable-moins-cher",
+      "kind": "stat-big",
+      "label": "Opus vs Fable, moins 40 %",
+      "startSeconds": 165,
+      "endSeconds": 181,
+      "narration": "Opus 5.5 bat Fable 5.1 sur presque tous les benchmarks et coute 40% moins cher a faire tourner.",
+      "concept": "Pourcentage isole avec prefixe minus, sens inversion prix.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top",
+      "elements": {
+        "kicker": "OPUS vs FABLE",
+        "prefix": "-",
+        "value": 40,
+        "unit": " %",
+        "caption": "plus intelligent, plus rapide, moins cher"
+      }
+    },
+    {
+      "scene": 9,
+      "id": "messages-733",
+      "kind": "stat-big",
+      "label": "733 messages",
+      "startSeconds": 305,
+      "endSeconds": 320,
+      "narration": "15 heures et 733 messages plus tard, les agents avaient produit la preuve formelle.",
+      "concept": "Chiffre isole : messages echanges entre agents.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top-right",
+      "elements": {
+        "kicker": "PREUVE FORMELLE",
+        "value": 733,
+        "unit": " MESSAGES",
+        "caption": "echanges entre 10 agents"
+      }
+    },
+    {
+      "scene": 10,
+      "id": "dijkstra-1956",
+      "kind": "stat-big",
+      "label": "Reference depuis 1956",
+      "startSeconds": 340,
+      "endSeconds": 356,
+      "narration": "L'algorithme de reference, Dijkstra, a ete congu en 1956 et n'avait pas bouge.",
+      "concept": "Annee isolee, borne historique.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top",
+      "elements": {
+        "kicker": "REFERENCE INCHANGEE DEPUIS",
+        "value": 1956,
+        "unit": "",
+        "caption": "l'algorithme de Dijkstra"
+      }
+    },
+    {
+      "scene": 11,
+      "id": "lm-training-24h",
+      "kind": "stat-big",
+      "label": "LM Training, 24 heures",
+      "startSeconds": 480,
+      "endSeconds": 496,
+      "narration": "Opus 5.5 est le premier modele a battre la reference humaine sur LM Training, en entrainant une autre IA en 24h.",
+      "concept": "Chiffre heures + caption exploit.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top-left",
+      "elements": {
+        "kicker": "LM TRAINING",
+        "value": 24,
+        "unit": " HEURES",
+        "caption": "premier a battre la reference humaine"
+      }
+    },
+    {
+      "scene": 12,
+      "id": "reponse-89-min",
+      "kind": "stat-big",
+      "label": "Reponse en 89 minutes",
+      "startSeconds": 660,
+      "endSeconds": 676,
+      "narration": "89 minutes apres l'annonce d'Opus 5.5, OpenAI annonce GPT-6 SOL et GPT-6 LUNA.",
+      "concept": "Chiffre minutes, delai de reponse.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top",
+      "elements": {
+        "kicker": "OPENAI REPOND EN",
+        "value": 89,
+        "unit": " MINUTES",
+        "caption": "apres l'annonce d'Opus 5.5"
+      }
+    },
+    {
+      "scene": 13,
+      "id": "sol-luna-prix",
+      "kind": "compare-bars",
+      "label": "GPT-6 prix entree",
+      "startSeconds": 740,
+      "endSeconds": 756,
+      "narration": "SOL coute 2$ le million de tokens en entree ; LUNA descend a 10 centimes en entree.",
+      "concept": "Deux barres prix a l'entree, la moins chere (LUNA) mise en avant.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top-right",
+      "elements": {
+        "title": "GPT-6 · PRIX / M TOKENS · ENTREE",
+        "unit": " $",
+        "decimals": 2,
+        "lowerIsBetter": true,
+        "bars": [
+          { "label": "SOL", "value": 2 },
+          { "label": "LUNA", "value": 0.1 }
+        ]
+      }
+    },
+    {
+      "scene": 14,
+      "id": "opus45-dix-mois",
+      "kind": "stat-big",
+      "label": "Depuis Opus 4.5, dix mois",
+      "startSeconds": 815,
+      "endSeconds": 831,
+      "narration": "Opus 4.5 est sorti en novembre 2025, il y a dix mois seulement ; le rythme s'accelere.",
+      "concept": "Chiffre mois, rappel de la trajectoire.",
+      "palette": { "accent": "#4FD1C5", "accent2": "#F6AD55", "ink": "#F8FAFC" },
+      "position": "top",
+      "elements": {
+        "kicker": "DEPUIS OPUS 4.5",
+        "value": 10,
+        "unit": " MOIS",
+        "caption": "le rythme s'accelere sans precedent"
+      }
+    }
+  ],
+  "guardrails": {
+    "placement": "absolute",
+    "preserveExistingTracks": true,
+    "sourceVideoOpacity": 1.0,
+    "overlayAlpha": true,
+    "sourceNeverHidden": true
+  }
+}

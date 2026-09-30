@@ -1,0 +1,27 @@
+[
+  {
+    "id": "preflight",
+    "scriptId": "project.full-preflight",
+    "description": "Audit Studio / CapCut, puis contrôle les outils et adaptateurs vidéo. Lecture seule."
+  },
+  {
+    "id": "video-preflight",
+    "scriptId": "video.preflight",
+    "description": "Contrôle Node.js, Python, FFmpeg, outils vidéo et adaptateurs CapCut. Lecture seule."
+  },
+  {
+    "id": "project-audit",
+    "scriptId": "project.dossier-audit",
+    "description": "Vérifie les dossiers de production et leurs liaisons Studio / CapCut. Lecture seule."
+  },
+  {
+    "id": "resources",
+    "scriptId": "scripts.resource-status",
+    "description": "Affiche la mémoire disponible, le plafond CPU et les réservations actives. Lecture seule."
+  },
+  {
+    "id": "refresh-index",
+    "scriptId": "project.dossier-index",
+    "description": "Régénère project/Index.md depuis les informations des dossiers. Écriture dans le registre."
+  }
+]

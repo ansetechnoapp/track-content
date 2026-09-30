@@ -1,0 +1,67 @@
+{
+  "schema_version": 3,
+  "id": "software-tutorial",
+  "version": 2,
+  "title": "Tutoriel logiciel",
+  "content_family": "Tutoriel / formation",
+  "production_approach": "Capture réelle + annotations et schémas",
+  "summary": "Montre une procédure réelle, étape par étape, avec annotations et schémas lorsque cela aide à comprendre.",
+  "inputs": [
+    {
+      "id": "application_capture",
+      "label": "Capture réelle de l’application",
+      "description": "Requise lorsque l’interface ou les étapes exactes doivent être montrées.",
+      "required": true,
+      "kind": "file",
+      "agent_can_create": false
+    }
+  ],
+  "tasks": [
+    {
+      "id": "inspect-capture",
+      "title": "Vérifier le format et les pistes de la capture",
+      "executor": "read_only_tool",
+      "depends_on": [],
+      "resource_locks": [
+        "io:source-media"
+      ],
+      "resource_estimate": {
+        "memory_mib": 512,
+        "cpu_threads": 1
+      },
+      "local_operation": "probe_media"
+    },
+    {
+      "id": "classify-brief",
+      "title": "Classifier le brief et confirmer la promesse",
+      "executor": "agent_plan",
+      "output_contract": "classification_v1",
+      "depends_on": [
+        "inspect-capture"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "prepare-storyboard",
+      "title": "Préparer le storyboard, les annotations et les schémas",
+      "executor": "agent_plan",
+      "output_contract": "production_plan_v1",
+      "depends_on": [
+        "classify-brief"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "review-capcut-plan",
+      "title": "Préparer les opérations de montage pour CapCut",
+      "executor": "human_review",
+      "depends_on": [
+        "prepare-storyboard"
+      ],
+      "resource_locks": [
+        "capcut:draft"
+      ]
+    }
+  ],
+  "media_mode": "user_source_required"
+}

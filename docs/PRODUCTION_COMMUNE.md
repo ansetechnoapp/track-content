@@ -1,6 +1,6 @@
 # Production commune — 31 août 2026
 
-L’interface de référence est /v2/guide. L’ancien audit technique a été retiré de l’interface et ne fait plus partie du parcours utilisateur.
+Snapshot technique du 31 août 2026 sur les contrats et la persistance des données de production. Les références d’interface de ce document décrivent l’état historique; la surface de travail actuelle est `/tools`, selon `AGENTS.md`. L’ancien audit technique ne fait plus partie du parcours utilisateur.
 
 ## Contrats et responsabilités
 

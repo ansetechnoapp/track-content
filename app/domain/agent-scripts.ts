@@ -8,14 +8,26 @@ export type AgentScriptInput = {
   id: string;
   label: string;
   description?: string;
-  type: "text" | "path";
+  type: "text" | "path" | "number" | "choice";
   required?: boolean;
   placeholder?: string;
+  minimum?: number;
+  maximum?: number;
+  integer?: boolean;
+  choices?: string[];
 };
 
 export type AgentScriptStepDefinition = {
   scriptId: string;
   label: string;
+  inputs?: Record<string, string | { input: string }>;
+};
+
+export type AgentScriptResources = {
+  profile: string;
+  memoryMiB: number;
+  cpuThreads: number;
+  locks: string[];
 };
 
 export type AgentScriptDefinition = {
@@ -27,6 +39,7 @@ export type AgentScriptDefinition = {
   agentRole: string;
   language: AgentScriptLanguage;
   risk: AgentScriptRisk;
+  resources: AgentScriptResources;
   entrypoint: string;
   commandPreview: string;
   inputs: AgentScriptInput[];
@@ -59,6 +72,7 @@ export type AgentScriptRun = {
   scriptType: AgentScriptType;
   status: AgentScriptRunStatus;
   dryRun: boolean;
+  resources: AgentScriptResources;
   inputs: Record<string, string>;
   commandPreview: string[];
   steps: AgentScriptStepRun[];
@@ -72,4 +86,6 @@ export type AgentScriptRun = {
 export type AgentScriptCatalogResponse = {
   scripts: AgentScriptDefinition[];
   runs: AgentScriptRun[];
+  activeRunId?: string;
+  activeRunIds?: string[];
 };

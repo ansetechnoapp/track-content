@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 
-import { getAgentScript, listAgentScripts, serializeAgentScript } from "./agent-script-registry.mjs";
+import { readFile } from "node:fs/promises";
+import {
+  buildAgentScriptCommandPlan,
+  getAgentScript,
+  listAgentScripts,
+  serializeAgentScript,
+  validateAgentScriptInputs,
+} from "./agent-script-registry.mjs";
 import { getAgentScriptRun, startAgentScript } from "./agent-script-runner.mjs";
 
 function usage() {
@@ -8,16 +15,22 @@ function usage() {
 
 Usage:
   pnpm run agent:scripts -- list
+  pnpm run agent:scripts -- commands
+  pnpm run agent:scripts -- search <mot-clé>
+  pnpm run agent:scripts -- quick [alias] [--project-id <id>] [--dry-run]
   pnpm run agent:scripts -- show <script-id>
-  pnpm run agent:scripts -- plan <script-id>
-  pnpm run agent:scripts -- run <script-id> --project-id <id> [--dry-run] [--input key=value]
+  pnpm run agent:scripts -- plan <script-id> [--input clé=valeur]
+  pnpm run agent:scripts -- run <script-id> --project-id <id> [--dry-run] [--input clé=valeur]
 
-Le registre n’accepte que des scripts déclarés. Les commandes sont lancées
-sans shell et les workflows s’exécutent séquentiellement.`);
+Raccourcis package.json : pnpm run scripts:list | scripts:commands | scripts:find -- <mot-clé>
+                            pnpm run scripts:preflight | scripts:project-audit
+
+Les exécutables sont allowlistés dans tools/agent-script-registry.mjs.
+Les workflows s’exécutent dans l’ordre déclaré, sans shell arbitraire.`);
 }
 
 function parseArgs(argv) {
-  if (argv[0] === "--") argv = argv.slice(1);
+  argv = argv.filter((value) => value !== "--");
   const [command = "list", scriptId = ""] = argv;
   const options = { command, scriptId, inputs: {}, dryRun: false, projectId: "cli-local" };
   for (let index = 2; index < argv.length; index += 1) {
@@ -25,15 +38,51 @@ function parseArgs(argv) {
     if (value === "--dry-run") options.dryRun = true;
     else if (value === "--project-id") options.projectId = argv[++index] || options.projectId;
     else if (value === "--input") {
-      const pair = String(argv[++index] || "").split("=");
-      if (pair.length >= 2) options.inputs[pair.shift()] = pair.join("=");
+      const pair = String(argv[++index] || "");
+      const separator = pair.indexOf("=");
+      if (separator < 1) throw new Error("Format d’entrée attendu : --input clé=valeur.");
+      options.inputs[pair.slice(0, separator)] = pair.slice(separator + 1);
+    } else {
+      throw new Error(`Option inconnue : ${value}. Utilise « pnpm run agent:scripts -- help ».`);
     }
   }
   return options;
 }
 
-function printScript(script) {
-  console.log(JSON.stringify(serializeAgentScript(script), null, 2));
+async function readQuickActions() {
+  const entries = JSON.parse(await readFile(new URL("../scripts/quick-actions.json", import.meta.url), "utf8"));
+  if (!Array.isArray(entries)) throw new Error("scripts/quick-actions.json doit contenir une liste.");
+  return entries;
+}
+
+async function readPackageScripts() {
+  const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  return Object.entries(pkg.scripts || {}).map(([name, command]) => ({ name, command }));
+}
+
+function printQuickActions(entries) {
+  console.log("Raccourcis rapides :");
+  for (const action of entries) {
+    const script = getAgentScript(action.scriptId);
+    console.log(`${action.id} | ${script?.risk || "inconnu"} | ${action.scriptId} | ${action.description}`);
+  }
+}
+
+async function printCommands() {
+  for (const { name, command } of await readPackageScripts()) console.log(`pnpm run ${name} | ${command}`);
+}
+
+async function search(term) {
+  const normalized = String(term || "").trim().toLocaleLowerCase("fr");
+  if (!normalized) throw new Error("Indique un mot-clé, par exemple « capcut » ou « voice ».");
+  const agents = listAgentScripts().filter((script) => [script.id, script.name, script.family, script.description].join(" ").toLocaleLowerCase("fr").includes(normalized));
+  const commands = (await readPackageScripts()).filter(({ name, command }) => `${name} ${command}`.toLocaleLowerCase("fr").includes(normalized));
+  console.log("Scripts agents :");
+  if (!agents.length) console.log("  Aucun résultat.");
+  else for (const script of agents) console.log(`  ${script.id} | ${script.risk} | ${script.name}`);
+  console.log("Commandes pnpm :");
+  if (!commands.length) console.log("  Aucun résultat.");
+  else for (const { name, command } of commands) console.log(`  pnpm run ${name} | ${command}`);
 }
 
 async function waitForRun(owner, projectId, runId) {
@@ -47,21 +96,48 @@ async function waitForRun(owner, projectId, runId) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  if (options.command === "--help" || options.command === "-h") return usage();
+  if (["help", "--help", "-h"].includes(options.command)) return usage();
   if (options.command === "list") {
-    for (const script of listAgentScripts()) console.log(`${script.id} | ${script.type} | ${script.family} | ${script.name}`);
+    for (const script of listAgentScripts()) console.log(`${script.id} | ${script.type} | ${script.risk} | ${script.family} | ${script.name}`);
     return;
   }
+  if (options.command === "commands") return printCommands();
+  if (options.command === "search") return search(options.scriptId);
+  if (options.command === "quick") {
+    const actions = await readQuickActions();
+    if (!options.scriptId || options.scriptId === "list") return printQuickActions(actions);
+    const action = actions.find((entry) => entry.id === options.scriptId);
+    if (!action) throw new Error(`Raccourci inconnu : ${options.scriptId}. Lance « pnpm run agent:scripts -- quick » pour les voir.`);
+    options.scriptId = action.scriptId;
+  }
+
   const script = getAgentScript(options.scriptId);
   if (!script) throw new Error(`Script agent introuvable : ${options.scriptId}`);
-  if (options.command === "show" || options.command === "plan") {
-    printScript(script);
+  if (options.command === "show") {
+    console.log(JSON.stringify(serializeAgentScript(script), null, 2));
     return;
   }
-  if (options.command !== "run") throw new Error(`Commande inconnue : ${options.command}`);
-  const run = await startAgentScript({ owner: "terminal", projectId: options.projectId, scriptId: script.id, inputs: options.inputs, dryRun: options.dryRun });
-  console.log(`Run ${run.runId} · ${options.dryRun ? "plan" : "exécution"} démarré.`);
-  const result = await waitForRun("terminal", options.projectId, run.runId);
+  if (options.command === "plan") {
+    const inputs = validateAgentScriptInputs(script, options.inputs);
+    console.log(JSON.stringify({
+      ...serializeAgentScript(script),
+      resolvedInputs: inputs,
+      resolvedCommands: buildAgentScriptCommandPlan(script, inputs),
+    }, null, 2));
+    return;
+  }
+  if (options.command !== "run" && options.command !== "quick") throw new Error(`Commande inconnue : ${options.command}`);
+
+  const runOwner = process.env.TRACK_AGENT_SCRIPT_OWNER?.trim() || "terminal";
+  const run = await startAgentScript({
+    owner: runOwner,
+    projectId: options.projectId,
+    scriptId: script.id,
+    inputs: options.inputs,
+    dryRun: options.dryRun,
+  });
+  console.log(`Run ${run.runId} · ${options.dryRun ? "plan" : "exécution"} de ${script.id} démarré.`);
+  const result = await waitForRun(runOwner, options.projectId, run.runId);
   console.log(JSON.stringify(result, null, 2));
   if (result.status !== "completed") process.exitCode = 1;
 }

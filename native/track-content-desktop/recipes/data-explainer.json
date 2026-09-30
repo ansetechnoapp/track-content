@@ -1,0 +1,70 @@
+{
+  "schema_version": 3,
+  "id": "data-explainer",
+  "version": 2,
+  "title": "Explication de données",
+  "content_family": "Explication / décryptage / classement",
+  "production_approach": "Données fournies + graphiques calculés par script",
+  "summary": "Explique une idée ou un phénomène avec des données fournies et des graphiques calculés par script.",
+  "inputs": [
+    {
+      "id": "data_source",
+      "label": "Fichier de données",
+      "description": "Fichier local contenant les valeurs à expliquer.",
+      "required": true,
+      "kind": "file",
+      "agent_can_create": false
+    }
+  ],
+  "tasks": [
+    {
+      "id": "inspect-data",
+      "title": "Inspecter les colonnes et résumer la structure du fichier",
+      "executor": "read_only_tool",
+      "depends_on": [],
+      "resource_locks": [
+        "io:source-data"
+      ],
+      "resource_estimate": {
+        "memory_mib": 256,
+        "cpu_threads": 1
+      },
+      "local_operation": "inspect_data_file"
+    },
+    {
+      "id": "classify-brief",
+      "title": "Classifier la question et les éléments à expliquer",
+      "executor": "agent_plan",
+      "output_contract": "classification_v1",
+      "depends_on": [
+        "inspect-data"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "prepare-visuals",
+      "title": "Préparer les graphiques et cartes de chiffres",
+      "executor": "agent_plan",
+      "output_contract": "production_plan_v1",
+      "depends_on": [
+        "classify-brief",
+        "inspect-data"
+      ],
+      "resource_locks": [
+        "cpu:render"
+      ]
+    },
+    {
+      "id": "review-capcut-plan",
+      "title": "Préparer les opérations de montage pour CapCut",
+      "executor": "human_review",
+      "depends_on": [
+        "prepare-visuals"
+      ],
+      "resource_locks": [
+        "capcut:draft"
+      ]
+    }
+  ],
+  "media_mode": "user_source_required"
+}

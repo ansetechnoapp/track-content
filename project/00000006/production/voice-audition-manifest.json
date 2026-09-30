@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "id": "ouverture",
+      "label": "Ouverture · 00:20–00:40",
+      "textFile": "voice-audition-opening.txt"
+    },
+    {
+      "id": "chiffres",
+      "label": "Passage chiffré · 03:00–03:20",
+      "textFile": "voice-audition-numbers.txt"
+    }
+  ]
+}

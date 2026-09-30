@@ -362,6 +362,7 @@ async function runCommand(command, args, cwd, options = {}) {
     signal: options.signal,
     maxStdoutBytes: 100000,
     maxStderrBytes: 20000,
+    resources: { profile: "render", memoryMiB: 6144, cpuThreads: 2, locks: ["heavy-render", "capcut-write"] },
   });
   if (result.code !== 0) {
     const error = new Error(`${command} a échoué (${result.code ?? "code inconnu"}). ${result.stderr.trim()}`);
@@ -782,6 +783,8 @@ function ttsHealth() {
     apiVersion: TTS_API_VERSION,
     supportsFullTextAudit: true,
     supportsWordTiming: true,
+    supportsAuditionPartialTiming: true,
+    supportsEngineIdentity: true,
     languages: Object.values(TTS_LANGUAGE_PROFILES).map((profile) => ({
       key: profile.key,
       label: profile.label,
@@ -808,6 +811,7 @@ async function generateTts(request) {
   if (characterCount > MAX_TTS_CHARACTERS) throw new HttpError(`Le texte doit faire moins de ${MAX_TTS_CHARACTERS.toLocaleString("fr-FR")} caractères.`, 413);
   const voice = ttsVoice(payload?.voice, payload?.language, text);
   const settings = ttsSettings(payload?.settings);
+  const auditionOnly = payload?.purpose === "voice-audition";
   const runner = resolveTtsPython();
   if (!runner) throw new HttpError("Le moteur de synthèse vocale est indisponible. Vérifiez l’environnement TTS local.", 503);
 
@@ -846,13 +850,14 @@ async function generateTts(request) {
       await rename(rawOutputPath, outputPath);
     }
     const audioAudit = await buildTtsAudioAudit(outputPath);
-    const wordTiming = await readWordCueMetadata(wordCuePath, audioAudit.durationSeconds, textAudit.wordCount);
+    const wordTiming = await readWordCueMetadata(wordCuePath, audioAudit.durationSeconds, auditionOnly ? 0 : textAudit.wordCount);
     // Keep only the counters/hash needed by the generated-voice cleanup path;
     // the raw narration text is removed in finally for privacy and retention.
     await writeFile(wordCuePath, `${JSON.stringify({ cues: wordTiming.cues, textAudit }, null, 2)}\n`, "utf8");
     await writeFile(subtitlePath, `${buildWordSrt(wordTiming.cues)}\n`, "utf8");
     return Response.json({
       jobId,
+      engine: "edge-tts",
       audioUrl: `/api/speech/tts/${jobId}/audio`,
       downloadName: `narration-${voice.language}-${voice.key}.mp3`,
       voice: voice.key,
@@ -866,6 +871,7 @@ async function generateTts(request) {
       audioAudit,
       wordCues: wordTiming.cues,
       wordTimingAudit: wordTiming.audit,
+      wordTimingPolicy: auditionOnly ? "audition-only-partial-allowed" : "strict",
       subtitleUrl: `/api/speech/tts/${jobId}/subtitles`,
       subtitleDownloadName: `narration-${voice.language}-${voice.key}-mot-par-mot.srt`,
       settings,
@@ -3196,7 +3202,7 @@ async function detectInaSegments({ inputPath, tempDir, command, engine, suffix }
   }
   const outputPath = path.join(tempDir, `${suffix}-ina.json`);
   try {
-    await runCommand(engine.inaPython, [engine.inaScript, "--input", inputPath, "--output", outputPath, "--ffmpeg", command, "--batch-size", "32"], tempDir);
+    await runCommand(engine.inaPython, [engine.inaScript, "--input", inputPath, "--output", outputPath, "--ffmpeg", command, "--batch-size", "16"], tempDir);
     const payload = JSON.parse(await readFile(outputPath, "utf8"));
     return (Array.isArray(payload?.segments) ? payload.segments : []).map((segment) => ({
       label: String(segment?.label || ""),
@@ -3226,7 +3232,7 @@ function buildWhisperArgs({ engine, audioPath, outputPrefix, sensitivity, keepAm
   // Whisper is used as a speech confirmer, not as a generic sound detector.
   // Suppressing non-speech tokens and decoder fallback reduces music/ambience
   // hallucinations before the stricter post-filter runs.
-  const args = ["-m", engine.whisperModel, "-f", audioPath, "-ojf", "-of", outputPrefix, "-l", "auto", "-t", String(Math.min(8, Math.max(1, os.cpus().length))), "-np", "-nf", "-sns", "-tp", "0.0", "-nth", musicPresent ? "0.45" : "0.60"];
+  const args = ["-m", engine.whisperModel, "-f", audioPath, "-ojf", "-of", outputPrefix, "-l", "auto", "-t", "2", "-np", "-nf", "-sns", "-tp", "0.0", "-nth", musicPresent ? "0.45" : "0.60"];
   if (engine.vadReady && engine.vadModel) {
     const vad = getVadSettings(sensitivity, keepAmbiguous);
     args.push("--vad", "-vm", engine.vadModel, "-vt", String(vad.threshold), "-vspd", String(vad.minSpeechDurationMs), "-vsd", String(vad.minSilenceDurationMs), "-vmsd", String(vad.maxSpeechDurationS), "-vp", String(vad.speechPadMs), "-vo", "0.10");

@@ -2,7 +2,15 @@
 
 Ce fichier définit les règles de travail applicables au projet `C:\Users\kevin\Allproject\track_content`.
 
-## 1. Priorités absolues
+## 1. Communication honnête et raisonnée
+
+- Ne jamais donner raison à l’utilisateur par politesse ou pour éviter un conflit. L’accord de complaisance est interdit.
+- Si l’utilisateur a tort, le lui dire clairement et expliquer pourquoi : indiquer le raisonnement fautif, la contradiction avec les faits observés, le code ou une règle existante, et donner la version correcte avec ses preuves.
+- Si l’utilisateur a vraiment raison, ne pas se contenter de le confirmer : justifier pourquoi son affirmation tient (preuve, vérification dans le code, raisonnement démontré), et expliquer en quoi sa position constitue une réflexion plus profonde ou une amélioration par rapport aux hypothèses ou approches précédentes.
+- Quand la perspective de l’utilisateur diverge d’une hypothèse ou d’une approche antérieure du projet, expliciter la différence et dire si elle doit faire l’objet d’une correction de mémoire, de documentation ou de script.
+- En cas de doute non résolu, le déclarer explicitement plutôt que de présenter une supposition comme un fait.
+
+## 2. Priorités absolues
 
 ### Budget
 
@@ -13,7 +21,7 @@ Ce fichier définit les règles de travail applicables au projet `C:\Users\kevin
 
 ### Périmètre de l’application
 
-- La route `/tools` est la surface prioritaire et le point d’entrée pour les outils, l’automatisation vidéo et CapCut.
+- Dans l’application web existante, la route `/tools` reste la surface de maintenance prioritaire pour les outils, l’automatisation vidéo et CapCut. Cette règle ne définit pas l’architecture des nouvelles fonctionnalités du logiciel natif décrit au §11.
 - La route `/studio` est déclarée en échec pour la suite du projet. Ne plus y investir de temps et ne pas y ajouter de fonctionnalités.
 - Cette décision ne supprime pas `/studio` et ne modifie pas rétroactivement les données ou les projets CapCut existants.
 
@@ -28,18 +36,32 @@ Ce fichier définit les règles de travail applicables au projet `C:\Users\kevin
 - La création de nouveaux projets passe par `tools/project-dossier-manager.mjs`, aussi enregistré comme `project.dossier-create` dans le registre des scripts agents. Ne pas recréer manuellement la paire Studio/CapCut ou le dossier en contournant cet orchestrateur.
 - L’agent LLM vérifie l’aperçu et le prochain identifiant, transmet uniquement les faits déjà connus, lance la création, complète les documents du projet puis relance l’audit.
 - En cas d’échec ou d’incohérence, diagnostiquer le script et ses contrats, puis corriger le script, son entrée de registre et les consignes concernées avant de reprendre. Ne jamais contourner une garde, forcer un identifiant ou masquer un écart.
+- Les tâches agent indépendantes peuvent tourner en parallèle uniquement via l’ordonnanceur partagé `tools/resource-scheduler.mjs`. Déclarer une estimation de RAM, un budget CPU et les verrous requis dans le registre; tout point d’entrée direct qui lance un rendu ou un modèle lourd doit prendre le même type de bail et transmettre celui-ci à ses processus enfants.
+- Avant tout calcul ou génération coûteuse, vérifier par API/CLI la disponibilité et les capacités de chaque service dépendant, la destination où le résultat doit être enregistré et les verrous détenus par les processus enfants. Faire échouer le précontrôle avant le travail coûteux si une dépendance est arrêtée, ancienne ou incompatible; ne pas découvrir ce problème après un rendu.
+- Pour expliquer une durée, utiliser les horodatages `startedAt` et `completedAt` du gestionnaire de scripts, calculer l’écart et indiquer la plage utilisée. Si le début réel n’est pas enregistré, dire que la durée totale est inconnue; ne pas reprendre un chiffre proposé dans la conversation comme mesure vérifiée.
+- Garder par défaut au moins 8192 Mio disponibles pour le système et plafonner le budget CPU à la moitié des processeurs logiques. Les valeurs peuvent être ajustées localement par `TRACK_RESOURCE_MIN_FREE_MIB` et `TRACK_RESOURCE_CPU_THREADS`. Ce sont des gardes d’admission à partir d’estimations, pas des limites matérielles imposées au processus; ne pas annoncer de pics mémoire sans mesure.
 
 ### Gestion des dépendances
 
-- Ne jamais utiliser `npm` dans ce projet.
-- Utiliser uniquement `pnpm` ou `bun` pour les dépendances, scripts et validations.
+- Pour l’application web React/Node actuelle, `pnpm@10.25.0` est le gestionnaire et le point d’entrée canoniques (`package.json` et `pnpm-lock.yaml`). Ne jamais utiliser `npm`; `bun` reste réservé aux commandes existantes qui le déclarent.
+- Le registre `tools/agent-script-registry.mjs` et `tools/agent-script-manager.mjs` pilotent les tâches agent de l’application existante. `pnpm` lance ces commandes; il ne remplace pas les runtimes spécialisés Node, Python ou PowerShell appelés par les scripts.
+- Pour les dépendances et validations de l’application web, utiliser `pnpm` ou `bun`. Ne pas ajouter un autre gestionnaire Python au workflow actuel sans mettre à jour cette règle et les consignes d’installation correspondantes.
+- Cette règle de l’application web ne s’applique pas au futur produit natif : suivre la cible Rust avec eframe/egui et son catalogue d’outils définis au §11, sans envelopper artificiellement ses commandes dans `package.json`.
 
-## 2. Règles CapCut et vidéo
+## 3. Règles CapCut et vidéo
+
+### Légendes Pro et conversion automatique
+
+- Quand un agent détecte dans un brouillon CapCut des légendes Pro (légendes automatiques issues de la reconnaissance CapCut, matériaux `subtitle` portant `recognize_task_id` ou textes portant ces marqueurs), il doit automatiquement appliquer l’outil « Transformer les légendes automatiques en textes standards » (`/tools?tool=reuse`, service `tools/capcut-caption-conversion-service.mjs`) si la conversion n’a pas encore été appliquée à ce brouillon.
+- Vérifier d’abord le pré-contrôle : la conversion est déjà appliquée si une piste de textes standards `Track Content · Textes standards ·` existe déjà et que les textes de cette piste sont dépourvus de marqueurs Pro (`needsSimpleTextRepair: false`). Dans ce cas, ne pas relancer l’opération.
+- La conversion ajoute une piste de textes standards dans le même projet, masque les légendes sources sans les supprimer et laisse les autres pistes intactes; elle exige CapCut fermé.
 
 ### Éditeur et ressources
 
 - Utiliser exclusivement CapCut comme éditeur de montage vidéo.
-- Ne pas proposer Kdenlive ni un autre logiciel comme éditeur de montage pour ce projet.
+- Kdenlive est interdit dans ce projet : ne pas l’installer, le configurer, le vérifier, le proposer ni développer de workflow autour de lui. CapCut est l’éditeur actuellement retenu.
+- Si une décision future oriente le projet vers Kdenlive, supprimer du dépôt toutes les références, commandes, scripts et intégrations Kdenlive avant d’appliquer ce changement.
+- Ne pas proposer un autre logiciel comme éditeur de montage pour ce projet.
 - Éviter les importations externes : utiliser uniquement les ressources déjà présentes dans le projet CapCut sélectionné.
 - Les outils externes peuvent servir à générer ou convertir des éléments avant le montage, mais le montage final doit être réalisé dans CapCut.
 
@@ -47,6 +69,11 @@ Ce fichier définit les règles de travail applicables au projet `C:\Users\kevin
 
 - Exporter le résultat dans une nouvelle piste de la timeline du projet CapCut courant.
 - Ne pas perturber, écraser, déplacer ou supprimer les pistes déjà existantes.
+
+### Voix de synthèse
+
+- Edge TTS est le moteur par défaut pour toutes les auditions et narrations générées. En cas d’erreur réseau, vérifier le service, effectuer au plus une nouvelle tentative Edge TTS si aucune donnée audio n’a encore été reçue, puis signaler l’échec si Edge reste indisponible.
+- Ne jamais basculer automatiquement vers Kokoro. Kokoro est une option distincte qui ne s’utilise que si l’utilisateur le demande explicitement ou après avoir demandé puis obtenu son autorisation explicite. Une panne Edge TTS n’est pas une autorisation.
 
 ### Densité d’images
 
@@ -65,7 +92,7 @@ Ce fichier définit les règles de travail applicables au projet `C:\Users\kevin
 - Utiliser FFmpeg uniquement pour les conversions ou les contrôles techniques, jamais comme éditeur de montage.
 - Utiliser uniquement une musique de la bibliothèque TikTok ou une piste dont la licence autorise l’usage.
 
-## 3. Références techniques et retour d’expérience vidéo
+## 4. Références techniques et retour d’expérience vidéo
 
 ### Préparation obligatoire
 
@@ -106,7 +133,7 @@ Adobe Firefly n’est pas une solution gratuite fiable à prioriser : les essais
 
 Les offres gratuites et leurs limites peuvent changer. Vérifier la situation au moment de l’utilisation, sans jamais ajouter de carte bancaire.
 
-## 4. Règles de rédaction des prompts vidéo
+## 5. Règles de rédaction des prompts vidéo
 
 Tous les prompts vidéo doivent être extrêmement précis et détaillés. Ils doivent décrire :
 
@@ -132,9 +159,9 @@ Chaque prompt doit aussi interdire explicitement :
 
 Ne jamais utiliser un prompt générique lorsque des détails observables peuvent être indiqués.
 
-## 5. Interface web du projet
+## 6. Interface web de l’application existante
 
-Toute image, tout prompt ou tout résultat que l’utilisateur doit consulter, copier ou récupérer doit être disponible depuis l’interface web du projet.
+Pour l’application web existante, toute image, tout prompt ou tout résultat que l’utilisateur doit consulter, copier ou récupérer doit être disponible depuis son interface web. Pour le nouveau logiciel natif, l’équivalent doit être consultable, copiable ou téléchargeable depuis l’application de bureau; une page web n’est pas requise.
 
 L’interface doit :
 
@@ -144,7 +171,7 @@ L’interface doit :
 
 Ne pas demander à l’utilisateur de retrouver ces éléments dans un dossier local, un fichier temporaire, une autre conversation ou un outil externe. Les outils externes servent uniquement à la génération ou au montage après récupération depuis l’interface.
 
-## 6. Identité et liaison des projets Studio / CapCut
+## 7. Identité et liaison des projets Studio / CapCut
 
 ### Définitions
 
@@ -167,7 +194,7 @@ Ne pas demander à l’utilisateur de retrouver ces éléments dans un dossier l
 - Aucun renommage automatique ne doit contourner cette règle.
 - Si les titres diffèrent, bloquer la liaison jusqu’à une correction explicite du titre.
 
-## 7. Mémoire opérationnelle
+## 8. Mémoire opérationnelle
 
 ### Organisation
 
@@ -193,20 +220,21 @@ Avant toute action concernant CapCut, l’automatisation vidéo, l’interface d
 
 ### Accès depuis l’interface
 
-- Quand une mémoire est utile à l’utilisateur, l’interface web doit pointer vers `memory/index.md`.
-- L’interface doit permettre de copier ou de télécharger son contenu.
+- Dans l’application web existante, quand une mémoire est utile à l’utilisateur, l’interface web doit pointer vers `memory/index.md`.
+- Dans l’application web existante comme dans le logiciel natif, l’interface doit permettre de copier ou de télécharger le contenu utile de la mémoire.
 - Les outils externes et les fichiers locaux servent à l’exécution, mais ne remplacent pas cette mémoire accessible depuis l’interface.
 
-## 8. Notes brouillonnes et archivage
+## 9. Notes brouillonnes et archivage
 
-- Les pensées brouillonnes à nettoyer et organiser avec Obsidian se trouvent dans `C:\Users\kevin\Allproject\track_content\arbreDePenserBroullion`.
+- Les pensées brouillonnes à nettoyer et organiser avec Obsidian se trouvent dans `C:\Users\kevin\Allproject\track_content\project\espace-editorial\arbreDePenserBroullion`.
 - Une note ne doit être archivée qu’après sa mise au propre et son organisation.
-- Les notes finalisées doivent être archivées dans `C:\Users\kevin\Allproject\track_content\arbreDePenserBroullion\archived`.
+- Les notes finalisées doivent être archivées dans `C:\Users\kevin\Allproject\track_content\project\espace-editorial\arbreDePenserBroullion\archived`.
 
-## 9. Architecture React et Redux Toolkit
+## 10. Architecture React et Redux Toolkit de l’application web existante
 
 ### État partagé
 
+- Les règles de cette section s’appliquent au client web React actuel. Elles n’imposent ni React ni Redux au logiciel natif du §11.
 - Le projet utilise React et Redux Toolkit (`@reduxjs/toolkit` et `react-redux`).
 - Utiliser Redux Toolkit pour l’état partagé, la logique métier réutilisable, les slices, les middleware et la gestion ou le cache des données serveur avec RTK Query lorsque c’est pertinent.
 - Garder dans `useState` uniquement l’état strictement local et temporaire d’un composant, par exemple l’ouverture d’un panneau ou la valeur momentanée d’un champ.
@@ -236,9 +264,9 @@ Avant toute action concernant CapCut, l’automatisation vidéo, l’interface d
 - Ne pas importer Redux dans les routes serveur, routes API, services serveur, scripts vidéo, automatisations CapCut ou fonctions du domaine pur.
 - Redux est une façade client ; les domaines doivent rester testables et indépendants.
 
-### Tests obligatoires après une migration d’état
+### Tests obligatoires après une migration d’état du client web
 
-Après toute migration d’état, ajouter ou maintenir des tests couvrant :
+Après toute migration du store Redux du client web, ajouter ou maintenir des tests couvrant :
 
 - la sérialisation ;
 - la navigation ;
@@ -247,3 +275,32 @@ Après toute migration d’état, ajouter ou maintenir des tests couvrant :
 - les sauvegardes différées ;
 - l’invalidation RTK Query ;
 - l’isolation par `projectId`.
+
+## 11. Cible du nouveau logiciel de production natif
+
+Cette section définit la direction du nouveau produit de bureau. Elle ne supprime ni ne migre l’application web, les données D1/IndexedDB, les dossiers de production ou les projets CapCut existants.
+
+### Cible et pile de prototype
+
+- La première cible est une application de bureau Windows native, sans navigateur comme interface principale. Les parcours d’agents ne pilotent pas d’interface par navigateur.
+- Pile de prototype recommandée : **Rust + eframe/egui natif** pour le premier binaire de bureau et son ordonnanceur. Le poste a Rust/Cargo 1.90, Visual Studio Build Tools/MSVC et Windows SDK; aucun SDK .NET n’est actuellement installé. Ce constat rend Rust plus directement essayable ici, mais ne prouve pas qu’il accélère FFmpeg ou les autres outils externes. La proposition reste à éprouver sur l’interface, le lancement des outils enfants, la distribution et un flux complet.
+- Le worker organise les tâches et appelle les outils spécialisés. FFmpeg sert aux conversions et contrôles; CapCut reste l’éditeur final; Audacity et HyperFrames sont pilotés par des adaptateurs adaptés à leurs capacités réelles.
+- Les recettes sont des manifestes versionnés avec des entrées déclarées, dépendances, capacités requises, contrôles, reprises, estimations de RAM/CPU et verrous de ressources. Paralléliser les tâches indépendantes dans le budget mesuré, garder une réserve mémoire système configurable et sérialiser les écritures sur un même brouillon CapCut.
+- Réutiliser la typologie éditoriale de `project/TYPOLOGIE_CONTENU_VIDEO.md` et construire des profils exécutables qui précisent quand une source utilisateur est requise et quand l’agent peut créer des médias.
+- Le worker conserve l’état durable des tâches et des sorties. Garder les médias sur disque; utiliser une base locale légère pour l’état et les références.
+- Node/TypeScript et Python restent les runtimes des scripts spécialisés qui dépendent de ces outils ou bibliothèques. Rust orchestre les processus, les ressources, les reprises et le cache; ne réécrire un moteur média dans Rust que si un profil démontre un goulot propre au projet. Un gain observé sur un rendu vient d’abord de sa chaîne de filtres et du nombre d’encodages, pas du langage du lanceur.
+- Les nouvelles commandes destinées aux agents doivent être déclarées dans un registre contrôlé. Le référencement dans `package.json` et `tools/video-production/README.md` s’applique aux scripts JS/Python de l’écosystème existant; les commandes natives Rust doivent être décrites dans le catalogue et la documentation du logiciel natif, sans ajouter artificiellement une commande pnpm.
+- L’agent produit un plan structuré validé par le catalogue avant exécution; il ne reçoit pas un shell libre. Le fournisseur de modèle est interchangeable, sans dépendance par défaut à une API payante. Mesurer séparément le temps du modèle et celui des outils locaux.
+
+### Mesure avant promesse
+
+- Ne pas annoncer de gain de vitesse ou de qualité sans mesures comparables par étape sur la machine cible.
+- Mesurer au minimum le temps jusqu’au premier aperçu, la durée totale, la reprise après interruption, les recalculs évités par cache, les erreurs, le CPU et la mémoire.
+- La machine de référence documentée n’a pas de GPU dédié; vérifier les exécutables, versions, codecs et capacités matérielles réels avant de sélectionner les réglages de rendu ou de génération.
+- Le renderer HyperFrames du dépôt lance Chromium headless. Cela ne constitue pas une interface navigateur ni une automatisation d’interface; si la contrainte est d’interdire aussi tout processus Chromium, remplacer d’abord ce renderer.
+
+### Transition
+
+- Préserver le produit web actuel et ses données pendant la construction du prototype natif.
+- Ne pas ajouter de nouvelles fonctionnalités produit à `/tools` lorsque la demande concerne le nouveau logiciel; y faire uniquement la maintenance nécessaire aux productions encore gérées par le produit existant.
+- Ne supprimer ou convertir aucun projet CapCut, dossier Studio, base ou média dans le cadre de cette transition sans demande explicite.

@@ -1,0 +1,68 @@
+{
+  "schema_version": 3,
+  "id": "documentary-story",
+  "version": 2,
+  "title": "Récit documentaire",
+  "content_family": "Récit documentaire",
+  "production_approach": "Sources factuelles du projet + narration chronologique",
+  "media_mode": "user_source_required",
+  "summary": "Construit un récit à partir des faits, des événements et des médias fournis; le brief doit préciser le contexte factuel disponible.",
+  "inputs": [
+    {
+      "id": "source_media",
+      "label": "Médias factuels du projet",
+      "description": "Fichier ou dossier de médias à utiliser; résume dans le brief les faits et la chronologie confirmés.",
+      "required": true,
+      "kind": "file_or_directory",
+      "agent_can_create": false
+    }
+  ],
+  "tasks": [
+    {
+      "id": "inventory-media",
+      "title": "Inventorier les médias documentaires",
+      "executor": "read_only_tool",
+      "depends_on": [],
+      "resource_locks": [
+        "io:source-media"
+      ],
+      "resource_estimate": {
+        "memory_mib": 256,
+        "cpu_threads": 1
+      },
+      "local_operation": "inventory_media"
+    },
+    {
+      "id": "classify-brief",
+      "title": "Séparer faits, chronologie et interprétations",
+      "executor": "agent_plan",
+      "output_contract": "classification_v1",
+      "depends_on": [
+        "inventory-media"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "build-story",
+      "title": "Préparer le fil narratif et le rôle de chaque scène",
+      "executor": "agent_plan",
+      "output_contract": "production_plan_v1",
+      "depends_on": [
+        "classify-brief",
+        "inventory-media"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "review-capcut-plan",
+      "title": "Préparer les opérations de montage pour CapCut",
+      "executor": "human_review",
+      "depends_on": [
+        "build-story"
+      ],
+      "resource_locks": [
+        "capcut:draft"
+      ]
+    }
+  ]
+}

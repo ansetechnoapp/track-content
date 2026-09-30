@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "localProjectId": "00000005",
+  "projectId": "projet-2152ed50-75a9-479e-91f4-1517190770c9",
+  "draftId": "AC58AB6D-0E56-48b5-AF45-E4E7A58BF8CD",
+  "title": "0925",
+  "trackName": "Track Content · 0925 · Illustrations dynamiques",
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "scenes": [
+    {
+      "scene": 1,
+      "id": "intro-1000-users",
+      "file": "production/overlay-media/overlay-00000005-scene-01.mov",
+      "startSeconds": 0.4,
+      "endSeconds": 7.7,
+      "durationSeconds": 7.3,
+      "hasAudio": false
+    },
+    {
+      "scene": 2,
+      "id": "jour-20-90",
+      "file": "production/overlay-media/overlay-00000005-scene-02.mov",
+      "startSeconds": 7.9,
+      "endSeconds": 16,
+      "durationSeconds": 8.1,
+      "hasAudio": false
+    },
+    {
+      "scene": 3,
+      "id": "schema-3-paliers",
+      "file": "production/overlay-media/overlay-00000005-scene-03.mov",
+      "startSeconds": 17.8,
+      "endSeconds": 33.1,
+      "durationSeconds": 15.3,
+      "hasAudio": false
+    },
+    {
+      "scene": 4,
+      "id": "apple-validation",
+      "file": "production/overlay-media/overlay-00000005-scene-04.mov",
+      "startSeconds": 94.8,
+      "endSeconds": 104.4,
+      "durationSeconds": 9.6,
+      "hasAudio": false
+    }
+  ]
+}

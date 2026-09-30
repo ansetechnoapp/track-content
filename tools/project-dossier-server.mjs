@@ -6,9 +6,11 @@ import { lstat, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import { isAllowedOrigin, localCorsHeaders } from "./local-security.mjs";
 
-const PORT = 8790;
+const PORT = Number(process.env.PROJECT_DOSSIER_PORT || 8790);
 const PROJECT_ROOT = path.resolve(process.cwd(), "project");
 const DOSSIER_ID = /^\d{8,}$/;
+// Le type de contenu reste une vue lue depuis Info.md; l'autorité est le projet Studio.
+const PENDING_TYPE_VALUES = new Set(["", "à renseigner", "à préciser", "à classer", "à définir", "non classé"]);
 const DOCUMENT_NAMES = new Set(["Info.md", "plan.md", "Prompts.md", "users.md"]);
 const PROMPT_FILE_NAME = /^\d{2,}-[a-z0-9-]+\.md$/;
 const SCENE_FILE_NAME = /^scene-\d{2,}-[a-z0-9-]+\.md$/;
@@ -27,6 +29,11 @@ function json(response, request, status, data) {
 
 function sha256(value) {
   return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function dossierType(info) {
+  const value = (info.match(/^- Type de contenu\s*:\s*(.+)$/m)?.[1] || "").trim();
+  return PENDING_TYPE_VALUES.has(value.toLowerCase()) ? "" : value;
 }
 
 async function resolveFolder(folderId) {
@@ -97,6 +104,7 @@ async function listDossiers() {
     projects.push({
       folderId: entry.name,
       title: info.match(/^- Titre exact du projet\s*:\s*`([^`]+)`/m)?.[1] || "Titre à renseigner",
+      contentType: dossierType(info),
     });
   }
   projects.sort((left, right) => BigInt(left.folderId) < BigInt(right.folderId) ? -1 : 1);
@@ -110,6 +118,7 @@ async function readDossier(folderId) {
   return {
     folderId,
     title: files["Info.md"].match(/^- Titre exact du projet\s*:\s*`([^`]+)`/m)?.[1] || "Titre à renseigner",
+    contentType: dossierType(files["Info.md"]),
     files,
     promptFiles: await readPromptFiles(folderPath),
     usersSha256: sha256(files["users.md"]),

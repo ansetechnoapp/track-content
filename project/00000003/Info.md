@@ -14,8 +14,8 @@
 ## Production
 
 - Catégorie confirmée : création assistée par IA · architecture et construction
-- Sujet confirmé : guide de création d’une vidéo qui montre la réalisation d’une maison dans une forêt
-- Type de contenu : progression architecturale, des premières mesures à la maison achevée
+- Sujet confirmé : guide de création d’une vidéo qui montre la réalisation d’une maison dans une forêt · progression architecturale, des premières mesures à la maison achevée
+- Type de contenu : Transformation avant / après
 - Outil de génération confirmé : Google Flow, pour les images et les clips
 - Montage final confirmé : CapCut, dans le projet lié à ce dossier
 - Format de travail : vertical 9:16, selon la convention vidéo du projet

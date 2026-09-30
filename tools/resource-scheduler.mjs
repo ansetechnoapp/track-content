@@ -1,0 +1,298 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(fileURLToPath(new URL("../work/resource-scheduler", import.meta.url)));
+const LEASES = path.join(ROOT, "leases");
+const MUTEX = path.join(ROOT, "scheduler.lock");
+const MiB = 1024 * 1024;
+const context = new AsyncLocalStorage();
+const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000;
+
+function configuredInteger(name, fallback, minimum = 1, maximum = Number.MAX_SAFE_INTEGER) {
+  const value = Number.parseInt(process.env[name] || "", 10);
+  return Number.isInteger(value) && value >= minimum && value <= maximum ? value : fallback;
+}
+
+function systemLimits() {
+  const logicalThreads = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
+  return {
+    totalMemoryMiB: Math.floor(os.totalmem() / MiB),
+    minimumFreeMemoryMiB: configuredInteger("TRACK_RESOURCE_MIN_FREE_MIB", 8192),
+    cpuThreads: configuredInteger("TRACK_RESOURCE_CPU_THREADS", Math.max(1, Math.floor(logicalThreads / 2))),
+  };
+}
+
+function normalizeRequest(request = {}) {
+  const profile = String(request.profile || "light").slice(0, 40);
+  const memoryMiB = Number(request.memoryMiB ?? (profile === "render" ? 4096 : 256));
+  const cpuThreads = Number(request.cpuThreads ?? (profile === "render" ? 3 : 1));
+  const locks = [...new Set((Array.isArray(request.locks) ? request.locks : []).map((value) => String(value).trim()).filter(Boolean))].sort();
+  if (!Number.isInteger(memoryMiB) || memoryMiB < 1 || !Number.isInteger(cpuThreads) || cpuThreads < 1) {
+    throw new Error("Ressources invalides : memoryMiB et cpuThreads doivent être des entiers positifs.");
+  }
+  if (locks.some((lock) => lock.length > 120 || /[\r\n]/.test(lock))) throw new Error("Nom de verrou de ressource invalide.");
+  return { profile, memoryMiB, cpuThreads, locks };
+}
+
+export function resolveAgentScriptResources(script, inputs = {}, projectId = "") {
+  const defaults = script?.risk === "render"
+    ? { profile: "render", memoryMiB: 4096, cpuThreads: 3, locks: ["heavy-render"] }
+    : script?.risk === "write"
+      ? { profile: "write", memoryMiB: 512, cpuThreads: 1, locks: [] }
+      : { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: [] };
+  const declared = script?.resources && typeof script.resources === "object" ? script.resources : {};
+  const locks = [...(defaults.locks || []), ...(Array.isArray(declared.locks) ? declared.locks : [])];
+  if (script?.risk === "write" && projectId) locks.push(`project-write:${String(projectId).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100)}`);
+  if (script?.id?.startsWith("capcut.") && script.risk !== "read") locks.push("capcut-write");
+  if (["project.dossier-index", "project.type-reconcile", "project.dossier-create"].includes(script?.id)) locks.push("project-dossier-index");
+  return normalizeRequest({ ...defaults, ...declared, locks });
+}
+
+function sleep(ms, signal) {
+  if (signal?.aborted) return Promise.reject(abortError());
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }
+    function onAbort() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      reject(abortError());
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function abortError() {
+  return Object.assign(new Error("Attente de ressources annulée."), { code: "ABORT_ERR" });
+}
+
+function processIsAlive(pid) {
+  if (!Number.isInteger(pid) || pid < 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+async function acquireMutex(signal) {
+  await mkdir(ROOT, { recursive: true });
+  for (;;) {
+    if (signal?.aborted) throw abortError();
+    try {
+      const token = randomUUID();
+      const handle = await open(MUTEX, "wx");
+      await handle.writeFile(JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }));
+      return async () => {
+        await handle.close().catch(() => undefined);
+        try {
+          const current = JSON.parse(await readFile(MUTEX, "utf8"));
+          if (current.token === token) await rm(MUTEX, { force: true });
+        } catch { /* Another process already recovered a stale mutex. */ }
+      };
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      try {
+        const [text, info] = await Promise.all([readFile(MUTEX, "utf8"), stat(MUTEX)]);
+        const owner = JSON.parse(text);
+        if (!processIsAlive(owner.pid) && Date.now() - info.mtimeMs > 1000) await rm(MUTEX, { force: true });
+      } catch (readError) {
+        if (readError?.code === "ENOENT") continue;
+        try {
+          const info = await stat(MUTEX);
+          if (Date.now() - info.mtimeMs > 30_000) await rm(MUTEX, { force: true });
+        } catch { /* Retry below. */ }
+      }
+      await sleep(60, signal);
+    }
+  }
+}
+
+async function withMutex(callback, signal) {
+  const release = await acquireMutex(signal);
+  try { return await callback(); } finally { await release(); }
+}
+
+async function readLeases() {
+  await mkdir(LEASES, { recursive: true });
+  const entries = await readdir(LEASES, { withFileTypes: true });
+  const leases = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    const file = path.join(LEASES, entry.name);
+    try {
+      const lease = JSON.parse(await readFile(file, "utf8"));
+      const pids = Array.isArray(lease.pids) ? lease.pids : [lease.pid];
+      if (!pids.some(processIsAlive)) {
+        await rm(file, { force: true });
+        continue;
+      }
+      leases.push(lease);
+    } catch {
+      try {
+        const info = await stat(file);
+        if (Date.now() - info.mtimeMs > 30_000) await rm(file, { force: true });
+      } catch { /* A concurrent cleanup removed it. */ }
+    }
+  }
+  return leases;
+}
+
+async function writeLease(lease) {
+  const target = path.join(LEASES, `${lease.id}.json`);
+  const temporary = `${target}.${randomUUID()}.pending`;
+  await writeFile(temporary, `${JSON.stringify(lease)}\n`, { flag: "wx" });
+  await rename(temporary, target);
+}
+
+function fits(lease, request) {
+  const grantedLocks = new Set(lease.resources?.locks || []);
+  return request.memoryMiB <= Number(lease.resources?.memoryMiB || 0)
+    && request.cpuThreads <= Number(lease.resources?.cpuThreads || 0)
+    && request.locks.every((lock) => grantedLocks.has(lock));
+}
+
+function inheritedLease() {
+  const serialized = process.env.TRACK_CONTENT_RESOURCE_LEASE;
+  if (!serialized) return null;
+  try {
+    const lease = JSON.parse(serialized);
+    return typeof lease?.id === "string" && lease.resources ? lease : null;
+  } catch {
+    return null;
+  }
+}
+
+async function addProcess(leaseId, pid, signal) {
+  await withMutex(async () => {
+    const file = path.join(LEASES, `${leaseId}.json`);
+    const lease = JSON.parse(await readFile(file, "utf8"));
+    lease.pids = [...new Set([...(lease.pids || [lease.pid]), pid])];
+    await writeLease(lease);
+  }, signal);
+}
+
+async function removeProcess(leaseId, pid) {
+  try {
+    await withMutex(async () => {
+      const file = path.join(LEASES, `${leaseId}.json`);
+      const lease = JSON.parse(await readFile(file, "utf8"));
+      lease.pids = (lease.pids || [lease.pid]).filter((value) => value !== pid);
+      await writeLease(lease);
+    });
+  } catch { /* The parent released the lease after the child exited. */ }
+}
+
+export function resourceLeaseEnvironment(env = process.env) {
+  const active = context.getStore()?.lease || inheritedLease();
+  if (!active) return env;
+  const threads = String(active.resources.cpuThreads);
+  return {
+    ...env,
+    TRACK_CONTENT_RESOURCE_LEASE: JSON.stringify({ id: active.id, resources: active.resources }),
+    TRACK_CONTENT_RESERVED_CPU_THREADS: threads,
+    OMP_NUM_THREADS: threads,
+    MKL_NUM_THREADS: threads,
+    OPENBLAS_NUM_THREADS: threads,
+    NUMEXPR_NUM_THREADS: threads,
+    TF_NUM_INTRAOP_THREADS: threads,
+    TF_NUM_INTEROP_THREADS: "1",
+  };
+}
+
+export async function registerResourceProcess(pid) {
+  const lease = context.getStore()?.lease;
+  if (!lease || !Number.isInteger(pid)) return () => undefined;
+  try {
+    await addProcess(lease.id, pid);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    return () => undefined;
+  }
+  return () => removeProcess(lease.id, pid);
+}
+
+export async function withResourceLease(rawRequest, callback, { signal, waitTimeoutMs, onWaiting, onAcquired } = {}) {
+  const request = normalizeRequest(rawRequest);
+  const active = context.getStore()?.lease;
+  if (active) {
+    if (!fits(active, request)) throw new Error("Une étape demande plus de ressources que le budget réservé par son script parent.");
+    return callback();
+  }
+
+  const inherited = inheritedLease();
+  if (inherited) {
+    if (!fits(inherited, request)) throw new Error("Le sous-processus demande plus de ressources que le budget hérité du script parent.");
+    await addProcess(inherited.id, process.pid, signal);
+    try {
+      return await context.run({ lease: inherited }, callback);
+    } finally {
+      await removeProcess(inherited.id, process.pid);
+    }
+  }
+
+  const limits = systemLimits();
+  const memoryBudgetMiB = limits.totalMemoryMiB - limits.minimumFreeMemoryMiB;
+  if (request.memoryMiB > memoryBudgetMiB) throw new Error(`La tâche demande ${request.memoryMiB} Mio, au-dessus du budget disponible après réserve (${Math.max(0, memoryBudgetMiB)} Mio).`);
+  if (request.cpuThreads > limits.cpuThreads) throw new Error(`La tâche demande ${request.cpuThreads} threads CPU, au-dessus du plafond configuré (${limits.cpuThreads}).`);
+
+  const deadline = Date.now() + (Number.isFinite(waitTimeoutMs) ? Math.max(1, waitTimeoutMs) : DEFAULT_WAIT_TIMEOUT_MS);
+  let waiting = false;
+  let lease;
+  while (!lease) {
+    if (signal?.aborted) throw abortError();
+    lease = await withMutex(async () => {
+      const current = await readLeases();
+      const reservedMemoryMiB = current.reduce((sum, entry) => sum + Number(entry.resources?.memoryMiB || 0), 0);
+      const reservedCpuThreads = current.reduce((sum, entry) => sum + Number(entry.resources?.cpuThreads || 0), 0);
+      const reservedLocks = new Set(current.flatMap((entry) => entry.resources?.locks || []));
+      const enoughBudget = reservedMemoryMiB + request.memoryMiB <= memoryBudgetMiB
+        && reservedCpuThreads + request.cpuThreads <= limits.cpuThreads;
+      const enoughFreeMemory = Math.floor(os.freemem() / MiB) >= limits.minimumFreeMemoryMiB + request.memoryMiB;
+      const locksAvailable = request.locks.every((lock) => !reservedLocks.has(lock));
+      if (!enoughBudget || !enoughFreeMemory || !locksAvailable) return null;
+      const created = {
+        id: randomUUID(),
+        pid: process.pid,
+        pids: [process.pid],
+        resources: request,
+        createdAt: new Date().toISOString(),
+      };
+      await writeLease(created);
+      return created;
+    }, signal);
+    if (lease) break;
+    if (Date.now() >= deadline) throw new Error("La tâche est restée en attente trop longtemps; la mémoire ou les ressources demandées ne sont pas disponibles.");
+    if (!waiting) {
+      waiting = true;
+      await onWaiting?.(request);
+    }
+    await sleep(500, signal);
+  }
+
+  const store = { lease };
+  try {
+    await onAcquired?.(request);
+    return await context.run(store, callback);
+  } finally {
+    await withMutex(async () => rm(path.join(LEASES, `${lease.id}.json`), { force: true }));
+  }
+}
+
+export async function getResourceSchedulerStatus() {
+  const limits = systemLimits();
+  const leases = await withMutex(readLeases);
+  return {
+    limits,
+    availableMemoryMiB: Math.floor(os.freemem() / MiB),
+    active: leases.map(({ id, resources, createdAt, pids }) => ({ id, resources, createdAt, pids: pids || [] })),
+  };
+}

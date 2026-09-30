@@ -1,0 +1,68 @@
+{
+  "schema_version": 3,
+  "id": "before-after",
+  "version": 2,
+  "title": "Transformation avant / après",
+  "content_family": "Transformation / avant-après",
+  "production_approach": "Sources réelles des étapes + comparaison visuelle",
+  "media_mode": "user_source_required",
+  "summary": "Organise les états avant, pendant et après sans inventer les étapes absentes des sources.",
+  "inputs": [
+    {
+      "id": "source_media",
+      "label": "Médias des différentes étapes",
+      "description": "Fichier ou dossier avec les états avant, pendant et après disponibles.",
+      "required": true,
+      "kind": "file_or_directory",
+      "agent_can_create": false
+    }
+  ],
+  "tasks": [
+    {
+      "id": "inventory-media",
+      "title": "Inventorier les médias des étapes",
+      "executor": "read_only_tool",
+      "depends_on": [],
+      "resource_locks": [
+        "io:source-media"
+      ],
+      "resource_estimate": {
+        "memory_mib": 256,
+        "cpu_threads": 1
+      },
+      "local_operation": "inventory_media"
+    },
+    {
+      "id": "classify-brief",
+      "title": "Repérer les états et les étapes documentées",
+      "executor": "agent_plan",
+      "output_contract": "classification_v1",
+      "depends_on": [
+        "inventory-media"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "build-sequence",
+      "title": "Ordonner la transformation et définir la comparaison",
+      "executor": "agent_plan",
+      "output_contract": "production_plan_v1",
+      "depends_on": [
+        "classify-brief",
+        "inventory-media"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "review-capcut-plan",
+      "title": "Préparer les opérations de montage pour CapCut",
+      "executor": "human_review",
+      "depends_on": [
+        "build-sequence"
+      ],
+      "resource_locks": [
+        "capcut:draft"
+      ]
+    }
+  ]
+}

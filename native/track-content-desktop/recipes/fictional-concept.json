@@ -1,0 +1,53 @@
+{
+  "schema_version": 3,
+  "id": "fictional-concept",
+  "version": 2,
+  "title": "Récit fictif ou conceptuel",
+  "content_family": "Récit fictif / conceptuel",
+  "production_approach": "Création d’illustrations ciblées par l’agent",
+  "summary": "Construit une histoire inventée à partir du brief; les médias ne sont demandés que si le projet en fournit déjà.",
+  "inputs": [],
+  "tasks": [
+    {
+      "id": "classify-brief",
+      "title": "Définir la situation, l’intention et les contraintes de continuité",
+      "executor": "agent_plan",
+      "output_contract": "classification_v1",
+      "depends_on": [],
+      "resource_locks": []
+    },
+    {
+      "id": "write-scenes",
+      "title": "Découper le récit en scènes cohérentes",
+      "executor": "agent_plan",
+      "output_contract": "production_plan_v1",
+      "depends_on": [
+        "classify-brief"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "prepare-visual-assets",
+      "title": "Préparer les illustrations nécessaires et leurs contraintes de continuité",
+      "executor": "agent_plan",
+      "output_contract": "production_plan_v1",
+      "depends_on": [
+        "classify-brief",
+        "write-scenes"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "review-capcut-plan",
+      "title": "Préparer les opérations de montage pour CapCut",
+      "executor": "human_review",
+      "depends_on": [
+        "prepare-visual-assets"
+      ],
+      "resource_locks": [
+        "capcut:draft"
+      ]
+    }
+  ],
+  "media_mode": "agent_creates_original"
+}

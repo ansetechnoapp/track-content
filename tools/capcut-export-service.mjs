@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import ffmpegStatic from "ffmpeg-static";
 import { discoverCapcutProjects } from "./capcut-project-service.mjs";
 import { runLocalCommand, terminateProcessTree } from "./local-process.mjs";
+import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 
 const EXPORT_ROOT = path.join(process.cwd(), "work", "capcut-exports");
 const JOB_ID_PATTERN = /^capcut-export-[a-f0-9-]{36}$/;
@@ -1297,15 +1298,16 @@ export function buildFfmpegExport(plan, sourceMetadata, assPath, outputPath, ffm
   const codec = renderOptions.safeMode === true && /\bmpeg4\b/.test(encoders) ? "mpeg4" : preferredCodec;
   const quality = QUALITY_PRESETS[plan.quality];
   args.push(
+    "-filter_complex_threads", renderOptions.safeMode === true ? "1" : "2",
     "-filter_complex", chains.join(";"),
     "-map", "[vout]", "-map", "[aout]",
     "-t", String(compact(plan.duration, 6)), "-r", String(plan.fps), "-fps_mode", "cfr",
-    "-c:v", codec,
+    "-threads:v", renderOptions.safeMode === true ? "1" : "2", "-c:v", codec,
     ...(codec === "libx264"
       ? ["-preset", quality.preset, "-crf", String(quality.crf), "-maxrate", plan.resolution === "1080p" ? "14M" : "8M", "-bufsize", plan.resolution === "1080p" ? "28M" : "16M"]
       : ["-b:v", plan.resolution === "1080p" ? "10M" : "6M"]),
     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", quality.audioBitrate, "-ar", "48000", "-ac", "2",
-    ...(renderOptions.safeMode === true ? ["-threads", "1", "-max_muxing_queue_size", "4096"] : []),
+    ...(renderOptions.safeMode === true ? ["-max_muxing_queue_size", "4096"] : []),
     ...(renderOptions.safeMode === true ? [] : ["-movflags", "+faststart"]),
     "-progress", "pipe:1", "-nostats", outputPath,
   );
@@ -1358,11 +1360,13 @@ async function runFfmpegAttempt(job, loaded, assPath, outputPath, renderOptions 
   if (!job.startedAt) job.startedAt = new Date().toISOString();
   job.progress = Math.min(job.progress, 0.01) || 0.01;
   await persistJob(job);
-  await new Promise((resolve, reject) => {
+  await withResourceLease({ profile: "capcut-export", memoryMiB: 6144, cpuThreads: 3, locks: ["heavy-render"] }, () => new Promise((resolve, reject) => {
     let settled = false;
+    let terminationError = null;
+    let unregisterChild = () => undefined;
     let stdoutBuffer = "";
     let stderr = "";
-    const child = spawn(ffmpeg, command.args, { cwd: job.directory, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(ffmpeg, command.args, { cwd: job.directory, env: resourceLeaseEnvironment(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     job.child = child;
     const finish = (callback) => {
       if (settled) return;
@@ -1372,9 +1376,10 @@ async function runFfmpegAttempt(job, loaded, assPath, outputPath, renderOptions 
       callback();
     };
     const timeout = setTimeout(() => {
+      terminationError = new Error("L’export CapCut local a dépassé le délai maximal autorisé.");
       terminateProcessTree(child);
-      finish(() => reject(new Error("L’export CapCut local a dépassé le délai maximal autorisé.")));
     }, JOB_TIMEOUT_MS);
+    if (child.pid) void registerResourceProcess(child.pid).then((release) => { unregisterChild = release; }).catch(() => undefined);
     child.stdout.on("data", (chunk) => {
       stdoutBuffer += chunk.toString();
       const lines = stdoutBuffer.split(/\r?\n/);
@@ -1389,11 +1394,27 @@ async function runFfmpegAttempt(job, loaded, assPath, outputPath, renderOptions 
     child.stderr.on("data", (chunk) => {
       stderr = `${stderr}${chunk.toString()}`.slice(-24_000);
     });
-    child.once("error", (error) => finish(() => reject(error)));
+    child.once("error", (error) => {
+      void unregisterChild();
+      finish(() => reject(error));
+    });
     child.once("close", (code) => finish(() => {
-      if (code === 0) resolve();
+      void unregisterChild();
+      if (terminationError) reject(terminationError);
+      else if (code === 0) resolve();
       else reject(new Error(`FFmpeg a interrompu l’export (${code ?? "code inconnu"}). ${stderr.trim()}`));
     }));
+  }), {
+    onWaiting: () => {
+      job.status = "queued";
+      job.phase = "En attente du budget RAM/CPU partagé";
+      void persistJob(job);
+    },
+    onAcquired: () => {
+      job.status = "running";
+      job.phase = "Encodage vidéo et audio";
+      void persistJob(job);
+    },
   });
   return command;
 }

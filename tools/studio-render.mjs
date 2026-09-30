@@ -65,7 +65,11 @@ function resolveVideoEncoder(command) {
 }
 
 async function runFfmpeg(command, args) {
-  const result = await runLocalCommand(command, args, { timeoutMs: 15 * 60 * 1000, maxStderrBytes: 8000 });
+  const result = await runLocalCommand(command, args, {
+    timeoutMs: 15 * 60 * 1000,
+    maxStderrBytes: 8000,
+    resources: { profile: "render", memoryMiB: 3072, cpuThreads: 2, locks: ["heavy-render"] },
+  });
   if (result.code !== 0) throw new Error(`FFmpeg a échoué avec le code ${result.code ?? "inconnu"}. ${result.stderr.trim()}`);
 }
 
@@ -126,6 +130,8 @@ async function main() {
     "-i", imagePath,
     "-i", renderAudioPath,
     "-vf", filter,
+    "-filter_threads", "2",
+    "-threads:v", "2",
     "-c:v", videoEncoder,
     ...(videoEncoder === "libx264" ? ["-preset", "veryfast", "-crf", "20"] : ["-b:v", "6M"]),
     "-pix_fmt", "yuv420p",

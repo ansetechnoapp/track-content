@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -27,6 +27,12 @@ const DEBOUNCE_MS = Number.parseInt(process.env.TRACK_AUDACITY_DEBOUNCE_MS || "4
 const STABILITY_CHECKS = 2;
 const MAX_VARIANT_CONCURRENCY = 2;
 const MAX_DURATION_DELTA_MS = 50;
+
+async function fingerprintFile(filePath) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  return hash.digest("hex");
+}
 
 export const PIPELINE_STATES = new Set([
   "idle",
@@ -474,13 +480,17 @@ async function exportAudacityTake(run, directory) {
   });
   const stats = await stat(outputPath);
   if (stats.size <= 0) throw new Error("L'export de la prise Audacity est vide.");
-  const sourceFingerprint = createHash("sha256").update(await readFile(outputPath)).digest("hex");
+  const sourceFingerprint = await fingerprintFile(outputPath);
   return { outputPath, sourceFingerprint, sizeBytes: stats.size };
 }
 
 async function measureVolume(command, inputPath) {
   const nullOutput = process.platform === "win32" ? "NUL" : "/dev/null";
-  const result = await runLocalCommand(command, ["-hide_banner", "-i", inputPath, "-af", "volumedetect", "-f", "null", nullOutput], { timeoutMs: 120000, maxStderrBytes: 12000 });
+  const result = await runLocalCommand(command, ["-hide_banner", "-i", inputPath, "-af", "volumedetect", "-f", "null", nullOutput], {
+    timeoutMs: 120000,
+    maxStderrBytes: 12000,
+    resources: { profile: "audio-check", memoryMiB: 256, cpuThreads: 1, locks: [] },
+  });
   const stderr = String(result.stderr || "");
   const maxMatch = stderr.match(/max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/i);
   const meanMatch = stderr.match(/mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/i);
@@ -532,7 +542,11 @@ async function processVariant(run, directory, profile, takePath, sourceDurationS
     // et le rapport le signale.
     const filter = profile.key === "naturelle" ? naturelleFilter() : profile.key === "claire" ? claireFilter() : secoursFilter();
     const ffmpeg = resolveFfmpegCommand();
-    await runLocalCommand(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-i", takePath, "-map", "0:a:0", "-vn", "-af", filter, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s24le", outputPath], { timeoutMs: 15 * 60 * 1000, maxStderrBytes: 12000 }).then((result) => {
+    await runLocalCommand(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-i", takePath, "-map", "0:a:0", "-vn", "-af", filter, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s24le", outputPath], {
+      timeoutMs: 15 * 60 * 1000,
+      maxStderrBytes: 12000,
+      resources: { profile: "audio-variant", memoryMiB: 512, cpuThreads: 1, locks: [] },
+    }).then((result) => {
       if (result.code !== 0) throw new Error(`FFmpeg a échoué pour la variante ${profile.label} : ${String(result.stderr || "").trim()}`);
     });
     const after = await measureVolume(ffmpeg, outputPath);
@@ -543,13 +557,13 @@ async function processVariant(run, directory, profile, takePath, sourceDurationS
     if (after.clippingLikely) warnings.push("La variante atteint encore 0 dB : vérifier la saturation à l'écoute.");
     if (profile.key === "secours") warnings.push("RNNoise / DeepFilterNet indisponibles : traitement FFmpeg renforcé appliqué à la place (aucun empilement supplémentaire).");
     if (takeAnalysis.clippingLikely && profile.key !== "secours") warnings.push("La prise source est saturée : la variante Secours est recommandée.");
-    const audioBytes = await readFile(outputPath);
+    const fingerprint = await fingerprintFile(outputPath);
     variantState.durationSeconds = Number(durationSeconds.toFixed(3));
     variantState.durationDeltaMs = durationDeltaMs;
     variantState.analysis = { before: takeAnalysis, after, saturationDetected: Boolean(after.clippingLikely), humDetected: takeAnalysis.humEvidence !== null };
     variantState.engine = `FFmpeg · profil ${profile.label}`;
     variantState.warnings = warnings;
-    variantState.fingerprint = createHash("sha256").update(audioBytes).digest("hex");
+    variantState.fingerprint = fingerprint;
     variantState.state = "ready";
     const report = {
       format: "track-content-audacity-take-variant-report",
@@ -638,7 +652,11 @@ async function transcribeTake(run, directory, takePath, sourceFingerprint) {
   }
   const whisperInput = path.join(directory, "transcription-source.wav");
   const ffmpeg = resolveFfmpegCommand();
-  await runLocalCommand(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-i", takePath, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", whisperInput], { timeoutMs: 5 * 60 * 1000, maxStderrBytes: 6000 }).then((result) => {
+    await runLocalCommand(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-i", takePath, "-ar", "16000", "-ac", "1", "-threads:a", "1", "-c:a", "pcm_s16le", whisperInput], {
+      timeoutMs: 5 * 60 * 1000,
+      maxStderrBytes: 6000,
+      resources: { profile: "audio-prep", memoryMiB: 512, cpuThreads: 1, locks: [] },
+    }).then((result) => {
     if (result.code !== 0) throw new Error(`La conversion WAV pour la transcription a échoué : ${String(result.stderr || "").trim()}`);
   });
   const outputPrefix = path.join(directory, "transcription");
@@ -651,7 +669,11 @@ async function transcribeTake(run, directory, takePath, sourceFingerprint) {
     "-np", "-nf", "-sns", "-tp", "0.0", "-nth", "0.60",
   ];
   if (engine.vadModel) args.push("--vad-model", engine.vadModel);
-  const result = await runLocalCommand(engine.command, args, { timeoutMs: 20 * 60 * 1000, maxStderrBytes: 8000 });
+  const result = await runLocalCommand(engine.command, args, {
+    timeoutMs: 20 * 60 * 1000,
+    maxStderrBytes: 8000,
+    resources: { profile: "speech-inference", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] },
+  });
   if (result.code !== 0) throw new Error(`whisper.cpp a échoué : ${String(result.stderr || "").trim()}`);
   const whisperJson = await readJson(`${outputPrefix}.json`);
   const segments = Array.isArray(whisperJson?.transcription) ? whisperJson.transcription : [];

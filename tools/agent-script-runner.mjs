@@ -2,14 +2,35 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getAgentScript, listAgentScripts, resolveAgentCommand, serializeAgentScript, validateAgentScriptInputs } from "./agent-script-registry.mjs";
+import { buildAgentScriptCommandPlan, getAgentScript, listAgentScripts, resolveAgentCommand, resolveWorkflowStepInputs, validateAgentScriptInputs } from "./agent-script-registry.mjs";
 import { runLocalCommand } from "./local-process.mjs";
+import { resolveAgentScriptResources } from "./resource-scheduler.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../work/agent-script-runs", import.meta.url)));
 const MAX_LOG_LINES = 500;
 const MAX_RUNS = 60;
 const runs = new Map();
+const activeRunIds = new Set();
 let activeRunId = "";
+
+function runCacheScope(owner, projectId) {
+  return `${ownerFolder(owner)}:${safeId(projectId)}:`;
+}
+
+function runCacheKey(owner, projectId, runId) {
+  return `${runCacheScope(owner, projectId)}${safeId(runId)}`;
+}
+
+function updateActiveRunId() {
+  activeRunId = activeRunIds.values().next().value || "";
+}
+
+function scopedActiveRunIds(owner, projectId) {
+  const prefix = runCacheScope(owner, projectId);
+  return [...runs.entries()]
+    .filter(([key, run]) => key.startsWith(prefix) && activeRunIds.has(run.runId))
+    .map(([, run]) => run.runId);
+}
 
 function safeId(value, fallback = "") {
   const normalized = String(value || "").trim();
@@ -78,19 +99,15 @@ function log(run, stream, message) {
   run.updatedAt = new Date().toISOString();
 }
 
-function allCommandPreviews(script, result = []) {
-  if (script.type === "workflow" || script.type === "template") {
-    for (const step of script.steps || []) {
-      const child = getAgentScript(step.scriptId);
-      if (child) allCommandPreviews(child, result);
-    }
-    return result;
-  }
-  result.push(serializeAgentScript(script).commandPreview);
-  return result;
+function allCommandPreviews(script, inputs) {
+  return buildAgentScriptCommandPlan(script, inputs).map((entry) => {
+    if (entry.template) return entry.template;
+    return JSON.stringify([entry.executable, ...entry.args]);
+  });
 }
 
 function allScriptsAreReadOnly(script) {
+  if (script.type === "template") return true;
   if (script.risk !== "read") return false;
   return (script.steps || []).every((step) => {
     const child = getAgentScript(step.scriptId);
@@ -98,12 +115,14 @@ function allScriptsAreReadOnly(script) {
   });
 }
 
-async function executeDefinition(script, run, owner, controller, parentStep = null) {
+async function executeDefinition(script, run, owner, controller, parentStep = null, inputs = run.inputs) {
   if (controller.signal.aborted) throw Object.assign(new Error("Exécution annulée."), { code: "ABORT_ERR" });
-  if (script.type === "workflow" || script.type === "template") {
+  if (script.type === "template") throw new Error("Un template est un plan consultatif. Utilise « plan »; il ne peut pas exécuter ses étapes automatiquement.");
+  if (script.type === "workflow") {
     for (const step of script.steps || []) {
       const child = getAgentScript(step.scriptId);
       if (!child) throw new Error(`Étape inconnue : ${step.scriptId}.`);
+      const childInputs = resolveWorkflowStepInputs(step, child, inputs);
       const stepRun = parentStep ? null : run.steps.find((candidate) => candidate.stepId === step.scriptId);
       if (stepRun) {
         stepRun.status = "running";
@@ -112,7 +131,7 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
       log(run, "system", `Étape : ${step.label}`);
       await persistRun(run, owner);
       try {
-        await executeDefinition(child, run, owner, controller, stepRun);
+        await executeDefinition(child, run, owner, controller, stepRun, childInputs);
         if (stepRun) {
           stepRun.status = "completed";
           stepRun.completedAt = new Date().toISOString();
@@ -130,7 +149,7 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
     return;
   }
 
-  const command = resolveAgentCommand(script, run.inputs);
+  const command = resolveAgentCommand(script, validateAgentScriptInputs(script, inputs));
   if (!command) throw new Error(`Le script ${script.id} ne possède pas de commande exécutable.`);
   log(run, "system", `Commande autorisée : ${command.executable} ${command.args.join(" ")}`);
   await persistRun(run, owner);
@@ -140,6 +159,28 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
     timeoutMs: 10 * 60 * 1000,
     maxStdoutBytes: 200_000,
     maxStderrBytes: 50_000,
+    resources: resolveAgentScriptResources(script, inputs, run.projectId),
+    additionalEnv: script.registerProjectArtifacts
+      ? {
+        TRACK_AGENT_ARTIFACT_OWNER: owner,
+        TRACK_AGENT_ARTIFACT_PROJECT_ID: run.projectId,
+      }
+      : {},
+    onResourceWaiting: (resources) => {
+      run.status = "queued";
+      if (parentStep) parentStep.status = "queued";
+      log(run, "system", `En attente du budget partagé · ${resources.memoryMiB} Mio RAM · ${resources.cpuThreads} threads · ${resources.locks.join(", ") || "aucun verrou exclusif"}.`);
+      return persistRun(run, owner);
+    },
+    onResourceAcquired: (resources) => {
+      run.status = "running";
+      if (parentStep) {
+        parentStep.status = "running";
+        parentStep.startedAt ||= new Date().toISOString();
+      }
+      log(run, "system", `Ressources réservées · ${resources.memoryMiB} Mio RAM · ${resources.cpuThreads} threads · ${resources.locks.join(", ") || "aucun verrou exclusif"}.`);
+      return persistRun(run, owner);
+    },
   });
   log(run, "stdout", result.stdout);
   log(run, "stderr", result.stderr);
@@ -150,7 +191,8 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
 async function executeRun(run, owner, script) {
   const controller = new AbortController();
   run.controller = controller;
-  activeRunId = run.runId;
+  activeRunIds.add(run.runId);
+  updateActiveRunId();
   run.status = "running";
   run.startedAt = new Date().toISOString();
   run.updatedAt = run.startedAt;
@@ -172,7 +214,8 @@ async function executeRun(run, owner, script) {
     log(run, "system", run.error);
   } finally {
     run.controller = null;
-    if (activeRunId === run.runId) activeRunId = "";
+    activeRunIds.delete(run.runId);
+    updateActiveRunId();
     run.updatedAt = new Date().toISOString();
     await persistRun(run, owner);
   }
@@ -182,11 +225,13 @@ function hydrateRun(snapshot) {
   if (!snapshot?.runId || !snapshot?.projectId || !snapshot?.scriptId) return null;
   const run = { ...snapshot, controller: null };
   if (run.status === "queued" || run.status === "running") {
+    const recoveredAt = new Date().toISOString();
     run.status = "failed";
     run.error = "Le service local a redémarré avant la fin de cette exécution. Relance le script après vérification.";
-    run.completedAt = new Date().toISOString();
+    run.completedAt = recoveredAt;
+    run.updatedAt = recoveredAt;
     run.logs = [...(Array.isArray(run.logs) ? run.logs : []), {
-      timestamp: new Date().toISOString(),
+      timestamp: recoveredAt,
       stream: "system",
       message: run.error,
     }].slice(-MAX_LOG_LINES);
@@ -194,13 +239,26 @@ function hydrateRun(snapshot) {
   return run;
 }
 
+export function preferCachedRun(cached, snapshot) {
+  if (!cached) return hydrateRun(snapshot);
+  if (cached.controller && (cached.status === "queued" || cached.status === "running")) return cached;
+
+  const cachedUpdatedAt = Date.parse(cached.updatedAt || cached.completedAt || cached.createdAt || "");
+  const snapshotUpdatedAt = Date.parse(snapshot?.updatedAt || snapshot?.createdAt || "");
+  if (Number.isFinite(cachedUpdatedAt) && (!Number.isFinite(snapshotUpdatedAt) || cachedUpdatedAt >= snapshotUpdatedAt)) {
+    return cached;
+  }
+  return hydrateRun(snapshot);
+}
+
 async function loadRun(owner, projectId, runId) {
-  const cached = runs.get(runId);
+  const key = runCacheKey(owner, projectId, runId);
+  const cached = runs.get(key);
   if (cached && cached.projectId === projectId) return cached;
   try {
     const snapshot = JSON.parse(await readFile(runFile(owner, projectId, runId), "utf8"));
     const run = hydrateRun(snapshot);
-    if (run) runs.set(run.runId, run);
+    if (run) runs.set(key, run);
     return run;
   } catch (error) {
     if (error?.code === "ENOENT") return null;
@@ -214,9 +272,11 @@ async function listRuns(owner, projectId) {
   const result = [];
   for (const name of names.filter((entry) => entry.endsWith(".json"))) {
     try {
-      const run = hydrateRun(JSON.parse(await readFile(path.join(directory, name), "utf8")));
+      const snapshot = JSON.parse(await readFile(path.join(directory, name), "utf8"));
+      const key = runCacheKey(owner, projectId, snapshot.runId);
+      const run = preferCachedRun(runs.get(key), snapshot);
       if (!run) continue;
-      runs.set(run.runId, run);
+      runs.set(key, run);
       result.push(publicRun(run));
     } catch {
       // Keep the manager available if an interrupted write left a bad file.
@@ -226,11 +286,12 @@ async function listRuns(owner, projectId) {
 }
 
 export async function startAgentScript({ owner, projectId, scriptId, inputs = {}, dryRun = false }) {
-  if (activeRunId) throw new Error("Un autre script agent est déjà en cours. Attends la fin du journal avant de relancer.");
   const script = getAgentScript(scriptId);
   if (!script) throw new Error("Script agent inconnu.");
+  if (script.type === "template" && !dryRun) throw new Error("Un template est un plan consultatif. Utilise « plan » ou l’option de prévisualisation; il ne peut pas exécuter ses étapes automatiquement.");
   const normalizedProjectId = safeId(projectId);
   const normalizedInputs = validateAgentScriptInputs(script, inputs);
+  const commandPreview = allCommandPreviews(script, normalizedInputs);
   const now = new Date().toISOString();
   const run = {
     runId: "agent-run-" + randomUUID(),
@@ -240,14 +301,15 @@ export async function startAgentScript({ owner, projectId, scriptId, inputs = {}
     status: "queued",
     dryRun: Boolean(dryRun),
     inputs: normalizedInputs,
-    commandPreview: allCommandPreviews(script),
+    resources: resolveAgentScriptResources(script, normalizedInputs, normalizedProjectId),
+    commandPreview,
     steps: (script.steps || []).map((step) => ({ stepId: step.scriptId, label: step.label, status: "queued" })),
     logs: [],
     createdAt: now,
     updatedAt: now,
     controller: null,
   };
-  runs.set(run.runId, run);
+  runs.set(runCacheKey(owner, normalizedProjectId, run.runId), run);
   await persistRun(run, owner);
   void executeRun(run, owner, script);
   return publicRun(run);
@@ -285,7 +347,8 @@ export async function handleAgentScripts(request, response) {
     const runId = segments[2] === "runs" && segments[3] ? decodeURIComponent(segments[3]) : "";
 
     if (request.method === "GET" && !runId) {
-      json(response, 200, { scripts: listAgentScripts(), runs: await listRuns(owner, projectId), activeRunId });
+      const scopedIds = scopedActiveRunIds(owner, projectId);
+      json(response, 200, { scripts: listAgentScripts(), runs: await listRuns(owner, projectId), activeRunId: scopedIds[0] || "", activeRunIds: scopedIds });
       return true;
     }
     if (request.method === "GET" && runId) {

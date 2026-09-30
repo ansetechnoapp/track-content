@@ -42,7 +42,7 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/capcut-project-service.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/capcut-comparison-service.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../DECISIONS_V2_CAPCUT.md", import.meta.url), "utf8"),
+    readFile(new URL("../docs/archive/legacy-materials/DECISIONS_V2_CAPCUT.md", import.meta.url), "utf8"),
     readFile(new URL("../tools/capcut_split.py", import.meta.url), "utf8"),
   ]);
   assert.match(page, /redirectLegacy\("production"/);

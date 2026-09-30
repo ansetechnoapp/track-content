@@ -1650,6 +1650,7 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 .frame-animation-video-review a { color: #6546c3; font-weight: 800; }
 .frame-animation-progress { color: #6c5aaf; }
 .tools-result-video { display: block; width: 100%; max-height: 230px; border-radius: 9px; background: #0a0b10; margin-top: 10px; }
+.tools-result-audio { display: block; width: 100%; margin-top: 10px; }
 .studio-shell[data-studio-theme="dark"] .frame-animation-panel { background: #171b29; border-color: #3f4560; }
 .studio-shell[data-studio-theme="dark"] .frame-animation-header p, .studio-shell[data-studio-theme="dark"] .frame-animation-media-card small, .studio-shell[data-studio-theme="dark"] .frame-animation-media-details { color: #a7afc1; }
 .studio-shell[data-studio-theme="dark"] .frame-animation-field select, .studio-shell[data-studio-theme="dark"] .frame-animation-choice-row select, .studio-shell[data-studio-theme="dark"] .frame-animation-choice-row input, .studio-shell[data-studio-theme="dark"] .frame-animation-custom-editor input, .studio-shell[data-studio-theme="dark"] .frame-animation-custom-editor select, .studio-shell[data-studio-theme="dark"] .frame-animation-template-card { background: #20263a; color: #edf0f8; border-color: #424962; }
@@ -7361,3 +7362,6 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 .studio-shell[data-studio-theme="dark"] .vectorize-profile.is-active { background: #1d2d4a; }
 @media (max-width: 900px) { .vectorize-grid { grid-template-columns: 1fr; } .vectorize-profiles { grid-template-columns: 1fr; } }
 @media (max-width: 650px) { .vectorize-workspace { padding: 12px; } .vectorize-header, .vectorize-context { align-items: stretch; flex-direction: column; } }
+.agent-script-inputs select { width: 100%; box-sizing: border-box; border: 1px solid #ddd9e8; border-radius: 7px; padding: 9px 10px; background: #fff; color: #302d44; font: inherit; font-size: 12px; }
+.agent-script-inputs select:focus { border-color: #8064d8; outline: 3px solid rgba(109,79,210,.13); }
+.studio-shell[data-studio-theme="dark"] .agent-script-inputs select { border-color: #424962; background: #20263a; color: #e1e3ef; }

@@ -7,6 +7,7 @@ import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const LOCAL_PROJECT = path.join(ROOT, "project", "00000004");
@@ -26,6 +27,8 @@ const VOICE_MODEL = path.join(VOICE_ROOT, "fr_FR-siwis-medium.onnx");
 const VOICE_CONFIG = `${VOICE_MODEL}.json`;
 const FPS = 30;
 const RENDER_SCALE = 0.5;
+const RENDER_CONCURRENCY = Math.max(1, Math.min(2, Number.parseInt(process.env.REMOTION_RENDER_CONCURRENCY || "2", 10) || 2));
+const CODEX_RENDER_RESOURCES = Object.freeze({ profile: "render", memoryMiB: 6144, cpuThreads: 3, locks: ["heavy-render"] });
 const SCENES = [
   { title: "Un projet qui bloque ?", voice: "Une tâche bloque ton projet ? Codex explore le code, propose des changements concrets et t’aide à avancer.", durationSeconds: 8 },
   { title: "Ouvre le bon projet", voice: "Ouvre d’abord le bon projet ou dossier. Ajoute le contexte utile et indique où Codex doit concentrer ses recherches.", durationSeconds: 8 },
@@ -46,7 +49,7 @@ if (refreshSceneIndex >= 0 && (!Number.isInteger(refreshScene) || refreshScene <
 }
 
 function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, ...options });
+  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, ...options, env: resourceLeaseEnvironment(options.env || process.env) });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} a échoué (${result.status}). ${(result.stderr || result.stdout || "").slice(-5000)}`);
   return result;
@@ -135,15 +138,19 @@ function chooseCodec(ffmpeg) {
   throw new Error("Aucun encodeur H.264 adapté n’a été trouvé.");
 }
 
-function transcode1080(ffmpeg, codec, inputPath, outputPath) {
-  run(ffmpeg, [
-    "-hide_banner", "-loglevel", "error", "-y", "-i", inputPath,
+function transcode1080(ffmpeg, codec, inputPath, outputPath, { startSeconds, durationSeconds } = {}) {
+  const args = ["-hide_banner", "-loglevel", "error", "-y"];
+  if (Number.isFinite(startSeconds)) args.push("-ss", String(startSeconds));
+  args.push("-i", inputPath);
+  if (Number.isFinite(durationSeconds)) args.push("-t", String(durationSeconds));
+  args.push(
     "-vf", "scale=1080:1920:flags=lanczos,setsar=1",
-    "-r", String(FPS), "-fps_mode", "cfr", "-c:v", codec,
+    "-filter_threads", "2", "-r", String(FPS), "-fps_mode", "cfr", "-threads:v", "2", "-c:v", codec,
     ...(codec === "libx264" ? ["-preset", "fast", "-crf", "18"] : ["-b:v", "8M"]),
     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
     "-movflags", "+faststart", outputPath,
-  ], { cwd: ROOT, timeout: 600_000 });
+  );
+  run(ffmpeg, args, { cwd: ROOT, timeout: 600_000 });
 }
 
 function inspectVideo(ffmpeg, filePath, expectedDuration) {
@@ -187,7 +194,7 @@ async function main() {
     codec: "h264",
     scale: RENDER_SCALE,
     overwrite: true,
-    concurrency: 2,
+    concurrency: RENDER_CONCURRENCY,
     videoBitrate: "4M",
     audioCodec: "aac",
     audioBitrate: "160k",
@@ -209,17 +216,18 @@ async function main() {
   for (const [index, scene] of SCENES.entries()) {
     const number = String(index + 1).padStart(2, "0");
     const frameCount = scene.durationSeconds * FPS;
-    const lowClip = path.join(LOW_OUTPUT, `codex-formation-scene-${number}-540p.mp4`);
     const clipName = `codex-formation-scene-${number}.mp4`;
     const clipPath = path.join(CLIP_OUTPUT, clipName);
     const previousClip = refreshedManifest?.clips?.find((clip) => Number(clip.scene) === index + 1);
     const existingClip = await stat(clipPath).catch(() => null);
     const shouldRender = !refreshScene || index + 1 === refreshScene || !previousClip || !existingClip?.isFile();
     if (shouldRender) {
-      console.log(`[rendu] scène ${number}/08 : ${scene.durationSeconds} s...`);
-      await renderMedia({ ...renderOptions, outputLocation: lowClip, frameRange: [fromFrame, fromFrame + frameCount - 1] });
+      console.log(`[extraction] scène ${number}/08 depuis le rendu complet, ${scene.durationSeconds} s...`);
       console.log(`[conversion] scène ${number} en 1080×1920...`);
-      transcode1080(ffmpeg, codec, lowClip, clipPath);
+      transcode1080(ffmpeg, codec, lowPreview, clipPath, {
+        startSeconds: fromFrame / FPS,
+        durationSeconds: scene.durationSeconds,
+      });
     } else {
       console.log(`[rendu] scène ${number}/08 : fichier conservé, contrôle en cours...`);
     }
@@ -273,4 +281,6 @@ async function main() {
   }, null, 2));
 }
 
-await main();
+await withResourceLease(CODEX_RENDER_RESOURCES, () => main(), {
+  onWaiting: () => console.log("En attente du budget RAM/CPU partagé…"),
+});

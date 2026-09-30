@@ -41,7 +41,7 @@ test("tools have a dedicated authenticated dashboard and shell", async () => {
   assert.match(shell, /mobileMenuToggleRef/);
   assert.match(shell, /toolsHref\(initialRoute, true\)/);
   assert.match(shell, /requestedTool === "analyse-cto"/);
-  assert.match(shell, /aria-label=\{\(hasProject \? "Ouvrir " : "Configurer "\) \+ item\.label\}/);
+  assert.match(shell, /aria-label=\{\(usable \? "Ouvrir " : "Configurer "\) \+ item\.label\}/);
   assert.match(shell, /Local · sans projet/);
   assert.match(legacy, /environment === "tools" \? toolsHref\(route\)/);
 });

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import re
 from pathlib import Path
 
@@ -16,6 +18,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument(
+        "--user-authorization",
+        required=True,
+        choices=("demande-explicite", "permission-explicite"),
+        help="Indique l’autorisation préalable de l’utilisateur pour cette exécution Kokoro.",
+    )
     parser.add_argument(
         "--model",
         type=Path,
@@ -52,7 +60,24 @@ def sentence_chunks(text: str, max_chars: int = 260) -> list[str]:
     return chunks
 
 
+def require_resource_lease() -> None:
+    raw_lease = os.environ.get("TRACK_CONTENT_RESOURCE_LEASE", "")
+    try:
+        lease = json.loads(raw_lease)
+        resources = lease["resources"]
+        valid = (
+            int(resources["memoryMiB"]) >= 2048
+            and int(resources["cpuThreads"]) >= 2
+            and "heavy-render" in resources.get("locks", [])
+        )
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        valid = False
+    if not valid:
+        raise SystemExit("Bail RAM/CPU absent ou insuffisant. Lancez ce script avec pnpm run voice:kokoro-fr.")
+
+
 def main() -> None:
+    require_resource_lease()
     args = parse_args()
     if not 0.75 <= args.speed <= 1.20:
         raise SystemExit("La vitesse doit être comprise entre 0.75 et 1.20.")
@@ -62,6 +87,7 @@ def main() -> None:
     text = args.input.read_text(encoding="utf-8").strip()
     if not text:
         raise SystemExit("Le texte source est vide.")
+    print(f"Motif d’autorisation Kokoro déclaré : {args.user_authorization}.")
 
     engine = Kokoro(str(args.model), str(args.voices))
     g2p = EspeakG2P(language="fr-fr")

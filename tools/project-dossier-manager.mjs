@@ -4,13 +4,17 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { makeBlankProductionProject } from "../app/domain/content-production.ts";
+import { makeBlankProductionProject, PRODUCTION_CONTENT_TYPES } from "../app/domain/content-production.ts";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DOSSIERS = path.join(ROOT, "project");
 const OPERATIONS = path.join(ROOT, "work", "project-dossier-operations");
 const DEFAULT_APP_URL = process.env.TRACK_APP_URL || "http://localhost:3100";
 const CAPCUT_URL = "http://127.0.0.1:8789";
+const UNCLASSIFIED_TYPE_LABEL = "Non classés";
+const MISSING_TYPE_VALUES = new Set(["", "à renseigner", "à préciser", "à classer", "à définir"]);
+// Seuls ces dossiers non numériques sont tolérés à la racine de project/ sans compter comme dossiers-projets.
+const ALLOWED_NON_PROJECT_DIRECTORIES = new Set(["espace-editorial"]);
 const TEXT_OPTIONS = new Map([
   ["--category", "category"],
   ["--subject", "subject"],
@@ -64,12 +68,17 @@ Avant toute exécution, lire project/AGENTS.md, project/Index.md et la mémoire 
 
 Usage:
   pnpm run project:dossiers -- audit
+  pnpm run project:dossiers -- index
   pnpm run project:dossiers -- preview --title "Titre exact"
   pnpm run project:dossiers -- create --title "Titre exact" [--category "..."] [--subject "..."] [--format "..."]
 
 audit     Contrôle la parité project/ ↔ Studio ↔ CapCut, sans écriture.
+index     Régénère les vues d’Index.md à partir des Info.md et de l’inventaire local.
 preview   Vérifie les préconditions et affiche le prochain identifiant.
 create    Crée/reprend la paire locale CapCut + Studio, puis son dossier générique.
+
+index est l’étape attendue après tout changement de « Type de contenu » (par
+project-content-type-reconcile.mjs) : audit refuse une vue obsolète, index la recalcule.
 
 Informations facultatives : --category, --subject, --niche, --editorial-line,
 --content-type, --format, --style, --audience, --promise, --channel, --generator.
@@ -82,8 +91,48 @@ function padId(value) {
   return String(value).padStart(8, "0");
 }
 
+// Un type est « confirmé » seulement s'il est renseigné et hors valeurs d'attente.
+function confirmedType(value) {
+  const text = String(value || "").trim();
+  return MISSING_TYPE_VALUES.has(text.toLowerCase()) ? "" : text;
+}
+
+// Le type canonique est une vue calculée à partir du champ « Type de contenu »;
+// les dossiers ne sont jamais déplacés physiquement selon leur type.
+function typeDirectoryRows(folders) {
+  const canonical = new Set(PRODUCTION_CONTENT_TYPES.map((type) => type.toLowerCase()));
+  const groups = new Map();
+  for (const folder of folders) {
+    const type = confirmedType(folder.contentType);
+    const label = type || UNCLASSIFIED_TYPE_LABEL;
+    if (!groups.has(label)) groups.set(label, { type, folders: [] });
+    groups.get(label).folders.push(folder.folderId);
+  }
+  const ordered = [...groups.entries()].sort((left, right) => {
+    const leftRank = left[1].type && canonical.has(left[1].type.toLowerCase()) ? 0 : left[0] === UNCLASSIFIED_TYPE_LABEL ? 2 : 1;
+    const rightRank = right[1].type && canonical.has(right[1].type.toLowerCase()) ? 0 : right[0] === UNCLASSIFIED_TYPE_LABEL ? 2 : 1;
+    if (leftRank !== rightRank) return leftRank - rightRank;
+    return left[0].localeCompare(right[0], "fr");
+  });
+  return ordered.map(([label, group]) => `| ${escapeCell(label)} | ${group.type ? "" : "type à confirmer"} | ${group.folders.map((id) => `[${id}](./${id}/Info.md)`).join(", ")} |`);
+}
+
 function escapeCell(value) {
   return String(value || "").replaceAll("|", "\\|").replaceAll("\n", " ").trim();
+}
+
+// Une vue d’Index.md obsolète se repare seule : elle doit rester « recoverable »
+// pour que create continue d’initialiser un dossier malgré un type fraîchement changé.
+const VIEW_STALE_PREFIX = "Index.md : les vues générées ";
+
+function isViewStaleError(error) {
+  return String(error).startsWith(VIEW_STALE_PREFIX);
+}
+
+// Le contrôle d’état porte une date qui change toute seule chaque jour ;
+// la comparaison de la vue doit l’exclure pour ne pas crier faux au lever du jour.
+function stripRegistreDate(text) {
+  return text.replace(/^## État du registre — .*$/m, "## État du registre — (date)");
 }
 
 function sectionTableIds(markdown, heading) {
@@ -103,7 +152,7 @@ async function readIndex() {
 
 async function scanFolders() {
   const entries = await readdir(DOSSIERS, { withFileTypes: true });
-  const unexpectedDirectories = entries.filter((entry) => entry.isDirectory() && !/^\d{8,}$/.test(entry.name)).map((entry) => entry.name);
+  const unexpectedDirectories = entries.filter((entry) => entry.isDirectory() && !/^\d{8,}$/.test(entry.name) && !ALLOWED_NON_PROJECT_DIRECTORIES.has(entry.name)).map((entry) => entry.name);
   const folders = [];
   for (const entry of entries.filter((candidate) => candidate.isDirectory() && /^\d{8,}$/.test(candidate.name))) {
     const folderId = entry.name;
@@ -118,6 +167,7 @@ async function scanFolders() {
       title: value("Titre exact du projet"),
       projectId: value("Identifiant Studio (`projectId`)"),
       draftId: value("Identifiant CapCut (`draftId`)"),
+      contentType: value("Type de contenu"),
       status: info.match(/^- État de la liaison\s*:\s*(.+)$/m)?.[1]?.trim() || "À vérifier",
       info,
     });
@@ -127,12 +177,19 @@ async function scanFolders() {
 }
 
 async function jsonRequest(baseUrl, pathname, options = {}) {
-  const response = await fetch(`${baseUrl}${pathname}`, {
-    ...options,
-    headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers },
-    signal: AbortSignal.timeout(20_000),
-    cache: "no-store",
-  });
+  let response;
+  try {
+    response = await fetch(`${baseUrl}${pathname}`, {
+      ...options,
+      headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers },
+      signal: AbortSignal.timeout(20_000),
+      cache: "no-store",
+    });
+  } catch (error) {
+    const service = baseUrl === APP_URL ? "Track Content" : baseUrl === CAPCUT_URL ? "le service CapCut local" : "le service local";
+    const detail = error?.cause?.code || error?.message || "erreur réseau inconnue";
+    fail(`Impossible de joindre ${service} à ${baseUrl}${pathname}. Démarre la pile locale avec « pnpm run dev », puis relance la commande. Détail : ${detail}`);
+  }
   const body = await response.json().catch(() => ({}));
   if (!response.ok) fail(`${options.method || "GET"} ${pathname} a échoué (${response.status}) : ${body.error || response.statusText}`);
   return body;
@@ -190,6 +247,13 @@ function auditInventory(index, folders, studioProjects, capcutProjects, { permit
       continue;
     }
     if (project.title !== folder.title) errors.push(`${folder.folderId}: le titre exact diffère entre Info.md et Studio.`);
+    // Le type de contenu reste une vue: la seule autorité est le projet Studio.
+    // Info.md doit la refléter dès qu'un des deux côtés est confirmé.
+    const folderType = confirmedType(folder.contentType);
+    const studioType = confirmedType(project.contentType);
+    if (folderType && studioType && folderType !== studioType) {
+      errors.push(`${folder.folderId}: le type de contenu diffère entre Info.md (${folderType}) et Studio (${studioType}).`);
+    }
     const links = projectLinks(project);
     if (links.length !== 1 || links[0] !== folder.draftId) errors.push(`${folder.folderId}: le draftId Info.md ne correspond pas à l’unique liaison Studio.`);
     const link = project.capcutDrafts?.[0];
@@ -199,6 +263,10 @@ function auditInventory(index, folders, studioProjects, capcutProjects, { permit
     if (capcut && capcut.name !== project.title) errors.push(`${folder.folderId}: le nom CapCut diffère du titre Studio.`);
   }
 
+  const expectedIndex = updateIndex(index.text, folders.folders, studioProjects, capcutProjects, index.lastAssigned);
+  if (stripRegistreDate(expectedIndex) !== stripRegistreDate(index.text)) {
+    errors.push(`${VIEW_STALE_PREFIX}(table des dossiers, répertoire par type, mesures, compteurs) ne correspondent plus aux Info.md ni à l’inventaire ; relancer pnpm run project:dossiers -- index.`);
+  }
   const unregistered = studioProjects.filter((project) => !seenStudio.has(project.projectId));
   const duplicateTitles = [...new Set(studioProjects.map((project) => project.title))]
     .filter((title) => studioProjects.filter((project) => project.title === title).length > 1);
@@ -250,18 +318,22 @@ function replaceSectionTable(markdown, heading, header, rows) {
 }
 
 function updateIndex(indexText, folders, studioProjects, capcutProjects, previousLastAssigned = 0n) {
-  const folderTableRows = folders.map((folder) => `| [${folder.folderId}](./${folder.folderId}/Info.md) | \`${escapeCell(folder.title || "À renseigner")}\` | \`${escapeCell(folder.projectId || "À renseigner")}\` | \`${escapeCell(folder.draftId || "À renseigner")}\` | ${escapeCell(folder.status)} |`);
-  const projectRows = studioProjects.map((project) => {
-    const link = project.capcutDrafts?.[0];
-    return `| \`${escapeCell(project.title)}\` | \`${escapeCell(project.projectId)}\` | \`${escapeCell(link?.draftId || "À renseigner")}\` | ${project.archivedAt ? "Archivé" : "Actif"} |`;
-  });
-  let next = replaceSectionTable(indexText, "## Dossiers locaux", "| Dossier | Titre de production | `projectId` Studio | `draftId` CapCut | État |\n|---|---|---|---|---|", folderTableRows);
+  const folderTableRows = folders.map((folder) => `| [${folder.folderId}](./${folder.folderId}/Info.md) | \`${escapeCell(folder.title || "À renseigner")}\` | ${escapeCell(confirmedType(folder.contentType) || "Non classé")} | \`${escapeCell(folder.projectId || "À renseigner")}\` | \`${escapeCell(folder.draftId || "À renseigner")}\` | ${escapeCell(folder.status)} |`);
+  const projectRows = [...studioProjects]
+    .sort((left, right) => String(left.title).localeCompare(String(right.title), "fr"))
+    .map((project) => {
+      const link = project.capcutDrafts?.[0];
+      return `| \`${escapeCell(project.title)}\` | \`${escapeCell(project.projectId)}\` | \`${escapeCell(link?.draftId || "À renseigner")}\` | ${project.archivedAt ? "Archivé" : "Actif"} |`;
+    });
+  let next = replaceSectionTable(indexText, "## Dossiers locaux", "| Dossier | Titre de production | Type de contenu | `projectId` Studio | `draftId` CapCut | État |\n|---|---|---|---|---|---|", folderTableRows);
   next = replaceSectionTable(next, "## Projets Studio et CapCut observés dans la base locale", "| Titre Studio = titre CapCut | `projectId` Studio | `draftId` CapCut | État |\n|---|---|---|---|", projectRows);
+  next = replaceSectionTable(next, "## Répertoire par type", "Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n’implique aucun déplacement de dossier.\n\n| Type de contenu | Statut | Dossiers |\n|---|---|---|", typeDirectoryRows(folders));
   const values = [
     ["Dossiers-projets à la racine", folders.length],
     ["Projets Studio dans la base D1 locale", studioProjects.length],
     ["Projets CapCut trouvés sur le PC", capcutProjects.length],
     ["Dossiers dont la correspondance Studio est documentée", folders.filter((folder) => folder.projectId && folder.draftId).length],
+    ["Dossiers dont le type de contenu est confirmé", folders.filter((folder) => confirmedType(folder.contentType)).length],
   ];
   for (const [label, count] of values) {
     next = next.replace(new RegExp(`(\\| ${label.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")} \\|)\\s*\\d+\\s*\\|`), `$1 ${count} |`);
@@ -331,21 +403,67 @@ function validateTitle(title) {
   if (/[\r\n]/.test(title)) fail("Le titre ne peut pas contenir de saut de ligne.");
 }
 
-async function audit({ failOnMismatch = true } = {}) {
-  const index = await readIndex();
-  const folders = await scanFolders();
-  const inventory = await loadInventory();
-  const result = auditInventory(index, folders, inventory.studioProjects, inventory.capcutProjects);
-  const output = {
-    checkedAt: inventory.checkedAt,
-    localDossierCount: folders.folders.length,
-    studioProjectCount: inventory.studioProjects.length,
-    capcutInventoryCount: inventory.capcutProjects.length,
-    nextId: result.nextId,
-    errors: result.errors,
+function isStubInfo(folder, title) {
+  // Un dossier précréé mais non initialisé : titre confirmé, aucun identifiant de liaison.
+  return folder.title === title && !folder.projectId && !folder.draftId;
+}
+
+function audit({ failOnMismatch = true, acceptableErrors = null } = {}) {
+  const run = async () => {
+    const index = await readIndex();
+    const folders = await scanFolders();
+    const inventory = await loadInventory();
+    const result = auditInventory(index, folders, inventory.studioProjects, inventory.capcutProjects);
+    const output = {
+      checkedAt: inventory.checkedAt,
+      localDossierCount: folders.folders.length,
+      studioProjectCount: inventory.studioProjects.length,
+      capcutInventoryCount: inventory.capcutProjects.length,
+      nextId: result.nextId,
+      errors: result.errors,
+    };
+    return { index, folders, inventory, result, output };
   };
-  if (failOnMismatch && result.errors.length) fail(`Audit bloqué :\n- ${result.errors.join("\n- ")}`);
-  return { index, folders, inventory, result, output };
+  return run().then((state) => {
+    if (!state.result.errors.length) return state;
+    if (acceptableErrors && state.result.errors.every(acceptableErrors)) return state;
+    if (failOnMismatch) fail(`Audit bloqué :\n- ${state.result.errors.join("\n- ")}`);
+    return state;
+  });
+}
+
+// Recalcule les vues d’Index.md (tables, répertoire par type, mesures, compteurs)
+// à partir des Info.md et de l’inventaire local. Les seuls écarts tolérés sont
+// ceux que create résorbe lui-même (dossier stub, ligne Index manquante) : un
+// écart d’identité bloque, pour ne jamais publier une vue sortie d’un registre cassé.
+async function refreshIndex() {
+  const state = await audit({ acceptableErrors: isRecoverableByCreate });
+  const expected = updateIndex(state.index.text, state.folders.folders, state.inventory.studioProjects, state.inventory.capcutProjects, state.index.lastAssigned);
+  const changed = expected !== state.index.text;
+  if (changed) await writeAtomic(state.index.path, expected);
+  const confirmed = await audit({ failOnMismatch: false });
+  if (confirmed.result.errors.some(isViewStaleError)) {
+    fail("La vue régénérée reste obsolète après écriture ; inspecter project/Index.md avant toute création.");
+  }
+  console.log(JSON.stringify({
+    status: changed ? "index-actualise" : "index-deja-a-jour",
+    checkedAt: state.inventory.checkedAt,
+    written: changed,
+    sections: ["## Dossiers locaux", "## Répertoire par type", "## Projets Studio et CapCut observés dans la base locale", "## État du registre", "## Compteur de dossiers"],
+    ecartsToleres: confirmed.result.errors,
+    audit: confirmed.output,
+  }, null, 2));
+}
+
+// Écarts que create est censé résorber lui-même : dossier précréé non initialisé
+// (ligne Index manquante, stub sans identifiants, plus de dossiers que de projets)
+// ou projet Studio unique sans dossier local.
+function isRecoverableByCreate(error) {
+  return /manque dans la table des dossiers de Index\.md\.$/.test(error)
+    || /\/Info\.md n’a pas encore les trois identifiants\/titre de liaison\.$/.test(error)
+    || error === "Il existe plus de dossiers que de projets Studio."
+    || /^1 projet\(s\) Studio n’ont pas encore de dossier local\.$/.test(error)
+    || isViewStaleError(error);
 }
 
 function createPlan(title, state, metadata = {}) {
@@ -354,33 +472,40 @@ function createPlan(title, state, metadata = {}) {
   const registeredFolder = appTitles.length === 1
     ? state.folders.folders.find((folder) => folder.projectId === appTitles[0].projectId)
     : null;
+  const stubFolder = registeredFolder
+    ? null
+    : state.folders.folders.find((folder) => isStubInfo(folder, title)) || null;
   return {
     title,
-    localId: registeredFolder?.folderId || state.result.nextId,
+    localId: registeredFolder?.folderId || stubFolder?.folderId || state.result.nextId,
     registeredStudioMatches: appTitles.length,
     exactCapCutMatches: capcutTitles.map(({ name, draftId, projectPath }) => ({ name, draftId, projectPath })),
     action: registeredFolder
       ? `La paire et le dossier ${registeredFolder.folderId} existent déjà; ne rien créer.`
-      : appTitles.length === 1
-        ? "Compléter le dossier manquant depuis le projet Studio déjà lié."
-        : "Créer ou reprendre un brouillon CapCut vide, créer son projet Studio lié, puis créer le dossier local.",
+      : stubFolder
+        ? `Reprendre le dossier précréé ${stubFolder.folderId} (titre confirmé, liaison absente): ${capcutTitles.length === 1 ? `réutiliser le brouillon CapCut exact ${capcutTitles[0].draftId}` : "créer un brouillon CapCut vide du même titre exact"}, créer le projet Studio lié, puis initialiser le dossier.`
+        : appTitles.length === 1
+          ? "Compléter le dossier manquant depuis le projet Studio déjà lié."
+          : "Créer ou reprendre un brouillon CapCut vide, créer son projet Studio lié, puis créer le dossier local.",
     linkRule: "Titre Studio = titre CapCut, et projectId/draftId uniques.",
     knownInformation: Object.keys(metadata).length ? metadata : "Aucune information facultative fournie; l’agent pourra compléter le dossier après création.",
-    writes: registeredFolder ? [] : ["CapCut local (si aucun brouillon exact n’existe)", "API locale Studio", `project/${state.result.nextId}/Info.md`, "plan.md", "users.md", "Prompts.md", "project/Index.md"],
+    writes: registeredFolder ? [] : ["CapCut local (si aucun brouillon exact n’existe)", "API locale Studio", `project/${registeredFolder?.folderId || stubFolder?.folderId || state.result.nextId}/Info.md`, "plan.md", "users.md", "Prompts.md", "project/Index.md"],
   };
 }
 
 async function createDossier({ title, metadata = {}, dryRun = false }) {
   validateTitle(title);
   metadata = normalizeMetadata(metadata);
-  const state = await audit({ failOnMismatch: false });
+  const state = await audit({ failOnMismatch: false, acceptableErrors: isRecoverableByCreate });
   const plan = createPlan(title, state, metadata);
   const exactStudio = state.inventory.studioProjects.filter((project) => project.title === title);
   if (exactStudio.length > 1) fail(`Plusieurs projets Studio portent déjà le titre exact « ${title} »; aucune modification n’a été faite.`);
   if (state.result.errors.length) {
     const missing = state.result.unregistered;
-    const mayAdopt = exactStudio.length === 1 && missing.length === 1 && missing[0].projectId === exactStudio[0].projectId
-      && state.result.errors.every((error) => error === "1 projet(s) Studio n’ont pas encore de dossier local.");
+    const stubAdopt = exactStudio.length === 0 && state.folders.folders.some((folder) => isStubInfo(folder, title) && folder.folderId === plan.localId);
+    const mayAdopt = (exactStudio.length === 1 && missing.length === 1 && missing[0].projectId === exactStudio[0].projectId
+      || stubAdopt)
+      && state.result.errors.every(isRecoverableByCreate);
     if (!mayAdopt) fail(`Préconditions non réunies :\n- ${state.result.errors.join("\n- ")}`);
   }
   if (dryRun) {
@@ -521,13 +646,14 @@ async function createDossier({ title, metadata = {}, dryRun = false }) {
   await mkdir(dossierPath, { recursive: true });
   const infoPath = path.join(dossierPath, "Info.md");
   const infoPresent = await stat(infoPath).then(() => true, () => false);
-  if (infoPresent) {
+  const rescanFolder = (await scanFolders()).folders.find((folder) => folder.folderId === localId);
+  const stubToInitialize = rescanFolder && isStubInfo(rescanFolder, title) && rescanFolder.folderId === localId;
+  if (infoPresent && !stubToInitialize) {
     const existing = await readFile(infoPath, "utf8");
     if (!existing.includes(`\`${project.projectId}\``) || !existing.includes(`\`${capcut.draftId}\``)) {
       fail(`Info.md dans ${localId} existe déjà avec d’autres identifiants; aucun fichier utilisateur n’a été remplacé.`);
     }
-  } else {
-    const category = "Création assistée par IA · architecture / construction";
+  } else if (!infoPresent || stubToInitialize) {
     await writeAtomic(infoPath, buildInfo({ folderId: localId, project, capcut: persistedCapcut, relation: relation === "created" ? "création locale par script" : "brouillon CapCut exact préexistant réutilisé", metadata }));
   }
   for (const [name, contents] of [["plan.md", buildGenericPlan({ folderId: localId, project, metadata })], ["Prompts.md", buildPromptPlaceholder(localId, project, metadata)], ["users.md", ""]]) {
@@ -563,9 +689,10 @@ async function main() {
     console.log(JSON.stringify(state.output, null, 2));
     return;
   }
+  if (options.command === "index") return refreshIndex();
   if (options.command === "preview") {
     validateTitle(options.title);
-    const state = await audit();
+    const state = await audit({ acceptableErrors: isRecoverableByCreate });
     console.log(JSON.stringify({ ...createPlan(options.title, state, normalizeMetadata(options.metadata)), mode: "prévisualisation; aucune écriture" }, null, 2));
     return;
   }

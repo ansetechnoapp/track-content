@@ -1,0 +1,174 @@
+{
+  "model": "qwen3.5:2b-q4_K_M",
+  "limitations": [
+    "Essai textuel sans capture CapCut réelle; ne mesure pas la compréhension visuelle."
+  ],
+  "classification": {
+    "result": {
+      "label": "Tutoriel logiciel",
+      "promise": "Apprentissage concret de la gestion des sous-titres dans CapCut Desktop.",
+      "audience": "Débutants utilisant CapCut pour créer des vidéos verticales (9:16).",
+      "editorial_angle": "L'importance de la précision dans le post-production, car une erreur sur les sous-titres peut compromettre l'exactitude du contenu final.",
+      "inputs_used": [
+        {
+          "input_id": "application_capture",
+          "purpose": "Source déclarée : capture utilisateur à fournir avant le montage."
+        }
+      ],
+      "source_gaps": [
+        "Capture vidéo réelle n'est pas fournie dans ce brief.",
+        "Pas de schémas d'interface spécifiques vérifiables sans la capture.",
+        "Pas de démonstration visuelle directe des sous-titres générés."
+      ],
+      "agent_created_assets": [],
+      "open_questions": [
+        "Comment l'utilisateur va-t-il procéder pour générer les sous-titres automatiques ?",
+        "Quelles corrections manuelles va-t-il effectuer sur le texte initial ?",
+        "Comment va-t-il configurer la sortie en format 9:16 avant l'export ?"
+      ]
+    },
+    "metrics": {
+      "load_seconds": 8.05,
+      "prompt_seconds": 8.77,
+      "generation_seconds": 35.37,
+      "total_seconds": 52.21,
+      "input_tokens": 324,
+      "output_tokens": 298,
+      "output_tokens_per_second": 8.43
+    }
+  },
+  "production_plan": {
+    "result": {
+      "objective": "Tutoriel vertical CapCut Desktop : Sous-titres automatiques et contrôle d'export",
+      "duration_seconds": 45,
+      "segments": [
+        {
+          "id": "intro",
+          "duration_seconds": 10,
+          "purpose": "Introduction au contexte de la capture utilisateur",
+          "narration": "Bienvenue dans CapCut. Aujourd'hui, nous allons apprendre à générer des sous-titres automatiques pour une vidéo verticale.",
+          "on_screen_text": [
+            "CapCut Desktop",
+            "Génération automatique de sous-titres"
+          ],
+          "visuals": [
+            {
+              "method": "user_capture",
+              "description": "Capture utilisateur montrant l'onglet 'Textes' ou 'Sous-titres' dans la barre latérale, avec une interface propre et minimaliste.",
+              "source_input_ids": [
+                "application_capture"
+              ],
+              "generation_prompt": ""
+            }
+          ],
+          "annotations": [
+            {
+              "text": "Interface de génération",
+              "placement": "center"
+            }
+          ]
+        },
+        {
+          "id": "demonstration",
+          "duration_seconds": 20,
+          "purpose": "Démonstration du processus d'ajustement manuel et automatique",
+          "narration": "Commençons par une correction manuelle. Supposons que le texte initial est incorrect ou trop court. Nous allons ajuster la taille et l'emplacement.",
+          "on_screen_text": [
+            "Correction manuelle",
+            "Ajustement de taille"
+          ],
+          "visuals": [
+            {
+              "method": "user_capture",
+              "description": "Capture utilisateur montrant une zone de texte avec des annotations superposées (croix, flèches) indiquant où le texte doit être déplacé ou modifié.",
+              "source_input_ids": [
+                "application_capture"
+              ],
+              "generation_prompt": ""
+            }
+          ],
+          "annotations": [
+            {
+              "text": "Zones à modifier",
+              "placement": "top"
+            }
+          ]
+        },
+        {
+          "id": "verification_export",
+          "duration_seconds": 15,
+          "purpose": "Vérification finale et exportation en format vertical",
+          "narration": "Une fois les corrections faites, vérifions que le texte est bien positionné. Enfin, nous exportons la vidéo dans le format 9:16.",
+          "on_screen_text": [
+            "Vérification",
+            "Export 9:16"
+          ],
+          "visuals": [
+            {
+              "method": "user_capture",
+              "description": "Capture utilisateur montrant le bouton 'Exporter' ou 'Publier', avec une option de sélection du format aspect ratio.",
+              "source_input_ids": [
+                "application_capture"
+              ],
+              "generation_prompt": ""
+            }
+          ],
+          "annotations": [
+            {
+              "text": "Option Format",
+              "placement": "bottom"
+            }
+          ]
+        }
+      ]
+    },
+    "metrics": {
+      "load_seconds": 0.01,
+      "prompt_seconds": 16.49,
+      "generation_seconds": 84.17,
+      "total_seconds": 100.74,
+      "input_tokens": 628,
+      "output_tokens": 720,
+      "output_tokens_per_second": 8.55
+    }
+  },
+  "checks": {
+    "classification_shape": true,
+    "classification_input_ids_valid": true,
+    "no_agent_generated_video_or_image_requested": true,
+    "total_duration_seconds": 45,
+    "duration_matches": true,
+    "source_visuals_reference_capture": true,
+    "production_source_ids_valid": true,
+    "generated_media_count": 0,
+    "quoted_interface_labels_to_verify": [
+      "'Textes'",
+      "'Sous-titres'",
+      "'Exporter'",
+      "'Publier'",
+      "'aspect ratio'"
+    ]
+  },
+  "sampled_host_resources": {
+    "PeakCombinedWorkingSetMiB": 2294.6,
+    "MinimumFreeMemoryMiB": 14152,
+    "SchedulerReservationMiB": 4096,
+    "SchedulerCpuThreads": 4,
+    "SampleWindowSeconds": 75.7,
+    "CpuSecondsDuringSample": 275.7,
+    "SamplingCoverage": "partielle pendant les deux appels"
+  },
+  "assessment": {
+    "Decision": "not_approved_for_autonomous_default",
+    "Passed": [
+      "JSON output shape",
+      "source identifier constraint",
+      "requested 45-second duration sum"
+    ],
+    "Failed": [
+      "invented exact interface labels despite explicit prohibition"
+    ],
+    "MeasuredSequentialAgentTimeSeconds": 153,
+    "Reason": "2B CPU latency is high for rapid production and the storyboard still asserts unobserved interface details; keep human review mandatory and do not auto-run CapCut."
+  }
+}

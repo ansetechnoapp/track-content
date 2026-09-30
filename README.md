@@ -1,41 +1,33 @@
-# Track / Content
+# Track Content
 
-Plateforme gratuite d’intelligence concurrentielle YouTube et TikTok pour
-sauvegarder plusieurs profils, comparer leur évolution, rechercher des
-mots-clés et tendances, générer des idées, auditer des chaînes et analyser la
-structure de vidéos publiques. Le projet fonctionne sans abonnement et sans
-clé API obligatoire : il utilise les pages publiques, le flux RSS YouTube et
-des analyses locales ou relatives.
+Track Content est un espace de préparation et de production de contenu. Il
+regroupe la planification éditoriale, les dossiers de production, les outils
+vidéo et l’automatisation locale. La veille et l’analyse YouTube/TikTok sont
+des fonctions d’appui. Le projet reste à budget nul et n’exige pas de clé API.
 
-L’architecture et la feuille de route sont documentées dans
-[`ARCHITECTURE.md`](./ARCHITECTURE.md). Les outils vidéo retenus doivent rester
-compatibles avec le budget de 0 € et sont listés dans
-[`OUTILS_VIDEO_OPEN_SOURCE.md`](./OUTILS_VIDEO_OPEN_SOURCE.md).
-La comparaison des logiciels de montage, des formats d’échange et du workflow
-OTIO est conservée dans [`INTEROPERABILITE_MONTAGE_VIDEO.md`](./INTEROPERABILITE_MONTAGE_VIDEO.md).
+La route `/tools` est le point d’entrée des outils et du flux CapCut. CapCut
+est l’éditeur de montage du projet; les scripts servent à préparer, convertir,
+contrôler ou insérer des médias. La route `/studio` reste présente, mais ne
+fait plus partie des surfaces à développer.
 
-## Prerequisites
+Pour la carte des dossiers, des données et des workflows, commencer par
+[`docs/INDEX.md`](./docs/INDEX.md). Pour la matière éditoriale,
+voir [`project/espace-editorial/README.md`](./project/espace-editorial/README.md). Les règles
+complètes sont dans [`AGENTS.md`](./AGENTS.md).
+
+## Démarrage
 
 - Node.js `>=22.13.0`
-- Python `3.13` uniquement pour les outils vidéo isolés (`.venv-otio` et
-  éventuellement `.venv-ina-speech`)
-- FFmpeg local ou le binaire `ffmpeg-static` inclus pour les traitements vidéo locaux
-- Kdenlive ou un éditeur compatible pour le montage final, installé séparément sur Windows
-
-## Quick Start
+- `pnpm` pour les dépendances et les commandes du projet; ne pas utiliser `npm`
+- FFmpeg local ou `ffmpeg-static` pour les conversions et contrôles techniques
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm run video:setup-kdenlive
-pnpm run video:setup-otio
-pnpm run video:check
 pnpm run dev
-pnpm run build
 ```
 
-`video:setup-otio` installe gratuitement OpenTimelineIO dans un environnement
-Python local au projet. Il ne modifie pas le Python global. `video:check`
-vérifie Kdenlive, FFmpeg et OpenTimelineIO avant un export de timeline.
+`pnpm run dev:app` démarre seulement l’interface. `pnpm run dev` démarre aussi
+les services locaux utilisés par certains outils vidéo et audio.
 
 Le projet inclut `wrangler.jsonc` pour le Worker et son déclencheur gratuit
 quotidien. Les bindings déclarés dans `.openai/hosting.json` restent simulés
@@ -47,30 +39,24 @@ watchlist privée de l’utilisateur connecté. Les captures sont conservées
 pendant un an et les chaînes, recherches et rapports sont isolés par identité
 ChatGPT/Workspace.
 
-## Structure principale
+## Zones principales
 
-- `app/components/track-dashboard.tsx` : watchlist et tableau principal
-- `app/components/insight-workspace.tsx` : comparaison, recherche et laboratoire vidéo
-- `app/features/tracking/` : hook, client API, formatage et état client
-- `app/domain/channel.ts` : contrat métier partagé
-- `app/domain/youtube-url.ts` : normalisation et validation des URL de chaîne
-- `app/domain/platform.ts` : contrat commun YouTube/TikTok
-- `app/server/tracking-service.ts` : orchestration serveur de la collecte
-- `app/lib/youtube.ts` : adaptateur de source publique YouTube
-- `app/lib/tiktok.ts` : adaptateur public TikTok à données partielles
-- `app/lib/platform-adapters.ts` : sélection des adaptateurs de plateforme
-- `app/lib/youtube-parsers.ts` : parseurs purs testables hors réseau
-- `app/lib/snapshots.ts` : persistance D1 avec repli mémoire local
-- `app/lib/tracked-channels.ts` : watchlist et état des dernières captures
-- `app/server/scheduler-service.ts` : capture planifiée des chaînes suivies
-- `app/server/public-analysis-service.ts` : comparaison et audit public
-- `app/server/research-service.ts` : mots-clés, suggestions et tendances relatives
-- `app/server/ideas-service.ts` : génération déterministe et persistance des idées
-- `app/features/ideas/content-library.ts` : bibliothèque initiale de 60 idées séparées par piste éditoriale
-- `app/server/video-analysis-service.ts` : rapport d’inspiration vidéo
-- `app/server/studio-project-service.ts` : bibliothèque privée des plans Studio
-- `db/schema.ts` : schéma Drizzle/D1
-- `CONTENT_METHOD.md` : méthode de transformation, garde-fous et pipeline local
+- `app/tools/` : route `/tools` et outils de production
+- `app/domain/`, `app/features/`, `app/server/` : règles métier, cas d’usage et orchestration
+- `app/store/` : Redux Toolkit et RTK Query côté client
+- `app/api/` : routes de l’interface et des outils locaux
+- `tools/` : scripts réutilisables, CapCut, rendu et services locaux
+- `tools/agent-script-registry.mjs` : registre des scripts exposés aux agents
+- `scripts/` : guide central et raccourcis rapides de gestion des scripts
+- `tools/video-production/README.md` : chaîne de préparation et d’insertion CapCut
+- `project/` : dossiers de production individuels liés à Studio/CapCut
+- `project/espace-editorial/` : pilotage éditorial et notes
+- `memory/` : décisions et résolutions datées
+- `db/`, `drizzle/`, `worker/` : persistance et Worker
+
+Les analyses d’architecture et d’interopérabilité précédentes sont conservées
+dans [`docs/archive/legacy-materials/`](./docs/archive/legacy-materials/). Elles
+servent de contexte historique; suivre les règles et guides actifs ci-dessus.
 
 ## Limites assumées
 
@@ -153,7 +139,17 @@ still require the injected identity headers above.
 - `pnpm run speech:setup` prépare l’environnement Python 3.13 CPU de `inaSpeechSegmenter` ; l’installation peut télécharger plusieurs centaines de Mo de dépendances TensorFlow.
 - Le nettoyeur prépare le montage : inaSpeechSegmenter classe parole/musique/bruit, puis Silero VAD et Whisper.cpp confirment les voix à proposer à la suppression ; musique, ambiance, bruit et transcriptions ambiguës restent protégés. L’export produit trois groupes OTIO alignés : version complète segmentée, passages parlés à supprimer et passages sans parole à conserver.
 - Chaque vidéo importée par le nettoyeur devient un projet local indépendant dans `work/speech-projects/<project-id>/` avec sa source, `project.json`, les réglages, l’analyse et les décisions. Le dernier projet actif est restauré après un rechargement ; « Réinitialiser le projet » le retire de la reprise automatique sans supprimer automatiquement les fichiers locaux.
-- Après validation, l’export télécharge un pack `.zip` contenant `timeline-kdenlive.otio`, une timeline OTIO portable, `timeline.otioz`, le média source, un `preview.mp4`, `subtitles.srt`, les décisions, le manifeste et un README. Le MP4 est un aperçu éditorial ; les titres, effets et l’export final restent dans Kdenlive ou l’éditeur choisi.
+- Après validation, l’export télécharge un pack `.zip` contenant une timeline portable, le média source, un aperçu MP4, les sous-titres, les décisions et le manifeste. Le MP4 est un aperçu; le montage final reste dans CapCut.
+- `pnpm run project:dossiers -- audit`: vérifier les dossiers de production et les liaisons locales Studio/CapCut. Les services locaux doivent répondre.
+- `pnpm run project:dossiers -- preview --title "Titre exact"`: contrôler les préconditions avant une création.
+- `pnpm run agent:scripts`: consulter le registre et exécuter les scripts agents disponibles.
+- `pnpm run scripts:list`, `pnpm run scripts:commands` et `pnpm run scripts:find -- <mot>` : trouver une commande ou un script.
+- `pnpm run scripts:doctor`: vérifier la cohérence des entrées, workflows et raccourcis.
+- `pnpm run scripts:preflight`: auditer Studio/CapCut et contrôler les outils vidéo en lecture seule.
+- Voir [`scripts/README.md`](./scripts/README.md) pour les raccourcis et la procédure d’ajout d’un script réutilisable.
+- `pnpm run video:overlay-render -- --project <id>`: rendre les scènes d’un manifeste overlay.
+- `pnpm run capcut:overlay-insert -- --manifest <chemin>`: insérer les médias du manifeste dans une nouvelle piste CapCut.
+- `pnpm run video:overlay-preview -- --project <id>`: préparer un aperçu de contrôle.
 - `pnpm run build`: verify the vinext build output
 - `pnpm run typecheck`: vérifier les types TypeScript
 - `pnpm test`: construire puis exécuter les tests de rendu, API et parsing local

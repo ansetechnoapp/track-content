@@ -13,8 +13,8 @@
 
 ## Production
 
-- Sujet confirmé : formation courte sur la prise en main de Codex
-- Type confirmé : vidéo de formation
+- Sujet confirmé : formation courte sur la prise en main de Codex · vidéo de formation
+- Type de contenu : Tutoriel
 - Durée cible confirmée : 60 secondes
 - Style confirmé : dynamique, captivant, avec des illustrations pédagogiques
 - Langue de travail proposée : français, d’après la demande formulée en français

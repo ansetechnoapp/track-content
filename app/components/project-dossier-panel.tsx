@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import styles from "./project-dossier-panel.module.css";
 
-type DossierSummary = { folderId: string; title: string };
+type DossierSummary = { folderId: string; title: string; contentType?: string };
 type DossierFile = "Info.md" | "plan.md" | "Prompts.md" | "users.md";
 type PromptFile = { fileName: string; title: string; content: string; kind: "guide" | "scene" };
 type PromptStage = PromptFile & { prompts: PromptCard[] };
-type DossierResponse = { folderId: string; title: string; files: Record<DossierFile, string>; promptFiles: PromptFile[]; usersSha256: string; error?: string };
+type DossierResponse = { folderId: string; title: string; contentType?: string; files: Record<DossierFile, string>; promptFiles: PromptFile[]; usersSha256: string; error?: string };
 type PromptCard = { title: string; context: string; prompt: string };
 type PlanStep = { number: string; title: string; criterion: string; status: string };
 const PROJECT_DOSSIER_API = "http://127.0.0.1:8790/api/project-dossiers";
@@ -18,6 +18,26 @@ const FILES: Array<{ id: DossierFile; label: string }> = [
   { id: "Info.md", label: "Informations" },
   { id: "users.md", label: "Mes remarques" },
 ];
+
+const UNCLASSIFIED_TYPE_LABEL = "Non classés";
+
+type ProjectGroup = { label: string; projects: DossierSummary[] };
+
+// Vue calculée : le type ne déplace aucun dossier, il ordonne seulement la liste.
+function groupByType(projects: DossierSummary[]): ProjectGroup[] {
+  const groups = new Map<string, DossierSummary[]>();
+  for (const project of projects) {
+    const label = project.contentType?.trim() || UNCLASSIFIED_TYPE_LABEL;
+    groups.set(label, [...(groups.get(label) || []), project]);
+  }
+  return [...groups.entries()]
+    .map(([label, items]) => ({ label, projects: items }))
+    .sort((left, right) => {
+      if (left.label === UNCLASSIFIED_TYPE_LABEL) return 1;
+      if (right.label === UNCLASSIFIED_TYPE_LABEL) return -1;
+      return left.label.localeCompare(right.label, "fr");
+    });
+}
 
 function parsePromptCards(markdown: string): PromptCard[] {
   const cards: PromptCard[] = [];
@@ -76,6 +96,7 @@ export default function ProjectDossierPanel() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [groupBy, setGroupBy] = useState<"none" | "type">("type");
 
   const loadList = useCallback(async () => {
     setLoading(true);
@@ -94,36 +115,42 @@ export default function ProjectDossierPanel() {
     }
   }, []);
 
-  useEffect(() => { void loadList(); }, [loadList]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadList(), 0);
+    return () => window.clearTimeout(timer);
+  }, [loadList]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setDossier(null);
-      return;
-    }
     let cancelled = false;
-    setLoading(true);
-    setError("");
-    setNotice("");
-    setConflict(null);
-    void fetch(`${PROJECT_DOSSIER_API}/${encodeURIComponent(selectedId)}`, { cache: "no-store" })
-      .then(async (response) => {
-        const body = await response.json() as DossierResponse;
-        if (!response.ok) throw new Error(body.error || "Lecture du dossier impossible.");
-        return body;
-      })
-      .then((body) => {
-        if (cancelled) return;
-        setDossier(body);
-        setUsersDraft(body.files["users.md"] || "");
-        setSavedUsersContent(body.files["users.md"] || "");
-        setUsersSha256(body.usersSha256);
-      })
-      .catch((cause) => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : "Lecture du dossier impossible.");
-      })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      if (!selectedId) {
+        setDossier(null);
+        return;
+      }
+      setLoading(true);
+      setError("");
+      setNotice("");
+      setConflict(null);
+      void fetch(`${PROJECT_DOSSIER_API}/${encodeURIComponent(selectedId)}`, { cache: "no-store" })
+        .then(async (response) => {
+          const body = await response.json() as DossierResponse;
+          if (!response.ok) throw new Error(body.error || "Lecture du dossier impossible.");
+          return body;
+        })
+        .then((body) => {
+          if (cancelled) return;
+          setDossier(body);
+          setUsersDraft(body.files["users.md"] || "");
+          setSavedUsersContent(body.files["users.md"] || "");
+          setUsersSha256(body.usersSha256);
+        })
+        .catch((cause) => {
+          if (!cancelled) setError(cause instanceof Error ? cause.message : "Lecture du dossier impossible.");
+        })
+        .finally(() => { if (!cancelled) setLoading(false); });
+    }, 0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
   }, [selectedId]);
 
   const content = dossier?.files[activeFile] || "";
@@ -133,6 +160,7 @@ export default function ProjectDossierPanel() {
   const videoPromptCount = sceneStages.reduce((total, stage) => total + stage.prompts.filter((prompt) => prompt.title.startsWith("CLIP-")).length, 0);
   const completePromptPack = [content, ...promptStages.map((stage) => stage.content)].filter(Boolean).join("\n\n---\n\n");
   const steps = useMemo(() => activeFile === "plan.md" ? parsePlanSteps(content) : [], [activeFile, content]);
+  const projectGroups = useMemo(() => groupBy === "type" ? groupByType(projects) : [{ label: "", projects }], [groupBy, projects]);
   const completedSteps = steps.filter((step) => /terminée|terminé|validée|publiée/i.test(step.status)).length;
   const hasUnsavedNotes = usersDraft !== savedUsersContent;
 
@@ -213,9 +241,15 @@ export default function ProjectDossierPanel() {
           <h1 id="project-dossier-title">Projets et prompts</h1>
           <p>Consulte le plan et copie les prompts depuis cette interface. Tes remarques sont enregistrées dans le fichier users.md du dossier choisi.</p>
         </div>
-        <button type="button" className={styles.secondaryButton} onClick={() => void loadList()} disabled={loading}>
-          {loading ? "Lecture…" : "Actualiser"}
-        </button>
+        <div className={styles.headerActions}>
+          <div className={styles.groupToggle} role="group" aria-label="Ordre de la liste des dossiers">
+            <button type="button" className={groupBy === "none" ? styles.groupToggleSelected : ""} aria-pressed={groupBy === "none"} onClick={() => setGroupBy("none")}>Identifiant</button>
+            <button type="button" className={groupBy === "type" ? styles.groupToggleSelected : ""} aria-pressed={groupBy === "type"} onClick={() => setGroupBy("type")}>Par type</button>
+          </div>
+          <button type="button" className={styles.secondaryButton} onClick={() => void loadList()} disabled={loading}>
+            {loading ? "Lecture…" : "Actualiser"}
+          </button>
+        </div>
       </header>
 
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
@@ -225,19 +259,22 @@ export default function ProjectDossierPanel() {
 
       {projects.length ? <div className={styles.layout}>
         <nav className={styles.projectList} aria-label="Dossiers de projets">
-          {projects.map((project) => <button
-            type="button"
-            key={project.folderId}
-            className={`${styles.projectButton} ${selectedId === project.folderId ? styles.projectSelected : ""}`}
-            aria-current={selectedId === project.folderId ? "page" : undefined}
-            onClick={() => selectProject(project.folderId)}
-          ><span>{project.folderId}</span><strong>{project.title}</strong></button>)}
+          {projectGroups.map((group) => <div className={styles.projectGroup} key={group.label || "tous"}>
+            {group.label ? <h3 className={styles.projectGroupTitle}>{group.label}<small>{group.projects.length}</small></h3> : null}
+            {group.projects.map((project) => <button
+              type="button"
+              key={project.folderId}
+              className={`${styles.projectButton} ${selectedId === project.folderId ? styles.projectSelected : ""}`}
+              aria-current={selectedId === project.folderId ? "page" : undefined}
+              onClick={() => selectProject(project.folderId)}
+            ><span>{project.folderId}</span><strong>{project.title}</strong>{project.contentType ? <small>{project.contentType}</small> : null}</button>)}
+          </div>)}
         </nav>
 
         <div className={styles.workspace}>
           {dossier ? <>
             <div className={styles.projectHeading}>
-              <div><small>DOSSIER {dossier.folderId}</small><h2>{dossier.title}</h2></div>
+              <div><small>DOSSIER {dossier.folderId}{dossier.contentType ? ` · ${dossier.contentType}` : " · type à confirmer"}</small><h2>{dossier.title}</h2></div>
               <button type="button" className={styles.secondaryButton} onClick={() => downloadText(`${dossier.folderId}-${activeFile}`, activeFile === "users.md" ? usersDraft : content)} disabled={activeFile === "users.md" && hasUnsavedNotes}>
                 Télécharger {activeFile}
               </button>

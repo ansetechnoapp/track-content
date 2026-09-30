@@ -18,6 +18,11 @@
 
 .header { align-items: flex-start; }
 .header > div { max-width: 820px; }
+.headerActions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; max-width: none; }
+.groupToggle { display: flex; gap: 3px; padding: 3px; border: 1px solid #e4e1ed; border-radius: 8px; background: #f7f5fb; }
+.groupToggle button { padding: 6px 9px; border: 0; border-radius: 6px; background: transparent; color: #777482; font-size: 11px; font-weight: 800; cursor: pointer; }
+.groupToggle button:hover { color: #57438f; }
+.groupToggle .groupToggleSelected { background: #fff; color: #57438f; box-shadow: 0 1px 2px rgba(38, 32, 58, .12); }
 .eyebrow,
 .projectHeading small,
 .promptHeading small {
@@ -58,6 +63,9 @@
 }
 
 .projectList { display: grid; gap: 5px; padding: 9px; }
+.projectGroup { display: grid; gap: 5px; }
+.projectGroupTitle { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; margin: 8px 2px 2px; color: #51456f; font-size: 11px; font-weight: 850; letter-spacing: .02em; overflow-wrap: anywhere; }
+.projectGroupTitle small { color: #948ea0; font-size: 10px; font-weight: 750; }
 .projectButton {
   display: grid;
   gap: 4px;
@@ -73,6 +81,7 @@
 .projectButton:hover { background: #f7f4ff; }
 .projectButton > span { color: #817b8e; font-size: 10px; font-weight: 800; letter-spacing: .06em; }
 .projectButton strong { overflow-wrap: anywhere; font-size: 13px; }
+.projectButton small { overflow-wrap: anywhere; color: #8a7fa3; font-size: 10px; line-height: 1.35; }
 .projectSelected { border-color: #ded5fb; background: #f5f0ff; }
 
 .workspace { overflow: hidden; }
@@ -179,6 +188,7 @@
 
 @media (max-width: 560px) {
   .header, .projectHeading, .userActions { align-items: flex-start; flex-direction: column; }
+  .headerActions { width: 100%; }
   .header > button, .projectHeading > button { width: 100%; }
   .projectList { grid-template-columns: minmax(0, 1fr); }
   .tabs { padding-right: 8px; padding-left: 8px; }

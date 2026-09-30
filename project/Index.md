@@ -2,42 +2,77 @@
 
 Registre local des dossiers et de leur correspondance avec Track Content Studio et CapCut. Les identifiants sont la référence; le titre exact sert de contrôle de liaison. Voir [`AGENTS.md`](./AGENTS.md) avant toute création ou synchronisation.
 
-## État du registre — 2026-09-25
+Le classement par type de contenu est une **vue calculée** de ce registre : l'autorité du type est le champ `Type de contenu` du projet Studio, recopié dans chaque `Info.md`. Aucun dossier-projet n'est déplacé, renommé ou regroupé physiquement selon son type; les dossiers restent des identifiants numériques immuables à la racine. Les paragraphes qui suivent sont rédigés à la main ; tout le reste de la page est généré par `tools/project-dossier-manager.mjs`.
+
+## État du registre — 2026-09-27
 
 | Mesure | Résultat observé |
 |---|---:|
-| Dossiers-projets à la racine | 4 |
-| Projets Studio dans la base D1 locale | 4 |
-| Projets CapCut trouvés sur le PC | 22 |
-| Dossiers dont la correspondance Studio est documentée | 4 |
+| Dossiers-projets à la racine | 7 |
+| Projets Studio dans la base D1 locale | 7 |
+| Projets CapCut trouvés sur le PC | 25 |
+| Dossiers dont la correspondance Studio est documentée | 7 |
+| Dossiers dont le type de contenu est confirmé | 5 |
 
-La parité numérique locale est de 4 dossiers pour 4 projets Studio. Les correspondances des deux premiers dossiers ont été attribuées une seule fois par ordre de création Studio, car leurs fichiers étaient vides; cette convention de migration ne prouve pas un ancien lien. Les dossiers `00000003` et `00000004` ont été créés avec leur projet Studio et leur brouillon CapCut sous le même titre exact, puis les identifiants ont été relus dans les services locaux. Les projets CapCut non liés ne sont pas des dossiers-projets supplémentaires.
+La parité consignée est de 6 dossiers pour 6 projets Studio. Les correspondances des deux premiers dossiers ont été attribuées une seule fois par ordre de création Studio, car leurs fichiers étaient vides; cette convention de migration ne prouve pas un ancien lien. Les dossiers `00000003` et `00000004` ont été créés avec leur projet Studio et leur brouillon CapCut sous le même titre exact, puis les identifiants ont été relus dans les services locaux. Le 26 septembre 2026, l’audit a confirmé 5 dossiers ↔ 5 projets Studio sans erreur.
+
+Le 27 septembre 2026, la relecture en direct des services locaux a confirmé la parité et deux faits supplémentaires : le projet Studio `Formation Codex — prise en main en 1 minute` est **archivé** dans D1 (sa ligne « Projets Studio » le indiquait « Actif » avant correction), et les types de contenu déclarés dans les `Info.md` étaient du texte libre plutôt que les valeurs de la typologie. Les types de `00000003` et `00000004` ont été normalisés par `tools/project-content-type-reconcile.mjs` (écriture Studio via l’API locale, puis relecture), les descriptions libres d’origine étant conservées sur la ligne « Sujet confirmé », sans perte de contenu. `00000005` porte un type personnalisé déjà conforme des deux côtés. `00000002` a été classé « Transformation avant / après » sur preuve lue dans son brouillon CapCut (99,3 s tirées d’une seule vidéo source de chantier, 82 segments, aucune piste de texte ni d’audio), et `00000001` reste volontairement non classé : son honnête étiquette est un type personnalisé que seul le navigateur peut déclarer dans Studio (voir son `Info.md`), comme `00000006` faute d’information. Les projets CapCut non liés ne sont pas des dossiers-projets supplémentaires.
+
+Le dossier `00000006` (titre `0927`) est apparu le 27 septembre 2026 vers 15:55 (heure locale), créé à la main sans identifiants de liaison. Il a été adopté le même jour vers 16:10 par `pnpm run project:dossiers -- create --title "0927"` : brouillon CapCut exact préexistant et non lié réutilisé (`4BAA8E76-…`), projet Studio créé et lié (`projet-7ff0f8c8-…`), fichiers de base initialisés, aucune écriture manuelle dans D1 ni dans les tables d’`Index.md`. L’audit qui a suivi est vert : 6 dossiers ↔ 6 projets Studio, `errors: []`.
+
+Les tables « Dossiers locaux », « Répertoire par type », « Projets Studio et CapCut observés dans la base locale », les mesures ci-dessus et les deux identifiants du compteur sont **régénérés** : après un changement de type, lancer `pnpm run project:dossiers -- index` (l’audit refuse désormais une vue obsolète).
 
 ## Dossiers locaux
 
-| Dossier | Titre de production | `projectId` Studio | `draftId` CapCut | État |
-|---|---|---|---|---|
-| [00000001](./00000001/Info.md) | `0911` | `projet-9c0ae5ab-eac6-471d-81e9-21118276d66e` | `37142454-396E-4d38-960E-1AC0D24A69F8` | Studio ↔ CapCut vérifiée; attribution du dossier faite selon la convention de migration |
-| [00000002](./00000002/Info.md) | `2` | `projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952` | `DED06DD1-9616-4ac0-AB0B-E3DDF4A78D84` | Studio ↔ CapCut vérifiée; attribution du dossier faite selon la convention de migration |
-| [00000003](./00000003/Info.md) | `Maison dans la forêt` | `projet-5c3f3d60-6c94-4061-af22-78567e96cd5c` | `7900113B-A39C-40E1-9791-198FD3D29032` | Studio ↔ CapCut vérifiée; brouillon CapCut vide créé localement, puis projet Studio enregistré par le flux API local pris en charge |
-| [00000004](./00000004/Info.md) | `Formation Codex — prise en main en 1 minute` | `projet-d68a16ea-7372-4d4e-aaef-eb17a6561668` | `FB9D2FFD-4FD3-48BF-8838-41C894F49AEA` | Studio ↔ CapCut vérifiée; création locale par script |
+| Dossier | Titre de production | Type de contenu | `projectId` Studio | `draftId` CapCut | État |
+|---|---|---|---|---|---|
+| [00000001](./00000001/Info.md) | `0911` | Non classé | `projet-9c0ae5ab-eac6-471d-81e9-21118276d66e` | `37142454-396E-4d38-960E-1AC0D24A69F8` | Studio ↔ CapCut vérifiée; attribution du dossier faite selon la convention de migration |
+| [00000002](./00000002/Info.md) | `2` | Transformation avant / après | `projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952` | `DED06DD1-9616-4ac0-AB0B-E3DDF4A78D84` | Studio ↔ CapCut vérifiée; attribution du dossier faite selon la convention de migration |
+| [00000003](./00000003/Info.md) | `Maison dans la forêt` | Transformation avant / après | `projet-5c3f3d60-6c94-4061-af22-78567e96cd5c` | `7900113B-A39C-40E1-9791-198FD3D29032` | Studio ↔ CapCut vérifiée; brouillon CapCut vide créé localement, puis projet Studio enregistré par le flux API local pris en charge |
+| [00000004](./00000004/Info.md) | `Formation Codex — prise en main en 1 minute` | Tutoriel | `projet-d68a16ea-7372-4d4e-aaef-eb17a6561668` | `FB9D2FFD-4FD3-48BF-8838-41C894F49AEA` | Studio ↔ CapCut vérifiée; création locale par script |
+| [00000005](./00000005/Info.md) | `0925` | Vidéo explainer avec illustrations et animations synchronisées au discours | `projet-2152ed50-75a9-479e-91f4-1517190770c9` | `AC58AB6D-0E56-48b5-AF45-E4E7A58BF8CD` | Studio ↔ CapCut vérifiée; brouillon CapCut exact préexistant réutilisé |
+| [00000006](./00000006/Info.md) | `0927` | Réaction documentée | `projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d` | `4BAA8E76-A93B-438a-9657-D2B1F4A18A4A` | Studio ↔ CapCut vérifiée; brouillon CapCut exact préexistant réutilisé |
+| [00000007](./00000007/Info.md) | `Le buffet du raton laveur` | Non classé | `projet-ca9c7ef9-bc08-4380-8806-57d02259d6b6` | `B9F6C8CE-CD4E-4660-96E1-27EC142AA80F` | Studio ↔ CapCut vérifiée; création locale par script |
+
+## Répertoire par type
+
+Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n’implique aucun déplacement de dossier.
+
+| Type de contenu | Statut | Dossiers |
+|---|---|---|
+| Réaction documentée |  | [00000006](./00000006/Info.md) |
+| Transformation avant / après |  | [00000002](./00000002/Info.md), [00000003](./00000003/Info.md) |
+| Tutoriel |  | [00000004](./00000004/Info.md) |
+| Vidéo explainer avec illustrations et animations synchronisées au discours |  | [00000005](./00000005/Info.md) |
+| Non classés | type à confirmer | [00000001](./00000001/Info.md), [00000007](./00000007/Info.md) |
 
 ## Projets Studio et CapCut observés dans la base locale
 
 | Titre Studio = titre CapCut | `projectId` Studio | `draftId` CapCut | État |
 |---|---|---|---|
-| `Formation Codex — prise en main en 1 minute` | `projet-d68a16ea-7372-4d4e-aaef-eb17a6561668` | `FB9D2FFD-4FD3-48BF-8838-41C894F49AEA` | Actif |
-| `Maison dans la forêt` | `projet-5c3f3d60-6c94-4061-af22-78567e96cd5c` | `7900113B-A39C-40E1-9791-198FD3D29032` | Actif |
-| `2` | `projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952` | `DED06DD1-9616-4ac0-AB0B-E3DDF4A78D84` | Actif |
 | `0911` | `projet-9c0ae5ab-eac6-471d-81e9-21118276d66e` | `37142454-396E-4d38-960E-1AC0D24A69F8` | Actif |
+| `0925` | `projet-2152ed50-75a9-479e-91f4-1517190770c9` | `AC58AB6D-0E56-48b5-AF45-E4E7A58BF8CD` | Actif |
+| `0927` | `projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d` | `4BAA8E76-A93B-438a-9657-D2B1F4A18A4A` | Actif |
+| `2` | `projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952` | `DED06DD1-9616-4ac0-AB0B-E3DDF4A78D84` | Actif |
+| `Formation Codex — prise en main en 1 minute` | `projet-d68a16ea-7372-4d4e-aaef-eb17a6561668` | `FB9D2FFD-4FD3-48BF-8838-41C894F49AEA` | Archivé |
+| `Le buffet du raton laveur` | `projet-ca9c7ef9-bc08-4380-8806-57d02259d6b6` | `B9F6C8CE-CD4E-4660-96E1-27EC142AA80F` | Actif |
+| `Maison dans la forêt` | `projet-5c3f3d60-6c94-4061-af22-78567e96cd5c` | `7900113B-A39C-40E1-9791-198FD3D29032` | Actif |
 
 ## Mise à jour
 
-Après toute modification, vérifier que chaque dossier apparaît une seule fois ici, que son `Info.md` contient une liaison vérifiée et que les nombres de dossiers et de projets Studio concordent. Garder les projets archivés dans l’index avec leur état; ne pas supprimer leur dossier.
+Après toute modification, vérifier que chaque dossier apparaît une seule fois ici, que son `Info.md` contient une liaison vérifiée et que les nombres de dossiers et de projets Studio concordent. Garder les projets archivés dans l’index avec leur état; ne pas supprimer leur dossier. La colonne « Type de contenu » et le « Répertoire par type » sont régénérés par le gestionnaire de dossiers à partir des `Info.md` : ne pas les tenir à la main après un changement de type, lancer `pnpm run project:dossiers -- audit` puis `node tools/project-content-type-reconcile.mjs`.
 
 ## Compteur de dossiers
 
-- Dernier identifiant attribué : `00000004`
-- Prochain identifiant : `00000005`
+- Dernier identifiant attribué : `00000007`
+- Prochain identifiant : `00000008`
 
 Calcul : `prochain = max(dernier identifiant attribué, plus grand identifiant de dossier existant) + 1`. Le compteur ne baisse jamais, même si un dossier manque; les numéros archivés restent réservés.
+
+## Préparation éditoriale et dossier historique
+
+- Le fichier de référence [`TYPOLOGIE_CONTENU_VIDEO.md`](./TYPOLOGIE_CONTENU_VIDEO.md) (typologie du contenu vidéo vérifiée dans `app/domain/` le 27 septembre 2026) est documenté à la racine sur demande explicite de l’utilisateur, aux côtés de `AGENTS.md` et `Index.md`. Ce n’est ni un dossier-projet ni un livrable de production ; il ne compte pas dans la parité du registre.
+
+- L’espace éditorial en amont, fusionné sous [`espace-editorial/`](./espace-editorial/README.md) le 27 septembre 2026 (ex-`ESPACE_CONTENU/` à la racine du dépôt), reste distinct du registre : ses idées, recherches et scripts pointent vers le dossier de production lorsqu’un projet est confirmé et ne comptent pas comme dossiers-projets.
+- L’ancien dossier [`espace-editorial/PROJECT/0001`](./espace-editorial/PROJECT/0001/00_FICHE_PRODUCTION.md) porte le titre exact `Le buffet du raton laveur` et est relié au dossier canonique [`00000007`](./00000007/Info.md). L’aperçu a confirmé zéro projet Studio et zéro brouillon CapCut existants à ce titre; la paire a ensuite été créée par `project:dossiers` et l’audit a confirmé 7 dossiers ↔ 7 projets Studio, zéro erreur.
+- Les sources de `PROJECT/0001` restent dans l’espace éditorial comme archives non modifiées. Elles contiennent deux directions incompatibles (test muet de 10 secondes et narration de 67 secondes); le plan du dossier `00000007` garde cette décision ouverte et relie les sources sans les confondre.

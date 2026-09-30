@@ -2,6 +2,8 @@
 
 Ce fichier rassemble l’analyse de la machine et les outils gratuits/open source utiles au projet. Le budget du projet est de **0 €** : ne pas dépendre d’abonnements ou de services payants.
 
+> **Priorité actuelle du projet :** ce document conserve des recommandations historiques d’outils. Pour une production Track Content, utiliser exclusivement CapCut comme éditeur de montage; FFmpeg sert aux conversions et contrôles techniques. Les anciennes propositions d’éditeurs et d’installations ci-dessous ne sont pas des choix actifs. Suivre d’abord [`AGENTS.md`](./AGENTS.md) et [`docs/INDEX.md`](./docs/INDEX.md).
+
 ## 1. Capacité de la machine
 
 - Ordinateur : HP ProBook 640 G5
@@ -26,7 +28,6 @@ Ce fichier rassemble l’analyse de la machine et les outils gratuits/open sourc
 
 - FFmpeg et FFprobe
 - OBS Studio
-- Kdenlive, Shotcut ou OpenShot
 - Blender
 - Audacity
 - Subtitle Edit
@@ -66,8 +67,8 @@ La limite principale est l’absence de carte graphique dédiée. La RAM est suf
 
 | Besoin | Outils | Utilité |
 |---|---|---|
-| Montage vidéo | **Kdenlive**, Shotcut, OpenShot | Assembler les scènes, couper, ajouter musique et effets |
-| Analyse et contrôle média | **FFmpeg**, FFprobe | Lire les médias, extraire l’audio et contrôler les fichiers avant Kdenlive |
+| Montage final Track Content | **CapCut Desktop** | Éditeur de montage utilisé par le projet; les brouillons existants restent la source de travail |
+| Analyse et contrôle média | **FFmpeg**, FFprobe | Convertir les médias et contrôler codecs, résolution, cadence et pistes; jamais monter |
 | Enregistrement d’écran | **OBS Studio** | Capturer l’écran, une webcam ou une présentation |
 | Animation programmée | **Motion Canvas**, Manim Community | Créer des animations avec TypeScript ou Python |
 | Animation React | Remotion | Générer des vidéos avec React ; licence spéciale à respecter |
@@ -87,12 +88,12 @@ La limite principale est l’absence de carte graphique dédiée. La RAM est suf
 
 ## 3.1 Outils complémentaires recommandés
 
-Ces outils ne remplacent pas Kdenlive, FFmpeg ou Subtitle Edit. Ils servent surtout à accélérer les étapes répétitives du workflow.
+Ces outils complètent CapCut, FFmpeg ou Subtitle Edit. Ils servent surtout à accélérer les étapes répétitives du workflow.
 
 | Besoin | Outil | Utilité et remarque pour cette machine |
 |---|---|---|
 | Découpe rapide | **LosslessCut** | Faire un premier tri, extraire des passages et fusionner des clips sans réencodage dans la plupart des cas ; cela économise du temps, de l’espace disque et évite une perte de qualité. |
-| Suppression des silences | **Auto-Editor CLI** | Détecter et retirer automatiquement les silences ou les passages immobiles ; exporter une timeline compatible avec Kdenlive. Utiliser la version en ligne de commande : l’interface graphique associée n’est pas entièrement open source. |
+| Suppression des silences | **Auto-Editor CLI** | Détecter les silences ou les passages immobiles en ligne de commande pour préparer une revue avant montage dans CapCut. |
 | Classification parole/musique/bruit | **inaSpeechSegmenter** | Protéger la musique et l’ambiance avant la confirmation Whisper ; utiliser `.venv-ina-speech` avec Python 3.13 en mode CPU. |
 | Détection des changements de scène | **PySceneDetect** | Repérer les coupes, produire une liste de timecodes et découper une longue vidéo avec FFmpeg ; adapté à un usage CPU ponctuel. |
 | Inspection des fichiers | **MediaInfo** | Vérifier codec, résolution, fréquence d’images, débit, pistes audio et sous-titres avant un montage ou un export. |
@@ -100,7 +101,7 @@ Ces outils ne remplacent pas Kdenlive, FFmpeg ou Subtitle Edit. Ils servent surt
 | Synchronisation des sous-titres | **FFsubsync** | Recaler automatiquement un fichier SRT sur la voix d’une vidéo ; fonctionne localement avec Python et FFmpeg. |
 | Téléprompteur | **QPrompt** | Lire un script pendant l’enregistrement avec OBS ; logiciel local, léger et disponible pour Windows. |
 | OCR de captures d’écran | **Tesseract OCR** | Extraire du texte depuis une capture d’écran, une diapositive ou une démonstration de code afin de préparer une narration ou des sous-titres. |
-| Compositing et effets 2D | **Natron** | Réaliser du compositing par nœuds, du chroma key, du tracking et des effets avancés ; à garder pour plus tard car il peut être plus exigeant que Kdenlive. |
+| Compositing et effets 2D | **Natron** | Réaliser du compositing par nœuds, du chroma key, du tracking et des effets avancés ; à garder pour plus tard car il peut être exigeant sur cette machine. |
 | Pistes, sous-titres et chapitres | **MKVToolNix** | Ajouter, retirer ou inspecter des pistes audio, des sous-titres et des chapitres sans réencoder ; surtout utile pour les fichiers intermédiaires. |
 
 ### Priorité d’utilisation
@@ -166,7 +167,7 @@ Ces outils restent gratuits et utilisables localement. Ils complètent le workfl
 5. Créer les animations avec Motion Canvas ou Manim.
 6. Utiliser FFmpeg pour générer les éléments vidéo et PySceneDetect pour repérer les scènes.
 7. Pour le nettoyeur de paroles, classer l’audio avec inaSpeechSegmenter, confirmer les zones parlées avec Silero VAD + whisper.cpp, puis exporter les décisions dans une timeline OTIO.
-8. Réaliser les coupes, le montage final et l’export MP4 dans Kdenlive.
+8. Réaliser les coupes, le montage final et l’export MP4 dans CapCut.
 9. Enregistrer ou nettoyer la voix avec Audacity.
 10. Générer les sous-titres avec whisper.cpp, les recaler avec FFsubsync si nécessaire, puis les corriger dans Subtitle Edit.
 11. Vérifier les caractéristiques du fichier avec MediaInfo avant l’export final.
@@ -181,7 +182,7 @@ Ces outils restent gratuits et utilisables localement. Ils complètent le workfl
 4. Czkawka
 5. LosslessCut
 6. mpv
-7. Kdenlive
+7. CapCut Desktop (éditeur de montage du projet)
 8. OBS Studio
 9. ScreenToGif, pour les captures courtes ou les GIF
 10. gInk, pour annoter l'écran pendant les tutoriels

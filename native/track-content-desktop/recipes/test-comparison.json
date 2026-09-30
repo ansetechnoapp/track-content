@@ -1,0 +1,68 @@
+{
+  "schema_version": 3,
+  "id": "test-comparison",
+  "version": 2,
+  "title": "Test comparatif",
+  "content_family": "Test / comparaison",
+  "production_approach": "Médias réels comparables + critères explicites",
+  "media_mode": "user_source_required",
+  "summary": "Compare des options avec les mêmes critères et les mêmes types de plans afin que les écarts restent lisibles.",
+  "inputs": [
+    {
+      "id": "source_media",
+      "label": "Médias des options à comparer",
+      "description": "Fichier ou dossier contenant les médias des options; indique les critères dans le brief.",
+      "required": true,
+      "kind": "file_or_directory",
+      "agent_can_create": false
+    }
+  ],
+  "tasks": [
+    {
+      "id": "inventory-media",
+      "title": "Inventorier les médias des options",
+      "executor": "read_only_tool",
+      "depends_on": [],
+      "resource_locks": [
+        "io:source-media"
+      ],
+      "resource_estimate": {
+        "memory_mib": 256,
+        "cpu_threads": 1
+      },
+      "local_operation": "inventory_media"
+    },
+    {
+      "id": "classify-brief",
+      "title": "Identifier les options, les critères et la conclusion attendue",
+      "executor": "agent_plan",
+      "output_contract": "classification_v1",
+      "depends_on": [
+        "inventory-media"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "build-comparison",
+      "title": "Préparer une séquence parallèle avec les mêmes critères",
+      "executor": "agent_plan",
+      "output_contract": "production_plan_v1",
+      "depends_on": [
+        "classify-brief",
+        "inventory-media"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "review-capcut-plan",
+      "title": "Préparer les opérations de montage pour CapCut",
+      "executor": "human_review",
+      "depends_on": [
+        "build-comparison"
+      ],
+      "resource_locks": [
+        "capcut:draft"
+      ]
+    }
+  ]
+}

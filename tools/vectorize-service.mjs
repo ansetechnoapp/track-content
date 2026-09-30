@@ -8,6 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 
 // Le runtime web et le service local CapCut peuvent avoir des cwd différents.
 // Ancrer les artefacts sur le dossier de ce module garantit un stockage partagé.
@@ -85,15 +86,21 @@ function update(job, patch) {
 
 function run(command, args) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true });
+    const child = spawn(command, args, { windowsHide: true, env: resourceLeaseEnvironment() });
     let stdout = "";
     let stderr = "";
+    let unregister = () => undefined;
     child.stdout.on("data", (chunk) => { stdout += String(chunk); });
     child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-    child.on("error", reject);
+    child.on("error", (error) => { void unregister(); reject(error); });
     child.on("close", (code) => {
+      void unregister();
       if (code === 0) resolve({ stdout, stderr });
       else reject(new Error(`${path.basename(command)} a échoué (${code}). ${(stderr || stdout).slice(-1500)}`));
+    });
+    if (child.pid) void registerResourceProcess(child.pid).then((release) => { unregister = release; }).catch((error) => {
+      child.kill();
+      reject(error);
     });
   });
 }
@@ -286,6 +293,9 @@ async function executeJob(jobId) {
   const job = jobs.get(jobId);
   if (!job) return;
   try {
+    await withResourceLease(
+      { profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] },
+      async () => {
     await update(job, { status: "running", phase: "Vectorisation VTracer", progress: 0.08 });
     await ensureDependencies();
     const payload = JSON.stringify({
@@ -335,6 +345,9 @@ async function executeJob(jobId) {
       mp4: job.animate ? await mp4Stats(jobId) : null,
     });
     await writeReport(job);
+      },
+      { onWaiting: () => update(job, { status: "queued", phase: "En attente du budget partagé", progress: Math.max(0.02, job.progress) }) },
+    );
   } catch (cause) {
     await update(job, { status: "failed", phase: "Échec", error: String(cause.message || cause).slice(0, 500) });
   } finally {

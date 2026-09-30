@@ -1,30 +1,22 @@
 $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$kdenliveCandidates = @(
-  $env:KDENLIVE_PATH,
-  "C:\Program Files\Kdenlive\bin\kdenlive.exe",
-  "C:\Program Files (x86)\Kdenlive\bin\kdenlive.exe",
-  (Join-Path $env:LOCALAPPDATA "Programs\Kdenlive\bin\kdenlive.exe")
-) | Where-Object { $_ -and $_.Trim() } | Select-Object -Unique
-
-$kdenlivePath = $kdenliveCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 $otioPython = Join-Path $projectRoot ".venv-otio\Scripts\python.exe"
 $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+$ffprobe = Get-Command ffprobe -ErrorAction SilentlyContinue
 $ok = $true
-
-if ($kdenlivePath) {
-  $version = (& $kdenlivePath --version 2>&1 | Select-Object -First 1)
-  Write-Host "Kdenlive : READY - $kdenlivePath - $version"
-} else {
-  Write-Host "Kdenlive : MISSING - run pnpm run video:setup-kdenlive or set KDENLIVE_PATH."
-  $ok = $false
-}
 
 if ($ffmpeg) {
   Write-Host "FFmpeg   : READY - $($ffmpeg.Source)"
 } else {
-  Write-Host "FFmpeg   : MISSING - local video rendering will not work."
+  Write-Host "FFmpeg   : MISSING - conversions and technical media checks are unavailable."
+  $ok = $false
+}
+
+if ($ffprobe) {
+  Write-Host "FFprobe  : READY - $($ffprobe.Source)"
+} else {
+  Write-Host "FFprobe  : MISSING - media manifests cannot inspect video streams."
   $ok = $false
 }
 
@@ -43,4 +35,4 @@ if (Test-Path -LiteralPath $otioPython) {
 }
 
 if (-not $ok) { exit 1 }
-Write-Host "All required local video tools are ready."
+Write-Host "Video prerequisites are ready. CapCut remains the project's editing application."

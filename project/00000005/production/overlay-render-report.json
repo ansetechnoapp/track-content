@@ -1,0 +1,64 @@
+{
+  "generatedAt": "2026-09-26T01:27:49.900Z",
+  "project": "00000005",
+  "draftId": "AC58AB6D-0E56-48b5-AF45-E4E7A58BF8CD",
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "rendered": [
+    {
+      "scene": 1,
+      "id": "intro-1000-users",
+      "file": "overlay-00000005-scene-01.mov",
+      "codec": "prores",
+      "pixFmt": "yuva444p12le",
+      "width": 1920,
+      "height": 1080,
+      "fps": "30/1",
+      "durationSeconds": 7.3,
+      "startSeconds": 0.4,
+      "endSeconds": 7.7
+    },
+    {
+      "scene": 2,
+      "id": "jour-20-90",
+      "file": "overlay-00000005-scene-02.mov",
+      "codec": "prores",
+      "pixFmt": "yuva444p12le",
+      "width": 1920,
+      "height": 1080,
+      "fps": "30/1",
+      "durationSeconds": 8.1,
+      "startSeconds": 7.9,
+      "endSeconds": 16
+    },
+    {
+      "scene": 3,
+      "id": "schema-3-paliers",
+      "file": "overlay-00000005-scene-03.mov",
+      "codec": "prores",
+      "pixFmt": "yuva444p12le",
+      "width": 1920,
+      "height": 1080,
+      "fps": "30/1",
+      "durationSeconds": 15.3,
+      "startSeconds": 17.8,
+      "endSeconds": 33.1
+    },
+    {
+      "scene": 4,
+      "id": "apple-validation",
+      "file": "overlay-00000005-scene-04.mov",
+      "codec": "prores",
+      "pixFmt": "yuva444p12le",
+      "width": 1920,
+      "height": 1080,
+      "fps": "30/1",
+      "durationSeconds": 9.6,
+      "startSeconds": 94.8,
+      "endSeconds": 104.4
+    }
+  ]
+}

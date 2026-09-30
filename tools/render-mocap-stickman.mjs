@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import ffmpegStatic from "ffmpeg-static";
+import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 import { DEFAULT_STICKMAN_PRESET, STICKMAN_PRESETS } from "../remotion/stickman-template.ts";
 
 const projectRoot = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -24,7 +25,7 @@ if (!STICKMAN_PRESETS[presetArgument]) throw new Error(`Preset stickman inconnu 
 const inputProps = { preset: presetArgument };
 
 function run(command, args) {
-  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true });
+  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, env: resourceLeaseEnvironment() });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} a échoué (${result.status}). ${(result.stderr || result.stdout || "").slice(-5000)}`);
   return result;
@@ -55,6 +56,7 @@ function inspectVideo(ffmpeg, filePath) {
   return { codec: video.codec_name, width: video.width, height: video.height, fps: video.r_frame_rate, pixelFormat: video.pix_fmt, durationSeconds };
 }
 
+async function main() {
 await mkdir(workDirectory, { recursive: true });
 await mkdir(publicDirectory, { recursive: true });
 await mkdir(posesDirectory, { recursive: true });
@@ -146,3 +148,8 @@ const manifest = {
 };
 await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 console.log(JSON.stringify({ outputPath, manifestPath, ...info, sizeBytes: outputStats.size, poses: manifest.checkpoints.length }, null, 2));
+}
+
+await withResourceLease({ profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] }, main, {
+  onWaiting: () => console.log("En attente du budget RAM/CPU partagé…"),
+});

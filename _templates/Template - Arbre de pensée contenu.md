@@ -136,7 +136,7 @@ pouvoir être confirmée ou contredite.
 
 ## Liens
 
-- [[00_PILOTAGE/V3 - Arbre de pensée de contenu - Cadrage CTO|Cadrage V3]]
-- [[03_RECHERCHE/Recherche - Références vidéo à analyser|Références vidéo]]
-- [[03_RECHERCHE/Recherche - Chaînes YouTube à surveiller|Chaînes à surveiller]]
-- [[CONTENT_STUDIO|Content Production Studio V2]]
+- [[project/espace-editorial/00_PILOTAGE/V3 - Arbre de pensée de contenu - Cadrage CTO|Cadrage V3]]
+- [[project/espace-editorial/03_RECHERCHE/Recherche - Références vidéo à analyser|Références vidéo]]
+- [[project/espace-editorial/03_RECHERCHE/Recherche - Chaînes YouTube à surveiller|Chaînes à surveiller]]
+- [[docs/INDEX|Index des workflows actuels du dépôt]]

@@ -1,0 +1,9 @@
+Bonjour à tous. Dans cette vidéo, on va regarder une annonce liée à l’intelligence artificielle, puis distinguer les chiffres observés des promesses.
+
+Pour comparer deux systèmes, le prix affiché ne suffit pas. Il faut aussi compter les requêtes, le temps nécessaire pour terminer une tâche et la qualité du résultat.
+
+Un modèle moins cher par requête peut demander davantage d’étapes. Un autre peut compenser un tarif plus élevé en travaillant plus vite. La bonne question est donc simple : combien coûte le travail complet, et le résultat passe-t-il les vérifications ?
+
+Pour répondre, examinons les mesures une par une, remettons chaque chiffre dans son contexte et regardons comment les tests ont été réalisés.
+
+Enfin, nous verrons ce que ces progrès changent concrètement. Puis nous séparerons les faits observés de ce qui reste à confirmer. C’est ce que nous allons vérifier ensemble.

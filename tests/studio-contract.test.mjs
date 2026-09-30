@@ -22,7 +22,7 @@ test("studio exposes an automated workflow with human gates", async () => {
   const [domain, component, docs] = await Promise.all([
     readFile(new URL("../app/domain/studio.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/components/creator-studio.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../CONTENT_METHOD.md", import.meta.url), "utf8"),
+    readFile(new URL("../docs/archive/legacy-materials/CONTENT_METHOD.md", import.meta.url), "utf8"),
   ]);
   assert.match(domain, /StudioStrategy/);
   assert.match(domain, /StudioAutomationOwner/);
@@ -48,7 +48,7 @@ test("dashboard exposes the Studio workspace", async () => {
   const [dashboard, workspace, docs] = await Promise.all([
     readFile(new URL("../app/components/track-dashboard.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/insight-workspace.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../CONTENT_STUDIO.md", import.meta.url), "utf8"),
+    readFile(new URL("../docs/archive/legacy-materials/CONTENT_STUDIO.md", import.meta.url), "utf8"),
   ]);
   assert.match(dashboard, />Studio</);
   assert.match(workspace, /CreatorStudio/);

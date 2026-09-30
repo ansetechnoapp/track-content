@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 
 function canRun(command, args = ["--version"]) {
   const result = spawnSync(command, args, { stdio: "ignore", windowsHide: true });
@@ -40,13 +41,15 @@ export function visualHumanStatus() {
 
 function runVisualCommand(command, args, cwd) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: resourceLeaseEnvironment() });
     let stdout = "";
     let stderr = "";
+    let unregister = () => undefined;
     child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
     child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
-    child.on("error", reject);
+    child.on("error", (error) => { void unregister(); reject(error); });
     child.on("exit", (code) => {
+      void unregister();
       if (code === 0) resolve({ stdout, stderr });
       else {
         const error = new Error(`Détection visuelle échouée (${code ?? "code inconnu"}). ${stderr.trim().slice(-1000)}`);
@@ -54,6 +57,10 @@ function runVisualCommand(command, args, cwd) {
         error.stderr = stderr;
         reject(error);
       }
+    });
+    if (child.pid) void registerResourceProcess(child.pid).then((release) => { unregister = release; }).catch((error) => {
+      child.kill();
+      reject(error);
     });
   });
 }
@@ -65,34 +72,39 @@ export async function detectVisibleHumanSegments({ inputPath, tempDir, ffmpeg, s
   const script = path.join(process.cwd(), "tools", "visual-human-detection.py");
   if (!existsSync(script)) return { status: "unavailable", ranges: [], model, python: python.command };
   const reportPath = path.join(tempDir, "visual-human.json");
-  await runVisualCommand(python.command, [
-    ...python.prefix,
-    script,
-    inputPath,
-    "--model",
-    model,
-    "--ffmpeg",
-    ffmpeg,
-    "--sample-fps",
-    String(sampleFps),
-    "--confidence",
-    String(confidence),
-    "--json",
-    reportPath,
-  ], tempDir);
-  const payload = JSON.parse(await readFile(reportPath, "utf8"));
-  const ranges = (Array.isArray(payload?.ranges) ? payload.ranges : [])
-    .map((range) => ({ start: Number(range?.start), end: Number(range?.end) }))
-    .filter((range) => Number.isFinite(range.start) && Number.isFinite(range.end) && range.end > range.start);
-  return {
-    status: "used",
-    ranges,
-    model,
-    python: python.command,
-    duration: Number(payload?.duration) || 0,
-    sampleFps: Number(payload?.sampleFps) || sampleFps,
-    sampleCount: Number(payload?.sampleCount) || 0,
-    positiveCount: Number(payload?.positiveCount) || 0,
-    elapsedSeconds: Number(payload?.elapsedSeconds) || 0,
-  };
+  return withResourceLease(
+    { profile: "inference", memoryMiB: 2048, cpuThreads: 2, locks: ["heavy-render"] },
+    async () => {
+      await runVisualCommand(python.command, [
+        ...python.prefix,
+        script,
+        inputPath,
+        "--model",
+        model,
+        "--ffmpeg",
+        ffmpeg,
+        "--sample-fps",
+        String(sampleFps),
+        "--confidence",
+        String(confidence),
+        "--json",
+        reportPath,
+      ], tempDir);
+      const payload = JSON.parse(await readFile(reportPath, "utf8"));
+      const ranges = (Array.isArray(payload?.ranges) ? payload.ranges : [])
+        .map((range) => ({ start: Number(range?.start), end: Number(range?.end) }))
+        .filter((range) => Number.isFinite(range.start) && Number.isFinite(range.end) && range.end > range.start);
+      return {
+        status: "used",
+        ranges,
+        model,
+        python: python.command,
+        duration: Number(payload?.duration) || 0,
+        sampleFps: Number(payload?.sampleFps) || sampleFps,
+        sampleCount: Number(payload?.sampleCount) || 0,
+        positiveCount: Number(payload?.positiveCount) || 0,
+        elapsedSeconds: Number(payload?.elapsedSeconds) || 0,
+      };
+    },
+  );
 }

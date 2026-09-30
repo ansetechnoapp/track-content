@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import test from "node:test";
+import { preferCachedRun } from "../tools/agent-script-runner.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -53,4 +54,44 @@ test("the server rejects direct browser access to the agent script runtime", asy
   assert.match(runner, /x-track-internal.*agent-scripts-v1/);
   assert.match(runner, /Accès réservé à l’interface locale/);
   assert.match(runner, /x-track-owner/);
+});
+
+test("history refresh keeps the live run and its cancellation controller", () => {
+  const controller = new AbortController();
+  const liveRun = {
+    runId: "agent-run-live",
+    projectId: "project-a",
+    scriptId: "video.preflight",
+    status: "running",
+    updatedAt: "2026-09-30T09:00:02.000Z",
+    controller,
+  };
+  const persistedSnapshot = {
+    ...liveRun,
+    status: "running",
+    updatedAt: "2026-09-30T09:00:01.000Z",
+    controller: undefined,
+  };
+
+  assert.equal(preferCachedRun(liveRun, persistedSnapshot), liveRun);
+  assert.equal(preferCachedRun(liveRun, persistedSnapshot).controller, controller);
+});
+
+test("a newer in-memory terminal state wins over an older running snapshot", () => {
+  const completedRun = {
+    runId: "agent-run-complete",
+    projectId: "project-a",
+    scriptId: "video.preflight",
+    status: "completed",
+    updatedAt: "2026-09-30T09:00:03.000Z",
+    controller: null,
+  };
+  const staleSnapshot = {
+    ...completedRun,
+    status: "running",
+    updatedAt: "2026-09-30T09:00:02.000Z",
+  };
+
+  assert.equal(preferCachedRun(completedRun, staleSnapshot), completedRun);
+  assert.equal(preferCachedRun(null, staleSnapshot).status, "failed");
 });

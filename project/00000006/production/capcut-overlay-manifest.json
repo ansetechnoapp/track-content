@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "localProjectId": "00000006",
+  "projectId": "projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d",
+  "draftId": "4BAA8E76-A93B-438a-9657-D2B1F4A18A4A",
+  "title": "0927",
+  "trackName": "Track Content · 0927 · Cartes de données",
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "scenes": [
+    {
+      "scene": 1,
+      "id": "terminal-bench",
+      "file": "production/overlay-media/overlay-00000006-scene-01.mov",
+      "startSeconds": 183,
+      "endSeconds": 199,
+      "durationSeconds": 16,
+      "hasAudio": false
+    },
+    {
+      "scene": 2,
+      "id": "gdpval-elo",
+      "file": "production/overlay-media/overlay-00000006-scene-02.mov",
+      "startSeconds": 222,
+      "endSeconds": 238,
+      "durationSeconds": 16,
+      "hasAudio": false
+    },
+    {
+      "scene": 3,
+      "id": "index-artificial-analysis",
+      "file": "production/overlay-media/overlay-00000006-scene-03.mov",
+      "startSeconds": 243,
+      "endSeconds": 259,
+      "durationSeconds": 16,
+      "hasAudio": false
+    },
+    {
+      "scene": 4,
+      "id": "prix-million-entree",
+      "file": "production/overlay-media/overlay-00000006-scene-04.mov",
+      "startSeconds": 400,
+      "endSeconds": 416,
+      "durationSeconds": 16,
+      "hasAudio": false
+    },
+    {
+      "scene": 5,
+      "id": "lignes-migrees",
+      "file": "production/overlay-media/overlay-00000006-scene-05.mov",
+      "startSeconds": 420,
+      "endSeconds": 436,
+      "durationSeconds": 16,
+      "hasAudio": false
+    },
+    {
+      "scene": 6,
+      "id": "haproxy-duree",
+      "file": "production/overlay-media/overlay-00000006-scene-06.mov",
+      "startSeconds": 440,
+      "endSeconds": 456,
+      "durationSeconds": 16,
+      "hasAudio": false
+    },
+    {
+      "scene": 7,
+      "id": "auto-evolution",
+      "file": "production/overlay-media/overlay-00000006-scene-07.mov",
+      "startSeconds": 20,
+      "endSeconds": 35,
+      "durationSeconds": 15,
+      "hasAudio": false
+    },
+    {
+      "scene": 8,
+      "id": "opus-vs-fable-moins-cher",
+      "file": "production/overlay-media/overlay-00000006-scene-08.mov",
+      "startSeconds": 165,
+      "endSeconds": 181,
+      "durationSeconds": 16,
+      "hasAudio": false
+    },
+    {
+      "scene": 9,
+      "id": "messages-733",
+      "file": "production/overlay-media/overlay-00000006-scene-09.mov",
+      "startSeconds": 305,
+      "endSeconds": 320,
+      "durationSeconds": 15,
+      "hasAudio": false
+    },
+    {
+      "scene": 10,
+      "id": "dijkstra-1956",
+      "file": "production/overlay-media/overlay-00000006-scene-10.mov",
+      "startSeconds": 340,
+      "endSeconds": 356,
+      "durationSeconds": 16,
+      "hasAudio": false
+    },
+    {
+      "scene": 11,
+      "id": "lm-training-24h",
+      "file": "production/overlay-media/overlay-00000006-scene-11.mov",
+      "startSeconds": 480,
+      "endSeconds": 496,
+      "durationSeconds": 16,
+      "hasAudio": false
+    },
+    {
+      "scene": 12,
+      "id": "reponse-89-min",
+      "file": "production/overlay-media/overlay-00000006-scene-12.mov",
+      "startSeconds": 660,
+      "endSeconds": 676,
+      "durationSeconds": 16,
+      "hasAudio": false
+    },
+    {
+      "scene": 13,
+      "id": "sol-luna-prix",
+      "file": "production/overlay-media/overlay-00000006-scene-13.mov",
+      "startSeconds": 740,
+      "endSeconds": 756,
+      "durationSeconds": 16,
+      "hasAudio": false
+    },
+    {
+      "scene": 14,
+      "id": "opus45-dix-mois",
+      "file": "production/overlay-media/overlay-00000006-scene-14.mov",
+      "startSeconds": 815,
+      "endSeconds": 831,
+      "durationSeconds": 16,
+      "hasAudio": false
+    }
+  ]
+}

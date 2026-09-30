@@ -7,6 +7,7 @@ import { renderMedia, renderStill, selectComposition } from "@remotion/renderer"
 import { mkdir, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 
 const PROJECT_ROOT = process.cwd();
 const jobId = process.argv[2];
@@ -22,7 +23,7 @@ const bundleDir = path.join(jobDirectory, "bundle");
 const POSE_SECONDS = [0, 0.625, 1.25, 1.875, 2.5, 3.125, 3.75, 4.375, 4.95];
 
 function run(command, args) {
-  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true });
+  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, env: resourceLeaseEnvironment() });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(`${path.basename(command)} a échoué (${result.status}). ${(result.stderr || result.stdout || "").slice(-2000)}`);
@@ -58,6 +59,7 @@ function chooseEncoder() {
   return { name: "mpeg4", args: ["-q:v", "2"] };
 }
 
+async function main() {
 await prepareDataModule();
 await mkdir(posesDir, { recursive: true });
 
@@ -75,6 +77,7 @@ await renderMedia({
   composition, serveUrl, codec: "h264",
   outputLocation: path.join(jobDirectory, "preview-540x960.mp4"),
   inputProps: {}, scale: 0.5, overwrite: true,
+  concurrency: Math.max(1, Math.min(2, Number.parseInt(process.env.REMOTION_RENDER_CONCURRENCY || "2", 10) || 2)),
   chromiumOptions: { gl: "angle" }, videoBitrate: "6M",
 });
 
@@ -83,7 +86,7 @@ const encoder = chooseEncoder();
 run("ffmpeg", [
   "-hide_banner", "-loglevel", "error", "-y", "-i", path.join(jobDirectory, "preview-540x960.mp4"),
   "-vf", "scale=1080:1920:flags=lanczos,setsar=1", "-r", "30", "-fps_mode", "cfr",
-  "-c:v", encoder.name, ...encoder.args, "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart",
+  "-threads", "2", "-c:v", encoder.name, ...encoder.args, "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart",
   path.join(jobDirectory, "output.mp4"),
 ]);
 
@@ -104,3 +107,8 @@ await writeFile(path.join(jobDirectory, "render.json"), JSON.stringify({
   completedAt: new Date().toISOString(),
 }, null, 2), "utf8");
 console.log(`[vectorize:${jobId}] rendu terminé.`);
+}
+
+await withResourceLease({ profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] }, main, {
+  onWaiting: () => console.log("En attente du budget RAM/CPU partagé…"),
+});

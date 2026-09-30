@@ -9,6 +9,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 
 const projectRoot = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const testDir = path.join(projectRoot, "work", "vectorization-test");
@@ -19,7 +20,7 @@ const stillPath = path.join(testDir, "animation-frame33.png");
 const reportPath = path.join(testDir, "animation_report.json");
 
 function run(command, args) {
-  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true });
+  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, env: resourceLeaseEnvironment() });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(
@@ -48,6 +49,7 @@ const probeEncode = () => {
   return { name: "mpeg4", args: ["-q:v", "2"] };
 };
 
+async function main() {
 await mkdir(testDir, { recursive: true });
 console.log("[vect] bundle Remotion...");
 const serveUrl = await bundle({ entryPoint, outDir: path.join(testDir, "bundle"), webpackOverride: (c) => c });
@@ -103,3 +105,8 @@ const report = {
 };
 await writeFile(reportPath, JSON.stringify(report, null, 2), "utf8");
 console.log(JSON.stringify(report, null, 2));
+}
+
+await withResourceLease({ profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] }, main, {
+  onWaiting: () => console.log("En attente du budget RAM/CPU partagé…"),
+});

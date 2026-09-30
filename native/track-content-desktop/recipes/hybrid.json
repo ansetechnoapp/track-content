@@ -1,0 +1,68 @@
+{
+  "schema_version": 3,
+  "id": "hybrid",
+  "version": 2,
+  "title": "Production hybride",
+  "content_family": "À classifier selon le brief",
+  "production_approach": "Hybride — ressources du projet + éléments créés nécessaires",
+  "summary": "Combine des médias déjà disponibles avec des éléments créés uniquement lorsque le brief en a besoin.",
+  "inputs": [
+    {
+      "id": "existing_media",
+      "label": "Médias existants du projet",
+      "description": "Indique le fichier ou dossier déjà disponible qui servira de source à la production.",
+      "required": true,
+      "kind": "file_or_directory",
+      "agent_can_create": false
+    }
+  ],
+  "tasks": [
+    {
+      "id": "inventory-sources",
+      "title": "Inventorier les médias existants",
+      "executor": "read_only_tool",
+      "depends_on": [],
+      "resource_locks": [
+        "io:source-media"
+      ],
+      "resource_estimate": {
+        "memory_mib": 256,
+        "cpu_threads": 1
+      },
+      "local_operation": "inventory_media"
+    },
+    {
+      "id": "classify-brief",
+      "title": "Classer la promesse, la narration et le rôle des médias",
+      "executor": "agent_plan",
+      "output_contract": "classification_v1",
+      "depends_on": [
+        "inventory-sources"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "identify-gaps",
+      "title": "Identifier les plans manquants et les éléments que l’agent peut créer",
+      "executor": "agent_plan",
+      "output_contract": "classification_v1",
+      "depends_on": [
+        "classify-brief",
+        "inventory-sources"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "review-capcut-plan",
+      "title": "Préparer les opérations de montage pour CapCut",
+      "executor": "human_review",
+      "depends_on": [
+        "identify-gaps"
+      ],
+      "resource_locks": [
+        "capcut:draft"
+      ]
+    }
+  ],
+  "media_mode": "user_source_plus_agent_gaps"
+}

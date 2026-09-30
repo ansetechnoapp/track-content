@@ -38,12 +38,14 @@ function artifactDownloadUrl(artifact: ToolArtifact): string {
   return "data:" + mime + ";charset=utf-8," + encodeURIComponent(body);
 }
 
-function previewData(artifact: ToolArtifact): { image?: string; text?: string; video?: string } {
+function previewData(artifact: ToolArtifact): { image?: string; text?: string; video?: string; audio?: string } {
   if (typeof artifact.data === "string") {
     if (artifact.data.startsWith("data:image/")) return { image: artifact.data };
+    if (artifact.data.startsWith("data:audio/")) return { audio: artifact.data };
     return artifact.kind === "text" || artifact.kind === "subtitle" ? { text: artifact.data } : {};
   }
   if (!isRecord(artifact.data)) return {};
+  if (typeof artifact.data.audioUrl === "string") return { audio: artifact.data.audioUrl };
   if (typeof artifact.data.previewUrl === "string") return { video: artifact.data.previewUrl };
   const sheets = Array.isArray(artifact.data.sheets) ? artifact.data.sheets : [];
   const firstSheet = sheets.find(isRecord);
@@ -92,6 +94,7 @@ export default function ToolsResultCenter({ projectId = "" }: { projectId?: stri
                   <img src={preview.image} alt={"Aperçu de " + artifact.name} />
                 </a> : null}
                 {preview.video ? <video className="tools-result-video" controls preload="metadata" src={preview.video}><track kind="captions" srcLang="fr" label="Sous-titres indisponibles" src="data:text/vtt,WEBVTT%0A" /></video> : null}
+                {preview.audio ? <audio className="tools-result-audio" controls preload="metadata" src={preview.audio}><track kind="captions" srcLang="fr" label="Sous-titres indisponibles" src="data:text/vtt,WEBVTT%0A" />Votre navigateur ne peut pas lire ce fichier audio.</audio> : null}
                 {preview.text ? <pre className="tools-result-text">{preview.text.slice(0, 420)}{preview.text.length > 420 ? "…" : ""}</pre> : null}
                 <div className="tools-result-meta">
                   {artifact.metadata.sourceName ? <span>{String(artifact.metadata.sourceName)}</span> : null}

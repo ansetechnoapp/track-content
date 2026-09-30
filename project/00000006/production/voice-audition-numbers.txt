@@ -1,0 +1,1 @@
+Regardons d'abord les chiffres, parce qu'ils sont parlants. Sur le terminal bench, le test qui mesure la capacité d'un modèle d'IA à coder de façon autonome dans un terminal, Opus 5.5 obtient 66,4 %. Fable 5.1, pour vous donner une référence, leur ancien meilleur modèle, il est à 55,6 %.

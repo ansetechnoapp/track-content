@@ -26,7 +26,7 @@ test("studio UI exposes a private project library and reload action", async () =
   const [component, client, docs] = await Promise.all([
     readFile(new URL("../app/components/creator-studio.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/features/studio/api-client.ts", import.meta.url), "utf8"),
-    readFile(new URL("../CONTENT_STUDIO.md", import.meta.url), "utf8"),
+    readFile(new URL("../docs/archive/legacy-materials/CONTENT_STUDIO.md", import.meta.url), "utf8"),
   ]);
   assert.match(component, /BIBLIOTHÈQUE PRIVÉE/);
   assert.match(component, /Reprendre un projet/);

@@ -34,6 +34,7 @@ test("speech remover exports a multi-editor handoff pack", async () => {
   assert.doesNotMatch(server, /pathname === "\/api\/speech\/remove"/);
 
   assert.doesNotMatch(packageJson, /speech:watch/);
-  assert.match(readme, /aperçu éditorial/);
+  assert.match(readme, /Le MP4 est un aperçu/);
+  assert.match(readme, /espace-editorial/);
   await assert.rejects(access(new URL("../tools/watch-speech-removal.mjs", import.meta.url)));
 });

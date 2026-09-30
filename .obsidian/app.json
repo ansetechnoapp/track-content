@@ -1,8 +1,8 @@
 {
   "alwaysUpdateLinks": true,
   "newFileLocation": "folder",
-  "newFileFolderPath": "00_PILOTAGE/Inbox",
-  "attachmentFolderPath": "99_ASSETS",
+  "newFileFolderPath": "project/espace-editorial/00_PILOTAGE/Inbox",
+  "attachmentFolderPath": "project/espace-editorial/99_ASSETS",
   "showUnsupportedFiles": false,
   "showLineNumber": true,
   "readableLineLength": true,

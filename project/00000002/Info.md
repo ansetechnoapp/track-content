@@ -12,7 +12,8 @@
 
 ## Production
 
-- Type de contenu / sujet : À renseigner
+- Type de contenu : Transformation avant / après
+- Sujet confirmé : recoupe verticale de 99,3 s d'une seule vidéo source, « Craftsman Goes All Out Building His Dream Country Cabin », découpée en 82 segments sur deux pistes vidéo plus une piste d'effets; aucune piste de texte ni d'audio (inventaire CapCut lu le 27 septembre 2026)
 - Public / destination : À renseigner
 - Format : Vidéo verticale 9:16 (valeur du projet Studio local)
 - Contraintes confirmées : À renseigner
@@ -20,3 +21,5 @@
 ## Notes de vérification
 
 Attribution initiale de migration : deuxième dossier numérique associé au projet Studio suivant par date de création (`2`, créé le 24 septembre 2026). Les fichiers initiaux étaient vides; cet ordre est une convention de démarrage, pas une preuve d’un ancien lien. Garder désormais cette association par les identifiants persistants, sans renumérotation.
+
+Classification du 27 septembre 2026 : type décidé sur preuve observable plutôt que sur le titre (`2` ne décrit rien). Les 82 segments proviennent d'un unique média montrant la construction d'une cabane, du terrain nu à la maison achevée; l'intention Studio déjà enregistrée (`rework-existing`, sources `brut`, traitements `montage-improvement` + `reuse-adaptation`) confirme un remontage, pas une démonstration d'outil ni un comparatif. Le type « Transformation avant / après » est donc le seul des six types canoniques couvert par les faits. Réversible par `pnpm run project:type-reconcile -- apply --folder 00000002 --type "<autre type>"`. Droits du média source toujours `unknown` : à trancher avant publication, sans changer le type.

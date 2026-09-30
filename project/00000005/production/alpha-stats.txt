@@ -1,0 +1,30 @@
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'project/00000005/production/overlay-media/overlay-00000005-scene-01.mov':
+  Metadata:
+    major_brand     : qt  
+    minor_version   : 512
+    compatible_brands: qt  
+    encoder         : Lavf61.7.100
+    comment         : Made with Remotion 4.0.524
+  Duration: 00:00:07.30, start: 0.000000, bitrate: 77677 kb/s
+  Stream #0:0[0x1]: Video: prores (4444) (ap4h / 0x68347061), yuva444p12le(tv, progressive), 1920x1080, 77674 kb/s, 30 fps, 30 tbr, 90k tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : FFMP
+      encoder         : Lavc61.19.100 prores_ks
+Stream mapping:
+  Stream #0:0 -> #0:0 (prores (native) -> wrapped_avframe (native))
+Press [q] to stop, [?] for help
+Output #0, null, to 'NUL':
+  Metadata:
+    major_brand     : qt  
+    minor_version   : 512
+    compatible_brands: qt  
+    comment         : Made with Remotion 4.0.524
+    encoder         : Lavf62.12.102
+  Stream #0:0: Video: wrapped_avframe, yuv444p12le(tv, progressive), 1920x1080, q=2-31, 200 kb/s, 30 fps, 30 tbn (default)
+    Metadata:
+      encoder         : Lavc62.28.102 wrapped_avframe
+      handler_name    : VideoHandler
+      vendor_id       : FFMP
+[out#0/null @ 000001e2e7c45c00] video:0KiB audio:0KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: unknown
+frame=    1 fps=0.0 q=-0.0 Lsize=N/A time=00:00:00.03 bitrate=N/A speed=0.0734x elapsed=0:00:00.45    

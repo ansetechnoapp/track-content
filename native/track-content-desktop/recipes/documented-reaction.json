@@ -1,0 +1,68 @@
+{
+  "schema_version": 3,
+  "id": "documented-reaction",
+  "version": 2,
+  "title": "Réaction documentée",
+  "content_family": "Réaction documentée",
+  "production_approach": "Référence fournie + démonstration et contexte",
+  "media_mode": "user_source_required",
+  "summary": "Structure une réponse autour d’une affirmation identifiable, des éléments de contexte et d’une démonstration vérifiable.",
+  "inputs": [
+    {
+      "id": "source_media",
+      "label": "Média de référence",
+      "description": "Fichier ou dossier contenant le contenu ou l’affirmation à examiner; précise dans le brief le point de réaction.",
+      "required": true,
+      "kind": "file_or_directory",
+      "agent_can_create": false
+    }
+  ],
+  "tasks": [
+    {
+      "id": "inventory-media",
+      "title": "Inventorier le média de référence",
+      "executor": "read_only_tool",
+      "depends_on": [],
+      "resource_locks": [
+        "io:source-media"
+      ],
+      "resource_estimate": {
+        "memory_mib": 256,
+        "cpu_threads": 1
+      },
+      "local_operation": "inventory_media"
+    },
+    {
+      "id": "classify-brief",
+      "title": "Identifier l’affirmation et la réponse à apporter",
+      "executor": "agent_plan",
+      "output_contract": "classification_v1",
+      "depends_on": [
+        "inventory-media"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "prepare-evidence",
+      "title": "Préparer les éléments de démonstration et le contexte",
+      "executor": "agent_plan",
+      "output_contract": "production_plan_v1",
+      "depends_on": [
+        "classify-brief",
+        "inventory-media"
+      ],
+      "resource_locks": []
+    },
+    {
+      "id": "review-capcut-plan",
+      "title": "Préparer les opérations de montage pour CapCut",
+      "executor": "human_review",
+      "depends_on": [
+        "prepare-evidence"
+      ],
+      "resource_locks": [
+        "capcut:draft"
+      ]
+    }
+  ]
+}
