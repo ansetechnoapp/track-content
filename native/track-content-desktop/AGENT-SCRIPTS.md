@@ -1,0 +1,111 @@
+# Commandes agents Desktop — scripts allowlistés
+
+Le module natif `scripts` lit le même registre que `/tools` et que `tools/agent-script-manager.mjs`. Le binaire lance un pont Node local avec des commandes JSON fermées; le texte reçu ne devient jamais une commande shell.
+
+## Commandes
+
+```powershell
+track-content-desktop.exe scripts list
+track-content-desktop.exe scripts history <project-id>
+track-content-desktop.exe scripts plan .\script-request.json
+track-content-desktop.exe scripts run .\script-request.json
+track-content-desktop.exe scripts show <project-id> <run-id>
+track-content-desktop.exe scripts cancel <project-id> <run-id>
+```
+
+`plan` valide l’identifiant et chaque entrée selon le schéma déclaré dans le registre, puis affiche les commandes résolues sans les lancer. `run` accepte seulement les tâches déclarées en lecture seule. Une tâche qui écrit, modifie CapCut ou effectue un rendu doit être confirmée depuis la GUI; cette confirmation est à usage unique, liée au projet et aux paramètres du plan, et conservée dans l’historique du run.
+
+Exemple de demande :
+
+```json
+{
+  "schema_version": 1,
+  "script_id": "runtime.node-version",
+  "project_id": "desktop-global",
+  "inputs": {}
+}
+```
+
+Le contrat d’entrée est [`schemas/agent-script-request.v1.schema.json`](schemas/agent-script-request.v1.schema.json). Les résultats versionnés des commandes utilisent [`schemas/agent-script-response.v1.schema.json`](schemas/agent-script-response.v1.schema.json). Les entrées inconnues, les versions non prises en charge et les paramètres invalides sont refusés.
+
+Si `project_id` est omis, le run est rangé sous `desktop-global`. Les opérations, sorties et journaux de ce module sont conservés dans `%LOCALAPPDATA%\TrackContent\Desktop\agent-script-runs`. Le registre, les journaux d’exécution, les reçus de confirmation et les annulations entre processus sont partagés avec l’interface Desktop; les scripts continuent d’utiliser le scheduler RAM/CPU du projet.
+
+Cette commande ne rend pas les autres modules `/tools` exécutables à elle seule. Chaque adaptateur reste bloqué tant que ses précontrôles, ses réglages et ses résultats ne sont pas portés et vérifiés dans le catalogue natif.
+
+## Dossiers de production
+
+```powershell
+track-content-desktop.exe dossiers list
+track-content-desktop.exe dossiers show <folder-id>
+track-content-desktop.exe dossiers preview-create <project-id>
+```
+
+`preview-create` est en lecture seule. Il vérifie le titre exact et la liaison `projectId` / `draftId`, calcule le prochain identifiant depuis le compteur de l’Index importé et les dossiers déjà présents, puis renvoie un aperçu JSON versionné. La création elle-même reste une décision GUI : le bouton confirme l’écriture locale de `Info.md`, `plan.md`, `Prompts.md`, `users.md` et de l’Index Desktop. L’application journalise cette approbation dans SQLite. Cette action complète un dossier pour un projet Desktop déjà importé; elle ne crée aucun nouveau projet Studio ni brouillon CapCut et ne modifie pas l’Index source.
+
+## Edge TTS
+
+Le catalogue déclare `audio.tts-preflight` comme lecture seule et `audio.tts-generate` comme rendu réservé à une confirmation Desktop à usage unique. Le précontrôle consulte le catalogue de voix Edge TTS sans transmettre le texte, puis vérifie les dépendances locales et l’espace disponible. Chaque action reçoit le chemin de la demande et son SHA-256 verrouillés ensemble; toute modification du fichier entre préparation, approbation et exécution est refusée. Le précontrôle peut être planifié et exécuté avec `scripts plan/run`. La demande audio conforme à [`schemas/voice-tts-request.v1.schema.json`](schemas/voice-tts-request.v1.schema.json) est créée dans `%LOCALAPPDATA%\TrackContent\Desktop\agent-inputs\`. Une audition courte contient une ouverture et un second paragraphe avec un chiffre; l’utilisateur ouvre, écoute puis valide explicitement son MP3. La narration complète exige cette validation pour le même projet, la même voix, langue, profil et réglages. Les MP3/SRT et leur rapport sont ensuite inscrits dans SQLite par le module Voix natif.
+
+## Comparaison A/B
+
+```powershell
+track-content-desktop.exe comparison validate .\comparison-request.json
+track-content-desktop.exe comparison export .\comparison-request.json
+track-content-desktop.exe comparison inspect .\comparison-inspect-request.json
+```
+
+Le contrat fermé de la demande est [`schemas/comparison-request.v1.schema.json`](schemas/comparison-request.v1.schema.json). Il lie le plan à un `project_id` natif et à son `expected_revision`; une révision dépassée bloque validation et export. Le document `comparison` reprend la fiche de l’application web. Les extensions inconnues à l’intérieur de cette fiche sont conservées lors de la sauvegarde.
+
+La validation vérifie les chemins locaux, les durées, les paramètres et la continuité de la timeline. Les modèles utilisent des curseurs A/B indépendants; le modèle par défaut commence par A[0–3], B[0–3], puis A[3–6] et B[3–6]. Avec des durées connues, un reste partiel final est ajouté. L’export écrit un manifeste JSON et un plan Markdown dans la bibliothèque Desktop, puis enregistre l’opération et les empreintes dans SQLite. La commande n’écrit pas dans CapCut; cette action attend encore un adaptateur natif et sa validation sur copie.
+
+`inspect` reçoit une demande fermée conforme à [`schemas/comparison-inspect-request.v1.schema.json`](schemas/comparison-inspect-request.v1.schema.json). Il exécute FFprobe en lecture seule, limite la sortie à 1 Mio et le temps à 30 secondes, puis renvoie la durée, les dimensions, la cadence, le conteneur et les codecs disponibles. La commande et la GUI calculent aussi SHA-256 en blocs sans charger le média en mémoire; la GUI affiche la progression et peut annuler le calcul. La GUI conserve les mesures et l’empreinte dans la fiche et l’opération SQLite du projet; la CLI les renvoie en JSON v1. Aucun fichier source n’est copié ou modifié.
+
+## Revue speech
+
+```powershell
+track-content-desktop.exe speech validate .\speech-review-request.json
+track-content-desktop.exe speech export .\speech-review-request.json
+```
+
+La GUI importe le rapport d’analyse produit par le moteur existant, puis permet de corriger les bornes et le texte et de choisir `remove` ou `keep` pour chaque segment. La demande v1 fermée est décrite par [`schemas/speech-review-request.v1.schema.json`](schemas/speech-review-request.v1.schema.json); les enveloppes de réponse v1 suivent [`schemas/speech-review-response.v1.schema.json`](schemas/speech-review-response.v1.schema.json). Le précontrôle lie l’export à un `project_id`, `draft_id` et `expected_revision` existants, vérifie la présence de la source et recalcule le SHA-256 lorsqu’il est fourni. `export` inscrit un rapport JSON, son plan Markdown et une opération avec artefacts SQLite. Cette tranche ne lance pas l’analyse speech et ne modifie jamais CapCut.
+
+## Audit du Control Room CapCut
+
+```powershell
+track-content-desktop.exe capcut audit <project-id>
+```
+
+La commande retrouve dans la base Desktop le `draftId` lié au `projectId`, vérifie l’égalité exacte des titres Studio et CapCut, puis inspecte en lecture seule l’unique brouillon local correspondant. Aucun chemin n’est fourni par l’agent et aucune écriture n’est envoyée à CapCut. Un titre différent, un brouillon manquant ou plusieurs brouillons portant le même `draftId` font échouer l’audit au lieu de choisir une cible approximative. La réponse JSON v1 `track-content-capcut-control-audit-v1` contient l’identité vérifiée, le résumé des raccords, pistes et transitions ainsi que les détails d’inspection. Dans la GUI, le même audit s’affiche dans le module CapCut; son rapport et son opération sont conservés dans Opérations et résultats.
+
+## Aperçu d’un raccord CapCut
+
+```powershell
+track-content-desktop.exe capcut cut-preview .\capcut-cut-preview.json
+```
+
+La demande v1 fermée est décrite par [`schemas/capcut-cut-preview-request.v1.schema.json`](schemas/capcut-cut-preview-request.v1.schema.json). Elle fournit le `project_id`, le numéro de raccord et éventuellement un index de piste; l’application retrouve le `draftId` et les chemins média depuis le lien Desktop exact. Le runner extrait deux images locales avec FFmpeg; la CLI et la GUI vérifient le dossier autorisé, le type JPEG, la taille et SHA-256 avant d’inscrire les images et l’opération dans SQLite. Cette commande ne modifie pas la timeline.
+
+## Planifier des transitions CapCut
+
+```powershell
+track-content-desktop.exe capcut transitions-plan .\capcut-transition-plan.json
+```
+
+Exemple JSON v1 pour précontrôler une transition sans écrire :
+
+```json
+{"schema_version":1,"project_id":"project-7","action":"apply","transition_slug":"fondu-panneau"}
+```
+
+Remplacer `transition_slug` par `transition_sequence` pour un tableau JSON de 1 à 24 slugs; `remove-all` n’accepte pas ces options, et `restore` exige le chemin d’une sauvegarde déjà inscrite dans l’historique Desktop du projet. La réponse `track-content-capcut-transition-plan-v1` lie l’action au `projectId`, au `draftId` persistant, aux titres exacts et à l’empreinte de la timeline. Cette commande reste en lecture seule. L’application, le retrait et la restauration passent par les actions allowlistées de la GUI, le verrou partagé `capcut-write` et une approbation Desktop récente, unique et liée aux paramètres. Le lanceur exige aussi cette approbation pour restaurer et refuse les champs qui ne correspondent pas à l’action. En installation, les adaptateurs utilisent exclusivement le Python embarqué; si ce runtime est absent, le précontrôle échoue avant le traitement. Ils revérifient le lien, CapCut fermé, les miroirs et, pour appliquer, les deux pistes alignées avec des raccords. Les actions qui terminent le post-audit enregistrent un rapport vérifié par taille et SHA-256 comme artefact et opération SQLite; les sauvegardes connues restent sélectionnables pour restauration. L’inspecteur natif permet de conserver une remarque liée au projet/brouillon et d’afficher l’aperçu de part et d’autre du raccord. Les templates locaux sont éditables et importables/exportables en JSON versionné; leur application repasse par le plan puis une approbation distincte. Tests sur fixtures synthétiques; aucun brouillon CapCut réel n’a été modifié. L’import de l’historique web et la validation GUI/installation restent à faire.
+
+## Catalogue et export Motion
+
+```powershell
+track-content-desktop.exe motion catalog
+track-content-desktop.exe motion show <project-id>
+track-content-desktop.exe motion validate .\motion-export-request.json
+track-content-desktop.exe motion export .\motion-export-request.json
+```
+
+Le catalogue v1 expose les 53 séquences et leurs familles avec palettes, polices, formats, fonds et modes d’animation. `motion show <project-id>` renvoie le brouillon SQLite et la révision courante pour construire une demande à jour. La demande v1 stricte suit [`schemas/motion-export-request.v1.schema.json`](schemas/motion-export-request.v1.schema.json), inclut `project_id`, `expected_revision` et le snapshot project-scoped. `validate` refuse une révision obsolète, une option inconnue ou un média Desktop absent/déplacé/modifié; `export` enregistre le JSON de configuration dans SQLite sous l’opération Motion du projet. Ces commandes ne rendent pas le WebM et n’appellent pas CapCut.

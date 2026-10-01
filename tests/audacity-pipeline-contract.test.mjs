@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import test from "node:test";
+import os from "node:os";
+import path from "node:path";
+import { audacityCapcutBackupRoot, audacityCapcutRunDirectory } from "../tools/audacity-capcut-apply.mjs";
 
 test("la passerelle Audacity reste à commandes limitées avec deux adaptateurs de capacités", async () => {
   const [gateway, pipeClient, server] = await Promise.all([
@@ -53,11 +56,73 @@ test("le pipeline audio détecte les prises, produit trois variantes et bloque l
   assert.match(pipeline, /Aucun silence supprimé, aucune vitesse modifiée/);
   assert.match(pipeline, /whisper\.cpp/);
   assert.match(pipeline, /La transcription est incomplète : les textes CapCut restent bloqués/);
-  assert.match(pipeline, /work", "audacity-pipeline"/, "fichiers confinés sous work/");
+  assert.match(pipeline, /TRACK_CONTENT_DESKTOP_DATA_DIR/);
+  assert.match(pipeline, /"artifacts", "audacity-pipeline"/);
+  assert.match(pipeline, /"work", "audacity-pipeline"/, "le stockage web garde son emplacement historique");
   assert.match(pipeline, /manifeste\.json/);
   assert.match(pipeline, /L'audio doit être écouté puis validé avant toute écriture CapCut\./);
   assert.match(domain, /AUDIO_PIPELINE_STATE_LABELS/);
   assert.match(domain, /writing-capcut/);
+});
+
+test("les runs Audacity natifs et web utilisent des racines de stockage distinctes", async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "track-audacity-root-"));
+  const previousDataDir = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR;
+  try {
+    process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = dataDir;
+    const nativePipeline = await import(`../tools/audacity-pipeline-service.mjs?desktop-root=${Date.now()}`);
+    assert.equal(nativePipeline.audacityPipelineRoot(), path.join(dataDir, "artifacts", "audacity-pipeline"));
+
+    delete process.env.TRACK_CONTENT_DESKTOP_DATA_DIR;
+    const webPipeline = await import(`../tools/audacity-pipeline-service.mjs?web-root=${Date.now()}`);
+    assert.equal(webPipeline.audacityPipelineRoot(), path.join(process.cwd(), "work", "audacity-pipeline"));
+  } finally {
+    if (previousDataDir === undefined) delete process.env.TRACK_CONTENT_DESKTOP_DATA_DIR;
+    else process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = previousDataDir;
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("les sorties et sauvegardes CapCut Audacity Desktop restent dans le stockage utilisateur", () => {
+  const pipelineRoot = path.join(os.tmpdir(), "TrackContent", "Desktop", "artifacts", "audacity-pipeline");
+  const run = { projectId: "projet-a", takeId: "prise-1", runId: "run-1" };
+  assert.equal(audacityCapcutRunDirectory(run, { pipelineRoot }), path.join(pipelineRoot, "projet-a", "prise-1", "run-1"));
+  assert.equal(audacityCapcutBackupRoot({ pipelineRoot }), path.join(path.dirname(pipelineRoot), "audacity-capcut-backups"));
+  assert.ok(!audacityCapcutBackupRoot({ pipelineRoot }).startsWith(process.cwd()), "les sauvegardes ne doivent pas s'écrire dans le dépôt ou le dossier d'installation");
+});
+
+test("le catalogue de run Desktop rend chaque variante et son rapport consultables", async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "track-audacity-run-files-"));
+  const previousDataDir = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR;
+  const projectId = "project-a";
+  const takeId = "take-1";
+  const runId = "run-1";
+  const runDirectory = path.join(dataDir, "artifacts", "audacity-pipeline", projectId, takeId, runId);
+  try {
+    process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = dataDir;
+    await mkdir(runDirectory, { recursive: true });
+    await writeFile(path.join(runDirectory, "run.json"), JSON.stringify({
+      projectId, takeId, runId, state: "awaiting-validation", variants: [
+        { profile: "naturelle", fileName: "voix-naturelle.wav", reportFile: "rapport-naturelle.json" },
+        { profile: "claire", fileName: "voix-claire.wav", reportFile: "rapport-claire.json" },
+        { profile: "secours", fileName: "voix-secours.wav", reportFile: "rapport-secours.json" },
+      ], transcription: { state: "ready" },
+    }));
+    for (const name of ["prise-source.wav", "manifeste.json", "voix-naturelle.wav", "voix-claire.wav", "voix-secours.wav", "rapport-naturelle.json", "rapport-claire.json", "rapport-secours.json", "transcription.srt", "word-cues.json"]) {
+      await writeFile(path.join(runDirectory, name), name);
+    }
+    const pipeline = await import(`../tools/audacity-pipeline-service.mjs?run-files=${Date.now()}`);
+    await pipeline.hydrateAudacityPipeline({ startWatcher: false });
+    const files = await pipeline.listAudacityRunFiles(runId);
+    for (const kind of ["source", "manifest", "audio-naturelle", "audio-claire", "audio-secours", "report", "report-claire", "report-secours", "srt", "cues"]) {
+      assert.ok(files.some((file) => file.kind === kind), `sortie manquante : ${kind}`);
+      assert.ok(pipeline.readAudacityRunFile(runId, kind), `fichier non résolu : ${kind}`);
+    }
+  } finally {
+    if (previousDataDir === undefined) delete process.env.TRACK_CONTENT_DESKTOP_DATA_DIR;
+    else process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = previousDataDir;
+    await rm(dataDir, { recursive: true, force: true });
+  }
 });
 
 test("l'écriture CapCut additive est sauvegardée, auditée, idempotente et restaurée en cas d'échec", async () => {

@@ -72,6 +72,7 @@ pub enum ExecutorKind {
 pub enum AgentOutputContract {
     ClassificationV1,
     ProductionPlanV1,
+    ProductionPlanV2,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -177,4 +178,5 @@ pub struct RunSummary {
     pub recipe_id: String,
     pub recipe_version: u32,
     pub status: String,
+    pub created_at_ms: i64,
 }

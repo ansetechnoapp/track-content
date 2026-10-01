@@ -136,12 +136,17 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
 
   // enregistrement de l'artefact dans le centre de résultats du projet
   useEffect(() => {
+    if (job?.status === "failed" && runRef.current) {
+      const message = job.error || "La vectorisation a échoué.";
+      dispatch(toolRunUpserted({ ...runRef.current, status: "failed", error: message, updatedAt: new Date().toISOString() }));
+      runRef.current = null;
+      setError(message);
+      setNotice("");
+      return;
+    }
     if (job?.status !== "completed" || artifactedRef.current === job.jobId || !job.downloadUrls) return;
     artifactedRef.current = job.jobId;
-    if (runRef.current) {
-      dispatch(toolRunUpserted({ ...runRef.current, status: "completed", proof: { phase: "Terminé", progress: 1, jobId: job.jobId }, updatedAt: new Date().toISOString() }));
-      runRef.current = null;
-    }
+    const operation = runRef.current;
     void createArtifact({
       projectId,
       toolId: "vectorize",
@@ -150,7 +155,18 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
       mimeType: "video/mp4",
       data: { downloadUrl: job.downloadUrls.mp4Url, svgUrl: job.downloadUrls.svgUrl, reportUrl: job.downloadUrls.reportUrl, jobId: job.jobId },
       metadata: { profile: job.profile, paths: job.optimized?.paths ?? 0, width: 1080, height: 1920 },
-    }).unwrap().catch(() => undefined);
+    }).unwrap().then((artifact) => {
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { phase: "Terminé", progress: 1, jobId: job.jobId, persisted: true }, updatedAt: new Date().toISOString() }));
+      if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
+      setError("");
+      setNotice("Vectorisation terminée et résultat enregistré.");
+    }).catch((cause) => {
+      const message = `Vectorisation terminée, mais résultat non enregistré : ${failureMessage(cause, "échec de persistance")}`;
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { phase: "Terminé", progress: 1, jobId: job.jobId, persisted: false }, updatedAt: new Date().toISOString() }));
+      if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
+      setError(message);
+      setNotice("");
+    });
   }, [createArtifact, dispatch, job, projectId]);
 
   const statusLabel = job ? STATUS_LABELS[job.status] || job.phase : "";

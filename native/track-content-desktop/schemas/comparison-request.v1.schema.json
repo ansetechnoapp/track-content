@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/comparison-request.v1.schema.json",
+  "title": "Track Content Desktop comparison request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "expected_revision", "comparison"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 150 },
+    "expected_revision": { "type": "integer", "minimum": 1 },
+    "comparison": {
+      "type": "object",
+      "description": "Comparaison A/B persistée dans la révision du projet. Les champs inconnus sont conservés pour préserver les extensions du document web.",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "targetDurationSeconds": { "type": "number", "minimum": 0 },
+        "width": { "type": "integer", "minimum": 1, "maximum": 3840 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 3840 },
+        "frameRate": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "sourceA": { "$ref": "#/$defs/source" },
+        "sourceB": { "$ref": "#/$defs/source" },
+        "priceA": { "$ref": "#/$defs/price" },
+        "priceB": { "$ref": "#/$defs/price" },
+        "audio": { "$ref": "#/$defs/audio" },
+        "introMotion": { "$ref": "#/$defs/introMotion" },
+        "capcutSettings": { "$ref": "#/$defs/capcutSettings" },
+        "hook": { "type": "string", "maxLength": 5000 },
+        "reveal": { "type": "string", "maxLength": 5000 },
+        "cta": { "type": "string", "maxLength": 5000 },
+        "voiceOverNote": { "type": "string", "maxLength": 5000 },
+        "musicNote": { "type": "string", "maxLength": 5000 },
+        "timeline": { "type": "array", "maxItems": 100000, "items": { "$ref": "#/$defs/segment" } },
+        "comparisonTemplateId": { "enum": ["alternating-3s-v1", "fullscreen-then-split-3s-v1", "reverse-alternating-3s-v1", "fullscreen-duel-3s-v1", "custom", null] },
+        "timelineMode": { "enum": ["full-sources-aligned-v1", null] },
+        "planStatus": { "enum": ["brouillon", "prêt pour CapCut", "monté dans CapCut"] },
+        "capcutProjectPath": { "type": ["string", "null"] },
+        "capcutDraftId": { "type": ["string", "null"] },
+        "capcutCreatedAt": { "type": ["string", "null"] },
+        "capcutTimelineProfile": { "type": ["string", "null"] },
+        "updatedAt": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "mediaProbe": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "durationSeconds": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "container": { "type": ["string", "null"] }, "width": { "type": ["integer", "null"], "minimum": 1 },
+        "height": { "type": ["integer", "null"], "minimum": 1 }, "frameRate": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "videoCodec": { "type": ["string", "null"] }, "audioCodecs": { "type": "array", "items": { "type": "string" } },
+        "hasVideo": { "type": "boolean" }, "hasAudio": { "type": "boolean" }
+      }
+    },
+    "source": {
+      "type": "object", "additionalProperties": true,
+      "properties": {
+        "sourceId": { "type": "string" }, "label": { "type": "string" },
+        "placement": { "enum": ["top", "bottom"] }, "platform": { "enum": ["TikTok", "Autre"] },
+        "canonicalUrl": { "type": "string" }, "videoId": { "type": "string" },
+        "creator": { "type": "string" }, "title": { "type": "string" },
+        "localPath": { "type": "string" }, "fileName": { "type": "string" },
+        "durationSeconds": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "width": { "type": ["integer", "null"], "minimum": 1 },
+        "height": { "type": ["integer", "null"], "minimum": 1 },
+        "sha256": { "type": "string" }, "usageStatus": { "enum": ["à étudier", "étudiée", "utilisée", "publiée"] },
+        "notes": { "type": "string" }, "desktopMediaProbe": { "$ref": "#/$defs/mediaProbe" }
+      }
+    },
+    "price": {
+      "type": "object", "additionalProperties": true,
+      "properties": {
+        "min": { "type": ["number", "null"], "minimum": 0 }, "max": { "type": ["number", "null"], "minimum": 0 },
+        "currency": { "type": "string" }, "region": { "type": "string" },
+        "confidence": { "enum": ["inconnue", "faible", "moyenne", "élevée"] },
+        "assumptions": { "type": "string" }, "includes": { "type": "string" }, "excludes": { "type": "string" }
+      }
+    },
+    "audio": {
+      "type": "object", "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" }, "label": { "type": "string" }, "localPath": { "type": "string" },
+        "fileName": { "type": "string" }, "durationSeconds": { "type": ["number", "null"] },
+        "startSeconds": { "type": "number", "minimum": 0 }, "volume": { "type": "number", "minimum": 0, "maximum": 2 },
+        "fadeInSeconds": { "type": "number", "minimum": 0 }, "fadeOutSeconds": { "type": "number", "minimum": 0 }, "notes": { "type": "string" },
+        "desktopMediaProbe": { "$ref": "#/$defs/mediaProbe" }
+      }
+    },
+    "introMotion": {
+      "type": "object", "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" }, "label": { "type": "string" }, "localPath": { "type": "string" },
+        "fileName": { "type": "string" }, "durationSeconds": { "type": ["number", "null"] },
+        "width": { "type": ["integer", "null"] }, "height": { "type": ["integer", "null"] }, "notes": { "type": "string" },
+        "desktopMediaProbe": { "$ref": "#/$defs/mediaProbe" }
+      }
+    },
+    "capcutSettings": {
+      "type": "object", "additionalProperties": true,
+      "properties": {
+        "width": { "type": "integer", "minimum": 1, "maximum": 3840 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 3840 },
+        "frameRate": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "splitLayout": { "const": "a-top-b-bottom" }, "sourceAudioMuted": { "type": "boolean" },
+        "addTextOverlays": { "type": "boolean" }, "openAfterCreate": { "type": "boolean" }
+      }
+    },
+    "segment": {
+      "type": "object", "additionalProperties": true,
+      "properties": {
+        "id": { "type": "string" }, "startSeconds": { "type": "number", "minimum": 0 },
+        "endSeconds": { "type": "number", "exclusiveMinimum": 0 },
+        "layout": { "enum": ["text-only", "split", "source-a-full", "source-b-full", "source-a-overlay-on-b-full"] },
+        "caption": { "type": "string" }, "sourceAStartSeconds": { "type": "number", "minimum": 0 },
+        "sourceBStartSeconds": { "type": "number", "minimum": 0 }, "note": { "type": "string" }
+      }
+    }
+  }
+}

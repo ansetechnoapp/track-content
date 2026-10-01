@@ -44,7 +44,7 @@ function matchesSessionKey(key: string): boolean {
   return matchesKnownKey(key) || (SESSION_STORAGE_KEYS as readonly string[]).includes(key);
 }
 
-export function knownTrackContentStorageKeys(): { local: string[]; session: string[] } {
+export function knownTrackContentStorageKeys(options: { strictLocal?: boolean } = {}): { local: string[]; session: string[] } {
   if (typeof window === "undefined") return { local: [], session: [] };
   const local: string[] = [];
   const session: string[] = [];
@@ -53,12 +53,17 @@ export function knownTrackContentStorageKeys(): { local: string[]; session: stri
       const key = window.localStorage.key(index);
       if (key && matchesKnownKey(key)) local.push(key);
     }
+  } catch (error) {
+    if (options.strictLocal) throw error;
+    /* localStorage unavailable */
+  }
+  try {
     for (let index = 0; index < window.sessionStorage.length; index += 1) {
       const key = window.sessionStorage.key(index);
       if (key && matchesSessionKey(key)) session.push(key);
     }
   } catch {
-    /* storage unavailable */
+    /* sessionStorage unavailable */
   }
   return { local, session };
 }

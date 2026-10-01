@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAgentScriptCommandPlan, getAgentScript, listAgentScripts, resolveAgentCommand, resolveWorkflowStepInputs, validateAgentScriptInputs } from "./agent-script-registry.mjs";
 import { runLocalCommand } from "./local-process.mjs";
 import { resolveAgentScriptResources } from "./resource-scheduler.mjs";
 
-const ROOT = path.resolve(fileURLToPath(new URL("../work/agent-script-runs", import.meta.url)));
+const ROOT = path.resolve(process.env.TRACK_AGENT_SCRIPT_RUNS_DIR || fileURLToPath(new URL("../work/agent-script-runs", import.meta.url)));
 const MAX_LOG_LINES = 500;
 const MAX_RUNS = 60;
 const runs = new Map();
@@ -50,6 +50,10 @@ function scopeFolder(owner, projectId) {
 
 function runFile(owner, projectId, runId) {
   return path.join(scopeFolder(owner, projectId), safeId(runId) + ".json");
+}
+
+function cancelFile(owner, projectId, runId) {
+  return `${runFile(owner, projectId, runId)}.cancel`;
 }
 
 async function readBody(request) {
@@ -115,6 +119,12 @@ function allScriptsAreReadOnly(script) {
   });
 }
 
+export function agentScriptNeedsHumanApproval(scriptId) {
+  const script = getAgentScript(scriptId);
+  if (!script) throw new Error("Script agent inconnu.");
+  return !allScriptsAreReadOnly(script);
+}
+
 async function executeDefinition(script, run, owner, controller, parentStep = null, inputs = run.inputs) {
   if (controller.signal.aborted) throw Object.assign(new Error("Exécution annulée."), { code: "ABORT_ERR" });
   if (script.type === "template") throw new Error("Un template est un plan consultatif. Utilise « plan »; il ne peut pas exécuter ses étapes automatiquement.");
@@ -153,19 +163,30 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
   if (!command) throw new Error(`Le script ${script.id} ne possède pas de commande exécutable.`);
   log(run, "system", `Commande autorisée : ${command.executable} ${command.args.join(" ")}`);
   await persistRun(run, owner);
+  const childCancelMarker = `${cancelFile(owner, run.projectId, run.runId)}.child`;
   const result = await runLocalCommand(command.executable, command.args, {
     cwd: command.cwd,
     signal: controller.signal,
-    timeoutMs: 10 * 60 * 1000,
+    timeoutMs: Math.min(30 * 60 * 1000, Math.max(10 * 60 * 1000, Number(script.timeoutSeconds || 600) * 1000)),
     maxStdoutBytes: 200_000,
     maxStderrBytes: 50_000,
-    resources: resolveAgentScriptResources(script, inputs, run.projectId),
-    additionalEnv: script.registerProjectArtifacts
-      ? {
+    resources: resolveAgentScriptResources(script, run.projectId),
+    gracefulCancel: script.gracefulCancellation === true,
+    additionalEnv: {
+      TRACK_AGENT_SCRIPT_RUN_ID: run.runId,
+      TRACK_AGENT_SCRIPT_PROJECT_ID: run.projectId,
+      TRACK_AGENT_SCRIPT_ID: run.scriptId,
+      ...(script.desktopApprovalOnly === true && run.humanApproval ? {
+        TRACK_AGENT_DESKTOP_APPROVAL_ID: run.humanApproval.approvalId,
+        TRACK_AGENT_DESKTOP_APPROVED_SCRIPT_ID: run.humanApproval.scriptId,
+        TRACK_AGENT_DESKTOP_APPROVED_PROJECT_ID: run.humanApproval.projectId,
+      } : {}),
+      ...(script.registerProjectArtifacts ? {
         TRACK_AGENT_ARTIFACT_OWNER: owner,
         TRACK_AGENT_ARTIFACT_PROJECT_ID: run.projectId,
-      }
-      : {},
+      } : {}),
+      ...(script.gracefulCancellation === true ? { TRACK_AGENT_CANCEL_FILE: childCancelMarker } : {}),
+    },
     onResourceWaiting: (resources) => {
       run.status = "queued";
       if (parentStep) parentStep.status = "queued";
@@ -181,7 +202,7 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
       log(run, "system", `Ressources réservées · ${resources.memoryMiB} Mio RAM · ${resources.cpuThreads} threads · ${resources.locks.join(", ") || "aucun verrou exclusif"}.`);
       return persistRun(run, owner);
     },
-  });
+  }).finally(() => unlink(childCancelMarker).catch(() => undefined));
   log(run, "stdout", result.stdout);
   log(run, "stderr", result.stderr);
   if (parentStep) parentStep.exitCode = result.code;
@@ -190,6 +211,24 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
 
 async function executeRun(run, owner, script) {
   const controller = new AbortController();
+  let checkingCancellation = false;
+  const cancellationTimer = setInterval(async () => {
+    if (checkingCancellation || controller.signal.aborted) return;
+    checkingCancellation = true;
+    try {
+      const marker = cancelFile(owner, run.projectId, run.runId);
+      await readFile(marker);
+      await unlink(marker).catch(() => undefined);
+      controller.abort();
+      log(run, "system", "Annulation reçue du canal de contrôle partagé.");
+      await persistRun(run, owner);
+    } catch (error) {
+      if (error?.code !== "ENOENT") log(run, "system", `Échec de lecture du signal d’annulation : ${error.message || error}`);
+    } finally {
+      checkingCancellation = false;
+    }
+  }, 200);
+  cancellationTimer.unref?.();
   run.controller = controller;
   activeRunIds.add(run.runId);
   updateActiveRunId();
@@ -213,6 +252,7 @@ async function executeRun(run, owner, script) {
     run.completedAt = new Date().toISOString();
     log(run, "system", run.error);
   } finally {
+    clearInterval(cancellationTimer);
     run.controller = null;
     activeRunIds.delete(run.runId);
     updateActiveRunId();
@@ -225,16 +265,27 @@ function hydrateRun(snapshot) {
   if (!snapshot?.runId || !snapshot?.projectId || !snapshot?.scriptId) return null;
   const run = { ...snapshot, controller: null };
   if (run.status === "queued" || run.status === "running") {
-    const recoveredAt = new Date().toISOString();
-    run.status = "failed";
-    run.error = "Le service local a redémarré avant la fin de cette exécution. Relance le script après vérification.";
-    run.completedAt = recoveredAt;
-    run.updatedAt = recoveredAt;
-    run.logs = [...(Array.isArray(run.logs) ? run.logs : []), {
-      timestamp: recoveredAt,
-      stream: "system",
-      message: run.error,
-    }].slice(-MAX_LOG_LINES);
+    let processIsAlive = false;
+    try {
+      if (Number.isInteger(run.processId) && run.processId > 0) {
+        process.kill(run.processId, 0);
+        processIsAlive = true;
+      }
+    } catch (error) {
+      processIsAlive = error?.code === "EPERM";
+    }
+    if (!processIsAlive) {
+      const recoveredAt = new Date().toISOString();
+      run.status = "failed";
+      run.error = "Le service local s’est arrêté avant la fin de cette exécution. Relance le script après vérification.";
+      run.completedAt = recoveredAt;
+      run.updatedAt = recoveredAt;
+      run.logs = [...(Array.isArray(run.logs) ? run.logs : []), {
+        timestamp: recoveredAt,
+        stream: "system",
+        message: run.error,
+      }].slice(-MAX_LOG_LINES);
+    }
   }
   return run;
 }
@@ -266,7 +317,7 @@ async function loadRun(owner, projectId, runId) {
   }
 }
 
-async function listRuns(owner, projectId) {
+async function listRuns(owner, projectId, limit = MAX_RUNS) {
   const directory = scopeFolder(owner, projectId);
   const names = await readdir(directory).catch((error) => error?.code === "ENOENT" ? [] : Promise.reject(error));
   const result = [];
@@ -282,26 +333,43 @@ async function listRuns(owner, projectId) {
       // Keep the manager available if an interrupted write left a bad file.
     }
   }
-  return result.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)).slice(0, MAX_RUNS);
+  const sorted = result.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
+  return limit > 0 ? sorted.slice(0, limit) : sorted;
 }
 
-export async function startAgentScript({ owner, projectId, scriptId, inputs = {}, dryRun = false }) {
+export async function listAgentScriptRuns({ owner, projectId, limit = MAX_RUNS }) {
+  return listRuns(owner, safeId(projectId), limit);
+}
+
+export async function startAgentScript({ owner, projectId, scriptId, inputs = {}, dryRun = false, humanApproval = null }) {
   const script = getAgentScript(scriptId);
   if (!script) throw new Error("Script agent inconnu.");
   if (script.type === "template" && !dryRun) throw new Error("Un template est un plan consultatif. Utilise « plan » ou l’option de prévisualisation; il ne peut pas exécuter ses étapes automatiquement.");
   const normalizedProjectId = safeId(projectId);
   const normalizedInputs = validateAgentScriptInputs(script, inputs);
+  if (script.desktopApprovalOnly && !dryRun) {
+    const approvedAt = Date.parse(humanApproval?.approvedAt || "");
+    const expectedFingerprint = createHash("sha256").update(JSON.stringify(normalizedInputs)).digest("hex");
+    const approvalIsFresh = Number.isFinite(approvedAt) && approvedAt <= Date.now() + 1_000 && Date.now() - approvedAt <= 10 * 60 * 1_000;
+    if (owner !== "desktop" || humanApproval?.approvedBy !== "desktop-user" || humanApproval?.scriptId !== script.id
+      || humanApproval?.projectId !== normalizedProjectId || !humanApproval?.approvalId || !approvalIsFresh
+      || humanApproval?.inputsFingerprint !== expectedFingerprint) {
+      throw new Error("Cette action exige une confirmation récente dans Track Content Desktop correspondant au projet et aux paramètres.");
+    }
+  }
   const commandPreview = allCommandPreviews(script, normalizedInputs);
   const now = new Date().toISOString();
   const run = {
     runId: "agent-run-" + randomUUID(),
+    processId: process.pid,
     projectId: normalizedProjectId,
     scriptId: script.id,
     scriptType: script.type,
     status: "queued",
     dryRun: Boolean(dryRun),
     inputs: normalizedInputs,
-    resources: resolveAgentScriptResources(script, normalizedInputs, normalizedProjectId),
+    humanApproval,
+    resources: resolveAgentScriptResources(script, normalizedProjectId),
     commandPreview,
     steps: (script.steps || []).map((step) => ({ stepId: step.scriptId, label: step.label, status: "queued" })),
     logs: [],
@@ -321,6 +389,10 @@ export async function cancelAgentScript({ owner, projectId, runId }) {
   if (run.controller && ["queued", "running"].includes(run.status)) {
     run.controller.abort();
     log(run, "system", "Annulation demandée par l’utilisateur.");
+    await persistRun(run, owner);
+  } else if (["queued", "running"].includes(run.status)) {
+    await writeFile(cancelFile(owner, projectId, runId), new Date().toISOString(), { flag: "w" });
+    log(run, "system", "Annulation envoyée au processus natif propriétaire de cette exécution.");
     await persistRun(run, owner);
   }
   return publicRun(run);

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { runLocalCommand } from "./local-process.mjs";
@@ -9,7 +9,10 @@ import { capcutRunning } from "./capcut-control-service.mjs";
 import { cloneSpeechCapcutProject } from "./capcut-comparison-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects, normalizePath } from "./capcut-project-service.mjs";
 
-const ROOT = path.join(process.cwd(), "work", "capcut-visual-variation");
+const DATA_ROOT = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
+  ? path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR)
+  : path.resolve(process.cwd(), "work");
+const ROOT = path.join(DATA_ROOT, "capcut-visual-variation");
 const SERVICE_ROOT = "http://127.0.0.1:8789";
 const JOBS_ROOT = path.join(ROOT, "jobs");
 const REGISTRY_FILE = path.join(ROOT, "watchers.json");

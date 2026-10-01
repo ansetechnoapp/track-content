@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/agent-script-response.v1.schema.json",
+  "title": "Track Content Desktop agent script response",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["schema_version", "scripts"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "scripts": { "type": "array", "items": { "type": "object", "required": ["id", "name", "risk", "inputs"] } }
+      },
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "required": ["schema_version", "script", "resolved_inputs", "resolved_commands", "requires_human_approval"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "script": { "type": "object", "required": ["id", "name", "risk"] },
+        "resolved_inputs": { "type": "object", "additionalProperties": { "type": "string" } },
+        "resolved_commands": { "type": "array" },
+        "requires_human_approval": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "required": ["schema_version", "runs"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "runs": { "type": "array", "items": { "$ref": "#/$defs/run" } }
+      },
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "required": ["schema_version", "run"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "run": { "$ref": "#/$defs/run" }
+      },
+      "additionalProperties": true
+    }
+  ],
+  "$defs": {
+    "run": {
+      "type": "object",
+      "required": ["runId", "projectId", "scriptId", "status", "inputs", "logs", "createdAt", "updatedAt"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1 },
+        "projectId": { "type": "string", "minLength": 1 },
+        "scriptId": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["queued", "running", "completed", "failed", "cancelled"] },
+        "inputs": { "type": "object", "additionalProperties": { "type": "string" } },
+        "logs": { "type": "array", "items": { "type": "object" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "humanApproval": { "type": ["object", "null"] }
+      },
+      "additionalProperties": true
+    }
+  }
+}

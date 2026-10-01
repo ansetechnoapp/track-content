@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { appendFile, copyFile, cp, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -20,12 +20,14 @@ import { buildCompactSrt, buildHandoffReadme, createZip } from "./handoff-export
 import { buildPremiereEdl, buildPremiereXml } from "./premiere-handoff-export.mjs";
 import { buildOtioTimeline, buildTimelineDecisions, buildTimelineManifest, OTIO_TIMELINE_VERSION } from "./otio-timeline.mjs";
 import { capcutProjectSummary, defaultCapcutRoots, discoverCapcutProjects, findCapcutMedia, mapSourceRangesToTimelines, matchSourceToCapcut, normalizePath } from "./capcut-project-service.mjs";
+import { capcutMediaStream, capcutSourceEncodingChecked } from "./capcut-media-source.mjs";
 import { inspectCapcutProject, resolveCapcutCutPreview, summarizeCapcutControlAudit } from "./capcut-control-service.mjs";
 import { exportVectorizeToCapcutTrack, listCapcutDraftImages, readCapcutDraftImage } from "./capcut-track-export-service.mjs";
 import { createVectorizeJob, createVectorizeSource, getVectorizeJob, getVectorizeJobFile, listVectorizeJobs } from "./vectorize-service.mjs";
 import { cloneSpeechCapcutProject, createComparisonCapcutProject, createEmptyCapcutProject as createEmptyCapcutDraft, createSpeechCapcutProject, findLatestComparisonSource, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
 import { buildTtsToneFilter, edgeTtsProsodyArgs, resolveTtsSettings } from "./tts-controls.mjs";
-import { TTS_LANGUAGE_HINTS, detectTtsLanguage } from "./tts-language-detection.mjs";
+import { detectTtsLanguage } from "./tts-language-detection.mjs";
+import { TTS_LANGUAGE_KEYS, TTS_LANGUAGE_PROFILES, TTS_VOICE_KEYS } from "./tts-voice-catalog.mjs";
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
 import { buildWordSrt, validateWordCues, wordTimingAudit } from "./word-subtitles.mjs";
 import { applyCapcutVoiceSync, preflightCapcutVoiceSync } from "./capcut-voice-sync-service.mjs";
@@ -54,6 +56,8 @@ import {
 } from "./audacity-gateway.mjs";
 import {
   approveAudacityRun,
+  audacityPipelineSnapshot,
+  audacityPipelineRoot,
   configureAudacityWatcher,
   getAudacityRun,
   hydrateAudacityPipeline,
@@ -61,6 +65,8 @@ import {
   pipelineEventBus,
   pipelineStatus,
   readAudacityRunFile,
+  setAudacityWatcherEnabled,
+  stopAudacityWatcherLoop,
 } from "./audacity-pipeline-service.mjs";
 import { applyAudacityRunToCapcut } from "./audacity-capcut-apply.mjs";
 
@@ -78,10 +84,15 @@ const COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_SPEECH_TIMEOUT_MS |
 const TTS_COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_TTS_TIMEOUT_MS || String(5 * 60 * 1000), 10);
 const TTS_API_VERSION = "word-sync-v3";
 const SPEECH_ANALYSIS_VERSION = "word-timecodes-v6-visual-context-speech-only";
-const PROJECTS_ROOT = path.join(process.cwd(), "work", "speech-projects");
-const VOICE_POLISH_ROOT = path.join(process.cwd(), "work", "voice-polish");
-const TTS_ROOT = path.join(process.cwd(), "work", "tts");
-const CAPCUT_CONTROL_ROOT = path.join(process.cwd(), "work", "capcut-control");
+const SPEECH_WORK_ROOT = process.env.TRACK_SPEECH_WORK_ROOT?.trim()
+  ? path.resolve(process.env.TRACK_SPEECH_WORK_ROOT)
+  : process.env.TRACK_CONTENT_DESKTOP_DATA_DIR?.trim()
+    ? path.join(path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR), "speech")
+    : path.join(process.cwd(), "work");
+const PROJECTS_ROOT = path.join(SPEECH_WORK_ROOT, "speech-projects");
+const VOICE_POLISH_ROOT = path.join(SPEECH_WORK_ROOT, "voice-polish");
+const TTS_ROOT = path.join(SPEECH_WORK_ROOT, "tts");
+const CAPCUT_CONTROL_ROOT = path.join(SPEECH_WORK_ROOT, "capcut-control");
 const CAPCUT_COMPARISON_LOG_FILE = path.join(CAPCUT_CONTROL_ROOT, "comparison-creation.log");
 const CAPCUT_SPEECH_STATE_ROOT = path.join(CAPCUT_CONTROL_ROOT, "speech-state");
 const CAPCUT_ANALYSIS_SESSION_ROOT = path.join(CAPCUT_CONTROL_ROOT, "analysis-sessions");
@@ -101,71 +112,6 @@ const PROJECT_ID_PATTERN = /^speech-[a-z0-9-]+$/;
 const ANALYSIS_SESSION_ID_PATTERN = /^analysis-[a-f0-9-]{36}$/;
 const VOICE_JOB_ID_PATTERN = /^voice-[a-f0-9-]{36}$/;
 const TTS_JOB_ID_PATTERN = /^tts-[a-f0-9-]{36}$/;
-const TTS_LANGUAGE_PROFILES = Object.freeze({
-  fr: {
-    key: "fr",
-    label: "Français (France)",
-    locale: "fr-FR",
-    hints: TTS_LANGUAGE_HINTS.fr,
-    voices: {
-      male: { id: "fr-FR-RemyMultilingualNeural", label: "Voix masculine · Rémy" },
-      female: { id: "fr-FR-VivienneMultilingualNeural", label: "Voix féminine · Vivienne" },
-      henri: { id: "fr-FR-HenriNeural", label: "Voix masculine · Henri" },
-    },
-  },
-  en: {
-    key: "en",
-    label: "English (United States)",
-    locale: "en-US",
-    hints: TTS_LANGUAGE_HINTS.en,
-    voices: {
-      male: { id: "en-US-AndrewMultilingualNeural", label: "Voix masculine · Andrew" },
-      female: { id: "en-US-AvaMultilingualNeural", label: "Voix féminine · Ava" },
-    },
-  },
-  es: {
-    key: "es",
-    label: "Español (España)",
-    locale: "es-ES",
-    hints: TTS_LANGUAGE_HINTS.es,
-    voices: {
-      male: { id: "es-ES-AlvaroNeural", label: "Voix masculine · Álvaro" },
-      female: { id: "es-ES-ElviraNeural", label: "Voix féminine · Elvira" },
-    },
-  },
-  it: {
-    key: "it",
-    label: "Italiano (Italia)",
-    locale: "it-IT",
-    hints: TTS_LANGUAGE_HINTS.it,
-    voices: {
-      male: { id: "it-IT-GiuseppeMultilingualNeural", label: "Voix masculine · Giuseppe" },
-      female: { id: "it-IT-IsabellaNeural", label: "Voix féminine · Isabella" },
-    },
-  },
-  de: {
-    key: "de",
-    label: "Deutsch (Deutschland)",
-    locale: "de-DE",
-    hints: TTS_LANGUAGE_HINTS.de,
-    voices: {
-      male: { id: "de-DE-FlorianMultilingualNeural", label: "Voix masculine · Florian" },
-      female: { id: "de-DE-SeraphinaMultilingualNeural", label: "Voix féminine · Seraphina" },
-    },
-  },
-  pt: {
-    key: "pt",
-    label: "Português (Brasil)",
-    locale: "pt-BR",
-    hints: TTS_LANGUAGE_HINTS.pt,
-    voices: {
-      male: { id: "pt-BR-AntonioNeural", label: "Voix masculine · Antônio" },
-      female: { id: "pt-BR-FranciscaNeural", label: "Voix féminine · Francisca" },
-    },
-  },
-});
-const TTS_LANGUAGE_KEYS = new Set(Object.keys(TTS_LANGUAGE_PROFILES));
-const TTS_VOICE_KEYS = new Set(["male", "female", "henri"]);
 const DEFAULT_PROJECT_ASSISTANTS = { mediaInfo: true, sceneDetection: true, visualHuman: true, subtitleSync: false };
 const CAPCUT_SPEECH_STATE_KEYS = new Set([
   "analysis", "editableSegments", "reviewApproved", "reviewFingerprint", "sourceMediaId", "sensitivity", "keepAmbiguous", "mergeShortGaps", "processingProfile", "assistants", "referenceSubtitle", "capcutLastPreflight", "capcutLastRun", "capcutLastRestore", "stateRevision", "originDraftId", "originProjectPath", "automationMode",
@@ -441,7 +387,7 @@ async function audacityExport(request) {
   const format = payload?.format === "flac" ? "flac" : "wav";
   if (!projectPath) throw new HttpError("Un chemin de projet .aup3 est requis.", 400);
   const adapter = audacityAdapterFor(String(payload?.appVersion || "3.7.x"));
-  const outputDirectory = path.join(process.cwd(), "work", "audacity-pipeline", String(payload?.projectId || "manuel").replace(/[^a-zA-Z0-9-]/g, ""), takeId, "exports");
+  const outputDirectory = path.join(audacityPipelineRoot(), String(payload?.projectId || "manuel").replace(/[^a-zA-Z0-9-]/g, ""), takeId, "exports");
   await mkdir(outputDirectory, { recursive: true });
   const outputPath = path.join(outputDirectory, `selection-${Date.now()}.${format}`);
   const result = await adapter.exportSelection({ projectPath, outputPath, trackName: String(payload?.trackName || ""), format });
@@ -449,6 +395,7 @@ async function audacityExport(request) {
 }
 
 async function audacityWatcherCreate(request) {
+  assertNativePipelineAuthorization(request);
   let payload;
   try { payload = await request.json(); } catch { throw new HttpError("Requête de surveillance invalide.", 400); }
   const watcher = await configureAudacityWatcher({
@@ -465,12 +412,58 @@ async function audacityWatcherCreate(request) {
   return Response.json({ watcher }, { status: 201 });
 }
 
-async function audioPipelineStatus(requestUrl) {
-  const projectId = requestUrl.searchParams.get("projectId") || "";
+async function audacityWatcherState(request, projectId) {
+  assertNativePipelineAuthorization(request);
+  let payload;
+  try { payload = await request.json(); } catch { throw new HttpError("Requête de surveillance invalide.", 400); }
+  if (typeof payload?.enabled !== "boolean") throw new HttpError("Le champ enabled doit être booléen.", 400);
+  const watcher = await setAudacityWatcherEnabled(decodeURIComponent(projectId), payload.enabled);
+  return Response.json({ watcher });
+}
+
+function assertNativePipelineAuthorization(request) {
+  if (process.env.TRACK_AUDACITY_PIPELINE_SERVICE !== "1") return;
+  const expected = String(process.env.TRACK_AUDACITY_PIPELINE_TOKEN || "");
+  const authorization = typeof request.headers?.get === "function"
+    ? request.headers.get("authorization")
+    : request.headers?.authorization;
+  const supplied = String(authorization || "").replace(/^Bearer\s+/i, "");
+  const expectedBytes = Buffer.from(expected);
+  const suppliedBytes = Buffer.from(supplied);
+  if (!expected || expectedBytes.length !== suppliedBytes.length || !timingSafeEqual(expectedBytes, suppliedBytes)) {
+    throw new HttpError("Jeton local du service Audacity invalide.", 403);
+  }
+}
+
+async function nativeAudacityServiceStatus(request) {
+  assertNativePipelineAuthorization(request);
+  await hydrateAudacityPipeline({ startWatcher: false });
+  return Response.json({ format: "track-content-audacity-service-status-v1", schemaVersion: 1, ...await audacityPipelineSnapshot() });
+}
+
+async function nativeAudacityServiceStop(request) {
+  assertNativePipelineAuthorization(request);
+  const snapshot = await audacityPipelineSnapshot();
+  if (snapshot.activeRunIds.length) throw new HttpError(`Le service ne peut pas s’arrêter pendant un traitement audio (${snapshot.activeRunIds.join(", ")}).`, 409);
+  if (snapshot.watchers.some((watcher) => watcher.watcherEnabled)) throw new HttpError("Désactive toutes les surveillances Audacity avant d’arrêter le service.", 409);
+  const result = Response.json({ format: "track-content-audacity-service-stop-v1", schemaVersion: 1, stopping: true });
+  setTimeout(() => {
+    stopAudacityWatcherLoop();
+    server.close(() => process.exit(0));
+    server.closeIdleConnections?.();
+  }, 100);
+  return result;
+}
+
+async function audioPipelineStatus(request) {
+  assertNativePipelineAuthorization(request);
+  await hydrateAudacityPipeline({ startWatcher: false });
+  const projectId = requestUrl(request).searchParams.get("projectId") || "";
   return Response.json(pipelineStatus(projectId));
 }
 
 async function audioPipelineEvents(request) {
+  assertNativePipelineAuthorization(request);
   const projectId = requestUrl(request).searchParams.get("projectId") || "";
   const encoder = new TextEncoder();
   const bus = pipelineEventBus();
@@ -500,6 +493,7 @@ function requestUrl(request) {
 }
 
 async function audioPipelineApprove(request, runId) {
+  assertNativePipelineAuthorization(request);
   let payload;
   try { payload = await request.json(); } catch { payload = {}; }
   const run = await approveAudacityRun(decodeURIComponent(runId), {
@@ -511,6 +505,7 @@ async function audioPipelineApprove(request, runId) {
 }
 
 async function audioPipelineCapcutApply(request, runId) {
+  assertNativePipelineAuthorization(request);
   let payload;
   try { payload = await request.json(); } catch { throw new HttpError("Requête d'écriture CapCut invalide.", 400); }
   const result = await applyAudacityRunToCapcut({
@@ -524,6 +519,7 @@ async function audioPipelineCapcutApply(request, runId) {
 }
 
 async function audioPipelineRunFile(runId, kind, request) {
+  assertNativePipelineAuthorization(request);
   const resolved = readAudacityRunFile(decodeURIComponent(runId), decodeURIComponent(kind));
   if (!resolved) throw new HttpError("Fichier du run introuvable.", 404);
   const stats = await stat(resolved.file);
@@ -538,13 +534,15 @@ async function audioPipelineRunFile(runId, kind, request) {
   return new Response(Readable.toWeb(createReadStream(resolved.file)), { status: 200, headers });
 }
 
-async function audioPipelineRunFiles(runId) {
+async function audioPipelineRunFiles(runId, request) {
+  assertNativePipelineAuthorization(request);
   const files = await listAudacityRunFiles(decodeURIComponent(runId));
   if (!files) throw new HttpError("Le run audio est introuvable.", 404);
   return Response.json({ files });
 }
 
-async function audioPipelineRun(runId) {
+async function audioPipelineRun(runId, request) {
+  assertNativePipelineAuthorization(request);
   const run = await getAudacityRun(decodeURIComponent(runId));
   if (!run) throw new HttpError("Le run audio est introuvable.", 404);
   return Response.json({ run });
@@ -2101,65 +2099,6 @@ async function capcutCapturesMediaList(draftId) {
     }))
     .filter((material) => material.mediaId);
   return Response.json({ draftId: project.draftId, name: project.name, media, checkedAt: new Date().toISOString() });
-}
-
-// CapCut encrypts "online" stock media cached under User Data/Cache/onlineMaterial
-// with a fixed single-byte XOR (0xD1): the first bytes of a valid MP4
-// (00 00 00 xx 66 74 79 70 = "....ftyp") become D1 D1 D1 (xx^D1) B7 A5 A8 A1.
-// Detection is signature-based (never path-based): a real user file that happens
-// to live under the cache folder stays untouched.
-const CAPCUT_XOR_KEY = 0xd1;
-const MEDIA_HEADER_BYTES = 64;
-
-function isOnlineMaterialPath(filePath) {
-  return /[/\\]onlineMaterial[/\\]/i.test(String(filePath || ""));
-}
-
-async function readMediaHeader(filePath) {
-  const handle = await open(filePath, "r");
-  try {
-    const header = Buffer.alloc(MEDIA_HEADER_BYTES);
-    const { bytesRead } = await handle.read(header, 0, MEDIA_HEADER_BYTES, 0);
-    return header.subarray(0, bytesRead);
-  } finally {
-    await handle.close();
-  }
-}
-
-function looksLikeCapcutEncryptedHeader(header) {
-  // "00 00 00 <boxSize> ftyp" XORed with 0xD1 => "D1 D1 D1 <size^D1> B7 A5 A8 A1".
-  // The box size byte varies, so check the 3-byte prefix then the "ftyp" bytes.
-  return header.length >= 8
-    && header[0] === 0xd1 && header[1] === 0xd1 && header[2] === 0xd1
-    && header[4] === 0xb7 && header[5] === 0xa5 && header[6] === 0xa8 && header[7] === 0xa1;
-}
-
-function capcutSourceEncoding(filePath) {
-  return isOnlineMaterialPath(filePath) ? "capcut-online-material" : "plain";
-}
-
-async function capcutSourceEncodingChecked(filePath) {
-  const nominal = capcutSourceEncoding(filePath);
-  if (nominal !== "capcut-online-material") return "plain";
-  try {
-    return looksLikeCapcutEncryptedHeader(await readMediaHeader(filePath)) ? "capcut-xor-encrypted" : "plain";
-  } catch {
-    return nominal;
-  }
-}
-
-function decryptXor0xd1() {
-  return new Transform({
-    transform(chunk, _encoding, callback) {
-      for (let index = 0; index < chunk.length; index += 1) chunk[index] ^= CAPCUT_XOR_KEY;
-      callback(null, chunk);
-    },
-  });
-}
-
-function capcutMediaStream(filePath, encoding) {
-  const stream = createReadStream(filePath);
-  return encoding === "capcut-xor-encrypted" ? stream.pipe(decryptXor0xd1()) : stream;
 }
 
 function capcutSourceContentType(filePath, encoding) {
@@ -4036,6 +3975,7 @@ const server = createServer(async (request, response) => {
     const audacityPipelineCapcutMatch = pathname.match(/^\/api\/audio-pipeline\/runs\/([^/]+)\/capcut\/apply$/);
     const audacityPipelineFileMatch = pathname.match(/^\/api\/audio-pipeline\/runs\/([^/]+)\/file\/([^/]+)$/);
     const audacityPipelineFilesMatch = pathname.match(/^\/api\/audio-pipeline\/runs\/([^/]+)\/files$/);
+    const audacityWatcherStateMatch = pathname.match(/^\/api\/audacity\/watchers\/([^/]+)\/state$/);
     const legacySpeechProjectRoute = Boolean(projectFileMatch || projectCapcutActionMatch || projectActionMatch || projectActivationMatch || projectDetailMatch);
     let result;
     if (request.method === "GET" && pathname === "/health") result = await health();
@@ -4197,13 +4137,16 @@ const server = createServer(async (request, response) => {
     else if (request.method === "POST" && pathname === "/api/audacity/link/preflight") result = await audacityLinkPreflight(webRequest);
     else if (request.method === "POST" && pathname === "/api/audacity/projects/export") result = await audacityExport(webRequest);
     else if (request.method === "POST" && pathname === "/api/audacity/watchers") result = await audacityWatcherCreate(webRequest);
-    else if (request.method === "GET" && pathname === "/api/audio-pipeline/status") result = await audioPipelineStatus(requestUrl);
+    else if (request.method === "POST" && audacityWatcherStateMatch) result = await audacityWatcherState(webRequest, audacityWatcherStateMatch[1]);
+    else if (request.method === "GET" && pathname === "/api/native/audacity/service-status") result = await nativeAudacityServiceStatus(webRequest);
+    else if (request.method === "POST" && pathname === "/api/native/audacity/service-stop") result = await nativeAudacityServiceStop(webRequest);
+    else if (request.method === "GET" && pathname === "/api/audio-pipeline/status") result = await audioPipelineStatus(webRequest);
     else if (request.method === "GET" && pathname === "/api/audio-pipeline/events") result = await audioPipelineEvents(webRequest);
     else if (request.method === "POST" && audacityPipelineApproveMatch) result = await audioPipelineApprove(webRequest, audacityPipelineApproveMatch[1]);
     else if (request.method === "POST" && audacityPipelineCapcutMatch) result = await audioPipelineCapcutApply(webRequest, audacityPipelineCapcutMatch[1]);
     else if ((request.method === "GET" || request.method === "HEAD") && audacityPipelineFileMatch) result = await audioPipelineRunFile(audacityPipelineFileMatch[1], audacityPipelineFileMatch[2], webRequest);
-    else if (request.method === "GET" && audacityPipelineFilesMatch) result = await audioPipelineRunFiles(audacityPipelineFilesMatch[1]);
-    else if (request.method === "GET" && audacityPipelineRunMatch) result = await audioPipelineRun(audacityPipelineRunMatch[1]);
+    else if (request.method === "GET" && audacityPipelineFilesMatch) result = await audioPipelineRunFiles(audacityPipelineFilesMatch[1], webRequest);
+    else if (request.method === "GET" && audacityPipelineRunMatch) result = await audioPipelineRun(audacityPipelineRunMatch[1], webRequest);
     else result = Response.json({ error: "Route vidéo introuvable." }, { status: 404 });
     result = addCorsHeaders(result, request.headers.origin);
     response.statusCode = result.status;
@@ -4229,15 +4172,21 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  void hydrateFrameAnimationJobs().catch((error) => console.error("[speech-remove] restauration des jobs frame-animation impossible", error));
-  void hydrateCompilationJobs().catch((error) => console.error("[speech-remove] restauration des compilations impossible", error));
-  void hydrateVisualVariationJobs().catch((error) => console.error("[speech-remove] restauration des jobs de variation impossible", error));
-  void hydrateVisualVariationWatchers().catch((error) => console.error("[speech-remove] restauration de la surveillance visuelle impossible", error));
-  void hydrateAudacityPipeline().catch((error) => console.error("[speech-remove] restauration de la surveillance Audacity impossible", error));
-  void cleanupAnalysisSessions().catch((error) => console.error("[speech-remove] nettoyage des sessions d’analyse impossible", error));
-  void cleanupTtsJobs().catch((error) => console.error("[speech-remove] nettoyage des narrations générées impossible", error));
-  const ttsCleanupTimer = setInterval(() => { void cleanupTtsJobs().catch((error) => console.error("[speech-remove] nettoyage des narrations générées impossible", error)); }, 60 * 60 * 1000);
-  ttsCleanupTimer.unref();
-  const status = engineStatus();
+  if (process.env.TRACK_AUDACITY_PIPELINE_SERVICE === "1") {
+    void hydrateAudacityPipeline().catch((error) => console.error("[speech-remove] restauration du service natif Audacity impossible", error));
+  }
+  if (process.env.TRACK_SPEECH_NATIVE_WORKER !== "1") {
+    void hydrateFrameAnimationJobs().catch((error) => console.error("[speech-remove] restauration des jobs frame-animation impossible", error));
+    void hydrateCompilationJobs().catch((error) => console.error("[speech-remove] restauration des compilations impossible", error));
+    void hydrateVisualVariationJobs().catch((error) => console.error("[speech-remove] restauration des jobs de variation impossible", error));
+    void hydrateVisualVariationWatchers().catch((error) => console.error("[speech-remove] restauration de la surveillance visuelle impossible", error));
+    void hydrateAudacityPipeline().catch((error) => console.error("[speech-remove] restauration de la surveillance Audacity impossible", error));
+    void cleanupAnalysisSessions().catch((error) => console.error("[speech-remove] nettoyage des sessions d’analyse impossible", error));
+    void cleanupTtsJobs().catch((error) => console.error("[speech-remove] nettoyage des narrations générées impossible", error));
+    const ttsCleanupTimer = setInterval(() => { void cleanupTtsJobs().catch((error) => console.error("[speech-remove] nettoyage des narrations générées impossible", error)); }, 60 * 60 * 1000);
+    ttsCleanupTimer.unref();
+  }
+  let status;
+  try { status = engineStatus(); } catch { status = { ready: false }; }
   console.log(`[speech-remove] moteur local prêt sur http://127.0.0.1:${PORT} · whisper.cpp ${status.ready ? "configuré" : "à configurer"}`);
 });

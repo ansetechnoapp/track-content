@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = path.resolve(fileURLToPath(new URL("../work/resource-scheduler", import.meta.url)));
+const ROOT = path.resolve(process.env.TRACK_RESOURCE_SCHEDULER_DIR
+  || (process.env.TRACK_CONTENT_DESKTOP_DATA_DIR ? path.join(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR, "resource-scheduler") : fileURLToPath(new URL("../work/resource-scheduler", import.meta.url))));
 const LEASES = path.join(ROOT, "leases");
 const MUTEX = path.join(ROOT, "scheduler.lock");
 const MiB = 1024 * 1024;
@@ -38,7 +39,7 @@ function normalizeRequest(request = {}) {
   return { profile, memoryMiB, cpuThreads, locks };
 }
 
-export function resolveAgentScriptResources(script, inputs = {}, projectId = "") {
+export function resolveAgentScriptResources(script, projectId = "") {
   const defaults = script?.risk === "render"
     ? { profile: "render", memoryMiB: 4096, cpuThreads: 3, locks: ["heavy-render"] }
     : script?.risk === "write"

@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "track-content://desktop/schemas/media-catalog-request.v1",
+  "title": "Track Content Desktop media catalog request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "expected_revision", "media"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 150 },
+    "expected_revision": { "type": "integer", "minimum": 1 },
+    "media": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "type": "object",
+        "required": ["mediaId", "sourceRef", "label", "kind", "surface", "lineage", "classification", "segments", "treatments", "addedAt", "updatedAt"],
+        "properties": {
+          "mediaId": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "sourceRef": { "type": "string", "minLength": 1, "maxLength": 400 },
+          "label": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "kind": { "enum": ["video", "image", "audio", "other"] },
+          "surface": { "enum": ["asset", "workflow", "tool", "capcut"] },
+          "lineage": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["parentMediaId", "parentSourceRef", "treatment"],
+                "properties": {
+                  "parentMediaId": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "parentSourceRef": { "type": "string", "maxLength": 400 },
+                  "treatment": { "$ref": "#/$defs/treatment" }
+                }
+              }
+            ]
+          },
+          "classification": { "enum": ["classified", "unclassified"] },
+          "segments": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "oneOf": [
+                { "$ref": "#/$defs/existingSegment" },
+                { "$ref": "#/$defs/aiSegment" }
+              ]
+            }
+          },
+          "treatments": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/treatmentStep" } },
+          "addedAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "$defs": {
+    "treatment": {
+      "enum": ["montage-improvement", "compilation", "reuse-adaptation", "narrative-adaptation", "immersive-text", "reaction", "mashup", "template-reusable", "satisfying-loop", "before-after", "listicle", "quote-cards", "derivative-generation", "voiceover-addition", "ai-voicing", "other"]
+    },
+    "existingSegment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "detail", "note", "addedAt"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "kind": { "const": "source-existante" },
+        "detail": { "enum": ["brut", "reposte", "compilation", "spiral-hypnose", "histoire"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "aiSegment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "detail", "note", "addedAt"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "kind": { "const": "source-ia" },
+        "detail": { "enum": ["trouvee-ailleurs", "creee-par-toi"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "treatmentStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "treatment", "note", "addedAt"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "treatment": { "$ref": "#/$defs/treatment" },
+        "note": { "type": "string", "maxLength": 500 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

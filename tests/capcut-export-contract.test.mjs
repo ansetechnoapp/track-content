@@ -165,6 +165,27 @@ test("caption insertion accepts subtitle materials whose recognition marker was 
   assert.equal(generatedMaterial.content, source.materials.texts[0].content);
 });
 
+test("caption insertion recognizes Pro markers on text materials after CapCut strips the subtitle type", () => {
+  const source = {
+    version: 360000,
+    materials: { texts: [
+      { id: "pro-text", type: "text", recognize_task_id: "recognition-1", group_id: "fr_1", language: "fr", content: JSON.stringify({ text: "Légende Pro" }) },
+      { id: "ordinary-text", type: "text", content: JSON.stringify({ text: "Titre écrit à la main" }) },
+    ] },
+    tracks: [{ type: "text", segments: [
+      { material_id: "pro-text", target_timerange: { start: 0, duration: 1_000_000 } },
+      { material_id: "ordinary-text", target_timerange: { start: 1_000_000, duration: 1_000_000 } },
+    ] }],
+  };
+  const result = appendCapcutCaptionTrackData(source, { draftId: "draft-text-markers" });
+  assert.equal(result.captionSegmentCount, 1);
+  assert.equal(result.data.tracks.length, 2);
+  assert.equal(result.data.tracks[0].segments[0].visible, false);
+  assert.equal(result.data.tracks[0].segments[1].visible, undefined);
+  assert.equal(result.data.tracks[1].segments.length, 1);
+  assert.equal(result.data.tracks[1].segments[0].material_id !== "pro-text", true);
+});
+
 test("caption insertion reads subtitle content supplied as an object", () => {
   const source = {
     version: 360000,

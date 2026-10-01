@@ -36,6 +36,22 @@ test("the tools cockpit exposes explicit independent context and durable surface
   assert.match(health, /pollingInterval: 30_000/);
 });
 
+test("the tools home groups every module card exactly once, including audio and media", async () => {
+  const shell = await source("app/components/unified-studio-shell.tsx");
+  const optionsBlock = shell.match(/const TOOL_OPTIONS:[\s\S]*?\n\];/)?.[0] || "";
+  const groupsBlock = shell.match(/const groups:[\s\S]*?\n    \];/)?.[0] || "";
+  const declared = [...optionsBlock.matchAll(/\{ key: "([^"]+)"/g)].map((match) => match[1]);
+  const grouped = [...groupsBlock.matchAll(/keys:\s*\[([^\]]*)\]/g)]
+    .flatMap((group) => [...group[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]));
+
+  assert.equal(declared.length, 18);
+  assert.equal(new Set(declared).size, declared.length, "tool identifiers are unique");
+  assert.equal(grouped.length, declared.length);
+  assert.deepEqual([...grouped].sort(), [...declared].sort());
+  assert.ok(grouped.includes("audio"));
+  assert.ok(grouped.includes("media"));
+});
+
 test("CapCut tools require the active Studio project and linked draft while HyperFrames only requires Studio", async () => {
   const [shell, comparison, reuse, control] = await Promise.all([
     source("app/components/unified-studio-shell.tsx"),

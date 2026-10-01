@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/dossier-create-preview.v1.schema.json",
+  "title": "Track Content Desktop dossier creation preview v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "format",
+    "approval_required_in_desktop",
+    "preview"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "format": { "const": "track-content-dossier-create-preview-v1" },
+    "approval_required_in_desktop": { "const": true },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "folder_id",
+        "project_id",
+        "title",
+        "draft_id",
+        "existing_dossier_count",
+        "registry_fingerprint",
+        "index_fingerprint",
+        "native_index_exists"
+      ],
+      "properties": {
+        "folder_id": { "type": "string", "pattern": "^[0-9]{8,}$" },
+        "project_id": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "draft_id": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "existing_dossier_count": { "type": "integer", "minimum": 0 },
+        "registry_fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "index_fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "native_index_exists": { "type": "boolean" }
+      }
+    }
+  }
+}

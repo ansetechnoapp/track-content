@@ -57,15 +57,15 @@ export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDr
       return;
     }
     if (render.status === "completed") {
-      dispatch(toolRunUpserted({ ...runRef.current, status: "completed", proof: { ...(runRef.current.proof || {}), phase: render.phase, progress: 1, jobId: render.jobId, fileName: render.output?.fileName || "" }, updatedAt: new Date().toISOString() }));
-      runRef.current = null;
-      // The RTK Query job state is the external source of truth for this notice.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setNotice("Rendu terminé. Le MP4 est disponible ci-dessous et dans « Derniers résultats ».");
+      // The artifact write below owns the terminal status; the MP4 is not
+      // marked as complete in the operation journal until it is persisted.
+      return;
     } else if (render.status === "failed") {
       const message = render.error || "Le rendu HyperFrames a échoué.";
       dispatch(toolRunUpserted({ ...runRef.current, status: "failed", error: message, updatedAt: new Date().toISOString() }));
       runRef.current = null;
+      // This effect synchronizes the failed state of an external RTK Query job.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setNotice("");
       setError(message);
     }
@@ -74,6 +74,7 @@ export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDr
   useEffect(() => {
     if (render?.status !== "completed" || artifactedRenderId.current === render.jobId || !render.output) return;
     artifactedRenderId.current = render.jobId;
+    const operation = runRef.current;
     void createArtifact({
       projectId,
       toolId: "hyperframes",
@@ -82,10 +83,19 @@ export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDr
       mimeType: "video/mp4",
       data: { downloadUrl: render.output.mp4Url, webmUrl: render.output.webmUrl, renderId: render.jobId, quality: render.quality },
       metadata: { sourceName: "HyperFrames", duration: 10, width: 1080, height: 1920, quality: render.quality },
-    }).unwrap().catch(() => undefined);
-  // The mutation trigger is stable for this mounted tool surface.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, render]);
+    }).unwrap().then((artifact) => {
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { ...(operation.proof || {}), phase: render.phase, progress: 1, jobId: render.jobId, fileName: render.output?.fileName || "", persisted: true }, updatedAt: new Date().toISOString() }));
+      if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
+      setError("");
+      setNotice("Rendu terminé et enregistré dans les résultats. Le MP4 est disponible ci-dessous.");
+    }).catch((cause) => {
+      const message = `Rendu terminé, mais résultat non enregistré : ${failureMessage(cause, "échec de persistance")}`;
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { ...(operation.proof || {}), phase: render.phase, progress: 1, jobId: render.jobId, persisted: false }, updatedAt: new Date().toISOString() }));
+      if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
+      setError(message);
+      setNotice("");
+    });
+  }, [createArtifact, dispatch, projectId, render]);
 
   async function startRender() {
     if (renderBusy) return;

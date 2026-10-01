@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/comparison-inspect-request.v1.schema.json",
+  "title": "Track Content Desktop comparison media inspection request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "media_path"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "media_path": { "type": "string", "minLength": 1, "maxLength": 32768 }
+  }
+}

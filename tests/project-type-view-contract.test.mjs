@@ -18,10 +18,19 @@ function section(markdown, heading) {
 }
 
 test("la normalisation du type est une commande du registre des agents", async () => {
-  const { stdout } = await execFileAsync(process.execPath, ["tools/agent-script-manager.mjs", "plan", "project.type-reconcile"], { windowsHide: true });
+  const { stdout } = await execFileAsync(process.execPath, [
+    "tools/agent-script-manager.mjs",
+    "plan",
+    "project.type-reconcile",
+    "--input",
+    "localProjectId=00000003",
+    "--input",
+    "contentType=Tutoriel",
+  ], { windowsHide: true });
   const plan = JSON.parse(stdout);
   assert.equal(plan.id, "project.type-reconcile");
   assert.equal(plan.risk, "write");
+  assert.deepEqual(plan.resolvedInputs, { localProjectId: "00000003", contentType: "Tutoriel" });
   assert.match(plan.commandPreview, /project-content-type-reconcile\.mjs apply --folder <localProjectId> --type <contentType>/);
   await access(new URL("../tools/project-content-type-reconcile.mjs", import.meta.url));
 });

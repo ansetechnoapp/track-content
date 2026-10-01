@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "track-content-desktop/quiz-video-request.v1",
+  "title": "Track Content Desktop Quiz Video Request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_id",
+    "country_id",
+    "template_id",
+    "title",
+    "hook",
+    "question",
+    "options",
+    "correct_index",
+    "explanation",
+    "duration_seconds"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "project_id": { "type": "string", "minLength": 1 },
+    "country_id": { "type": "string", "enum": ["ghana", "senegal", "nigeria"] },
+    "template_id": { "type": "string", "enum": ["africa-flags-mosaic", "africa-flags-scanner", "africa-flags-scoreboard"] },
+    "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "hook": { "type": "string", "maxLength": 120 },
+    "question": { "type": "string", "minLength": 8, "maxLength": 220 },
+    "options": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "string", "minLength": 2, "maxLength": 80 }
+    },
+    "correct_index": { "type": "integer", "minimum": 0, "maximum": 2 },
+    "explanation": { "type": "string", "minLength": 12, "maxLength": 320 },
+    "duration_seconds": { "type": "integer", "minimum": 5, "maximum": 15 }
+  }
+}

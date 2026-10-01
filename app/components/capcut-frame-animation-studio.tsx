@@ -74,6 +74,7 @@ export default function CapCutFrameAnimationStudio({
   const [error, setError] = useState("");
   const importRef = useRef<HTMLInputElement>(null);
   const captureRunRef = useRef<ReturnType<typeof createToolRun> | null>(null);
+  const renderRunRef = useRef<ReturnType<typeof createToolRun> | null>(null);
   const artifactedRenderId = useRef("");
 
   useEffect(() => {
@@ -126,7 +127,20 @@ export default function CapCutFrameAnimationStudio({
   const estimatedDuration = selectedMedia.reduce((sum, item) => sum + item.occurrences.filter((occurrence) => occurrence.visible && occurrence.targetDuration > 0).reduce((total, occurrence) => total + occurrence.targetDuration, 0), 0);
   const estimatedCaptures = captureDensity === "manual" ? Math.min(150, Math.max(30, captureCount)) : Math.min(150, Math.max(30, Math.ceil(estimatedDuration * 2)));
   useEffect(() => {
-    if (render?.status !== "completed" || artifactedRenderId.current === render.renderId) return;
+    if (!render || (render.status !== "completed" && render.status !== "failed")) return;
+    const operation = renderRunRef.current;
+    if (render.status === "failed") {
+      const failureKey = `failed:${render.renderId}`;
+      if (artifactedRenderId.current === failureKey) return;
+      artifactedRenderId.current = failureKey;
+      const message = render.error || "Le rendu MP4 a échoué.";
+      setError(message);
+      setNotice("");
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, updatedAt: new Date().toISOString() }));
+      if (renderRunRef.current?.operationId === operation?.operationId) renderRunRef.current = null;
+      return;
+    }
+    if (artifactedRenderId.current === render.renderId) return;
     artifactedRenderId.current = render.renderId;
     void createArtifact({
       projectId: studioProjectId,
@@ -136,20 +150,31 @@ export default function CapCutFrameAnimationStudio({
       mimeType: "video/mp4",
       data: { previewUrl: render.previewUrl, downloadUrl: render.downloadUrl, renderId: render.renderId, outputs: render.outputs },
       metadata: { sourceName: report?.name || "Projet CapCut", captureCount: session?.captures.length || estimatedCaptures, template: template.name },
-    }).unwrap().catch(() => undefined);
-  }, [createArtifact, estimatedCaptures, render, report?.name, session?.captures.length, studioProjectId, template.name]);
+    }).unwrap().then((artifact) => {
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true, renderId: render.renderId }, updatedAt: new Date().toISOString() }));
+      if (renderRunRef.current?.operationId === operation?.operationId) renderRunRef.current = null;
+      setError("");
+      setNotice("MP4 prêt et enregistré dans les résultats · vérifiez l’aperçu avant insertion.");
+    }).catch((cause) => {
+      const message = `MP4 prêt, mais résultat non enregistré : ${failureMessage(cause, "échec de persistance")}`;
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { persisted: false, renderId: render.renderId }, updatedAt: new Date().toISOString() }));
+      if (renderRunRef.current?.operationId === operation?.operationId) renderRunRef.current = null;
+      setError(message);
+      setNotice("");
+    });
+  }, [createArtifact, dispatch, estimatedCaptures, render, report?.name, session?.captures.length, studioProjectId, template.name]);
 
   function selectDraft(nextDraftId: string) {
     if (isDraftLocked && nextDraftId !== lockedDraftId) {
       setError("Cet outil est verrouillé sur le projet CapCut lié au Studio actif.");
       return;
     }
-    setDraftId(nextDraftId); setMediaIds([]); setSessionId(""); setRenderId(""); captureRunRef.current = null; artifactedRenderId.current = ""; setError(""); setNotice("");
+    setDraftId(nextDraftId); setMediaIds([]); setSessionId(""); setRenderId(""); captureRunRef.current = null; renderRunRef.current = null; artifactedRenderId.current = ""; setError(""); setNotice("");
     onNavigate?.({ capcutDraftId: nextDraftId, capcutMediaId: "" }, true);
   }
 
   function invalidateSession() {
-    setSessionId(""); setRenderId(""); captureRunRef.current = null; artifactedRenderId.current = "";
+    setSessionId(""); setRenderId(""); captureRunRef.current = null; renderRunRef.current = null; artifactedRenderId.current = "";
   }
 
   function changeMode(nextMode: Mode) {
@@ -211,9 +236,18 @@ export default function CapCutFrameAnimationStudio({
     try {
       const requestedTitle = outputTitle || studioProjectTitle || report?.name || "animation-captures";
       artifactedRenderId.current = "";
+      setRenderId("");
+      const run = createToolRun("frame-animation", { projectId: studioProjectId, draftId: activeDraftId }, mediaIds, { action: "render-animation", mode, duration, captureCount: estimatedCaptures, audio, template: template.id, insertAt, insertTime });
+      renderRunRef.current = run;
+      dispatch(toolRunUpserted(updateRun(run, "running", { phase: "render", captureCount: estimatedCaptures })));
       const result = await renderAnimation({ sessionId, outputTitle: requestedTitle, insertAt: insertAt === "manual" ? insertTime : undefined, template }).unwrap();
       setRenderId(result.renderId); setNotice(result.status === "completed" ? "MP4 prêt : vérifiez l’aperçu avant insertion." : "Le rendu est en cours…");
-    } catch (cause) { setError(failureMessage(cause, "Le rendu MP4 a échoué.")); setNotice(""); }
+    } catch (cause) {
+      const message = failureMessage(cause, "Le rendu MP4 a échoué.");
+      setError(message); setNotice("");
+      if (renderRunRef.current) dispatch(toolRunUpserted({ ...renderRunRef.current, status: "failed", error: message, updatedAt: new Date().toISOString() }));
+      renderRunRef.current = null;
+    }
   }
 
   async function insert() {

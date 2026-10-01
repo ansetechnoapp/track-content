@@ -60,6 +60,8 @@ export default function ToolsOperationsPanel({ projectId = "" }: { projectId?: s
                 <strong>{LABELS[run.toolId]}</strong>
                 <small>{statusLabel(run.status)} · {new Date(run.updatedAt).toLocaleString("fr-FR")}</small>
                 {run.nextAction ? <em>{run.nextAction}</em> : null}
+                {run.error ? <em role="alert">{run.error}</em> : null}
+                {run.proof?.persisted === false && !run.error ? <em role="alert">Le résultat n’a pas été enregistré.</em> : null}
               </div>
               <button type="button" aria-label={"Supprimer l’opération " + run.operationId} onClick={() => dispatch(toolRunRemoved(run.operationId))}>×</button>
             </article>

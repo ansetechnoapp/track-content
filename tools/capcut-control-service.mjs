@@ -94,11 +94,19 @@ function isTransitionMaterial(material) {
 }
 
 function capcutOpenStatus() {
-  if (process.platform !== "win32") return { open: false, processes: [], detectable: false };
-  const result = spawnSync("tasklist", ["/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true, timeout: 5000 });
+  if (process.platform !== "win32") return { open: false, processes: [], detectable: false, detectionError: "Windows est requis pour détecter CapCut." };
+  const windowsRoot = String(process.env.SystemRoot || process.env.WINDIR || "C:\\Windows").trim();
+  const tasklist = path.join(windowsRoot, "System32", "tasklist.exe");
+  const result = spawnSync(tasklist, ["/FO", "CSV", "/NH"], {
+    encoding: "utf8", windowsHide: true, timeout: 15000, maxBuffer: 4 * 1024 * 1024,
+  });
+  const detectable = !result.error && result.status === 0;
+  const detectionError = result.error?.message || (result.status !== 0
+    ? String(result.stderr || `tasklist a quitté avec le code ${result.status}.`).trim()
+    : "");
   const lines = String(result.stdout || "").split(/\r?\n/).filter(Boolean);
   const processes = lines.filter((line) => /"?capcut(?:\.exe)?"?/i.test(line)).map((line) => line.split(",")[0].replaceAll('"', "")).filter(Boolean);
-  return { open: processes.length > 0, processes, detectable: !result.error };
+  return { open: detectable && processes.length > 0, processes, detectable, detectionError };
 }
 
 function timelineSegment(segment, index, materialPaths) {

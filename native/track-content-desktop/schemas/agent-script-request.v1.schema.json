@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/agent-script-request.v1.schema.json",
+  "title": "Track Content Desktop agent script request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "script_id"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "script_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,149}$"
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,149}$"
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    }
+  }
+}

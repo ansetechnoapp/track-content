@@ -32,6 +32,103 @@ Le catalogue global, les raccourcis et les règles d’ajout de commandes se tro
 - CapCut fermé, schéma 360000 pris en charge, canevas vertical 9:16 correspondant, piste au nom unique.
 - Copie dans le dossier média interne du brouillon, une seule nouvelle piste ajoutée après la fin de la timeline existante, contrôle des miroirs, snapshots et restauration en cas d’échec.
 
+## Planches de captures dans Track Content Desktop
+
+Le module `captures` ne reçoit aucun chemin média arbitraire. Il reprend les réglages `/tools` — intervalle (`0,1` à `300` secondes) ou détection de scène, et 4, 6 ou 9 captures par planche — en sélectionnant une vidéo déjà présente dans le brouillon CapCut lié au projet Desktop. Le titre Studio/CapCut et la liaison persistante sont contrôlés avant la lecture. Les fichiers source restent inchangés; les stocks CapCut XOR sont décodés en temporaire pour FFmpeg puis supprimés.
+
+Depuis l’application native, ouvrir `Captures`, actualiser les vidéos CapCut, sélectionner une source, précontrôler les réglages et confirmer le rendu. Les commandes fermées disponibles sont :
+
+```powershell
+track-content-desktop.exe captures sources <project-id>
+track-content-desktop.exe captures resolve-source <project-id> <media-id>
+track-content-desktop.exe captures preflight <request.json>
+```
+
+Pour précontrôler depuis la CLI sans lancer de traitement, créer une demande JSON après avoir choisi la vidéo et relu les paramètres dans Desktop :
+
+```json
+{
+  "schema_version": 1,
+  "project_id": "project-id",
+  "media_id": "media-id",
+  "mode": "interval",
+  "interval_seconds": 2,
+  "captures_per_sheet": 6
+}
+```
+
+Lancer ensuite `track-content-desktop.exe captures preflight capture-request.json`. Cette commande reste en lecture seule. Le rendu s’effectue depuis la GUI Desktop après confirmation de la sélection et des réglages; le moteur revalide alors le média et le titre exact, puis utilise le registre allowlisté et le bail partagé. Les JPEG et le rapport JSON sont écrits sans écraser une sortie existante dans `%LOCALAPPDATA%\TrackContent\Desktop\artifacts\captures`; timeline, brief, empreinte et opération SQLite restent liés au projet/média sélectionné.
+
+## Animation des captures CapCut dans Track Content Desktop
+
+Le module natif `frame-animation` réutilise le service CapCut existant. Il inspecte les vidéos lisibles et leurs occurrences visibles dans le `draftId` déjà lié au `projectId`, puis permet trois modes (une source, sortie multi-sources, ou une sortie par source), la densité automatique ou manuelle (30–150 images), la durée (1–5 s), l’audio et les six mises en page avec leurs paramètres de mouvement, transition, couleur et espacement. Il ne choisit jamais un média ou un brouillon implicitement.
+
+Le catalogue CLI fermé expose les actions `capcut.frame-animation-inspect`, `capcut.frame-animation-preflight`, `capcut.frame-animation-capture`, `capcut.frame-animation-render` et `capcut.frame-animation-insert`. Par exemple, une inspection et son plan passent par le gestionnaire partagé :
+
+```powershell
+pnpm run capcut:frame-animation -- plan capcut.frame-animation-inspect --input projectId=00000008 --input draftId=ID_DU_BROUILLON --input 'projectTitle=Titre exact'
+pnpm run capcut:frame-animation -- run capcut.frame-animation-inspect --project-id 00000008 --input projectId=00000008 --input draftId=ID_DU_BROUILLON --input 'projectTitle=Titre exact'
+```
+
+Le précontrôle est sans rendu et prend les mêmes identifiants plus `mediaIds` (tableau JSON), `mode`, `captureDensity`, `captureCount`, `duration`, `audio`, `templateJson` et `targetAction` (`capture`, `render` ou `insert`). Le rendu reçoit `sessionId`, `outputTitle` et `templateJson`; l’insertion reçoit `renderId`, le titre exact de la copie, `insertAt` (`end` ou `manual`) et `insertTime`. Les champs et formats sont validés par le registre partagé; aucune option de shell arbitraire n’est admise.
+
+Les captures, rendus MP4 et rapports sont placés sous `%LOCALAPPDATA%\TrackContent\Desktop`, inscrits comme artefacts avec empreinte SHA-256 et consultables dans la GUI. Le précontrôle d’insertion mesure le brouillon source et les MP4 à copier puis compare l’espace requis au volume CapCut. Capture, rendu et insertion demandent une confirmation récente dans Desktop. L’insertion exige CapCut fermé, crée une copie du brouillon lié et vérifie que la source reste intacte et que ses miroirs sont cohérents. Les contrôles automatisés du contrat et des paramètres ne remplacent pas encore un essai sur copie réelle, le contrôle de reprise après redémarrage ni l’installateur final.
+
+## Compilation rapide dans Track Content Desktop
+
+Le module **Compilation rapide** inspecte uniquement le `draftId` déjà lié au `projectId` natif et exige l’égalité exacte des titres Studio/CapCut. L’interface permet de choisir et réordonner les vidéos lisibles, de modifier le nom, le rythme, la durée de plan et le style de transition du template, d’enregistrer un template personnalisé, puis de demander une durée totale de 15, 30, 45 ou 60 secondes.
+
+Les trois commandes du registre partagé sont `capcut.compilation-inspect`, `capcut.compilation-preflight` et `capcut.compilation-run`. Le précontrôle vérifie CapCut fermé, les portions visibles, la destination de copie, l’espace des volumes Desktop/CapCut et l’admission RAM/CPU/verrou. La création exige une confirmation GUI et utilise le même bail `capcut-write` que les autres opérations natives. Elle écrit une nouvelle piste **après** les pistes existantes d’une copie CapCut, puis compare les pistes source, l’empreinte de la timeline d’origine et les miroirs de la copie. Un reçu JSON vérifié par SHA-256 est enregistré sous `%LOCALAPPDATA%\TrackContent\Desktop\artifacts\compilation` et inscrit dans Opérations et résultats.
+
+Exemple d’inspection via la CLI fermée :
+
+```powershell
+pnpm run capcut:compilation -- run capcut.compilation-inspect --project-id project-1 --input projectId=project-1 --input draftId=ID_DU_BROUILLON --input 'projectTitle=Titre exact' --input 'mediaIds=[]' --input duration=30 --input 'outputTitle=Titre exact' --input 'templateJson={"version":1,"id":"quick-cuts","name":"Coupes rapides","kind":"quick-cuts","clipSeconds":1.15,"rhythm":"alternating","transition":"cut"}'
+```
+
+Le précontrôle et l’action de création utilisent les mêmes entrées, avec les identifiants de médias lisibles issus de l’inspection. Le registre ferme le jeu d’options; les écritures restent confirmées dans Desktop. L’original CapCut et sa liaison ne sont pas remplacés automatiquement. La validation automatisée couvre le contrat et la préservation de pistes sur fixtures; un essai complet sur brouillon de copie et l’installateur final restent à valider.
+
+## Texte dynamique dans Track Content Desktop
+
+Le module **Texte dynamique** garde son brouillon et ses six templates dans SQLite par projet. Le rendu Remotion est exposé par `video.dynamic-text-preflight` et `video.dynamic-text-render` dans le registre allowlisté; l’interface native crée elle-même le JSON v1 dans `%LOCALAPPDATA%\TrackContent\Desktop\agent-inputs`, ce qui lie la demande au projet actif. Le précontrôle vérifie les champs, les versions locales de Remotion, FFmpeg et l’espace de destination sans lancer Chromium ni écrire de fichier résultat.
+
+Dans Desktop, choisir **Précontrôler le rendu**, puis **Préparer le rendu** après un précontrôle positif. L’aperçu encode en 540 × 960; le rendu final en 1080 × 1920, tous deux à 30 i/s. Le rendu exige la confirmation dans Desktop et prend le bail partagé `heavy-render` (estimation de 4 096 Mio, 3 threads); le moteur Remotion reprend le bail parent au lieu d’en réserver un second. Il vérifie de nouveau les entrées et l’espace au démarrage, puis le module vérifie la taille et l’empreinte SHA-256 avant d’inscrire atomiquement l’opération et le MP4 dans la bibliothèque du projet. Les estimations de disque et de ressources ne sont pas des mesures de pics.
+
+Le précontrôle sans rendu peut aussi être demandé depuis le terminal avec un JSON v1 présent dans `agent-inputs` :
+
+```powershell
+pnpm run video:dynamic-text-preflight -- --input "requestPath=$env:LOCALAPPDATA\TrackContent\Desktop\agent-inputs\dynamic-text.json"
+```
+
+Le rendu est lancé depuis Track Content Desktop afin que la confirmation humaine soit enregistrée dans l’application. Chromium est utilisé uniquement en headless par Remotion comme moteur de rendu, jamais comme interface ni pour piloter un site.
+
+## Rendre un Quiz vidéo dans Track Content Desktop
+
+Le module **Quiz vidéo** garde le draft par projet et utilise les actions allowlistées `quiz-video.preflight` et `quiz-video.render` avec le moteur Remotion existant. La GUI construit une demande JSON v1 fermée depuis le draft courant; les identifiants, pays, templates, trois options et bornes de durée sont revérifiés avant lancement.
+
+Dans Desktop, ouvrir **Quiz vidéo**, choisir la qualité **preview** (540 × 960) ou **final** (1080 × 1920), sélectionner **Précontrôler un rendu Quiz vidéo**, puis démarrer ce contrôle en lecture seule. Il rapporte séparément les données du quiz, les versions Remotion, FFmpeg, Chromium headless déjà installé, la destination, l’espace et l’admission RAM/CPU/verrou; il ne lance pas Chromium ni ne crée le dossier de sortie. Si un contrôle bloque, corriger la dépendance avant le rendu. Le rendu vérifie encore ces prérequis après obtention du bail `heavy-render` (estimations : 6 144 Mio et 3 threads), puis exige la confirmation Desktop. Remotion valide le MP4; Desktop en vérifie à nouveau les dimensions, la taille et le SHA-256 avant d’enregistrer l’opération et l’artefact dans SQLite. L’annulation, la progression, les erreurs et les journaux restent dans l’historique Scripts.
+
+Le précontrôle en lecture seule peut aussi être exécuté depuis un terminal avec un payload JSON v1 fermé. Dans le module, **Copier le JSON de rendu v1** fournit ce payload; l’enregistrer dans `agent-inputs\quiz-video.json` pour la commande CLI. L’action de rendu exige une approbation Desktop et ne peut pas être lancée par le runner seul.
+
+```powershell
+$quizDraftPath = "$env:LOCALAPPDATA\TrackContent\Desktop\agent-inputs\quiz-video.json"
+pnpm run video:quiz-preflight -- --project-id project-1 --quality preview --draft-json-file "$quizDraftPath"
+```
+
+Enregistrer d’abord le JSON copié dans le module sous ce chemin, puis remplacer `project-1` par le `projectId` inclus dans le payload. Le runner refuse les fichiers hors de `agent-inputs`. Le précontrôle de la GUI native utilise directement le draft SQLite du projet. `pnpm run video:quiz-render` expose le runner de rendu, qui échoue volontairement sans le bail hérité de l’ordonnanceur. Après un rendu réussi, le module peut ouvrir le MP4 dans le lecteur Windows par défaut; il n’intègre pas encore de lecteur vidéo natif.
+
+## Convertir les légendes Pro depuis Track Content Desktop
+
+Le module natif **Convertir les légendes CapCut** utilise les deux commandes allowlistées `capcut.caption-conversion-preflight` et `capcut.caption-conversion-apply`. Le précontrôle est en lecture seule : il vérifie le schéma du brouillon, les miroirs, l’empreinte, CapCut ouvert/fermé et l’état idempotent. L’écriture est accessible depuis Desktop après confirmation humaine; elle crée une sauvegarde vérifiée sous `%LOCALAPPDATA%\\TrackContent\\Desktop\\backups\\capcut`, ajoute la piste de textes standards, masque les segments Pro source et audite les miroirs. La commande exige le `draftId` déjà lié au `projectId` actif; la CLI refuse une autre cible.
+
+Pour examiner un brouillon explicitement lié depuis le terminal :
+
+```powershell
+pnpm run capcut:caption-preflight -- --draft-id <draftId>
+```
+
+Pour convertir, ouvrir le module **reuse** dans Track Content Desktop, lancer d’abord le précontrôle, puis confirmer l’écriture dans l’interface. La commande d’écriture n’est pas publiée comme raccourci de terminal afin que la décision d’écriture reste enregistrée dans Desktop.
+
 ## Prévisualiser et appliquer une opération de timeline CapCut
 
 Ces raccourcis passent par le gestionnaire et son ordonnanceur. Indiquer le projet CapCut explicitement; commencer par l’inspection et les prévisualisations, qui n’écrivent rien :
@@ -82,7 +179,7 @@ Edge TTS est le moteur par défaut pour les auditions et les narrations génér�
 
 Le nettoyage est aussi disponible comme entrée agent `audio.voice-polish`. La source reste intacte; choisir un nouveau chemin de sortie. Sans `--force`, le script refuse d’écraser un fichier existant.
 
-Les paramètres `Origine`, `Cadence` et `Traitement de la ronflette` apparaissent sous forme de listes de choix dans le gestionnaire de scripts; les valeurs sont aussi contrôlées dans le registre.
+Les paramètres `Origine`, `Cadence`, `Traitement de la ronflette` et `Réparer le clipping` apparaissent sous forme de listes de choix dans le gestionnaire de scripts; les valeurs sont aussi contrôlées dans le registre. Le CLI refuse une sortie déjà présente par défaut; seul `--force` autorise son remplacement. `--declip on` active la réparation, tandis que `--declip off` la désactive.
 
 ```powershell
 $productionDir = "project/<projectId>/production" # Remplacer <projectId> par l’identifiant du projet courant.
@@ -106,6 +203,31 @@ Contrôles et pièges vérifiés le 2026-09-27 sur le dossier `00000006` :
 - **Vérifier les erreurs de transcription avant de parler.** Le corpus portait des noms propres incohérents (`Anthropx`, `Anthropique`, `Entropique` pour une même entité, `bord en avant` pour `bond en avant`). Une voix off lirait l’erreur à haute voix : la correction du texte doit être décidée puis propagée aux segments de sous-titres, sinon l’audio et l’écran divergent.
 - **Aucune narration complète sans audition validée.** La règle héritée de `memory/2026-09-09/voice-edge-tts-rejected.md` reste active : produire un extrait représentatif (une ouverture **et** un passage chiffré), l’exposer dans le centre de résultats de `/tools`, attendre l’accord explicite de l’utilisateur. Les fichiers marqués `rejected` ou `interdit` ne doivent jamais être réutilisés, même s’ils sont techniquement corrects.
 - Le moteur TTS intégré au serveur de parole (`engine: "edge-tts"`, voix `fr-FR-RemyMultilingualNeural`, `VivienneMultilingualNeural`) passe par un service en ligne de Microsoft et impose des indices mot à mot ; `edge-tts` est gratuit mais dépend du réseau, et la voix `fr-FR-DeniseNeural` est bannie du projet.
+
+## Générer une narration Edge TTS dans Track Content Desktop
+
+Le module Voix natif utilise le runner fermé `tools/native-tts-runner.mjs` et le registre `audio.tts-preflight` / `audio.tts-generate`. Il impose d’abord une audition courte (1 500 caractères maximum) avec une ouverture et un second paragraphe contenant un nombre écrit en chiffres. L’utilisateur ouvre et écoute le MP3, puis valide explicitement la voix avant toute narration complète. Cette validation est liée au projet, à la voix, à la langue, au profil et aux réglages; changer un de ces paramètres exige une nouvelle audition. Prépare une demande JSON v1 conforme à `native/track-content-desktop/schemas/voice-tts-request.v1.schema.json` sous `%LOCALAPPDATA%/TrackContent/Desktop/agent-inputs/`. La demande contient `project_id`, `purpose` (`audition` ou `narration`), le texte (20 000 caractères maximum pour la narration), `language` (`auto`, `fr`, `en`, `es`, `it`, `de`, `pt`), `voice` (`male`, `female`, `henri`), `profile` (`natural`, `warm`, `clear`, `dynamic`) et les six valeurs `settings`.
+
+Le précontrôle vérifie le paquet `edge-tts`, demande à Edge TTS son catalogue de voix (sans transmettre le texte), puis vérifie FFmpeg, le bail `speech-inference` avec le verrou `voice-tts`, le projet natif et l’espace disque. Chaque génération produit une audition ou une narration à la fois, passe par `edge-tts-word-sync.py` (une nouvelle tentative maximum, uniquement si la connexion échoue avant le premier octet audio), valide le MP3 et exige un repère temporel par mot. Edge TTS reste le moteur par défaut; un échec réseau est affiché et ne déclenche aucun repli Kokoro. MP3, SRT et rapport sont enregistrés dans `Desktop/artifacts/voice/<empreinte-projet>/tts-<request_id>/` et leurs empreintes sont inscrites avec les opérations Desktop. `voice:tts` ne fait qu’afficher le plan depuis la CLI; avec `--input requestPath=... --input requestSha256=...`, il montre le plan lié à l’empreinte exacte. `audio.tts-generate` exige une confirmation Desktop à usage unique.
+
+Depuis le CLI natif, le précontrôle en lecture seule peut être lancé après avoir préparé une demande de script. Cette commande ne génère pas d’audio :
+
+```powershell
+$requestPath = "$env:LOCALAPPDATA\TrackContent\Desktop\agent-inputs\voice-tts.json"
+$requestSha256 = (Get-FileHash -LiteralPath $requestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+pnpm run voice:tts -- --input requestPath="$requestPath" --input requestSha256="$requestSha256"
+$json = @{
+  schema_version = 1
+  script_id = 'audio.tts-preflight'
+  project_id = '<projectId>'
+  inputs = @{ requestPath = $requestPath; requestSha256 = $requestSha256 }
+} | ConvertTo-Json -Depth 4
+[IO.File]::WriteAllText((Join-Path (Get-Location) 'voice-preflight.json'), $json, [Text.UTF8Encoding]::new($false))
+track-content-desktop.exe scripts plan .\voice-preflight.json
+track-content-desktop.exe scripts run .\voice-preflight.json
+```
+
+La génération passe par le module Voix de l’application Desktop : il prépare la demande et son empreinte, demande le précontrôle, puis exige l’audition écoutée et validée avant de confirmer une narration complète. Il enregistre ses sorties dans les résultats du projet natif. Le CLI refuse les actions qui rendent ou écrivent des médias.
 
 ## Préparer des auditions avec les voix de `/tools?tool=voice`
 
@@ -175,3 +297,49 @@ Leçons de la première production (à réutiliser) :
 - Les besoins RAM déclarés sont des estimations d’admission; aucun profil de pic mémoire n’a encore été mesuré sur les productions complètes. Réduire ou augmenter les estimations après profilage comparatif, sans annoncer un pic réel avant mesure.
 - Ne jamais écrire directement dans les JSON CapCut avec un script ad hoc; étendre l’exporteur protégé et mettre à jour ses consignes si un cas d’usage réutilisable manque.
 - Ne jamais utiliser le navigateur. Piloter les outils avec des scripts, API et CLI déjà installés.
+
+## HyperFrames dans Track Content Desktop
+
+Le module Desktop expose les commandes allowlistées `hyperframes.preflight` et `hyperframes.render`, avec les entrées fermées `projectId` et `quality` (`preview` ou `final`). Le rendu exige l’approbation dans la GUI, un bail partagé `heavy-render`, la composition locale et les dépendances embarquées. Le runner ne lance jamais `pnpm dlx`, ne télécharge pas Chrome et ne contacte aucun service cloud.
+
+La GUI peut copier une requête agent v1 prête à planifier. Les contrats sont [`hyperframes-request.v1.schema.json`](../../native/track-content-desktop/schemas/hyperframes-request.v1.schema.json) et [`hyperframes-response.v1.schema.json`](../../native/track-content-desktop/schemas/hyperframes-response.v1.schema.json); ils conservent la version, le `projectId` et la qualité choisie.
+
+La composition de référence livrée se trouve dans `native/track-content-desktop/resources/hyperframes-lab/`. Son manifeste de distribution requis est [`native/track-content-desktop/resources/runtime-requirements.json`](../../native/track-content-desktop/resources/runtime-requirements.json). L’installateur doit fournir HyperFrames `0.8.41`, Chrome Headless Shell et FFmpeg aux chemins indiqués par ce manifeste; en leur absence, le précontrôle renvoie les blocages sans commencer le rendu.
+
+Pour examiner les entrées déclarées ou préparer un contrôle depuis le gestionnaire d’agents :
+
+```powershell
+$projectId = "MY_PROJECT_ID"
+pnpm run hyperframes:desktop -- show hyperframes.preflight
+pnpm run hyperframes:desktop -- plan hyperframes.preflight --project-id $projectId --input projectId=$projectId --input quality=preview
+```
+
+Un plan CLI n’autorise pas le rendu. La GUI native conserve la décision humaine avant `hyperframes.render`; les reçus MP4, WebM et JSON sont vérifiés puis enregistrés dans Opérations et résultats.
+
+## Paroles et transcription dans Track Content Desktop
+
+Le module Desktop expose `speech.sources`, `speech.preflight` et `speech.analyze` dans le registre partagé. Il n’accepte que la vidéo explicitement choisie dans le brouillon CapCut déjà lié au projet Desktop, contrôle l’égalité exacte des titres, l’état de whisper.cpp/FFmpeg et l’espace de la bibliothèque utilisateur, puis demande une confirmation Desktop et un bail `heavy-render` + `capcut-write` avant l’analyse. Le moteur est le service local existant, démarré temporairement sur une adresse loopback dynamique; il ne lance pas un serveur de développement et ne modifie pas la timeline CapCut.
+
+Le résultat JSON et une copie locale de la source sont conservés sous `%LOCALAPPDATA%\TrackContent\Desktop\artifacts\speech\`. La copie de la source est vérifiée par rapport à l’empreinte fournie par l’analyse avant que l’écran natif charge les segments. Les commandes réutilisables sont référencées dans `package.json`, `tools/agent-script-registry.mjs` et `native/track-content-desktop/src/tool_catalog.rs`; `pnpm run speech:desktop -- show speech.preflight` permet d’inspecter leur contrat. Le portage de cette tranche n’inclut pas encore les modes CapCut « retirer/séparer » ni l’application à une copie CapCut.
+
+## Inspection Audacity dans Track Content Desktop
+
+Le module `audio` expose 13 actions natives : les neuf commandes de santé, inspection, liaison et surveillance, puis `audacity.run-files`, `audacity.run-approve`, `audacity.capcut-preflight` et `audacity.capcut-apply`. Une surveillance active lance au besoin un service loopback persistant, protégé par un jeton aléatoire conservé dans `%LOCALAPPDATA%/TrackContent/Desktop/services/audacity-pipeline.json`; le service s’arrête après la dernière surveillance quand aucun run n’est actif. Les actions de santé, inventaire, lecture des `.aup3`, consultation des sorties et préflight restent en lecture seule. Le préflight et l’enregistrement relisent le fichier et son empreinte, contrôlent le pipe Audacity et le titre exact du projet Desktop/CapCut, puis vérifient la piste choisie. `link-save`, `watch-start`, `watch-stop`, `run-approve` et `capcut-apply` exigent une approbation fraîche dans la GUI. La GUI valide les sorties dans `%LOCALAPPDATA%/TrackContent/Desktop`, calcule à nouveau taille et SHA-256, puis inscrit les opérations et artefacts dans SQLite; le remplacement d’une liaison demande sa confirmation et l’empreinte actuelle.
+
+Quand cette passerelle est appelée par Desktop, son registre de surveillance, ses exports et ses médias de run sont rangés dans `%LOCALAPPDATA%/TrackContent/Desktop/artifacts/audacity-pipeline`; le service web conserve `work/audacity-pipeline`.
+
+Dans la GUI, choisis l’action depuis le registre du module Audio. Après `audacity.projects`, copie le chemin et l’empreinte affichés pour renseigner l’inspection ou le préflight, puis indique l’identifiant et le nom exacts de la piste avant la liaison. L’alias `pnpm run audacity:desktop -- show audacity.projects` affiche le contrat CLI. `watch-start` surveille la piste déjà liée et conserve le snapshot de départ; `watch-status` expose les runs; `run-files` liste les fichiers de prise, rapports, variantes et transcription avec chemin, taille et SHA-256. Depuis le résultat, ouvre un fichier dans l’application Windows associée, copie son chemin ou son contenu texte, ou enregistre une copie. Écoute le fichier audio avant `run-approve`, qui enregistre la variante choisie et les décisions audio/transcription dans l’opération SQLite. `capcut-preflight` vérifie à nouveau le `draftId` actuellement lié et les titres exacts; `capcut-apply` refait ses gardes et ajoute les pistes avec sauvegarde, audit des miroirs et restauration en cas d’échec. L’écoute comparative intégrée, la reprise après interruption et l’essai d’écriture sur une copie réelle restent à valider.
+
+## Vectorize dans Track Content Desktop
+
+L’écran natif reprend uniquement une photo déjà présente dans le brouillon CapCut lié. Il expose les quatre profils, le prompt facultatif limité à 600 unités UTF-16, l’aperçu, le précontrôle des dépendances et de l’espace disque, la progression, les sorties SVG/MP4/rapport/neuf poses et leur copie depuis l’application. `vectorize.run` exige une confirmation Desktop fraîche et un bail partagé `heavy-render`; `vectorize.export` exige une confirmation distincte, CapCut fermé et le verrou `capcut-write`, puis s’appuie sur l’exporteur append-only existant.
+
+Les commandes sont référencées dans `package.json`, `tools/agent-script-registry.mjs` et `native/track-content-desktop/src/tool_catalog.rs`. Pour afficher les contrats depuis le terminal de développement :
+
+```powershell
+pnpm run vectorize:desktop -- show vectorize.preflight
+pnpm run vectorize:desktop -- show vectorize.run
+pnpm run vectorize:desktop -- show vectorize.export
+```
+
+  Le préflight n’installe rien. Dans Desktop, Python est résolu depuis `runtime/python/python.exe` (ou `TRACK_VECTORIZE_PYTHON` explicitement configuré), jamais depuis `.venv-video-tools` du dépôt; Node, FFmpeg et FFprobe viennent aussi du dossier `runtime` de l’installation. Le runtime doit déjà contenir VTracer et Pillow. La recette machine est décrite dans [`native/track-content-desktop/resources/vectorize-runtime-requirements.json`](../../native/track-content-desktop/resources/vectorize-runtime-requirements.json). Les dépendances ne sont pas encore embarquées dans un installateur Windows autonome; le traitement réel sur une copie et le parcours d’installation restent à valider.

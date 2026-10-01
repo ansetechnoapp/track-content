@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/dossier-response.v1.schema.json",
+  "title": "Track Content Desktop dossier read response v1",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["schema_version", "projects"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["folder_id", "title", "content_type"],
+            "properties": {
+              "folder_id": { "type": "string", "pattern": "^[0-9]{8,}$" },
+              "title": { "type": "string" },
+              "content_type": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["schema_version", "project", "documents", "prompts", "revisions", "users_sha256", "read_only"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "project": {
+          "type": "object",
+          "required": ["folder_id", "title", "content_type"],
+          "properties": {
+            "folder_id": { "type": "string", "pattern": "^[0-9]{8,}$" },
+            "title": { "type": "string" },
+            "content_type": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "documents": {
+          "type": "object",
+          "required": ["Info.md", "plan.md", "Prompts.md", "users.md"],
+          "properties": {
+            "Info.md": { "type": "string" },
+            "plan.md": { "type": "string" },
+            "Prompts.md": { "type": "string" },
+            "users.md": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "prompts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file_name", "title", "content", "is_scene"],
+            "properties": {
+              "file_name": { "type": "string" },
+              "title": { "type": "string" },
+              "content": { "type": "string" },
+              "is_scene": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source_fingerprint", "documents", "prompts"],
+            "properties": {
+              "source_fingerprint": { "type": "string", "pattern": "^[a-f0-9]{16}$" },
+              "documents": {
+                "type": "object",
+                "required": ["Info.md", "plan.md", "Prompts.md", "users.md"],
+                "properties": {
+                  "Info.md": { "type": "string" },
+                  "plan.md": { "type": "string" },
+                  "Prompts.md": { "type": "string" },
+                  "users.md": { "type": "string" }
+                },
+                "additionalProperties": false
+              },
+              "prompts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["file_name", "title", "content", "is_scene"],
+                  "properties": {
+                    "file_name": { "type": "string" },
+                    "title": { "type": "string" },
+                    "content": { "type": "string" },
+                    "is_scene": { "type": "boolean" }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "users_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "read_only": { "const": true }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

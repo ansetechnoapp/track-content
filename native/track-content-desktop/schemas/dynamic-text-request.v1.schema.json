@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/dynamic-text-request.v1.schema.json",
+  "title": "Track Content Desktop dynamic text request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_id",
+    "title",
+    "text",
+    "template_id",
+    "duration_seconds"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "project_id": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "text": { "type": "string", "maxLength": 5000 },
+    "template_id": {
+      "enum": [
+        "clean-captions",
+        "karaoke-highlight",
+        "hook-impact",
+        "keyword-punch",
+        "advice-card",
+        "cta-final"
+      ]
+    },
+    "duration_seconds": { "type": "integer", "minimum": 3, "maximum": 180 },
+    "accent_color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+    "show_progress": { "type": "boolean" }
+  }
+}

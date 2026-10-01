@@ -5,7 +5,7 @@ import path from "node:path";
 import { capcutRunning } from "./capcut-control-service.mjs";
 import { discoverCapcutProjects } from "./capcut-project-service.mjs";
 import { validateWordCues } from "./word-subtitles.mjs";
-import { getRunInternal, markRunCapcut, setRunCapcutState } from "./audacity-pipeline-service.mjs";
+import { audacityPipelineRoot, getRunInternal, markRunCapcut, setRunCapcutState } from "./audacity-pipeline-service.mjs";
 
 const capcutApplyLocks = new Map();
 
@@ -35,7 +35,7 @@ function withCapcutApplyLock(key, work) {
  * une restauration complète depuis la sauvegarde.
  */
 
-const BACKUP_ROOT = path.join(process.cwd(), "work", "audacity-capcut-backups");
+const BACKUP_ROOT = audacityCapcutBackupRoot();
 const TRACK_NAME_PREFIX = "TRACK CONTENT · VOIX · ";
 const TEXT_TRACK_PREFIX = "TRACK CONTENT · MOTS SYNCHRONISÉS · ";
 
@@ -402,8 +402,16 @@ export async function preflightAudacityCapcutApply({ runId, projectId, title, dr
   };
 }
 
+export function audacityCapcutBackupRoot({ pipelineRoot = audacityPipelineRoot() } = {}) {
+  return path.join(path.dirname(path.resolve(pipelineRoot)), "audacity-capcut-backups");
+}
+
+export function audacityCapcutRunDirectory(run, { pipelineRoot = audacityPipelineRoot() } = {}) {
+  return path.join(path.resolve(pipelineRoot), run.projectId, run.takeId, run.runId);
+}
+
 function runDirectoryFor(run) {
-  return path.join(process.cwd(), "work", "audacity-pipeline", run.projectId, run.takeId, run.runId);
+  return audacityCapcutRunDirectory(run);
 }
 
 async function applyUnlocked(plan) {

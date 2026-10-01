@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "vectorize",
+  "offlineAtRuntime": true,
+  "runtime": {
+    "python": "runtime/python/python.exe",
+    "pythonPackages": ["vtracer", "Pillow"],
+    "nodePackages": ["svgo", "@remotion/bundler", "@remotion/renderer"],
+    "ffmpeg": "runtime/ffmpeg.exe",
+    "ffprobe": "runtime/ffprobe.exe"
+  },
+  "engineFiles": [
+    "tools/vectorize_pipeline.py",
+    "tools/svg_to_json.py",
+    "tools/vectorize-service.mjs",
+    "tools/vectorize-render-job.mjs",
+    "remotion/vectorize-index.tsx"
+  ],
+  "policy": {
+    "downloadOnLaunch": false,
+    "pipInstallOnLaunch": false,
+    "telemetry": false,
+    "cloudRender": false
+  }
+}

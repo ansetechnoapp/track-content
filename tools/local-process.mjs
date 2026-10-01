@@ -1,12 +1,27 @@
 import { spawn } from "node:child_process";
+import { writeFile } from "node:fs/promises";
 import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 
 export const DEFAULT_COMMAND_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_STDOUT_BYTES = 100_000;
 const MAX_STDERR_BYTES = 20_000;
 
-export function terminateProcessTree(child) {
+export function terminateProcessTree(child, graceful = false) {
   if (!child || !child.pid) return;
+  if (graceful) {
+    const escalation = setTimeout(() => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      if (process.platform === "win32") {
+        const force = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+        force.unref();
+      } else {
+        child.kill("SIGKILL");
+      }
+    }, 30_000);
+    escalation.unref?.();
+    child.once("close", () => clearTimeout(escalation));
+    return;
+  }
   if (process.platform === "win32") {
     const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
       stdio: "ignore",
@@ -32,6 +47,7 @@ export function runLocalCommand(command, args, {
   maxStderrBytes = MAX_STDERR_BYTES,
   resources = { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: [] },
   additionalEnv = {},
+  gracefulCancel = false,
   waitTimeoutMs,
   onResourceWaiting,
   onResourceAcquired,
@@ -60,7 +76,14 @@ export function runLocalCommand(command, args, {
     const onAbort = () => {
       if (terminationError) return;
       terminationError = abortError(`${command} a été annulé.`, "ABORT_ERR");
-      terminateProcessTree(child);
+      const marker = String(additionalEnv.TRACK_AGENT_CANCEL_FILE || "").trim();
+      if (gracefulCancel && marker) {
+        void writeFile(marker, new Date().toISOString(), { flag: "w" })
+          .catch(() => undefined)
+          .finally(() => terminateProcessTree(child, true));
+      } else {
+        terminateProcessTree(child);
+      }
     };
 
     let child;

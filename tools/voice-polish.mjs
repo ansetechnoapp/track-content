@@ -42,6 +42,13 @@ function assertChoice(value, choices, label) {
   if (!choices.has(value)) throw new Error(`${label} invalide : ${value}. Valeurs acceptées : ${[...choices].join(", ")}.`);
 }
 
+function optionalToggle(value, label, defaultValue = false) {
+  if (value === undefined) return defaultValue;
+  if (value === true || value === "true" || value === "on") return true;
+  if (value === false || value === "false" || value === "off") return false;
+  throw new Error(`${label} doit valoir on/off ou true/false.`);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) { usage(); return; }
@@ -51,6 +58,8 @@ async function main() {
   const source = args["voice-source"] ?? "generated";
   const pace = args["voice-pace"] ?? "normal";
   const hum = args.hum ?? (source === "recorded" ? "auto" : "off");
+  const declip = optionalToggle(args.declip, "--declip");
+  const force = optionalToggle(args.force, "--force");
   assertChoice(source, VOICE_SOURCES, "--voice-source");
   assertChoice(pace, VOICE_PACES, "--voice-pace");
   assertChoice(hum, VOICE_HUMS, "--hum");
@@ -60,8 +69,8 @@ async function main() {
     source,
     pace,
     hum,
-    declip: Boolean(args.declip),
-    force: Boolean(args.force),
+    declip,
+    force,
     reportPath: args.report ? path.resolve(String(args.report)) : null,
   });
   console.log(`Voix traitée : ${report.output}`);

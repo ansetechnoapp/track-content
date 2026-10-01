@@ -2,6 +2,7 @@
 
 # dependencies
 /node_modules
+node_modules/
 /.pnp
 .pnp.*
 .yarn/*
@@ -46,9 +47,7 @@ yarn-error.log*
 /media/export/
 /models/
 /tools/whisper/
-/.venv-video-tools/
-/.venv-ina-speech/
-/.venv-otio/
+/.venv-*/
 /tools/__pycache__/
 /tests/__pycache__/
 *.tsbuildinfo
@@ -90,3 +89,11 @@ yarn-error.log*
 # audio files (keep source code repositories lightweight)
 *.wav
 *.mp3
+
+# Generated native desktop runtimes, packages, and rebuild stages
+/native/track-content-desktop/runtime/
+/native/track-content-desktop/runtime.staging-*/
+/native/track-content-desktop/runtime.backup-*/
+/native/track-content-desktop/dist/
+/native/track-content-desktop/dist-native-*/
+/native/track-content-desktop/**/*.zip

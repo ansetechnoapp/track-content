@@ -16,17 +16,23 @@ import { buildWordSrt, validateWordCues } from "./word-subtitles.mjs";
  * → job audio. Une seule prise est traitée à la fois par projet ; les
  * modifications rapides sont coalescées.
  *
- * Les fichiers restent dans work/audacity-pipeline/<projectId>/<takeId>/<runId>/
+ * Les fichiers restent dans le stockage de travail du produit courant :
+ * work/audacity-pipeline côté web, artifacts/audacity-pipeline sous Desktop.
  * Redux et l'interface ne reçoivent que des métadonnées sérialisables.
  */
 
-const ROOT = path.join(process.cwd(), "work", "audacity-pipeline");
+const DESKTOP_DATA_DIR = String(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR || "").trim();
+const ROOT = DESKTOP_DATA_DIR
+  ? path.join(path.resolve(DESKTOP_DATA_DIR), "artifacts", "audacity-pipeline")
+  : path.join(process.cwd(), "work", "audacity-pipeline");
 const REGISTRY_FILE = path.join(ROOT, "watchers.json");
 const SCAN_INTERVAL_MS = Number.parseInt(process.env.TRACK_AUDACITY_WATCH_MS || "4000", 10);
 const DEBOUNCE_MS = Number.parseInt(process.env.TRACK_AUDACITY_DEBOUNCE_MS || "4000", 10);
 const STABILITY_CHECKS = 2;
 const MAX_VARIANT_CONCURRENCY = 2;
 const MAX_DURATION_DELTA_MS = 50;
+
+export function audacityPipelineRoot() { return ROOT; }
 
 async function fingerprintFile(filePath) {
   const hash = createHash("sha256");
@@ -86,6 +92,7 @@ const watchers = new Map();
 const runs = new Map();
 const busyProjects = new Set();
 let registryLoaded = false;
+let registryLoading = null;
 let watcherTimer = null;
 let scanPromise = null;
 
@@ -185,45 +192,80 @@ async function persistWatchers() {
 
 async function loadRegistry() {
   if (registryLoaded) return;
-  registryLoaded = true;
-  const saved = await readJson(REGISTRY_FILE);
-  for (const value of (Array.isArray(saved?.watchers) ? saved.watchers : [])) {
-    if (!value?.projectId) continue;
-    watchers.set(value.projectId, { ...value, stableCount: 0, pendingFingerprint: "" });
-  }
-  const runsRoot = ROOT;
-  let entries = [];
-  try { entries = await readdir(runsRoot, { withFileTypes: true }); } catch { entries = []; }
-  for (const projectEntry of entries.filter((item) => item.isDirectory())) {
-    const takesRoot = path.join(runsRoot, projectEntry.name);
-    let takeEntries = [];
-    try { takeEntries = await readdir(takesRoot, { withFileTypes: true }); } catch { continue; }
-    for (const takeEntry of takeEntries.filter((item) => item.isDirectory())) {
-      const runRoot = path.join(takesRoot, takeEntry.name);
-      let runEntries = [];
-      try { runEntries = await readdir(runRoot, { withFileTypes: true }); } catch { continue; }
-      for (const runEntry of runEntries.filter((item) => item.isDirectory())) {
-        const run = await readJson(path.join(runRoot, runEntry.name, "run.json"));
-        if (run?.runId) {
-          const restored = { ...run, variants: Array.isArray(run.variants) ? run.variants : [] };
-          // Un run interrompu en cours de traitement repasse en échec explicite.
-          if (!["awaiting-validation", "verified", "failed", "approved"].includes(restored.state)) {
-            restored.state = "failed";
-            restored.error = restored.error || "Le traitement local a été interrompu (redémarrage du service).";
+  if (registryLoading) return registryLoading;
+  registryLoading = (async () => {
+    const saved = await readJson(REGISTRY_FILE);
+    for (const value of (Array.isArray(saved?.watchers) ? saved.watchers : [])) {
+      if (!value?.projectId) continue;
+      watchers.set(value.projectId, { ...value, stableCount: 0, pendingFingerprint: "" });
+    }
+    const runsRoot = ROOT;
+    let entries = [];
+    try { entries = await readdir(runsRoot, { withFileTypes: true }); } catch { entries = []; }
+    for (const projectEntry of entries.filter((item) => item.isDirectory())) {
+      const takesRoot = path.join(runsRoot, projectEntry.name);
+      let takeEntries = [];
+      try { takeEntries = await readdir(takesRoot, { withFileTypes: true }); } catch { continue; }
+      for (const takeEntry of takeEntries.filter((item) => item.isDirectory())) {
+        const runRoot = path.join(takesRoot, takeEntry.name);
+        let runEntries = [];
+        try { runEntries = await readdir(runRoot, { withFileTypes: true }); } catch { continue; }
+        for (const runEntry of runEntries.filter((item) => item.isDirectory())) {
+          const run = await readJson(path.join(runRoot, runEntry.name, "run.json"));
+          if (run?.runId) {
+            const restored = { ...run, variants: Array.isArray(run.variants) ? run.variants : [] };
+            // Un run interrompu en cours de traitement repasse en échec explicite.
+            if (!["awaiting-validation", "verified", "failed", "approved"].includes(restored.state)) {
+              restored.state = "failed";
+              restored.error = restored.error || "Le traitement local a été interrompu (redémarrage du service).";
+            }
+            runs.set(restored.runId, restored);
           }
-          runs.set(restored.runId, restored);
         }
       }
     }
-  }
+    registryLoaded = true;
+  })();
+  try { await registryLoading; }
+  finally { registryLoading = null; }
 }
 
-export async function hydrateAudacityPipeline() {
+export async function hydrateAudacityPipeline({ startWatcher = true } = {}) {
   await loadRegistry();
-  if (!watcherTimer) {
+  if (startWatcher && !watcherTimer) {
     watcherTimer = setInterval(() => { void scanAllWatchers(); }, SCAN_INTERVAL_MS);
     watcherTimer.unref?.();
   }
+}
+
+export async function setAudacityWatcherEnabled(projectId, enabled) {
+  await loadRegistry();
+  const watcher = watchers.get(String(projectId || ""));
+  if (!watcher) throw new Error("Aucune surveillance Audacity n’est configurée pour ce projet Desktop.");
+  watcher.watcherEnabled = Boolean(enabled);
+  watcher.pendingFingerprint = "";
+  watcher.stableCount = 0;
+  watcher.state = watcher.watcherEnabled ? "idle" : "paused";
+  watcher.updatedAt = now();
+  watcher.lastError = "";
+  await persistWatchers();
+  emitState(watcher.projectId, { type: "watcher-state", state: watcher.state });
+  return publicWatcher(watcher);
+}
+
+export async function audacityPipelineSnapshot() {
+  await loadRegistry();
+  return {
+    watchers: [...watchers.values()].map(publicWatcher),
+    runs: listAudacityRuns(""),
+    activeRunIds: [...runs.values()].filter((run) => ["exporting", "analyzing", "processing-variants", "transcribing", "writing-capcut"].includes(run.state)).map((run) => run.runId),
+  };
+}
+
+export function stopAudacityWatcherLoop() {
+  if (!watcherTimer) return;
+  clearInterval(watcherTimer);
+  watcherTimer = null;
 }
 
 export async function configureAudacityWatcher(input) {
@@ -264,7 +306,7 @@ export async function configureAudacityWatcher(input) {
     lastTakeId: previous?.lastTakeId || "",
     pendingFingerprint: "",
     stableCount: 0,
-    snapshot: input?.snapshot || previous?.snapshot || null,
+    snapshot: input?.snapshot || previous?.snapshot || createInitialTrackSnapshot(info.tracks, selectedTrack, fingerprint),
     updatedAt: now(),
   };
   watchers.set(projectId, watcher);
@@ -314,6 +356,20 @@ function trackSnapshotKey(tracks, selectedTrackId, selectedTrackName) {
     || null;
   if (!selected) return null;
   return createHash("sha256").update(JSON.stringify({ trackId: selected.trackId, name: selected.name, start: selected.startSeconds, end: selected.endSeconds })).digest("hex");
+}
+
+export function createInitialTrackSnapshot(tracks, selectedTrack, fingerprint, capturedAt = now()) {
+  if (!selectedTrack || !String(selectedTrack.trackId || "") || !Array.isArray(tracks)) {
+    throw new Error("Une piste Audacity sélectionnée est requise pour initialiser le snapshot.");
+  }
+  return {
+    fingerprint,
+    selectedTrackId: String(selectedTrack.trackId),
+    selectedTrackName: String(selectedTrack.name || ""),
+    selectedTrackEndSeconds: Number(selectedTrack.endSeconds ?? -1),
+    snapshotKey: trackSnapshotKey(tracks, String(selectedTrack.trackId), String(selectedTrack.name || "")),
+    capturedAt,
+  };
 }
 
 /** Détection d'une nouvelle prise : la fin de la piste sélectionnée a avancé. */
@@ -801,6 +857,12 @@ function resolveRunFile(run, kind) {
   const directory = runRoot(run);
   if (kind === "manifest") return { file: path.join(directory, "manifeste.json"), name: "manifeste.json", mime: "application/json" };
   if (kind === "report") return { file: path.join(directory, run.variants[0]?.reportFile || "rapport-naturelle.json"), name: "rapport.json", mime: "application/json" };
+  const reportMatch = /^report-([a-z]+)$/.exec(String(kind));
+  if (reportMatch) {
+    const variant = run.variants.find((item) => item.profile === reportMatch[1]);
+    if (!variant?.reportFile) return null;
+    return { file: path.join(directory, variant.reportFile), name: variant.reportFile, mime: "application/json" };
+  }
   if (kind === "srt") return { file: path.join(directory, "transcription.srt"), name: "transcription-mot-par-mot.srt", mime: "application/x-subrip" };
   if (kind === "cues") return { file: path.join(directory, "word-cues.json"), name: "word-cues.json", mime: "application/json" };
   if (kind === "source") return { file: path.join(directory, "prise-source.wav"), name: "prise-source.wav", mime: "audio/wav" };
@@ -826,6 +888,12 @@ export async function listAudacityRunFiles(runId) {
   const run = runs.get(String(runId || ""));
   if (!run) return null;
   const files = [{ kind: "source", name: "prise-source.wav" }, { kind: "manifest", name: "manifeste.json" }];
+  if (run.variants.some((variant) => variant.reportFile)) {
+    files.push({ kind: "report", name: "rapport-audio.json" });
+    for (const variant of run.variants) {
+      if (variant.reportFile && variant !== run.variants[0]) files.push({ kind: `report-${variant.profile}`, name: variant.reportFile });
+    }
+  }
   for (const variant of run.variants) files.push({ kind: `audio-${variant.profile}`, name: variant.fileName });
   if (run.transcription) {
     files.push({ kind: "srt", name: "transcription-mot-par-mot.srt" });

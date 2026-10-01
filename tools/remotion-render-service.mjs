@@ -9,12 +9,16 @@ import { spawnSync } from "node:child_process";
 import ffmpegStatic from "ffmpeg-static";
 import { isAllowedOrigin, localCorsHeaders } from "./local-security.mjs";
 import { withResourceLease } from "./resource-scheduler.mjs";
+import { resolveRemotionBrowserOptions } from "./remotion-runtime.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const ENTRY_POINT = path.join(PROJECT_ROOT, "remotion", "index.ts");
-const RENDER_ROOT = path.join(PROJECT_ROOT, "work", "motion-renders");
-const MEDIA_ROOT = path.join(PROJECT_ROOT, "work", "motion-media");
-const MOTION_LOG_PATH = path.join(PROJECT_ROOT, "work", "motion-render.log");
+const LOCAL_WORK_ROOT = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
+  ? path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR)
+  : path.join(PROJECT_ROOT, "work");
+const RENDER_ROOT = path.join(LOCAL_WORK_ROOT, "motion-renders");
+const MEDIA_ROOT = path.join(LOCAL_WORK_ROOT, "motion-media");
+const MOTION_LOG_PATH = path.join(LOCAL_WORK_ROOT, "motion-render.log");
 const MAX_BODY_BYTES = 48 * 1024 * 1024;
 const MAX_MEDIA_BINARY_BYTES = 10 * 1024 * 1024;
 // 10 Mo binaires deviennent environ 13,4 Mo en base64 ; la requête JSON
@@ -428,6 +432,20 @@ function renderMetaPath(renderId) {
   return path.join(RENDER_ROOT, `${renderId}.json`);
 }
 
+export function getMotionRenderPath(renderId) {
+  if (!/^dynamic-text-\d+-[a-f0-9]{8}$/.test(String(renderId || ""))) {
+    throw new Error("Identifiant de rendu Texte dynamique invalide.");
+  }
+  return path.join(RENDER_ROOT, `${renderId}.mp4`);
+}
+
+export function getMotionRenderMetadataPath(renderId) {
+  if (!/^dynamic-text-\d+-[a-f0-9]{8}$/.test(String(renderId || ""))) {
+    throw new Error("Identifiant de rendu Texte dynamique invalide.");
+  }
+  return renderMetaPath(renderId);
+}
+
 function decodeMediaDataUrl(value) {
   const match = /^data:(image\/(?:png|jpeg|jpg|webp)|video\/(?:mp4|webm)|audio\/(?:mpeg|wav|x-wav|ogg|aac|mp4|x-m4a));base64,([a-z0-9+/=\r\n]+)$/i.exec(value);
   if (!match) throw Object.assign(new Error("Format média non pris en charge. Utilisez PNG, JPEG, WebP, MP4, WebM ou audio MP3/WAV/M4A."), { statusCode: 400 });
@@ -536,8 +554,9 @@ export async function renderVisualStoryRequest(request) {
     await writeMotionLog("started", { requestId, renderId, projectIdHash: projectHash(projectId), imageMode: draft.imageMode, imageCount: draft.slots.length, durationSeconds: draft.durationSeconds, quality });
     const serveUrl = await getServeUrl();
     const inputProps = { draft, template, mediaBaseUrl: `http://127.0.0.1:8788/api/motion/media?projectId=${encodeURIComponent(projectId)}` };
-    const composition = await selectComposition({ serveUrl, id: "TemplateVideo", inputProps });
-    await withResourceLease(MOTION_RENDER_RESOURCES, () => renderMedia({ composition, serveUrl, codec: "h264", outputLocation: outputPath, inputProps, scale, overwrite: true, concurrency: MOTION_RENDER_CONCURRENCY, chromiumOptions: { gl: "angle" }, videoBitrate: quality === "preview" ? "4M" : "10M" }));
+    const browserOptions = resolveRemotionBrowserOptions();
+    const composition = await selectComposition({ serveUrl, id: "TemplateVideo", inputProps, ...browserOptions });
+    await withResourceLease(MOTION_RENDER_RESOURCES, () => renderMedia({ composition, serveUrl, codec: "h264", outputLocation: outputPath, inputProps, scale, overwrite: true, concurrency: MOTION_RENDER_CONCURRENCY, chromiumOptions: { gl: "angle" }, videoBitrate: quality === "preview" ? "4M" : "10M", ...browserOptions }));
     validateOutput(outputPath, width, height, draft.durationSeconds);
     const info = await stat(outputPath);
     const safeTitle = draft.title.replace(/[^a-z0-9-_]+/gi, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "track-video";
@@ -595,8 +614,9 @@ export async function renderDynamicTextRequest(request) {
     await writeMotionLog("started", { requestId, tool: "dynamic-text", renderId, projectIdHash: projectHash(projectId), wordCount: draft.cues.length, durationSeconds: draft.durationSeconds, quality });
     const serveUrl = await getServeUrl();
     const inputProps = { draft, template };
-    const composition = await selectComposition({ serveUrl, id: "DynamicText", inputProps });
-    await withResourceLease(MOTION_RENDER_RESOURCES, () => renderMedia({ composition, serveUrl, codec: "h264", outputLocation: outputPath, inputProps, scale, overwrite: true, concurrency: MOTION_RENDER_CONCURRENCY, chromiumOptions: { gl: "angle" }, videoBitrate: quality === "preview" ? "4M" : "10M" }));
+    const browserOptions = resolveRemotionBrowserOptions();
+    const composition = await selectComposition({ serveUrl, id: "DynamicText", inputProps, ...browserOptions });
+    await withResourceLease(MOTION_RENDER_RESOURCES, () => renderMedia({ composition, serveUrl, codec: "h264", outputLocation: outputPath, inputProps, scale, overwrite: true, concurrency: MOTION_RENDER_CONCURRENCY, chromiumOptions: { gl: "angle" }, videoBitrate: quality === "preview" ? "4M" : "10M", ...browserOptions }));
     validateOutput(outputPath, width, height, draft.durationSeconds);
     const info = await stat(outputPath);
     const safeTitle = draft.title.replace(/[^a-z0-9-_]+/gi, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "texte-dynamique";
@@ -653,8 +673,9 @@ export async function renderQuizVideoRequest(request) {
     await writeMotionLog("started", { requestId, tool: "quiz-video", renderId, projectIdHash: projectHash(projectId), templateId: template.id, durationSeconds: draft.durationSeconds, keyframeCount: 9, quality });
     const serveUrl = await getServeUrl();
     const inputProps = { draft, template };
-    const composition = await selectComposition({ serveUrl, id: "QuizVideo", inputProps });
-    await withResourceLease(MOTION_RENDER_RESOURCES, () => renderMedia({ composition, serveUrl, codec: "h264", outputLocation: outputPath, inputProps, scale, overwrite: true, concurrency: MOTION_RENDER_CONCURRENCY, chromiumOptions: { gl: "angle" }, videoBitrate: quality === "preview" ? "4M" : "10M" }));
+    const browserOptions = resolveRemotionBrowserOptions();
+    const composition = await selectComposition({ serveUrl, id: "QuizVideo", inputProps, ...browserOptions });
+    await withResourceLease(MOTION_RENDER_RESOURCES, () => renderMedia({ composition, serveUrl, codec: "h264", outputLocation: outputPath, inputProps, scale, overwrite: true, concurrency: MOTION_RENDER_CONCURRENCY, chromiumOptions: { gl: "angle" }, videoBitrate: quality === "preview" ? "4M" : "10M", ...browserOptions }));
     validateOutput(outputPath, width, height, draft.durationSeconds);
     const info = await stat(outputPath);
     const safeTitle = draft.title.replace(/[^a-z0-9-_]+/gi, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "quiz-video";

@@ -43,13 +43,21 @@ function parseArguments(argv) {
 
 async function run() {
   const options = parseArguments(process.argv.slice(2));
-  const targetRoot = await realpath(path.resolve(REPOSITORY_ROOT, "native/track-content-desktop/target"));
   options.binary = await realpath(options.binary);
+  const installedBinary = path.resolve(REPOSITORY_ROOT, "native/track-content-desktop/track-content-desktop.exe");
+  if (options.binary === installedBinary) {
+    return runWithLease(options);
+  }
+  const targetRoot = await realpath(path.resolve(REPOSITORY_ROOT, "native/track-content-desktop/target"));
   const relativeBinary = path.relative(targetRoot, options.binary);
   const expectedName = process.platform === "win32" ? "track-content-desktop.exe" : "track-content-desktop";
   if (path.basename(options.binary) !== expectedName || !relativeBinary || relativeBinary.startsWith(`..${path.sep}`) || path.isAbsolute(relativeBinary)) {
-    throw new Error("Le superviseur n’accepte que le binaire Track Content construit sous native/track-content-desktop/target.");
+    throw new Error("Le superviseur n’accepte que le binaire Track Content installé à côté de lui ou construit sous native/track-content-desktop/target.");
   }
+  return runWithLease(options);
+}
+
+async function runWithLease(options) {
   await withResourceLease({
     profile: "native-read-checks",
     memoryMiB: options.memoryMiB,

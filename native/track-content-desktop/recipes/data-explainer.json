@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "id": "data-explainer",
-  "version": 2,
+  "version": 3,
   "title": "Explication de données",
   "content_family": "Explication / décryptage / classement",
   "production_approach": "Données fournies + graphiques calculés par script",
@@ -45,7 +45,7 @@
       "id": "prepare-visuals",
       "title": "Préparer les graphiques et cartes de chiffres",
       "executor": "agent_plan",
-      "output_contract": "production_plan_v1",
+      "output_contract": "production_plan_v2",
       "depends_on": [
         "classify-brief",
         "inspect-data"

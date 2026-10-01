@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "hyperframes",
+  "offlineAtRuntime": true,
+  "runtime": {
+    "node": "runtime/node.exe",
+    "bun": "runtime/bun.exe",
+    "hyperframesPackage": "runtime/hyperframes/node_modules/hyperframes",
+    "hyperframesVersion": "0.8.41",
+    "hyperframesEntry": "runtime/hyperframes/node_modules/hyperframes/bin/hyperframes.mjs",
+    "offlineFontPatch": "TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1",
+    "chromiumHeadlessShell": "runtime/hyperframes/chrome/chrome-headless-shell.exe",
+    "remotionBrowserEnvironmentVariable": "TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH",
+    "ffmpeg": "runtime/ffmpeg.exe",
+    "h264SoftwareEncoders": ["libopenh264", "libx264"]
+  },
+  "assets": [
+    "hyperframes-lab/index.html",
+    "hyperframes-lab/hyperframes.json",
+    "hyperframes-lab/meta.json",
+    "hyperframes-lab/vendor/gsap.min.js",
+    "hyperframes-lab/vendor/GSAP-LICENSE.txt"
+  ],
+  "policy": {
+    "downloadOnLaunch": false,
+    "telemetry": false,
+    "cloudRender": false
+  }
+}

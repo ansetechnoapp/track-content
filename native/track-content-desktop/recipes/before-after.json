@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "id": "before-after",
-  "version": 2,
+  "version": 3,
   "title": "Transformation avant / après",
   "content_family": "Transformation / avant-après",
   "production_approach": "Sources réelles des étapes + comparaison visuelle",
@@ -46,7 +46,7 @@
       "id": "build-sequence",
       "title": "Ordonner la transformation et définir la comparaison",
       "executor": "agent_plan",
-      "output_contract": "production_plan_v1",
+      "output_contract": "production_plan_v2",
       "depends_on": [
         "classify-brief",
         "inventory-media"

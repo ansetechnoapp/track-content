@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/motion-export-request.v1.schema.json",
+  "title": "Track Content Desktop Motion export request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "expected_revision", "snapshot"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "project_id": { "type": "string", "minLength": 1 },
+    "expected_revision": { "type": "integer", "minimum": 1 },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "project_id", "selected_key", "montage", "format", "active_view", "drafts"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "project_id": { "type": "string", "minLength": 1 },
+        "selected_key": { "type": "string", "minLength": 1 },
+        "montage": { "type": "array", "maxItems": 100, "items": { "type": "string", "minLength": 1 } },
+        "format": { "enum": ["16:9", "1:1", "9:16"] },
+        "active_view": { "enum": ["editor", "montage"] },
+        "drafts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["values", "duration", "style_variant", "palette_index", "font", "background_mode", "background_color", "accent_color", "secondary_color", "animation_mode", "intensity", "transparent"],
+            "properties": {
+              "values": { "type": "object", "additionalProperties": { "type": "string", "maxLength": 2000 } },
+              "duration": { "type": "number", "minimum": 1, "maximum": 8 },
+              "style_variant": { "type": "integer", "minimum": 1, "maximum": 6 },
+              "palette_index": { "type": "integer", "minimum": 0, "maximum": 4 },
+              "font": { "enum": ["Space Grotesk", "Sora", "Manrope", "Archivo", "Anton", "Bricolage Grotesque"] },
+              "background_mode": { "enum": ["gradient", "solid", "transparent"] },
+              "background_color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+              "accent_color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+              "secondary_color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+              "animation_mode": { "enum": ["smooth", "spring", "snappy", "glitch", "reveal"] },
+              "intensity": { "type": "integer", "minimum": 10, "maximum": 100 },
+              "transparent": { "type": "boolean" },
+              "image": { "$ref": "#/$defs/asset" },
+              "video": { "$ref": "#/$defs/asset" },
+              "audio": { "$ref": "#/$defs/asset" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["storage_ref", "name", "sha256", "size_bytes"],
+      "properties": {
+        "storage_ref": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+        "size_bytes": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

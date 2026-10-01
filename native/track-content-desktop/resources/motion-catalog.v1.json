@@ -1,0 +1,459 @@
+{
+  "schema_version": 1,
+  "source": "app/components/motion-studio.tsx",
+  "sequences": [
+    {
+      "key": "house-5s-pro",
+      "title": "Maison · 5 s pro",
+      "family": "Templates pro",
+      "duration": 5,
+      "description": "Maison, personnage et texte cinétique sur une trajectoire de 5 secondes."
+    },
+    {
+      "key": "intro",
+      "title": "Intro titre",
+      "family": "Intros",
+      "duration": 3.2,
+      "description": "Faire apparaître un titre fort."
+    },
+    {
+      "key": "logo-sting",
+      "title": "Logo sting",
+      "family": "Intros",
+      "duration": 2.8,
+      "description": "Révéler un logo avec impact."
+    },
+    {
+      "key": "hook",
+      "title": "Hook d'ouverture",
+      "family": "Intros",
+      "duration": 3.5,
+      "description": "Accroche courte pour les premières secondes."
+    },
+    {
+      "key": "credits",
+      "title": "Générique",
+      "family": "Intros",
+      "duration": 4.2,
+      "description": "Une signature de fin personnalisable."
+    },
+    {
+      "key": "countdown",
+      "title": "Compteur 3-2-1",
+      "family": "Structure",
+      "duration": 3.2,
+      "description": "Créer une attente avant la révélation."
+    },
+    {
+      "key": "chapter",
+      "title": "Chapitre",
+      "family": "Structure",
+      "duration": 3.8,
+      "description": "Présenter un nouveau chapitre."
+    },
+    {
+      "key": "animated-stat",
+      "title": "Stat animée",
+      "family": "Structure",
+      "duration": 3.5,
+      "description": "Mettre un chiffre en mouvement."
+    },
+    {
+      "key": "separator",
+      "title": "Séparateur animé",
+      "family": "Structure",
+      "duration": 2.2,
+      "description": "Respirer entre deux séquences."
+    },
+    {
+      "key": "journey",
+      "title": "Le parcours",
+      "family": "Structure",
+      "duration": 4.5,
+      "description": "Montrer les étapes d'une progression."
+    },
+    {
+      "key": "kinetic",
+      "title": "Texte cinétique",
+      "family": "Texte",
+      "duration": 3.5,
+      "description": "Donner du rythme à une phrase."
+    },
+    {
+      "key": "quote",
+      "title": "Citation",
+      "family": "Texte",
+      "duration": 4.2,
+      "description": "Mettre une phrase en scène."
+    },
+    {
+      "key": "highlight",
+      "title": "Mots surlignés",
+      "family": "Texte",
+      "duration": 3.2,
+      "description": "Accentuer les mots importants."
+    },
+    {
+      "key": "typewriter",
+      "title": "Machine à écrire",
+      "family": "Texte",
+      "duration": 4.8,
+      "description": "Révéler le texte caractère par caractère."
+    },
+    {
+      "key": "impact",
+      "title": "Mots percutants",
+      "family": "Texte",
+      "duration": 2.8,
+      "description": "Une suite de mots qui frappe."
+    },
+    {
+      "key": "stacked",
+      "title": "Mots empilés",
+      "family": "Texte",
+      "duration": 3.8,
+      "description": "Composer un bloc typographique."
+    },
+    {
+      "key": "rotating",
+      "title": "Mot rotatif",
+      "family": "Texte",
+      "duration": 3.2,
+      "description": "Faire pivoter un mot-clé."
+    },
+    {
+      "key": "lower-third",
+      "title": "Lower third",
+      "family": "Overlays",
+      "duration": 3.8,
+      "description": "Identifier une personne ou une source."
+    },
+    {
+      "key": "subscribe",
+      "title": "CTA abonnement",
+      "family": "Overlays",
+      "duration": 3.6,
+      "description": "Ajouter un appel à l'action."
+    },
+    {
+      "key": "wipe",
+      "title": "Wipe",
+      "family": "Transitions",
+      "duration": 1.2,
+      "description": "Balayer l'écran avec une couleur."
+    },
+    {
+      "key": "zoom-punch",
+      "title": "Zoom punch",
+      "family": "Transitions",
+      "duration": 1.5,
+      "description": "Une transition courte et énergique."
+    },
+    {
+      "key": "glitch-cut",
+      "title": "Glitch cut",
+      "family": "Transitions",
+      "duration": 1.4,
+      "description": "Couper avec une distorsion numérique."
+    },
+    {
+      "key": "circle-wipe",
+      "title": "Cercle wipe",
+      "family": "Transitions",
+      "duration": 1.5,
+      "description": "Ouvrir la scène depuis un cercle."
+    },
+    {
+      "key": "vertical-blinds",
+      "title": "Stores verticaux",
+      "family": "Transitions",
+      "duration": 1.8,
+      "description": "Découper l'entrée en bandes."
+    },
+    {
+      "key": "card-neon",
+      "title": "Carte animée · néon",
+      "family": "Cartes",
+      "duration": 4.1,
+      "description": "Une carte avec profondeur et lueur."
+    },
+    {
+      "key": "card-soft",
+      "title": "Carte animée · soft",
+      "family": "Cartes",
+      "duration": 4.1,
+      "description": "Une carte claire et lisible."
+    },
+    {
+      "key": "steps",
+      "title": "Étapes / Process",
+      "family": "Explications",
+      "duration": 4.5,
+      "description": "Expliquer un processus en étapes."
+    },
+    {
+      "key": "steps-timeline",
+      "title": "Étapes / Process · timeline",
+      "family": "Explications",
+      "duration": 4.8,
+      "description": "Relier des étapes sur une ligne."
+    },
+    {
+      "key": "revealed-list",
+      "title": "Liste révélée",
+      "family": "Explications",
+      "duration": 4.2,
+      "description": "Révéler chaque élément l'un après l'autre."
+    },
+    {
+      "key": "checklist",
+      "title": "Checklist",
+      "family": "Explications",
+      "duration": 4.4,
+      "description": "Valider visuellement une liste."
+    },
+    {
+      "key": "quiz",
+      "title": "Quiz",
+      "family": "Explications",
+      "duration": 4.2,
+      "description": "Poser une question au spectateur."
+    },
+    {
+      "key": "callout",
+      "title": "Flèche / Callout",
+      "family": "Explications",
+      "duration": 3.8,
+      "description": "Pointer un élément important."
+    },
+    {
+      "key": "image-markers",
+      "title": "Image avec repères",
+      "family": "Explications",
+      "duration": 4.8,
+      "description": "Annoter une image avec plusieurs repères."
+    },
+    {
+      "key": "before-after",
+      "title": "Avant / Après image",
+      "family": "Explications",
+      "duration": 4.8,
+      "description": "Comparer deux états d'une image."
+    },
+    {
+      "key": "versus",
+      "title": "Versus A / B",
+      "family": "Data",
+      "duration": 4.2,
+      "description": "Comparer deux options."
+    },
+    {
+      "key": "versus-split",
+      "title": "Versus A / B · split",
+      "family": "Data",
+      "duration": 4.2,
+      "description": "Comparer deux options en écran partagé."
+    },
+    {
+      "key": "bar-chart",
+      "title": "Graphique en barres",
+      "family": "Data",
+      "duration": 4.8,
+      "description": "Faire monter des barres de données."
+    },
+    {
+      "key": "line-chart",
+      "title": "Courbe animée",
+      "family": "Data",
+      "duration": 4.8,
+      "description": "Dessiner une tendance dans le temps."
+    },
+    {
+      "key": "stats-chain",
+      "title": "Stats enchaînées",
+      "family": "Data",
+      "duration": 4.5,
+      "description": "Enchaîner plusieurs chiffres clés."
+    },
+    {
+      "key": "agenda",
+      "title": "Sommaire animé",
+      "family": "Outils créateur",
+      "duration": 4.5,
+      "description": "Présenter le plan de la vidéo."
+    },
+    {
+      "key": "retention",
+      "title": "Barre de rétention",
+      "family": "Outils créateur",
+      "duration": 4.2,
+      "description": "Montrer un objectif de rétention."
+    },
+    {
+      "key": "subscribe-reminder",
+      "title": "Rappel d'abonnement",
+      "family": "Outils créateur",
+      "duration": 3.6,
+      "description": "Rappeler l'abonnement sans casser le rythme."
+    },
+    {
+      "key": "drumroll",
+      "title": "Drumroll / Révélation",
+      "family": "Outils créateur",
+      "duration": 4.2,
+      "description": "Installer un suspense avant un résultat."
+    },
+    {
+      "key": "suspense",
+      "title": "Compte à rebours suspense",
+      "family": "Outils créateur",
+      "duration": 4.2,
+      "description": "Faire patienter jusqu'à la révélation."
+    },
+    {
+      "key": "notification-youtube",
+      "title": "Notification · YouTube",
+      "family": "Outils créateur",
+      "duration": 3.2,
+      "description": "Créer une notification de chaîne."
+    },
+    {
+      "key": "notification-instagram",
+      "title": "Notification · Instagram",
+      "family": "Outils créateur",
+      "duration": 3.2,
+      "description": "Créer une notification sociale."
+    },
+    {
+      "key": "notification-tiktok",
+      "title": "Notification · TikTok",
+      "family": "Outils créateur",
+      "duration": 3.2,
+      "description": "Créer une notification verticale."
+    },
+    {
+      "key": "notification-x",
+      "title": "Notification · X",
+      "family": "Outils créateur",
+      "duration": 3.2,
+      "description": "Créer une notification de post."
+    },
+    {
+      "key": "followers",
+      "title": "Compteur abonnés",
+      "family": "Outils créateur",
+      "duration": 4.5,
+      "description": "Faire progresser un compteur d'abonnés."
+    },
+    {
+      "key": "goal",
+      "title": "Jauge objectif",
+      "family": "Outils créateur",
+      "duration": 4.5,
+      "description": "Visualiser la progression vers un objectif."
+    },
+    {
+      "key": "audience-question",
+      "title": "Question à l'audience",
+      "family": "Outils créateur",
+      "duration": 4.1,
+      "description": "Inviter les spectateurs à répondre."
+    },
+    {
+      "key": "testimonial",
+      "title": "Carte témoignage · étoiles",
+      "family": "Bonus",
+      "duration": 4.8,
+      "description": "Présenter un témoignage et sa note."
+    },
+    {
+      "key": "split-image-text",
+      "title": "Split image / texte",
+      "family": "Bonus",
+      "duration": 5.2,
+      "description": "Associer une image à un texte avec zoom lent."
+    }
+  ],
+  "palettes": [
+    {
+      "name": "Spectrum",
+      "background": "#080a12",
+      "colors": [
+        "#ff385c",
+        "#ff8a00",
+        "#ffd166",
+        "#00d4ff",
+        "#7b61ff"
+      ]
+    },
+    {
+      "name": "Aurora",
+      "background": "#071315",
+      "colors": [
+        "#c9f467",
+        "#19d3ae",
+        "#2f80ed",
+        "#c084fc",
+        "#f9a8d4"
+      ]
+    },
+    {
+      "name": "Midnight",
+      "background": "#080b18",
+      "colors": [
+        "#6d5dfc",
+        "#3897ff",
+        "#57d9ff",
+        "#f472b6",
+        "#f8fafc"
+      ]
+    },
+    {
+      "name": "Ember",
+      "background": "#160b08",
+      "colors": [
+        "#ff4d6d",
+        "#ff7a00",
+        "#ffb703",
+        "#f8e16c",
+        "#f8fafc"
+      ]
+    },
+    {
+      "name": "Mono",
+      "background": "#0a0a0a",
+      "colors": [
+        "#f8fafc",
+        "#cbd5e1",
+        "#94a3b8",
+        "#475569",
+        "#1e293b"
+      ]
+    }
+  ],
+  "fonts": [
+    "Space Grotesk",
+    "Sora",
+    "Manrope",
+    "Archivo",
+    "Anton",
+    "Bricolage Grotesque"
+  ],
+  "formats": [
+    "16:9",
+    "1:1",
+    "9:16"
+  ],
+  "background_modes": [
+    "gradient",
+    "solid",
+    "transparent"
+  ],
+  "animation_modes": [
+    "smooth",
+    "spring",
+    "snappy",
+    "glitch",
+    "reveal"
+  ]
+}

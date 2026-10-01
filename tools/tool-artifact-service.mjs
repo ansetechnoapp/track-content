@@ -3,9 +3,11 @@ import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/pro
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = path.resolve(fileURLToPath(new URL("../work/tools-artifacts", import.meta.url)));
+const DEFAULT_ROOT = path.resolve(fileURLToPath(new URL("../work/tools-artifacts", import.meta.url)));
 const MAX_BODY_BYTES = 48 * 1024 * 1024;
-const TOOL_IDS = new Set(["speech", "captures", "voice", "capcut", "reuse", "comparison", "motion", "dynamic-text", "quiz-video", "frame-animation", "visual-variation"]);
+// Keep this set aligned with ToolId in app/domain/tools-workspace.ts. These
+// modules already persist results through the shared artifact API.
+const TOOL_IDS = new Set(["speech", "captures", "voice", "audio", "capcut", "reuse", "comparison", "motion", "dynamic-text", "quiz-video", "frame-animation", "visual-variation", "compilation", "hyperframes", "vectorize"]);
 const ARTIFACT_KINDS = new Set(["image", "audio", "video", "subtitle", "text", "json", "report"]);
 
 function safeId(value, fallback = "") {
@@ -21,7 +23,10 @@ function ownerFolder(owner) {
 }
 
 function scopeFolder(owner, projectId) {
-  return path.join(ROOT, ownerFolder(owner), safeId(projectId));
+  const root = process.env.TRACK_TOOLS_ARTIFACT_ROOT
+    ? path.resolve(process.env.TRACK_TOOLS_ARTIFACT_ROOT)
+    : DEFAULT_ROOT;
+  return path.join(root, ownerFolder(owner), safeId(projectId));
 }
 
 async function readBody(request) {

@@ -37,6 +37,7 @@ test("voice-polish processes a recorded audio file and writes a report", async (
     "--output", output,
     "--voice-source", "recorded",
     "--voice-pace", "calm",
+    "--declip", "on",
     "--report", report,
     "--force",
   ]);
@@ -47,7 +48,13 @@ test("voice-polish processes a recorded audio file and writes a report", async (
   assert.equal(reportData.pace, "calm");
   assert.match(reportData.filter, /afftdn/);
   assert.match(reportData.filter, /loudnorm/);
+  assert.match(reportData.filter, /adeclip=t=10/);
+  assert.equal(reportData.coverage.deClip, "adeclip actif");
   assert.equal(reportData.coverage.deReverb, "non disponible dans le profil FFmpeg actuel");
   assert.ok(reportData.analysis.before);
   assert.ok(reportData.analysis.after);
+
+  const originalOutput = await readFile(output);
+  await assert.rejects(execFileAsync(process.execPath, [cli, "--input", input, "--output", output]));
+  assert.deepEqual(await readFile(output), originalOutput, "une sortie existante reste inchangée sans --force");
 });

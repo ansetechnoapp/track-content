@@ -9,13 +9,14 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
+import { terminateProcessTree } from "./local-process.mjs";
 
 // Le runtime web et le service local CapCut peuvent avoir des cwd différents.
 // Ancrer les artefacts sur le dossier de ce module garantit un stockage partagé.
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const ROOT = path.join(PROJECT_ROOT, "work", "vectorize-jobs");
-const VENV_PYTHON = path.join(PROJECT_ROOT, ".venv-video-tools", "Scripts", "python.exe");
-const VENV_PIP = path.join(PROJECT_ROOT, ".venv-video-tools", "Scripts", "pip.exe");
+const ROOT = path.resolve(process.env.TRACK_VECTORIZE_ROOT || path.join(PROJECT_ROOT, "work", "vectorize-jobs"));
+const VENV_PYTHON = path.resolve(process.env.TRACK_VECTORIZE_PYTHON || path.join(PROJECT_ROOT, ".venv-video-tools", "Scripts", "python.exe"));
+const VENV_PIP = path.resolve(process.env.TRACK_VECTORIZE_PIP || path.join(PROJECT_ROOT, ".venv-video-tools", "Scripts", "pip.exe"));
 const PIPELINE = path.join(PROJECT_ROOT, "tools", "vectorize_pipeline.py");
 const JOB_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 const SOURCE_ID_PATTERN = /^src-[0-9a-f-]{20,80}$/i;
@@ -23,6 +24,7 @@ const SOURCE_ID_PATTERN = /^src-[0-9a-f-]{20,80}$/i;
 const PROFILES = ["illustration-couleur", "logo", "noir-et-blanc", "personnage-plat"];
 
 const jobs = new Map();
+const jobControllers = new Map();
 let activeJobId = "";
 let persistChain = Promise.resolve();
 
@@ -84,17 +86,26 @@ function update(job, patch) {
   return persist(job);
 }
 
-function run(command, args) {
+function run(command, args, { signal } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { windowsHide: true, env: resourceLeaseEnvironment() });
     let stdout = "";
     let stderr = "";
     let unregister = () => undefined;
+    let cancellationError = null;
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+    const onAbort = () => {
+      if (cancellationError) return;
+      cancellationError = Object.assign(new Error("Le job Vectorize a été annulé."), { code: "ABORT_ERR" });
+      terminateProcessTree(child);
+    };
     child.stdout.on("data", (chunk) => { stdout += String(chunk); });
     child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-    child.on("error", (error) => { void unregister(); reject(error); });
+    child.on("error", (error) => { cleanup(); void unregister(); reject(cancellationError || error); });
     child.on("close", (code) => {
+      cleanup();
       void unregister();
+      if (cancellationError) { reject(cancellationError); return; }
       if (code === 0) resolve({ stdout, stderr });
       else reject(new Error(`${path.basename(command)} a échoué (${code}). ${(stderr || stdout).slice(-1500)}`));
     });
@@ -102,7 +113,13 @@ function run(command, args) {
       child.kill();
       reject(error);
     });
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+function throwIfCancelled(signal) {
+  if (signal?.aborted) throw Object.assign(new Error("Le job Vectorize a été annulé."), { code: "ABORT_ERR" });
 }
 
 function runSync(command, args) {
@@ -245,6 +262,19 @@ export async function getVectorizeJob(jobId, ownerId) {
   return publicJob(job);
 }
 
+export async function cancelVectorizeJob(jobId, ownerId) {
+  const scan = jobs.has(jobId) ? [jobs.get(jobId)] : await scanPersistedJobs();
+  const job = scan.find((candidate) => candidate?.jobId === jobId);
+  if (!job || job.ownerId !== ownerId) throw new Error("Le job Vectorize n’appartient pas au projet Desktop actif.");
+  if (!["queued", "running", "cleaning", "optimizing", "rendering"].includes(job.status)) {
+    return { cancelled: false, status: job.status, jobId };
+  }
+  const controller = jobControllers.get(jobId);
+  if (!controller) throw new Error("Le processus Vectorize ne contrôle plus ce job; relance un préflight avant de continuer.");
+  controller.abort();
+  return { cancelled: true, status: job.status, jobId };
+}
+
 export async function getVectorizeJobFile(jobId, fileName, ownerId) {
   const scan = await scanPersistedJobs();
   const job = scan.find((candidate) => candidate.jobId === jobId);
@@ -277,12 +307,19 @@ export async function getVectorizeJobFile(jobId, fileName, ownerId) {
 // ------------------------------------------------------------------ exécution
 
 async function executeJob(jobId) {
+  const controller = new AbortController();
+  jobControllers.set(jobId, controller);
   if (activeJobId) {
     const previous = jobs.get(activeJobId);
     if (previous && (previous.status === "running" || previous.status === "queued")) {
       await update(jobs.get(jobId), { status: "queued", phase: "En file d'attente (un traitement est en cours)", progress: 0.02 });
       // attente simple : la boucle de polling côté interface suit l'état persistant
       while (activeJobId) {
+        if (controller.signal.aborted) {
+          await update(jobs.get(jobId), { status: "failed", phase: "Annulé", error: "Le traitement a été annulé depuis Track Content Desktop." });
+          jobControllers.delete(jobId);
+          return;
+        }
         const current = jobs.get(activeJobId);
         if (!current || (current.status !== "running" && current.status !== "queued")) break;
         await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -296,14 +333,17 @@ async function executeJob(jobId) {
     await withResourceLease(
       { profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] },
       async () => {
+    throwIfCancelled(controller.signal);
     await update(job, { status: "running", phase: "Vectorisation VTracer", progress: 0.08 });
-    await ensureDependencies();
+    await ensureDependencies(controller.signal);
+    throwIfCancelled(controller.signal);
     const payload = JSON.stringify({
       directory: jobDirectory(jobId),
       imagePath: sourceFile(jobId),
       profile: job.profile,
     });
-    const result = await run(VENV_PYTHON, [PIPELINE, payload]);
+    const result = await run(VENV_PYTHON, [PIPELINE, payload], { signal: controller.signal });
+    throwIfCancelled(controller.signal);
     const pipelineReport = JSON.parse(result.stdout.trim().split("\n").pop());
     if (pipelineReport.status === "rejected") {
       throw new Error(pipelineReport.error || "Image refusée par le filtre illustration plate.");
@@ -326,7 +366,8 @@ async function executeJob(jobId) {
 
     if (job.animate) {
       await update(job, { status: "rendering", phase: "Animation 5 s (rendu 540×960)", progress: 0.6 });
-      await runRenderJob(jobId);
+      await runRenderJob(jobId, controller.signal);
+      throwIfCancelled(controller.signal);
       await update(job, { status: "rendering", phase: "Export 1080×1920 et 9 poses", progress: 0.9 });
     }
 
@@ -349,23 +390,29 @@ async function executeJob(jobId) {
       { onWaiting: () => update(job, { status: "queued", phase: "En attente du budget partagé", progress: Math.max(0.02, job.progress) }) },
     );
   } catch (cause) {
-    await update(job, { status: "failed", phase: "Échec", error: String(cause.message || cause).slice(0, 500) });
+    const cancelled = controller.signal.aborted || cause?.code === "ABORT_ERR";
+    await update(job, { status: "failed", phase: cancelled ? "Annulé" : "Échec", error: cancelled ? "Le traitement a été annulé depuis Track Content Desktop." : String(cause.message || cause).slice(0, 500) });
   } finally {
+    jobControllers.delete(jobId);
     if (activeJobId === jobId) activeJobId = "";
   }
 }
 
-async function ensureDependencies() {
+async function ensureDependencies(signal) {
   try {
     await stat(VENV_PYTHON);
   } catch {
     throw new Error("L'environnement Python .venv-video-tools est introuvable sur cette machine.");
   }
   try {
-    await run(VENV_PYTHON, ["-c", "import vtracer, PIL"]);
+    await run(VENV_PYTHON, ["-c", "import vtracer, PIL"], { signal });
   } catch {
-    await run(VENV_PIP, ["install", "--quiet", "pillow", "vtracer"]);
-    await run(VENV_PYTHON, ["-c", "import vtracer, PIL"]);
+    throwIfCancelled(signal);
+    if (process.env.TRACK_CONTENT_DESKTOP_NATIVE === "1") {
+      throw new Error("VTracer/Pillow manquent dans le runtime livré. Le mode Desktop n’installe aucune dépendance au lancement.");
+    }
+    await run(VENV_PIP, ["install", "--quiet", "pillow", "vtracer"], { signal });
+    await run(VENV_PYTHON, ["-c", "import vtracer, PIL"], { signal });
   }
 }
 
@@ -415,10 +462,10 @@ async function mp4Stats(jobId) {
   };
 }
 
-async function runRenderJob(jobId) {
+async function runRenderJob(jobId, signal) {
   // rendu Remotion dans un processus isolé : l'API route reste réactive
   const script = path.join(PROJECT_ROOT, "tools", "vectorize-render-job.mjs");
-  await run(process.execPath, [script, jobId]);
+  await run(process.execPath, [script, jobId], { signal });
 }
 
 async function writeReport(job) {

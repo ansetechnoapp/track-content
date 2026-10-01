@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/speech-review-response.v1.schema.json",
+  "title": "Track Content Desktop speech review response v1",
+  "type": "object",
+  "required": ["schema_version", "tool_id", "project_id", "draft_id"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "tool_id": { "const": "speech" },
+    "project_id": { "type": "string" },
+    "draft_id": { "type": "string" },
+    "ready": { "type": "boolean" },
+    "blockers": { "type": "array", "items": { "type": "string" } },
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "remove_count": { "type": "integer", "minimum": 0 },
+    "keep_count": { "type": "integer", "minimum": 0 },
+    "removed_duration_seconds": { "type": "number", "minimum": 0 },
+    "report": { "type": "object" },
+    "operation": { "type": "object" },
+    "artifacts": { "type": "array", "items": { "type": "object" } },
+    "result_dir": { "type": "string" },
+    "capcut_write_performed": { "type": "boolean", "const": false }
+  },
+  "oneOf": [
+    { "required": ["ready", "blockers", "warnings", "remove_count", "keep_count", "removed_duration_seconds", "report"] },
+    { "required": ["operation", "artifacts", "result_dir", "capcut_write_performed"] }
+  ]
+}

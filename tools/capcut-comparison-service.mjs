@@ -28,6 +28,13 @@ const comparisonCreationRequests = new Map();
 const EMPTY_PROJECT_IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
 const emptyProjectCreationRequests = new Map();
 
+function requireCapcutClosedForManagedRoot(capcutRoot, message) {
+  const capcut = capcutRunning();
+  const managedRoot = defaultCapcutRoots().some((root) => normalizePath(root) === normalizePath(capcutRoot));
+  if (capcut.open && managedRoot) throw new Error(message);
+  return capcut;
+}
+
 function comparisonCreationFingerprint({ comparison, title, launch = true }) {
   return JSON.stringify({ title, launch: Boolean(launch), comparison });
 }
@@ -1101,7 +1108,7 @@ async function createEmptyCapcutUnlocked({ title, launch = false, capcutRoot = C
   if (!requestedTitle.trim()) throw new Error("Le titre du projet CapCut est obligatoire.");
   if (requestedTitle !== requestedTitle.trim()) throw new Error("Le titre CapCut ne doit pas contenir d’espace au début ou à la fin.");
   if (requestedTitle.length > 120) throw new Error("Le titre exact du projet CapCut ne peut pas dépasser 120 caractères.");
-  if (capcutRunning().open) throw new Error("CapCut est ouvert. Ferme-le avant de créer le brouillon vide.");
+  requireCapcutClosedForManagedRoot(capcutRoot, "CapCut est ouvert. Ferme-le avant de créer le brouillon vide.");
 
   const discovered = await discoverCapcutProjects([capcutRoot]);
   const projectsWithData = [];
@@ -1183,8 +1190,7 @@ export async function createEmptyCapcutProject(options) {
 
 async function createSpeechCapcutUnlocked({ sourcePath, title, launch = true, capcutRoot = CAPCUT_ROOT, backupRoot = COMPARISON_BACKUP_ROOT }) {
   if (!capcutRoot) throw new Error("Le dossier local des projets CapCut est introuvable.");
-  const capcut = capcutRunning();
-  if (capcut.open) throw new Error("CapCut est ouvert. Ferme-le avant de générer le brouillon automatique, afin d’éviter qu’il écrase le nouveau projet.");
+  const capcut = requireCapcutClosedForManagedRoot(capcutRoot, "CapCut est ouvert. Ferme-le avant de générer le brouillon automatique, afin d’éviter qu’il écrase le nouveau projet.");
   const source = await requireVideoFile({ label: "le rush", localPath: sourcePath, fileName: path.basename(sourcePath) });
   const media = inspectVideo(source);
   const sourceStat = await stat(source);
@@ -1303,8 +1309,7 @@ async function cloneSpeechCapcutUnlocked({ sourceProjectPath, title, capcutRoot 
   if (!requestedTitle.trim()) throw new Error("Le titre du projet CapCut est obligatoire.");
   if (requestedTitle !== requestedTitle.trim()) throw new Error("Le titre CapCut ne doit pas être modifié automatiquement : retire les espaces au début ou à la fin.");
   if (requestedTitle.length > 120) throw new Error("Le titre exact du projet CapCut ne peut pas dépasser 120 caractères.");
-  const capcut = capcutRunning();
-  if (capcut.open) throw new Error("CapCut est ouvert. Ferme-le avant de créer la copie de travail, afin de protéger le projet original.");
+  const capcut = requireCapcutClosedForManagedRoot(capcutRoot, "CapCut est ouvert. Ferme-le avant de créer la copie de travail, afin de protéger le projet original.");
 
   const discovered = await discoverCapcutProjects([capcutRoot]);
   const source = discovered.find((project) => normalizePath(project.projectPath) === normalizePath(sourceProjectPath));

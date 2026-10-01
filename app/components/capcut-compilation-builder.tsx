@@ -87,15 +87,12 @@ export default function CapCutCompilationBuilder({
       return;
     }
     if (job.status === "completed") {
-      dispatch(toolRunUpserted(updateRun(runRef.current, "completed", { phase: job.phase, progress: 1, jobId: job.jobId, duration: job.duration, segments: job.segments.length })));
-      runRef.current = null;
-      // The job query is the external source of truth for this local status message.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setNotice("Copie CapCut prête. Ouvre-la dans CapCut pour vérifier le montage.");
+      return;
     } else if (job.status === "failed") {
       dispatch(toolRunUpserted({ ...runRef.current, status: "failed", error: job.error || "La compilation a échoué.", updatedAt: new Date().toISOString() }));
       runRef.current = null;
       // Do not leave the previous preparation message beside the failure.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- This mirrors the external RTK Query job failure.
       setNotice("");
       setError(job.error || "La compilation a échoué.");
     }
@@ -104,6 +101,7 @@ export default function CapCutCompilationBuilder({
   useEffect(() => {
     if (job?.status !== "completed" || artifactedJobId.current === job.jobId || !studioProjectId) return;
     artifactedJobId.current = job.jobId;
+    const operation = runRef.current;
     void createArtifact({
       projectId: studioProjectId,
       toolId: "compilation",
@@ -112,8 +110,19 @@ export default function CapCutCompilationBuilder({
       mimeType: "application/json",
       data: { jobId: job.jobId, copy: job.copy, template: job.template, duration: job.duration, segments: job.segments },
       metadata: { sourceName: report?.name || "Projet CapCut", copyDraftId: job.copy?.draftId || "", template: job.template.name, duration: job.duration, mediaCount: job.mediaIds.length },
-    }).unwrap().catch(() => undefined);
-  }, [createArtifact, job, report?.name, studioProjectId]);
+    }).unwrap().then((artifact) => {
+      if (operation) dispatch(toolRunUpserted(updateRun(operation, "completed", { phase: job.phase, progress: 1, jobId: job.jobId, duration: job.duration, segments: job.segments.length, persisted: true, artifactId: artifact.artifactId })));
+      if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
+      setError("");
+      setNotice("Compilation prête et enregistrée. Ouvre la copie CapCut pour vérifier le montage.");
+    }).catch((cause) => {
+      const message = `Copie CapCut prête, mais résultat non enregistré : ${failureMessage(cause, "échec de persistance")}`;
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { ...(operation.proof || {}), phase: job.phase, progress: 1, jobId: job.jobId, persisted: false }, updatedAt: new Date().toISOString() }));
+      if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
+      setError(message);
+      setNotice("");
+    });
+  }, [createArtifact, dispatch, job, report?.name, studioProjectId]);
 
   function chooseTemplate(next: CompilationTemplate) {
     setTemplateId(next.id);

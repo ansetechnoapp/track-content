@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "id": "documentary-story",
-  "version": 2,
+  "version": 3,
   "title": "Récit documentaire",
   "content_family": "Récit documentaire",
   "production_approach": "Sources factuelles du projet + narration chronologique",
@@ -46,7 +46,7 @@
       "id": "build-story",
       "title": "Préparer le fil narratif et le rôle de chaque scène",
       "executor": "agent_plan",
-      "output_contract": "production_plan_v1",
+      "output_contract": "production_plan_v2",
       "depends_on": [
         "classify-brief",
         "inventory-media"

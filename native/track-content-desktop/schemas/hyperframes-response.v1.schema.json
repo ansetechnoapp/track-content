@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/hyperframes-response.v1.schema.json",
+  "title": "Track Content HyperFrames response v1",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "schemaVersion", "toolId", "projectId", "quality", "ready", "checks", "blockers"],
+      "properties": {
+        "format": { "const": "track-content-hyperframes-preflight" },
+        "schemaVersion": { "const": 1 },
+        "toolId": { "const": "hyperframes" },
+        "projectId": { "type": "string", "minLength": 1 },
+        "quality": { "enum": ["preview", "final"] },
+        "ready": { "type": "boolean" },
+        "checks": { "type": "array", "items": { "type": "object" } },
+        "blockers": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "schemaVersion", "projectId", "quality", "status", "reportPath", "sha256", "sizeBytes", "artifacts"],
+      "properties": {
+        "format": { "const": "track-content-hyperframes-cli-receipt" },
+        "schemaVersion": { "const": 1 },
+        "projectId": { "type": "string", "minLength": 1 },
+        "quality": { "enum": ["preview", "final"] },
+        "status": { "const": "completed" },
+        "reportPath": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "sizeBytes": { "type": "integer", "minimum": 1 },
+        "artifacts": { "type": "array", "minItems": 3, "items": { "type": "object" } }
+      }
+    }
+  ]
+}

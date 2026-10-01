@@ -1,5 +1,6 @@
 use crate::domain::{LocalOperation, RunPlan};
 use crate::storage::Database;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::io::Read;
@@ -18,11 +19,13 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
     };
     let executable = std::env::current_exe()
         .map_err(|error| format!("Impossible de localiser le worker natif : {error}"))?;
-    let supervisor = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resource-supervisor.mjs");
+    let install_root = distribution_root(&executable)?;
+    let supervisor = install_root.join("native/track-content-desktop/resource-supervisor.mjs");
     if !supervisor.is_file() {
         return Err(format!("Le superviseur de ressources partagé est introuvable : {}", supervisor.display()));
     }
-    let mut command = Command::new("node");
+    let node_executable = node_executable(&install_root, cfg!(debug_assertions))?;
+    let mut command = Command::new(&node_executable);
     command
         .arg(supervisor)
         .args(["--binary"])
@@ -31,6 +34,14 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
         .arg(resources.memory_mib.to_string())
         .args(["--cpu-threads"])
         .arg(resources.cpu_threads.to_string());
+    if let Some(runtime_dir) = node_executable.parent().filter(|_| node_executable.is_file()) {
+        let existing_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![runtime_dir.to_path_buf()];
+        paths.extend(std::env::split_paths(&existing_path));
+        if let Ok(path) = std::env::join_paths(paths) {
+            command.env("PATH", path);
+        }
+    }
     for lock in &resources.locks {
         command.args(["--lock", lock]);
     }
@@ -107,8 +118,10 @@ fn verify_inherited_lease(request: &LocalResourceRequest) -> Result<(), String> 
     let resources = lease.get("resources").ok_or_else(|| "Le bail hérité ne contient aucun budget.".to_owned())?;
     validate_lease_budget(resources, request)?;
 
-    let lease_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../work/resource-scheduler/leases")
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("Impossible de localiser le worker natif : {error}"))?;
+    let lease_path = distribution_root(&executable)?
+        .join("work/resource-scheduler/leases")
         .join(format!("{lease_id}.json"));
     let started = Instant::now();
     loop {
@@ -129,6 +142,33 @@ fn verify_inherited_lease(request: &LocalResourceRequest) -> Result<(), String> 
         }
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Locate the same resource-scheduler layout in development and in a user install.
+/// The distributable preserves `tools/` and `native/track-content-desktop/` beside
+/// the executable, so no Cargo build directory is required at runtime.
+fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
+    for candidate in executable.ancestors() {
+        if candidate.join("tools/resource-scheduler.mjs").is_file()
+            && candidate.join("native/track-content-desktop/resource-supervisor.mjs").is_file()
+        {
+            return Ok(candidate.to_path_buf());
+        }
+    }
+    Err(format!(
+        "Dossier d’installation incomplet près de {} : tools/resource-scheduler.mjs et native/track-content-desktop/resource-supervisor.mjs sont requis.",
+        executable.display()
+    ))
+}
+
+fn node_executable(root: &Path, allow_path_fallback: bool) -> Result<PathBuf, String> {
+    let bundled = root.join("runtime/node.exe");
+    if bundled.is_file() { return Ok(bundled); }
+    if allow_path_fallback { return Ok(PathBuf::from("node")); }
+    Err(format!(
+        "Runtime Desktop incomplet : Node.js embarqué absent de {}.",
+        bundled.display()
+    ))
 }
 
 fn validate_lease_budget(resources: &Value, request: &LocalResourceRequest) -> Result<(), String> {
@@ -270,9 +310,26 @@ fn input_path(plan: &RunPlan, key: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn probe_media(path: &Path) -> Result<String, String> {
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaProbe {
+    pub duration_seconds: Option<f64>,
+    pub container: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub frame_rate: Option<f64>,
+    pub video_codec: Option<String>,
+    pub audio_codecs: Vec<String>,
+    pub has_video: bool,
+    pub has_audio: bool,
+}
+
+/// Bounded, read-only media inspection shared by the local worker and native modules.
+pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, String> {
+    let metadata = fs::metadata(path).map_err(|error| format!("Impossible de lire {} : {error}", path.display()))?;
+    if !metadata.is_file() { return Err(format!("La source n’est pas un fichier : {}", path.display())); }
     let mut child = Command::new("ffprobe")
-        .args(["-v", "error", "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height,avg_frame_rate", "-of", "json"])
+        .args(["-v", "error", "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate", "-of", "json"])
         .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -319,19 +376,41 @@ fn probe_media(path: &Path) -> Result<String, String> {
 
     let value: Value = serde_json::from_slice(&stdout).map_err(|error| format!("La sortie JSON FFprobe est invalide : {error}"))?;
     let format = value.get("format").and_then(Value::as_object);
-    let duration = format.and_then(|object| object.get("duration")).and_then(Value::as_str).unwrap_or("inconnue");
-    let container = format.and_then(|object| object.get("format_name")).and_then(Value::as_str).unwrap_or("inconnu");
+    let duration_seconds = format.and_then(|object| object.get("duration")).and_then(|value| value.as_str().and_then(|s| s.parse().ok()).or_else(|| value.as_f64()));
+    let container = format.and_then(|object| object.get("format_name")).and_then(Value::as_str).map(str::to_owned);
     let streams = value.get("streams").and_then(Value::as_array).ok_or_else(|| "FFprobe n’a trouvé aucune piste exploitable.".to_owned())?;
-    let stream_summary = streams.iter().map(|stream| {
-        let kind = stream.get("codec_type").and_then(Value::as_str).unwrap_or("piste");
-        let codec = stream.get("codec_name").and_then(Value::as_str).unwrap_or("codec inconnu");
-        let dimensions = match (stream.get("width").and_then(Value::as_u64), stream.get("height").and_then(Value::as_u64)) {
-            (Some(width), Some(height)) => format!(", {width}×{height}"),
-            _ => String::new(),
-        };
-        format!("{kind}: {codec}{dimensions}")
-    }).collect::<Vec<_>>().join("; ");
-    Ok(format!("{} · conteneur {container} · durée {duration} s · {stream_summary}", path.file_name().and_then(|name| name.to_str()).unwrap_or("média")))
+    let video = streams.iter().find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("video"));
+    let audio_codecs = streams.iter().filter(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("audio"))
+        .filter_map(|stream| stream.get("codec_name").and_then(Value::as_str).map(str::to_owned)).collect::<Vec<_>>();
+    Ok(MediaProbe {
+        duration_seconds: duration_seconds.filter(|value| value.is_finite() && *value > 0.0), container,
+        width: video.and_then(|stream| stream.get("width").and_then(Value::as_u64)).and_then(|value| u32::try_from(value).ok()),
+        height: video.and_then(|stream| stream.get("height").and_then(Value::as_u64)).and_then(|value| u32::try_from(value).ok()),
+        frame_rate: video.and_then(|stream| stream.get("avg_frame_rate").and_then(Value::as_str).and_then(parse_frame_rate)
+            .or_else(|| stream.get("r_frame_rate").and_then(Value::as_str).and_then(parse_frame_rate))),
+        video_codec: video.and_then(|stream| stream.get("codec_name").and_then(Value::as_str).map(str::to_owned)),
+        has_video: video.is_some(), has_audio: !audio_codecs.is_empty(), audio_codecs,
+    })
+}
+
+fn parse_frame_rate(value: &str) -> Option<f64> {
+    let (numerator, denominator) = value.split_once('/')?;
+    let numerator = numerator.parse::<f64>().ok()?;
+    let denominator = denominator.parse::<f64>().ok()?;
+    let rate = numerator / denominator;
+    (rate.is_finite() && rate > 0.0 && rate <= 1000.0).then_some(rate)
+}
+
+fn probe_media(path: &Path) -> Result<String, String> {
+    let probe = inspect_media_file(path)?;
+    let container = probe.container.as_deref().unwrap_or("inconnu");
+    let duration = probe.duration_seconds.map(|value| format!("{value:.3}")).unwrap_or_else(|| "inconnue".to_owned());
+    let mut streams = Vec::new();
+    if let Some(codec) = probe.video_codec.as_deref() {
+        streams.push(format!("vidéo: {codec}{}", match (probe.width, probe.height) { (Some(w), Some(h)) => format!(", {w}×{h}"), _ => String::new() }));
+    }
+    streams.extend(probe.audio_codecs.iter().map(|codec| format!("audio: {codec}")));
+    Ok(format!("{} · conteneur {container} · durée {duration} s · {}", path.file_name().and_then(|name| name.to_str()).unwrap_or("média"), streams.join("; ")))
 }
 
 fn read_bounded<R: Read>(mut reader: R, limit: usize) -> (Vec<u8>, bool) {
@@ -490,4 +569,45 @@ fn inspect_csv(path: &Path) -> Result<String, String> {
         .map(|field| String::from_utf8_lossy(field).trim().to_owned())
         .filter(|field| !field.is_empty()).take(20).collect::<Vec<_>>();
     Ok(format!("{} · {} ligne(s) de données · {} colonne(s) · en-têtes : {}", path.file_name().and_then(|name| name.to_str()).unwrap_or("données"), records.saturating_sub(1), headers.len(), if headers.is_empty() { "aucun".to_owned() } else { headers.join(", ") }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_common_video_frame_rates_without_accepting_invalid_values() {
+        assert_eq!(parse_frame_rate("30/1"), Some(30.0));
+        assert!((parse_frame_rate("30000/1001").unwrap() - 29.970_029_97).abs() < 0.000_001);
+        assert_eq!(parse_frame_rate("0/0"), None);
+        assert_eq!(parse_frame_rate("n/a"), None);
+        assert_eq!(parse_frame_rate("3000/1"), None);
+    }
+
+    #[test]
+    fn locates_a_packaged_install_without_a_cargo_target_directory() {
+        let root = std::env::temp_dir().join(format!("track-content-install-layout-{}", uuid::Uuid::new_v4()));
+        let desktop = root.join("native/track-content-desktop");
+        fs::create_dir_all(&desktop).unwrap();
+        fs::create_dir_all(root.join("tools")).unwrap();
+        fs::write(desktop.join("resource-supervisor.mjs"), "").unwrap();
+        fs::write(root.join("tools/resource-scheduler.mjs"), "").unwrap();
+        let executable = desktop.join("track-content-desktop.exe");
+
+        assert_eq!(distribution_root(&executable).unwrap(), root);
+
+        fs::remove_dir_all(desktop.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn release_worker_requires_bundled_node_while_development_can_use_path() {
+        let root = std::env::temp_dir().join(format!("track-content-worker-node-runtime-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        assert_eq!(node_executable(&root, true).unwrap(), PathBuf::from("node"));
+        assert!(node_executable(&root, false).unwrap_err().contains("Node.js embarqué absent"));
+        fs::create_dir_all(root.join("runtime")).unwrap();
+        fs::write(root.join("runtime/node.exe"), "test-runtime").unwrap();
+        assert_eq!(node_executable(&root, false).unwrap(), root.join("runtime/node.exe"));
+        fs::remove_dir_all(root).unwrap();
+    }
 }

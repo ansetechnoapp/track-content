@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "id": "real-product-or-place",
-  "version": 2,
+  "version": 3,
   "title": "Présentation d’un produit ou d’un lieu réel",
   "content_family": "Démonstration / présentation",
   "production_approach": "Sources réelles du projet",
@@ -45,7 +45,7 @@
       "id": "build-sequence",
       "title": "Construire la séquence de présentation",
       "executor": "agent_plan",
-      "output_contract": "production_plan_v1",
+      "output_contract": "production_plan_v2",
       "depends_on": [
         "classify-brief",
         "inventory-media"

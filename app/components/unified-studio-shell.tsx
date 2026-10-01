@@ -35,6 +35,7 @@ import StudioProjectSelector from "./studio-project-selector";
 import ToolsHealthPanel from "./tools-health-panel";
 import ToolsOperationsPanel from "./tools-operations-panel";
 import ToolsResultCenter from "./tools-result-center";
+import ToolsBrowserStorageExport from "./tools-browser-storage-export";
 
 function StudioModuleLoading() {
   return <div className="studio-module-loading" role="status">Ouverture de cet environnement…</div>;
@@ -954,8 +955,8 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
   function renderToolsDashboard() {
     const hasProject = Boolean(activeProjectId && activeProject);
     const groups: Array<{ label: string; detail: string; keys: StudioTool[] }> = [
-      { label: "Analyser", detail: "Comprendre un rush et ses éléments utiles.", keys: ["captures", "speech"] },
-      { label: "Préparer l’audio", detail: "Produire une voix et des sous-titres exploitables.", keys: ["voice"] },
+      { label: "Analyser", detail: "Comprendre un rush, classer les médias et préparer les éléments utiles.", keys: ["captures", "speech", "media"] },
+      { label: "Préparer l’audio", detail: "Nettoyer la narration, gérer les prises Audacity et préparer des sous-titres exploitables.", keys: ["voice", "audio"] },
       { label: "Construire", detail: "Préparer une structure sans remplacer CapCut.", keys: ["comparison", "motion", "dynamic-text", "quiz-video", "frame-animation"] },
       { label: "Différencier", detail: "Identifier les médias réutilisés et produire des variantes locales.", keys: ["visual-variation"] },
       { label: "Assembler", detail: "Créer vite une première version réutilisable.", keys: ["compilation", "hyperframes", "vectorize"] },
@@ -976,6 +977,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
             <small>{hasProject ? "Projet CapCut lié · les résultats enregistrés restent dans ce dossier." : "Le titre Studio et le titre CapCut doivent être identiques."}</small>
           </div>
         </header>
+        <ToolsBrowserStorageExport />
         {hasProject ? <>
           <div className="tools-dashboard-actions" aria-label="Actions rapides">
             <button type="button" className="tools-dashboard-primary-action" onClick={() => navigate({ environment: "tools", tool: "captures" })}><span aria-hidden="true">▣</span><span><strong>Analyser un nouveau rush</strong><small>Captures visuelles et brief éditorial</small></span><b aria-hidden="true">→</b></button>

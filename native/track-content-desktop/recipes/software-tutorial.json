@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "id": "software-tutorial",
-  "version": 2,
+  "version": 3,
   "title": "Tutoriel logiciel",
   "content_family": "Tutoriel / formation",
   "production_approach": "Capture réelle + annotations et schémas",
@@ -45,7 +45,7 @@
       "id": "prepare-storyboard",
       "title": "Préparer le storyboard, les annotations et les schémas",
       "executor": "agent_plan",
-      "output_contract": "production_plan_v1",
+      "output_contract": "production_plan_v2",
       "depends_on": [
         "classify-brief"
       ],

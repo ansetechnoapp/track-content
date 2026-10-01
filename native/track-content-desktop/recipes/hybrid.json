@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "id": "hybrid",
-  "version": 2,
+  "version": 3,
   "title": "Production hybride",
   "content_family": "À classifier selon le brief",
   "production_approach": "Hybride — ressources du projet + éléments créés nécessaires",
@@ -53,12 +53,21 @@
       "resource_locks": []
     },
     {
+      "id": "prepare-scenes-and-sound-design",
+      "title": "Préparer les scènes et les cues sonores utiles",
+      "executor": "agent_plan",
+      "output_contract": "production_plan_v2",
+      "depends_on": [
+        "classify-brief",
+        "identify-gaps"
+      ],
+      "resource_locks": []
+    },
+    {
       "id": "review-capcut-plan",
       "title": "Préparer les opérations de montage pour CapCut",
       "executor": "human_review",
-      "depends_on": [
-        "identify-gaps"
-      ],
+      "depends_on": ["prepare-scenes-and-sound-design"],
       "resource_locks": [
         "capcut:draft"
       ]

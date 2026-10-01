@@ -8,12 +8,13 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
+import { resolveRemotionBrowserOptions } from "./remotion-runtime.mjs";
 
 const PROJECT_ROOT = process.cwd();
 const jobId = process.argv[2];
 if (!jobId) throw new Error("jobId requis");
 
-const ROOT = path.join(PROJECT_ROOT, "work", "vectorize-jobs");
+const ROOT = path.resolve(process.env.TRACK_VECTORIZE_ROOT || path.join(PROJECT_ROOT, "work", "vectorize-jobs"));
 const jobDirectory = path.join(ROOT, jobId);
 const optimizedSvg = path.join(jobDirectory, "optimized.svg");
 const entryPoint = path.join(PROJECT_ROOT, "remotion", "vectorize-index.tsx");
@@ -34,7 +35,7 @@ function run(command, args) {
 // Le bundle Remotion doit lire un arbre SVG JSON (contrat SvgNode du test validé),
 // pas la chaîne brute : on convertit via tools/svg_to_json.py puis on écrit le
 // module de données (l'exécution des jobs est sérialisée, donc pas de course).
-const PYTHON = path.join(PROJECT_ROOT, ".venv-video-tools", "Scripts", "python.exe");
+const PYTHON = path.resolve(process.env.TRACK_VECTORIZE_PYTHON || path.join(PROJECT_ROOT, ".venv-video-tools", "Scripts", "python.exe"));
 
 async function prepareDataModule() {
   const converted = run(PYTHON, [path.join(PROJECT_ROOT, "tools", "svg_to_json.py"), optimizedSvg]);
@@ -70,7 +71,8 @@ const serveUrl = await bundle({
   webpackOverride: (config) => config,
 });
 
-const composition = await selectComposition({ serveUrl, id: "Vectorize5s", inputProps: {} });
+const browserOptions = resolveRemotionBrowserOptions();
+const composition = await selectComposition({ serveUrl, id: "Vectorize5s", inputProps: {}, ...browserOptions });
 
 console.log(`[vectorize:${jobId}] rendu 540×960 (150 frames)...`);
 await renderMedia({
@@ -79,6 +81,7 @@ await renderMedia({
   inputProps: {}, scale: 0.5, overwrite: true,
   concurrency: Math.max(1, Math.min(2, Number.parseInt(process.env.REMOTION_RENDER_CONCURRENCY || "2", 10) || 2)),
   chromiumOptions: { gl: "angle" }, videoBitrate: "6M",
+  ...browserOptions,
 });
 
 console.log(`[vectorize:${jobId}] upscale 1080×1920...`);
@@ -98,6 +101,7 @@ for (let index = 0; index < POSE_SECONDS.length; index += 1) {
     output: path.join(posesDir, `pose-${index + 1}.png`),
     frame, imageFormat: "png", scale: 1,
     chromiumOptions: { gl: "angle" }, overwrite: true,
+    ...browserOptions,
   });
 }
 

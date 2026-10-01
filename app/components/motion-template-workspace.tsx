@@ -4,6 +4,7 @@ import { Player } from "@remotion/player";
 import { Download, ImagePlus, SquarePen, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
 import { createToolRun } from "../domain/tools-workspace";
+import { failureMessage } from "../features/production/failure-message";
 import {
   createTemplateVideoDraft,
   durationInFrames,
@@ -489,8 +490,15 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
     downloadText(JSON.stringify(manifest, null, 2), `${draft.templateId}-${draft.durationSeconds}s-manifest.json`);
     const operation = createToolRun("motion", { projectId, draftId: linkedDraftId }, [draft.templateId, draft.title], { action: "export-template-manifest", durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount });
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
-    void createToolsArtifact({ projectId, toolId: "motion", kind: "json", name: `${draft.templateId}-${draft.durationSeconds}s-manifest.json`, mimeType: "application/json", data: manifest, metadata: { templateId: draft.templateId, imageMode: draft.imageMode, durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount }, artifactId: `${operation.operationId}-manifest` }).unwrap().then((artifact) => dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true }, updatedAt: new Date().toISOString() }))).catch(() => dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { persisted: false }, updatedAt: new Date().toISOString() })));
-    setStatusMessage("Manifeste de montage exporté · métadonnées locales uniquement");
+    setStatusMessage("Manifeste téléchargé · enregistrement dans les résultats en cours…");
+    void createToolsArtifact({ projectId, toolId: "motion", kind: "json", name: `${draft.templateId}-${draft.durationSeconds}s-manifest.json`, mimeType: "application/json", data: manifest, metadata: { templateId: draft.templateId, imageMode: draft.imageMode, durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount }, artifactId: `${operation.operationId}-manifest` }).unwrap().then((artifact) => {
+      dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true }, updatedAt: new Date().toISOString() }));
+      setStatusMessage("Manifeste exporté et enregistré dans les résultats · métadonnées locales uniquement");
+    }).catch((cause) => {
+      const message = `Manifeste téléchargé, mais non enregistré dans les résultats : ${failureMessage(cause, "échec de persistance")}`;
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { persisted: false }, updatedAt: new Date().toISOString() }));
+      setStatusMessage(message);
+    });
   }
 
   function exportAutomationRecipe() {
@@ -513,8 +521,15 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
     downloadText(JSON.stringify(recipe, null, 2), fileName);
     const operation = createToolRun("motion", { projectId, draftId: linkedDraftId }, [draft.templateId, draft.title], { action: "export-automation-recipe", durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount });
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
-    void createToolsArtifact({ projectId, toolId: "motion", kind: "json", name: fileName, mimeType: "application/json", data: recipe, metadata: { templateId: template.id, automationMode: template.automation.mode, batchable: template.automation.batchable }, artifactId: `${operation.operationId}-automation` }).unwrap().then((artifact) => dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true }, updatedAt: new Date().toISOString() }))).catch(() => dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { persisted: false }, updatedAt: new Date().toISOString() })));
-    setStatusMessage("Recette d’automatisation exportée · paramètres et sorties prêts pour une série");
+    setStatusMessage("Recette téléchargée · enregistrement dans les résultats en cours…");
+    void createToolsArtifact({ projectId, toolId: "motion", kind: "json", name: fileName, mimeType: "application/json", data: recipe, metadata: { templateId: template.id, automationMode: template.automation.mode, batchable: template.automation.batchable }, artifactId: `${operation.operationId}-automation` }).unwrap().then((artifact) => {
+      dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true }, updatedAt: new Date().toISOString() }));
+      setStatusMessage("Recette exportée et enregistrée · paramètres et sorties prêts pour une série");
+    }).catch((cause) => {
+      const message = `Recette téléchargée, mais non enregistrée dans les résultats : ${failureMessage(cause, "échec de persistance")}`;
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { persisted: false }, updatedAt: new Date().toISOString() }));
+      setStatusMessage(message);
+    });
   }
 
   async function renderMp4(quality: "preview" | "final") {

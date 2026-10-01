@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
 import { createToolRun } from "../domain/tools-workspace";
+import { failureMessage } from "../features/production/failure-message";
 import { useCreateToolsArtifactMutation } from "../store/api";
 import { StudioContextBarSurface } from "./studio-context-bar";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
@@ -670,6 +671,7 @@ export default function MotionStudio({
       { action: "export-configuration", format, duration },
     );
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
+    setMessage("Configuration téléchargée · enregistrement dans les résultats en cours…");
     void createToolsArtifact({
       projectId,
       toolId: "motion",
@@ -680,9 +682,15 @@ export default function MotionStudio({
       metadata: { action: "export-configuration", sequence: selectedSequence.title, format },
       artifactId: operation.operationId + "-result",
     }).unwrap()
-      .then((artifact) => dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true }, updatedAt: new Date().toISOString() })))
-      .catch(() => dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { persisted: false }, nextAction: "Conserver le fichier de configuration téléchargé.", updatedAt: new Date().toISOString() })));
-    setMessage("Configuration .json exportée localement");
+      .then((artifact) => {
+        dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true }, updatedAt: new Date().toISOString() }));
+        setMessage("Configuration .json exportée et enregistrée localement");
+      })
+      .catch((cause) => {
+        const message = `Configuration téléchargée, mais non enregistrée dans les résultats : ${failureMessage(cause, "échec de persistance")}`;
+        dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { persisted: false }, updatedAt: new Date().toISOString() }));
+        setMessage(message);
+      });
   }
 
   async function exportWebM() {

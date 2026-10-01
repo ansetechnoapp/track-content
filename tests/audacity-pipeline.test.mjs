@@ -12,7 +12,7 @@ import {
   parseTracksResponse,
 } from "../tools/audacity-gateway.mjs";
 import { serializeAudacityCommand } from "../tools/audacity-pipe-client.mjs";
-import { VARIANT_PROFILES } from "../tools/audacity-pipeline-service.mjs";
+import { VARIANT_PROFILES, createInitialTrackSnapshot } from "../tools/audacity-pipeline-service.mjs";
 import { buildAdditiveTimeline, auditAdditiveTimeline, trackNameFor, textTrackNameFor } from "../tools/audacity-capcut-apply.mjs";
 import { audacityLinkInvariantError, parseContentProductionProject } from "../app/domain/content-production.ts";
 
@@ -96,6 +96,23 @@ test("le pipeline définit exactement trois profils de variantes à 48 kHz mono"
   for (const profile of Object.values(VARIANT_PROFILES)) {
     assert.equal(profile.pace, "normal", "aucune modification de vitesse autorisée");
   }
+});
+
+test("l'activation du watcher prend une référence de piste existante sans la traiter comme une nouvelle prise", () => {
+  const tracks = [
+    { trackId: "t-voice", name: "Voix", startSeconds: 0, endSeconds: 37.25 },
+    { trackId: "t-music", name: "Musique", startSeconds: 0, endSeconds: 60 },
+  ];
+  const snapshot = createInitialTrackSnapshot(tracks, tracks[0], "abc123", "2026-10-01T12:00:00.000Z");
+  assert.deepEqual(snapshot, {
+    fingerprint: "abc123",
+    selectedTrackId: "t-voice",
+    selectedTrackName: "Voix",
+    selectedTrackEndSeconds: 37.25,
+    snapshotKey: createInitialTrackSnapshot([tracks[0]], tracks[0], "abc123").snapshotKey,
+    capturedAt: "2026-10-01T12:00:00.000Z",
+  });
+  assert.throws(() => createInitialTrackSnapshot(tracks, null, "abc123"), /piste Audacity sélectionnée/);
 });
 
 function capcutFixture() {

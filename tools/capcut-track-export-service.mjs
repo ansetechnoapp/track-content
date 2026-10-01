@@ -19,7 +19,7 @@ const MEDIA_DIRECTORY = "track-content-vectorize";
 const TRACK_NAME_PREFIX = "Track Content · Vectorisation";
 const JOB_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const VECTORIZE_JOBS_ROOT = path.join(PROJECT_ROOT, "work", "vectorize-jobs");
+const VECTORIZE_JOBS_ROOT = path.resolve(process.env.TRACK_VECTORIZE_ROOT || path.join(PROJECT_ROOT, "work", "vectorize-jobs"));
 const EXPORT_LOCKS = new Map();
 
 function clone(value) {

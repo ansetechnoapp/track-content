@@ -50,7 +50,7 @@ for (const script of AGENT_SCRIPTS) {
   for (const definition of script.inputs || []) {
     report(!inputIds.has(definition.id), `Entrée en double dans ${script.id} : ${definition.id}.`);
     inputIds.add(definition.id);
-    report(["text", "path", "number", "choice"].includes(definition.type), `Type d’entrée invalide dans ${script.id} : ${definition.id}.`);
+    report(["text", "textarea", "multiline", "path", "number", "choice"].includes(definition.type), `Type d’entrée invalide dans ${script.id} : ${definition.id}.`);
     if (definition.type === "choice") {
       report(Array.isArray(definition.choices) && definition.choices.length > 0, `Choix absents dans ${script.id} : ${definition.id}.`);
     }

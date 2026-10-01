@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/hyperframes-request.v1.schema.json",
+  "title": "Track Content HyperFrames request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "toolId", "action", "projectId", "quality"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "toolId": { "const": "hyperframes" },
+    "action": { "enum": ["preflight", "render"] },
+    "projectId": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^\\r\\n\\u0000]+$" },
+    "quality": { "enum": ["preview", "final"] }
+  }
+}

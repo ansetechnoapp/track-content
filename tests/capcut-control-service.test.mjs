@@ -61,6 +61,9 @@ test("audits transitions on the outgoing segment and counts every timeline mirro
 
   const audit = await inspectCapcutProject(root);
 
+  if (process.platform === "win32") {
+    assert.equal(audit.capcut.detectable, true, `La détection Windows de CapCut doit fonctionner : ${audit.capcut.detectionError || "sans détail"}`);
+  }
   assert.equal(audit.timelineFiles.length, 4);
   assert.equal(audit.mirrorsInSync, true);
   assert.equal(audit.aligned, true);

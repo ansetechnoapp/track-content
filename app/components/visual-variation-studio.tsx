@@ -87,6 +87,7 @@ export default function VisualVariationStudio({
   const configuredKey = useRef("");
   const handledWatcherOperation = useRef("");
   const artifactedRenderId = useRef("");
+  const renderOperation = useRef<ReturnType<typeof createToolRun> | null>(null);
   const { data: report, isFetching: reportLoading, refetch: refetchReport } = useCapcutVisualVariationProjectQuery({ projectId: studioProjectId, draftId: activeDraftId }, { skip: !activeDraftId || !studioProjectId });
   const { data: watcher, isLoading: watcherLoading } = useVisualVariationWatcherQuery(studioProjectId, { skip: !studioProjectId || !mirrorEligible, pollingInterval: studioProjectId && mirrorEligible ? 3000 : 0 });
   const { data: render } = useVisualVariationRenderQuery(renderId, { skip: !renderId, pollingInterval: renderId ? 1800 : 0 });
@@ -129,10 +130,31 @@ export default function VisualVariationStudio({
   }, [acknowledgeWatcher, activeDraftId, onReplaceCapcutDraft, studioProjectId, watcher?.pendingLink]);
 
   useEffect(() => {
-    if (!render || render.status !== "completed" || artifactedRenderId.current === render.jobId) return;
+    if (!render || (render.status !== "completed" && render.status !== "failed")) return;
+    const operation = renderOperation.current;
+    if (render.status === "failed") {
+      const failureKey = `failed:${render.jobId}`;
+      if (artifactedRenderId.current === failureKey) return;
+      artifactedRenderId.current = failureKey;
+      const message = render.error || "Le rendu de la variante a échoué.";
+      setError(message);
+      setNotice("");
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, updatedAt: new Date().toISOString() }));
+      return;
+    }
+    if (artifactedRenderId.current === render.jobId) return;
     artifactedRenderId.current = render.jobId;
-    void createArtifact({ projectId: studioProjectId, toolId: "visual-variation", name: `${render.name} · ${recipeId}`, kind: "video", mimeType: "video/mp4", data: { previewUrl: render.outputs[0]?.previewUrl || "", downloadUrl: render.outputs[0]?.downloadUrl || "", outputs: render.outputs, renderId: render.jobId }, metadata: { recipe: recipeId, outputCount: render.outputs.length } }).unwrap().catch(() => undefined);
-  }, [createArtifact, recipeId, render, studioProjectId]);
+    void createArtifact({ projectId: studioProjectId, toolId: "visual-variation", name: `${render.name} · ${recipeId}`, kind: "video", mimeType: "video/mp4", data: { previewUrl: render.outputs[0]?.previewUrl || "", downloadUrl: render.outputs[0]?.downloadUrl || "", outputs: render.outputs, renderId: render.jobId }, metadata: { recipe: render.recipeId, outputCount: render.outputs.length } }).unwrap().then((artifact) => {
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true, renderId: render.jobId }, updatedAt: new Date().toISOString() }));
+      setError("");
+      setNotice("Variante terminée et enregistrée dans les résultats.");
+    }).catch((cause) => {
+      const message = `Rendu terminé, mais le résultat n’a pas été enregistré : ${failureMessage(cause, "échec de persistance")}`;
+      setError(message);
+      setNotice("");
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { persisted: false, renderId: render.jobId }, updatedAt: new Date().toISOString() }));
+    });
+  }, [createArtifact, dispatch, recipeId, render, studioProjectId]);
 
   function toggleMedia(media: VisualVariationMedia) {
     const current = hasCustomMediaSelection ? selectedMediaIds : selectedMixedMediaIds;
@@ -169,11 +191,18 @@ export default function VisualVariationStudio({
   async function startRender() {
     if (!activeDraftId || !effectiveMediaIds.length) { setError("Sélectionne au moins une vidéo avant de créer une variante."); return; }
     setError(""); setNotice("Rendu de la variante MP4 en cours…"); artifactedRenderId.current = "";
+    const operation = createToolRun("visual-variation", { projectId: studioProjectId, draftId: activeDraftId }, effectiveMediaIds, { action: "render-video-variation", recipeId, classification });
+    renderOperation.current = operation;
+    dispatch(toolRunUpserted(runPatch(operation, "running", { phase: "preflight", mediaCount: effectiveMediaIds.length })));
     try {
       const result = await createRender({ projectId: studioProjectId, draftId: activeDraftId, contentOrigin: classification, reusedMediaIds: effectiveMediaIds, mediaIds: effectiveMediaIds, recipeId }).unwrap();
       setRenderId(result.jobId);
       setNotice("Rendu lancé. Le fichier apparaîtra ici et dans le centre de résultats.");
-    } catch (cause) { setError(failureMessage(cause, "La variante vidéo n’a pas pu être lancée.")); setNotice(""); }
+    } catch (cause) {
+      const message = failureMessage(cause, "La variante vidéo n’a pas pu être lancée.");
+      setError(message); setNotice("");
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, updatedAt: new Date().toISOString() }));
+    }
   }
 
   const originLabel = classification === "reused" ? "Contenu réutilisé" : classification === "hybrid" ? "Projet hybride" : classification === "original" ? "Contenu original" : "Origine à classer";

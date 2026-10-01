@@ -1,11 +1,13 @@
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { cloneSpeechCapcutProject } from "./capcut-comparison-service.mjs";
 import { defaultCapcutRoots, normalizePath } from "./capcut-project-service.mjs";
 import { inspectFrameAnimationProject } from "./capcut-frame-animation-service.mjs";
 
-const ROOT = path.join(process.cwd(), "work", "capcut-compilation");
+const ROOT = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
+  ? path.join(path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR), "capcut-compilation", "jobs")
+  : path.join(process.cwd(), "work", "capcut-compilation");
 const jobs = new Map();
 const MAX_DURATION = 180;
 const MIN_DURATION = 5;
@@ -82,7 +84,7 @@ async function canonicalTimeline(projectPath) {
   throw new Error("Aucune timeline CapCut exploitable n’a été trouvée.");
 }
 
-function normalizeTemplate(candidate = {}) {
+export function normalizeCompilationTemplate(candidate = {}) {
   const input = candidate && typeof candidate === "object" ? candidate : {};
   const preset = TEMPLATE_DEFAULTS[input.id] || TEMPLATE_DEFAULTS["quick-cuts"];
   const rhythms = new Set(["steady", "alternating", "build"]);
@@ -110,7 +112,7 @@ function segmentLength(template, index) {
   return template.clipSeconds;
 }
 
-function buildSegments(report, mediaIds, template, duration) {
+export function buildCompilationSegments(report, mediaIds, template, duration) {
   const selected = mediaIds
     .map((id) => report.media.find((media) => media.mediaId === id))
     .filter((media) => media && media.available && media.readable && visibleOccurrences(media).length);
@@ -165,12 +167,15 @@ function materialId(material) {
   return String(material?.id || material?.material_id || material?.unique_id || material?.local_id || material?.local_material_id || "").trim();
 }
 
-function buildCompilationTimeline(sourceData, plan, template) {
+export function buildCompilationTimeline(sourceData, plan, template, outputTitle = sourceData.name) {
   const sourceVideos = Array.isArray(sourceData.materials?.videos) ? sourceData.materials.videos : [];
   const mediaById = new Map(plan.selected.map((media) => [media.mediaId, materialForMedia(media, sourceVideos)]));
   if ([...mediaById.values()].some((material) => !materialId(material))) throw new Error("Une vidéo sélectionnée ne peut pas être reliée à son matériau CapCut.");
 
-  const prototypeTrack = (Array.isArray(sourceData.tracks) ? sourceData.tracks : []).find((track) => track?.type === "video") || { id: `track-${randomUUID()}`, type: "video", render_index: 0, segments: [] };
+  const sourceTracks = Array.isArray(sourceData.tracks) ? sourceData.tracks : [];
+  const videoTracks = sourceTracks.filter((track) => track?.type === "video");
+  const prototypeTrack = videoTracks[0] || { id: `track-${randomUUID()}`, type: "video", render_index: 0, segments: [] };
+  const targetOffset = Math.max(0, number(sourceData.duration) / 1_000_000);
   const prototypeSegment = Array.isArray(prototypeTrack.segments) ? prototypeTrack.segments[0] : null;
   const segments = plan.segments.map((item) => {
     const base = clone(prototypeSegment) || {};
@@ -181,7 +186,7 @@ function buildCompilationTimeline(sourceData, plan, template) {
       id: randomUUID().toUpperCase(),
       material_id: materialId(mediaById.get(item.mediaId)),
       source_timerange: { start: microseconds(item.sourceStart), duration: microseconds(item.sourceDuration) },
-      target_timerange: { start: microseconds(item.targetStart), duration: microseconds(item.targetDuration) },
+      target_timerange: { start: microseconds(targetOffset + item.targetStart), duration: microseconds(item.targetDuration) },
       speed: 1,
       volume: 1,
       last_nonzero_volume: 1,
@@ -191,24 +196,30 @@ function buildCompilationTimeline(sourceData, plan, template) {
       extra_material_refs: [],
     };
   });
-  const track = { ...clone(prototypeTrack), name: `COMPILATION · ${template.name}`, segments };
+  const renderIndex = videoTracks.reduce((maximum, item) => Math.max(maximum, number(item.render_index, -1)), -1) + 1;
+  const track = { ...clone(prototypeTrack), id: `track-${randomUUID()}`, name: `COMPILATION · ${template.name}`, render_index: renderIndex, segments };
   const next = clone(sourceData);
-  next.tracks = [track];
-  next.duration = microseconds(plan.duration);
-  next.canvas_config = { ...(next.canvas_config || {}), width: 1080, height: 1920 };
-  next.config = { ...(next.config || {}), video_mute: false };
+  next.name = String(outputTitle || sourceData.name || "Compilation");
+  next.tracks = [...sourceTracks.map(clone), track];
+  next.duration = Math.max(number(sourceData.duration), microseconds(targetOffset + plan.duration));
   next.update_time = Math.floor(Date.now() / 1000);
-  next.materials = { ...(next.materials || {}), videos: [...new Map([...mediaById.values()].map((material) => [materialId(material), clone(material)])).values()] };
-  for (const key of ["audios", "texts", "effects", "filters", "material_animations"]) if (Array.isArray(next.materials[key])) next.materials[key] = [];
+  next.materials = { ...(next.materials || {}) };
+  const existingVideos = Array.isArray(next.materials.videos) ? next.materials.videos : [];
+  const knownVideoIds = new Set(existingVideos.map(materialId).filter(Boolean));
+  next.materials.videos = [...existingVideos, ...[...new Map([...mediaById.values()].map((material) => [materialId(material), clone(material)])).values()]
+    .filter((material) => !knownVideoIds.has(materialId(material)))];
   return { data: next, materials: [...mediaById.values()] };
 }
 
-async function updateDraftMetadata(projectPath, plan, materials) {
+async function updateDraftMetadata(projectPath, plan, materials, totalDuration) {
   const filePath = path.join(projectPath, "draft_meta_info.json");
   const metadata = await readJson(filePath);
   if (!metadata) return;
   const groups = Array.isArray(metadata.draft_materials) ? clone(metadata.draft_materials) : [];
-  const videoGroup = { type: 0, value: materials.map((material) => ({
+  const videoGroup = groups.find((group) => number(group?.type, -1) === 0) || { type: 0, value: [] };
+  if (!Array.isArray(videoGroup.value)) videoGroup.value = [];
+  const knownPaths = new Set(videoGroup.value.map((item) => normalizePath(item?.file_Path || "")).filter(Boolean));
+  const selectedValues = materials.map((material) => ({
     id: randomUUID().toUpperCase(),
     type: 0,
     metetype: "video",
@@ -219,9 +230,12 @@ async function updateDraftMetadata(projectPath, plan, materials) {
     height: number(material.height),
     roughcut_time_range: { start: 0, duration: number(material.duration) },
     sub_time_range: { start: -1, duration: -1 },
-  })) };
-  metadata.draft_materials = [videoGroup, ...groups.filter((group) => number(group?.type, -1) !== 0)];
-  metadata.tm_duration = microseconds(plan.duration);
+  })).filter((item) => !knownPaths.has(normalizePath(item.file_Path)));
+  videoGroup.value.push(...selectedValues);
+  metadata.draft_materials = groups.some((group) => number(group?.type, -1) === 0)
+    ? groups.map((group) => number(group?.type, -1) === 0 ? videoGroup : group)
+    : [videoGroup, ...groups];
+  metadata.tm_duration = Math.max(number(metadata.tm_duration), microseconds(totalDuration));
   await writeJsonAtomic(filePath, metadata);
 }
 
@@ -255,6 +269,16 @@ function persistedJob(job) {
 async function persistJob(job) {
   await mkdir(job.directory, { recursive: true });
   await writeJsonAtomic(path.join(job.directory, "job.json"), persistedJob(job));
+  const indexDirectory = path.join(ROOT, "latest");
+  await mkdir(indexDirectory, { recursive: true });
+  const indexName = `${createHash("sha256").update(job.projectId).digest("hex")}.json`;
+  await writeJsonAtomic(path.join(indexDirectory, indexName), {
+    jobId: job.jobId, projectId: job.projectId, draftId: job.draftId,
+    status: job.status, phase: job.phase, progress: job.progress,
+    error: job.error || "", outputTitle: job.outputTitle, duration: job.duration,
+    segments: job.segments, copy: job.copy,
+    createdAt: job.createdAt, completedAt: job.completedAt || null,
+  });
 }
 
 async function renderJob(job, report) {
@@ -263,8 +287,9 @@ async function renderJob(job, report) {
     job.status = "running";
     job.phase = "Préparation de la copie CapCut";
     await persistJob(job);
+    if (job.cancelRequested) throw Object.assign(new Error("Annulation demandée avant la copie CapCut."), { code: "ABORT_ERR" });
     const source = await canonicalTimeline(report.projectPath);
-    const plan = buildSegments(report, job.mediaIds, job.template, job.duration);
+    const plan = buildCompilationSegments(report, job.mediaIds, job.template, job.duration);
     job.progress = 0.18;
     job.phase = "Plans prêts, création de la copie CapCut";
     await persistJob(job);
@@ -274,15 +299,20 @@ async function renderJob(job, report) {
       const normalizedRoot = normalizePath(root);
       return normalizedSource === normalizedRoot || normalizedSource.startsWith(`${normalizedRoot}\\`);
     }) || roots[0];
-    copy = await cloneSpeechCapcutProject({ sourceProjectPath: report.projectPath, title: job.outputTitle, capcutRoot });
+    const desktopBackupRoot = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
+      ? path.join(path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR), "backups", "capcut-compilation")
+      : undefined;
+    copy = await cloneSpeechCapcutProject({ sourceProjectPath: report.projectPath, title: job.outputTitle, capcutRoot, ...(desktopBackupRoot ? { backupRoot: desktopBackupRoot } : {}) });
     job.copyRecoveryPath = copy.projectPath;
     job.copyRecoveryBackup = copy.rootMetadataBackup || "";
     job.copy = { draftId: copy.draftId, name: copy.name, projectPath: copy.projectPath };
+    if (job.cancelRequested) throw Object.assign(new Error("Annulation demandée après la création de la copie CapCut."), { code: "ABORT_ERR" });
     job.progress = 0.55;
     job.phase = "Organisation de la timeline CapCut";
     await persistJob(job);
+    if (job.cancelRequested) throw Object.assign(new Error("Annulation demandée avant l’écriture de la timeline."), { code: "ABORT_ERR" });
     const target = await canonicalTimeline(copy.projectPath);
-    const compilation = buildCompilationTimeline(source.data, plan, job.template);
+    const compilation = buildCompilationTimeline(source.data, plan, job.template, job.outputTitle);
     for (const file of target.files) {
       const data = await readJson(file);
       if (data && Array.isArray(data.tracks)) await writeJsonAtomic(file, compilation.data);
@@ -290,8 +320,10 @@ async function renderJob(job, report) {
     job.progress = 0.86;
     job.phase = "Mise à jour des informations du brouillon";
     await persistJob(job);
-    await updateDraftMetadata(copy.projectPath, plan, compilation.materials);
+    await updateDraftMetadata(copy.projectPath, plan, compilation.materials, number(compilation.data.duration) / 1_000_000);
+    if (job.cancelRequested) throw Object.assign(new Error("Annulation demandée avant la validation de la copie."), { code: "ABORT_ERR" });
     job.duration = plan.duration;
+    job.timelineDuration = number(compilation.data.duration) / 1_000_000;
     job.segments = plan.segments;
     job.copyRecoveryPath = "";
     job.copyRecoveryBackup = "";
@@ -303,8 +335,8 @@ async function renderJob(job, report) {
     job.copy = null;
     job.copyRecoveryPath = "";
     job.copyRecoveryBackup = "";
-    job.status = "failed";
-    job.phase = "Échec";
+    job.status = error?.code === "ABORT_ERR" ? "cancelled" : "failed";
+    job.phase = job.status === "cancelled" ? "Annulée" : "Échec";
     job.error = error instanceof Error ? error.message : String(error);
   }
   job.completedAt = new Date().toISOString();
@@ -319,9 +351,9 @@ export async function createCompilationJob(request = {}) {
   const report = await inspectFrameAnimationProject(draftId);
   const mediaIds = Array.isArray(request.mediaIds) ? [...new Set(request.mediaIds.map((id) => String(id).trim()).filter(Boolean))].slice(0, 100) : [];
   if (!mediaIds.length) throw new Error("Sélectionne au moins une vidéo.");
-  const template = normalizeTemplate(request.template);
+  const template = normalizeCompilationTemplate(request.template);
   const requestedDuration = Math.min(MAX_DURATION, Math.max(MIN_DURATION, number(request.duration, 30)));
-  const plan = buildSegments(report, mediaIds, template, requestedDuration);
+  const plan = buildCompilationSegments(report, mediaIds, template, requestedDuration);
   const outputTitle = request.outputTitle === undefined ? report.name : String(request.outputTitle);
   if (!outputTitle.trim()) throw new Error("Le nom de la copie CapCut est obligatoire.");
   if (outputTitle !== outputTitle.trim()) throw new Error("Le nom de la copie CapCut ne doit pas contenir d’espace au début ou à la fin.");
@@ -352,6 +384,24 @@ export async function createCompilationJob(request = {}) {
   jobs.set(jobId, job);
   await persistJob(job);
   void renderJob(job, report);
+  return publicJob(job);
+}
+
+export function previewCompilation(report, request = {}) {
+  const mediaIds = Array.isArray(request.mediaIds)
+    ? [...new Set(request.mediaIds.map((id) => String(id).trim()).filter(Boolean))].slice(0, 100)
+    : [];
+  const template = normalizeCompilationTemplate(request.template);
+  const requestedDuration = Math.min(MAX_DURATION, Math.max(MIN_DURATION, number(request.duration, 30)));
+  return { ...buildCompilationSegments(report, mediaIds, template, requestedDuration), template, requestedDuration };
+}
+
+export async function cancelCompilationJob(jobId) {
+  const job = jobs.get(String(jobId || ""));
+  if (!job || !["queued", "running"].includes(job.status)) return job ? publicJob(job) : null;
+  job.cancelRequested = true;
+  job.phase = "Annulation demandée";
+  await persistJob(job);
   return publicJob(job);
 }
 

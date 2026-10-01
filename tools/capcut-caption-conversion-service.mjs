@@ -49,7 +49,15 @@ function captionText(material) {
 }
 
 function isCaptionMaterial(material) {
-  return String(material?.type || "").toLowerCase() === "subtitle" && Boolean(captionText(material));
+  const type = String(material?.type || "").toLowerCase();
+  if (type === "subtitle") return Boolean(captionText(material));
+  if (type !== "text" || !captionText(material)) return false;
+  // CapCut sometimes strips the `subtitle` type while leaving its recognition
+  // markers on a text material. Treat those markers as the source signal, but
+  // keep ordinary authored text out of the conversion.
+  return [material.recognize_task_id, material.recognize_model, material.group_id, material.language, material.recognize_text]
+    .some((value) => String(value || "").trim())
+    || finite(material.sub_type) > 0;
 }
 
 function textMaterials(data) {
@@ -62,7 +70,7 @@ function captionEntries(data) {
   const materials = textMaterials(data);
   const entries = [];
   for (const [trackIndex, track] of (Array.isArray(data?.tracks) ? data.tracks : []).entries()) {
-    if (String(track?.type || "") !== "text") continue;
+    if (String(track?.type || "") !== "text" || String(track?.name || "").startsWith(TRACK_NAME_PREFIX)) continue;
     for (const [segmentIndex, segment] of (Array.isArray(track?.segments) ? track.segments : []).entries()) {
       const materialId = String(segment?.material_id || "").trim();
       const material = materials.get(materialId);
@@ -408,7 +416,7 @@ async function applyUnlocked(options) {
   const draftId = String(options?.draftId || "").trim();
   const preflight = await preflightCapcutCaptionConversion(draftId, options);
   if (preflight.capcut.open) throw new Error("CapCut est ouvert. Ferme-le avant d’ajouter la piste au projet lié.");
-  if (!preflight.captionSegmentCount) throw new Error("Aucune légende exploitable n’a été trouvée dans le projet lié.");
+  if (!preflight.captionSegmentCount && !preflight.needsSimpleTextRepair) throw new Error("Aucune légende exploitable n’a été trouvée dans le projet lié.");
   const files = await timelineFiles(preflight.projectPath);
   const snapshots = new Map();
   const parsed = [];

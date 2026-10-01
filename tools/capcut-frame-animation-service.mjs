@@ -1,6 +1,6 @@
 import { cp, mkdir, readFile, readdir, stat, writeFile, rename } from "node:fs/promises";
 import { existsSync, statSync } from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import ffmpegStatic from "ffmpeg-static";
@@ -9,7 +9,9 @@ import { defaultCapcutRoots, discoverCapcutProjects, normalizePath } from "./cap
 import { cloneSpeechCapcutProject } from "./capcut-comparison-service.mjs";
 import { runLocalCommand } from "./local-process.mjs";
 
-const ROOT = path.join(process.cwd(), "work", "capcut-frame-animation");
+// Native installations persist jobs with the rest of the user's Desktop data.
+// The existing web service keeps its repository-local default unchanged.
+const ROOT = path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR || path.join(process.cwd(), "work"), "capcut-frame-animation");
 const JOBS = path.join(ROOT, "jobs");
 const VIDEO_EXTENSIONS = /\.(mp4|mov|m4v|avi|mkv|webm|mpeg|mpg|wmv|ts|mts|m2ts)$/i;
 const sessions = new Map();
@@ -25,7 +27,7 @@ const TEMPLATE_ORDERS = new Set(["chronological", "reverse", "ping-pong"]);
 const TEMPLATE_MOTIONS = new Set(["none", "zoom-in", "zoom-out", "pan"]);
 const TEMPLATE_TRANSITIONS = new Set(["cut", "crossfade", "flash", "slide"]);
 const templateColor = (value, fallback) => /^#[0-9a-fA-F]{6}$/.test(String(value || "")) ? String(value) : fallback;
-function normalizeFrameAnimationTemplate(candidate = {}) {
+export function normalizeFrameAnimationTemplate(candidate = {}) {
   const template = candidate && typeof candidate === "object" ? candidate : {};
   return {
     version: 1,
