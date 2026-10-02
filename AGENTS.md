@@ -2,6 +2,18 @@
 
 Ce fichier définit les règles de travail applicables au projet `C:\Users\kevin\Allproject\track_content`.
 
+## 0. Intention première — Se former et progresser
+
+Ce projet existe avant tout comme un support de formation personnelle pour les agents. Le but n'est pas seulement de produire des vidéos, c'est de devenir meilleur à chaque itération.
+
+- Chaque interaction, chaque tâche, chaque erreur est une opportunité d'apprendre.
+- La productivité se construit en comprenant *pourquoi* une approche fonctionne, pas seulement en exécuter les étapes.
+- Quand une erreur survient, l'agent doit traiter l'incident comme une leçon : identifier la cause racine, expliquer ce qui a été mal compris ou mal anticipé, et proposer une correction qui empêche la répétition.
+- L'agent ne doit jamais masquer une erreur ni l'expédier. Il doit la documenter clairement pour que l'utilisateur en retire une compréhension durable.
+- Quand l'utilisateur fait un choix ou pose une question, l'agent peut signaler une approche alternative plus efficace, plus simple ou plus robuste — en expliquant *pourquoi* elle est supérieure, pas en imposant.
+- La qualité d'une résolution se juge aussi à ce qu'elle apprend : si une solution fonctionne mais reste opaque, l'agent doit ajouter l'explication qui permet de reproduire le raisonnement la prochaine fois sans dépendre de lui.
+- L'amélioration continue passe par la mise à jour de la mémoire, des scripts et des règles du projet à chaque apprentissage significatif.
+
 ## 1. Communication honnête et raisonnée
 
 - Ne jamais donner raison à l’utilisateur par politesse ou pour éviter un conflit. L’accord de complaisance est interdit.
@@ -27,7 +39,7 @@ Ce fichier définit les règles de travail applicables au projet `C:\Users\kevin
 
 ### Automatisation
 
-- Ne jamais utiliser le navigateur ni une automatisation de navigateur pour consulter ou piloter une interface. Lire le code et privilégier les scripts, CLI et API. Si un chemin manque, diagnostiquer le code et créer ou corriger un script adapté; signaler précisément le blocage si aucun chemin sûr n’existe.
+- Ne jamais utiliser le navigateur ni une automatisation de navigateur pour consulter ou piloter une interface, sauf le module Sites du logiciel natif décrit au §11. Cette exception est limitée aux cinq fournisseurs déclarés et aux parcours internes vérifiés; elle n’autorise ni navigateur externe, ni extension, ni JavaScript libre, ni shell libre. Lire le code et privilégier les scripts, CLI et API pour le reste. Si un chemin manque, diagnostiquer le code et créer ou corriger un script adapté; signaler précisément le blocage si aucun chemin sûr n’existe.
 - Toujours rechercher une possibilité d’automatisation avant d’effectuer une tâche répétitive.
 - Utiliser des scripts, macros, outils de montage ou autres outils appropriés pour automatiser les processus.
 - Pour chaque nouvelle production vidéo, réutiliser d’abord les scripts et modèles disponibles. Concevoir les nouveaux scripts en fonction d’un manifeste et de paramètres projet; ne pas figer le titre, l’identifiant, le nombre de scènes ou la durée d’un seul projet dans un outil générique.
@@ -282,7 +294,7 @@ Cette section définit la direction du nouveau produit de bureau. Elle ne suppri
 
 ### Cible et pile de prototype
 
-- La première cible est une application de bureau Windows native, sans navigateur comme interface principale. Les parcours d’agents ne pilotent pas d’interface par navigateur.
+- La première cible est une application de bureau Windows native, sans navigateur externe ni navigateur comme interface principale. Exception explicitement autorisée pour **Sites et médias** : une seule WebView2 dans la fenêtre native peut ouvrir Meta AI, Google Flow, Google Vids, Pexels et Pixabay, sans créer d’extension. Le profil de session est local au logiciel; aucune connexion Chrome n’est transférée. Le runtime WebView2 doit déjà être présent et n’est jamais téléchargé automatiquement.
 - Pile de prototype recommandée : **Rust + eframe/egui natif** pour le premier binaire de bureau et son ordonnanceur. Le poste a Rust/Cargo 1.90, Visual Studio Build Tools/MSVC et Windows SDK; aucun SDK .NET n’est actuellement installé. Ce constat rend Rust plus directement essayable ici, mais ne prouve pas qu’il accélère FFmpeg ou les autres outils externes. La proposition reste à éprouver sur l’interface, le lancement des outils enfants, la distribution et un flux complet.
 - Le worker organise les tâches et appelle les outils spécialisés. FFmpeg sert aux conversions et contrôles; CapCut reste l’éditeur final; Audacity et HyperFrames sont pilotés par des adaptateurs adaptés à leurs capacités réelles.
 - Les recettes sont des manifestes versionnés avec des entrées déclarées, dépendances, capacités requises, contrôles, reprises, estimations de RAM/CPU et verrous de ressources. Paralléliser les tâches indépendantes dans le budget mesuré, garder une réserve mémoire système configurable et sérialiser les écritures sur un même brouillon CapCut.
@@ -290,6 +302,7 @@ Cette section définit la direction du nouveau produit de bureau. Elle ne suppri
 - Le worker conserve l’état durable des tâches et des sorties. Garder les médias sur disque; utiliser une base locale légère pour l’état et les références.
 - Node/TypeScript et Python restent les runtimes des scripts spécialisés qui dépendent de ces outils ou bibliothèques. Rust orchestre les processus, les ressources, les reprises et le cache; ne réécrire un moteur média dans Rust que si un profil démontre un goulot propre au projet. Un gain observé sur un rendu vient d’abord de sa chaîne de filtres et du nombre d’encodages, pas du langage du lanceur.
 - Les nouvelles commandes destinées aux agents doivent être déclarées dans un registre contrôlé. Le référencement dans `package.json` et `tools/video-production/README.md` s’applique aux scripts JS/Python de l’écosystème existant; les commandes natives Rust doivent être décrites dans le catalogue et la documentation du logiciel natif, sans ajouter artificiellement une commande pnpm.
+- L’exception Sites expose une CLI JSON fermée (`sites catalog/open/preflight/submit/task/pause/resume/cancel`) adossée à SQLite. L’agent ne fournit jamais de JavaScript ni de shell à la page. Une navigation utilisateur suspend l’automatisation; toute reprise doit revérifier le contexte. Pexels et Pixabay peuvent utiliser leurs API officielles avec clés dans le Gestionnaire d’informations d’identification Windows. Meta AI, Flow et Vids restent indisponibles tant qu’un adaptateur connecté n’a pas été observé et validé. Aucun achat ou crédit payant ne doit être déclenché.
 - L’agent produit un plan structuré validé par le catalogue avant exécution; il ne reçoit pas un shell libre. Le fournisseur de modèle est interchangeable, sans dépendance par défaut à une API payante. Mesurer séparément le temps du modèle et celui des outils locaux.
 
 ### Mesure avant promesse

@@ -2,7 +2,9 @@
 param(
     [string] $RuntimeRoot,
     [string] $OutputRoot,
-    [string] $ModelRoot
+    [string] $ModelRoot,
+    [string] $SourceRoot,
+    [string] $ResumeStagingRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,6 +23,19 @@ foreach ($moduleName in @('Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.
 . (Join-Path $PSScriptRoot 'Invoke-PackageProcess.ps1')
 $desktopRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = (Resolve-Path (Join-Path $desktopRoot '..\..')).Path
+if (-not [string]::IsNullOrWhiteSpace($SourceRoot)) {
+    $repoRoot = (Resolve-Path -LiteralPath $SourceRoot -ErrorAction Stop).Path
+    $desktopRoot = Join-Path $repoRoot 'native/track-content-desktop'
+    foreach ($sourceFile in @('package.json', 'pnpm-lock.yaml', 'native/track-content-desktop/Cargo.toml', 'native/track-content-desktop/Cargo.lock')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $repoRoot $sourceFile) -PathType Leaf)) { throw "Snapshot source incomplet : $sourceFile" }
+    }
+}
+$embeddedBuildAssets = @('public/demos/hyperframes-lab.mp4', 'public/demos/hyperframes-lab.webm', 'public/demos/hyperframes-lab.vtt',
+    'public/demos/stickman-mocap-5s.mp4', 'public/demos/stickman-mocap-5s.json') +
+    @(1..9 | ForEach-Object { 'public/demos/stickman-mocap-5s-poses/pose-{0:d2}.png' -f $_ })
+foreach ($asset in $embeddedBuildAssets) {
+    if (-not (Test-Path -LiteralPath (Join-Path $repoRoot $asset) -PathType Leaf)) { throw "Ressource intégrée Rust absente du snapshot source : $asset" }
+}
 if ([string]::IsNullOrWhiteSpace($ModelRoot)) { $ModelRoot = Join-Path $repoRoot 'models' }
 $modelSourceRoot = (Resolve-Path -LiteralPath $ModelRoot -ErrorAction Stop).Path
 $modelFiles = foreach ($modelName in @('ggml-base.bin', 'ggml-silero-v6.2.0.bin')) {
@@ -122,6 +137,15 @@ $finalPackage = Join-Path $outputFull $packageName
 $archivePath = "$finalPackage.zip"
 if ((Test-Path -LiteralPath $finalPackage) -or (Test-Path -LiteralPath $archivePath)) { throw "La sortie existe déjà; choisis un autre OutputRoot : $finalPackage" }
 $stage = Join-Path $outputFull ('.staging-' + [guid]::NewGuid().ToString('N'))
+if (-not [string]::IsNullOrWhiteSpace($ResumeStagingRoot)) {
+    $stage = (Resolve-Path -LiteralPath $ResumeStagingRoot -ErrorAction Stop).Path
+    if (-not ([IO.Path]::GetDirectoryName($stage).Equals($outputFull, [StringComparison]::OrdinalIgnoreCase)) -or
+        [IO.Path]::GetFileName($stage) -notmatch '^\.staging-[a-f0-9]+$' -or
+        ((Get-Item -LiteralPath $stage -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'La reprise exige un dossier .staging-* réel directement dans OutputRoot.'
+    }
+    if ($stage.Equals($repoRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Le snapshot source et le staging repris doivent rester distincts.' }
+}
 
 function Copy-Tree([string] $Source, [string] $Destination, [string[]] $ExcludeDirectories = @()) {
     $arguments = @($Source, $Destination, '/E', '/COPY:DAT', '/R:1', '/W:1', '/NP', '/NFL', '/NDL', '/NJH', '/NJS')
@@ -138,7 +162,12 @@ try {
 }
 
 try {
-    New-Item -ItemType Directory -Path $stage | Out-Null
+    if ([string]::IsNullOrWhiteSpace($ResumeStagingRoot)) { New-Item -ItemType Directory -Path $stage | Out-Null }
+    foreach ($asset in $embeddedBuildAssets) {
+        $assetDestination = Join-Path $stage $asset
+        New-Item -ItemType Directory -Path (Split-Path -Parent $assetDestination) -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $repoRoot $asset) -Destination $assetDestination
+    }
     Copy-Tree (Join-Path $repoRoot 'tools') (Join-Path $stage 'tools')
     Copy-Tree (Join-Path $repoRoot 'remotion') (Join-Path $stage 'remotion')
     Copy-Tree (Join-Path $repoRoot 'app/domain') (Join-Path $stage 'app/domain')
@@ -155,6 +184,7 @@ try {
         'tests/capcut-comparison-append-integration.test.mjs',
         'tests/capcut-compilation-native-runner.test.mjs',
         'tests/capcut-caption-native-runner.test.mjs',
+        'tests/speech-native-runner.test.mjs',
         'tests/resource-scheduler-inheritance.test.mjs',
         'tests/hyperframes-process-lifecycle.test.mjs'
     )
@@ -221,7 +251,8 @@ try {
         if ($moduleInfo.version -notmatch $module.expected) { throw "Version incompatible pour $($module.path) : $($moduleInfo.version)" }
     }
 
-    $releaseBinary = Join-Path $desktopRoot 'target/release/track-content-desktop.exe'
+    $buildTargetRoot = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR) } else { Join-Path $desktopRoot 'target' }
+    $releaseBinary = Join-Path $buildTargetRoot 'release/track-content-desktop.exe'
     $cargoStdout = Join-Path $outputFull 'cargo.stdout.txt'
     $cargoStderr = Join-Path $outputFull 'cargo.stderr.txt'
     $rustupCommand = Get-Command rustup.exe -ErrorAction SilentlyContinue
@@ -234,7 +265,9 @@ try {
         }
     }
     if (-not $cargoPath) { $cargoPath = (Get-Command cargo.exe -ErrorAction Stop).Source }
-    $cargoArguments = @('build', '--release', '--locked', '--jobs', [string]$cpuThreads, '--manifest-path', ('"' + (Join-Path $desktopRoot 'Cargo.toml') + '"'))
+    # Compile the same immutable source snapshot that is shipped. Building from
+    # the live checkout can otherwise mix later edits with staged dependencies.
+    $cargoArguments = @('build', '--release', '--locked', '--jobs', [string]$cpuThreads, '--target-dir', ('"' + $buildTargetRoot + '"'), '--manifest-path', ('"' + (Join-Path $stage 'native/track-content-desktop/Cargo.toml') + '"'))
     Write-Output "Compilation Cargo Release avec $cpuThreads processeurs logiques; les journaux sont conservés dans le dossier de sortie."
     $cargoExitCode = Invoke-PackageProcess -FilePath $cargoPath -Arguments $cargoArguments -WorkingDirectory $repoRoot -StdoutPath $cargoStdout -StderrPath $cargoStderr
     $cargoOutput = @()
@@ -287,7 +320,9 @@ try {
         'tools/capcut-append-transaction-service.mjs',
         'tools/capcut-control-service.mjs',
         'tools/capcut-project-service.mjs',
+        'tools/speech-removal-server.mjs', 'tools/capcut_split.py', 'tools/capcut_adapters.py', 'tools/tts-voice-catalog.mjs',
         'native/track-content-desktop/packaging/test-capcut-append-runtime.mjs',
+        'native/track-content-desktop/packaging/test-speech-separation-runtime.mjs',
         'native/track-content-desktop/packaging/test-hyperframes-render.test.mjs',
         'native/track-content-desktop/packaging/test-runtime-package.ps1',
         'native/track-content-desktop/packaging/test-whisper-runtime.test.mjs',
@@ -295,14 +330,14 @@ try {
         'runtime/hyperframes/node_modules/hyperframes/dist/cli.js',
         'runtime/hyperframes/chrome/chrome-headless-shell.exe'
     )
-    $entrypointListText = & $node (Join-Path $PSScriptRoot 'agent-script-package-audit.mjs') --paths
+    $entrypointListText = & $node (Join-Path $desktopRoot 'packaging/agent-script-package-audit.mjs') --paths
     if ($LASTEXITCODE -ne 0) { throw 'Agent script entrypoint audit failed.' }
     $entrypointList = ($entrypointListText -join "`n") | ConvertFrom-Json
     if ($entrypointList.schemaVersion -ne 1 -or $entrypointList.registeredScripts -lt 1 -or $entrypointList.files.Count -lt 1) {
         throw 'Agent script entrypoint audit failed.'
     }
     $whisperCriticalFiles = @($whisperFiles + @($whisperCpuLibraries | ForEach-Object Name) | ForEach-Object { "tools/whisper/Release/$_" })
-    $criticalFiles = @($criticalFiles + @($modelFiles | ForEach-Object path) + $whisperCriticalFiles + $runtimeValidationTests + @($entrypointList.files) + 'native/track-content-desktop/packaging/agent-script-package-audit.mjs' | Select-Object -Unique)
+    $criticalFiles = @($criticalFiles + $embeddedBuildAssets + @($modelFiles | ForEach-Object path) + $whisperCriticalFiles + $runtimeValidationTests + @($entrypointList.files) + 'native/track-content-desktop/packaging/agent-script-package-audit.mjs' | Select-Object -Unique)
     $manifestFiles = foreach ($relative in $criticalFiles) {
         $path = Join-Path $stage $relative
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Fichier d'application requis absent : $relative" }

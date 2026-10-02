@@ -161,6 +161,30 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [command] if command == "recipes" => print_json(&catalog::load_recipes()?),
         [command] if command == "tools" => print_tool_catalog(),
         [command, tool_id] if command == "tool" => print_tool(tool_id),
+        [command, action] if command == "sites" && action == "catalog" => {
+            print_json(&crate::sites::catalog())
+        }
+        [command, action] if command == "sites" && action == "runtime" => {
+            print_json(&crate::sites::runtime_status())
+        }
+        [command, action, provider] if command == "sites" && action == "open" => {
+            print_json(&crate::sites::open_provider(provider)?)
+        }
+        [command, provider] if command == "sites" && provider != "catalog" => {
+            print_json(&crate::sites::open_provider(provider)?)
+        }
+        [command, action, request_path] if command == "sites" && action == "preflight" => {
+            print_json(&crate::sites::preflight_file(request_path)?)
+        }
+        [command, action, request_path] if command == "sites" && action == "submit" => {
+            print_json(&crate::sites::submit_file(request_path)?)
+        }
+        [command, action, request_id] if command == "sites" && action == "task" => {
+            print_json(&crate::sites::show_job(request_id)?)
+        }
+        [command, action, request_id] if command == "sites" && matches!(action.as_str(), "pause" | "resume" | "cancel") => {
+            print_json(&crate::sites::transition_job(request_id, action)?)
+        }
         [command, action] if command == "motion" && action == "catalog" => {
             print_json(&crate::motion::catalog_json()?)
         }
@@ -2606,6 +2630,7 @@ fn print_tool_catalog() -> Result<(), String> {
     // Shared result actions apply to every module, not only to one engine.
     print_json(&serde_json::json!({
         "schema_version": 1,
+        "native_features": {"sites": crate::sites::catalog()},
         "artifact_commands": crate::tool_catalog::ARTIFACT_COMMANDS,
         "modules": crate::tool_catalog::MODULES.iter().map(|module| serde_json::json!({
             "id": module.id,
@@ -2741,6 +2766,13 @@ fn print_help() {
         "Track Content native agent commands:\n\
          tools\n\
          tool <module-id>\n\
+         sites catalog\n\
+         sites runtime\n\
+         sites open <provider-id>\n\
+         sites preflight <request.json>\n\
+         sites submit <request.json>\n\
+         sites task <request-id>\n\
+         sites pause|resume|cancel <request-id>\n\
          comparison validate|export <request.json>\n\
          comparison inspect <request.json>\n\
          dynamic-text validate|export <request.json>\n\
@@ -2792,6 +2824,7 @@ fn print_help() {
          submit-task <run-id> <task-id> <result.json>\n\n\
          Requests use schema_version, recipe_id, project_title, brief, and optional inputs.\n\
          Script requests use schema_version: 1, script_id, optional project_id, and declared string inputs. Capture sources are always resolved from the exact persistent Studio/CapCut link; captures preflight is read-only and accepts no source path. Launch a capture render in the Desktop GUI to record its approval.\n\
+         Sites requests use schema_version: 1, request_id, project_id, provider, action, and params. Pexels/Pixabay media.search and media.download need API keys stored in Windows Credential Manager. Meta AI, Flow, and Google Vids generation actions remain unavailable until their signed-in adapters are verified. `sites open` is queued for the Desktop GUI; it does not start another browser or transfer Chrome cookies.\n\
          Comparison requests use schema_version: 1, project_id, expected_revision, and a comparison document; export writes a manifest and Markdown plan. The inspect request uses schema_version: 1 and media_path for bounded, read-only FFprobe metadata.\n\
          Dynamic-text requests use schema_version: 1, project_id, title, text, template_id, duration_seconds, optional accent_color and show_progress.\n\
          Quiz-video requests use schema_version: 1, project_id, country_id, template_id, title, hook, question, three options, correct_index, explanation, duration_seconds.\n\

@@ -1,6 +1,18 @@
 # Validation du paquet Windows Desktop 0.1.0
 
-Validations Release réalisées les 1 et 2 octobre 2026. r36 est le snapshot d’installation vérifié le plus récent; `/tools` reste la surface active pendant que la parité métier se complète.
+Validations Release réalisées les 1, 2 et 3 octobre 2026. r39 est le snapshot installé le plus récent; `/tools` reste la surface active pendant que la parité métier se complète.
+
+## Snapshot r39
+
+- ZIP : `dist-native-20261002-r39/TrackContentDesktop-0.1.0.zip`, 748 158 167 octets, SHA-256 `6B4272F747B6828E88D808485B99164D44F9FF69D89BF75742FAC185590A6DA9`.
+- 7-Zip : code 0, 47 636 fichiers, 4 301 dossiers, `Everything is Ok`.
+- 104 empreintes critiques vérifiées dans le paquet et dans l’installation utilisateur; CLI 18 modules/deux pages/84 scripts, 32 points d’entrée agents.
+- Installation utilisateur terminée; la base garde le SHA-256 `B6FBC9BCF70344153E94EF90D156045BD5225FE60CFF04084677A00BF5F4D8D1` avant/après cette mise à jour.
+- Smoke du dossier figé : code 0, GUI/SQLite hors dépôt, fixtures CapCut dont séparation Paroles sur copie, HyperFrames MP4/WebM hors réseau et annulation active, Whisper/VAD CPU, désinstallation conservant les données.
+- Second smoke depuis le ZIP : code 0; Paroles, HyperFrames rendu/annulation et Whisper/VAD passent aussi, puis désinstallation conservant les données et nettoyage du profil. Les gardes RAM/CPU restent appliquées.
+- Preuves et limites : `memory/2026-10-03/native-release-package-r39.md` et journaux hors ZIP dans le dossier r39. Les actions GUI métier, l’archive navigateur réelle et le compte Windows distinct restent à valider.
+
+Mise à jour source Paroles : Rust 122/0/1, Node 12/12 et Python 22/22; le harness sur installations isolées confirme la séparation avec source et pistes originales de la copie préservées, empreintes et refus de demande modifiée. r38 n’a pas produit de ZIP : une modification concurrente du manifeste Cargo vivant a été refusée par `--locked`. L’assembleur compile désormais les sources du staging et accepte `-SourceRoot`; r39 reprend le snapshot cohérent conservé avant ces modifications. Voir `memory/2026-10-02/native-speech-copy-validation.md`.
 
 ## Snapshot historique r9
 
@@ -217,3 +229,15 @@ r35 était intégralement lisible par 7-Zip et son smoke confirmait l’installa
 Le ZIP r36 `dist-native-20261002-r36/TrackContentDesktop-0.1.0.zip` fait 739 005 017 octets, SHA-256 `791C759989D7C7BB31A3E2DAEB0D0CE14E15B464F783C778B0A68AA322983FE1`. 7-Zip : `Everything is Ok`, 47 619 fichiers, 4 298 dossiers et 1 965 767 342 octets décompressés. Le Release Rust est resté identique au binaire r35; le nouveau snapshot embarque le scheduler corrigé, l’import explicite des modules PowerShell et le harnais d’installation corrigé.
 
 `test-runtime-package.ps1 -PackageRoot <ZIP r36> -RenderHyperFrames` passe avec code 0 depuis l’archive extraite : Install/Uninstall du ZIP dans des processus PowerShell `-NoProfile`, démarrage GUI et SQLite, CLI 18 modules/2 pages/83 scripts, 32 points d’entrée hachés, fixtures CapCut, exports HyperFrames, rendu MP4/WebM/rapport vérifiés, annulation pendant le moteur et nettoyage, Whisper/VAD chargés et désinstallation préservant les données. La sonde du scheduler a suivi le rendu et le test HyperFrames passe 1/1; le test modèles passe 1/1. Le profil `LOCALAPPDATA` était temporaire sous le compte `kevin`; aucun compte Windows distinct ni action GUI approuvée n’a été validé. Les pics mémoire ne sont pas mesurés. La migration fonctionnelle des 18 modules, l’import D1/IndexedDB et le flux complet CapCut restent à faire.
+
+## Snapshot r37 — action Speech sur copie et installation locale
+
+Le ZIP `dist-native-20261002-r37/TrackContentDesktop-0.1.0.zip` fait 739 055 881 octets (704,8 Mio), SHA-256 `B8AD30BD6E90DD0EE67A3A163115D7FB87CE7C005CB1DFB892284FAC3264E14A`. 7-Zip confirme `Everything is Ok`, 47 620 fichiers, 4 298 dossiers et 1 965 943 301 octets décompressés. L’assembleur a vérifié 86 empreintes critiques et 84 scripts/32 fichiers de points d’entrée.
+
+La suite Rust passe : 121 réussis, 0 échec, 1 ignoré. `tests/speech-native-runner.test.mjs` passe 7/7, y compris la demande liée par SHA-256, les contextes visuels sérialisés par Rust et l’approbation/scheduler `speech.separate-copy`. `node --check` et `git diff --check` passent.
+
+Le smoke r37 a extrait le ZIP et installé une copie temporaire depuis l’archive. Il a atteint le contrôle CLI, démarré la GUI/SQLite, vérifié les ressources HyperFrames, les fixtures CapCut, le contrat Speech et le rendu HyperFrames MP4/WebM ainsi que l’annulation active/nettoyage. Le test de chargement Whisper/VAD a créé son WAV de test, puis le scheduler l’a gardé en attente : mémoire libre mesurée 11 445 Mio, contre 14 336 Mio requis (estimation 6 144 Mio plus réserve 8 192 Mio). La validation a été interrompue plutôt que de réduire la réserve; le smoke complet et sa désinstallation finale n’ont donc pas rendu leur marqueur de réussite. Le profil temporaire interrompu est conservé pour diagnostic sous `%LOCALAPPDATA%\Temp\track-content-runtime-package-test-82c89e674d1c4a489f1ed892cfee5e7f`.
+
+L’installateur r37 a ensuite remplacé la version sous `%LOCALAPPDATA%\Programs\Track Content Desktop`, créé le raccourci Menu Démarrer, et la commande `tools` installée retourne 18 modules et 2 pages de référence. La fiche Speech expose `speech.separate-copy`; l’empreinte du runner installé correspond au manifeste. SHA-256 de `track-content.db` avant/après : `A00E039A699D5BEFE2A09DC31105BFDDC9B594F1ED82B3C78580CBE3B09514B7`, identique. Aucun brouillon CapCut utilisateur n’a été ouvert ou modifié.
+
+La séparation Speech n’a pas été exécutée sur la fixture CapCut; le test installé n’a pas terminé le chargement des moteurs; aucun compte Windows distinct, import d’archive utilisateur réel, parcours complet de chaque écran, mesure de performance ou parité intégrale des 18 modules n’est validé. `/tools` doit rester actif et la migration intégrale demeure inachevée.

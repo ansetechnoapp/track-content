@@ -1181,6 +1181,7 @@ def build_separate_preflight(
     *,
     category_ranges: list[tuple[int, int, str]] | None = None,
     require_capcut_closed: bool = False,
+    preserve_original_tracks: bool = False,
 ) -> PreflightResult:
     """Build a read-only plan that separates timeline categories."""
     checks: list[dict[str, Any]] = []
@@ -1327,7 +1328,8 @@ def build_separate_preflight(
                     # Audio, effect, text and any other non-video track remain
                     # byte-for-byte equivalent in the planned timeline.  The
                     # speech operation classifies video content only.
-                    planned_tracks.append(copy.deepcopy(track))
+                    if not preserve_original_tracks:
+                        planned_tracks.append(copy.deepcopy(track))
                     continue
                 if not isinstance(track, dict) or not isinstance(track.get("segments"), list):
                     raise CapCutError("Piste vidéo sans liste de segments.")
@@ -1347,6 +1349,14 @@ def build_separate_preflight(
                     for position, label in enumerate(category_labels)
                 }
                 created_track_count += len(partitioned)
+            if preserve_original_tracks:
+                # The originals keep every identifier, field and position. All
+                # appended segments need new IDs, including pieces not split.
+                for track in planned_tracks:
+                    for segment in track.get("segments", []):
+                        segment["id"] = new_segment_id()
+                planned_tracks = copy.deepcopy(data["tracks"]) + planned_tracks
+                check("existing_tracks_preserved", planned_tracks[:len(data["tracks"])] == data["tracks"], "Les pistes existantes sont conservées avant les nouvelles pistes.")
             planned_data["tracks"] = planned_tracks
             duration_preserved = timeline_duration(planned_data) == project_duration
             check(
@@ -1379,6 +1389,7 @@ def build_separate_preflight(
         "original_segment_counts": original_counts,
         "new_segment_counts": new_counts,
         "created_track_count": created_track_count,
+        "preserve_original_tracks": preserve_original_tracks,
     }
     report["ok"] = all(check["passed"] for check in checks)
     return PreflightResult(report, candidates, canonical, data, planned_data, planned_content)
@@ -1444,6 +1455,7 @@ def _apply_range_preflight(project_dir: Path, preflight: PreflightResult) -> dic
         "category_count": plan.get("category_count", 0),
         "category_duration_us": plan.get("category_duration_us", {}),
         "created_track_count": plan.get("created_track_count", 0),
+        "existing_tracks_preserved": plan.get("preserve_original_tracks", False),
     }
 
 
@@ -1456,12 +1468,15 @@ def apply_separate(
     project_dir: Path,
     removed_ranges: list[tuple[int, int]],
     category_ranges: list[tuple[int, int, str]] | None = None,
+    *,
+    preserve_original_tracks: bool = False,
 ) -> dict[str, Any]:
     preflight = build_separate_preflight(
         project_dir,
         removed_ranges,
         category_ranges=category_ranges,
         require_capcut_closed=True,
+        preserve_original_tracks=preserve_original_tracks,
     )
     return _apply_range_preflight(project_dir, preflight)
 
@@ -1630,6 +1645,7 @@ def build_parser() -> argparse.ArgumentParser:
     separate_parser.add_argument("--categories", required=True, help="JSON des plages classées: [{\"start\":0,\"end\":1,\"category\":\"speech-human\"}]. Utilisez [] si toute la timeline doit aller dans RESTE.")
     separate_parser.add_argument("--apply", action="store_true", help="Écrire réellement dans le projet; sans ce drapeau, simulation uniquement.")
     separate_parser.add_argument("--require-capcut-closed", action="store_true", help="Refuser aussi la simulation si CapCut est ouvert.")
+    separate_parser.add_argument("--preserve-original-tracks", action="store_true", help="Ajouter les pistes classées à la fin sans modifier les pistes existantes.")
     separate_parser.add_argument("--json", action="store_true", help="Afficher le résultat en JSON.")
 
     restore_parser = subparsers.add_parser("restore", help="Restaurer les miroirs de timeline depuis une sauvegarde CapCut.")
@@ -1761,7 +1777,7 @@ def run(args: argparse.Namespace) -> int:
         )
         category_ranges = parse_category_ranges(args.categories, fps) if args.command == "separate" else None
         preflight = (
-            build_separate_preflight(project_dir, removed_ranges, category_ranges=category_ranges, require_capcut_closed=args.require_capcut_closed)
+            build_separate_preflight(project_dir, removed_ranges, category_ranges=category_ranges, require_capcut_closed=args.require_capcut_closed, preserve_original_tracks=args.preserve_original_tracks)
             if args.command == "separate"
             else build_remove_preflight(project_dir, removed_ranges, require_capcut_closed=args.require_capcut_closed)
         )
@@ -1791,7 +1807,7 @@ def run(args: argparse.Namespace) -> int:
                 print("Pour appliquer : ajoute --apply; le contrôle sera relancé juste avant l'écriture.")
             return 0 if preflight.ok else 2
         result = (
-            apply_separate(project_dir, removed_ranges, category_ranges)
+            apply_separate(project_dir, removed_ranges, category_ranges, preserve_original_tracks=args.preserve_original_tracks)
             if args.command == "separate"
             else apply_remove_ripple(project_dir, removed_ranges)
         )

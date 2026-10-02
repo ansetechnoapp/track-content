@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-import { createWriteStream } from "node:fs";
-import { access, mkdir, rename, rm, statfs, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { access, lstat, mkdir, open, readdir, realpath, rename, rm, statfs, writeFile, readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
@@ -18,10 +18,20 @@ const MAX_SOURCE_BYTES = 250 * 1024 * 1024;
 const MIN_RESULT_RESERVE_BYTES = 64 * 1024 * 1024;
 const SERVICE_READY_TIMEOUT_MS = 15_000;
 const SPEECH_ANALYSIS_RESOURCES = { profile: "render", memoryMiB: 6144, cpuThreads: 2, locks: ["heavy-render", "capcut-write"] };
+const SPEECH_SEPARATION_RESOURCES = { profile: "write", memoryMiB: 512, cpuThreads: 1, locks: ["capcut-write"] };
+const MAX_REVIEW_REQUEST_BYTES = 8 * 1024 * 1024;
+const MAX_DESKTOP_SOURCE_BYTES = 250 * 1024 * 1024;
+export const SUPPORTED_SPEECH_ANALYSIS_VERSION = "word-timecodes-v6-visual-context-speech-only";
+
+export function assertSeparationHealth(health) {
+  if (health?.ready !== true || health?.ffmpeg !== true || health?.analysisVersion !== SUPPORTED_SPEECH_ANALYSIS_VERSION) {
+    throw new Error(`Le moteur Paroles, FFmpeg ou la version d’analyse nécessaire à la séparation n’est pas prêt. ${String(health?.message || "")} Version reçue : ${String(health?.analysisVersion || "absente")}.`);
+  }
+}
 
 export function parseArgs(argv) {
   const values = {};
-  const allowed = new Set(["--action", "--project-id", "--draft-id", "--project-title", "--source-media-id", "--sensitivity", "--keep-ambiguous", "--merge-short-gaps"]);
+  const allowed = new Set(["--action", "--project-id", "--draft-id", "--project-title", "--source-media-id", "--sensitivity", "--keep-ambiguous", "--merge-short-gaps", "--review-request-path", "--review-request-sha256"]);
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
     if (!key.startsWith("--") || index + 1 >= argv.length || argv[index + 1].startsWith("--")) {
@@ -32,7 +42,7 @@ export function parseArgs(argv) {
     values[key] = argv[++index];
   }
   const action = values["--action"];
-  if (!new Set(["inspect", "preflight", "analyze"]).has(action)) throw new Error("Action speech attendue : inspect, preflight ou analyze.");
+  if (!new Set(["inspect", "preflight", "analyze", "separate-copy"]).has(action)) throw new Error("Action speech attendue : inspect, preflight, analyze ou separate-copy.");
   const projectId = required(values, "--project-id");
   const draftId = required(values, "--draft-id");
   const projectTitle = required(values, "--project-title");
@@ -50,7 +60,13 @@ export function parseArgs(argv) {
     throw new Error(`${key} doit valoir true ou false.`);
   };
   if (action !== "inspect" && !sourceMediaId) throw new Error("Le sourceMediaId d’une vidéo CapCut sélectionnée est obligatoire pour cette action.");
+  const reviewRequestPath = values["--review-request-path"] || "";
+  const reviewRequestSha256 = values["--review-request-sha256"] || "";
+  if (action === "separate-copy" && (!reviewRequestPath || !/^[a-f0-9]{64}$/i.test(reviewRequestSha256))) {
+    throw new Error("La séparation exige la demande Paroles enregistrée dans Desktop et son SHA-256.");
+  }
   return { action, projectId, draftId, projectTitle, sourceMediaId, sensitivity,
+    reviewRequestPath, reviewRequestSha256,
     keepAmbiguous: boolean("--keep-ambiguous", true), mergeShortGaps: boolean("--merge-short-gaps", true) };
 }
 
@@ -166,6 +182,234 @@ async function getJson(baseUrl, pathname, { timeoutMs = 20_000 } = {}) {
   return body;
 }
 
+async function postJson(baseUrl, pathname, body, { timeoutMs = 120_000 } = {}) {
+  const response = await fetch(new URL(pathname, baseUrl), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    cache: "no-store", signal: AbortSignal.timeout(timeoutMs),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || payload.message || `Le service local a répondu ${response.status}.`);
+  return payload;
+}
+
+function isWithin(root, target) {
+  const relative = path.relative(root, target);
+  return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+async function hashFile(filePath) {
+  const digest = createHash("sha256");
+  const stream = createReadStream(filePath);
+  for await (const chunk of stream) digest.update(chunk);
+  return digest.digest("hex");
+}
+
+export async function readReviewedRequest(dataDir, context) {
+  const desktopRoot = await realpath(dataDir);
+  const requestRoot = await realpath(path.join(desktopRoot, "requests", "speech")).catch(() => "");
+  const requestedPath = path.resolve(context.reviewRequestPath);
+  if (!requestRoot || !isWithin(requestRoot, requestedPath)) throw new Error("La demande de séparation doit rester dans Desktop/requests/speech.");
+  const info = await lstat(requestedPath).catch((error) => { throw new Error(`Demande de séparation inaccessible : ${error.message}`); });
+  if (!info.isFile() || info.isSymbolicLink() || info.size < 1 || info.size > MAX_REVIEW_REQUEST_BYTES) throw new Error("La demande de séparation doit être un fichier JSON Desktop ordinaire de 1 à 8 Mio.");
+  const canonicalPath = await realpath(requestedPath);
+  if (canonicalPath !== requestedPath || !isWithin(requestRoot, canonicalPath)) throw new Error("Le chemin de demande de séparation est un lien ou sort du dossier Desktop autorisé.");
+  const bytes = await readFile(canonicalPath);
+  const actualRequestHash = createHash("sha256").update(bytes).digest("hex");
+  if (actualRequestHash.toLowerCase() !== context.reviewRequestSha256.toLowerCase()) throw new Error("La demande Paroles a changé depuis son précontrôle dans Desktop.");
+  let request;
+  try { request = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("La demande de séparation n’est pas un JSON valide."); }
+  if (request?.format !== "track-content-speech-review-request-v1" || request?.schema_version !== 1
+      || request.project_id !== context.projectId || request.draft_id !== context.draftId
+      || request.expected_revision !== context.expectedRevision || request.source_media_id !== context.sourceMediaId
+      || request.analysis_version !== context.analysisVersion) {
+    throw new Error("La demande Paroles ne correspond plus au projet, à la liaison, à la révision ou au moteur actif.");
+  }
+  const sourceHash = String(request.source_sha256 || "");
+  if (!/^[a-f0-9]{64}$/i.test(sourceHash)) throw new Error("La source de la demande Paroles n’a pas de SHA-256 valide.");
+  const sourcePath = path.resolve(String(request.source_path || ""));
+  const artifactRoot = await realpath(path.join(desktopRoot, "artifacts", "speech"));
+  const sourceInfo = await lstat(sourcePath).catch((error) => { throw new Error(`Copie Desktop de la source introuvable : ${error.message}`); });
+  if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink() || sourceInfo.size < 1 || sourceInfo.size > MAX_DESKTOP_SOURCE_BYTES) {
+    throw new Error("La copie Desktop de la source doit être un fichier vidéo ordinaire de 1 à 250 Mio.");
+  }
+  const canonicalSourcePath = await realpath(sourcePath);
+  if (!isWithin(artifactRoot, canonicalSourcePath) || canonicalSourcePath !== sourcePath) throw new Error("La copie de source doit rester dans les artefacts Paroles de Desktop.");
+  const actualSourceHash = await hashFile(canonicalSourcePath);
+  if (actualSourceHash.toLowerCase() !== sourceHash.toLowerCase()) throw new Error("L’empreinte de la copie Desktop ne correspond plus à l’analyse.");
+  const segments = Array.isArray(request.segments) ? request.segments : [];
+  if (!segments.length || segments.length > 5000) throw new Error("La demande doit contenir entre 1 et 5 000 segments relus.");
+  const editableSegments = segments.map((segment, index) => {
+    const start = Number(segment?.start_seconds);
+    const end = Number(segment?.end_seconds);
+    const visualContext = ({
+      human_visible: "human-visible", "human-visible": "human-visible",
+      non_human_visible: "non-human-visible", "non-human-visible": "non-human-visible",
+      unknown: "unknown",
+    })[segment?.visual_context];
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > Number(request.duration_seconds) + 0.05) {
+      throw new Error(`Le segment ${index + 1} a des bornes invalides.`);
+    }
+    if (segment?.decision !== "keep" && !["human-visible", "non-human-visible"].includes(visualContext)) {
+      throw new Error(`Le segment ${index + 1} à séparer n’a pas de contexte visuel confirmé.`);
+    }
+    return {
+      segmentId: String(segment.segment_id || `segment-${index + 1}`), start, end,
+      text: String(segment.text || ""), confidence: segment.confidence ?? null,
+      reason: String(segment.reason || ""), sources: Array.isArray(segment.sources) ? segment.sources.map(String) : [],
+      visualContext, review: segment.decision === "keep" ? "keep" : "remove",
+    };
+  });
+  if (!editableSegments.some((segment) => segment.review === "remove")) throw new Error("Aucune plage relue n’est marquée pour la séparation.");
+  return { request, requestPath: canonicalPath, sourcePath: canonicalSourcePath, editableSegments, sourceHash };
+}
+
+async function timelineMirrorFingerprint(projectPath) {
+  const names = new Set(["draft_content.json", "draft_info.json", "template-2.tmp"]);
+  const rows = [];
+  async function visit(directory, relative) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name);
+      const nextRelative = path.join(relative, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) await visit(absolute, nextRelative);
+      else if (entry.isFile() && names.has(entry.name)) {
+        const bytes = await readFile(absolute);
+        rows.push({ path: nextRelative.replaceAll("\\", "/"), sha256: createHash("sha256").update(bytes).digest("hex"), sizeBytes: bytes.length });
+      }
+    }
+  }
+  await visit(projectPath, "");
+  rows.sort((left, right) => left.path.localeCompare(right.path));
+  if (!rows.some((row) => row.path.endsWith("draft_content.json"))) throw new Error("Aucune timeline source CapCut n’a été trouvée pour contrôler la préservation.");
+  return createHash("sha256").update(JSON.stringify(rows)).digest("hex");
+}
+
+async function directoryBytes(directory) {
+  let total = 0;
+  let visited = 0;
+  async function visit(current) {
+    for (const entry of await readdir(current, { withFileTypes: true })) {
+      if (entry.name.toLowerCase() === ".locked") continue;
+      const absolute = path.join(current, entry.name);
+      const info = await lstat(absolute);
+      if (info.isSymbolicLink()) continue;
+      if (info.isDirectory()) await visit(absolute);
+      else if (info.isFile()) {
+        total += info.size;
+        visited += 1;
+        if (visited > 100_000 || total > 200 * 1024 * 1024 * 1024) throw new Error("Le brouillon CapCut dépasse les limites de précontrôle de copie (100 000 fichiers ou 200 Gio).");
+      }
+    }
+  }
+  await visit(directory);
+  return total;
+}
+
+async function runSpeechSeparationOnCopy(dataDir, baseUrl, link, context) {
+  const health = await getJson(baseUrl, "/health", { timeoutMs: 15_000 });
+  assertSeparationHealth(health);
+  const reviewed = await readReviewedRequest(dataDir, { ...context, analysisVersion: health.analysisVersion });
+  const sourceEnvelope = await getJson(baseUrl, `/api/capcut/control/projects/${encodeURIComponent(link.draftId)}/speech`);
+  const source = assertCapcutProject(sourceEnvelope, link);
+  const sourcePath = source.projectPath;
+  if (!sourcePath) throw new Error("Le chemin du brouillon source lié n’a pas été résolu depuis son draftId.");
+  const sourceDirectoryBytes = await directoryBytes(sourcePath);
+  const capcutFs = await statfs(path.dirname(sourcePath), { bigint: true });
+  const capcutFreeBytes = capcutFs.bavail * capcutFs.bsize;
+  if (capcutFreeBytes < BigInt(sourceDirectoryBytes) + 512n * 1024n * 1024n) {
+    throw new Error("L’espace libre sur le volume CapCut ne suffit pas à créer une copie complète avec 512 Mio de réserve.");
+  }
+  const sourceTimelineSha256Before = await timelineMirrorFingerprint(sourcePath);
+  const apiPath = `/api/capcut/control/projects/${encodeURIComponent(link.draftId)}/speech`;
+  const currentState = sourceEnvelope.state || {};
+  const stateRevision = Number(currentState.stateRevision || 0);
+  const analysis = {
+    analysisVersion: health.analysisVersion,
+    sourceMediaId: context.sourceMediaId,
+    sourceHash: reviewed.sourceHash,
+    duration: Number(reviewed.request.duration_seconds),
+    visualHuman: { status: "reviewed", source: "desktop-confirmed-review" },
+    segments: reviewed.editableSegments.map(({ segmentId, start, end, text, confidence, reason, sources, visualContext }) => ({
+      segmentId, start, end, text, confidence, reason, sources, visualContext,
+    })),
+  };
+  await postJson(baseUrl, `${apiPath}/state`, { sourceMediaId: context.sourceMediaId, stateRevision: stateRevision + 1 });
+  await postJson(baseUrl, `${apiPath}/state`, {
+    stateRevision: stateRevision + 2, analysis, editableSegments: reviewed.editableSegments,
+    sensitivity: reviewed.request.sensitivity, keepAmbiguous: reviewed.request.keep_ambiguous,
+    mergeShortGaps: reviewed.request.merge_short_gaps,
+  });
+  const sourcePreflight = await postJson(baseUrl, `${apiPath}/preflight`, {
+    mode: "separate", sourceMediaId: context.sourceMediaId, operationId: `speech-copy-preflight-${randomUUID()}`,
+  });
+  if (sourcePreflight?.result?.preflight?.ok !== true) {
+    throw new Error("Le précontrôle CapCut du brouillon lié a refusé la séparation; aucune copie n’a été créée.");
+  }
+  const copyResponse = await postJson(baseUrl, `${apiPath}/prepare-copy`, {
+    confirm: true, title: link.projectTitle, sourceMediaId: context.sourceMediaId,
+  });
+  const copy = copyResponse?.copy;
+  if (!copy?.draftId || copy.draftId === link.draftId || copy.title !== link.projectTitle || !copy.projectPath
+      || copyResponse?.state?.automationMode !== "working-copy"
+      || !String(copyResponse?.sourceMediaId || "")) {
+    throw new Error("Le service n’a pas retourné une copie CapCut distincte portant le titre Studio exact.");
+  }
+  let applied;
+  let copyPreflight;
+  try {
+    const copiedApiPath = `/api/capcut/control/projects/${encodeURIComponent(copy.draftId)}/speech`;
+    copyPreflight = await postJson(baseUrl, `${copiedApiPath}/preflight`, {
+      mode: "separate", sourceMediaId: String(copyResponse.sourceMediaId || context.sourceMediaId), operationId: `speech-separate-${context.runId}`,
+    });
+    if (copyPreflight?.result?.preflight?.ok !== true) {
+      throw new Error("Le précontrôle de la copie CapCut a refusé l’opération.");
+    }
+    applied = await postJson(baseUrl, `${copiedApiPath}/apply`, {
+      confirm: true, mode: "separate", sourceMediaId: String(copyResponse.sourceMediaId || context.sourceMediaId),
+      operationId: copyPreflight.operationId,
+    });
+    const result = applied?.result;
+    if (result?.operation !== "separate" || result?.existing_tracks_preserved !== true || Number(result?.category_count) < 3 || Number(result?.created_track_count) < 3) {
+      throw new Error("Le reçu CapCut ne confirme pas trois pistes de séparation distinctes.");
+    }
+  } catch (error) {
+    throw new Error(`La copie CapCut ${copy.draftId} a été créée mais n’est pas reliée au projet Desktop. Le brouillon d’origine n’a pas été écrit. Dossier de la copie : ${copy.projectPath}. Détail : ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const sourceTimelineSha256After = await timelineMirrorFingerprint(sourcePath);
+  if (sourceTimelineSha256Before !== sourceTimelineSha256After) {
+    throw new Error(`La copie ${copy.draftId} a été traitée, mais une modification externe de la source a été détectée. La liaison Desktop n’a pas changé; vérifiez la copie ${copy.projectPath}.`);
+  }
+  const operationId = `speech-separate-${randomUUID()}`;
+  const projectKey = createHash("sha256").update(link.projectId).digest("hex").slice(0, 24);
+  const resultDir = path.join(dataDir, "artifacts", "speech", projectKey, operationId);
+  await mkdir(resultDir, { recursive: true });
+  const reportPath = path.join(resultDir, "separation-report.json");
+  const report = {
+    format: "track-content-speech-separation-report-v1", schemaVersion: 1,
+    operationId, projectId: link.projectId, projectTitle: link.projectTitle,
+    sourceDraftId: link.draftId, draftId: copy.draftId, expectedRevision: link.expectedRevision,
+    sourceMediaId: String(copyResponse.sourceMediaId), sourceSha256: reviewed.sourceHash,
+    analysisVersion: health.analysisVersion, rangeCount: reviewed.editableSegments.filter((segment) => segment.review === "remove").length,
+    sourceTimelineSha256Before, sourceTimelineSha256After,
+    copy: { path: copy.projectPath, rootMetadataBackup: copy.rootMetadataBackup || "", title: copy.title },
+    preflight: { source: sourcePreflight, copy: copyPreflight },
+    applied: applied.result, capcutWritePerformed: true,
+  };
+  const reportBytes = Buffer.from(`${JSON.stringify(report, null, 2)}\n`, "utf8");
+  const reportHandle = await open(reportPath, "wx");
+  try { await reportHandle.writeFile(reportBytes); await reportHandle.sync(); } finally { await reportHandle.close(); }
+  return {
+    format: "track-content-speech-separation-output-v1", schemaVersion: 1,
+    operationId, projectId: link.projectId, projectTitle: link.projectTitle,
+    sourceDraftId: link.draftId, draftId: copy.draftId, expectedRevision: link.expectedRevision,
+    sourceMediaId: String(copyResponse.sourceMediaId), sourceSha256: reviewed.sourceHash,
+    copy, state: copyResponse.state, rangeCount: report.rangeCount, categoryCount: Number(applied.result.category_count),
+    createdTrackCount: Number(applied.result.created_track_count), backup: applied.result.backup || "",
+    reportPath, reportSha256: createHash("sha256").update(reportBytes).digest("hex"),
+    capcutWritePerformed: true,
+  };
+}
+
 function assertCapcutProject(body, context) {
   const project = body?.project;
   if (!project || project.draftId !== context.draftId || project.name !== context.projectTitle) {
@@ -276,6 +520,9 @@ async function run(context) {
       return { format: "track-content-speech-sources-v1", schemaVersion: 1, projectId: link.projectId, projectTitle: link.projectTitle,
         draftId: link.draftId, sources: media, speechStatus: project.speechStatus || "untouched", stateAvailable: project.speechStateAvailable === true };
     }
+    if (context.action === "separate-copy") {
+      return await runSpeechSeparationOnCopy(dataDir, baseUrl, link, { ...context, expectedRevision: link.expectedRevision, runId: randomUUID() });
+    }
     const analysisContext = { ...link, ...context };
     const result = await preflight(baseUrl, dataDir, analysisContext, context.sourceMediaId);
     if (context.action === "preflight") return result;
@@ -337,7 +584,12 @@ async function main() {
         onWaiting: (resources) => process.stderr.write(`En attente du bail speech · ${resources.memoryMiB} Mio RAM · ${resources.cpuThreads} threads.\n`),
         onAcquired: (resources) => process.stderr.write(`Bail speech réservé · ${resources.memoryMiB} Mio RAM · ${resources.cpuThreads} threads.\n`),
       })
-      : await run(request);
+      : request.action === "separate-copy"
+        ? await withResourceLease(SPEECH_SEPARATION_RESOURCES, () => run(request), {
+          onWaiting: (resources) => process.stderr.write(`En attente du bail de copie CapCut · ${resources.memoryMiB} Mio RAM · ${resources.cpuThreads} thread.\n`),
+          onAcquired: (resources) => process.stderr.write(`Bail de copie CapCut réservé · ${resources.memoryMiB} Mio RAM · ${resources.cpuThreads} thread.\n`),
+        })
+        : await run(request);
     process.stdout.write(`${JSON.stringify(receipt)}\n`);
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

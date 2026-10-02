@@ -1,1 +1,4 @@
-/target/
+# Cargo build output. The trailing `*` also covers alternate caches created with
+# `--target-dir` / `CARGO_TARGET_DIR` (for example `target-sites/`), which the
+# anchored `/target/` rule did not match and which were being staged by `git add -A`.
+/target*/

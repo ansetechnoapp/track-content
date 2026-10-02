@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const REQUEST_FORMAT: &str = "track-content-speech-review-request-v1";
+pub const ANALYSIS_VERSION: &str = "word-timecodes-v6-visual-context-speech-only";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -93,6 +94,8 @@ pub struct ReviewRequest {
     pub expected_revision: i64,
     pub source_path: String,
     #[serde(default)]
+    pub analysis_version: String,
+    #[serde(default)]
     pub source_media_id: Option<String>,
     #[serde(default)]
     pub source_sha256: Option<String>,
@@ -128,7 +131,7 @@ pub struct SavedAnalysis {
 impl ReviewRequest {
     pub fn empty() -> Self {
         Self { format: REQUEST_FORMAT.to_owned(), schema_version: 1, project_id: String::new(), draft_id: String::new(), expected_revision: 0,
-            source_path: String::new(), source_media_id: None, source_sha256: None, duration_seconds: 0.0, sensitivity: "normal".to_owned(),
+            source_path: String::new(), analysis_version: String::new(), source_media_id: None, source_sha256: None, duration_seconds: 0.0, sensitivity: "normal".to_owned(),
             keep_ambiguous: true, merge_short_gaps: true, segments: Vec::new() }
     }
 
@@ -177,6 +180,8 @@ impl ReviewRequest {
         let chosen_source = if source_path.trim().is_empty() { inherited_path } else { source_path };
         let source_sha256 = analysis.get("sourceHash").or_else(|| analysis.get("source_sha256"))
             .and_then(Value::as_str).map(str::to_owned);
+        let analysis_version = analysis.get("analysisVersion").or_else(|| analysis.get("analysis_version"))
+            .and_then(Value::as_str).unwrap_or_default().to_owned();
         let sensitivity = analysis.get("sensitivity")
             .or_else(|| input.get("state").and_then(|state| state.get("sensitivity")))
             .or_else(|| input.get("settings").and_then(|settings| settings.get("sensitivity")))
@@ -190,7 +195,7 @@ impl ReviewRequest {
         Ok(Self {
             format: REQUEST_FORMAT.to_owned(), schema_version: 1,
             project_id: project_id.to_owned(), draft_id: draft_id.to_owned(), expected_revision,
-            source_path: chosen_source.to_owned(), source_media_id: analysis.get("sourceMediaId").and_then(Value::as_str).map(str::to_owned),
+            source_path: chosen_source.to_owned(), analysis_version, source_media_id: analysis.get("sourceMediaId").and_then(Value::as_str).map(str::to_owned),
             source_sha256, duration_seconds: duration,
             sensitivity, keep_ambiguous, merge_short_gaps, segments,
         })
@@ -275,7 +280,7 @@ impl ReviewRequest {
             .collect::<Vec<_>>();
         json!({"format":"track-content-speech-reviewed-report-v1","schema_version":1,
             "project_id":self.project_id,"draft_id":self.draft_id,"expected_revision":self.expected_revision,
-            "source_path":self.source_path,"source_media_id":self.source_media_id,"source_sha256":self.source_sha256,"duration_seconds":self.duration_seconds,
+            "source_path":self.source_path,"analysis_version":self.analysis_version,"source_media_id":self.source_media_id,"source_sha256":self.source_sha256,"duration_seconds":self.duration_seconds,
             "settings":{"sensitivity":self.sensitivity,"keep_ambiguous":self.keep_ambiguous,"merge_short_gaps":self.merge_short_gaps},
             "preflight":preflight,"segments":self.segments,"removal_ranges":removal_ranges,
             "capcut_write_performed":false})
@@ -417,6 +422,45 @@ pub fn validate_link(request: &ReviewRequest, database: &Database) -> Result<Str
         return Err(format!("La révision du projet est passée de {} à {}; rechargez le contexte avant export.", request.expected_revision, revision));
     }
     Ok(project.title)
+}
+
+/// Persist the exact human-reviewed request for a Desktop-only CapCut action.
+/// The closed Node runner verifies the returned path's hash before use.
+pub fn write_separation_action_request(request: &ReviewRequest) -> Result<(PathBuf, String), String> {
+    let database = Database::open()?;
+    validate_link(request, &database)?;
+    let preflight = request.preflight();
+    if !preflight.ready {
+        return Err(format!("La revue Paroles bloque la séparation : {}", preflight.blockers.join(" ")));
+    }
+    request.separation_ranges()?;
+    if request.analysis_version != ANALYSIS_VERSION {
+        return Err("L’analyse n’utilise pas la version actuelle du moteur Paroles; relancez l’analyse avant une écriture CapCut.".to_owned());
+    }
+    let source_media_id = request.source_media_id.as_deref().unwrap_or_default();
+    let source_hash = request.source_sha256.as_deref().unwrap_or_default();
+    if source_media_id.trim().is_empty() || source_hash.len() != 64 || !source_hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("La séparation exige un mediaId et une empreinte SHA-256 de la source.".to_owned());
+    }
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        .ok_or_else(|| "LOCALAPPDATA est absent; la demande Desktop ne peut pas être enregistrée.".to_owned())?;
+    let desktop_root = fs::canonicalize(local_app_data.join("TrackContent").join("Desktop"))
+        .map_err(|error| format!("Dossier de données Desktop inaccessible : {error}"))?;
+    let request_root = desktop_root.join("requests").join("speech");
+    fs::create_dir_all(&request_root).map_err(|error| format!("Impossible de créer le dossier temporaire Paroles : {error}"))?;
+    let canonical_root = fs::canonicalize(&request_root).map_err(|error| format!("Dossier temporaire Paroles inaccessible : {error}"))?;
+    if !canonical_root.starts_with(&desktop_root) {
+        return Err("Le dossier de demande Paroles sort de la bibliothèque Desktop autorisée.".to_owned());
+    }
+    let path = canonical_root.join(format!("separation-{}.json", uuid::Uuid::new_v4()));
+    let bytes = serde_json::to_vec_pretty(request).map_err(|error| format!("Demande de séparation invalide : {error}"))?;
+    if bytes.len() > 8 * 1024 * 1024 { return Err("La demande de séparation dépasse 8 Mio.".to_owned()); }
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
+        .map_err(|error| format!("Impossible d’écrire la demande de séparation : {error}"))?;
+    std::io::Write::write_all(&mut file, &bytes).and_then(|_| file.sync_all())
+        .map_err(|error| format!("Écriture complète de la demande de séparation impossible : {error}"))?;
+    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+    Ok((path, sha256))
 }
 
 pub fn save_outputs(request: &ReviewRequest) -> Result<SavedReview, String> {

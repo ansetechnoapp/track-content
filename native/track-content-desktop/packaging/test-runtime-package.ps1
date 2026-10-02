@@ -341,6 +341,7 @@ const segments = [0,1].map((index) => ({id:`SEG-${index}`,material_id:`MEDIA-${i
   target_timerange:{start:index*1000000,duration:1000000},source_timerange:{start:0,duration:1000000},
   extra_material_refs:["TRANSITION-SMOKE"]}));
 const draft = {id:draftId,name:title,version:360000,duration:2000000,fps:30,
+  platform:{app_source:"cc",app_version:"9.2.0",os:"windows"},
   tracks:[{id:"VIDEO-1",type:"video",segments:[segments[0]]},{id:"VIDEO-2",type:"video",segments:[segments[1]]}],
   materials:{videos:[{id:"MEDIA-0",path:"C:/smoke/a.mp4"},{id:"MEDIA-1",path:"C:/smoke/b.mp4"}],
     transitions:[{id:"TRANSITION-SMOKE",type:"transition",name:"Package smoke transition"}]}};
@@ -441,6 +442,13 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
     $env:TRACK_CONTENT_DESKTOP_EXECUTABLE = $launcher
     $env:TRACK_CONTENT_RESOURCE_LEASE = $null
     $env:TRACK_RESOURCE_SCHEDULER_DIR = Join-Path $dataRoot 'resource-scheduler'
+    $speechRunnerTest = Join-Path $installRoot 'tests/speech-native-runner.test.mjs'
+    $speechRunnerOutput = & $node --disable-warning=ExperimentalWarning --test $speechRunnerTest 2>&1
+    $speechRunnerExitCode = $LASTEXITCODE
+    $speechRunnerOutputText = $speechRunnerOutput -join "`n"
+    if ($speechRunnerExitCode -ne 0 -or $speechRunnerOutputText -notmatch '# pass 8' -or $speechRunnerOutputText -match '# skipped [1-9]') {
+        throw "Le contrat du runner Paroles natif a échoué dans l’installation : $($speechRunnerOutput -join ' ')"
+    }
     # Exercise the Rust supervisor against the same per-user scheduler used by
     # the installed Node scripts, from a working directory outside the repo.
     $workerSource = Join-Path $tempRoot 'native-worker-source.csv'
@@ -529,6 +537,10 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
     }
 
     $runner = Join-Path $installRoot 'tools/hyperframes-native-runner.mjs'
+    $speechSeparationTest = Join-Path $installRoot 'native/track-content-desktop/packaging/test-speech-separation-runtime.mjs'
+    if (-not (Test-Path -LiteralPath $speechSeparationTest -PathType Leaf)) { throw 'Le test de séparation Paroles sur copie est absent.' }
+    & $node --disable-warning=ExperimentalWarning $speechSeparationTest
+    if ($LASTEXITCODE -ne 0) { throw 'La séparation Paroles sur copie synthétique a échoué dans le paquet installé.' }
     $preflightText = & $node $runner --action preflight --project-id package-smoke --quality preview
     if ($LASTEXITCODE -ne 0) { throw 'Le runner HyperFrames installé a échoué pendant son précontrôle.' }
     $preflight = ($preflightText -join "`n") | ConvertFrom-Json

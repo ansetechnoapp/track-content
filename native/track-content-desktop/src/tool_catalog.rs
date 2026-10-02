@@ -48,7 +48,7 @@ pub const MODULES: &[ToolModule] = &[
         "speech",
         "Paroles et transcription",
         "Analyse",
-        "Choisir une source vidéo du brouillon CapCut lié, analyser les paroles, relire et corriger les segments, puis enregistrer une revue liée au projet.",
+        "Choisir une source vidéo du brouillon CapCut lié, analyser les paroles, relire les segments et séparer les plages retenues sur une copie CapCut vérifiée.",
         "/tools?tool=speech",
         "app/components/capcut-speech-studio.tsx",
         true,
@@ -64,6 +64,7 @@ pub const MODULES: &[ToolModule] = &[
         [
             "Liaison projectId/draftId active et unique",
             "Titres Desktop/Studio/CapCut exactement identiques",
+            "Précontrôle CapCut réussi, espace du volume pour une copie complète, CapCut fermé et timeline source vérifiée inchangée",
             "Révision courante contrôlée avant d’attacher un résultat",
             "Whisper et FFmpeg disponibles; assistants optionnels signalés",
             "Média vidéo toujours présent et lisible dans le brouillon",
@@ -79,6 +80,7 @@ pub const MODULES: &[ToolModule] = &[
             "Précontrôler les segments",
             "Copier ou enregistrer le rapport de revue et le plan Markdown",
             "Copier ou calculer en CLI un plan de séparation visuelle en lecture seule",
+            "Créer une copie au titre Studio exact, appliquer trois pistes sur la copie puis remplacer la liaison sous confirmation Desktop",
             "Consulter les artefacts liés au projet"
         ],
         [
@@ -86,6 +88,7 @@ pub const MODULES: &[ToolModule] = &[
             "Rapport JSON des décisions et plages à retirer",
             "Plan Markdown de revue",
             "Plan JSON des plages classées pour séparation en trois pistes, sans écriture CapCut",
+            "Copie CapCut séparée avec sauvegarde, SHA-256 et rapport détaillé",
             "Opération et artefacts SQLite consultables"
         ],
         [
@@ -93,10 +96,10 @@ pub const MODULES: &[ToolModule] = &[
             "Confirmation Desktop et bail RAM/CPU partagé",
             "État d’enregistrement et erreurs de révision/source visibles",
             "Plan de séparation bloqué si le contexte visuel manque; la CLI revalide la liaison, la révision et SHA-256",
-            "Aucune écriture de timeline CapCut par ces actions"
+            "L’écriture des trois pistes ne touche que la copie; le brouillon source est vérifié intact avant le remplacement atomique de la liaison"
         ],
         "Moteur local whisper.cpp/FFmpeg réutilisé derrière des commandes allowlistées; revue et résultats SQLite natifs",
-        "Adaptateur natif partiel : inventaire des vidéos du projet exactement lié, précontrôle moteur/source/espace, analyse approuvée avec scheduler partagé, source et rapport enregistrés dans Desktop, revue de segments avec contexte visuel, plan de séparation en lecture seule GUI/CLI; copie CapCut protégée, écriture trois pistes et liaison contrôlée restent à raccorder"
+        "Adaptateur natif partiel : inventaire, analyse locale approuvée, revue avec contexte visuel et plan CLI en lecture seule; la GUI crée maintenant une copie au titre exact, précontrôle puis applique trois pistes sur celle-ci sous scheduler/verrou CapCut fermé, contrôle les miroirs source, et remplace la liaison avec décision SQLite et rapport hashé; validation fixture et paquet courant requise avant d’évaluer cette action comme opérationnellement vérifiée"
     ),
     module!(
         "captures",
@@ -963,7 +966,7 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "capcut.compilation-preflight",
             "capcut.compilation-run",
         ],
-        "speech" => &["speech.sources", "speech.preflight", "speech.analyze"],
+        "speech" => &["speech.sources", "speech.preflight", "speech.analyze", "speech.separate-copy"],
         "vectorize" => &["vectorize.preflight", "vectorize.run", "vectorize.export"],
         "dossiers" => &["desktop.project-dossier-create"],
         _ => &[],
@@ -1184,6 +1187,7 @@ mod tests {
             "speech.sources",
             "speech.preflight",
             "speech.analyze",
+            "speech.separate-copy",
             "video.overlay-render",
             "video.overlay-preview",
             "video.capcut-manifest",
@@ -1286,7 +1290,7 @@ mod tests {
         );
         assert_eq!(
             available_script_ids("speech"),
-            &["speech.sources", "speech.preflight", "speech.analyze"]
+            &["speech.sources", "speech.preflight", "speech.analyze", "speech.separate-copy"]
         );
         assert!(available_script_ids("voice").contains(&"audio.capcut-sync-preflight"));
         assert!(available_script_ids("voice").contains(&"audio.capcut-sync-apply"));

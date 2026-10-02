@@ -448,6 +448,7 @@ mod comparison_registry_selection_tests {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
     Home,
+    Sites,
     Production,
     History,
     Projects,
@@ -777,6 +778,7 @@ pub struct TrackContentApp {
     speech_loaded_context: String,
     speech_preflight: Option<Value>,
     speech_registered_runs: BTreeSet<String>,
+    speech_action_request_sha256: String,
     media_records: Vec<crate::media::ContentMediaRecord>,
     media_loaded_project_id: String,
     media_loaded_revision: i64,
@@ -819,6 +821,7 @@ pub struct TrackContentApp {
     comparison_import_progress: Option<(u64, u64)>,
     motion_workspace: crate::motion::Workspace,
     motion_template_workspace: crate::motion_templates::Workspace,
+    sites_workspace: crate::sites::Workspace,
 }
 
 fn parse_run_timestamp_ms(value: &Value) -> Option<i64> {
@@ -2262,6 +2265,7 @@ impl TrackContentApp {
                     speech_loaded_context: String::new(),
                     speech_preflight: None,
                     speech_registered_runs: BTreeSet::new(),
+                    speech_action_request_sha256: String::new(),
                     media_records: Vec::new(),
                     media_loaded_project_id: String::new(),
                     media_loaded_revision: 0,
@@ -2304,6 +2308,7 @@ impl TrackContentApp {
                     comparison_import_progress: None,
                     motion_workspace: crate::motion::Workspace::default(),
                     motion_template_workspace: crate::motion_templates::Workspace::default(),
+                    sites_workspace: crate::sites::Workspace::default(),
                 },
                 Err(error) => Self {
                     recipes: Vec::new(),
@@ -2556,6 +2561,7 @@ impl TrackContentApp {
                     speech_loaded_context: String::new(),
                     speech_preflight: None,
                     speech_registered_runs: BTreeSet::new(),
+                    speech_action_request_sha256: String::new(),
                     media_records: Vec::new(),
                     media_loaded_project_id: String::new(),
                     media_loaded_revision: 0,
@@ -2598,6 +2604,7 @@ impl TrackContentApp {
                     comparison_import_progress: None,
                     motion_workspace: crate::motion::Workspace::default(),
                     motion_template_workspace: crate::motion_templates::Workspace::default(),
+                    sites_workspace: crate::sites::Workspace::default(),
                 },
             };
         match Database::open().and_then(|mut database| database.recover_interrupted()) {
@@ -2609,6 +2616,11 @@ impl TrackContentApp {
             }
             Err(error) if app.error.is_none() => app.error = Some(error),
             Err(_) => {}
+        }
+        if let Ok(mut database) = Database::open() {
+            if let Err(error) = crate::sites::recover_interrupted(&mut database) {
+                if app.error.is_none() { app.error = Some(error); }
+            }
         }
         match Database::open() {
             Ok(database) => {
@@ -3042,6 +3054,12 @@ impl TrackContentApp {
                 {
                     self.screen = Screen::History;
                     self.refresh_operations();
+                }
+                if ui
+                    .selectable_label(self.screen == Screen::Sites, "Sites et médias")
+                    .clicked()
+                {
+                    self.screen = Screen::Sites;
                 }
                 ui.add_space(10.0);
                 ui.separator();
@@ -6855,6 +6873,7 @@ impl TrackContentApp {
             .iter()
             .copied()
             .filter(|script_id| !(module_id == "captures" && *script_id == "video.contact-sheets"))
+            .filter(|script_id| !(module_id == "speech" && *script_id == "speech.separate-copy"))
             .filter(|script_id| {
                 !(module_id == "voice"
                     && *script_id == "audio.tts-generate"
@@ -17424,7 +17443,7 @@ impl TrackContentApp {
             .unwrap_or_default();
         if !matches!(
             script_id,
-            "speech.sources" | "speech.preflight" | "speech.analyze"
+            "speech.sources" | "speech.preflight" | "speech.analyze" | "speech.separate-copy"
         ) {
             return;
         }
@@ -17471,6 +17490,10 @@ impl TrackContentApp {
                 .and_then(Value::as_str)
                 .unwrap_or("L’action Paroles a échoué.")
                 .to_owned();
+            if script_id == "speech.separate-copy" {
+                self.record_speech_separation_failure(run, &message);
+                return;
+            }
             if self.project_id == project_id {
                 self.speech_error = Some(message);
             }
@@ -17490,6 +17513,10 @@ impl TrackContentApp {
                     .and_then(|line| serde_json::from_str::<Value>(line).ok())
             });
         let Some(receipt) = receipt else {
+            if script_id == "speech.separate-copy" {
+                self.record_speech_separation_failure(run, "La séparation s’est terminée sans reçu JSON vérifiable; la liaison Desktop n’a pas été remplacée.");
+                return;
+            }
             if self.project_id == project_id {
                 self.speech_error =
                     Some("L’action Paroles s’est terminée sans reçu JSON vérifiable.".to_owned());
@@ -17497,12 +17524,19 @@ impl TrackContentApp {
             return;
         };
         if !link_still_matches {
+            if script_id == "speech.separate-copy" {
+                self.record_speech_separation_failure(run, "Le lien ou le titre CapCut a changé pendant la séparation; le résultat n’a pas remplacé la liaison Desktop.");
+                return;
+            }
             if self.project_id == project_id {
                 self.speech_error = Some("Le lien ou le titre CapCut a changé depuis le lancement; ce résultat n’est pas chargé dans la revue.".to_owned());
             }
             return;
         }
         match script_id {
+            "speech.separate-copy" => {
+                self.save_speech_separation_result(&run, &receipt, project_id, draft_id, inputs.get("projectTitle").and_then(Value::as_str).unwrap_or_default());
+            }
             "speech.sources" => {
                 let valid = receipt.get("format").and_then(Value::as_str)
                     == Some("track-content-speech-sources-v1")
@@ -17653,10 +17687,19 @@ impl TrackContentApp {
                 self.speech_review = crate::speech::ReviewRequest::empty();
                 self.speech_import_path.clear();
             }
+            if self.module_action_id == "speech.separate-copy" {
+                self.script_plan = None;
+                self.script_write_confirmed = false;
+                self.module_action_id.clear();
+                self.script_selected_id.clear();
+                self.script_inputs.remove("reviewRequestPath");
+                self.script_inputs.remove("reviewRequestSha256");
+            }
             if self.module_action_id.starts_with("speech.") {
                 self.script_plan = None;
                 self.script_write_confirmed = false;
             }
+            self.speech_action_request_sha256.clear();
         }
         for key in [
             "projectId",
@@ -17718,6 +17761,51 @@ impl TrackContentApp {
         );
     }
 
+    fn plan_speech_separation_copy_action(&mut self) {
+        self.speech_error = None;
+        self.speech_notice = None;
+        let (path, sha256) = match crate::speech::write_separation_action_request(&self.speech_review) {
+            Ok(request) => request,
+            Err(error) => {
+                self.speech_error = Some(error);
+                return;
+            }
+        };
+        self.speech_action_request_sha256 = sha256.clone();
+        self.module_action_id = "speech.separate-copy".to_owned();
+        self.script_selected_id = self.module_action_id.clone();
+        self.script_inputs.clear();
+        self.sync_speech_script_inputs();
+        self.script_inputs.insert("reviewRequestPath".to_owned(), path.display().to_string());
+        self.script_inputs.insert("reviewRequestSha256".to_owned(), sha256);
+        self.script_plan = None;
+        self.script_write_confirmed = false;
+        let inputs = self.script_inputs.iter()
+            .map(|(key, value)| (key.clone(), json!(value)))
+            .collect::<serde_json::Map<_, _>>();
+        self.send_script_request(
+            "module-action.plan", "plan",
+            json!({ "script_id": "speech.separate-copy", "inputs": inputs }),
+        );
+    }
+
+    fn invalidate_stale_speech_separation_plan(&mut self) {
+        if self.module_action_id != "speech.separate-copy" || self.speech_action_request_sha256.is_empty() {
+            return;
+        }
+        let Ok(bytes) = serde_json::to_vec_pretty(&self.speech_review) else { return; };
+        let current = format!("{:x}", Sha256::digest(bytes));
+        if current == self.speech_action_request_sha256 { return; }
+        self.module_action_id.clear();
+        self.script_selected_id.clear();
+        self.script_plan = None;
+        self.script_write_confirmed = false;
+        self.script_inputs.remove("reviewRequestPath");
+        self.script_inputs.remove("reviewRequestSha256");
+        self.speech_action_request_sha256.clear();
+        self.speech_error = Some("La revue a changé depuis la préparation; relance le précontrôle depuis le bouton de séparation.".to_owned());
+    }
+
     fn speech_analysis_preflight_matches(&self) -> bool {
         let Some(preflight) = &self.speech_preflight else {
             return false;
@@ -17764,6 +17852,169 @@ impl TrackContentApp {
                 ));
             }
             Err(error) => self.speech_error = Some(error),
+        }
+    }
+
+    fn record_speech_separation_failure(&mut self, run: &Value, message: &str) {
+        let inputs = run.get("inputs").cloned().unwrap_or_else(|| json!({}));
+        let project_id = inputs.get("projectId").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let draft_id = inputs.get("draftId").and_then(Value::as_str).unwrap_or_default();
+        if project_id.is_empty() || draft_id.is_empty() { return; }
+        let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64).unwrap_or_default();
+        let started_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms).unwrap_or(now_ms);
+        let completed_at_ms = run.get("completedAt").and_then(parse_run_timestamp_ms).unwrap_or(now_ms);
+        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or("unknown-run");
+        let operation = OperationRecord {
+            operation_id: format!("speech-separation-failed-{run_id}"), project_id: project_id.clone(),
+            draft_id: Some(draft_id.to_owned()), tool_id: "speech".to_owned(), status: "failed".to_owned(),
+            settings: json!({"action":"separate-copy","explicitDesktopConfirmation":true}), inputs,
+            outputs: json!({"linkChanged":false,"sourceDraftTimelineWritten":false,"workingCopyMayExist":true}), error: Some(message.to_owned()),
+            created_at_ms: started_at_ms, started_at_ms: Some(started_at_ms), completed_at_ms: Some(completed_at_ms),
+            duration_ms: Some(completed_at_ms.saturating_sub(started_at_ms).max(0)),
+        };
+        match Database::open().and_then(|mut database| {
+            database.save_operation_record(&operation)?;
+            Ok((database.list_operations(&project_id)?, database.list_artifacts(&project_id)?))
+        }) {
+            Ok((operations, artifacts)) => {
+                if self.project_id == project_id { self.operations = operations; self.artifacts = artifacts; }
+                self.speech_error = Some(message.to_owned());
+            }
+            Err(error) => self.speech_error = Some(format!("{message} L’opération d’échec n’a pas pu être inscrite dans SQLite : {error}")),
+        }
+    }
+
+    fn save_speech_separation_result(&mut self, run: &Value, receipt: &Value, project_id: &str, source_draft_id: &str, project_title: &str) {
+        let string = |key: &str| receipt.get(key).and_then(Value::as_str).filter(|value| !value.trim().is_empty());
+        let Some(new_draft_id) = string("draftId") else {
+            self.record_speech_separation_failure(run, "Le reçu de séparation ne contient pas le draftId de la copie."); return;
+        };
+        let Some(operation_id) = string("operationId") else {
+            self.record_speech_separation_failure(run, "Le reçu de séparation ne contient pas d’identifiant d’opération."); return;
+        };
+        let Some(report_ref) = string("reportPath") else {
+            self.record_speech_separation_failure(run, "La séparation n’a pas produit de rapport Desktop vérifiable."); return;
+        };
+        let expected_sha256 = string("reportSha256").unwrap_or_default();
+        let expected_title = run.pointer("/inputs/projectTitle").and_then(Value::as_str).unwrap_or_default();
+        let expected_source_media_id = run.pointer("/inputs/sourceMediaId").and_then(Value::as_str).unwrap_or_default();
+        let source_sha256 = string("sourceSha256").unwrap_or_default();
+        let expected_revision = run.pointer("/inputs/projectRevision").and_then(Value::as_i64)
+            .or_else(|| receipt.get("expectedRevision").and_then(Value::as_i64)).unwrap_or_default();
+        let expected_copy_path = receipt.pointer("/copy/projectPath").and_then(Value::as_str).unwrap_or_default();
+        let report_check = (|| -> Result<(PathBuf, Vec<u8>, Value), String> {
+            if receipt.get("format").and_then(Value::as_str) != Some("track-content-speech-separation-output-v1")
+                || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
+                || receipt.get("capcutWritePerformed").and_then(Value::as_bool) != Some(true)
+                || receipt.get("projectId").and_then(Value::as_str) != Some(project_id)
+                || receipt.get("projectTitle").and_then(Value::as_str) != Some(project_title)
+                || receipt.get("sourceDraftId").and_then(Value::as_str) != Some(source_draft_id)
+                || new_draft_id == source_draft_id || expected_title != project_title
+                || receipt.get("sourceMediaId").and_then(Value::as_str).is_none()
+                || expected_source_media_id.is_empty()
+                || receipt.pointer("/copy/title").and_then(Value::as_str) != Some(project_title)
+                || receipt.pointer("/state/automationMode").and_then(Value::as_str) != Some("working-copy")
+                || receipt.get("categoryCount").and_then(Value::as_u64).unwrap_or_default() < 3
+                || receipt.get("createdTrackCount").and_then(Value::as_u64).unwrap_or_default() < 3
+            {
+                return Err("Le reçu de séparation ne correspond pas au projet, à la source liée ou à l’action autorisée.".to_owned());
+            }
+            if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err("Le SHA-256 du rapport de séparation est invalide.".to_owned());
+            }
+            let path = local_desktop_artifact_path(report_ref)?;
+            let metadata = std::fs::symlink_metadata(&path).map_err(|error| format!("Rapport de séparation inaccessible : {error}"))?;
+            if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
+                return Err("Le rapport de séparation doit être un fichier Desktop ordinaire inférieur à 16 Mio.".to_owned());
+            }
+            let bytes = std::fs::read(&path).map_err(|error| format!("Lecture du rapport de séparation impossible : {error}"))?;
+            let actual_sha256 = format!("{:x}", Sha256::digest(&bytes));
+            if actual_sha256 != expected_sha256 { return Err("Le SHA-256 du rapport de séparation ne correspond pas au reçu.".to_owned()); }
+            let report: Value = serde_json::from_slice(&bytes).map_err(|error| format!("Rapport de séparation JSON invalide : {error}"))?;
+            let source_before = report.get("sourceTimelineSha256Before").and_then(Value::as_str).unwrap_or_default();
+            let source_after = report.get("sourceTimelineSha256After").and_then(Value::as_str).unwrap_or_default();
+            if report.get("format").and_then(Value::as_str) != Some("track-content-speech-separation-report-v1")
+                || report.get("operationId").and_then(Value::as_str) != Some(operation_id)
+                || report.get("projectId").and_then(Value::as_str) != Some(project_id)
+                || report.get("projectTitle").and_then(Value::as_str) != Some(project_title)
+                || report.get("sourceDraftId").and_then(Value::as_str) != Some(source_draft_id)
+                || report.get("draftId").and_then(Value::as_str) != Some(new_draft_id)
+                || report.get("expectedRevision").and_then(Value::as_i64) != Some(expected_revision)
+                || report.get("sourceMediaId").and_then(Value::as_str) != Some(receipt.get("sourceMediaId").and_then(Value::as_str).unwrap_or_default())
+                || report.get("sourceSha256").and_then(Value::as_str) != Some(source_sha256)
+                || report.pointer("/applied/operation").and_then(Value::as_str) != Some("separate")
+                || report.pointer("/applied/category_count").and_then(Value::as_u64).unwrap_or_default() < 3
+                || report.pointer("/applied/existing_tracks_preserved").and_then(Value::as_bool) != Some(true)
+                || report.pointer("/applied/created_track_count").and_then(Value::as_u64).unwrap_or_default() < 3
+                || report.pointer("/preflight/source/result/preflight/ok").and_then(Value::as_bool) != Some(true)
+                || report.pointer("/preflight/copy/result/preflight/ok").and_then(Value::as_bool) != Some(true)
+                || source_before.is_empty() || source_before != source_after
+                || expected_copy_path.is_empty() || report.pointer("/copy/path").and_then(Value::as_str) != Some(expected_copy_path)
+            {
+                return Err("Le rapport ne confirme pas trois pistes, le brouillon source intact et le titre exact de la copie.".to_owned());
+            }
+            Ok((path, bytes, report))
+        })();
+        let (report_path, report_bytes, _report) = match report_check {
+            Ok(result) => result,
+            Err(error) => { self.record_speech_separation_failure(run, &format!("La copie {} existe, mais son rapport n’a pas été validé; la liaison Desktop reste sur le brouillon source. {error}", new_draft_id)); return; }
+        };
+        let created_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms)
+            .or_else(|| run.get("completedAt").and_then(parse_run_timestamp_ms))
+            .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_millis().min(i64::MAX as u128) as i64).unwrap_or_default());
+        let completed_at_ms = run.get("completedAt").and_then(parse_run_timestamp_ms).unwrap_or(created_at_ms);
+        let started_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms).unwrap_or(created_at_ms);
+        let sha256 = format!("{:x}", Sha256::digest(&report_bytes));
+        let artifact_id = format!("{operation_id}-report");
+        let artifact = ArtifactRecord {
+            artifact_id: artifact_id.clone(), project_id: project_id.to_owned(), tool_id: "speech".to_owned(),
+            kind: "report".to_owned(), name: "speech-separation-report.json".to_owned(), mime_type: "application/json".to_owned(),
+            storage_ref: report_path.display().to_string(), sha256: sha256.clone(), prompt: None,
+            metadata: json!({"operationId":operation_id,"sourceDraftId":source_draft_id,"draftId":new_draft_id,"sourceSha256":source_sha256}),
+            created_at_ms, updated_at_ms: completed_at_ms,
+        };
+        let new_source_media_id = receipt.get("sourceMediaId").and_then(Value::as_str).unwrap_or(expected_source_media_id);
+        let operation = OperationRecord {
+            operation_id: operation_id.to_owned(), project_id: project_id.to_owned(), draft_id: Some(new_draft_id.to_owned()),
+            tool_id: "speech".to_owned(), status: "completed".to_owned(),
+            settings: json!({"action":"separate-copy","mode":"separate","explicitDesktopConfirmation":true}),
+            inputs: json!({"expectedDraftId":source_draft_id,"newDraftId":new_draft_id,"exactTitle":project_title,
+                "sourceMediaId":expected_source_media_id,"sourceSha256":source_sha256,"expectedRevision":expected_revision}),
+            outputs: json!({"linkedDraftId":new_draft_id,"copyPath":expected_copy_path,"backup":receipt.get("backup"),
+                "rangeCount":receipt.get("rangeCount"),"categoryCount":receipt.get("categoryCount"),
+                "createdTrackCount":receipt.get("createdTrackCount"),"sourceTimelineUnchanged":true,
+                "reportPath":report_path.display().to_string(),"reportSha256":sha256,"artifactId":artifact_id}),
+            error: None, created_at_ms, started_at_ms: Some(started_at_ms), completed_at_ms: Some(completed_at_ms),
+            duration_ms: Some(completed_at_ms.saturating_sub(started_at_ms).max(0)),
+        };
+        let stored = Database::open().and_then(|mut database| {
+            database.replace_capcut_link_with_decision_and_artifacts(project_id, source_draft_id, new_draft_id, project_title, &operation, std::slice::from_ref(&artifact))?;
+            Ok((database.list_projects()?, database.list_operations(project_id)?, database.list_artifacts(project_id)?))
+        });
+        match stored {
+            Ok((projects, operations, artifacts)) => {
+                self.projects = projects;
+                if self.project_id == project_id {
+                    self.speech_review.draft_id = new_draft_id.to_owned();
+                    self.speech_review.source_media_id = Some(new_source_media_id.to_owned());
+                    self.speech_selected_media_id = new_source_media_id.to_owned();
+                    self.speech_import_path = report_path.display().to_string();
+                    self.speech_loaded_context = format!("{}|{}|{}", project_id, new_draft_id, expected_revision);
+                    self.speech_sources.clear();
+                    self.speech_preflight = None;
+                    self.speech_action_request_sha256.clear();
+                    self.module_action_id.clear();
+                    self.script_selected_id.clear();
+                    self.script_plan = None;
+                    self.script_write_confirmed = false;
+                    self.speech_notice = Some(format!("Séparation vérifiée : {} piste(s) créées sur la copie « {} ». La liaison pointe maintenant vers {} et le rapport est dans Opérations et résultats.",
+                        receipt.get("createdTrackCount").and_then(Value::as_u64).unwrap_or_default(), project_title, new_draft_id));
+                    self.operations = operations;
+                    self.artifacts = artifacts;
+                }
+            }
+            Err(error) => self.record_speech_separation_failure(run, &format!("La copie {} a été séparée, mais la liaison et son opération n’ont pas été inscrites dans SQLite : {error}. Dossier de copie : {}", new_draft_id, expected_copy_path)),
         }
     }
 
@@ -18214,6 +18465,24 @@ impl TrackContentApp {
                 .clicked()
             {
                 self.save_speech_review();
+            }
+        });
+        self.invalidate_stale_speech_separation_plan();
+        let separation_ready = context_matches
+            && preflight.ready
+            && separation_plan.as_ref().is_ok_and(|ranges| !ranges.is_empty())
+            && self.speech_review.analysis_version == crate::speech::ANALYSIS_VERSION
+            && self.speech_review.source_sha256.as_deref().is_some_and(|hash| hash.len() == 64)
+            && self.speech_review.source_media_id.as_deref() == Some(self.speech_selected_media_id.as_str());
+        let exact_title = active.as_ref().map(|project| project.title.clone()).unwrap_or_default();
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Séparer sur une copie CapCut").strong());
+            ui.small(format!("Desktop précontrôlera « {exact_title} », créera une copie portant ce titre exact et appliquera trois pistes sur cette copie. Le brouillon source sera vérifié intact; la liaison changera après validation du rapport."));
+            if ui.add_enabled(separation_ready, egui::Button::new("Préparer la copie et le précontrôle CapCut")).clicked() {
+                self.plan_speech_separation_copy_action();
+            }
+            if !separation_ready {
+                ui.small("Une liaison exacte, une revue valide, une analyse récente, un mediaId et son SHA-256 sont requis.");
             }
         });
         if let Some(error) = &self.speech_error {
@@ -25960,6 +26229,43 @@ mod timestamp_tests {
     }
 }
 
+#[cfg(test)]
+mod speech_action_input_tests {
+    use super::*;
+
+    #[test]
+    fn prepared_speech_request_survives_frames_and_expires_on_project_revision_change() {
+        let mut app = TrackContentApp::new();
+        app.project_id = "speech-fixture".to_owned();
+        app.projects.push(NativeProjectSummary {
+            project_id: app.project_id.clone(), title: "Speech fixture".to_owned(),
+            current_revision: 1, source: "fixture".to_owned(),
+            draft_id: Some("draft-fixture".to_owned()), capcut_title: Some("Speech fixture".to_owned()),
+        });
+        app.sync_speech_script_inputs();
+        app.module_action_id = "speech.separate-copy".to_owned();
+        app.script_selected_id = app.module_action_id.clone();
+        app.speech_action_request_sha256 = "a".repeat(64);
+        app.script_inputs.insert("reviewRequestPath".to_owned(), "fixture-review.json".to_owned());
+        app.script_inputs.insert("reviewRequestSha256".to_owned(), "a".repeat(64));
+        app.script_plan = Some(json!({"fixture":true}));
+        app.script_write_confirmed = true;
+        app.sync_speech_script_inputs();
+        app.sync_speech_script_inputs();
+        assert_eq!(app.script_inputs.get("reviewRequestPath").map(String::as_str), Some("fixture-review.json"));
+        assert_eq!(app.script_inputs.get("reviewRequestSha256"), Some(&"a".repeat(64)));
+        assert!(app.script_plan.is_some());
+        app.projects[0].current_revision = 2;
+        app.sync_speech_script_inputs();
+        assert!(!app.script_inputs.contains_key("reviewRequestPath"));
+        assert!(!app.script_inputs.contains_key("reviewRequestSha256"));
+        assert!(app.script_plan.is_none());
+        assert!(!app.script_write_confirmed);
+        assert!(app.speech_action_request_sha256.is_empty());
+        assert!(app.module_action_id.is_empty());
+    }
+}
+
 struct MotionTemplateImportedAsset {
     asset_id: String,
     name: String,
@@ -26381,7 +26687,7 @@ impl Drop for TrackContentApp {
 }
 
 impl eframe::App for TrackContentApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if self.artifact_video_preview_name.is_some()
             && self.artifact_video_preview_project_id != self.project_id
         {
@@ -26402,6 +26708,10 @@ impl eframe::App for TrackContentApp {
         self.poll_comparison_probe();
         self.poll_comparison_import();
         self.poll_dossier_import();
+        if let Some(provider) = self.sites_workspace.poll(ctx, &self.project_id) {
+            self.screen = Screen::Sites;
+            self.sites_workspace.selected_provider = provider;
+        }
         self.tick_motion_preview(ctx);
         if self.stickman_player.external_video_path.is_some() && self.stickman_player.playing {
             self.poll_stickman_player(ctx);
@@ -26501,11 +26811,15 @@ impl eframe::App for TrackContentApp {
                 }
             });
         }
+        let mut sites_browser_rect = None;
         egui::CentralPanel::default().show(ctx, |ui| match self.screen {
             Screen::Home => {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.home_screen(ui));
+            }
+            Screen::Sites => {
+                sites_browser_rect = self.sites_workspace.ui(ui, &self.project_id);
             }
             Screen::Projects => {
                 egui::ScrollArea::vertical()
@@ -26534,6 +26848,7 @@ impl eframe::App for TrackContentApp {
                     .show(ui, |ui| self.import_screen(ui));
             }
         });
+        self.sites_workspace.sync_browser(frame, self.screen == Screen::Sites, sites_browser_rect);
         let audio_workspace_open = self.screen == Screen::Module
             && self.selected_tool_id == "audio"
             && self.module_action_id == "audacity.run-files"

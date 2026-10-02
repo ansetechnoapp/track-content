@@ -25,6 +25,7 @@ mod motion_templates;
 mod planner;
 mod quiz_video;
 mod script_bridge;
+mod sites;
 mod speech;
 mod stickman;
 mod storage;
@@ -46,6 +47,13 @@ fn main() -> eframe::Result {
         return gui_diagnostics::run(request);
     }
     if !args.is_empty() {
+        if args.len() == 2 && args[0] == "--sites-worker" {
+            if let Err(error) = sites::run_job(&args[1]) {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+            return Ok(());
+        }
         if let Err(error) = agent_cli::run(&args) {
             eprintln!("{error}");
             std::process::exit(2);

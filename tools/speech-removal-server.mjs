@@ -308,7 +308,7 @@ async function runCommand(command, args, cwd, options = {}) {
     signal: options.signal,
     maxStdoutBytes: 100000,
     maxStderrBytes: 20000,
-    resources: { profile: "render", memoryMiB: 6144, cpuThreads: 2, locks: ["heavy-render", "capcut-write"] },
+    resources: options.resources || { profile: "render", memoryMiB: 6144, cpuThreads: 2, locks: ["heavy-render", "capcut-write"] },
   });
   if (result.code !== 0) {
     const error = new Error(`${command} a échoué (${result.code ?? "code inconnu"}). ${result.stderr.trim()}`);
@@ -1616,7 +1616,10 @@ function splitSpeechByVisualContext(speechSegments, visualRanges, duration, visu
 function capcutCategoryRanges(sourceProject, capcutProject, sourceSegments, materialPath) {
   if (!sourceSegments.length) return [];
   const missingContext = sourceSegments.some((segment) => !["human-visible", "non-human-visible"].includes(segment.visualContext));
-  if (sourceProject.analysis?.visualHuman?.status !== "used" || missingContext) {
+  const reviewedContext = process.env.TRACK_SPEECH_NATIVE_WORKER === "1"
+    && sourceProject.analysis?.visualHuman?.status === "reviewed"
+    && sourceProject.analysis?.visualHuman?.source === "desktop-confirmed-review";
+  if ((sourceProject.analysis?.visualHuman?.status !== "used" && !reviewedContext) || missingContext) {
     throw new HttpError("La classification humain visible / non humain visible est indisponible. Relancez l’analyse avec la détection visuelle locale prête avant de séparer en trois pistes.", 409);
   }
   const ranges = ["human-visible", "non-human-visible"].flatMap((visualContext) => {
@@ -1666,10 +1669,13 @@ async function runCapcutOperation(operation, projectPath, segments, apply = fals
     "--json",
   ];
   if (Array.isArray(categoryRanges)) args.push("--categories", JSON.stringify(categoryRanges));
+  if (operation === "separate" && process.env.TRACK_SPEECH_NATIVE_WORKER === "1") args.push("--preserve-original-tracks");
   if (apply) args.push("--apply");
   if (requireCapcutClosed) args.push("--require-capcut-closed");
   try {
-    const result = await runCommand(runner.command, args, process.cwd());
+    const result = await runCommand(runner.command, args, process.cwd(), {
+      resources: { profile: "write", memoryMiB: 512, cpuThreads: 1, locks: ["capcut-write"] },
+    });
     return JSON.parse(result.stdout);
   } catch (error) {
     let details = null;

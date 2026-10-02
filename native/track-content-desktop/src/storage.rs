@@ -229,7 +229,34 @@ impl Database {
                    created_at_ms INTEGER NOT NULL,
                    PRIMARY KEY(source_fingerprint,sha256)
                  );
-                 PRAGMA user_version = 1;",
+                 CREATE TABLE IF NOT EXISTS site_jobs (
+                   job_id TEXT PRIMARY KEY,
+                   request_id TEXT NOT NULL UNIQUE,
+                   project_id TEXT NOT NULL,
+                   provider TEXT NOT NULL,
+                   action TEXT NOT NULL,
+                   request_json TEXT NOT NULL,
+                   status TEXT NOT NULL,
+                   status_message TEXT NOT NULL DEFAULT '',
+                   failure_code TEXT,
+                   outputs_json TEXT,
+                   submission_uncertain INTEGER NOT NULL DEFAULT 0,
+                   pause_requested INTEGER NOT NULL DEFAULT 0,
+                   cancel_requested INTEGER NOT NULL DEFAULT 0,
+                   created_at_ms INTEGER NOT NULL,
+                   started_at_ms INTEGER,
+                   completed_at_ms INTEGER,
+                   updated_at_ms INTEGER NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS site_jobs_queue ON site_jobs(status,created_at_ms,job_id);
+                 CREATE INDEX IF NOT EXISTS site_jobs_project ON site_jobs(project_id,created_at_ms DESC);
+                 CREATE TABLE IF NOT EXISTS site_ui_requests (
+                   request_id TEXT PRIMARY KEY,
+                   provider TEXT NOT NULL,
+                   created_at_ms INTEGER NOT NULL,
+                   consumed_at_ms INTEGER
+                 );
+                 PRAGMA user_version = 2;",
             )
             .map_err(|error| format!("Impossible de préparer la base locale : {error}"))?;
         ensure_worker_pid_column(&connection)?;
@@ -796,6 +823,20 @@ impl Database {
         exact_title: &str,
         decision: &OperationRecord,
     ) -> Result<(), String> {
+        self.replace_capcut_link_with_decision_and_artifacts(
+            project_id, expected_draft_id, new_draft_id, exact_title, decision, &[],
+        )
+    }
+
+    pub fn replace_capcut_link_with_decision_and_artifacts(
+        &mut self,
+        project_id: &str,
+        expected_draft_id: &str,
+        new_draft_id: &str,
+        exact_title: &str,
+        decision: &OperationRecord,
+        artifacts: &[ArtifactRecord],
+    ) -> Result<(), String> {
         if project_id.trim().is_empty()
             || expected_draft_id.trim().is_empty()
             || new_draft_id.trim().is_empty()
@@ -812,10 +853,13 @@ impl Database {
             return Err("Le titre exact de la liaison est invalide.".to_owned());
         }
         if decision.project_id != project_id
-            || decision.tool_id != "visual-variation"
+            || !matches!(decision.tool_id.as_str(), "visual-variation" | "speech")
             || decision.status != "completed"
         {
             return Err("La décision de liaison doit être une opération terminée du même projectId et module.".to_owned());
+        }
+        if artifacts.iter().any(|artifact| artifact.project_id != project_id || artifact.tool_id != decision.tool_id) {
+            return Err("La décision et ses artefacts doivent partager le même projet et le même module.".to_owned());
         }
         if decision.draft_id.as_deref() != Some(new_draft_id)
             || decision
@@ -911,6 +955,26 @@ impl Database {
         ).map_err(|error| format!("La liaison a été préparée mais la décision ne peut pas être enregistrée : {error}"))?;
         if changed != 1 {
             return Err("L’identifiant de décision existe pour un autre projet ou outil; la liaison reste inchangée.".to_owned());
+        }
+        for artifact in artifacts {
+            let metadata_json = serde_json::to_string(&artifact.metadata).map_err(|error| {
+                format!("Impossible de sérialiser les métadonnées de l’artefact {} : {error}", artifact.artifact_id)
+            })?;
+            let changed = transaction.execute(
+                "INSERT INTO artifacts(artifact_id,project_id,tool_id,kind,name,mime_type,storage_ref,sha256,prompt,metadata_json,created_at_ms,updated_at_ms)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+                 ON CONFLICT(artifact_id) DO UPDATE SET name=excluded.name,mime_type=excluded.mime_type,
+                   storage_ref=excluded.storage_ref,prompt=excluded.prompt,metadata_json=excluded.metadata_json,
+                   updated_at_ms=excluded.updated_at_ms
+                 WHERE artifacts.project_id=excluded.project_id AND artifacts.tool_id=excluded.tool_id
+                   AND artifacts.kind=excluded.kind AND artifacts.sha256=excluded.sha256",
+                params![artifact.artifact_id, artifact.project_id, artifact.tool_id, artifact.kind, artifact.name,
+                    artifact.mime_type, artifact.storage_ref, artifact.sha256, artifact.prompt, metadata_json,
+                    artifact.created_at_ms, artifact.updated_at_ms],
+            ).map_err(|error| format!("Impossible d’enregistrer l’artefact {} : {error}", artifact.artifact_id))?;
+            if changed != 1 {
+                return Err(format!("L’identifiant d’artefact {} existe déjà avec un contenu différent; la liaison reste inchangée.", artifact.artifact_id));
+            }
         }
         transaction.commit().map_err(|error| {
             format!("Impossible de valider ensemble la liaison et sa décision : {error}")
@@ -1039,6 +1103,84 @@ impl Database {
                 operation.operation_id
             )
         })
+    }
+
+    /// Persist a site operation, its artifacts, and the final queue receipt in
+    /// one SQLite transaction so agents never observe a completed job without
+    /// its corresponding result references.
+    pub fn finish_site_job(
+        &mut self,
+        job_id: &str,
+        operation: &OperationRecord,
+        artifacts: &[ArtifactRecord],
+        outputs: &Value,
+        status: &str,
+        message: &str,
+        failure_code: Option<&str>,
+    ) -> Result<(), String> {
+        if !matches!(status, "completed" | "failed" | "cancelled") {
+            return Err(format!("Statut final de tâche Sites refusé : {status}."));
+        }
+        if operation.tool_id != "sites" || artifacts.iter().any(|artifact| {
+            artifact.project_id != operation.project_id || artifact.tool_id != operation.tool_id
+        }) {
+            return Err("L’opération Sites et ses artefacts ne correspondent pas au même projet.".to_owned());
+        }
+        let settings_json = serde_json::to_string(&operation.settings)
+            .map_err(|error| format!("Réglages Sites illisibles : {error}"))?;
+        let inputs_json = serde_json::to_string(&operation.inputs)
+            .map_err(|error| format!("Entrées Sites illisibles : {error}"))?;
+        let operation_outputs_json = serde_json::to_string(&operation.outputs)
+            .map_err(|error| format!("Sorties Sites illisibles : {error}"))?;
+        let receipt_json = serde_json::to_string(outputs)
+            .map_err(|error| format!("Reçu de tâche Sites illisible : {error}"))?;
+        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| format!("Impossible de réserver la fin de la tâche Sites : {error}"))?;
+        let operation_changed = transaction.execute(
+            "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+             ON CONFLICT(operation_id) DO UPDATE SET
+               draft_id=excluded.draft_id,status=excluded.status,settings_json=excluded.settings_json,
+               inputs_json=excluded.inputs_json,outputs_json=excluded.outputs_json,error=excluded.error,
+               started_at_ms=excluded.started_at_ms,completed_at_ms=excluded.completed_at_ms,duration_ms=excluded.duration_ms
+             WHERE operations.project_id=excluded.project_id AND operations.tool_id=excluded.tool_id",
+            params![operation.operation_id, operation.project_id, operation.draft_id, operation.tool_id,
+                operation.status, settings_json, inputs_json, operation_outputs_json, operation.error,
+                operation.created_at_ms, operation.started_at_ms, operation.completed_at_ms, operation.duration_ms],
+        ).map_err(|error| format!("Impossible d’inscrire l’opération Sites : {error}"))?;
+        if operation_changed != 1 {
+            return Err(format!("L’identifiant d’opération Sites {} est déjà associé ailleurs.", operation.operation_id));
+        }
+        for artifact in artifacts {
+            let metadata_json = serde_json::to_string(&artifact.metadata)
+                .map_err(|error| format!("Métadonnées d’artefact Sites illisibles : {error}"))?;
+            let changed = transaction.execute(
+                "INSERT INTO artifacts(artifact_id,project_id,tool_id,kind,name,mime_type,storage_ref,sha256,prompt,metadata_json,created_at_ms,updated_at_ms)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+                 ON CONFLICT(artifact_id) DO UPDATE SET
+                   name=excluded.name,mime_type=excluded.mime_type,storage_ref=excluded.storage_ref,
+                   prompt=excluded.prompt,metadata_json=excluded.metadata_json,updated_at_ms=excluded.updated_at_ms
+                 WHERE artifacts.project_id=excluded.project_id AND artifacts.tool_id=excluded.tool_id
+                   AND artifacts.kind=excluded.kind AND artifacts.sha256=excluded.sha256",
+                params![artifact.artifact_id, artifact.project_id, artifact.tool_id, artifact.kind,
+                    artifact.name, artifact.mime_type, artifact.storage_ref, artifact.sha256,
+                    artifact.prompt, metadata_json, artifact.created_at_ms, artifact.updated_at_ms],
+            ).map_err(|error| format!("Impossible d’inscrire l’artefact {} : {error}", artifact.artifact_id))?;
+            if changed != 1 {
+                return Err(format!("L’artefact Sites {} existe avec un contenu différent.", artifact.artifact_id));
+            }
+        }
+        let job_changed = transaction.execute(
+            "UPDATE site_jobs SET status=?2,status_message=?3,failure_code=?4,outputs_json=?5,
+               completed_at_ms=?6,updated_at_ms=?6,pause_requested=0,cancel_requested=0
+             WHERE job_id=?1 AND project_id=?7 AND status IN ('running','pause_requested','cancel_requested')",
+            params![job_id, status, message, failure_code, receipt_json, operation.completed_at_ms,
+                operation.project_id],
+        ).map_err(|error| format!("Impossible de finaliser la tâche Sites : {error}"))?;
+        if job_changed != 1 {
+            return Err(format!("La tâche {job_id} a changé d’état ou de projet avant sa finalisation."));
+        }
+        transaction.commit().map_err(|error| format!("Impossible de valider la tâche et ses résultats Sites : {error}"))
     }
 
     pub fn list_projects(&self) -> Result<Vec<NativeProjectSummary>, String> {

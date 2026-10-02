@@ -283,6 +283,39 @@ class CapCutAdapterTests(unittest.TestCase):
                 [(0, 1_000_000), (3_000_000, 1_000_000), (6_000_000, 4_000_000)],
             )
 
+    def test_append_separation_preserves_original_tracks_and_assigns_unique_ids(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project_dir = Path(temporary) / "draft"
+            project = make_project()
+            project["tracks"].append({"id": "AUDIO-1", "type": "audio", "segments": [], "custom": {"kept": True}})
+            write_mirrored_project(project_dir, project)
+            result = capcut_split.apply_separate(
+                project_dir, [(1_000_000, 3_000_000)],
+                [(1_000_000, 3_000_000, capcut_split.THREE_TRACK_LABELS[0])],
+                preserve_original_tracks=True,
+            )
+            written = json.loads((project_dir / "draft_content.json").read_text(encoding="utf-8"))
+            self.assertEqual(written["tracks"][:2], project["tracks"])
+            self.assertEqual(len(written["tracks"]), 5)
+            self.assertTrue(result["existing_tracks_preserved"])
+            self.assertEqual(result["created_track_count"], 3)
+            ids = [segment["id"] for track in written["tracks"] for segment in track["segments"]]
+            self.assertEqual(len(ids), len(set(ids)))
+            self.assertEqual((project_dir / "draft_content.json").read_bytes(), (project_dir / "template-2.tmp").read_bytes())
+
+    def test_append_separation_does_not_relax_version_guards(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project_dir = Path(temporary) / "draft"
+            write_mirrored_project(project_dir, make_project(version="9.5.0"))
+            before = (project_dir / "draft_content.json").read_bytes()
+            result = capcut_split.build_separate_preflight(
+                project_dir, [(1_000_000, 3_000_000)],
+                category_ranges=[(1_000_000, 3_000_000, capcut_split.THREE_TRACK_LABELS[0])],
+                preserve_original_tracks=True,
+            )
+            self.assertFalse(result.ok)
+            self.assertEqual((project_dir / "draft_content.json").read_bytes(), before)
+
     def test_apply_three_category_separation_writes_all_three_tracks(self):
         with tempfile.TemporaryDirectory() as temporary:
             project_dir = Path(temporary) / "draft"

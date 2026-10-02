@@ -11,8 +11,14 @@ import { beginCapcutAppendTransaction, rollbackCapcutAppendTransaction } from ".
 
 const TIMELINE_NAMES = new Set(["draft_content.json", "template-2.tmp"]);
 const CAPCUT_ROOT = defaultCapcutRoots()[0] || "";
-const COMPARISON_MEDIA_ROOT = path.join(process.cwd(), "work", "comparison-media");
-const COMPARISON_BACKUP_ROOT = path.join(process.cwd(), "work", "capcut-comparison-backups");
+const DESKTOP_DATA_ROOT = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR?.trim()
+  ? path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR) : null;
+const COMPARISON_MEDIA_ROOT = DESKTOP_DATA_ROOT
+  ? path.join(DESKTOP_DATA_ROOT, "artifacts", "comparison", "media")
+  : path.join(process.cwd(), "work", "comparison-media");
+const COMPARISON_BACKUP_ROOT = DESKTOP_DATA_ROOT
+  ? path.join(DESKTOP_DATA_ROOT, "backups", "capcut-comparison")
+  : path.join(process.cwd(), "work", "capcut-comparison-backups");
 const FULL_SOURCES_ALIGNED_TIMELINE_MODE = "full-sources-aligned-v1";
 const COMPARISON_INTRO_SECONDS = 5;
 const COMPARISON_BLOCK_SECONDS = 3;

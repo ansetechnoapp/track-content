@@ -32,5 +32,12 @@
 
 ## Limites
 
-- Le mode `separate`, la copie de travail et le remplacement contrôlé de la liaison ne sont pas encore portés dans Desktop. Aucun des 18 modules n’est déclaré complet.
-- Le plan copiable reste en lecture seule. Il ne lance ni la copie ni l’écriture CapCut et le binaire installé r36 ne contient pas cette évolution source.
+- À la date du rapport initial, le plan copiable était en lecture seule et la copie/écriture n’étaient pas portées. La mise à jour ci-dessous les raccorde à la GUI et au runner, et le code est inclus dans r37.
+- L’exécution de la séparation sur une fixture CapCut n’est pas validée; aucun des 18 modules n’est déclaré complet.
+
+## Mise à jour — 2 octobre 2026, raccordement du runner sur copie
+
+- Le bouton GUI dédié écrit maintenant une demande de séparation versionnée et hashée dans Desktop. Le runner fermé vérifie le lien, le titre, la révision, la source et les contextes visuels; il précontrôle CapCut, crée une copie au titre exact, applique les pistes sur cette copie, compare les timelines source avant/après, puis demande à SQLite de remplacer la liaison et d’inscrire opération/rapport dans une transaction.
+- Les échecs enregistrent l’opération sans affirmer que la copie ou le brouillon source est intact si l’application s’est interrompue au milieu.
+- Rust passe 121/0/1; les tests Speech runner passent 7/7; cette action apparaît dans l’application installée r37. Le smoke empaqueté a atteint son contrôle, puis s’est arrêté au chargement Whisper/VAD quand la mémoire libre était inférieure au seuil scheduler. Le parcours de séparation lui-même n’a pas été exécuté sur fixture; aucun brouillon utilisateur n’a été touché.
+- Prévention conservée : ne jamais exposer `remove-ripple`; n’échanger la liaison qu’après validation du rapport, du titre exact, du `draftId` distinct et de l’atomicité SQLite. Maintenir `/tools` actif jusqu’à validation de l’ensemble de la matrice.
