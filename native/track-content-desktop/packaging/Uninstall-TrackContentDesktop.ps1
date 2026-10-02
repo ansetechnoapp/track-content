@@ -3,6 +3,14 @@ param([string] $LocalAppDataRoot = $env:LOCALAPPDATA)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+foreach ($moduleName in @('Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Management')) {
+    $moduleManifest = Join-Path $PSHOME "Modules/$moduleName/$moduleName.psd1"
+    if (Test-Path -LiteralPath $moduleManifest -PathType Leaf) {
+        Import-Module -Name $moduleManifest -Force -ErrorAction Stop
+    } else {
+        throw "Module Windows PowerShell requis absent : $moduleName"
+    }
+}
 if ([string]::IsNullOrWhiteSpace($LocalAppDataRoot) -or -not [IO.Path]::IsPathRooted($LocalAppDataRoot)) {
     throw 'LOCALAPPDATA doit désigner un dossier absolu du compte courant.'
 }

@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -34,6 +35,24 @@ def make_project() -> dict:
 
 
 class CapCutSplitTests(unittest.TestCase):
+    def test_bundled_isolated_runtime_loads_capcut_adapter_for_cli_help(self):
+        repository = Path(__file__).resolve().parents[1]
+        bundled_python = repository / "native" / "track-content-desktop" / "runtime" / "python" / "python.exe"
+        if not bundled_python.is_file():
+            self.skipTest("Le runtime Python autonome Windows n’est pas assemblé dans ce checkout.")
+
+        result = subprocess.run(
+            [str(bundled_python), str(TOOLS_DIR / "capcut_split.py"), "--help"],
+            cwd=repository,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("usage:", result.stdout.lower())
+
     def test_timecode_snaps_to_frame(self):
         self.assertEqual(capcut_split.parse_time_us("00:00:01.001", 30), 1_000_000)
         self.assertEqual(capcut_split.parse_time_us("1.016", 30), 1_000_000)

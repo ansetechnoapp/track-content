@@ -1,0 +1,192 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:/Users/kevin/Allproject/track_content/native/track-content-desktop/target/debug/track-content-desktop.exe",
+  "executableSha256": "4991e66f7d0e8e3eb1717957ccd641f35eb625770fd3d6e36a3ef69dbb0fa95e",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-zctIyH",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "home",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\home.png",
+      "sha256": "442bb54fc8e6cee1a6a676b827936789d203d1c805abbb48671ae343ee1ae156",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "projects",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\projects.png",
+      "sha256": "df628459daad3d6718403a4b58ccf57c1b3a4cd016a75e0dbdd4f273c5212103",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "history",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\history.png",
+      "sha256": "1a7fa729907acc7e2a6a652750701f0f8984ebc2743775af0fbffc24cf5ac0dc",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "production",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\production.png",
+      "sha256": "3a03200d1649ffa24c5666139408585f24cc157ff7e441ed5b00d648fcba4cf5",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "import",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\import.png",
+      "sha256": "7e43402fcdbaa0f97deb016e008711bff4aff2bdfb8c03ee18ff5380faab3037",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "speech",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\speech.png",
+      "sha256": "f74625755d44a3d33c7cac441025d85a3c33bcd47d8b139befafcd3bbbc9dc54",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "captures",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\captures.png",
+      "sha256": "4854510adb59ed2db08751b3445292c8b0712fcd7b7cba59ae6426c1c495ecac",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "voice",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\voice.png",
+      "sha256": "577939e44ac89dbdb620e3fac708303fc854b09b00ec3a849f3f57dce11e1faa",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "audio",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\audio.png",
+      "sha256": "91440b9b09af7b357a272ff82859956bc42affb146eb9d98444e8f89dc9e023d",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "capcut",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\capcut.png",
+      "sha256": "19d687e38cb9dd3ef97147316c44b8deddb91c6473a35973056a1b6ccf8f4c06",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "reuse",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\reuse.png",
+      "sha256": "f5eb591117be9e2ada1cdbb668c09ee0e512fbe18f9fb01882569ab08339bdf6",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "comparison",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\comparison.png",
+      "sha256": "ee7284748298aece29ea7a885e83777fe7cc23130f9e6f99ec3b15ee1c59ba12",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "motion",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\motion.png",
+      "sha256": "c6098875b5ce6ba1212dad3498519df2c703cb2a81e1c53e396dd9cc6fd9d03c",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "dynamic-text",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\dynamic-text.png",
+      "sha256": "fb14842ba80b5a8b83db8c599e5a2426c641184df88e8b90594d21fc718a408c",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "quiz-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\quiz-video.png",
+      "sha256": "2f5993886a8f8e6bb81399ecbbc5da25d69b5804794ab1c663ada1dc9400f932",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "frame-animation",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\frame-animation.png",
+      "sha256": "7718ec29a0d9e4da67fd7987c393a1267097d277120ffa3e0780e3896036d7dc",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "visual-variation",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\visual-variation.png",
+      "sha256": "60f35f7780b387392be76f5c6ab06ba173fb3ba690a79f1ff1a08c8ce8eede0a",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "compilation",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\compilation.png",
+      "sha256": "75cb14acba058f74df9eba29cde62f932340c6d203336536b978d1ce91c6b6a1",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "hyperframes",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\hyperframes.png",
+      "sha256": "015553f7c054081eecc17cf8c2a652e00115ae3d9e7ee42358a977cf6aec0eca",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "vectorize",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\vectorize.png",
+      "sha256": "b5c869c9b7fdaadda685d5247ea39a9839bd4e085323fadc1337f382985d2c20",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "scripts",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\scripts.png",
+      "sha256": "f1909f1f66bb081ff9962ab2bb0ccea22c083b1b4e1c5e26b92dbc74ca9cf8c0",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "dossiers",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\dossiers.png",
+      "sha256": "61279dacd919e22dbf8b953b61965aca4321a058cb48404855c39540ef4b8932",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "media",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\media.png",
+      "sha256": "0d218f781fa48999d0bf354dbb84237ed4b5f18f904d4272ffbe95221122bf6f",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "stickman-mocap",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\stickman-mocap.png",
+      "sha256": "4f3db1b62a50eb697a60fc5fe47cc6683879c4a4d4f6c61dfe1dd963528a985e",
+      "width": 1280,
+      "height": 820
+    },
+    {
+      "surface": "stickman-template",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-all\\stickman-template.png",
+      "sha256": "13bc0a830a6b02da3a0078aa2974b93a73856ac137b700242dadf2528b6af04e",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

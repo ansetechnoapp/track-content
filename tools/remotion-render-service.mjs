@@ -16,6 +16,8 @@ const ENTRY_POINT = path.join(PROJECT_ROOT, "remotion", "index.ts");
 const LOCAL_WORK_ROOT = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
   ? path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR)
   : path.join(PROJECT_ROOT, "work");
+const LOCAL_VIDEO_PORT = Math.max(1, Math.min(65535, Number.parseInt(process.env.TRACK_VIDEO_PORT || "8788", 10) || 8788));
+const LOCAL_VIDEO_ORIGIN = `http://127.0.0.1:${LOCAL_VIDEO_PORT}`;
 const RENDER_ROOT = path.join(LOCAL_WORK_ROOT, "motion-renders");
 const MEDIA_ROOT = path.join(LOCAL_WORK_ROOT, "motion-media");
 const MOTION_LOG_PATH = path.join(LOCAL_WORK_ROOT, "motion-render.log");
@@ -383,6 +385,7 @@ async function assertDraftMediaReady(projectId, draft) {
   const expectedProjectHash = projectHash(projectId);
   for (const [index, slot] of draft.slots.entries()) {
     if (!slot.mediaId && draft.backgroundMode === "video" && draft.backgroundVideoAssetId) continue;
+    if (!slot.mediaId && draft.imageMode === "provided-images") continue;
     if (!MOTION_MEDIA_ID_PATTERN.test(slot.mediaId)) throw motionMediaError(index, "est manquante ou son identifiant est invalide");
     try {
       const paths = mediaPaths(slot.mediaId);
@@ -395,6 +398,9 @@ async function assertDraftMediaReady(projectId, draft) {
       if (Number(error?.statusCode) === 422) throw error;
       throw motionMediaError(index, "est introuvable");
     }
+  }
+  if (draft.backgroundMode !== "video" && !draft.slots.some((slot) => Boolean(slot.mediaId))) {
+    throw Object.assign(new Error("Fournissez au moins une image pour le template Motion."), { statusCode: 422 });
   }
   if (draft.backgroundMode === "video") {
     if (!MOTION_MEDIA_ID_PATTERN.test(draft.backgroundVideoAssetId)) throw Object.assign(new Error("Le fond vidéo est sélectionné mais aucun fichier vidéo valide n’est fourni."), { statusCode: 422 });
@@ -471,7 +477,7 @@ export async function createMotionMediaRequest(request) {
     await Promise.all([rm(paths.data, { force: true }).catch(() => undefined), rm(paths.meta, { force: true }).catch(() => undefined)]);
     throw error;
   }
-  return { status: 200, body: { assetId, url: `http://127.0.0.1:8788/api/motion/media/${assetId}?projectId=${encodeURIComponent(projectId)}` } };
+  return { status: 200, body: { assetId, url: `${LOCAL_VIDEO_ORIGIN}/api/motion/media/${assetId}?projectId=${encodeURIComponent(projectId)}` } };
 }
 
 export async function deleteMotionMediaRequest(request) {
@@ -553,7 +559,7 @@ export async function renderVisualStoryRequest(request) {
     renderMetadataPath = renderMetaPath(renderId);
     await writeMotionLog("started", { requestId, renderId, projectIdHash: projectHash(projectId), imageMode: draft.imageMode, imageCount: draft.slots.length, durationSeconds: draft.durationSeconds, quality });
     const serveUrl = await getServeUrl();
-    const inputProps = { draft, template, mediaBaseUrl: `http://127.0.0.1:8788/api/motion/media?projectId=${encodeURIComponent(projectId)}` };
+    const inputProps = { draft, template, mediaBaseUrl: `${LOCAL_VIDEO_ORIGIN}/api/motion/media?projectId=${encodeURIComponent(projectId)}` };
     const browserOptions = resolveRemotionBrowserOptions();
     const composition = await selectComposition({ serveUrl, id: "TemplateVideo", inputProps, ...browserOptions });
     await withResourceLease(MOTION_RENDER_RESOURCES, () => renderMedia({ composition, serveUrl, codec: "h264", outputLocation: outputPath, inputProps, scale, overwrite: true, concurrency: MOTION_RENDER_CONCURRENCY, chromiumOptions: { gl: "angle" }, videoBitrate: quality === "preview" ? "4M" : "10M", ...browserOptions }));
@@ -562,7 +568,7 @@ export async function renderVisualStoryRequest(request) {
     const safeTitle = draft.title.replace(/[^a-z0-9-_]+/gi, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "track-video";
     const fileName = `${safeTitle}-${draft.format.replace(":", "x")}-${draft.durationSeconds}s-${quality}.mp4`;
     await writeFile(renderMetadataPath, JSON.stringify({ renderId, fileName, projectIdHash: projectHash(projectId), createdAt: new Date().toISOString() }), "utf8");
-    const fileUrl = `http://127.0.0.1:8788/api/motion/files/${renderId}?projectId=${encodeURIComponent(projectId)}`;
+    const fileUrl = `${LOCAL_VIDEO_ORIGIN}/api/motion/files/${renderId}?projectId=${encodeURIComponent(projectId)}`;
     await writeMotionLog("completed", { requestId, renderId, projectIdHash: projectHash(projectId), imageMode: draft.imageMode, imageCount: draft.slots.length, durationSeconds: draft.durationSeconds, quality, size: info.size, durationMs: Date.now() - startedAt });
     return { status: 200, body: { renderId, fileName, size: info.size, width, height, quality, durationSeconds: draft.durationSeconds, downloadUrl: `${fileUrl}&download=1`, previewUrl: fileUrl, requestId } };
   } catch (error) {

@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import ffmpegStatic from "ffmpeg-static";
+import { parseFfmpegFilterNames } from "./ffmpeg-capabilities.mjs";
 import { getResourceSchedulerStatus } from "./resource-scheduler.mjs";
 import { capcutRunning } from "./capcut-control-service.mjs";
 import {
@@ -14,10 +15,12 @@ import {
   getFrameAnimationSession,
   hydrateFrameAnimationJobs,
   insertFrameAnimationRender,
+  commitFrameAnimationInsert,
   inspectFrameAnimationProject,
   normalizeFrameAnimationTemplate,
   readFrameAnimationFrame,
   readFrameAnimationOutput,
+  rollbackFrameAnimationInsert,
 } from "./capcut-frame-animation-service.mjs";
 
 const MAX_WAIT_MS = 30 * 60 * 1000;
@@ -136,19 +139,21 @@ export function verifyNativeProjectLink({ dataRoot, projectId, draftId, projectT
   } finally { database.close(); }
 }
 
-function ffmpegPath(env) { return String(env.FFMPEG_BIN || "").trim() || ffmpegStatic || "ffmpeg"; }
+function ffmpegPath(env) {
+  return String(env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || env.FFMPEG_BIN || "").trim() || ffmpegStatic || "ffmpeg";
+}
 
 function inspectFfmpeg(env, template, audio) {
   const executable = ffmpegPath(env);
   const version = spawnSync(executable, ["-hide_banner", "-version"], { encoding: "utf8", windowsHide: true, timeout: 10000 });
-  if (version.error || version.status !== 0) return { ready: false, reason: version.error?.message || "FFmpeg ne répond pas à -version." };
+  if (version.error || version.status !== 0) return { ready: false, executable, reason: `FFmpeg (${executable}) ne répond pas à -version : ${version.error?.message || version.stderr || "échec de commande"}` };
   const filterResult = spawnSync(executable, ["-hide_banner", "-filters"], { encoding: "utf8", windowsHide: true, timeout: 10000 });
-  if (filterResult.error || filterResult.status !== 0) return { ready: false, reason: filterResult.error?.message || "FFmpeg ne répond pas à -filters." };
+  if (filterResult.error || filterResult.status !== 0) return { ready: false, executable, reason: `FFmpeg (${executable}) ne répond pas à -filters : ${filterResult.error?.message || filterResult.stderr || "échec de commande"}` };
   const encoderResult = spawnSync(executable, ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true, timeout: 10000 });
-  if (encoderResult.error || encoderResult.status !== 0) return { ready: false, reason: encoderResult.error?.message || "FFmpeg ne répond pas à -encoders." };
+  if (encoderResult.error || encoderResult.status !== 0) return { ready: false, executable, reason: `FFmpeg (${executable}) ne répond pas à -encoders : ${encoderResult.error?.message || encoderResult.stderr || "échec de commande"}` };
   const filtersText = `${filterResult.stdout || ""}\n${filterResult.stderr || ""}`;
   const encodersText = `${encoderResult.stdout || ""}\n${encoderResult.stderr || ""}`;
-  const filters = new Set([...filtersText.matchAll(/^\s*[TSC.]{3}\s+([a-z0-9_]+)/gim)].map((match) => match[1]));
+  const filters = parseFfmpegFilterNames(filtersText);
   const required = new Set(["fps"]);
   if (["filmstrip", "cards", "photo-montage"].includes(template.layout)) required.add("drawbox");
   if (["filmstrip", "photo-montage"].includes(template.layout)) required.add("hue");
@@ -160,18 +165,19 @@ function inspectFfmpeg(env, template, audio) {
   if (template.motion === "zoom-in" || template.motion === "zoom-out" || template.motion === "pan") required.add("zoompan");
   else { required.add("scale"); required.add("pad"); }
   const missingFilters = [...required].filter((filter) => !filters.has(filter));
-  const videoEncoder = /\blibx264\b/.test(encodersText) ? "libx264" : /\bmpeg4\b/.test(encodersText) ? "mpeg4" : /\bh264_mf\b/.test(encodersText) ? "h264_mf" : "";
+  const videoEncoder = /\blibx264\b/.test(encodersText) ? "libx264" : /\blibopenh264\b/.test(encodersText) ? "libopenh264" : /\bmpeg4\b/.test(encodersText) ? "mpeg4" : /\bh264_mf\b/.test(encodersText) ? "h264_mf" : "";
   const audioEncoder = !audio || /\baac\b/.test(encodersText);
   return {
     ready: !missingFilters.length && Boolean(videoEncoder) && audioEncoder,
+    executable,
     version: `${version.stdout || version.stderr}`.split(/\r?\n/u)[0].trim(),
     videoEncoder,
     audioEncoder,
     filters: [...required],
     missingFilters,
-    reason: missingFilters.length ? `Filtres FFmpeg manquants : ${missingFilters.join(", ")}.`
-      : !videoEncoder ? "Aucun encodeur vidéo compatible (libx264, mpeg4, h264_mf)."
-        : !audioEncoder ? "Encodeur AAC absent alors que l’audio est activé." : "",
+    reason: missingFilters.length ? `Filtres FFmpeg manquants (${executable}) : ${missingFilters.join(", ")}.`
+      : !videoEncoder ? `Aucun encodeur vidéo compatible dans ${executable} (libx264, libopenh264, mpeg4, h264_mf).`
+        : !audioEncoder ? `Encodeur AAC absent dans ${executable} alors que l’audio est activé.` : "",
   };
 }
 
@@ -215,11 +221,13 @@ function parseTemplateInput(args) {
 }
 
 async function resourcePreflight(action, dataRoot, env) {
-  const required = { memoryMiB: RENDER_MEMORY_MIB, cpuThreads: RENDER_CPU_THREADS, locks: ["heavy-render"] };
+  const required = action === "insert"
+    ? { memoryMiB: 768, cpuThreads: 1, locks: ["capcut-write"] }
+    : { memoryMiB: RENDER_MEMORY_MIB, cpuThreads: RENDER_CPU_THREADS, locks: ["heavy-render"] };
   const inherited = (() => { try { return JSON.parse(env.TRACK_CONTENT_RESOURCE_LEASE || "null"); } catch { return null; } })();
   let scheduler = null;
   const blockers = [];
-  if (action === "capture" || action === "render") {
+  if (["capture", "render", "insert"].includes(action)) {
     if (inherited?.id && inherited?.resources) {
       const locks = new Set(inherited.resources.locks || []);
       if (inherited.resources.memoryMiB < required.memoryMiB || inherited.resources.cpuThreads < required.cpuThreads || !required.locks.every((lock) => locks.has(lock))) {
@@ -246,18 +254,34 @@ async function resourcePreflight(action, dataRoot, env) {
 async function insertDestinationPreflight(dataRoot, report, render) {
   const blockers = [];
   const outputArtifacts = [];
-  let sourceBytes = 0;
+  let backupBytes = 0;
   let outputBytes = 0;
   let freeBytes = null;
+  let desktopFreeBytes = null;
   const destinationPath = String(report.projectPath || "");
   if (!destinationPath) blockers.push("Le dossier du brouillon CapCut n’est pas fourni par l’inspection.");
   else {
     try {
-      sourceBytes = await estimateCapcutProjectBytes(destinationPath);
+      const timelinePaths = [];
+      for (const name of ["draft_content.json", "template-2.tmp", "draft_info.json", "draft_meta_info.json"]) {
+        const candidate = path.join(destinationPath, name);
+        try { backupBytes += (await stat(candidate)).size; timelinePaths.push(candidate); } catch (error) { if (error?.code !== "ENOENT") throw error; }
+      }
+      const nested = path.join(destinationPath, "Timelines");
+      for (const entry of await readdir(nested, { withFileTypes: true }).catch((error) => error?.code === "ENOENT" ? [] : Promise.reject(error))) {
+        if (!entry.isDirectory()) continue;
+        for (const name of ["draft_content.json", "template-2.tmp", "draft_info.json"]) {
+          const candidate = path.join(nested, entry.name, name);
+          try { backupBytes += (await stat(candidate)).size; timelinePaths.push(candidate); } catch (error) { if (error?.code !== "ENOENT") throw error; }
+        }
+      }
+      if (!timelinePaths.some((file) => path.basename(file) !== "draft_meta_info.json")) blockers.push("Les timelines CapCut à sauvegarder sont introuvables.");
       const disk = await statfs(destinationPath);
       freeBytes = Number(disk.bavail) * Number(disk.bsize);
     } catch (error) { blockers.push(`Destination CapCut non vérifiable : ${error.message}`); }
   }
+  try { const disk = await statfs(dataRoot); desktopFreeBytes = Number(disk.bavail) * Number(disk.bsize); }
+  catch (error) { blockers.push(`Espace Desktop pour la sauvegarde non vérifiable : ${error.message}`); }
   for (const output of render?.outputs || []) {
     try {
       const stored = await readFrameAnimationOutput(render.renderId, output.fileName);
@@ -270,11 +294,13 @@ async function insertDestinationPreflight(dataRoot, report, render) {
     } catch (error) { blockers.push(`Sortie à copier invalide : ${error.message}`); }
   }
   if (!outputArtifacts.length) blockers.push("Aucun MP4 vérifié n’est disponible pour la copie CapCut.");
-  const requiredBytes = sourceBytes + outputBytes + 128 * 1024 * 1024;
-  if (freeBytes !== null && freeBytes < requiredBytes) {
-    blockers.push(`Espace insuffisant sur le volume CapCut : ${Math.ceil(requiredBytes / 1048576)} Mio requis pour cloner le brouillon et ajouter les MP4, ${Math.floor(freeBytes / 1048576)} Mio disponibles.`);
+  const requiredCapcutBytes = outputBytes + 16 * 1024 * 1024;
+  const requiredDesktopBytes = backupBytes + 16 * 1024 * 1024;
+  if (freeBytes !== null && freeBytes < requiredCapcutBytes) {
+    blockers.push(`Espace insuffisant sur le volume CapCut : ${Math.ceil(requiredCapcutBytes / 1048576)} Mio requis pour les nouveaux médias, ${Math.floor(freeBytes / 1048576)} Mio disponibles.`);
   }
-  return { status: blockers.length ? "blocked" : "ready", destinationPath, sourceProjectBytes: sourceBytes, renderOutputBytes: outputBytes, requiredBytes, freeBytes, outputArtifacts, blockers };
+  if (desktopFreeBytes !== null && desktopFreeBytes < requiredDesktopBytes) blockers.push(`Espace Desktop insuffisant pour la sauvegarde transactionnelle : ${Math.ceil(requiredDesktopBytes / 1048576)} Mio requis, ${Math.floor(desktopFreeBytes / 1048576)} Mio disponibles.`);
+  return { status: blockers.length ? "blocked" : "ready", destinationPath, backupBytes, renderOutputBytes: outputBytes, requiredCapcutBytes, requiredDesktopBytes, freeBytes, desktopFreeBytes, outputArtifacts, blockers };
 }
 
 function validateSelection(report, args, mediaIds, targetAction) {
@@ -366,9 +392,9 @@ export async function runFrameAnimation(argv, env = process.env) {
       blockers.push("Choisis une session de captures prête et liée au brouillon actif.");
     }
     if (targetAction === "insert" && (!requestedRender || requestedRender.status !== "completed")) {
-      blockers.push("Choisis un rendu terminé avant l’insertion sur copie.");
+      blockers.push("Choisis un rendu terminé avant l’ajout au brouillon lié.");
     }
-    if (targetAction === "insert" && capcutRunning().open) blockers.push("Ferme CapCut avant de créer une copie et d’y écrire la nouvelle piste.");
+    if (targetAction === "insert" && capcutRunning().open) blockers.push("Ferme CapCut avant d’ajouter une piste au brouillon lié.");
     const resources = await resourcePreflight(targetAction, dataRoot, env);
     blockers.push(...resources.blockers);
     let destinationDisk = null;
@@ -449,17 +475,32 @@ export async function runFrameAnimation(argv, env = process.env) {
     if (!render || render.status !== "completed") throw new Error("Le rendu MP4 doit être terminé et vérifié avant l’insertion.");
     const session = getFrameAnimationSession(render.sessionId);
     if (!session || session.draftId !== context.draftId) throw new Error("Le rendu ne provient pas du brouillon CapCut lié au projet Desktop actif.");
-    const outputTitle = String(args["output-title"] || context.title);
-    if (!outputTitle.trim() || outputTitle !== outputTitle.trim()) throw new Error("Le titre de la copie CapCut doit être explicite sans espace ajouté.");
-    const result = await insertFrameAnimationRender(render.renderId, {
-      outputTitle,
-      insertAt: args["insert-at"] === "manual" ? Number(args["insert-time"]) : undefined,
-    });
-    const audit = result.audit || {};
-    if (result.safeCopy !== true || audit.originalUnchanged !== true || audit.mirrorsInSync !== true) throw new Error("La copie CapCut n’a pas passé la vérification de préservation et de cohérence des timelines.");
-    const receipt = { format: "track-content-frame-animation-insert", schemaVersion: 1, status: "completed", projectId: context.projectId, sourceDraftId: context.draftId, result };
-    receipt.artifacts = [await saveJsonArtifact(dataRoot, context.projectId, "frame-animation", `Insertion CapCut · ${result.copy.name}`, receipt, { phase: "insert", sourceDraftId: context.draftId, copyDraftId: result.copy.draftId })];
-    return receipt;
+    const outputTitle = String(args["output-title"] || "Animation des captures");
+    if (!outputTitle.trim() || outputTitle !== outputTitle.trim()) throw new Error("Le nom de la piste CapCut doit être explicite sans espace ajouté.");
+    let result = null;
+    try {
+      result = await insertFrameAnimationRender(render.renderId, {
+        outputTitle,
+        projectTitle: context.title,
+        dataRoot,
+        targetMode: "append-current",
+        appendAuthorization: () => verifyNativeProjectLink({ dataRoot, projectId: context.projectId, draftId: context.draftId, projectTitle: context.title }),
+        insertAt: args["insert-at"] === "manual" ? Number(args["insert-time"]) : undefined,
+      });
+      const audit = result.audit || {};
+      if (result.safeAppend !== true || result.target?.draftId !== context.draftId || result.target?.name !== context.title
+        || audit.sameDraft !== true || audit.existingTracksPreserved !== true || audit.appendedTrack !== outputTitle || audit.mirrorsInSync !== true) {
+        throw new Error("L’ajout CapCut n’a pas passé la vérification du brouillon lié, des pistes et des miroirs.");
+      }
+      const { transaction, ...publicResult } = result;
+      const receipt = { format: "track-content-frame-animation-insert", schemaVersion: 1, status: "completed", projectId: context.projectId, sourceDraftId: context.draftId, result: publicResult };
+      receipt.artifacts = [await saveJsonArtifact(dataRoot, context.projectId, "frame-animation", `Insertion CapCut · ${outputTitle}`, receipt, { phase: "insert", draftId: context.draftId })];
+      await commitFrameAnimationInsert(transaction);
+      return receipt;
+    } catch (error) {
+      if (result?.transaction) await rollbackFrameAnimationInsert(result.transaction).catch((restoreError) => { error.message += ` La restauration reste requise : ${restoreError.message}`; });
+      throw error;
+    }
   }
 
   throw new Error("Action frame-animation non reconnue.");

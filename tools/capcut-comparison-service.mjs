@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import ffmpegStatic from "ffmpeg-static";
 
 import { capcutRunning } from "./capcut-control-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects, normalizePath } from "./capcut-project-service.mjs";
+import { beginCapcutAppendTransaction, rollbackCapcutAppendTransaction } from "./capcut-append-transaction-service.mjs";
 
 const TIMELINE_NAMES = new Set(["draft_content.json", "template-2.tmp"]);
 const CAPCUT_ROOT = defaultCapcutRoots()[0] || "";
@@ -217,7 +218,7 @@ async function writeJsonAtomic(filePath, value) {
   }
 }
 
-async function timelineFiles(directory) {
+async function timelineFiles(directory, names = TIMELINE_NAMES) {
   const files = [];
   async function visit(current, depth = 0) {
     if (depth > 4) return;
@@ -226,7 +227,7 @@ async function timelineFiles(directory) {
     for (const entry of entries) {
       const candidate = path.join(current, entry.name);
       if (entry.isDirectory()) await visit(candidate, depth + 1);
-      else if (TIMELINE_NAMES.has(entry.name) && await readJson(candidate)) files.push(candidate);
+      else if (names.has(entry.name) && await readJson(candidate)) files.push(candidate);
     }
   }
   await visit(directory);
@@ -797,6 +798,301 @@ function normalizeComparison(comparison) {
     previousEnd = item.endSeconds;
   }
   return { ...comparison, timeline, targetDurationSeconds: Math.max(previousEnd, finiteNumber(comparison.targetDurationSeconds, previousEnd)) };
+}
+
+const appendTimelineNames = new Set(["draft_content.json", "template-2.tmp", "draft_info.json"]);
+
+function comparisonRoleVisible(role, layout) {
+  return layout === "split"
+    || layout === "source-a-overlay-on-b-full"
+    || (role === "a" && layout === "source-a-full")
+    || (role === "b" && layout === "source-b-full");
+}
+
+function mediaMaterialPath(material) {
+  return String(material?.path || material?.media_path || "").trim();
+}
+
+function exactCapcutMaterial(materials, sourcePath, role) {
+  const wanted = normalizePath(sourcePath);
+  const matches = (Array.isArray(materials) ? materials : []).filter((material) => {
+    const candidate = mediaMaterialPath(material);
+    return candidate && normalizePath(candidate) === wanted;
+  });
+  if (matches.length !== 1) {
+    throw new Error(matches.length
+      ? `La source ${role} correspond à plusieurs matériaux CapCut; le lien physique n’est pas unique.`
+      : `La source ${role} n’est pas déjà présente dans le brouillon CapCut lié. Ajoute-la d’abord à ce brouillon, puis sélectionne son chemin exact dans Comparaison.`);
+  }
+  const material = matches[0];
+  if (!String(material.id || material.material_id || "").trim()) {
+    throw new Error(`Le matériau CapCut de la source ${role} ne possède pas d’identifiant réutilisable.`);
+  }
+  return { ...material, id: String(material.id || material.material_id) };
+}
+
+function maxTimelineEnd(data) {
+  let end = Math.max(0, finiteNumber(data?.duration));
+  for (const track of Array.isArray(data?.tracks) ? data.tracks : []) {
+    for (const segment of Array.isArray(track?.segments) ? track.segments : []) {
+      const start = finiteNumber(segment?.target_timerange?.start);
+      const duration = finiteNumber(segment?.target_timerange?.duration);
+      if (duration > 0) end = Math.max(end, start + duration);
+    }
+  }
+  return end;
+}
+
+function appendTrackIndex(tracks) {
+  return tracks.reduce((index, track) => Math.max(
+    index,
+    finiteNumber(track?.track_render_index, -1),
+    finiteNumber(track?.render_index, -1),
+  ), -1) + 1;
+}
+
+async function appendComparisonCompanionMetadata(projectPath, timelineId, tracks) {
+  const bizPath = path.join(projectPath, "draft_biz_config.json");
+  const biz = await readJson(bizPath);
+  if (biz) {
+    const previous = biz.track_settings && typeof biz.track_settings === "object" && !Array.isArray(biz.track_settings)
+      ? biz.track_settings
+      : {};
+    const trackSettings = { ...previous };
+    for (const track of tracks) trackSettings[track.id] = { height: 85.5 };
+    await writeJsonAtomic(bizPath, { ...biz, track_settings: trackSettings });
+  }
+  const settingsPath = path.join(projectPath, "draft_settings");
+  try {
+    const settings = await readFile(settingsPath, "utf8");
+    const updated = /draft_last_edit_time=.*/iu.test(settings)
+      ? settings.replace(/draft_last_edit_time=.*/iu, `draft_last_edit_time=${Math.floor(Date.now() / 1000)}`)
+      : `${settings.replace(/\s*$/u, "")}\ndraft_last_edit_time=${Math.floor(Date.now() / 1000)}\n`;
+    await writeFile(settingsPath, updated, "utf8");
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+}
+
+/**
+ * Appends a comparison to the currently linked CapCut draft. It reuses only
+ * media entries already present in that draft and preserves every existing
+ * track/material. `appendAuthorization` must re-check the native one-to-one
+ * project link before and after the write.
+ */
+export async function appendComparisonToCurrent({ comparison, draftId, projectTitle, dataRoot, trackTitle = "COMPARAISON", appendAuthorization, preflightOnly = false, capcutStatus = capcutRunning }) {
+  if (typeof appendAuthorization !== "function") throw new Error("L’insertion Comparaison exige une autorisation qui revérifie la liaison native.");
+  const capcut = capcutStatus();
+  if (capcut.detectable === false) throw new Error(`Impossible de confirmer que CapCut est fermé : ${capcut.detectionError || "détection du processus indisponible"}.`);
+  if (capcut.open) throw new Error("Ferme CapCut avant d’ajouter la comparaison au brouillon lié.");
+  await appendAuthorization();
+  const projects = await discoverCapcutProjects(defaultCapcutRoots());
+  const linked = projects.find((project) => project.draftId === draftId);
+  if (!linked) throw new Error("Le brouillon CapCut lié est introuvable.");
+  if (linked.name !== projectTitle) throw new Error("Le titre CapCut ne correspond plus exactement au projet Desktop lié.");
+  const projectPath = linked.projectPath;
+  const metadata = await readJson(path.join(projectPath, "draft_meta_info.json"));
+  if (metadata?.draft_id && metadata.draft_id !== draftId) throw new Error("Le draftId du dossier CapCut ne correspond pas au draftId lié.");
+  if (metadata?.draft_name && metadata.draft_name !== projectTitle) throw new Error("Le titre du dossier CapCut diffère du titre exact lié.");
+
+  let normalized = normalizeComparison(comparison);
+  const sourceAPath = await requireVideoFile(normalized.sourceA);
+  const sourceBPath = await requireVideoFile(normalized.sourceB);
+  if (normalizePath(sourceAPath) === normalizePath(sourceBPath)) throw new Error("Les deux sources doivent être différentes.");
+  const audioPath = normalized.audio?.enabled ? await requireAudioFile(normalized.audio) : "";
+  const introMotionPath = normalized.introMotion?.enabled
+    ? await requireVideoFile({ label: "l’intro motion", localPath: normalized.introMotion.localPath })
+    : "";
+
+  const files = await timelineFiles(projectPath, appendTimelineNames);
+  if (!files.length) throw new Error("Le brouillon lié ne contient aucune timeline CapCut exploitable.");
+  const timelineSnapshots = [];
+  for (const file of files) {
+    const bytes = await readFile(file);
+    let data;
+    try { data = JSON.parse(bytes.toString("utf8")); } catch { throw new Error(`Le miroir CapCut ${path.basename(file)} n’est pas un JSON valide.`); }
+    if (!Array.isArray(data?.tracks) || !data?.materials || typeof data.materials !== "object") {
+      throw new Error(`Le fichier CapCut ${path.basename(file)} n’est pas une timeline compatible.`);
+    }
+    timelineSnapshots.push({ file, data, bytes, sha256: createHash("sha256").update(bytes).digest("hex") });
+  }
+  if (new Set(timelineSnapshots.map((item) => item.sha256)).size !== 1) {
+    throw new Error("Les miroirs de timeline CapCut divergent déjà; l’insertion est bloquée pour préserver les données.");
+  }
+  const original = timelineSnapshots[0].data;
+  const canvasWidth = finiteNumber(original.canvas_config?.width);
+  const canvasHeight = finiteNumber(original.canvas_config?.height);
+  if (!canvasWidth || !canvasHeight || canvasHeight <= canvasWidth || Math.abs(canvasWidth / canvasHeight - 9 / 16) > 0.02) {
+    throw new Error("Le brouillon CapCut lié doit déjà être vertical 9:16; l’insertion ne modifiera pas son canevas.");
+  }
+  const sourceAMaterial = exactCapcutMaterial(original.materials.videos, sourceAPath, "A");
+  const sourceBMaterial = exactCapcutMaterial(original.materials.videos, sourceBPath, "B");
+  if (sourceAMaterial.id === sourceBMaterial.id) throw new Error("Les sources A et B doivent correspondre à deux matériaux CapCut différents.");
+  const audioMaterialMatch = audioPath
+    ? exactCapcutMaterial(original.materials.audios, audioPath, "audio")
+    : null;
+  const introMaterial = introMotionPath
+    ? exactCapcutMaterial(original.materials.videos, introMotionPath, "intro motion")
+    : null;
+  const mediaFromMaterial = (material, fallbackPath) => ({
+    path: mediaMaterialPath(material) || fallbackPath,
+    duration: finiteNumber(material.duration) / 1_000_000,
+    width: finiteNumber(material.width),
+    height: finiteNumber(material.height),
+    hasAudio: Boolean(material.has_audio),
+  });
+  const sourceMedia = [mediaFromMaterial(sourceAMaterial, sourceAPath), mediaFromMaterial(sourceBMaterial, sourceBPath)];
+  if (sourceMedia.some((media) => media.duration <= 0)) throw new Error("La durée d’une source CapCut liée est absente ou invalide.");
+  if (normalized.timelineMode === FULL_SOURCES_ALIGNED_TIMELINE_MODE) {
+    const timeline = fullSourcesAlignedTimeline(normalized, sourceMedia[0].duration, sourceMedia[1].duration);
+    normalized = { ...normalized, timeline, targetDurationSeconds: timeline.at(-1)?.endSeconds || normalized.targetDurationSeconds };
+  }
+  const settings = normalized.capcutSettings || {};
+  const existingTracks = Array.isArray(original.tracks) ? original.tracks : [];
+  const baseIndex = appendTrackIndex(existingTracks);
+  const offsetUs = maxTimelineEnd(original);
+  const shiftedTimeline = normalized.timeline.map((item) => ({
+    ...item,
+    startSeconds: item.startSeconds + offsetUs / 1_000_000,
+    endSeconds: item.endSeconds + offsetUs / 1_000_000,
+  }));
+  const shifted = { ...normalized, timeline: shiftedTimeline };
+  const videoTrackPrototype = existingTracks.find((track) => track.type === "video" && track.segments?.length) || existingTracks.find((track) => track.type === "video") || null;
+  const makeRoleSegmentsForAppend = (role, material, media, renderIndex) => shifted.timeline.flatMap((item) => {
+    if (!comparisonRoleVisible(role, item.layout) || item.layout === "text-only") return [];
+    const source = role === "a" ? normalized.sourceA : normalized.sourceB;
+    const sourceStart = role === "a" ? item.sourceAStartSeconds : item.sourceBStartSeconds;
+    if (sourceStart + item.endSeconds - item.startSeconds > media.duration + 0.1) {
+      throw new Error(`Le plan « ${item.caption || "sans nom"} » dépasse la durée de la source ${role.toUpperCase()} déjà liée à CapCut.`);
+    }
+    return [videoSegment(videoTrackPrototype?.segments?.[0], source, media, item, role, material.id, renderIndex, settings.sourceAudioMuted !== false)];
+  });
+  const trackA = makeTrack(videoTrackPrototype, "a", makeRoleSegmentsForAppend("a", sourceAMaterial, sourceMedia[0], baseIndex));
+  trackA.name = `${trackTitle} · A`;
+  trackA.track_render_index = baseIndex;
+  const trackB = makeTrack(videoTrackPrototype, "b", makeRoleSegmentsForAppend("b", sourceBMaterial, sourceMedia[1], baseIndex + 1));
+  trackB.name = `${trackTitle} · B`;
+  trackB.track_render_index = baseIndex + 1;
+  const appendedTracks = [trackA, trackB];
+  if (introMaterial) {
+    const introMedia = mediaFromMaterial(introMaterial, introMotionPath);
+    const first = shifted.timeline[0];
+    const introEnd = first?.startSeconds === offsetUs / 1_000_000 && first.layout === "text-only" && first.endSeconds > first.startSeconds
+      ? first.endSeconds
+      : offsetUs / 1_000_000 + 5;
+    const introSource = { label: normalized.introMotion.label || "Intro motion", fileName: normalized.introMotion.fileName || path.basename(introMotionPath), path: introMotionPath };
+    const introSegment = videoSegment(videoTrackPrototype?.segments?.[0], introSource, introMedia,
+      { startSeconds: offsetUs / 1_000_000, endSeconds: introEnd, sourceAStartSeconds: 0, sourceBStartSeconds: 0, layout: "source-a-full", caption: "Intro motion" },
+      "a", introMaterial.id, baseIndex + appendedTracks.length, settings.sourceAudioMuted !== false);
+    const introTrack = makeIntroVideoTrack(videoTrackPrototype, introSegment);
+    introTrack.track_render_index = baseIndex + appendedTracks.length;
+    appendedTracks.push(introTrack);
+  }
+
+  const planDurationUs = Math.max(0, ...normalized.timeline.map((item) => microseconds(item.endSeconds)));
+  const durationUs = offsetUs + planDurationUs;
+  const resolved = resolvedTexts(normalized);
+  const textPrototypeData = { materials: original.materials, tracks: existingTracks };
+  const textPrototype = textPrototypeData.materials?.texts?.[0] || null;
+  const textTrackPrototype = textPrototypeData.tracks.find((track) => track.type === "text" && track.segments?.length) || null;
+  const animationPrototype = original.materials?.material_animations?.[0] || null;
+  const textMaterials = [];
+  const textAnimations = [];
+  const textRangesForAppend = textRanges(resolved, planDurationUs)
+    .filter((item) => !(introMaterial && item.track === "hook-cta" && item.start === 0))
+    .map((item) => ({ ...item, start: item.start + offsetUs }));
+  const textRangesByTrack = [textRangesForAppend.filter((item) => item.track === "reveal"), textRangesForAppend.filter((item) => item.track === "hook-cta")];
+  const textTracks = settings.addTextOverlays === false ? [] : textRangesByTrack.map((items, index) => {
+    const trackRenderIndex = baseIndex + appendedTracks.length + index;
+    const segments = items.map((item) => {
+      const material = makeTextMaterial(textPrototype, item.text);
+      textMaterials.push(material);
+      let animationId = "";
+      if (animationPrototype) {
+        const animation = clone(animationPrototype);
+        animation.id = randomUUID().toUpperCase();
+        textAnimations.push(animation);
+        animationId = animation.id;
+      }
+      return makeTextSegment(textTrackPrototype?.segments?.[0], material.id, animationId, item.start, item.duration, item.renderIndex, trackRenderIndex);
+    });
+    if (!segments.length) return null;
+    return { ...(clone(textTrackPrototype) || { type: "text", segments: [] }), id: randomUUID().toUpperCase(), type: "text", name: `${trackTitle} · TEXTE ${index + 1}`, segments, track_render_index: trackRenderIndex };
+  }).filter(Boolean);
+  appendedTracks.push(...textTracks);
+  let audioTrack = null;
+  if (audioMaterialMatch) {
+    const audioMedia = mediaFromMaterial(audioMaterialMatch, audioPath);
+    const segment = audioSegment(existingTracks.find((track) => track.type === "audio" && track.segments?.length)?.segments?.[0], audioMaterialMatch.id, normalized.audio, audioMedia, planDurationUs, baseIndex + appendedTracks.length);
+    if (segment) segment.target_timerange.start += offsetUs;
+    audioTrack = makeAudioTrack(existingTracks.find((track) => track.type === "audio") || null, segment, baseIndex + appendedTracks.length);
+    if (audioTrack) { audioTrack.name = `${trackTitle} · AUDIO`; appendedTracks.push(audioTrack); }
+  }
+
+  const next = clone(original);
+  next.tracks = [...existingTracks, ...appendedTracks];
+  next.duration = Math.max(finiteNumber(original.duration), durationUs);
+  next.update_time = Math.floor(Date.now() / 1000);
+  next.materials.texts = [...(Array.isArray(next.materials.texts) ? next.materials.texts : []), ...textMaterials];
+  next.materials.material_animations = [...(Array.isArray(next.materials.material_animations) ? next.materials.material_animations : []), ...textAnimations];
+  const metadataPath = path.join(projectPath, "draft_meta_info.json");
+  const bizPath = path.join(projectPath, "draft_biz_config.json");
+  const settingsPath = path.join(projectPath, "draft_settings");
+  const transactionFiles = [...timelineSnapshots.map((item) => item.file)];
+  for (const candidate of [metadataPath, bizPath, settingsPath]) {
+    try { if ((await stat(candidate)).isFile()) transactionFiles.push(candidate); } catch { /* fichier facultatif */ }
+  }
+  if (preflightOnly) {
+    return {
+      status: "ready",
+      source: { draftId, name: projectTitle, projectPath },
+      target: { draftId, name: projectTitle, projectPath },
+      inserted: { tracks: appendedTracks.map((track) => track.name), startSeconds: offsetUs / 1_000_000, durationSeconds: planDurationUs / 1_000_000 },
+      audit: { sameDraft: true, exactTitle: true, existingTracksPreserved: true, existingVideoMaterialsPreserved: true, mirrorsInSync: true, importedMediaCount: 0 },
+      sourceMaterials: { a: sourceAMaterial.id, b: sourceBMaterial.id, audio: audioMaterialMatch?.id || "", intro: introMaterial?.id || "" },
+      timelineId: String(original.id || ""),
+    };
+  }
+  const transaction = await beginCapcutAppendTransaction({ dataRoot, projectPath, draftId, title: projectTitle, files: transactionFiles });
+  try {
+    for (const item of timelineSnapshots) {
+      const current = await readFile(item.file);
+      if (createHash("sha256").update(current).digest("hex") !== item.sha256) throw new Error("La timeline CapCut a changé après la sauvegarde; l’insertion a été annulée.");
+    }
+    for (const item of timelineSnapshots) await writeJsonAtomic(item.file, next);
+    const latestMetadata = await readJson(metadataPath);
+    if (latestMetadata) await writeJsonAtomic(metadataPath, { ...latestMetadata, tm_duration: next.duration, tm_draft_modified: Date.now() * 1000 });
+    await appendComparisonCompanionMetadata(projectPath, original.id, appendedTracks);
+    const capcutAfter = capcutStatus();
+    if (capcutAfter.detectable === false) throw new Error(`Impossible de reconfirmer que CapCut est fermé : ${capcutAfter.detectionError || "détection du processus indisponible"}.`);
+    if (capcutAfter.open) throw new Error("CapCut a été ouvert pendant l’insertion.");
+    await appendAuthorization();
+    const after = await discoverCapcutProjects(defaultCapcutRoots());
+    const rechecked = after.find((project) => project.draftId === draftId);
+    if (!rechecked || rechecked.name !== projectTitle || normalizePath(rechecked.projectPath) !== normalizePath(projectPath)) {
+      throw new Error("L’identité, le titre ou le chemin du brouillon lié a changé pendant l’insertion.");
+    }
+    const writtenHashes = await Promise.all(timelineSnapshots.map(async ({ file }) => createHash("sha256").update(await readFile(file)).digest("hex")));
+    const verified = await readJson(timelineSnapshots[0].file);
+    const existingTracksPreserved = JSON.stringify(verified.tracks.slice(0, existingTracks.length)) === JSON.stringify(existingTracks);
+    const appendedNames = appendedTracks.map((track) => track.name);
+    if (new Set(writtenHashes).size !== 1 || !existingTracksPreserved || JSON.stringify(verified.materials.videos) !== JSON.stringify(original.materials.videos)
+      || appendedNames.some((name) => !verified.tracks.some((track, index) => index >= existingTracks.length && track.name === name))) {
+      throw new Error("Les pistes existantes, médias vidéo ou miroirs n’ont pas passé l’audit d’insertion.");
+    }
+    return {
+      safeAppend: true,
+      source: { draftId, name: projectTitle, projectPath },
+      target: { draftId, name: projectTitle, projectPath },
+      transaction,
+      inserted: { tracks: appendedNames, startSeconds: offsetUs / 1_000_000, durationSeconds: planDurationUs / 1_000_000 },
+      audit: { sameDraft: true, exactTitle: true, existingTracksPreserved, existingVideoMaterialsPreserved: true, mirrorsInSync: new Set(writtenHashes).size === 1, importedMediaCount: 0 },
+    };
+  } catch (error) {
+    try { await rollbackCapcutAppendTransaction(dataRoot, transaction); }
+    catch (restoreError) { error.message += ` La restauration de la transaction ${transaction.transactionId} reste requise : ${restoreError.message}`; }
+    throw error;
+  }
 }
 
 async function createComparisonUnlocked({ comparison, title, launch = true, capcutRoot = CAPCUT_ROOT, backupRoot = COMPARISON_BACKUP_ROOT, sourceMedia: sourceMediaOverride = null, audioMedia: audioMediaOverride = null, introMotionMedia: introMotionMediaOverride = null, templateProjectPath = "" }) {

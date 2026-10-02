@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { after, test } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -35,12 +35,17 @@ function response() {
   };
 }
 
-test("artifact API accepts every existing tool module that persists results", async () => {
+test("artifact API accepts all 18 native tool module IDs", async () => {
   const toolIds = [
     "speech", "captures", "voice", "audio", "capcut", "reuse", "comparison", "motion",
     "dynamic-text", "quiz-video", "frame-animation", "visual-variation", "compilation",
-    "hyperframes", "vectorize",
+    "hyperframes", "vectorize", "scripts", "dossiers", "media",
   ];
+  assert.equal(new Set(toolIds).size, 18, "the API parity list must contain 18 unique modules");
+  const nativeCatalog = await readFile(new URL("../native/track-content-desktop/src/tool_catalog.rs", import.meta.url), "utf8");
+  const catalogIds = [...nativeCatalog.matchAll(/module!\(\s*"([^\"]+)"/g)].map((match) => match[1]);
+  assert.equal(catalogIds.length, 18, "the native catalog must expose 18 modules through module! invocations");
+  assert.deepEqual(new Set(toolIds), new Set(catalogIds), "artifact persistence and the native catalog must cover the same modules");
   for (const [index, toolId] of toolIds.entries()) {
     const res = response();
     const handled = await handleToolArtifacts(request("POST", "/api/tools/artifacts?projectId=parity-check", {
@@ -60,4 +65,19 @@ test("artifact API accepts every existing tool module that persists results", as
   await handleToolArtifacts(request("GET", "/api/tools/artifacts?projectId=parity-check"), list);
   assert.equal(list.status, 200);
   assert.deepEqual(new Set(JSON.parse(list.body).artifacts.map((artifact) => artifact.toolId)), new Set(toolIds));
+});
+
+test("artifact API continues to reject unknown tool module IDs", async () => {
+  const res = response();
+  const handled = await handleToolArtifacts(request("POST", "/api/tools/artifacts?projectId=parity-check", {
+    artifactId: "unknown-module",
+    toolId: "unknown-tool",
+    kind: "json",
+    name: "unknown.json",
+    mimeType: "application/json",
+    data: { ok: true },
+  }), res);
+  assert.equal(handled, true);
+  assert.equal(res.status, 422);
+  assert.match(JSON.parse(res.body).error, /Outil d’origine invalide/);
 });

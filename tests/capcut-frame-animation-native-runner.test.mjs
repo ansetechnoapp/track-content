@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -84,4 +84,51 @@ test("frame animation checks the exact project, CapCut draft and title link read
   const check = new DatabaseSync(path.join(dataRoot, "track-content.db"), { readOnly: true });
   assert.equal(check.prepare("SELECT draft_id FROM capcut_links WHERE project_id='project-a'").get().draft_id, "draft-a");
   check.close();
+});
+
+test("CapCut append transactions restore interrupted writes and retain committed output", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "track-content-capcut-append-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const previousLocal = process.env.LOCALAPPDATA;
+  const previousRoaming = process.env.APPDATA;
+  const local = path.join(root, "AppData", "Local");
+  const dataRoot = path.join(local, "TrackContent", "Desktop");
+  const project = path.join(local, "CapCut", "User Data", "Projects", "com.lveditor.draft", "draft-synthetic");
+  const timeline = path.join(project, "draft_content.json");
+  const mirror = path.join(project, "Timelines", "timeline-a", "template-2.tmp");
+  const metadata = path.join(project, "draft_meta_info.json");
+  try {
+    process.env.LOCALAPPDATA = local;
+    process.env.APPDATA = "";
+    const {
+      beginCapcutAppendTransaction,
+      commitCapcutAppendTransaction,
+      recoverCapcutAppendTransactions,
+      rollbackCapcutAppendTransaction,
+    } = await import(`../tools/capcut-append-transaction-service.mjs?synthetic=${Date.now()}`);
+    await mkdir(path.dirname(mirror), { recursive: true });
+    const originals = ["timeline original", "mirror original", "metadata original"];
+    await Promise.all([writeFile(timeline, originals[0]), writeFile(mirror, originals[1]), writeFile(metadata, originals[2])]);
+    const files = [timeline, mirror, metadata];
+    const pending = await beginCapcutAppendTransaction({ dataRoot, projectPath: project, draftId: "draft-synthetic", title: "Projet synthétique", files, cleanupPaths: ["track-content-frame-animation/run-1"] });
+    await Promise.all([writeFile(timeline, "timeline changed"), writeFile(mirror, "mirror changed"), writeFile(metadata, "metadata changed")]);
+    await rollbackCapcutAppendTransaction(dataRoot, pending);
+    assert.deepEqual(await Promise.all(files.map((file) => readFile(file, "utf8"))), originals);
+
+    const interrupted = await beginCapcutAppendTransaction({ dataRoot, projectPath: project, draftId: "draft-synthetic", title: "Projet synthétique", files });
+    await writeFile(timeline, "partial write");
+    await recoverCapcutAppendTransactions(dataRoot);
+    assert.deepEqual(await Promise.all(files.map((file) => readFile(file, "utf8"))), originals);
+
+    const committed = await beginCapcutAppendTransaction({ dataRoot, projectPath: project, draftId: "draft-synthetic", title: "Projet synthétique", files });
+    await writeFile(timeline, "committed timeline");
+    await commitCapcutAppendTransaction(dataRoot, committed);
+    await recoverCapcutAppendTransactions(dataRoot);
+    assert.equal(await readFile(timeline, "utf8"), "committed timeline");
+    await assert.rejects(beginCapcutAppendTransaction({ dataRoot, projectPath: project, draftId: "draft-synthetic", title: "Projet synthétique", files: [path.join(root, "outside.json")] }), /sort du dossier/u);
+    assert.ok(interrupted.transactionId);
+  } finally {
+    if (previousLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previousLocal;
+    if (previousRoaming === undefined) delete process.env.APPDATA; else process.env.APPDATA = previousRoaming;
+  }
 });

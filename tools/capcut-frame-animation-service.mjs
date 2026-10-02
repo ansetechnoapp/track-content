@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, readdir, stat, writeFile, rename } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, stat, writeFile, rename } from "node:fs/promises";
 import { existsSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -8,6 +8,12 @@ import { capcutRunning } from "./capcut-control-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects, normalizePath } from "./capcut-project-service.mjs";
 import { cloneSpeechCapcutProject } from "./capcut-comparison-service.mjs";
 import { runLocalCommand } from "./local-process.mjs";
+import {
+  beginCapcutAppendTransaction,
+  commitCapcutAppendTransaction,
+  recoverCapcutAppendTransactions,
+  rollbackCapcutAppendTransaction,
+} from "./capcut-append-transaction-service.mjs";
 
 // Native installations persist jobs with the rest of the user's Desktop data.
 // The existing web service keeps its repository-local default unchanged.
@@ -45,13 +51,14 @@ export function normalizeFrameAnimationTemplate(candidate = {}) {
   };
 }
 
-function ffmpegCommand() { return process.env.FFMPEG_BIN || ffmpegStatic || "ffmpeg"; }
+function ffmpegCommand() { return process.env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || process.env.FFMPEG_BIN || ffmpegStatic || "ffmpeg"; }
 let cachedEncoder = "";
 function videoEncoder() {
   if (cachedEncoder) return cachedEncoder;
   const probe = spawnSync(ffmpegCommand(), ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
   const encoders = `${probe.stdout || ""}\n${probe.stderr || ""}`;
-  cachedEncoder = /\blibx264\b/.test(encoders) ? "libx264" : /\bmpeg4\b/.test(encoders) ? "mpeg4" : "h264_mf";
+  cachedEncoder = /\blibx264\b/.test(encoders) ? "libx264" : /\blibopenh264\b/.test(encoders) ? "libopenh264" : /\bmpeg4\b/.test(encoders) ? "mpeg4" : /\bh264_mf\b/.test(encoders) ? "h264_mf" : "";
+  if (!cachedEncoder) throw new Error("Aucun encodeur vidéo compatible (libx264, libopenh264, mpeg4, h264_mf) n’est disponible dans FFmpeg.");
   return cachedEncoder;
 }
 
@@ -425,6 +432,7 @@ async function persistFrameAnimationRender(render) {
 /** Restore completed jobs after a local server restart without pretending that
  * an interrupted FFmpeg process completed successfully. */
 export async function hydrateFrameAnimationJobs() {
+  await recoverCapcutAppendTransactions(path.dirname(ROOT));
   await mkdir(JOBS, { recursive: true });
   let sessionEntries = [];
   try { sessionEntries = await readdir(JOBS, { withFileTypes: true }); } catch { return; }
@@ -521,13 +529,13 @@ export async function readFrameAnimationOutput(renderId, fileName) {
 function uniqueId(prefix) { return `${prefix}-${randomUUID().replaceAll("-", "").slice(0, 18)}`; }
 async function writeJsonAtomic(filePath, value) { const temp = `${filePath}.${randomUUID()}.tmp`; await writeFile(temp, JSON.stringify(value, null, 2), "utf8"); await cp(temp, filePath, { force: true }); try { await import("node:fs/promises").then(({ rm }) => rm(temp, { force: true })); } catch { /* nettoyage best effort */ } }
 
-function addVideoToTimeline(data, outputs, insertAt) {
+function addVideoToTimeline(data, outputs, insertAt, trackName) {
   const next = clone(data);
   next.materials = next.materials || {};
   for (const key of ["videos", "audios", "texts", "effects", "filters", "material_animations"]) if (!Array.isArray(next.materials[key])) next.materials[key] = [];
   let maxIndex = -1;
   (Array.isArray(next.tracks) ? next.tracks : []).forEach((track) => { if (track?.type === "video") maxIndex = Math.max(maxIndex, number(track.render_index, -1)); });
-  const track = { id: uniqueId("track"), type: "video", name: "ANIMATION · CAPTURES AUTOMATIQUES", render_index: maxIndex + 1, segments: [] };
+  const track = { id: uniqueId("track"), type: "video", name: String(trackName || "ANIMATION · CAPTURES AUTOMATIQUES"), render_index: maxIndex + 1, segments: [] };
   let cursor = microseconds(insertAt);
   for (const output of outputs) {
     const materialId = uniqueId("material");
@@ -552,16 +560,95 @@ async function timelineFiles(directory) {
   return result;
 }
 
+async function appendFrameAnimationToCurrent(render, session, source, request, outputTitle) {
+  if (typeof request.appendAuthorization === "function") await request.appendAuthorization();
+  const projectPath = source.projectPath;
+  const files = await timelineFiles(projectPath);
+  const timelines = [];
+  for (const file of files) {
+    const data = await readJson(file);
+    if (data && Array.isArray(data.tracks) && data.materials) timelines.push({ file, data });
+  }
+  if (!timelines.length) throw new Error("Le brouillon lié ne contient aucune timeline vidéo exploitable.");
+  const metadataPath = path.join(projectPath, "draft_meta_info.json");
+  const mediaFolder = path.join("track-content-frame-animation", randomUUID());
+  const targetMediaRoot = path.join(projectPath, mediaFolder);
+  const dataRoot = path.resolve(String(request.dataRoot || path.dirname(ROOT)));
+  const transaction = await beginCapcutAppendTransaction({
+    dataRoot, projectPath, draftId: source.draftId, title: source.name,
+    files: [...timelines.map((item) => item.file), ...(await readJson(metadataPath) ? [metadataPath] : [])],
+    cleanupPaths: [mediaFolder],
+  });
+  try {
+    await mkdir(targetMediaRoot, { recursive: true });
+    const copiedOutputs = [];
+    for (const output of render.outputs) {
+      const sourceFile = path.join(render.directory, output.fileName);
+      const targetFile = path.join(targetMediaRoot, output.fileName);
+      await cp(sourceFile, targetFile, { force: false, errorOnExist: true });
+      copiedOutputs.push({ ...output, path: targetFile });
+    }
+    const insertAt = request.insertAt === undefined ? (session.report.duration || 0) : Math.max(0, number(request.insertAt));
+    const nextTimeline = addVideoToTimeline(timelines[0].data, copiedOutputs, insertAt, outputTitle);
+    for (const item of timelines) await writeJsonAtomic(item.file, nextTimeline);
+    const metadata = await readJson(metadataPath);
+    if (metadata) {
+      const groups = Array.isArray(metadata.draft_materials) ? clone(metadata.draft_materials) : [];
+      let videoGroup = groups.find((item) => number(item?.type, -1) === 0);
+      if (!videoGroup) { videoGroup = { type: 0, value: [] }; groups.push(videoGroup); }
+      if (!Array.isArray(videoGroup.value)) videoGroup.value = [];
+      for (const output of copiedOutputs) videoGroup.value.push({
+        id: uniqueId("meta"), type: 0, metetype: "video", file_Path: output.path.replaceAll("\\", "/"),
+        extra_info: output.fileName, duration: microseconds(output.duration),
+        width: number(nextTimeline.canvas_config?.width, 1080), height: number(nextTimeline.canvas_config?.height, 1920),
+        roughcut_time_range: { start: 0, duration: microseconds(output.duration) }, sub_time_range: { start: -1, duration: -1 },
+      });
+      await writeJsonAtomic(metadataPath, { ...metadata, draft_materials: groups, tm_duration: nextTimeline.duration });
+    }
+    if (capcutRunning().open) throw new Error("CapCut a été ouvert pendant l’insertion.");
+    const rechecked = (await discoverCapcutProjects(defaultCapcutRoots())).find((project) => project.draftId === source.draftId);
+    if (!rechecked || rechecked.name !== source.name || normalizePath(rechecked.projectPath) !== normalizePath(projectPath)) {
+      throw new Error("L’identité ou le chemin du brouillon lié a changé pendant l’insertion.");
+    }
+    if (typeof request.appendAuthorization === "function") await request.appendAuthorization();
+    const mirrorHashes = await Promise.all(timelines.map(async ({ file }) => createHash("sha256").update(await readFile(file)).digest("hex")));
+    const mirrorsInSync = mirrorHashes.length > 0 && new Set(mirrorHashes).size === 1;
+    const verified = await readJson(timelines[0].file);
+    const existingTracksPreserved = JSON.stringify(verified.tracks.slice(0, timelines[0].data.tracks.length)) === JSON.stringify(timelines[0].data.tracks);
+    const appendedTrack = verified.tracks.at(-1);
+    if (!mirrorsInSync || !existingTracksPreserved || appendedTrack?.name !== outputTitle) {
+      throw new Error("Les pistes existantes, la nouvelle piste ou les miroirs n’ont pas passé l’audit.");
+    }
+    let cursor = insertAt;
+    const inserted = copiedOutputs.map((item) => { const value = { fileName: item.fileName, start: cursor, duration: item.duration }; cursor += item.duration; return value; });
+    return {
+      safeAppend: true,
+      source: { draftId: source.draftId, name: source.name },
+      target: { draftId: source.draftId, name: source.name, projectPath },
+      inserted, transaction,
+      audit: { sameDraft: true, existingTracksPreserved, appendedTrack: appendedTrack.name, mirrorsInSync },
+    };
+  } catch (error) {
+    try { await rollbackCapcutAppendTransaction(dataRoot, transaction); }
+    catch (restoreError) { error.message += ` La restauration de la transaction ${transaction.transactionId} reste requise : ${restoreError.message}`; }
+    throw error;
+  }
+}
+
 export async function insertFrameAnimationRender(renderId, options = {}) {
   const render = renders.get(renderId); if (!render || render.status !== "completed") throw new Error("Le MP4 doit être généré et vérifié avant l'insertion.");
   const session = sessions.get(render.sessionId); if (!session) throw new Error("Session de captures introuvable.");
   const request = options && typeof options === "object" ? options : {};
-  if (capcutRunning().open) throw new Error("Ferme CapCut avant de créer la copie de travail.");
+  const targetMode = request.targetMode === undefined ? "copy" : String(request.targetMode);
+  if (!new Set(["copy", "append-current"]).has(targetMode)) throw new Error("Le mode d’insertion CapCut est invalide.");
+  if (capcutRunning().open) throw new Error("Ferme CapCut avant l’insertion CapCut.");
   const projects = await discoverCapcutProjects(defaultCapcutRoots());
   const source = projects.find((project) => project.draftId === session.draftId); if (!source) throw new Error("Le projet CapCut source n'est plus disponible.");
-  const requestedTitleInput = request.outputTitle || source.name;
+  if (request.projectTitle && source.name !== request.projectTitle) throw new Error("Le brouillon CapCut n’a plus le titre exact lié au projet Desktop.");
+  const requestedTitleInput = request.outputTitle || (targetMode === "append-current" ? "Animation des captures" : source.name);
   const requestedTitle = String(requestedTitleInput).trim();
-  if (!requestedTitle || requestedTitle !== String(requestedTitleInput)) throw new Error("Le titre de la copie doit être explicite, sans espace ajouté automatiquement.");
+  if (!requestedTitle || requestedTitle !== String(requestedTitleInput)) throw new Error("Le nom de sortie doit être explicite, sans espace ajouté automatiquement.");
+  if (targetMode === "append-current") return appendFrameAnimationToCurrent(render, session, source, request, requestedTitle);
   const roots = defaultCapcutRoots();
   const capcutRoot = roots.find((root) => normalizePath(source.projectPath).startsWith(normalizePath(root))) || roots[0];
   const copy = await cloneSpeechCapcutProject({ sourceProjectPath: source.projectPath, title: requestedTitle, capcutRoot });
@@ -589,4 +676,12 @@ export async function insertFrameAnimationRender(renderId, options = {}) {
   let insertedCursor = insertAt;
   const inserted = copiedOutputs.map((item) => { const entry = { fileName: item.fileName, start: insertedCursor, duration: item.duration }; insertedCursor += item.duration; return entry; });
   return { safeCopy: true, source: { draftId: source.draftId, name: source.name, projectPath: source.projectPath }, copy: { draftId: copy.draftId, name: copy.name, projectPath: copy.projectPath }, inserted, audit: { originalUnchanged: true, mirrorsInSync: true } };
+}
+
+export async function commitFrameAnimationInsert(transaction) {
+  await commitCapcutAppendTransaction(path.dirname(ROOT), transaction);
+}
+
+export async function rollbackFrameAnimationInsert(transaction) {
+  await rollbackCapcutAppendTransaction(path.dirname(ROOT), transaction);
 }

@@ -45,10 +45,11 @@ const APP_URL = localBaseUrl(DEFAULT_APP_URL, "TRACK_APP_URL");
 
 function parseArgs(argv) {
   const [command = "help", ...rest] = argv[0] === "--" ? argv.slice(1) : argv;
-  const options = { command, title: "", dryRun: false, metadata: {} };
+  const options = { command, title: "", dryRun: false, desktopNative: false, metadata: {} };
   for (let index = 0; index < rest.length; index += 1) {
     const token = rest[index];
     if (token === "--dry-run") options.dryRun = true;
+    else if (token === "--desktop-native") options.desktopNative = true;
     else if (token === "--title" || TEXT_OPTIONS.has(token)) {
       const value = rest[++index];
       if (!value || value.startsWith("--")) fail(`Une valeur est requise après ${token}.`);
@@ -684,6 +685,11 @@ async function createDossier({ title, metadata = {}, dryRun = false }) {
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (["help", "--help", "-h"].includes(options.command)) return usage();
+  if (options.desktopNative) {
+    if (options.command !== "create") fail("Le mode Desktop accepte uniquement `create --desktop-native --title …`.");
+    const { createNativeProjectDossier } = await import("./project-dossier-desktop-runner.mjs");
+    return createNativeProjectDossier({ title: options.title, metadata: options.metadata });
+  }
   if (options.command === "audit") {
     const state = await audit();
     console.log(JSON.stringify(state.output, null, 2));

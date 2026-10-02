@@ -5,7 +5,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { defaultCapcutRoots, discoverCapcutProjects } from "./capcut-project-service.mjs";
+import { defaultCapcutRoots, discoverCapcutProjects, normalizePath } from "./capcut-project-service.mjs";
 import { inspectCapcutProject, resolveCapcutCutPreview, summarizeCapcutControlAudit } from "./capcut-control-service.mjs";
 
 const TRANSITION_ACTIONS = new Set(["apply", "remove-all", "restore"]);
@@ -82,7 +82,12 @@ function pythonCommand(dataRoot) {
   throw new Error("Python embarqué ou compatible absent; aucune opération CapCut n’a été lancée.");
 }
 
-function runPython(executable, prefix, script, args) {
+export function isAcceptedPythonResult(exitCode, payload, acceptedOperations = []) {
+  return exitCode === 0
+    && (payload?.ok === true || acceptedOperations.includes(String(payload?.operation || "")));
+}
+
+function runPython(executable, prefix, script, args, { acceptedOperations = [] } = {}) {
   if (!existsSync(script)) throw new Error(`L’adaptateur CapCut est absent : ${script}`);
   const result = spawnSync(executable, [...prefix, script, ...args, "--json"], {
     cwd: process.cwd(), encoding: "utf8", windowsHide: true, timeout: 30 * 60 * 1000, maxBuffer: 8 * 1024 * 1024,
@@ -90,7 +95,7 @@ function runPython(executable, prefix, script, args) {
   if (result.error) throw new Error(`Impossible de lancer l’adaptateur CapCut : ${result.error.message}`);
   let payload = null;
   try { payload = JSON.parse(String(result.stdout || "").trim()); } catch { /* detailed error below */ }
-  if (result.status !== 0 || payload?.ok !== true) {
+  if (!isAcceptedPythonResult(result.status, payload, acceptedOperations)) {
     throw new Error(String(payload?.error || result.stderr || "L’adaptateur CapCut a échoué sans rapport structuré."));
   }
   return payload;
@@ -203,7 +208,13 @@ export async function runNativeCapcutTransitions({
   let result;
   if (action === "restore") {
     result = runPython(python.executable, python.prefix, RESTORE_SCRIPT,
-      ["restore", project.projectPath, "--backup", backup, "--apply", "--require-capcut-closed"]);
+      ["restore", project.projectPath, "--backup", backup, "--apply", "--require-capcut-closed"],
+      { acceptedOperations: ["restore"] });
+    if (result.operation !== "restore" || normalizePath(result.backup) !== normalizePath(backup)
+      || !result.timeline_fingerprint_restored
+      || result.timeline_fingerprint_after !== result.timeline_fingerprint_restored) {
+      throw new Error("L’adaptateur n’a pas confirmé la restauration exacte de la sauvegarde CapCut connue.");
+    }
   } else {
     const args = [action, project.projectPath];
     if (action === "apply" && Array.isArray(transitionSequence) && transitionSequence.length) {
@@ -238,7 +249,7 @@ export async function runNativeCapcutTransitions({
     ? { removedTransitionReferenceCount: result.removed_transition_reference_count, removedTransitionMaterialCount: result.removed_transition_material_count }
     : action === "apply"
       ? { cutCount: result.plan?.cut_count, videoTrackCount: result.plan?.video_track_count, expectedTransitionReferences: result.plan?.transition_reference_count_expected }
-      : { restoredFingerprint: result.restored_fingerprint || result.restoredFingerprint || "" };
+      : { restoredFingerprint: result.timeline_fingerprint_restored || result.restored_fingerprint || result.restoredFingerprint || "" };
   return { schema_version: 1, format: "track-content-capcut-transition-result-v1", action,
     projectId: link.projectId, projectTitle: link.projectTitle, draftId: link.draftId,
     before: beforeSummary, after: afterSummary,

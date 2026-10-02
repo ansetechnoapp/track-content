@@ -200,7 +200,17 @@ export function auditVoiceSyncMetadata(metadata, { audioPath, durationUs, timeli
  * Build one deterministic timeline payload. The same payload is written to
  * every CapCut mirror so a retry cannot produce divergent random IDs.
  */
-export function buildVoiceSyncTimeline(data, { cues, audioPath, offsetUs = 0, audioDurationUs = 0 }) {
+export function buildVoiceSyncTimeline(data, {
+  cues,
+  audioPath,
+  offsetUs = 0,
+  audioDurationUs = 0,
+  trackNames = {
+    text: "VOIX OFF · MOTS SYNCHRONISÉS · BAS SÉCURISÉ",
+    audio: "VOIX OFF · MOTS SYNCHRONISÉS",
+  },
+  replaceManagedTracks = true,
+}) {
   const normalized = validateWordCues(cues);
   if (!normalized.length) throw new Error("Aucun timecode mot par mot valide n’est disponible pour CapCut.");
   const next = clone(data || {});
@@ -216,21 +226,28 @@ export function buildVoiceSyncTimeline(data, { cues, audioPath, offsetUs = 0, au
   const audioTrackPrototype = next.tracks.find((track) => track?.type === "audio") || { type: "audio", segments: [] };
   const textMaterials = normalized.map((cue) => textMaterial(existingText, cue.text, cue.durationUs));
   const textSegments = normalized.map((cue, index) => textSegment(textPrototype, textMaterials[index].id, cue, us(offsetUs)));
-  const textTrack = { ...clone(textTrackPrototype), id: randomUUID().toUpperCase(), type: "text", name: "VOIX OFF · MOTS SYNCHRONISÉS · BAS SÉCURISÉ", segments: textSegments, track_render_index: 90 };
+  if (!trackNames || typeof trackNames.text !== "string" || !trackNames.text.trim()
+    || typeof trackNames.audio !== "string" || !trackNames.audio.trim() || trackNames.text === trackNames.audio) {
+    throw new Error("Les noms des pistes de synchronisation vocale sont invalides.");
+  }
+  const textTrack = { ...clone(textTrackPrototype), id: randomUUID().toUpperCase(), type: "text", name: trackNames.text, segments: textSegments, track_render_index: 90 };
   const cueEndUs = normalized.at(-1) ? normalized.at(-1).startUs + normalized.at(-1).durationUs : 1;
   const requestedAudioDurationUs = us(audioDurationUs);
   if (requestedAudioDurationUs > 0 && requestedAudioDurationUs < cueEndUs) throw new Error("La durée audio contrôlée est plus courte que le dernier mot synchronisé.");
   const durationUs = Math.max(1, requestedAudioDurationUs || cueEndUs);
   const audio = audioMaterial(existingAudio, audioPath, durationUs);
-  const audioTrack = { ...clone(audioTrackPrototype), type: "audio", id: randomUUID().toUpperCase(), name: "VOIX OFF · MOTS SYNCHRONISÉS", segments: [audioSegment(audioPrototype, audio.id, durationUs, us(offsetUs))], track_render_index: 89 };
-  const staleMaterialIds = new Set(next.tracks
-    .filter((track) => String(track?.name || "").startsWith("VOIX OFF · MOTS SYNCHRONISÉS"))
-    .flatMap((track) => Array.isArray(track?.segments) ? track.segments.map((segment) => String(segment?.material_id || "")) : [])
-    .filter(Boolean));
-  next.tracks = next.tracks.filter((track) => !String(track?.name || "").startsWith("VOIX OFF · MOTS SYNCHRONISÉS"));
-  const remainingMaterialIds = new Set(next.tracks.flatMap((track) => Array.isArray(track?.segments) ? track.segments.map((segment) => String(segment?.material_id || "")) : []).filter(Boolean));
-  texts.splice(0, texts.length, ...texts.filter((material) => !staleMaterialIds.has(String(material?.id || "")) || remainingMaterialIds.has(String(material?.id || ""))));
-  audios.splice(0, audios.length, ...audios.filter((material) => !staleMaterialIds.has(String(material?.id || "")) || remainingMaterialIds.has(String(material?.id || ""))));
+  const audioTrack = { ...clone(audioTrackPrototype), type: "audio", id: randomUUID().toUpperCase(), name: trackNames.audio, segments: [audioSegment(audioPrototype, audio.id, durationUs, us(offsetUs))], track_render_index: 89 };
+  if (replaceManagedTracks) {
+    const managedNames = new Set([trackNames.text, trackNames.audio]);
+    const staleMaterialIds = new Set(next.tracks
+      .filter((track) => managedNames.has(String(track?.name || "")))
+      .flatMap((track) => Array.isArray(track?.segments) ? track.segments.map((segment) => String(segment?.material_id || "")) : [])
+      .filter(Boolean));
+    next.tracks = next.tracks.filter((track) => !managedNames.has(String(track?.name || "")));
+    const remainingMaterialIds = new Set(next.tracks.flatMap((track) => Array.isArray(track?.segments) ? track.segments.map((segment) => String(segment?.material_id || "")) : []).filter(Boolean));
+    texts.splice(0, texts.length, ...texts.filter((material) => !staleMaterialIds.has(String(material?.id || "")) || remainingMaterialIds.has(String(material?.id || ""))));
+    audios.splice(0, audios.length, ...audios.filter((material) => !staleMaterialIds.has(String(material?.id || "")) || remainingMaterialIds.has(String(material?.id || ""))));
+  }
   texts.push(...textMaterials);
   audios.push(audio);
   next.tracks.push(textTrack, audioTrack);
@@ -239,12 +256,21 @@ export function buildVoiceSyncTimeline(data, { cues, audioPath, offsetUs = 0, au
 }
 
 /** Verify the exact word intervals and media references after every write. */
-export function auditVoiceSyncTimeline(data, { cues, audioPath, offsetUs = 0, audioDurationUs = 0 }) {
+export function auditVoiceSyncTimeline(data, {
+  cues,
+  audioPath,
+  offsetUs = 0,
+  audioDurationUs = 0,
+  trackNames = {
+    text: "VOIX OFF · MOTS SYNCHRONISÉS · BAS SÉCURISÉ",
+    audio: "VOIX OFF · MOTS SYNCHRONISÉS",
+  },
+}) {
   const normalized = validateWordCues(cues);
   if (!normalized.length) throw new Error("Aucun timecode mot par mot valide n’est disponible pour l’audit CapCut.");
   const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
-  const textTracks = tracks.filter((track) => track?.name === "VOIX OFF · MOTS SYNCHRONISÉS · BAS SÉCURISÉ");
-  const audioTracks = tracks.filter((track) => track?.name === "VOIX OFF · MOTS SYNCHRONISÉS");
+  const textTracks = tracks.filter((track) => track?.name === trackNames.text);
+  const audioTracks = tracks.filter((track) => track?.name === trackNames.audio);
   const textMaterials = new Map((Array.isArray(data?.materials?.texts) ? data.materials.texts : []).map((material) => [String(material?.id || ""), material]));
   const textSegments = textTracks.length === 1 && Array.isArray(textTracks[0].segments) ? textTracks[0].segments : [];
   const cueEndUs = normalized.at(-1) ? normalized.at(-1).startUs + normalized.at(-1).durationUs : 1;

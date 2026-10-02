@@ -84,36 +84,73 @@ function processIsAlive(pid) {
   }
 }
 
+async function tryOpenMutexFile() {
+  try {
+    return await open(MUTEX, "wx");
+  } catch (error) {
+    if (error?.code === "EEXIST") return null;
+    if (error?.code !== "EPERM") throw error;
+
+    // Windows can report EPERM instead of EEXIST when another process has
+    // just created the exclusive lock file. Confirm the path before treating
+    // that result as contention; retry once if the competing lock vanished.
+    try {
+      await stat(MUTEX);
+      return null;
+    } catch (statError) {
+      if (statError?.code !== "ENOENT") throw statError;
+    }
+
+    try {
+      return await open(MUTEX, "wx");
+    } catch (retryError) {
+      if (retryError?.code === "EEXIST") return null;
+      if (retryError?.code === "EPERM") {
+        try {
+          await stat(MUTEX);
+          return null;
+        } catch (statError) {
+          if (statError?.code !== "ENOENT") throw statError;
+        }
+      }
+      throw retryError;
+    }
+  }
+}
+
+async function waitForExistingMutex(signal) {
+  try {
+    const [text, info] = await Promise.all([readFile(MUTEX, "utf8"), stat(MUTEX)]);
+    const owner = JSON.parse(text);
+    if (!processIsAlive(owner.pid) && Date.now() - info.mtimeMs > 1000) await rm(MUTEX, { force: true });
+  } catch (readError) {
+    if (readError?.code === "ENOENT") return;
+    try {
+      const info = await stat(MUTEX);
+      if (Date.now() - info.mtimeMs > 30_000) await rm(MUTEX, { force: true });
+    } catch { /* Retry below. */ }
+  }
+  await sleep(60, signal);
+}
+
 async function acquireMutex(signal) {
   await mkdir(ROOT, { recursive: true });
   for (;;) {
     if (signal?.aborted) throw abortError();
-    try {
-      const token = randomUUID();
-      const handle = await open(MUTEX, "wx");
-      await handle.writeFile(JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }));
-      return async () => {
-        await handle.close().catch(() => undefined);
-        try {
-          const current = JSON.parse(await readFile(MUTEX, "utf8"));
-          if (current.token === token) await rm(MUTEX, { force: true });
-        } catch { /* Another process already recovered a stale mutex. */ }
-      };
-    } catch (error) {
-      if (error?.code !== "EEXIST") throw error;
-      try {
-        const [text, info] = await Promise.all([readFile(MUTEX, "utf8"), stat(MUTEX)]);
-        const owner = JSON.parse(text);
-        if (!processIsAlive(owner.pid) && Date.now() - info.mtimeMs > 1000) await rm(MUTEX, { force: true });
-      } catch (readError) {
-        if (readError?.code === "ENOENT") continue;
-        try {
-          const info = await stat(MUTEX);
-          if (Date.now() - info.mtimeMs > 30_000) await rm(MUTEX, { force: true });
-        } catch { /* Retry below. */ }
-      }
-      await sleep(60, signal);
+    const token = randomUUID();
+    const handle = await tryOpenMutexFile();
+    if (!handle) {
+      await waitForExistingMutex(signal);
+      continue;
     }
+    await handle.writeFile(JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }));
+    return async () => {
+      await handle.close().catch(() => undefined);
+      try {
+        const current = JSON.parse(await readFile(MUTEX, "utf8"));
+        if (current.token === token) await rm(MUTEX, { force: true });
+      } catch { /* Another process already recovered a stale mutex. */ }
+    };
   }
 }
 
@@ -166,18 +203,25 @@ function inheritedLease() {
   if (!serialized) return null;
   try {
     const lease = JSON.parse(serialized);
-    return typeof lease?.id === "string" && lease.resources ? lease : null;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(lease?.id || "") || !lease.resources) {
+      throw new Error("Le bail de ressources hérité est invalide.");
+    }
+    return lease;
   } catch {
-    return null;
+    throw new Error("Le bail de ressources hérité est invalide.");
   }
 }
 
-async function addProcess(leaseId, pid, signal) {
-  await withMutex(async () => {
+async function addProcess(leaseId, pid, signal, request) {
+  return withMutex(async () => {
     const file = path.join(LEASES, `${leaseId}.json`);
     const lease = JSON.parse(await readFile(file, "utf8"));
+    if (request && !fits(lease, request)) {
+      throw new Error("Le budget demandé dépasse le bail réellement enregistré par le script parent.");
+    }
     lease.pids = [...new Set([...(lease.pids || [lease.pid]), pid])];
     await writeLease(lease);
+    return lease;
   }, signal);
 }
 
@@ -199,6 +243,7 @@ export function resourceLeaseEnvironment(env = process.env) {
   return {
     ...env,
     TRACK_CONTENT_RESOURCE_LEASE: JSON.stringify({ id: active.id, resources: active.resources }),
+    TRACK_RESOURCE_SCHEDULER_DIR: ROOT,
     TRACK_CONTENT_RESERVED_CPU_THREADS: threads,
     OMP_NUM_THREADS: threads,
     MKL_NUM_THREADS: threads,
@@ -210,15 +255,23 @@ export function resourceLeaseEnvironment(env = process.env) {
 }
 
 export async function registerResourceProcess(pid) {
-  const lease = context.getStore()?.lease;
+  const lease = context.getStore()?.lease || inheritedLease();
   if (!lease || !Number.isInteger(pid)) return () => undefined;
-  try {
-    await addProcess(lease.id, pid);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-    return () => undefined;
-  }
+  await addProcess(lease.id, pid);
   return () => removeProcess(lease.id, pid);
+}
+
+export async function verifyResourceLease(rawRequest) {
+  const request = normalizeRequest(rawRequest);
+  const active = context.getStore()?.lease || inheritedLease();
+  if (!active) throw new Error("Aucun bail de ressources partagé n’est détenu.");
+  return withMutex(async () => {
+    const lease = JSON.parse(await readFile(path.join(LEASES, `${active.id}.json`), "utf8"));
+    if (lease.id !== active.id || !fits(lease, request) || !(lease.pids || [lease.pid]).some(processIsAlive)) {
+      throw new Error("Le bail réellement enregistré est expiré ou insuffisant pour cette opération.");
+    }
+    return { id: lease.id, resources: lease.resources };
+  });
 }
 
 export async function withResourceLease(rawRequest, callback, { signal, waitTimeoutMs, onWaiting, onAcquired } = {}) {
@@ -232,9 +285,9 @@ export async function withResourceLease(rawRequest, callback, { signal, waitTime
   const inherited = inheritedLease();
   if (inherited) {
     if (!fits(inherited, request)) throw new Error("Le sous-processus demande plus de ressources que le budget hérité du script parent.");
-    await addProcess(inherited.id, process.pid, signal);
+    const persisted = await addProcess(inherited.id, process.pid, signal, request);
     try {
-      return await context.run({ lease: inherited }, callback);
+      return await context.run({ lease: persisted }, callback);
     } finally {
       await removeProcess(inherited.id, process.pid);
     }

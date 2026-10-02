@@ -1,38 +1,74 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [string] $PackageRoot
+    [string] $PackageRoot,
+    [switch] $RenderHyperFrames,
+    [switch] $KeepFailedProfile
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$package = (Resolve-Path -LiteralPath $PackageRoot).Path
-$manifest = Get-Content -LiteralPath (Join-Path $package 'desktop-package.json') -Raw | ConvertFrom-Json
+# The harness is intentionally launched with -NoProfile. Load the inbox
+# modules directly because this host can provide a custom PSModulePath.
+foreach ($moduleName in @('Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Management')) {
+    $moduleManifest = Join-Path $PSHOME "Modules/$moduleName/$moduleName.psd1"
+    if (Test-Path -LiteralPath $moduleManifest -PathType Leaf) {
+        Import-Module -Name $moduleManifest -Force -ErrorAction Stop
+    } else {
+        throw "Module Windows PowerShell requis absent : $moduleName"
+    }
+}
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = $OutputEncoding
+$packageInput = (Resolve-Path -LiteralPath $PackageRoot).Path
 $packagingRoot = $PSScriptRoot
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('track-content-runtime-package-test-' + [guid]::NewGuid().ToString('N'))
 $localAppDataRoot = Join-Path $tempRoot 'LocalAppData'
 $roamingRoot = Join-Path $tempRoot 'Roaming'
 $installRoot = Join-Path $localAppDataRoot 'Programs/Track Content Desktop'
 $dataRoot = Join-Path $localAppDataRoot 'TrackContent/Desktop'
-$node = Join-Path $installRoot 'runtime/node.exe'
-$launcher = Join-Path $installRoot $manifest.launcher
+$package = $null
+$manifest = $null
+$node = $null
+$launcher = $null
 $envNames = @(
     'LOCALAPPDATA', 'APPDATA', 'TRACK_CONTENT_DESKTOP_DATA_DIR', 'TRACK_CONTENT_DESKTOP_RUNTIME_DIR',
     'TRACK_CONTENT_DESKTOP_RESOURCES_DIR', 'TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH',
     'TRACK_CONTENT_DESKTOP_FFMPEG_PATH', 'HYPERFRAMES_BROWSER_PATH', 'HYPERFRAMES_NO_TELEMETRY',
-    'NODE_OPTIONS', 'TRACK_CONTENT_DESKTOP_PACKAGE_NET_LOG'
+    'NODE_OPTIONS', 'TRACK_CONTENT_DESKTOP_PACKAGE_NET_LOG', 'TRACK_CONTENT_TEST_PACKAGE_ROOT', 'TRACK_CONTENT_DESKTOP_EXECUTABLE',
+    'TRACK_CONTENT_RESOURCE_LEASE', 'TRACK_RESOURCE_SCHEDULER_DIR'
 )
 $oldEnvironment = @{}
 foreach ($name in $envNames) { $oldEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 $outsideLocationPushed = $false
 $guiProcess = $null
+$testCompleted = $false
 
 try {
+    $packageItem = Get-Item -LiteralPath $packageInput
+    if ($packageItem.PSIsContainer) {
+        $package = $packageItem.FullName
+    } elseif ([IO.Path]::GetExtension($packageInput) -ieq '.zip') {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $package = Join-Path $tempRoot 'package-source'
+        New-Item -ItemType Directory -Path $package -Force | Out-Null
+        Write-Output 'Test du paquet : extraction du ZIP dans le profil temporaire.'
+        [IO.Compression.ZipFile]::ExtractToDirectory($packageInput, $package)
+    } else {
+        throw 'PackageRoot must name a Desktop package directory or ZIP archive.'
+    }
+    $manifest = Get-Content -LiteralPath (Join-Path $package 'desktop-package.json') -Raw | ConvertFrom-Json
+    $node = Join-Path $installRoot 'runtime/node.exe'
+    $launcher = Join-Path $installRoot $manifest.launcher
     New-Item -ItemType Directory -Path $localAppDataRoot,$roamingRoot,$dataRoot -Force | Out-Null
     $env:LOCALAPPDATA = $localAppDataRoot
     $env:APPDATA = $roamingRoot
     $env:TRACK_CONTENT_DESKTOP_DATA_DIR = $dataRoot
-    & (Join-Path $packagingRoot 'Install-TrackContentDesktop.ps1') -PackageRoot $package -LocalAppDataRoot $localAppDataRoot -SkipShortcut
+    Write-Output 'Test du paquet : vérification du manifeste et installation isolée.'
+    $windowsPowerShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    if (-not (Test-Path -LiteralPath $windowsPowerShell -PathType Leaf)) { throw "Windows PowerShell 5.1 est requis pour tester l’installation sans profil." }
+    & $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $package 'Install-TrackContentDesktop.ps1') -PackageRoot $package -LocalAppDataRoot $localAppDataRoot -SkipShortcut
+    if ($LASTEXITCODE -ne 0) { throw "Le script d’installation inclus dans le ZIP a échoué." }
 
     $env:TRACK_CONTENT_DESKTOP_RUNTIME_DIR = Join-Path $installRoot 'runtime'
     $env:TRACK_CONTENT_DESKTOP_RESOURCES_DIR = Join-Path $installRoot 'resources'
@@ -58,12 +94,75 @@ try {
     Stop-Process -Id $guiProcess.Id -Force
     Wait-Process -Id $guiProcess.Id -Timeout 10 -ErrorAction SilentlyContinue
     $guiProcess = $null
+    Write-Output 'Test du paquet : démarrage GUI et SQLite réussi; contrôle de la CLI.'
 
     $catalogText = & $launcher tools
     if ($LASTEXITCODE -ne 0) { throw "La commande CLI tools du binaire installé a échoué." }
     $catalog = ($catalogText -join "`n") | ConvertFrom-Json
     if ($catalog.schema_version -ne 1 -or $catalog.modules.Count -ne 18 -or $catalog.reference_pages.Count -ne 2) {
         throw "Parité CLI installée incorrecte : $($catalog.modules.Count) module(s), $($catalog.reference_pages.Count) page(s) stickman."
+    }
+    $hyperframesModule = @($catalog.modules | Where-Object { $_.id -eq 'hyperframes' })
+    if ($hyperframesModule.Count -ne 1 -or
+        @($hyperframesModule[0].available_native_commands) -notcontains 'hyperframes resources' -or
+        @($hyperframesModule[0].available_native_commands) -notcontains 'hyperframes export-reference <mp4|webm|captions> <absolute-directory>') {
+        throw 'Le catalogue HyperFrames installé ne publie pas les ressources de référence embarquées.'
+    }
+    $referenceCatalogText = & $launcher hyperframes resources
+    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue de ressources HyperFrames installé a échoué.' }
+    $referenceCatalog = ($referenceCatalogText -join "`n") | ConvertFrom-Json
+    if ($referenceCatalog.schema_version -ne 1 -or $referenceCatalog.format -ne 'track-content-hyperframes-reference-resources-v1' -or
+        $referenceCatalog.resources.Count -ne 3) {
+        throw 'Le catalogue des ressources HyperFrames doit publier MP4, WebM et VTT versionnés.'
+    }
+    foreach ($resourceId in @('mp4', 'webm', 'captions')) {
+        $resourceDirectory = Join-Path $tempRoot (Join-Path 'hyperframes-reference' $resourceId)
+        New-Item -ItemType Directory -Path $resourceDirectory -Force | Out-Null
+        $exportText = & $launcher hyperframes export-reference $resourceId $resourceDirectory
+        if ($LASTEXITCODE -ne 0) { throw "L’export HyperFrames installé a échoué : $resourceId" }
+        $export = ($exportText -join "`n") | ConvertFrom-Json
+        $catalogEntry = @($referenceCatalog.resources | Where-Object { $_.id -eq $resourceId })
+        if ($export.schema_version -ne 1 -or $export.resource_id -ne $resourceId -or $catalogEntry.Count -ne 1 -or
+            -not (Test-Path -LiteralPath $export.path -PathType Leaf) -or
+            (Get-Item -LiteralPath $export.path).Length -ne $catalogEntry[0].size_bytes -or
+            (Get-FileHash -LiteralPath $export.path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalogEntry[0].sha256) {
+            throw "L’export HyperFrames installé ne correspond pas aux octets du catalogue : $resourceId"
+        }
+        if ($resourceId -ne 'captions') {
+            $probeText = & (Join-Path $installRoot 'runtime/ffprobe.exe') -v error -show_entries 'stream=width,height,r_frame_rate' -show_entries 'format=duration' -of json $export.path
+            if ($LASTEXITCODE -ne 0) { throw "FFprobe embarqué ne peut pas lire la ressource HyperFrames $resourceId." }
+            $probe = ($probeText -join "`n") | ConvertFrom-Json
+            if ($probe.streams.Count -ne 1 -or $probe.streams[0].width -ne 1080 -or $probe.streams[0].height -ne 1920 -or
+                $probe.streams[0].r_frame_rate -ne '30/1' -or [Math]::Abs([double]$probe.format.duration - 10.0) -gt 0.01) {
+                throw "Les dimensions de référence HyperFrames diffèrent de la source web : $resourceId"
+            }
+        }
+    }
+    Write-Output "Test HyperFrames : fichiers MP4, WebM et VTT exportés depuis l’installation; empreintes contrôlées, deux vidéos validées par FFprobe."
+    $comparisonToolText = & $launcher tool comparison
+    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Comparaison du binaire installé a échoué.' }
+    $comparisonTool = ($comparisonToolText -join "`n") | ConvertFrom-Json
+    $comparisonActions = @($comparisonTool.module.actions)
+    $comparisonActionText = $comparisonActions -join "`n"
+    $comparisonStatus = [string]$comparisonTool.module.native_status
+    $comparisonScripts = @($comparisonTool.module.available_script_ids)
+    if ($comparisonTool.schema_version -ne 1 -or $comparisonTool.module.id -ne 'comparison' -or
+        $comparisonActionText -notmatch 'projectId courant' -or
+        $comparisonActionText -notmatch 'A, B et l' -or
+        $comparisonStatus -notmatch 'A/B/intro depuis Desktop' -or
+        $comparisonStatus -notmatch 'SHA-256.*annulation' -or
+        $comparisonScripts -notcontains 'capcut.comparison-append-preflight' -or
+        $comparisonScripts -notcontains 'capcut.comparison-append') {
+        throw 'Le catalogue Comparaison installé ne publie pas ses aperçus protégés et son append CapCut allowlisté.'
+    }
+    foreach ($command in @(
+        'artifacts <project-id>',
+        'artifacts text <project-id> <artifact-id>',
+        'artifacts export <project-id> <artifact-id> <absolute-destination>'
+    )) {
+        if ($catalog.artifact_commands -notcontains $command) {
+            throw "Les commandes communes de consultation des résultats ne sont pas publiées dans le catalogue installé : $command"
+        }
     }
 
     $scriptListText = & $launcher scripts list 2>&1
@@ -73,8 +172,111 @@ try {
     }
     $scriptList = ($scriptListText -join "`n") | ConvertFrom-Json
     $scriptIds = @($scriptList.scripts | ForEach-Object { $_.id })
-    if ($scriptList.schema_version -ne 1 -or $scriptIds -notcontains 'audio.tts-preflight' -or $scriptIds -notcontains 'project.dossier-create') {
-        throw 'Le registre installé ne contient pas les commandes audio et dossiers attendues.'
+    if ($scriptList.schema_version -ne 1 -or $scriptIds -notcontains 'audio.tts-preflight' -or
+        $scriptIds -notcontains 'audio.capcut-sync-preflight' -or $scriptIds -notcontains 'audio.capcut-sync-apply' -or
+        $scriptIds -notcontains 'project.dossier-create' -or $scriptIds -notcontains 'desktop.project-dossier-create') {
+        throw 'Le registre installé ne contient pas les commandes audio, synchronisation CapCut et création native attendues.'
+    }
+    $entrypointAuditPath = Join-Path $installRoot 'native/track-content-desktop/packaging/agent-script-package-audit.mjs'
+    if (-not (Test-Path -LiteralPath $entrypointAuditPath -PathType Leaf)) {
+        throw 'The packaged agent script auditor is missing.'
+    }
+    $entrypointAuditText = & $node $entrypointAuditPath --verify $installRoot
+    $entrypointAuditExitCode = $LASTEXITCODE
+    $entrypointAudit = ($entrypointAuditText -join "`n") | ConvertFrom-Json
+    if ($entrypointAuditExitCode -ne 0 -or $entrypointAudit.schemaVersion -ne 1 -or
+        $entrypointAudit.registeredScripts -ne $scriptIds.Count -or
+        $entrypointAudit.verifiedFiles -ne $entrypointAudit.referencedFiles -or
+        $entrypointAudit.failures.Count -ne 0) {
+        throw 'Agent script entrypoint audit failed.'
+    }
+    foreach ($relative in @('tools/project-dossier-manager.mjs', 'tools/project-dossier-desktop-runner.mjs', 'tools/capcut-comparison-service.mjs', 'tools/capcut-comparison-native-runner.mjs')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
+            throw "Le parcours de création locale Dossiers est absent du paquet installé : $relative"
+        }
+    }
+
+    foreach ($relative in @('tools/capcut-compilation-service.mjs', 'tools/capcut-compilation-native-runner.mjs')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
+            throw "Le parcours Compilation CapCut est absent du paquet installé : $relative"
+        }
+    }
+    $compilationToolText = & $launcher tool compilation
+    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Compilation du binaire installé a échoué.' }
+    $compilationTool = ($compilationToolText -join "`n") | ConvertFrom-Json
+    $compilationScripts = @($compilationTool.module.available_script_ids)
+    $compilationStatus = [string]$compilationTool.module.native_status
+    if ($compilationTool.schema_version -ne 1 -or $compilationTool.module.id -ne 'compilation' -or
+        $compilationScripts -notcontains 'capcut.compilation-inspect' -or
+        $compilationScripts -notcontains 'capcut.compilation-preflight' -or
+        $compilationScripts -notcontains 'capcut.compilation-run' -or
+        $compilationStatus -notmatch 'projectId actif' -or
+        $compilationStatus -notmatch 'actions de consultation/copie/export partagées') {
+        throw 'Le catalogue Compilation installé doit publier ses commandes enregistrées et la portée des résultats par projectId.'
+    }
+    foreach ($relative in @('tools/capcut-caption-conversion-service.mjs', 'tools/capcut-caption-native-runner.mjs')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
+            throw "Le parcours de conversion des légendes CapCut est absent du paquet installé : $relative"
+        }
+    }
+    $reuseToolText = & $launcher tool reuse
+    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue de conversion des légendes CapCut du binaire installé a échoué.' }
+    $reuseTool = ($reuseToolText -join "`n") | ConvertFrom-Json
+    $reuseScripts = @($reuseTool.module.available_script_ids)
+    if ($reuseTool.schema_version -ne 1 -or $reuseTool.module.id -ne 'reuse' -or
+        $reuseScripts -notcontains 'capcut.caption-conversion-preflight' -or
+        $reuseScripts -notcontains 'capcut.caption-conversion-apply') {
+        throw 'Le catalogue de conversion des légendes installé publie des scripts que le paquet ne peut pas garantir.'
+    }
+
+    foreach ($relative in @('tools/motion-template-desktop-runner.mjs', 'resources/motion-template-catalog.v1.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
+            throw "Le workspace Motion Remotion est absent du paquet installé : $relative"
+        }
+    }
+    $motionTemplatesText = & $launcher motion templates catalog
+    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Motion Remotion installé ne peut pas être lu par la CLI.' }
+    $motionTemplates = ($motionTemplatesText -join "`n") | ConvertFrom-Json
+    if ($motionTemplates.templates.Count -ne 123) { throw "Le paquet doit exposer 123 templates Motion, pas $($motionTemplates.templates.Count)." }
+    $motionToolText = & $launcher tool motion
+    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Motion du binaire installé a échoué.' }
+    $motionTool = ($motionToolText -join "`n") | ConvertFrom-Json
+    if ([string]$motionTool.module.native_status -notmatch 'lecteur partagé des artefacts') {
+        throw 'Le catalogue Motion installé ne publie pas la consultation MP4 dans le lecteur partagé Desktop.'
+    }
+
+    foreach ($moduleId in @('dynamic-text', 'quiz-video')) {
+        $moduleToolText = & $launcher tool $moduleId
+        if ($LASTEXITCODE -ne 0) { throw "Le catalogue $moduleId du binaire installé a échoué." }
+        $moduleTool = ($moduleToolText -join "`n") | ConvertFrom-Json
+        if ([string]$moduleTool.module.native_status -notmatch 'lecteur vidéo partagé') {
+            throw "Le catalogue $moduleId installé ne publie pas l’aperçu vidéo partagé."
+        }
+    }
+
+    foreach ($relative in @('tools/capcut-voice-sync-native-service.mjs', 'tools/capcut-append-transaction-service.mjs', 'native/track-content-desktop/schemas/capcut-voice-sync-request.v1.schema.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
+            throw "Le service de synchronisation vocale CapCut natif est absent du paquet installé : $relative"
+        }
+    }
+
+    $dossiersToolText = & $launcher tool dossiers
+    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Dossiers du binaire installé a échoué.' }
+    $dossiersTool = ($dossiersToolText -join "`n") | ConvertFrom-Json
+    if ($dossiersTool.schema_version -ne 1 -or $dossiersTool.module.id -ne 'dossiers' -or
+        $dossiersTool.module.available_script_ids -notcontains 'desktop.project-dossier-create' -or
+        $dossiersTool.module.available_native_commands -notcontains 'dossiers project-preview <title> <project-id> [draft-id]' -or
+        $dossiersTool.module.available_native_commands -notcontains 'dossiers project-create <request.json>') {
+        throw 'Le catalogue Dossiers installé ne fournit pas le précontrôle et la création native attendus.'
+    }
+
+    $voiceToolText = & $launcher tool voice
+    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Voix du binaire installé a échoué.' }
+    $voiceTool = ($voiceToolText -join "`n") | ConvertFrom-Json
+    if ($voiceTool.schema_version -ne 1 -or $voiceTool.module.id -ne 'voice' -or
+        $voiceTool.module.available_script_ids -notcontains 'audio.capcut-sync-preflight' -or
+        $voiceTool.module.available_script_ids -notcontains 'audio.capcut-sync-apply') {
+        throw "Le catalogue Voix installé ne fournit pas le précontrôle et l’action de synchronisation CapCut."
     }
 
     $capcutToolText = & $launcher tool capcut
@@ -123,8 +325,12 @@ const draftId = "PACKAGE-SMOKE-DRAFT";
 const now = Date.now();
 db.prepare("INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?,?,1,'native',?,?)")
   .run("package-smoke", title, now, now);
-db.prepare("INSERT INTO project_revisions(project_id,revision,title,content_json,source,created_at_ms) VALUES(?,1,?,'{}','native',?)")
-  .run("package-smoke", title, now);
+const media = [{mediaId:"fixture:scene-7",sourceRef:"fixtures/scene-7.mp4",label:"Scene 7",kind:"video",surface:"asset",
+  lineage:null,classification:"classified",segments:[{id:"fixture-origin",kind:"source-existante",detail:"brut",
+    note:"Narration de test",addedAt:new Date(now).toISOString()}],treatments:[],
+  addedAt:new Date(now).toISOString(),updatedAt:new Date(now).toISOString()}];
+db.prepare("INSERT INTO project_revisions(project_id,revision,title,content_json,source,created_at_ms) VALUES(?,1,?,?,'native',?)")
+  .run("package-smoke", title, JSON.stringify({media}), now);
 db.prepare("INSERT INTO capcut_links(project_id,draft_id,studio_title,capcut_title,linked_at_ms) VALUES(?,?,?,?,?)")
   .run("package-smoke", draftId, title, title, now);
 db.close();
@@ -135,7 +341,7 @@ const segments = [0,1].map((index) => ({id:`SEG-${index}`,material_id:`MEDIA-${i
   target_timerange:{start:index*1000000,duration:1000000},source_timerange:{start:0,duration:1000000},
   extra_material_refs:["TRANSITION-SMOKE"]}));
 const draft = {id:draftId,name:title,version:360000,duration:2000000,fps:30,
-  tracks:[{id:"VIDEO-1",type:"video",segments},{id:"VIDEO-2",type:"video",segments:structuredClone(segments)}],
+  tracks:[{id:"VIDEO-1",type:"video",segments:[segments[0]]},{id:"VIDEO-2",type:"video",segments:[segments[1]]}],
   materials:{videos:[{id:"MEDIA-0",path:"C:/smoke/a.mp4"},{id:"MEDIA-1",path:"C:/smoke/b.mp4"}],
     transitions:[{id:"TRANSITION-SMOKE",type:"transition",name:"Package smoke transition"}]}};
 const content = JSON.stringify(draft);
@@ -146,6 +352,65 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
     Set-Content -LiteralPath $seedScript -Value $seedSource -Encoding utf8
     & $node $seedScript
     if ($LASTEXITCODE -ne 0) { throw 'Impossible de créer le projet SQLite temporaire pour le précontrôle installé.' }
+
+    $mediaSearchText = & $launcher media search package-smoke 'SCENE-7 narration' 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "La recherche médias CLI installée a échoué : $($mediaSearchText -join ' ')" }
+    $mediaSearch = ($mediaSearchText -join "`n") | ConvertFrom-Json
+    if ($mediaSearch.schema_version -ne 1 -or $mediaSearch.project_id -ne 'package-smoke' -or
+        $mediaSearch.query -ne 'SCENE-7 narration' -or $mediaSearch.media.Count -ne 1 -or
+        $mediaSearch.media[0].mediaId -ne 'fixture:scene-7') {
+        throw 'La recherche médias CLI installée ne retrouve pas le média synthétique par son identité et sa note.'
+    }
+    $mediaNoMatchText = & $launcher media search package-smoke 'term-no-match' 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "La recherche médias sans résultat a échoué : $($mediaNoMatchText -join ' ')" }
+    $mediaNoMatch = ($mediaNoMatchText -join "`n") | ConvertFrom-Json
+    if ($mediaNoMatch.media.Count -ne 0 -or $mediaNoMatch.summary.media_count -ne 0) {
+        throw 'La recherche médias doit retourner un catalogue vide pour une requête sans correspondance.'
+    }
+
+    $agentInputs = Join-Path $dataRoot 'agent-inputs'
+    New-Item -ItemType Directory -Path $agentInputs -Force | Out-Null
+    $dynamicTextRequestPath = Join-Path $agentInputs 'dynamic-text-smoke.json'
+    $dynamicTextRequest = [ordered]@{
+        schema_version = 1
+        request_id = 'f9ebc0d4-4b7c-4ed9-95fc-345c814ff4b8'
+        project_id = 'package-smoke'
+        quality = 'preview'
+        draft = [ordered]@{
+            version = 1; templateId = 'clean-captions'; title = 'Titre de test'; text = 'Bonjour monde'
+            durationSeconds = 3
+            cues = @(
+                [ordered]@{ id = 'cue-0001'; text = 'Bonjour'; startUs = 0; durationUs = 1500000; role = 'important'; emphasis = $true },
+                [ordered]@{ id = 'cue-0002'; text = 'monde'; startUs = 1500000; durationUs = 1500000; role = 'cta'; emphasis = $true }
+            )
+            showProgress = $true; accentColor = '#c9f467'; backgroundColor = '#111827'; updatedAt = '2026-10-02T00:00:00.000Z'
+        }
+        template = [ordered]@{
+            id = 'clean-captions'; version = 1; name = 'Sous-titre propre'; description = 'Lecture stable.'; useCase = 'Voix off.'
+            safeZone = 'lower'; maxLines = 2; fontSize = 54; fontWeight = 700; letterSpacing = 0
+            primaryColor = '#ffffff'; accentColor = '#c9f467'; backgroundColor = '#111827'
+            enterEffect = 'fade-up'; activeEffect = 'highlight-word'; capcutEditable = $true; tags = @('sous-titre')
+        }
+    }
+    [IO.File]::WriteAllText($dynamicTextRequestPath, ($dynamicTextRequest | ConvertTo-Json -Depth 12 -Compress), [Text.UTF8Encoding]::new($false))
+    $dynamicTextScriptRequestPath = Join-Path $tempRoot 'dynamic-text-agent-request.json'
+    $dynamicTextScriptRequest = [ordered]@{
+        schema_version = 1; script_id = 'video.dynamic-text-preflight'; project_id = 'package-smoke'
+        inputs = @{ requestPath = $dynamicTextRequestPath }
+    }
+    [IO.File]::WriteAllText($dynamicTextScriptRequestPath, ($dynamicTextScriptRequest | ConvertTo-Json -Depth 8 -Compress), [Text.UTF8Encoding]::new($false))
+    $dynamicTextPreflightText = & $launcher scripts run $dynamicTextScriptRequestPath 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Le précontrôle Texte dynamique du paquet installé a échoué : $($dynamicTextPreflightText -join ' ')" }
+    $dynamicTextRun = ($dynamicTextPreflightText -join "`n") | ConvertFrom-Json
+    if ($dynamicTextRun.schema_version -ne 1 -or $dynamicTextRun.run.status -ne 'completed') {
+        throw 'Le script agent de précontrôle Texte dynamique ne termine pas avec succès.'
+    }
+    $dynamicTextStdout = @($dynamicTextRun.run.logs | Where-Object stream -eq 'stdout' | ForEach-Object message) -join "`n"
+    if ($dynamicTextStdout -notmatch 'track-content-dynamic-text-preflight-v1' -or
+        $dynamicTextStdout -notmatch '"ready":true' -or $dynamicTextStdout -notmatch '"width":540' -or
+        $dynamicTextStdout -notmatch '"height":960' -or (Test-Path -LiteralPath (Join-Path $dataRoot 'artifacts/dynamic-text'))) {
+        throw 'Le précontrôle Texte dynamique installé doit valider les dimensions portrait et ne créer aucun dossier de rendu.'
+    }
 
     $transitionRequest = Join-Path $tempRoot 'capcut-transition-plan.json'
     [IO.File]::WriteAllText($transitionRequest, '{"schema_version":1,"project_id":"package-smoke","action":"remove-all"}', [Text.UTF8Encoding]::new($false))
@@ -172,6 +437,97 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
         throw "Aperçu agent Dossiers : la liaison doit être préservée, le prochain ID réservé et l’action rester en lecture seule."
     }
 
+    $env:TRACK_CONTENT_TEST_PACKAGE_ROOT = $installRoot
+    $env:TRACK_CONTENT_DESKTOP_EXECUTABLE = $launcher
+    $env:TRACK_CONTENT_RESOURCE_LEASE = $null
+    $env:TRACK_RESOURCE_SCHEDULER_DIR = Join-Path $dataRoot 'resource-scheduler'
+    # Exercise the Rust supervisor against the same per-user scheduler used by
+    # the installed Node scripts, from a working directory outside the repo.
+    $workerSource = Join-Path $tempRoot 'native-worker-source.csv'
+    $workerRequest = Join-Path $tempRoot 'native-worker-request.json'
+    [IO.File]::WriteAllText($workerSource, "label,value`nfixture,7`n", [Text.UTF8Encoding]::new($false))
+    $workerSourceHash = (Get-FileHash -LiteralPath $workerSource -Algorithm SHA256).Hash
+    $workerRequestValue = @{
+        schema_version = 1; recipe_id = 'data-explainer'; project_title = 'Installed worker fixture'
+        brief = 'Inspect the fixture CSV before the agent plans the explanation.'
+        inputs = @{ data_source = $workerSource }
+    } | ConvertTo-Json -Depth 5
+    [IO.File]::WriteAllText($workerRequest, $workerRequestValue, [Text.UTF8Encoding]::new($false))
+    $workerCreate = & $launcher create $workerRequest
+    if ($LASTEXITCODE -ne 0) { throw 'La création du plan natif de contrôle a échoué.' }
+    $workerPlan = ($workerCreate -join "`n") | ConvertFrom-Json
+    foreach ($iteration in 1..2) {
+        $workerChecks = & $launcher run-checks $workerPlan.run_id 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "Le worker natif installé ne trouve pas son bail partagé : $($workerChecks -join ' ')" }
+        $workerResult = ($workerChecks -join "`n") | ConvertFrom-Json
+        $localTask = @($workerResult.tasks | Where-Object { $_.id -eq 'inspect-data' })
+        if ($workerResult.status -ne 'checks_completed' -or $localTask.Count -ne 1 -or $localTask[0].status -ne 'completed') {
+            throw 'Le contrôle local du CSV installé ou sa reprise a échoué.'
+        }
+    }
+    if ((Get-FileHash -LiteralPath $workerSource -Algorithm SHA256).Hash -ne $workerSourceHash) { throw 'Le worker a modifié le CSV source.' }
+    $dossierCreateTest = Join-Path $PSScriptRoot 'test-project-dossier-create.test.mjs'
+    $dossierCreateTestOutput = & $node --test $dossierCreateTest 2>&1
+    $dossierCreateTestExitCode = $LASTEXITCODE
+    $dossierCreateTestOutputText = $dossierCreateTestOutput -join "`n"
+    if ($dossierCreateTestExitCode -ne 0 -or $dossierCreateTestOutputText -notmatch 'packaged runner creates and resumes a linked project' -or $dossierCreateTestOutputText -notmatch '# pass 1' -or $dossierCreateTestOutputText -match '# skipped 1') {
+        throw "La création/reprise native d’un projet Desktop a échoué sur le profil CapCut synthétique (code $dossierCreateTestExitCode) : $($dossierCreateTestOutput -join ' ')"
+    }
+
+    $comparisonAppendTest = Join-Path $PSScriptRoot '..\..\..\tests\capcut-comparison-append-integration.test.mjs'
+    $comparisonAppendTest = (Resolve-Path -LiteralPath $comparisonAppendTest).Path
+    $comparisonAppendOutput = & $node --disable-warning=ExperimentalWarning --test $comparisonAppendTest 2>&1
+    $comparisonAppendExitCode = $LASTEXITCODE
+    $comparisonAppendOutputText = $comparisonAppendOutput -join "`n"
+    if ($comparisonAppendExitCode -ne 0 -or
+        $comparisonAppendOutputText -notmatch 'comparison appends transactionally to the exact synthetic CapCut draft' -or
+        $comparisonAppendOutputText -notmatch '# pass 1' -or $comparisonAppendOutputText -match '# skipped 1') {
+        throw "L’ajout Comparaison depuis le paquet installé a échoué sur le brouillon synthétique (code $comparisonAppendExitCode) : $($comparisonAppendOutput -join ' ')"
+    }
+
+    $compilationTest = Join-Path $PSScriptRoot '..\..\..\tests\capcut-compilation-native-runner.test.mjs'
+    $compilationTest = (Resolve-Path -LiteralPath $compilationTest).Path
+    $compilationOutput = & $node --disable-warning=ExperimentalWarning --test $compilationTest 2>&1
+    $compilationExitCode = $LASTEXITCODE
+    $compilationOutputText = $compilationOutput -join "`n"
+    if ($compilationExitCode -ne 0 -or $compilationOutputText -notmatch '# pass 5' -or
+        $compilationOutputText -match '# skipped [1-9]') {
+        throw "Le runner Compilation chargé depuis le paquet installé a échoué (code $compilationExitCode) : $($compilationOutput -join ' ')"
+    }
+
+    $captionTest = Join-Path $PSScriptRoot '..\..\..\tests\capcut-caption-native-runner.test.mjs'
+    $captionTest = (Resolve-Path -LiteralPath $captionTest).Path
+    $captionOutput = & $node --disable-warning=ExperimentalWarning --test $captionTest 2>&1
+    $captionExitCode = $LASTEXITCODE
+    $captionOutputText = $captionOutput -join "`n"
+    if ($captionExitCode -ne 0 -or $captionOutputText -notmatch '# pass 4' -or
+        $captionOutputText -match '# skipped [1-9]') {
+        throw "Les services de conversion des légendes depuis le paquet installé ont échoué (code $captionExitCode) : $($captionOutput -join ' ')"
+    }
+
+    foreach ($relative in @(
+        'tools/capcut-frame-animation-service.mjs', 'tools/capcut-frame-animation-native-runner.mjs',
+        'tools/capcut-visual-variation-service.mjs', 'tools/capcut-visual-variation-native-runner.mjs',
+        'native/track-content-desktop/packaging/test-capcut-append-runtime.mjs'
+    )) {
+        if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
+            throw "Le parcours d’ajout de piste CapCut est absent du paquet installé : $relative"
+        }
+    }
+    $capcutAppendTest = Join-Path $installRoot 'native/track-content-desktop/packaging/test-capcut-append-runtime.mjs'
+    $capcutAppendStdout = Join-Path $tempRoot 'capcut-append.stdout.txt'
+    $capcutAppendStderr = Join-Path $tempRoot 'capcut-append.stderr.txt'
+    $capcutAppendProcess = Start-Process -FilePath $node -ArgumentList @('--disable-warning=ExperimentalWarning', ('"' + $capcutAppendTest + '"')) `
+        -WorkingDirectory $installRoot -Wait -PassThru -NoNewWindow -RedirectStandardOutput $capcutAppendStdout -RedirectStandardError $capcutAppendStderr
+    $capcutAppendExitCode = $capcutAppendProcess.ExitCode
+    $capcutAppendOutput = @()
+    if (Test-Path -LiteralPath $capcutAppendStdout) { $capcutAppendOutput += Get-Content -LiteralPath $capcutAppendStdout -Encoding UTF8 }
+    if (Test-Path -LiteralPath $capcutAppendStderr) { $capcutAppendOutput += Get-Content -LiteralPath $capcutAppendStderr -Encoding UTF8 }
+    $capcutAppendOutputText = $capcutAppendOutput -join "`n"
+    if ($capcutAppendExitCode -ne 0 -or $capcutAppendOutputText -notmatch 'Paquet CapCut validé : miroir et animation des captures ajoutés comme nouvelles pistes') {
+        throw "L’ajout empaqueté des pistes Variation visuelle et Animation des captures a échoué sur le brouillon synthétique (code $capcutAppendExitCode) : $($capcutAppendOutput -join ' ')"
+    }
+
     $runner = Join-Path $installRoot 'tools/hyperframes-native-runner.mjs'
     $preflightText = & $node $runner --action preflight --project-id package-smoke --quality preview
     if ($LASTEXITCODE -ne 0) { throw 'Le runner HyperFrames installé a échoué pendant son précontrôle.' }
@@ -180,6 +536,14 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
 
     $composition = Join-Path $installRoot 'resources/hyperframes-lab'
     $hyperframesCli = Join-Path $installRoot 'runtime/hyperframes/node_modules/hyperframes/bin/hyperframes.mjs'
+    $hyperframesCliBundle = Join-Path $installRoot 'runtime/hyperframes/node_modules/hyperframes/dist/cli.js'
+    $hyperframesSource = Get-Content -LiteralPath $hyperframesCliBundle -Raw
+    if ($hyperframesSource -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1' -or
+        $hyperframesSource -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1' -or
+        $hyperframesSource -match 'mod\.checkForUpdate\(\)\.catch\(\(\) => null\)' -or
+        $hyperframesSource -match 'mod\.checkSkillsForUpdate\(\)\.catch\(\(\) => null\)') {
+        throw "Le moteur HyperFrames installé n'est pas configuré pour rester hors ligne et versionné avec Desktop."
+    }
     $networkGuard = Join-Path $tempRoot 'block-network.mjs'
     $networkLog = Join-Path $tempRoot 'network-attempts.log'
     $networkGuardSource = @'
@@ -200,20 +564,39 @@ globalThis.fetch = async (input) => {
             -WorkingDirectory $composition -Wait -PassThru -NoNewWindow `
             -RedirectStandardOutput $checkStdout -RedirectStandardError $checkStderr
         $checkOutput = @()
-        if (Test-Path -LiteralPath $checkStdout) { $checkOutput += Get-Content -LiteralPath $checkStdout }
-        if (Test-Path -LiteralPath $checkStderr) { $checkOutput += Get-Content -LiteralPath $checkStderr }
+        if (Test-Path -LiteralPath $checkStdout) { $checkOutput += Get-Content -LiteralPath $checkStdout -Encoding UTF8 }
+        if (Test-Path -LiteralPath $checkStderr) { $checkOutput += Get-Content -LiteralPath $checkStderr -Encoding UTF8 }
         if ($checkProcess.ExitCode -ne 0) { throw "Le contrôle HyperFrames depuis le paquet temporaire a échoué (code $($checkProcess.ExitCode)) : $($checkOutput -join ' ')" }
         if (Test-Path -LiteralPath $networkLog) { throw "Le moteur installé a tenté un accès réseau : $((Get-Content -LiteralPath $networkLog) -join ', ')" }
         if (($checkOutput -join "`n") -match 'Fetched .*Google Fonts') { throw 'Le bundle installé a tenté de récupérer une police sur le réseau.' }
         if (($checkOutput -join "`n") -notmatch 'Check passed') { throw "Le moteur installé ne valide pas la composition." }
     } finally { Pop-Location }
 
+    if ($RenderHyperFrames) {
+        Write-Output 'Test du paquet : rendu HyperFrames réel et annulation.'
+        & $node --test (Join-Path $packagingRoot 'test-hyperframes-render.test.mjs')
+        if ($LASTEXITCODE -ne 0) { throw 'Le rendu HyperFrames depuis le runtime installé a échoué.' }
+        if (Test-Path -LiteralPath $networkLog) { throw "Le rendu installé a tenté un accès réseau : $((Get-Content -LiteralPath $networkLog) -join ', ')" }
+    }
+
+    Write-Output 'Test du paquet : modèles Whisper et VAD embarqués, chargement CPU hors dépôt.'
+    $whisperRuntimeTest = Join-Path $installRoot 'native/track-content-desktop/packaging/test-whisper-runtime.test.mjs'
+    if (-not (Test-Path -LiteralPath $whisperRuntimeTest -PathType Leaf)) { throw 'Le test des modèles Whisper embarqués est absent.' }
+    & $node --test $whisperRuntimeTest
+    if ($LASTEXITCODE -ne 0) { throw 'Le chargement des modèles Whisper/VAD depuis le paquet installé a échoué.' }
+
     $sentinel = Join-Path $dataRoot 'package-test-data.txt'
     Set-Content -LiteralPath $sentinel -Value 'keep after uninstall' -NoNewline
-    & (Join-Path $packagingRoot 'Uninstall-TrackContentDesktop.ps1') -LocalAppDataRoot $localAppDataRoot
+    & $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $package 'Uninstall-TrackContentDesktop.ps1') -LocalAppDataRoot $localAppDataRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Le script de désinstallation inclus dans le ZIP a échoué.' }
     if (Test-Path -LiteralPath $installRoot) { throw 'La désinstallation temporaire a laissé les fichiers applicatifs.' }
     if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) { throw 'La désinstallation a supprimé les données Desktop temporaires.' }
-    Write-Output "Paquet natif vérifié hors dépôt : installateur par utilisateur, démarrage GUI et base locale, CLI 18/2, $($scriptIds.Count) scripts, aperçu agent Dossiers en lecture seule, audit/plan CapCut sur fixture temporaire, services CapCut embarqués, stickman 3/9 et MP4 décodé par FFmpeg, précontrôle HyperFrames prêt et données conservées après désinstallation."
+    Write-Output "Paquet natif vérifié hors dépôt : installateur par utilisateur, démarrage GUI et base locale, CLI 18/2, $($scriptIds.Count) scripts et $($entrypointAudit.verifiedFiles) points d’entrée hachés, recherche médias et précontrôle Texte dynamique Remotion/FFmpeg/Chromium, synchronisation vocale, Compilation et conversion des légendes CapCut allowlistées, création/reprise projet-Dossier sur fixture CapCut, append Comparaison exécuté depuis les services empaquetés, tests Compilation et légendes Pro chargés depuis les services empaquetés, ajout Variation visuelle et Animation des captures sur de nouvelles pistes synthétiques, aperçu Dossiers en lecture seule, audit/plan CapCut, services CapCut embarqués, stickman 3/9 et MP4 décodé par FFmpeg, précontrôle HyperFrames prêt et données conservées après désinstallation."
+    $testCompleted = $true
+} catch {
+    Write-Output "Échec du test du paquet : $($_.Exception.Message)"
+    if ($KeepFailedProfile) { Write-Output "Profil de diagnostic conservé : $tempRoot" }
+    throw
 } finally {
     if ($guiProcess) {
         $guiProcess.Refresh()
@@ -226,7 +609,8 @@ globalThis.fetch = async (input) => {
     }
     $tempFull = [IO.Path]::GetFullPath($tempRoot)
     $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-    if ($tempFull.StartsWith($tempBase, [StringComparison]::OrdinalIgnoreCase) -and
+    if (($testCompleted -or -not $KeepFailedProfile) -and
+        $tempFull.StartsWith($tempBase, [StringComparison]::OrdinalIgnoreCase) -and
         $tempFull.Length -gt $tempBase.Length -and (Test-Path -LiteralPath $tempFull)) {
         Remove-Item -LiteralPath $tempFull -Recurse -Force
     }

@@ -106,9 +106,10 @@ test("HyperFrames rendering is owner-scoped, asynchronous, and local-only", asyn
 });
 
 test("captures tool imports only from the linked CapCut project", async () => {
-  const [component, server] = await Promise.all([
+  const [component, server, mediaSource] = await Promise.all([
     source("app/components/video-capture.tsx"),
     source("tools/speech-removal-server.mjs"),
+    source("tools/capcut-media-source.mjs"),
   ]);
   assert.match(component, /Import externe d\u00e9sactiv\u00e9 dans cet outil/);
   assert.match(component, /Choisir la vid\u00e9o du projet CapCut/);
@@ -126,11 +127,12 @@ test("captures tool imports only from the linked CapCut project", async () => {
   assert.match(server, /capcutCapturesMediaList/);
   assert.match(server, /serveCapcutCapturesSource/);
   assert.match(server, /S\u00e9lectionne une vid\u00e9o du projet CapCut avant de lancer les captures/);
-  // CapCut online-material stock videos are XOR-0xD1 encrypted on disk; the source
-  // endpoint must stream them decrypted (signature-based detection, never path-only).
-  assert.match(server, /CAPCUT_XOR_KEY = 0xd1/);
-  assert.match(server, /function looksLikeCapcutEncryptedHeader/);
-  assert.match(server, /function capcutMediaStream/);
+  // The dedicated media-source adapter detects encrypted headers and decrypts the
+  // stream; the endpoint imports and uses that adapter rather than owning the key.
+  assert.match(mediaSource, /CAPCUT_XOR_KEY = 0xd1/);
+  assert.match(mediaSource, /export function looksLikeCapcutEncryptedHeader/);
+  assert.match(mediaSource, /export function capcutMediaStream/);
+  assert.match(server, /capcutMediaStream/);
   assert.match(server, /capcutSourceEncodingChecked/);
 });
 
@@ -180,5 +182,5 @@ test("frame animation keeps CapCut identity and applies template controls", asyn
   assert.match(service, /normalizeFrameAnimationTemplate\(options\.template \|\| session\.template/);
   assert.match(component, /session\?\.status !== "ready"/);
   assert.match(component, /template \}\)\.unwrap\(\)/);
-  assert.match(service, /Le titre de la copie doit être explicite/);
+  assert.match(service, /Le nom de sortie doit être explicite/);
 });

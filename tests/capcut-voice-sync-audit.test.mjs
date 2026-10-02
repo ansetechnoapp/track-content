@@ -50,6 +50,28 @@ test("une nouvelle synchronisation supprime les anciennes pistes module sans tou
   assert.equal(built.data.materials.texts.some((material) => material.id === "KEEP-TEXT"), true);
 });
 
+test("le mode Desktop ajoute des pistes nommées et conserve toutes les pistes CapCut préexistantes", () => {
+  const existingTracks = [
+    { type: "text", name: "VOIX OFF · MOTS SYNCHRONISÉS · BAS SÉCURISÉ", segments: [{ material_id: "OLD-TEXT" }] },
+    { type: "audio", name: "MUSIQUE", segments: [{ material_id: "KEEP-AUDIO" }] },
+  ];
+  const existingMaterials = {
+    texts: [{ id: "OLD-TEXT", type: "text", content: JSON.stringify({ text: "ne pas retirer" }) }],
+    audios: [{ id: "KEEP-AUDIO", type: "audio", path: "C:/project/music.mp3" }],
+  };
+  const trackNames = { text: "Track Content · Mots synchronisés · op-12345678", audio: "Track Content · Voix · op-12345678" };
+  const built = buildVoiceSyncTimeline({
+    duration: 5_000_000,
+    tracks: existingTracks,
+    materials: existingMaterials,
+  }, { cues, audioPath: "C:/project/voice.wav", audioDurationUs: 800_000, trackNames, replaceManagedTracks: false });
+  assert.deepEqual(built.data.tracks.slice(0, existingTracks.length), existingTracks);
+  assert.deepEqual(built.data.materials.texts[0], existingMaterials.texts[0]);
+  assert.deepEqual(built.data.materials.audios[0], existingMaterials.audios[0]);
+  assert.equal(built.data.tracks.filter((track) => [trackNames.text, trackNames.audio].includes(track.name)).length, 2);
+  assert.equal(auditVoiceSyncTimeline(built.data, { cues, audioPath: "C:/project/voice.wav", audioDurationUs: 800_000, trackNames }).ok, true);
+});
+
 test("la réparation conserve les dialectes de matériaux CapCut subtitle et extract_music", () => {
   const built = buildVoiceSyncTimeline({
     duration: 5_000_000,

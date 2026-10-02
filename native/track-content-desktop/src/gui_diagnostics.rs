@@ -1,0 +1,190 @@
+//! Opt-in native framebuffer diagnostics, unavailable in ordinary builds.
+//! No UI interactions or approval records are synthesized.
+
+use crate::app::TrackContentApp;
+use eframe::egui;
+use image::ImageEncoder;
+use std::fs::{self, OpenOptions};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+pub struct Request {
+    surface: String,
+    output: PathBuf,
+}
+
+impl Request {
+    pub fn parse(args: &[String]) -> Result<Self, String> {
+        if args.len() != 3 || args[0] != "--gui-snapshot" {
+            return Err("Usage fermé : --gui-snapshot <surface> <fichier.png absolu>.".into());
+        }
+        let surface = &args[1];
+        if !matches!(
+            surface.as_str(),
+            "home"
+                | "projects"
+                | "history"
+                | "production"
+                | "import"
+                | "stickman-mocap"
+                | "stickman-template"
+        ) && crate::tool_catalog::find_module(surface).is_none()
+        {
+            return Err("Surface de diagnostic inconnue.".into());
+        }
+        let output = PathBuf::from(&args[2]);
+        if !output.is_absolute()
+            || output.extension().and_then(|value| value.to_str()) != Some("png")
+        {
+            return Err("La sortie doit être un chemin absolu PNG.".into());
+        }
+        if output.exists() || !output.parent().is_some_and(|parent| parent.is_dir()) {
+            return Err(
+                "La sortie ne doit pas exister et son dossier doit déjà être présent.".into(),
+            );
+        }
+        validate_test_profile()?;
+        Ok(Self {
+            surface: surface.clone(),
+            output,
+        })
+    }
+}
+
+fn validate_test_profile() -> Result<(), String> {
+    let temp = fs::canonicalize(std::env::temp_dir()).map_err(|error| error.to_string())?;
+    let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA de test obligatoire.")?;
+    let local = fs::canonicalize(local).map_err(|error| error.to_string())?;
+    let data = std::env::var_os("TRACK_CONTENT_DESKTOP_DATA_DIR")
+        .ok_or("Dossier Desktop de test explicite obligatoire.")?;
+    let data = fs::canonicalize(data).map_err(|error| error.to_string())?;
+    if local == temp
+        || !local.starts_with(&temp)
+        || data != local.join("TrackContent").join("Desktop")
+    {
+        return Err("Le diagnostic exige un profil LOCALAPPDATA isolé sous TEMP et son dossier TrackContent/Desktop.".into());
+    }
+    Ok(())
+}
+
+struct SnapshotApp {
+    app: TrackContentApp,
+    output: PathBuf,
+    started: Instant,
+    requested: bool,
+}
+
+impl eframe::App for SnapshotApp {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let screenshot = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(screenshot) = screenshot {
+            let result = (|| -> Result<(), String> {
+                let file = OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&self.output)
+                    .map_err(|error| error.to_string())?;
+                let pixels: Vec<u8> = screenshot
+                    .pixels
+                    .iter()
+                    .flat_map(|pixel| pixel.to_array())
+                    .collect();
+                image::codecs::png::PngEncoder::new(file)
+                    .write_image(
+                        &pixels,
+                        screenshot.size[0] as u32,
+                        screenshot.size[1] as u32,
+                        image::ExtendedColorType::Rgba8,
+                    )
+                    .map_err(|error| error.to_string())?;
+                Ok(())
+            })();
+            if let Err(error) = result {
+                eprintln!("Capture native échouée : {error}");
+                std::process::exit(2);
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        // Neutralize native pointer/keyboard state before showing the real UI.
+        ctx.input_mut(|input| {
+            input.pointer = Default::default();
+            input.keys_down.clear();
+            input.modifiers = Default::default();
+            input.events.clear();
+        });
+        self.app.update(ctx, frame);
+        if !self.requested && self.started.elapsed() >= Duration::from_secs(3) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+            self.requested = true;
+        }
+        if self.started.elapsed() > Duration::from_secs(20) {
+            eprintln!("Aucune capture framebuffer native reçue dans le délai.");
+            std::process::exit(2);
+        }
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
+}
+
+pub fn run(request: Request) -> eframe::Result {
+    let app = TrackContentApp::diagnostic_surface(&request.surface)
+        .expect("surface validated before startup");
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Track Content Desktop — diagnostic isolé")
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size([980.0, 680.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Track Content Desktop",
+        options,
+        Box::new(move |_| {
+            Ok(Box::new(SnapshotApp {
+                app,
+                output: request.output,
+                started: Instant::now(),
+                requested: false,
+            }))
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_rejects_unknown_surface_and_additional_arguments() {
+        assert!(
+            Request::parse(&[
+                "--gui-snapshot".into(),
+                "shell".into(),
+                "C:/test.png".into()
+            ])
+            .is_err()
+        );
+        assert!(
+            Request::parse(&[
+                "--gui-snapshot".into(),
+                "home".into(),
+                "C:/test.png".into(),
+                "--apply".into()
+            ])
+            .is_err()
+        );
+        assert!(
+            Request::parse(&[
+                "--gui-snapshot".into(),
+                "home".into(),
+                "relative.png".into()
+            ])
+            .is_err()
+        );
+    }
+}

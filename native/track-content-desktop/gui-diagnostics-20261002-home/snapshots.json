@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:/Users/kevin/Allproject/track_content/native/track-content-desktop/target/debug/track-content-desktop.exe",
+  "executableSha256": "1ef989b19dcb6268d24d8e596d38175c9f7a6d7da0fe4f917fb3dd89ccef5b1d",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-nv6WKG",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "home",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\gui-diagnostics-20261002-home\\home.png",
+      "sha256": "73ecd5f7c11839d66082fe798b67d68b63dda99db86001e28e9f83100a6abcec",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

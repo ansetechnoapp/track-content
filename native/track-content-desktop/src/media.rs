@@ -77,6 +77,43 @@ pub struct ProjectMediaSummary {
 fn default_kind() -> String { "other".to_owned() }
 fn default_surface() -> String { "workflow".to_owned() }
 
+/// Match every search term against the visible identity, provenance, and
+/// workflow metadata for a media record. Terms may match different fields.
+pub fn matches_search(record: &ContentMediaRecord, query: &str) -> bool {
+    let terms: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
+    if terms.is_empty() {
+        return true;
+    }
+
+    let mut searchable = vec![
+        record.media_id.as_str(),
+        record.source_ref.as_str(),
+        record.label.as_str(),
+        record.kind.as_str(),
+        record.surface.as_str(),
+        record.classification.as_str(),
+    ];
+    if let Some(lineage) = &record.lineage {
+        searchable.extend([
+            lineage.parent_media_id.as_str(),
+            lineage.parent_source_ref.as_str(),
+            lineage.treatment.as_str(),
+        ]);
+    }
+    for segment in &record.segments {
+        searchable.extend([
+            segment.kind.as_str(),
+            segment.detail.as_str(),
+            segment.note.as_str(),
+        ]);
+    }
+    for treatment in &record.treatments {
+        searchable.extend([treatment.treatment.as_str(), treatment.note.as_str()]);
+    }
+    let haystack = searchable.join(" ").to_lowercase();
+    terms.iter().all(|term| haystack.contains(term))
+}
+
 pub fn now_iso8601() -> String {
     let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64).unwrap_or_default();
@@ -462,5 +499,26 @@ mod tests {
         child.lineage.as_mut().unwrap().parent_media_id = "missing-parent".to_owned();
         assert!(validate_catalog(&[parent.clone(), child]).unwrap_err().contains("parent"));
         assert!(validate_catalog(&[parent.clone(), parent]).unwrap_err().contains("mediaId dupliqué"));
+    }
+
+    #[test]
+    fn search_matches_case_insensitive_terms_across_provenance_fields() {
+        let now = "2026-10-01T00:00:00.000Z";
+        let mut item = record(
+            "capcut:scene-7".to_owned(),
+            "C:/Rush/scene-7.mp4".to_owned(),
+            "Plan rapproché".to_owned(),
+            "video",
+            "capcut",
+            now,
+        );
+        add_origin_segment(&mut item, "source-existante", "brut", now).unwrap();
+        item.segments[0].note = "à conserver pour la narration".to_owned();
+        add_treatment(&mut item, "voiceover-addition", now).unwrap();
+
+        assert!(matches_search(&item, "SCENE-7 narration"));
+        assert!(matches_search(&item, "voiceover-addition"));
+        assert!(matches_search(&item, "  "));
+        assert!(!matches_search(&item, "scene-7 introuvable"));
     }
 }

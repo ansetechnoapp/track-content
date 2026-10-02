@@ -35,6 +35,35 @@
 - Mise à jour après l’audit complet du dépôt du 1 octobre : la version courante de `cargo test --manifest-path native/track-content-desktop/Cargo.toml` observe 46/46 tests Rust. Le décompte courant est 46; les références précédentes à 47 décrivent une exécution antérieure et ne sont pas le résultat actuel.
 - Le dernier audit a aussi exécuté 4 tests Node propres au runner Frame Animation et une suite ciblée de 90 tests Node réussis, 1 ignoré; typecheck, ESLint ciblé et `scripts:doctor` réussissent.
 
+## Mise à jour du 1 octobre 2026 — insertion native append-only
+
+### Faits observés
+
+- La demande native et les règles projet courantes exigent l’ajout d’une nouvelle piste au brouillon CapCut exact lié, en conservant toutes les pistes déjà présentes. L’ancien parcours de copie, décrit plus haut, n’est donc pas le contrat du runner Desktop.
+- L’insertion doit fonctionner sans dépendre du serveur web. Les timelines synchronisées et `draft_meta_info.json` sont les fichiers qui changent; les MP4 générés sont copiés dans un sous-dossier propre à l’opération, dans le brouillon lié.
+- Le précontrôle de l’espace basé sur la copie complète surestimait les besoins de cette action append-only.
+
+### Résolution appliquée
+
+- Le runner natif appelle l’insertion avec `targetMode: "append-current"`, transmet la liaison exacte `projectId` / `draftId` et un nom de piste, et n’offre plus de reliaison vers une copie. Le service web conserve son mode historique par défaut.
+- Un journal transactionnel sous le dossier de données Desktop sauvegarde avec SHA-256 les timelines et métadonnées. Après copie des médias et écriture, le service revérifie le titre, le draftId, l’ajout à la fin, l’identité de toutes les anciennes pistes et les miroirs; il valide la transaction seulement après le reçu natif. Une erreur déclenche une restauration. Les transactions en attente sont restaurées à la reprise; une transaction validée nettoie son journal.
+- Le précontrôle estime désormais les sauvegardes des fichiers CapCut et les médias de sortie, y compris les volumes concernés.
+- La fenêtre Desktop présente l’action « Ajouter au brouillon lié », le nom de piste et le résultat/audit exact.
+
+### Prévention à conserver
+
+- Ne jamais modifier ou remplacer une piste existante pendant cette insertion; toute nouvelle sortie doit être une piste supplémentaire du draft explicitement lié.
+- Exiger CapCut fermé, bail `capcut-write`, confirmation Desktop récente et liaison exacte avant l’écriture. Garder le verrou jusqu’à la vérification des miroirs et à la validation du reçu.
+- Conserver les copies de médias et sauvegardes dans la transaction; restaurer les timelines, métadonnées et sous-dossier produit lors d’un échec ou d’une reprise interrompue.
+- Les tests CapCut restent limités aux fixtures synthétiques. Le paquet r8 précède les sources actuelles et ne valide pas ce changement.
+
+### Validation réalisée
+
+- `pnpm exec node --test tests/capcut-frame-animation-native-runner.test.mjs`: 6/6 tests réussis.
+- `pnpm exec node --test tests/capcut-frame-animation-append-integration.test.mjs`: 1/1 réussite sur profil temporaire, avec vidéo synthétique, capture 30 images, rendu, ajout dans le même draft, piste originale identique, métadonnées inscrites et trois miroirs identiques. La fixture utilise l’encodeur MPEG-4 disponible; le binaire FFmpeg fourni ne contient pas `libx264`.
+- Les tests génériques de transaction vérifient restauration, récupération après interruption, validation et rejet de chemins hors projet. Aucun brouillon CapCut réel n’a été modifié.
+- `cargo test --manifest-path native/track-content-desktop/Cargo.toml --jobs 4`: 102 tests réussis, 1 ignoré, après les changements d’interface. L’assembleur et le smoke test du paquet restent à relancer pour les sources et la liste de fichiers actuelles; r8 est antérieur à cette insertion.
+
 ## Limites restantes
 
 - Aucun rendu réel ni insertion sur copie de brouillon CapCut n’a été exécuté pour ce portage.

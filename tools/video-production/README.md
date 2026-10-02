@@ -4,6 +4,12 @@ Ce guide accélère l’assemblage de clips locaux dans CapCut. Les animations, 
 
 Le catalogue global, les raccourcis et les règles d’ajout de commandes se trouvent dans [`scripts/README.md`](../../scripts/README.md). Après lecture des consignes, lancer `pnpm run scripts:preflight` pour auditer les liaisons Studio / CapCut et vérifier les outils vidéo avant la préparation.
 
+## Synchronisation d’une narration Edge TTS dans CapCut Desktop
+
+Dans le module **Voix**, produire puis sélectionner la narration Edge TTS complète, choisir son décalage et préparer le précontrôle. L’action vérifie le lien exact entre projet Desktop et brouillon CapCut, les titres identiques, la révision, les empreintes du MP3 et de son rapport, CapCut fermé, les miroirs de timeline, FFmpeg et l’espace disque.
+
+Après validation du précontrôle, l’application écrit une nouvelle piste audio et une piste texte mot par mot dans le brouillon CapCut actuellement lié, sous `Track Content/Voice Sync/<operation-id>/`. Elle ajoute uniquement les matériaux de cette opération, conserve les pistes déjà présentes, sauvegarde d’abord les timelines et métadonnées, puis audite les miroirs. La GUI demande l’approbation de l’écriture et le scheduler réserve le verrou `capcut-write`. Le rapport est consultable dans le module Voix et dans l’historique des opérations.
+
 ## Parcours rapide
 
 1. Lire `AGENTS.md`, `project/AGENTS.md`, `project/Index.md`, `memory/index.md` et la mémoire vidéo correspondante.
@@ -72,6 +78,20 @@ pnpm run capcut:frame-animation -- run capcut.frame-animation-inspect --project-
 
 Le précontrôle est sans rendu et prend les mêmes identifiants plus `mediaIds` (tableau JSON), `mode`, `captureDensity`, `captureCount`, `duration`, `audio`, `templateJson` et `targetAction` (`capture`, `render` ou `insert`). Le rendu reçoit `sessionId`, `outputTitle` et `templateJson`; l’insertion reçoit `renderId`, le titre exact de la copie, `insertAt` (`end` ou `manual`) et `insertTime`. Les champs et formats sont validés par le registre partagé; aucune option de shell arbitraire n’est admise.
 
+## Comparaison A/B dans le brouillon CapCut lié
+
+Le module natif Comparaison prépare et exporte son manifeste JSON. Pour écrire, il exige ensuite un brouillon lié portant exactement le titre du projet Desktop, CapCut fermé et des sources vidéo/audio déjà référencées dans ce brouillon; cette insertion n’importe aucun média externe. Les pistes A/B, textes et audio de comparaison sont ajoutés après la durée courante, les pistes existantes et les matériaux vidéo sont comparés avant/après, et les timelines ainsi que les métadonnées modifiées sont sauvegardées par la transaction CapCut commune.
+
+Depuis le terminal des agents, précontrôler le manifeste exporté depuis l’interface Desktop, puis demander l’action allowlistée qui nécessite la confirmation Desktop :
+
+```powershell
+pnpm run capcut:comparison -- plan capcut.comparison-append-preflight --input projectId=00000008 --input draftId=ID_DU_BROUILLON --input 'projectTitle=Titre exact' --input 'requestPath=C:\Users\kevin\AppData\Local\TrackContent\Desktop\artifacts\comparison\CLE_PROJET\comparison-UUID\manifest.json' --input 'trackTitle=COMPARAISON'
+pnpm run capcut:comparison -- run capcut.comparison-append-preflight --project-id 00000008 --input projectId=00000008 --input draftId=ID_DU_BROUILLON --input 'projectTitle=Titre exact' --input 'requestPath=C:\Users\kevin\AppData\Local\TrackContent\Desktop\artifacts\comparison\CLE_PROJET\comparison-UUID\manifest.json' --input 'trackTitle=COMPARAISON'
+pnpm run capcut:comparison -- plan capcut.comparison-append --input projectId=00000008 --input draftId=ID_DU_BROUILLON --input 'projectTitle=Titre exact' --input 'requestPath=C:\Users\kevin\AppData\Local\TrackContent\Desktop\artifacts\comparison\CLE_PROJET\comparison-UUID\manifest.json' --input 'trackTitle=COMPARAISON'
+```
+
+Le précontrôle refuse les chemins de manifeste hors du dossier d’artefacts du `projectId`, les sources absentes du brouillon, les miroirs divergents, un canevas qui n’est pas déjà vertical 9:16 et toute divergence `projectId`/`draftId`/titre. Après le plan d’insertion, exécuter `pnpm run capcut:comparison -- run capcut.comparison-append --project-id 00000008 --input ...` depuis l’orchestrateur d’agents Desktop; son approbation et le verrou partagé `capcut-write` restent obligatoires.
+
 Les captures, rendus MP4 et rapports sont placés sous `%LOCALAPPDATA%\TrackContent\Desktop`, inscrits comme artefacts avec empreinte SHA-256 et consultables dans la GUI. Le précontrôle d’insertion mesure le brouillon source et les MP4 à copier puis compare l’espace requis au volume CapCut. Capture, rendu et insertion demandent une confirmation récente dans Desktop. L’insertion exige CapCut fermé, crée une copie du brouillon lié et vérifie que la source reste intacte et que ses miroirs sont cohérents. Les contrôles automatisés du contrat et des paramètres ne remplacent pas encore un essai sur copie réelle, le contrôle de reprise après redémarrage ni l’installateur final.
 
 ## Compilation rapide dans Track Content Desktop
@@ -93,6 +113,8 @@ Le précontrôle et l’action de création utilisent les mêmes entrées, avec 
 Le module **Texte dynamique** garde son brouillon et ses six templates dans SQLite par projet. Le rendu Remotion est exposé par `video.dynamic-text-preflight` et `video.dynamic-text-render` dans le registre allowlisté; l’interface native crée elle-même le JSON v1 dans `%LOCALAPPDATA%\TrackContent\Desktop\agent-inputs`, ce qui lie la demande au projet actif. Le précontrôle vérifie les champs, les versions locales de Remotion, FFmpeg et l’espace de destination sans lancer Chromium ni écrire de fichier résultat.
 
 Dans Desktop, choisir **Précontrôler le rendu**, puis **Préparer le rendu** après un précontrôle positif. L’aperçu encode en 540 × 960; le rendu final en 1080 × 1920, tous deux à 30 i/s. Le rendu exige la confirmation dans Desktop et prend le bail partagé `heavy-render` (estimation de 4 096 Mio, 3 threads); le moteur Remotion reprend le bail parent au lieu d’en réserver un second. Il vérifie de nouveau les entrées et l’espace au démarrage, puis le module vérifie la taille et l’empreinte SHA-256 avant d’inscrire atomiquement l’opération et le MP4 dans la bibliothèque du projet. Les estimations de disque et de ressources ne sont pas des mesures de pics.
+
+Le workspace natif **Motion · templates vidéo** lit son catalogue de 123 templates depuis `native/track-content-desktop/resources/motion-template-catalog.v1.json`, généré depuis `app/domain/motion-template-catalog.ts` par `pnpm run desktop:sync-motion-catalog`. Il sépare les templates classiques des chaînes multi-outils et affiche leurs paramètres d’automatisation et les étapes de pipeline. Le storyboard permet d’ajouter, retirer et réordonner les images en mode « Images fournies », d’enregistrer une copie vérifiée des médias, de copier ou enregistrer les recettes et manifestes, et de rendre une prévisualisation MP4 540p ou le rendu final 1080p. Les brouillons, emplacements, légendes, fichiers image/audio/vidéo et manifestes restent liés au `projectId` actif. Les scripts allowlistés `video.motion-template-preflight` et `video.motion-template-render` vérifient le catalogue, les empreintes des médias, Remotion/FFmpeg/Chromium, la destination et l’espace disque; le rendu 540p/1080p passe par le scheduler partagé et réclame une confirmation Desktop. Le serveur média de boucle locale n’est démarré que pendant le précontrôle/rendu. Cette branche ne remplace pas encore les rendus WebM spécialisés des 53 animations historiques ni le contrôle CapCut depuis le même écran.
 
 Le précontrôle sans rendu peut aussi être demandé depuis le terminal avec un JSON v1 présent dans `agent-inputs` :
 
@@ -294,6 +316,7 @@ Leçons de la première production (à réutiliser) :
 - Pour ajouter une étape commune, l’ajouter à `package.json`, à `tools/agent-script-registry.mjs` et à ce guide.
 - Avant plusieurs tâches simultanées, consulter le budget avec `pnpm run scripts:resources`. L’ordonnanceur partagé estime la RAM et les threads CPU, garde par défaut 8192 Mio libres pour le système et met les rendus en file quand ce plancher ne peut pas être préservé.
 - Déclarer `resources: { profile, memoryMiB, cpuThreads, locks }` pour un nouveau rendu du registre. Un script vidéo lancé directement doit prendre un bail dans `tools/resource-scheduler.mjs`, transmettre l’environnement du bail à ses processus enfants et limiter explicitement les threads si l’outil le permet.
+- `resourceLeaseEnvironment()` transmet aussi le dossier canonique de l’ordonnanceur. `registerResourceProcess(pid)` inscrit les enfants sur le bail actif ou hérité; un bail absent du disque ou invalide fait échouer cette inscription. `verifyResourceLease(resources)` vérifie le budget et les verrous réellement enregistrés avant le calcul; un JSON d’environnement seul ne prouve pas la réservation.
 - Les besoins RAM déclarés sont des estimations d’admission; aucun profil de pic mémoire n’a encore été mesuré sur les productions complètes. Réduire ou augmenter les estimations après profilage comparatif, sans annoncer un pic réel avant mesure.
 - Ne jamais écrire directement dans les JSON CapCut avec un script ad hoc; étendre l’exporteur protégé et mettre à jour ses consignes si un cas d’usage réutilisable manque.
 - Ne jamais utiliser le navigateur. Piloter les outils avec des scripts, API et CLI déjà installés.
@@ -301,6 +324,8 @@ Leçons de la première production (à réutiliser) :
 ## HyperFrames dans Track Content Desktop
 
 Le module Desktop expose les commandes allowlistées `hyperframes.preflight` et `hyperframes.render`, avec les entrées fermées `projectId` et `quality` (`preview` ou `final`). Le rendu exige l’approbation dans la GUI, un bail partagé `heavy-render`, la composition locale et les dépendances embarquées. Le runner ne lance jamais `pnpm dlx`, ne télécharge pas Chrome et ne contacte aucun service cloud.
+
+Les résultats du module utilisent les actions partagées Desktop : lecteur MP4/WebM intégré, lecture/copie des rapports limitée à 4 Mio avec SHA-256 et export par blocs sans écrasement, exécutés en arrière-plan. L’historique du module affiche toutes les opérations du projet actif; une durée sans horodatage mesuré reste inconnue.
 
 La GUI peut copier une requête agent v1 prête à planifier. Les contrats sont [`hyperframes-request.v1.schema.json`](../../native/track-content-desktop/schemas/hyperframes-request.v1.schema.json) et [`hyperframes-response.v1.schema.json`](../../native/track-content-desktop/schemas/hyperframes-response.v1.schema.json); ils conservent la version, le `projectId` et la qualité choisie.
 
@@ -328,7 +353,7 @@ Le module `audio` expose 13 actions natives : les neuf commandes de santé, insp
 
 Quand cette passerelle est appelée par Desktop, son registre de surveillance, ses exports et ses médias de run sont rangés dans `%LOCALAPPDATA%/TrackContent/Desktop/artifacts/audacity-pipeline`; le service web conserve `work/audacity-pipeline`.
 
-Dans la GUI, choisis l’action depuis le registre du module Audio. Après `audacity.projects`, copie le chemin et l’empreinte affichés pour renseigner l’inspection ou le préflight, puis indique l’identifiant et le nom exacts de la piste avant la liaison. L’alias `pnpm run audacity:desktop -- show audacity.projects` affiche le contrat CLI. `watch-start` surveille la piste déjà liée et conserve le snapshot de départ; `watch-status` expose les runs; `run-files` liste les fichiers de prise, rapports, variantes et transcription avec chemin, taille et SHA-256. Depuis le résultat, ouvre un fichier dans l’application Windows associée, copie son chemin ou son contenu texte, ou enregistre une copie. Écoute le fichier audio avant `run-approve`, qui enregistre la variante choisie et les décisions audio/transcription dans l’opération SQLite. `capcut-preflight` vérifie à nouveau le `draftId` actuellement lié et les titres exacts; `capcut-apply` refait ses gardes et ajoute les pistes avec sauvegarde, audit des miroirs et restauration en cas d’échec. L’écoute comparative intégrée, la reprise après interruption et l’essai d’écriture sur une copie réelle restent à valider.
+Dans la GUI, choisis l’action depuis le registre du module Audio. Après `audacity.projects`, copie le chemin et l’empreinte affichés pour renseigner l’inspection ou le préflight, puis indique l’identifiant et le nom exacts de la piste avant la liaison. L’alias `pnpm run audacity:desktop -- show audacity.projects` affiche le contrat CLI. `watch-start` surveille la piste déjà liée et conserve le snapshot de départ; `watch-status` expose les runs; `run-files` liste les fichiers de prise, rapports, variantes et transcription avec chemin, taille et SHA-256. Depuis le résultat, ouvre un fichier dans l’application Windows associée, copie son chemin ou son contenu texte, ou enregistre une copie. Le workspace permet aussi d’écouter un fichier seul ou de comparer simultanément 2 à 4 fichiers audio admissibles du même run (32 Mio maximum par source, cache WAV combiné limité à 64 Mio). Écoute la variante avant `run-approve`, qui enregistre la variante choisie et les décisions audio/transcription dans l’opération SQLite. `capcut-preflight` vérifie à nouveau le `draftId` actuellement lié et les titres exacts; `capcut-apply` refait ses gardes et ajoute les pistes avec sauvegarde, audit des miroirs et restauration en cas d’échec. La validation du son réel, la reprise après interruption et l’essai d’écriture sur une copie réelle restent à faire.
 
 ## Vectorize dans Track Content Desktop
 

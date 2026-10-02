@@ -88,7 +88,7 @@ pub fn export_pose(root: &Path, pose_index: u8) -> Result<String, String> {
 /// Export into a new file, or reuse an existing file only when its bytes match.
 /// A conflicting user file is preserved and the resource is written under a
 /// SHA-256-suffixed name instead.
-fn write_immutable(root: &Path, filename: &str, contents: &[u8]) -> Result<String, String> {
+pub(crate) fn write_immutable(root: &Path, filename: &str, contents: &[u8]) -> Result<String, String> {
     fs::create_dir_all(root).map_err(|error| format!("Impossible de préparer l’export : {error}"))?;
     let preferred = root.join(filename);
     if write_new_or_match(&preferred, contents)? {

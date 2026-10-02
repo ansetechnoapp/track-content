@@ -3,7 +3,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-const PATCH_MARKER = "TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1";
+const FONT_PATCH_MARKER = "TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1";
+const AUTO_CHECK_PATCH_MARKER = "TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1";
 const packageRoot = process.argv[2] ? path.resolve(process.argv[2]) : "";
 if (!packageRoot || process.argv.length !== 3) {
   throw new Error("Usage: node patch-offline-fonts.mjs <hyperframes-package-root>");
@@ -21,23 +22,47 @@ const signature = "async function fetchGoogleFont(familyName, options, fontText)
 const signatureCount = original.split(signature).length - 1;
 if (signatureCount !== 1) throw new Error(`Le point d’insertion HyperFrames n’est plus unique (${signatureCount}); aucun fichier modifié.`);
 
-const signatureIndex = original.indexOf(signature);
-const afterSignature = original.slice(signatureIndex + signature.length, signatureIndex + signature.length + 220);
-const markerIndex = afterSignature.indexOf(PATCH_MARKER);
-if (markerIndex >= 0) {
-  if (!/^\r?\n[ \t]*\/\/ TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1\r?\n[ \t]*return \[\];/u.test(afterSignature)) {
-    throw new Error("Le marqueur de correctif HyperFrames existe à un emplacement inattendu.");
+let patched = original;
+const signatureIndex = patched.indexOf(signature);
+const afterSignature = patched.slice(signatureIndex + signature.length, signatureIndex + signature.length + 260);
+if (signatureIndex < 0) throw new Error("La fonction HyperFrames de téléchargement des polices est absente; aucun fichier modifié.");
+if (afterSignature.includes(FONT_PATCH_MARKER)) {
+  if (!new RegExp(`^\\r?\\n[ \\t]*// ${FONT_PATCH_MARKER}\\r?\\n[ \\t]*return \\[\\];`, "u").test(afterSignature)) {
+    throw new Error("Le marqueur de correctif des polices HyperFrames existe à un emplacement inattendu.");
   }
-  process.stdout.write(`HyperFrames 0.8.41 : correctif de polices hors ligne déjà appliqué.\n`);
-  process.exit(0);
+} else {
+  const insertion = /(async function fetchGoogleFont\(familyName, options, fontText\) \{\r?\n)([ \t]*)const slug = fontSlug\(familyName\);/gu;
+  const matches = [...patched.matchAll(insertion)];
+  if (matches.length !== 1) throw new Error(`La source HyperFrames a changé (${matches.length} point(s) d’insertion de police); aucun fichier modifié.`);
+  const newline = matches[0][1].endsWith("\r\n") ? "\r\n" : "\n";
+  patched = patched.replace(insertion, (_match, head, indent) =>
+    `${head}${indent}// ${FONT_PATCH_MARKER}${newline}${indent}return [];${newline}${indent}const slug = fontSlug(familyName);`);
 }
 
-const insertion = /(async function fetchGoogleFont\(familyName, options, fontText\) \{\r?\n)([ \t]*)const slug = fontSlug\(familyName\);/gu;
-const matches = [...original.matchAll(insertion)];
-if (matches.length !== 1) throw new Error(`La source HyperFrames a changé (${matches.length} point(s) d’insertion); aucun fichier modifié.`);
-const newline = matches[0][1].endsWith("\r\n") ? "\r\n" : "\n";
-const patched = original.replace(insertion, (_match, head, indent) =>
-  `${head}${indent}// ${PATCH_MARKER}${newline}${indent}return [];${newline}${indent}const slug = fontSlug(familyName);`);
-if (patched === original || !patched.includes(PATCH_MARKER)) throw new Error("Le correctif HyperFrames n’a pas été appliqué.");
+const autoChecksStart = "if (!isHelp && !hasJsonFlag && command !== \"upgrade\" && command !== \"events\" && command !== \"telemetry\" && command !== \"skills\") {";
+const autoChecksEnd = "var commandStart = Date.now();";
+const autoChecksStartCount = patched.split(autoChecksStart).length - 1;
+const autoChecksEndCount = patched.split(autoChecksEnd).length - 1;
+if (patched.includes(AUTO_CHECK_PATCH_MARKER)) {
+  if (autoChecksStartCount !== 0 || !patched.includes("// The Desktop package owns updates for its pinned HyperFrames runtime.")) {
+    throw new Error("Le marqueur de désactivation des vérifications réseau HyperFrames existe à un emplacement inattendu.");
+  }
+} else {
+  if (autoChecksStartCount !== 1 || autoChecksEndCount !== 1) {
+    throw new Error(`La source HyperFrames a changé (${autoChecksStartCount} bloc(s) d’auto-vérification, ${autoChecksEndCount} fin(s)); aucun fichier modifié.`);
+  }
+  const autoChecksIndex = patched.indexOf(autoChecksStart);
+  const autoChecksEndIndex = patched.indexOf(autoChecksEnd, autoChecksIndex);
+  if (autoChecksEndIndex <= autoChecksIndex) throw new Error("Le bloc d’auto-vérification HyperFrames est mal délimité; aucun fichier modifié.");
+  const autoChecksBlock = patched.slice(autoChecksIndex, autoChecksEndIndex);
+  for (const required of ["mod.checkForUpdate().catch(() => null)", "mod.checkSkillsForUpdate().catch(() => null)", "auto?.scheduleBackgroundInstall(result.latest, result.current)"]) {
+    if (!autoChecksBlock.includes(required)) throw new Error(`Le bloc d’auto-vérification HyperFrames a changé (${required} absent); aucun fichier modifié.`);
+  }
+  patched = `${patched.slice(0, autoChecksIndex)}// ${AUTO_CHECK_PATCH_MARKER}\n// The Desktop package owns updates for its pinned HyperFrames runtime.\n${patched.slice(autoChecksEndIndex)}`;
+}
+
+if (!patched.includes(FONT_PATCH_MARKER) || !patched.includes(AUTO_CHECK_PATCH_MARKER)) {
+  throw new Error("Les correctifs HyperFrames hors ligne n’ont pas tous été appliqués.");
+}
 await writeFile(cliPath, patched, "utf8");
-process.stdout.write(`HyperFrames 0.8.41 : téléchargements de polices distantes désactivés (${PATCH_MARKER}).\n`);
+process.stdout.write(`HyperFrames 0.8.41 : polices distantes et auto-vérifications réseau désactivées (${FONT_PATCH_MARKER}, ${AUTO_CHECK_PATCH_MARKER}).\n`);

@@ -30,6 +30,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+TOOLS_DIRECTORY = str(Path(__file__).resolve().parent)
+if TOOLS_DIRECTORY not in sys.path:
+    sys.path.insert(0, TOOLS_DIRECTORY)
+
 from capcut_adapters import AdapterDecision, default_registry, describe_registry
 
 

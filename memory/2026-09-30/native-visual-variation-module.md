@@ -44,3 +44,31 @@
 ## Limites
 
 Le watcher ne reste pas actif après fermeture de l’application et la GUI n’intègre pas encore de comparateur ni de lecteur vidéo. Le portage des 18 modules, la migration finale de `/tools`, le paquet autonome Windows, l’essai sur un compte sans dépôt et le flux complet de production ne sont pas terminés. L’ancien `/tools` reste disponible.
+
+## Mise à jour du 1 octobre 2026 — miroir natif append-only
+
+### Faits observés
+
+- Le parcours natif précédent réutilisait la copie du service web et demandait de relier une copie. Cela ne satisfaisait pas la règle actuelle du produit Desktop : garder le brouillon CapCut lié et ajouter la sortie sur une nouvelle piste sans changer les pistes existantes.
+- Un miroir visuel peut être représenté par une piste vidéo de premier plan qui réutilise les matériaux sélectionnés et leurs segments visibles, avec l’état horizontal demandé. Cette piste recouvre l’image source aux mêmes positions sans réécrire les segments originaux.
+
+### Résolution appliquée
+
+- Le runner natif appelle maintenant `applyHorizontalMirror` avec `targetMode: "append-current"`, transmet une autorisation qui relit le lien SQLite exact avant et après l’écriture, et renvoie le même `draftId` et titre dans le reçu.
+- Le service crée une piste `Track Content · Variation miroir · <signature>` avec les occurrences visibles sélectionnées. Le nom déterministe permet de reconnaître une sortie déjà appliquée. Une demande inverse produit une nouvelle piste corrective au-dessus, au lieu de modifier ou retirer une piste déjà existante.
+- Les pistes natives de variation sont exclues de l’inventaire de sources afin de ne pas les réutiliser comme média d’entrée lors d’une opération suivante.
+- Les timelines valides sont sauvegardées dans une transaction Desktop SHA-256, copiées de façon cohérente vers les miroirs, puis contrôlées pour l’identité du draft, la préservation exacte des pistes antérieures et le contenu de la nouvelle piste. Une erreur restaure les fichiers; le prochain run récupère toute transaction interrompue.
+- Le précontrôle réserve la taille de la sauvegarde sur Desktop et la taille des écritures temporaires sur le volume CapCut. La GUI native et son catalogue n’offrent plus de liaison de copie pour cette action. Le parcours web historique n’a pas été modifié dans cette tranche.
+
+### Prévention à conserver
+
+- Garder l’append natif explicitement séparé du mode copie du service historique. Ne pas changer automatiquement le lien Studio/CapCut.
+- Vérifier le bail `capcut-write`, CapCut fermé, l’identité unique projet/draft/titre, les pistes originales et les miroirs avant d’accepter un reçu.
+- Le miroir correctif est une piste additionnelle. Ne jamais supprimer, déplacer ou réécrire une piste antérieure, y compris une piste Track Content générée précédemment.
+- Les tests de cette tranche utilisent un profil CapCut temporaire; ne pas exécuter l’écriture sur un draft utilisateur comme test.
+
+### Validation réalisée
+
+- `pnpm exec node --test tests/capcut-visual-variation-native-runner.test.mjs tests/capcut-visual-variation-append-integration.test.mjs`: 5/5 réussis. Le test synthétique vérifie la création, l’idempotence, l’ajout d’une piste corrective, les miroirs identiques, l’état exact du lien SQLite et l’empreinte des artefacts.
+- `node --check` réussit sur le runner natif et le service. Aucune vidéo utilisateur n’a été modifiée.
+- `cargo test --manifest-path native/track-content-desktop/Cargo.toml --jobs 4`: 102 tests réussis, 1 ignoré après le retrait de l’ancien écran de liaison de copie. L’installateur actuel ne contient pas cette version.

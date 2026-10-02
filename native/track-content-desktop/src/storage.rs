@@ -63,14 +63,22 @@ impl Database {
     pub(crate) fn open_at(local_app_data: &std::path::Path) -> Result<Self, String> {
         let app_data_dir = local_app_data.join("TrackContent");
         let data_dir = app_data_dir.join("Desktop");
-        fs::create_dir_all(&data_dir)
-            .map_err(|error| format!("Impossible de créer le dossier de données Desktop : {error}"))?;
+        fs::create_dir_all(&data_dir).map_err(|error| {
+            format!("Impossible de créer le dossier de données Desktop : {error}")
+        })?;
 
         let database_path = data_dir.join("track-content.db");
-        let legacy_path = app_data_dir.join("NativePrototype").join("track-content.db");
+        let legacy_path = app_data_dir
+            .join("NativePrototype")
+            .join("track-content.db");
         if !database_path.exists() && legacy_path.is_file() {
-            let legacy = Connection::open_with_flags(&legacy_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(|error| format!("Impossible d’ouvrir la base du prototype en lecture seule : {error}"))?;
+            let legacy =
+                Connection::open_with_flags(&legacy_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .map_err(|error| {
+                        format!(
+                            "Impossible d’ouvrir la base du prototype en lecture seule : {error}"
+                        )
+                    })?;
             legacy.backup(rusqlite::MAIN_DB, &database_path, None)
                 .map_err(|error| format!("Impossible de copier la base du prototype vers Desktop; la source a été conservée : {error}"))?;
         }
@@ -232,7 +240,9 @@ impl Database {
     pub fn save_plan(&mut self, plan: &RunPlan) -> Result<(), String> {
         let plan_json = serde_json::to_string_pretty(plan)
             .map_err(|error| format!("Impossible de sérialiser le plan : {error}"))?;
-        let transaction = self.connection.transaction()
+        let transaction = self
+            .connection
+            .transaction()
             .map_err(|error| format!("Impossible de démarrer la transaction SQLite : {error}"))?;
 
         transaction.execute(
@@ -241,25 +251,32 @@ impl Database {
             params![plan.run_id, plan.project_title, plan.recipe_id, plan.recipe_version, plan.status, plan.created_at_ms, plan.worker_pid.map(i64::from), plan_json],
         ).map_err(|error| format!("Impossible d’enregistrer le plan : {error}"))?;
         for task in &plan.tasks {
-            let task_json = serde_json::to_string(task)
-                .map_err(|error| format!("Impossible de sérialiser la tâche {} : {error}", task.id))?;
+            let task_json = serde_json::to_string(task).map_err(|error| {
+                format!("Impossible de sérialiser la tâche {} : {error}", task.id)
+            })?;
             transaction.execute(
                 "INSERT INTO tasks (run_id, task_id, sequence, status, task_json) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![plan.run_id, task.id, task.sequence, task.status, task_json],
             ).map_err(|error| format!("Impossible d’enregistrer la tâche {} : {error}", task.id))?;
         }
-        transaction.commit().map_err(|error| format!("Impossible de valider le plan enregistré : {error}"))
+        transaction
+            .commit()
+            .map_err(|error| format!("Impossible de valider le plan enregistré : {error}"))
     }
 
     /// Atomically claim a run so the desktop app and agent CLI cannot execute it twice.
     pub fn claim_run(&mut self, run_id: &str, worker_pid: u32) -> Result<RunPlan, String> {
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| format!("Impossible de réserver l’exécution : {error}"))?;
-        let (current_status, current_plan_json): (String, String) = transaction.query_row(
-            "SELECT status, plan_json FROM runs WHERE run_id = ?1",
-            [run_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
+        let (current_status, current_plan_json): (String, String) = transaction
+            .query_row(
+                "SELECT status, plan_json FROM runs WHERE run_id = ?1",
+                [run_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
         if current_status == "running_checks" {
             return Err(format!("Le plan {run_id} est déjà en cours d’exécution."));
         }
@@ -276,30 +293,49 @@ impl Database {
         if changed != 1 {
             return Err(format!("Le plan {run_id} est déjà en cours d’exécution."));
         }
-        transaction.commit().map_err(|error| format!("Impossible de confirmer la réservation : {error}"))
+        transaction
+            .commit()
+            .map_err(|error| format!("Impossible de confirmer la réservation : {error}"))
             .map(|()| plan)
     }
 
     pub fn save_progress(&mut self, plan: &RunPlan) -> Result<(), String> {
         let plan_json = serde_json::to_string_pretty(plan)
             .map_err(|error| format!("Impossible de sérialiser le plan : {error}"))?;
-        let transaction = self.connection.transaction()
+        let transaction = self
+            .connection
+            .transaction()
             .map_err(|error| format!("Impossible de démarrer la transaction SQLite : {error}"))?;
-        let changed = transaction.execute(
-            "UPDATE runs SET status = ?2, worker_pid = ?3, plan_json = ?4 WHERE run_id = ?1",
-            params![plan.run_id, plan.status, plan.worker_pid.map(i64::from), plan_json],
-        ).map_err(|error| format!("Impossible de mettre à jour le plan : {error}"))?;
-        if changed != 1 { return Err(format!("Le plan {} n’existe plus dans SQLite.", plan.run_id)); }
+        let changed = transaction
+            .execute(
+                "UPDATE runs SET status = ?2, worker_pid = ?3, plan_json = ?4 WHERE run_id = ?1",
+                params![
+                    plan.run_id,
+                    plan.status,
+                    plan.worker_pid.map(i64::from),
+                    plan_json
+                ],
+            )
+            .map_err(|error| format!("Impossible de mettre à jour le plan : {error}"))?;
+        if changed != 1 {
+            return Err(format!(
+                "Le plan {} n’existe plus dans SQLite.",
+                plan.run_id
+            ));
+        }
         for task in &plan.tasks {
-            let task_json = serde_json::to_string(task)
-                .map_err(|error| format!("Impossible de sérialiser la tâche {} : {error}", task.id))?;
+            let task_json = serde_json::to_string(task).map_err(|error| {
+                format!("Impossible de sérialiser la tâche {} : {error}", task.id)
+            })?;
             transaction.execute(
                 "INSERT INTO tasks (run_id, task_id, sequence, status, task_json) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(run_id, task_id) DO UPDATE SET sequence = excluded.sequence, status = excluded.status, task_json = excluded.task_json",
                 params![plan.run_id, task.id, task.sequence, task.status, task_json],
             ).map_err(|error| format!("Impossible de mettre à jour la tâche {} : {error}", task.id))?;
         }
-        transaction.commit().map_err(|error| format!("Impossible de valider la progression : {error}"))
+        transaction
+            .commit()
+            .map_err(|error| format!("Impossible de valider la progression : {error}"))
     }
 
     /// Atomically accept one validated agent result and refresh dependency states.
@@ -310,43 +346,73 @@ impl Database {
         contract: AgentOutputContract,
         result_json: &str,
     ) -> Result<RunPlan, String> {
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| format!("Impossible de réserver l’enregistrement du résultat : {error}"))?;
-        let (run_status, current_plan_json): (String, String) = transaction.query_row(
-            "SELECT status, plan_json FROM runs WHERE run_id = ?1",
-            [run_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                format!("Impossible de réserver l’enregistrement du résultat : {error}")
+            })?;
+        let (run_status, current_plan_json): (String, String) = transaction
+            .query_row(
+                "SELECT status, plan_json FROM runs WHERE run_id = ?1",
+                [run_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
         if run_status == "running_checks" {
-            return Err(format!("Le plan {run_id} exécute encore ses contrôles locaux."));
+            return Err(format!(
+                "Le plan {run_id} exécute encore ses contrôles locaux."
+            ));
         }
         let mut plan: RunPlan = serde_json::from_str(&current_plan_json)
             .map_err(|error| format!("Le plan {run_id} est illisible : {error}"))?;
         if plan.run_id != run_id {
             return Err("L’identifiant interne du plan ne correspond pas à la demande.".to_owned());
         }
-        let index = plan.tasks.iter().position(|task| task.id == task_id)
+        let index = plan
+            .tasks
+            .iter()
+            .position(|task| task.id == task_id)
             .ok_or_else(|| format!("Tâche inconnue dans le plan : {task_id}."))?;
         if plan.tasks[index].executor != ExecutorKind::AgentPlan {
             return Err(format!("La tâche {task_id} n’est pas une tâche agent."));
         }
         if plan.tasks[index].output_contract != Some(contract) {
-            return Err(format!("Le contrat de sortie ne correspond pas à la tâche {task_id}."));
+            return Err(format!(
+                "Le contrat de sortie ne correspond pas à la tâche {task_id}."
+            ));
         }
-        if matches!(plan.tasks[index].status.as_str(), "completed" | "failed" | "blocked_dependency") {
-            return Err(format!("La tâche {task_id} est terminée ou bloquée; le résultat ne peut pas être accepté."));
+        if matches!(
+            plan.tasks[index].status.as_str(),
+            "completed" | "failed" | "blocked_dependency"
+        ) {
+            return Err(format!(
+                "La tâche {task_id} est terminée ou bloquée; le résultat ne peut pas être accepté."
+            ));
         }
-        let unmet: Vec<String> = plan.tasks[index].depends_on.iter().filter(|dependency| {
-            !plan.tasks.iter().any(|task| task.id == **dependency && task.status == "completed")
-        }).cloned().collect();
+        let unmet: Vec<String> = plan.tasks[index]
+            .depends_on
+            .iter()
+            .filter(|dependency| {
+                !plan
+                    .tasks
+                    .iter()
+                    .any(|task| task.id == **dependency && task.status == "completed")
+            })
+            .cloned()
+            .collect();
         if !unmet.is_empty() {
-            return Err(format!("La tâche {task_id} attend encore ses dépendances : {}.", unmet.join(", ")));
+            return Err(format!(
+                "La tâche {task_id} attend encore ses dépendances : {}.",
+                unmet.join(", ")
+            ));
         }
 
         plan.tasks[index].status = "completed".to_owned();
         plan.tasks[index].result = Some(result_json.to_owned());
         plan.tasks[index].error = None;
-        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
             .unwrap_or_default();
         plan.tasks[index].finished_at_ms = Some(now_ms);
@@ -361,18 +427,23 @@ impl Database {
             params![plan.run_id, plan.status, plan_json],
         ).map_err(|error| format!("Impossible de mettre à jour le plan après le résultat : {error}"))?;
         if changed != 1 {
-            return Err(format!("Le plan {run_id} est en cours d’exécution ou n’existe plus."));
+            return Err(format!(
+                "Le plan {run_id} est en cours d’exécution ou n’existe plus."
+            ));
         }
         for task in &plan.tasks {
-            let task_json = serde_json::to_string(task)
-                .map_err(|error| format!("Impossible de sérialiser la tâche {} : {error}", task.id))?;
+            let task_json = serde_json::to_string(task).map_err(|error| {
+                format!("Impossible de sérialiser la tâche {} : {error}", task.id)
+            })?;
             transaction.execute(
                 "INSERT INTO tasks (run_id, task_id, sequence, status, task_json) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(run_id,task_id) DO UPDATE SET sequence=excluded.sequence,status=excluded.status,task_json=excluded.task_json",
                 params![plan.run_id, task.id, task.sequence, task.status, task_json],
             ).map_err(|error| format!("Impossible d’enregistrer la tâche {} : {error}", task.id))?;
         }
-        transaction.commit().map_err(|error| format!("Impossible de valider le résultat agent : {error}"))?;
+        transaction
+            .commit()
+            .map_err(|error| format!("Impossible de valider le résultat agent : {error}"))?;
         Ok(plan)
     }
 
@@ -392,43 +463,71 @@ impl Database {
             return Err("Ajoute une note courte pour expliquer le refus du plan.".to_owned());
         }
 
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| format!("Impossible de réserver la décision de revue : {error}"))?;
-        let (run_status, current_plan_json): (String, String) = transaction.query_row(
-            "SELECT status, plan_json FROM runs WHERE run_id = ?1",
-            [run_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
+        let (run_status, current_plan_json): (String, String) = transaction
+            .query_row(
+                "SELECT status, plan_json FROM runs WHERE run_id = ?1",
+                [run_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
         if run_status == "running_checks" {
-            return Err(format!("Le plan {run_id} exécute encore ses contrôles locaux."));
+            return Err(format!(
+                "Le plan {run_id} exécute encore ses contrôles locaux."
+            ));
         }
         let mut plan: RunPlan = serde_json::from_str(&current_plan_json)
             .map_err(|error| format!("Le plan {run_id} est illisible : {error}"))?;
         if plan.run_id != run_id {
             return Err("L’identifiant interne du plan ne correspond pas à la demande.".to_owned());
         }
-        let index = plan.tasks.iter().position(|task| task.id == task_id)
+        let index = plan
+            .tasks
+            .iter()
+            .position(|task| task.id == task_id)
             .ok_or_else(|| format!("Tâche inconnue dans le plan : {task_id}."))?;
         if plan.tasks[index].executor != ExecutorKind::HumanReview {
-            return Err(format!("La tâche {task_id} n’est pas une tâche de revue humaine."));
+            return Err(format!(
+                "La tâche {task_id} n’est pas une tâche de revue humaine."
+            ));
         }
         if plan.tasks[index].status != "awaiting_review" {
-            return Err(format!("La tâche {task_id} n’est pas prête pour une décision de revue."));
+            return Err(format!(
+                "La tâche {task_id} n’est pas prête pour une décision de revue."
+            ));
         }
-        let unmet: Vec<String> = plan.tasks[index].depends_on.iter().filter(|dependency| {
-            !plan.tasks.iter().any(|task| task.id == **dependency && task.status == "completed")
-        }).cloned().collect();
+        let unmet: Vec<String> = plan.tasks[index]
+            .depends_on
+            .iter()
+            .filter(|dependency| {
+                !plan
+                    .tasks
+                    .iter()
+                    .any(|task| task.id == **dependency && task.status == "completed")
+            })
+            .cloned()
+            .collect();
         if !unmet.is_empty() {
-            return Err(format!("La revue {task_id} attend encore ses dépendances : {}.", unmet.join(", ")));
+            return Err(format!(
+                "La revue {task_id} attend encore ses dépendances : {}.",
+                unmet.join(", ")
+            ));
         }
 
         plan.tasks[index].status = if approved { "completed" } else { "rejected" }.to_owned();
-        plan.tasks[index].result = Some(serde_json::to_string_pretty(&serde_json::json!({
-            "decision": if approved { "approved" } else { "rejected" },
-            "note": note,
-        })).map_err(|error| format!("Impossible de sérialiser la décision de revue : {error}"))?);
+        plan.tasks[index].result = Some(
+            serde_json::to_string_pretty(&serde_json::json!({
+                "decision": if approved { "approved" } else { "rejected" },
+                "note": note,
+            }))
+            .map_err(|error| format!("Impossible de sérialiser la décision de revue : {error}"))?,
+        );
         plan.tasks[index].error = None;
-        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
             .unwrap_or_default();
         plan.tasks[index].finished_at_ms = Some(now_ms);
@@ -441,34 +540,48 @@ impl Database {
             params![plan.run_id, plan.status, plan_json],
         ).map_err(|error| format!("Impossible d’enregistrer la décision de revue : {error}"))?;
         if changed != 1 {
-            return Err(format!("Le plan {run_id} est en cours d’exécution ou n’existe plus."));
+            return Err(format!(
+                "Le plan {run_id} est en cours d’exécution ou n’existe plus."
+            ));
         }
         for task in &plan.tasks {
-            let task_json = serde_json::to_string(task)
-                .map_err(|error| format!("Impossible de sérialiser la tâche {} : {error}", task.id))?;
+            let task_json = serde_json::to_string(task).map_err(|error| {
+                format!("Impossible de sérialiser la tâche {} : {error}", task.id)
+            })?;
             transaction.execute(
                 "INSERT INTO tasks (run_id, task_id, sequence, status, task_json) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(run_id,task_id) DO UPDATE SET sequence=excluded.sequence,status=excluded.status,task_json=excluded.task_json",
                 params![plan.run_id, task.id, task.sequence, task.status, task_json],
             ).map_err(|error| format!("Impossible de mettre à jour la tâche {} : {error}", task.id))?;
         }
-        transaction.commit().map_err(|error| format!("Impossible de confirmer la décision de revue : {error}"))?;
+        transaction
+            .commit()
+            .map_err(|error| format!("Impossible de confirmer la décision de revue : {error}"))?;
         Ok(plan)
     }
 
     pub fn load_plan(&self, run_id: &str) -> Result<RunPlan, String> {
-        let plan_json: String = self.connection.query_row(
-            "SELECT plan_json FROM runs WHERE run_id = ?1", [run_id], |row| row.get(0),
-        ).map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
-        serde_json::from_str(&plan_json).map_err(|error| format!("Le plan enregistré est illisible : {error}"))
+        let plan_json: String = self
+            .connection
+            .query_row(
+                "SELECT plan_json FROM runs WHERE run_id = ?1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
+        serde_json::from_str(&plan_json)
+            .map_err(|error| format!("Le plan enregistré est illisible : {error}"))
     }
 
     pub fn recover_interrupted(&mut self) -> Result<usize, String> {
         let running: Vec<(String, String, Option<i64>)> = {
             let mut statement = self.connection.prepare("SELECT run_id, plan_json, worker_pid FROM runs WHERE status = 'running_checks'")
                 .map_err(|error| format!("Impossible de rechercher les opérations interrompues : {error}"))?;
-            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-                .map_err(|error| format!("Impossible de lire les opérations interrompues : {error}"))?;
+            let rows = statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .map_err(|error| {
+                    format!("Impossible de lire les opérations interrompues : {error}")
+                })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(|error| format!("Une opération interrompue est illisible : {error}"))?
         };
@@ -477,12 +590,16 @@ impl Database {
             if let Some(pid) = worker_pid {
                 let pid = u32::try_from(pid)
                     .map_err(|_| format!("Le PID enregistré pour {run_id} est invalide."))?;
-                if process_is_running(pid)? { continue; }
+                if process_is_running(pid)? {
+                    continue;
+                }
             }
             let mut plan: RunPlan = serde_json::from_str(&plan_json)
                 .map_err(|error| format!("Le plan interrompu {run_id} est illisible : {error}"))?;
             for task in &mut plan.tasks {
-                if task.status == "running" { task.status = "interrupted".to_owned(); }
+                if task.status == "running" {
+                    task.status = "interrupted".to_owned();
+                }
             }
             plan.status = "interrupted".to_owned();
             plan.worker_pid = None;
@@ -496,10 +613,18 @@ impl Database {
         let mut statement = self.connection.prepare(
             "SELECT run_id, project_title, recipe_id, recipe_version, status, created_at_ms FROM runs ORDER BY created_at_ms DESC",
         ).map_err(|error| format!("Impossible de lire l’historique : {error}"))?;
-        let rows = statement.query_map([], |row| Ok(RunSummary {
-            run_id: row.get(0)?, project_title: row.get(1)?, recipe_id: row.get(2)?,
-            recipe_version: row.get(3)?, status: row.get(4)?, created_at_ms: row.get(5)?,
-        })).map_err(|error| format!("Impossible de parcourir l’historique : {error}"))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(RunSummary {
+                    run_id: row.get(0)?,
+                    project_title: row.get(1)?,
+                    recipe_id: row.get(2)?,
+                    recipe_version: row.get(3)?,
+                    status: row.get(4)?,
+                    created_at_ms: row.get(5)?,
+                })
+            })
+            .map_err(|error| format!("Impossible de parcourir l’historique : {error}"))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|error| format!("Une entrée de l’historique est illisible : {error}"))
     }
@@ -509,26 +634,48 @@ impl Database {
             "SELECT operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms
              FROM operations WHERE project_id=?1 ORDER BY created_at_ms DESC,operation_id",
         ).map_err(|error| format!("Impossible de préparer la liste des opérations : {error}"))?;
-        let rows = statement.query_map([project_id], |row| Ok((
-            row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?,
-            row.get::<_, String>(3)?, row.get::<_, String>(4)?, row.get::<_, String>(5)?,
-            row.get::<_, String>(6)?, row.get::<_, String>(7)?, row.get::<_, Option<String>>(8)?,
-            row.get::<_, i64>(9)?, row.get::<_, Option<i64>>(10)?, row.get::<_, Option<i64>>(11)?,
-            row.get::<_, Option<i64>>(12)?,
-        ))).map_err(|error| format!("Impossible de parcourir les opérations : {error}"))?;
-        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|error| format!("Une opération locale est illisible : {error}"))?;
-        rows.into_iter().map(|row| {
-            let operation_id = row.0.clone();
-            Ok(OperationRecord {
-                operation_id, project_id: row.1, draft_id: row.2, tool_id: row.3, status: row.4,
-                settings: parse_record_json(&row.5, "settings", &row.0)?,
-                inputs: parse_record_json(&row.6, "inputs", &row.0)?,
-                outputs: parse_record_json(&row.7, "outputs", &row.0)?,
-                error: row.8, created_at_ms: row.9, started_at_ms: row.10, completed_at_ms: row.11,
-                duration_ms: row.12,
+        let rows = statement
+            .query_map([project_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, i64>(9)?,
+                    row.get::<_, Option<i64>>(10)?,
+                    row.get::<_, Option<i64>>(11)?,
+                    row.get::<_, Option<i64>>(12)?,
+                ))
             })
-        }).collect()
+            .map_err(|error| format!("Impossible de parcourir les opérations : {error}"))?;
+        let rows = rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| format!("Une opération locale est illisible : {error}"))?;
+        rows.into_iter()
+            .map(|row| {
+                let operation_id = row.0.clone();
+                Ok(OperationRecord {
+                    operation_id,
+                    project_id: row.1,
+                    draft_id: row.2,
+                    tool_id: row.3,
+                    status: row.4,
+                    settings: parse_record_json(&row.5, "settings", &row.0)?,
+                    inputs: parse_record_json(&row.6, "inputs", &row.0)?,
+                    outputs: parse_record_json(&row.7, "outputs", &row.0)?,
+                    error: row.8,
+                    created_at_ms: row.9,
+                    started_at_ms: row.10,
+                    completed_at_ms: row.11,
+                    duration_ms: row.12,
+                })
+            })
+            .collect()
     }
 
     pub fn list_artifacts(&self, project_id: &str) -> Result<Vec<ArtifactRecord>, String> {
@@ -536,34 +683,64 @@ impl Database {
             "SELECT artifact_id,project_id,tool_id,kind,name,mime_type,storage_ref,sha256,prompt,metadata_json,created_at_ms,updated_at_ms
              FROM artifacts WHERE project_id=?1 ORDER BY updated_at_ms DESC,artifact_id",
         ).map_err(|error| format!("Impossible de préparer la liste des artefacts : {error}"))?;
-        let rows = statement.query_map([project_id], |row| Ok((
-            row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?, row.get::<_, String>(4)?, row.get::<_, String>(5)?,
-            row.get::<_, String>(6)?, row.get::<_, String>(7)?, row.get::<_, Option<String>>(8)?,
-            row.get::<_, String>(9)?, row.get::<_, i64>(10)?, row.get::<_, i64>(11)?,
-        ))).map_err(|error| format!("Impossible de parcourir les artefacts : {error}"))?;
-        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|error| format!("Un artefact local est illisible : {error}"))?;
-        rows.into_iter().map(|row| {
-            let artifact_id = row.0.clone();
-            Ok(ArtifactRecord {
-                artifact_id, project_id: row.1, tool_id: row.2, kind: row.3, name: row.4,
-                mime_type: row.5, storage_ref: row.6, sha256: row.7, prompt: row.8,
-                metadata: parse_record_json(&row.9, "metadata", &row.0)?,
-                created_at_ms: row.10, updated_at_ms: row.11,
+        let rows = statement
+            .query_map([project_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, i64>(10)?,
+                    row.get::<_, i64>(11)?,
+                ))
             })
-        }).collect()
+            .map_err(|error| format!("Impossible de parcourir les artefacts : {error}"))?;
+        let rows = rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| format!("Un artefact local est illisible : {error}"))?;
+        rows.into_iter()
+            .map(|row| {
+                let artifact_id = row.0.clone();
+                Ok(ArtifactRecord {
+                    artifact_id,
+                    project_id: row.1,
+                    tool_id: row.2,
+                    kind: row.3,
+                    name: row.4,
+                    mime_type: row.5,
+                    storage_ref: row.6,
+                    sha256: row.7,
+                    prompt: row.8,
+                    metadata: parse_record_json(&row.9, "metadata", &row.0)?,
+                    created_at_ms: row.10,
+                    updated_at_ms: row.11,
+                })
+            })
+            .collect()
     }
 
     pub fn save_operation_record(&mut self, operation: &OperationRecord) -> Result<(), String> {
-        let settings_json = serde_json::to_string(&operation.settings)
-            .map_err(|error| format!("Impossible de sérialiser les réglages de l’opération : {error}"))?;
-        let inputs_json = serde_json::to_string(&operation.inputs)
-            .map_err(|error| format!("Impossible de sérialiser les entrées de l’opération : {error}"))?;
-        let outputs_json = serde_json::to_string(&operation.outputs)
-            .map_err(|error| format!("Impossible de sérialiser les sorties de l’opération : {error}"))?;
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| format!("Impossible de réserver l’enregistrement de l’opération : {error}"))?;
+        let settings_json = serde_json::to_string(&operation.settings).map_err(|error| {
+            format!("Impossible de sérialiser les réglages de l’opération : {error}")
+        })?;
+        let inputs_json = serde_json::to_string(&operation.inputs).map_err(|error| {
+            format!("Impossible de sérialiser les entrées de l’opération : {error}")
+        })?;
+        let outputs_json = serde_json::to_string(&operation.outputs).map_err(|error| {
+            format!("Impossible de sérialiser les sorties de l’opération : {error}")
+        })?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                format!("Impossible de réserver l’enregistrement de l’opération : {error}")
+            })?;
         let changed = transaction.execute(
             "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
@@ -577,17 +754,36 @@ impl Database {
                 operation.started_at_ms, operation.completed_at_ms, operation.duration_ms],
         ).map_err(|error| format!("Impossible d’enregistrer l’opération {} : {error}", operation.operation_id))?;
         if changed != 1 {
-            return Err(format!("L’identifiant d’opération {} existe déjà pour un autre projet ou outil.", operation.operation_id));
+            return Err(format!(
+                "L’identifiant d’opération {} existe déjà pour un autre projet ou outil.",
+                operation.operation_id
+            ));
         }
-        transaction.commit().map_err(|error| format!("Impossible de valider l’opération {} : {error}", operation.operation_id))
+        transaction.commit().map_err(|error| {
+            format!(
+                "Impossible de valider l’opération {} : {error}",
+                operation.operation_id
+            )
+        })
     }
 
-    pub fn has_operation(&self, operation_id: &str, project_id: &str, tool_id: &str) -> Result<bool, String> {
-        let found: Option<i64> = self.connection.query_row(
-            "SELECT 1 FROM operations WHERE operation_id=?1 AND project_id=?2 AND tool_id=?3",
-            params![operation_id, project_id, tool_id],
-            |row| row.get(0),
-        ).optional().map_err(|error| format!("Impossible de vérifier l’opération {operation_id} : {error}"))?;
+    pub fn has_operation(
+        &self,
+        operation_id: &str,
+        project_id: &str,
+        tool_id: &str,
+    ) -> Result<bool, String> {
+        let found: Option<i64> = self
+            .connection
+            .query_row(
+                "SELECT 1 FROM operations WHERE operation_id=?1 AND project_id=?2 AND tool_id=?3",
+                params![operation_id, project_id, tool_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| {
+                format!("Impossible de vérifier l’opération {operation_id} : {error}")
+            })?;
         Ok(found.is_some())
     }
 
@@ -600,32 +796,66 @@ impl Database {
         exact_title: &str,
         decision: &OperationRecord,
     ) -> Result<(), String> {
-        if project_id.trim().is_empty() || expected_draft_id.trim().is_empty() || new_draft_id.trim().is_empty() {
-            return Err("projectId et les deux draftId sont obligatoires pour remplacer la liaison.".to_owned());
+        if project_id.trim().is_empty()
+            || expected_draft_id.trim().is_empty()
+            || new_draft_id.trim().is_empty()
+        {
+            return Err(
+                "projectId et les deux draftId sont obligatoires pour remplacer la liaison."
+                    .to_owned(),
+            );
         }
-        if expected_draft_id == new_draft_id { return Err("La copie doit posséder un draftId distinct de la source.".to_owned()); }
+        if expected_draft_id == new_draft_id {
+            return Err("La copie doit posséder un draftId distinct de la source.".to_owned());
+        }
         if exact_title.trim().is_empty() || exact_title != exact_title.trim() {
             return Err("Le titre exact de la liaison est invalide.".to_owned());
         }
-        if decision.project_id != project_id || decision.tool_id != "visual-variation" || decision.status != "completed" {
+        if decision.project_id != project_id
+            || decision.tool_id != "visual-variation"
+            || decision.status != "completed"
+        {
             return Err("La décision de liaison doit être une opération terminée du même projectId et module.".to_owned());
         }
         if decision.draft_id.as_deref() != Some(new_draft_id)
-            || decision.inputs.get("expectedDraftId").and_then(serde_json::Value::as_str) != Some(expected_draft_id)
-            || decision.inputs.get("newDraftId").and_then(serde_json::Value::as_str) != Some(new_draft_id)
-            || decision.inputs.get("exactTitle").and_then(serde_json::Value::as_str) != Some(exact_title)
-            || decision.settings.get("explicitDesktopConfirmation").and_then(serde_json::Value::as_bool) != Some(true)
+            || decision
+                .inputs
+                .get("expectedDraftId")
+                .and_then(serde_json::Value::as_str)
+                != Some(expected_draft_id)
+            || decision
+                .inputs
+                .get("newDraftId")
+                .and_then(serde_json::Value::as_str)
+                != Some(new_draft_id)
+            || decision
+                .inputs
+                .get("exactTitle")
+                .and_then(serde_json::Value::as_str)
+                != Some(exact_title)
+            || decision
+                .settings
+                .get("explicitDesktopConfirmation")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
         {
             return Err("Le journal doit contenir la confirmation GUI, les deux draftId et le titre exact de cette liaison.".to_owned());
         }
-        let settings_json = serde_json::to_string(&decision.settings)
-            .map_err(|error| format!("Impossible de sérialiser les réglages de la décision : {error}"))?;
-        let inputs_json = serde_json::to_string(&decision.inputs)
-            .map_err(|error| format!("Impossible de sérialiser les entrées de la décision : {error}"))?;
-        let outputs_json = serde_json::to_string(&decision.outputs)
-            .map_err(|error| format!("Impossible de sérialiser les sorties de la décision : {error}"))?;
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| format!("Impossible de réserver le remplacement de liaison : {error}"))?;
+        let settings_json = serde_json::to_string(&decision.settings).map_err(|error| {
+            format!("Impossible de sérialiser les réglages de la décision : {error}")
+        })?;
+        let inputs_json = serde_json::to_string(&decision.inputs).map_err(|error| {
+            format!("Impossible de sérialiser les entrées de la décision : {error}")
+        })?;
+        let outputs_json = serde_json::to_string(&decision.outputs).map_err(|error| {
+            format!("Impossible de sérialiser les sorties de la décision : {error}")
+        })?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                format!("Impossible de réserver le remplacement de liaison : {error}")
+            })?;
         let current: Option<(String, String, String, String)> = transaction.query_row(
             "SELECT p.title,l.draft_id,l.studio_title,l.capcut_title
              FROM projects p JOIN capcut_links l ON l.project_id=p.project_id WHERE p.project_id=?1",
@@ -637,21 +867,37 @@ impl Database {
         if linked_draft != expected_draft_id {
             return Err("La liaison a changé depuis la création de la copie; aucun remplacement n’a été effectué.".to_owned());
         }
-        if project_title != exact_title || studio_title != exact_title || capcut_title != exact_title {
+        if project_title != exact_title
+            || studio_title != exact_title
+            || capcut_title != exact_title
+        {
             return Err("La copie ne porte pas le titre Studio/CapCut exact du projet.".to_owned());
         }
-        let used_by_another_project: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM capcut_links WHERE draft_id=?1 AND project_id<>?2)",
-            params![new_draft_id, project_id], |row| row.get(0),
-        ).map_err(|error| format!("Impossible de vérifier l’unicité du draftId de copie : {error}"))?;
-        if used_by_another_project { return Err("Ce draftId CapCut est déjà lié à un autre projet.".to_owned()); }
-        let linked_at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64).unwrap_or_default();
+        let used_by_another_project: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM capcut_links WHERE draft_id=?1 AND project_id<>?2)",
+                params![new_draft_id, project_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| {
+                format!("Impossible de vérifier l’unicité du draftId de copie : {error}")
+            })?;
+        if used_by_another_project {
+            return Err("Ce draftId CapCut est déjà lié à un autre projet.".to_owned());
+        }
+        let linked_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+            .unwrap_or_default();
         let changed = transaction.execute(
             "UPDATE capcut_links SET draft_id=?2,linked_at_ms=?3 WHERE project_id=?1 AND draft_id=?4 AND studio_title=?5 AND capcut_title=?5",
             params![project_id, new_draft_id, linked_at_ms, expected_draft_id, exact_title],
         ).map_err(|error| format!("Impossible de lier la copie CapCut : {error}"))?;
-        if changed != 1 { return Err("La liaison CapCut n’a pas pu être remplacée de façon atomique.".to_owned()); }
+        if changed != 1 {
+            return Err(
+                "La liaison CapCut n’a pas pu être remplacée de façon atomique.".to_owned(),
+            );
+        }
         let changed = transaction.execute(
             "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
@@ -663,15 +909,24 @@ impl Database {
                 settings_json, inputs_json, outputs_json, decision.error, decision.created_at_ms,
                 decision.started_at_ms, decision.completed_at_ms, decision.duration_ms],
         ).map_err(|error| format!("La liaison a été préparée mais la décision ne peut pas être enregistrée : {error}"))?;
-        if changed != 1 { return Err("L’identifiant de décision existe pour un autre projet ou outil; la liaison reste inchangée.".to_owned()); }
-        transaction.commit().map_err(|error| format!("Impossible de valider ensemble la liaison et sa décision : {error}"))
+        if changed != 1 {
+            return Err("L’identifiant de décision existe pour un autre projet ou outil; la liaison reste inchangée.".to_owned());
+        }
+        transaction.commit().map_err(|error| {
+            format!("Impossible de valider ensemble la liaison et sa décision : {error}")
+        })
     }
 
     pub fn save_artifact(&mut self, artifact: &ArtifactRecord) -> Result<(), String> {
-        let metadata_json = serde_json::to_string(&artifact.metadata)
-            .map_err(|error| format!("Impossible de sérialiser les métadonnées de l’artefact : {error}"))?;
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| format!("Impossible de réserver l’enregistrement de l’artefact : {error}"))?;
+        let metadata_json = serde_json::to_string(&artifact.metadata).map_err(|error| {
+            format!("Impossible de sérialiser les métadonnées de l’artefact : {error}")
+        })?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                format!("Impossible de réserver l’enregistrement de l’artefact : {error}")
+            })?;
         let changed = transaction.execute(
             "INSERT INTO artifacts(artifact_id,project_id,tool_id,kind,name,mime_type,storage_ref,sha256,prompt,metadata_json,created_at_ms,updated_at_ms)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
@@ -685,9 +940,17 @@ impl Database {
                 artifact.created_at_ms, artifact.updated_at_ms],
         ).map_err(|error| format!("Impossible d’enregistrer l’artefact {} : {error}", artifact.artifact_id))?;
         if changed != 1 {
-            return Err(format!("L’identifiant d’artefact {} existe déjà avec un projet ou un contenu différent.", artifact.artifact_id));
+            return Err(format!(
+                "L’identifiant d’artefact {} existe déjà avec un projet ou un contenu différent.",
+                artifact.artifact_id
+            ));
         }
-        transaction.commit().map_err(|error| format!("Impossible de valider l’artefact {} : {error}", artifact.artifact_id))
+        transaction.commit().map_err(|error| {
+            format!(
+                "Impossible de valider l’artefact {} : {error}",
+                artifact.artifact_id
+            )
+        })
     }
 
     pub fn save_operation_and_artifact(
@@ -703,17 +966,28 @@ impl Database {
         operation: &OperationRecord,
         artifacts: &[ArtifactRecord],
     ) -> Result<(), String> {
-        if artifacts.is_empty() { return Err("Au moins un artefact est nécessaire pour enregistrer l’opération.".to_owned()); }
-        if artifacts.iter().any(|artifact| operation.project_id != artifact.project_id || operation.tool_id != artifact.tool_id) {
+        if artifacts.is_empty() {
+            return Err(
+                "Au moins un artefact est nécessaire pour enregistrer l’opération.".to_owned(),
+            );
+        }
+        if artifacts.iter().any(|artifact| {
+            operation.project_id != artifact.project_id || operation.tool_id != artifact.tool_id
+        }) {
             return Err("L’opération et tous ses artefacts doivent partager le même projet et le même outil.".to_owned());
         }
-        let settings_json = serde_json::to_string(&operation.settings)
-            .map_err(|error| format!("Impossible de sérialiser les réglages de l’opération : {error}"))?;
-        let inputs_json = serde_json::to_string(&operation.inputs)
-            .map_err(|error| format!("Impossible de sérialiser les entrées de l’opération : {error}"))?;
-        let outputs_json = serde_json::to_string(&operation.outputs)
-            .map_err(|error| format!("Impossible de sérialiser les sorties de l’opération : {error}"))?;
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)
+        let settings_json = serde_json::to_string(&operation.settings).map_err(|error| {
+            format!("Impossible de sérialiser les réglages de l’opération : {error}")
+        })?;
+        let inputs_json = serde_json::to_string(&operation.inputs).map_err(|error| {
+            format!("Impossible de sérialiser les entrées de l’opération : {error}")
+        })?;
+        let outputs_json = serde_json::to_string(&operation.outputs).map_err(|error| {
+            format!("Impossible de sérialiser les sorties de l’opération : {error}")
+        })?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| format!("Impossible de réserver le résultat du module : {error}"))?;
         let operation_changed = transaction.execute(
             "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
@@ -728,11 +1002,18 @@ impl Database {
                 operation.started_at_ms, operation.completed_at_ms, operation.duration_ms],
         ).map_err(|error| format!("Impossible d’enregistrer l’opération {} : {error}", operation.operation_id))?;
         if operation_changed != 1 {
-            return Err(format!("L’identifiant d’opération {} existe déjà pour un autre projet ou outil.", operation.operation_id));
+            return Err(format!(
+                "L’identifiant d’opération {} existe déjà pour un autre projet ou outil.",
+                operation.operation_id
+            ));
         }
         for artifact in artifacts {
-            let metadata_json = serde_json::to_string(&artifact.metadata)
-                .map_err(|error| format!("Impossible de sérialiser les métadonnées de l’artefact {} : {error}", artifact.artifact_id))?;
+            let metadata_json = serde_json::to_string(&artifact.metadata).map_err(|error| {
+                format!(
+                    "Impossible de sérialiser les métadonnées de l’artefact {} : {error}",
+                    artifact.artifact_id
+                )
+            })?;
             let artifact_changed = transaction.execute(
                 "INSERT INTO artifacts(artifact_id,project_id,tool_id,kind,name,mime_type,storage_ref,sha256,prompt,metadata_json,created_at_ms,updated_at_ms)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
@@ -746,45 +1027,274 @@ impl Database {
                     artifact.created_at_ms, artifact.updated_at_ms],
             ).map_err(|error| format!("Impossible d’enregistrer l’artefact {} : {error}", artifact.artifact_id))?;
             if artifact_changed != 1 {
-                return Err(format!("L’identifiant d’artefact {} existe déjà avec un contenu différent.", artifact.artifact_id));
+                return Err(format!(
+                    "L’identifiant d’artefact {} existe déjà avec un contenu différent.",
+                    artifact.artifact_id
+                ));
             }
         }
-        transaction.commit().map_err(|error| format!("Impossible de valider le résultat de l’opération {} : {error}", operation.operation_id))
+        transaction.commit().map_err(|error| {
+            format!(
+                "Impossible de valider le résultat de l’opération {} : {error}",
+                operation.operation_id
+            )
+        })
     }
 
     pub fn list_projects(&self) -> Result<Vec<NativeProjectSummary>, String> {
-        let mut statement = self.connection.prepare(
-            "SELECT p.project_id,p.title,p.current_revision,p.source,l.draft_id,l.capcut_title
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT p.project_id,p.title,p.current_revision,p.source,l.draft_id,l.capcut_title
              FROM projects p LEFT JOIN capcut_links l ON l.project_id=p.project_id
              WHERE p.archived_at_ms IS NULL ORDER BY p.updated_at_ms DESC,p.project_id",
-        ).map_err(|error| format!("Impossible de lire la bibliothèque native : {error}"))?;
-        let rows = statement.query_map([], |row| Ok(NativeProjectSummary {
-            project_id: row.get(0)?, title: row.get(1)?, current_revision: row.get(2)?,
-            source: row.get(3)?, draft_id: row.get(4)?, capcut_title: row.get(5)?,
-        })).map_err(|error| format!("Impossible de parcourir les projets natifs : {error}"))?;
+            )
+            .map_err(|error| format!("Impossible de lire la bibliothèque native : {error}"))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(NativeProjectSummary {
+                    project_id: row.get(0)?,
+                    title: row.get(1)?,
+                    current_revision: row.get(2)?,
+                    source: row.get(3)?,
+                    draft_id: row.get(4)?,
+                    capcut_title: row.get(5)?,
+                })
+            })
+            .map_err(|error| format!("Impossible de parcourir les projets natifs : {error}"))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|error| format!("Une entrée projet locale est illisible : {error}"))
+    }
+
+    /// Persist a new Desktop production project and its exact CapCut link in
+    /// one transaction. Repeating the same request is safe after a dossier
+    /// write failed; conflicting titles or draft IDs are rejected.
+    pub fn create_native_project_with_capcut(
+        &mut self,
+        project_id: &str,
+        title: &str,
+        draft_id: &str,
+        capcut_title: &str,
+        content: &Value,
+        capcut_path: &str,
+        approval_id: &str,
+    ) -> Result<NativeProjectSummary, String> {
+        if project_id.trim().is_empty()
+            || project_id.len() > 150
+            || !project_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return Err(
+                "Le projectId natif doit contenir uniquement des lettres, chiffres ou tirets."
+                    .to_owned(),
+            );
+        }
+        if title.trim().is_empty() || title != title.trim() || title.chars().count() > 120 {
+            return Err("Le titre exact doit contenir de 1 à 120 caractères, sans espace au début ni à la fin.".to_owned());
+        }
+        if draft_id.trim().is_empty() || draft_id.len() > 160 || capcut_title != title {
+            return Err(
+                "La liaison exige un draftId CapCut et un titre strictement identique au projet."
+                    .to_owned(),
+            );
+        }
+        if content.get("projectId").and_then(Value::as_str) != Some(project_id)
+            || content.get("title").and_then(Value::as_str) != Some(title)
+        {
+            return Err(
+                "Le document initial ne correspond pas au projectId et au titre exacts.".to_owned(),
+            );
+        }
+        let links = content
+            .get("capcutDrafts")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "Le document initial doit déclarer sa liaison CapCut.".to_owned())?;
+        if links.len() != 1
+            || links[0].get("draftId").and_then(Value::as_str) != Some(draft_id)
+            || links[0].get("label").and_then(Value::as_str) != Some(title)
+        {
+            return Err(
+                "Le document initial doit contenir l’unique draftId lié sous le titre exact."
+                    .to_owned(),
+            );
+        }
+        if approval_id.trim().is_empty() {
+            return Err(
+                "La création d’un projet exige une approbation explicite enregistrée dans Desktop."
+                    .to_owned(),
+            );
+        }
+
+        let content_json = serde_json::to_string(content)
+            .map_err(|error| format!("Impossible de sérialiser le projet initial : {error}"))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+            .unwrap_or_default();
+        let operation_id = format!("project-create-{project_id}");
+        let operation = OperationRecord {
+            operation_id: operation_id.clone(),
+            project_id: project_id.to_owned(),
+            draft_id: Some(draft_id.to_owned()),
+            tool_id: "dossiers".to_owned(),
+            status: "completed".to_owned(),
+            settings: serde_json::json!({"action":"create-project-link","schema_version":1,"gui_approval_required":true}),
+            inputs: serde_json::json!({"title":title,"projectId":project_id,"draftId":draft_id,"capcutPath":capcut_path}),
+            outputs: serde_json::json!({"projectId":project_id,"draftId":draft_id,"human_approved_in_gui":true,"approvalId":approval_id}),
+            error: None,
+            created_at_ms: now,
+            started_at_ms: Some(now),
+            completed_at_ms: Some(now),
+            duration_ms: Some(0),
+        };
+        let settings_json =
+            serde_json::to_string(&operation.settings).map_err(|error| error.to_string())?;
+        let inputs_json =
+            serde_json::to_string(&operation.inputs).map_err(|error| error.to_string())?;
+        let outputs_json =
+            serde_json::to_string(&operation.outputs).map_err(|error| error.to_string())?;
+
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| format!("Impossible de réserver la création du projet : {error}"))?;
+        let existing: Option<(String, String, i64, Option<String>, Option<String>)> = transaction.query_row(
+            "SELECT p.title,p.source,p.current_revision,l.draft_id,l.capcut_title
+             FROM projects p LEFT JOIN capcut_links l ON l.project_id=p.project_id WHERE p.project_id=?1",
+            [project_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+        ).optional().map_err(|error| format!("Impossible de vérifier le projet déjà créé : {error}"))?;
+        if let Some((saved_title, source, revision, saved_draft, saved_capcut_title)) = existing {
+            if saved_title != title
+                || saved_draft.as_deref() != Some(draft_id)
+                || saved_capcut_title.as_deref() != Some(title)
+            {
+                return Err("Une création partielle existe sous le même projectId, mais son titre ou sa liaison diffère.".to_owned());
+            }
+            let saved_content: String = transaction.query_row(
+                "SELECT content_json FROM project_revisions WHERE project_id=?1 AND revision=?2",
+                params![project_id, revision], |row| row.get(0),
+            ).map_err(|error| format!("Impossible de vérifier la révision du projet créé : {error}"))?;
+            let saved_value: Value = serde_json::from_str(&saved_content).map_err(|error| {
+                format!("La révision initiale enregistrée est invalide : {error}")
+            })?;
+            let saved_links = saved_value.get("capcutDrafts").and_then(Value::as_array);
+            if source != "native"
+                || saved_value.get("projectId").and_then(Value::as_str) != Some(project_id)
+                || saved_value.get("title").and_then(Value::as_str) != Some(title)
+                || saved_links.is_none_or(|links| {
+                    links.len() != 1
+                        || links[0].get("draftId").and_then(Value::as_str) != Some(draft_id)
+                        || links[0].get("label").and_then(Value::as_str) != Some(title)
+                })
+            {
+                return Err("Le projectId existe déjà avec une version initiale ou une liaison différente; aucune donnée n’a été remplacée.".to_owned());
+            }
+            transaction.commit().map_err(|error| {
+                format!("Impossible de clôturer la reprise du projet : {error}")
+            })?;
+            return Ok(NativeProjectSummary {
+                project_id: project_id.to_owned(),
+                title: title.to_owned(),
+                current_revision: revision,
+                source,
+                draft_id: Some(draft_id.to_owned()),
+                capcut_title: Some(title.to_owned()),
+            });
+        }
+        let duplicate_title: Option<String> = transaction
+            .query_row(
+                "SELECT project_id FROM projects WHERE title=?1 LIMIT 1",
+                [title],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| {
+                format!("Impossible de vérifier l’unicité du titre exact : {error}")
+            })?;
+        if let Some(owner) = duplicate_title {
+            return Err(format!(
+                "Le titre exact existe déjà dans le projet {owner}; aucune nouvelle association ne sera créée."
+            ));
+        }
+        let draft_owner: Option<String> = transaction
+            .query_row(
+                "SELECT project_id FROM capcut_links WHERE draft_id=?1",
+                [draft_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| {
+                format!("Impossible de vérifier l’unicité du draftId CapCut : {error}")
+            })?;
+        if let Some(owner) = draft_owner {
+            return Err(format!(
+                "Le draftId CapCut {draft_id} est déjà lié au projet {owner}."
+            ));
+        }
+        transaction.execute(
+            "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?1,?2,1,'native',?3,?3)",
+            params![project_id,title,now],
+        ).map_err(|error| format!("Impossible de créer le projet Desktop : {error}"))?;
+        transaction.execute(
+            "INSERT INTO project_revisions(project_id,revision,title,content_json,source,source_fingerprint,created_at_ms) VALUES(?1,1,?2,?3,'native',NULL,?4)",
+            params![project_id,title,content_json,now],
+        ).map_err(|error| format!("Impossible d’enregistrer la première révision Desktop : {error}"))?;
+        transaction.execute(
+            "INSERT INTO capcut_links(project_id,draft_id,studio_title,capcut_title,linked_at_ms) VALUES(?1,?2,?3,?3,?4)",
+            params![project_id,draft_id,title,now],
+        ).map_err(|error| format!("Impossible d’enregistrer la liaison CapCut exacte : {error}"))?;
+        transaction.execute(
+            "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,NULL,?9,?10,?11,?12)",
+            params![operation.operation_id,operation.project_id,operation.draft_id,operation.tool_id,operation.status,settings_json,inputs_json,outputs_json,
+                operation.created_at_ms,operation.started_at_ms,operation.completed_at_ms,operation.duration_ms],
+        ).map_err(|error| format!("Le projet est préparé, mais son approbation n’a pas pu être enregistrée : {error}"))?;
+        transaction.commit().map_err(|error| {
+            format!("Impossible de valider ensemble projet, liaison et approbation : {error}")
+        })?;
+        Ok(NativeProjectSummary {
+            project_id: project_id.to_owned(),
+            title: title.to_owned(),
+            current_revision: 1,
+            source: "native".to_owned(),
+            draft_id: Some(draft_id.to_owned()),
+            capcut_title: Some(title.to_owned()),
+        })
     }
 
     /// Read the active immutable project revision, which remains the authority
     /// for native project metadata and its media catalogue.
     pub fn load_project_revision(&self, project_id: &str) -> Result<(i64, Value), String> {
-        let (revision, raw): (i64, String) = self.connection.query_row(
-            "SELECT p.current_revision,r.content_json FROM projects p
+        let (revision, raw): (i64, String) = self
+            .connection
+            .query_row(
+                "SELECT p.current_revision,r.content_json FROM projects p
              JOIN project_revisions r ON r.project_id=p.project_id AND r.revision=p.current_revision
              WHERE p.project_id=?1 AND p.archived_at_ms IS NULL",
-            [project_id], |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional().map_err(|error| format!("Impossible de lire la révision active du projet : {error}"))?
+                [project_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire la révision active du projet : {error}"))?
             .ok_or_else(|| format!("Le projet {project_id} n’a pas de révision active lisible."))?;
-        let content = serde_json::from_str(&raw)
-            .map_err(|error| format!("Le contenu de la révision {revision} du projet {project_id} est invalide : {error}"))?;
+        let content = serde_json::from_str(&raw).map_err(|error| {
+            format!(
+                "Le contenu de la révision {revision} du projet {project_id} est invalide : {error}"
+            )
+        })?;
         Ok((revision, content))
     }
 
     /// Save an edited project document as a new immutable revision. Optimistic
     /// revision checking prevents a stale desktop screen from overwriting a
     /// newer import or edit.
-    pub fn save_project_revision(&mut self, project_id: &str, expected_revision: i64, content: &Value) -> Result<i64, String> {
+    pub fn save_project_revision(
+        &mut self,
+        project_id: &str,
+        expected_revision: i64,
+        content: &Value,
+    ) -> Result<i64, String> {
         self.save_project_revision_inner(project_id, expected_revision, content, None)
     }
 
@@ -805,54 +1315,85 @@ impl Database {
         content: &Value,
         operation: Option<&OperationRecord>,
     ) -> Result<i64, String> {
-        let object = content.as_object().ok_or_else(|| "Le document du projet doit être un objet JSON.".to_owned())?;
+        let object = content
+            .as_object()
+            .ok_or_else(|| "Le document du projet doit être un objet JSON.".to_owned())?;
         if object.get("projectId").and_then(Value::as_str) != Some(project_id) {
             return Err("Le projectId du document ne correspond pas au projet actif.".to_owned());
         }
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| format!("Impossible de réserver l’enregistrement du projet : {error}"))?;
-        let current: Option<(String, i64, String, String)> = transaction.query_row(
-            "SELECT p.title,p.current_revision,p.source,r.content_json FROM projects p
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                format!("Impossible de réserver l’enregistrement du projet : {error}")
+            })?;
+        let current: Option<(String, i64, String, String)> = transaction
+            .query_row(
+                "SELECT p.title,p.current_revision,p.source,r.content_json FROM projects p
              JOIN project_revisions r ON r.project_id=p.project_id AND r.revision=p.current_revision
              WHERE p.project_id=?1 AND p.archived_at_ms IS NULL",
-            [project_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        ).optional().map_err(|error| format!("Impossible de vérifier la révision du projet : {error}"))?;
+                [project_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de vérifier la révision du projet : {error}"))?;
         let Some((title, current_revision, source, current_json)) = current else {
-            return Err(format!("Le projet {project_id} n’a pas de révision active."));
+            return Err(format!(
+                "Le projet {project_id} n’a pas de révision active."
+            ));
         };
         if current_revision != expected_revision {
-            return Err(format!("La révision a changé (attendue {expected_revision}, active {current_revision}); recharge le projet avant de sauvegarder."));
+            return Err(format!(
+                "La révision a changé (attendue {expected_revision}, active {current_revision}); recharge le projet avant de sauvegarder."
+            ));
         }
         if object.get("title").and_then(Value::as_str) != Some(title.as_str()) {
-            return Err("Le titre du document ne correspond pas au titre du projet actif.".to_owned());
+            return Err(
+                "Le titre du document ne correspond pas au titre du projet actif.".to_owned(),
+            );
         }
         if let Some(operation) = operation {
-            if operation.project_id != project_id || operation.tool_id != "media" || operation.status != "completed" {
+            if operation.project_id != project_id
+                || operation.tool_id != "media"
+                || operation.status != "completed"
+            {
                 return Err("L’opération de catalogue doit appartenir au même projet, au module media et être terminée.".to_owned());
             }
         }
         let current_value: Value = serde_json::from_str(&current_json)
             .map_err(|error| format!("La révision active ne peut pas être comparée : {error}"))?;
         if current_value == *content {
-            transaction.commit().map_err(|error| format!("Impossible de clôturer la vérification de révision : {error}"))?;
+            transaction.commit().map_err(|error| {
+                format!("Impossible de clôturer la vérification de révision : {error}")
+            })?;
             return Ok(current_revision);
         }
         let next_revision = current_revision + 1;
         let mut next_content = content.clone();
-        let next_object = next_content.as_object_mut().ok_or_else(|| "Le document du projet doit être un objet JSON.".to_owned())?;
+        let next_object = next_content
+            .as_object_mut()
+            .ok_or_else(|| "Le document du projet doit être un objet JSON.".to_owned())?;
         if let Some(value) = next_object.get("revision").and_then(Value::as_u64) {
             next_object.insert("revision".to_owned(), Value::from(value.saturating_add(1)));
         } else if let Some(value) = next_object.get("revision").and_then(Value::as_i64) {
             next_object.insert("revision".to_owned(), Value::from(value.saturating_add(1)));
         }
-        next_object.insert("updatedAt".to_owned(), Value::String(crate::media::now_iso8601()));
+        next_object.insert(
+            "updatedAt".to_owned(),
+            Value::String(crate::media::now_iso8601()),
+        );
         if let Some(media) = next_object.get("media").cloned() {
-            next_object.insert("classificationSummary".to_owned(), crate::media::project_classification_summary_json(&media));
+            next_object.insert(
+                "classificationSummary".to_owned(),
+                crate::media::project_classification_summary_json(&media),
+            );
         }
         let content_json = serde_json::to_string(&next_content)
             .map_err(|error| format!("Impossible de sérialiser le document du projet : {error}"))?;
-        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64).unwrap_or_default();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+            .unwrap_or_default();
         transaction.execute(
             "INSERT INTO project_revisions(project_id,revision,title,content_json,source,source_fingerprint,created_at_ms)
              VALUES(?1,?2,?3,?4,?5,NULL,?6)",
@@ -862,14 +1403,19 @@ impl Database {
             "UPDATE projects SET current_revision=?2,updated_at_ms=?3 WHERE project_id=?1 AND current_revision=?4 AND archived_at_ms IS NULL",
             params![project_id, next_revision, now_ms, expected_revision],
         ).map_err(|error| format!("Impossible d’activer la nouvelle révision du projet : {error}"))?;
-        if changed != 1 { return Err("La révision du projet a changé pendant la sauvegarde; aucune modification n’a été validée.".to_owned()); }
+        if changed != 1 {
+            return Err("La révision du projet a changé pendant la sauvegarde; aucune modification n’a été validée.".to_owned());
+        }
         if let Some(operation) = operation {
-            let settings_json = serde_json::to_string(&operation.settings)
-                .map_err(|error| format!("Impossible de sérialiser les réglages de classification : {error}"))?;
-            let inputs_json = serde_json::to_string(&operation.inputs)
-                .map_err(|error| format!("Impossible de sérialiser les entrées de classification : {error}"))?;
-            let outputs_json = serde_json::to_string(&operation.outputs)
-                .map_err(|error| format!("Impossible de sérialiser les sorties de classification : {error}"))?;
+            let settings_json = serde_json::to_string(&operation.settings).map_err(|error| {
+                format!("Impossible de sérialiser les réglages de classification : {error}")
+            })?;
+            let inputs_json = serde_json::to_string(&operation.inputs).map_err(|error| {
+                format!("Impossible de sérialiser les entrées de classification : {error}")
+            })?;
+            let outputs_json = serde_json::to_string(&operation.outputs).map_err(|error| {
+                format!("Impossible de sérialiser les sorties de classification : {error}")
+            })?;
             let inserted = transaction.execute(
                 "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
@@ -877,35 +1423,56 @@ impl Database {
                     settings_json, inputs_json, outputs_json, operation.error, operation.created_at_ms,
                     operation.started_at_ms, operation.completed_at_ms, operation.duration_ms],
             ).map_err(|error| format!("Impossible d’enregistrer l’opération avec la révision : {error}"))?;
-            if inserted != 1 { return Err("L’opération de classification n’a pas été enregistrée.".to_owned()); }
+            if inserted != 1 {
+                return Err("L’opération de classification n’a pas été enregistrée.".to_owned());
+            }
         }
-        transaction.commit().map_err(|error| format!("Impossible de valider la nouvelle révision : {error}"))?;
+        transaction
+            .commit()
+            .map_err(|error| format!("Impossible de valider la nouvelle révision : {error}"))?;
         Ok(next_revision)
     }
 
-    pub fn list_project_media_assets(&self, project_id: &str) -> Result<Vec<(String, String, String, String)>, String> {
+    pub fn list_project_media_assets(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<(String, String, String, String)>, String> {
         let mut statement = self.connection.prepare(
             "SELECT asset_id,name,kind,storage_ref FROM media_assets WHERE project_id=?1 ORDER BY created_at_ms,asset_id",
         ).map_err(|error| format!("Impossible de préparer le catalogue des médias natifs : {error}"))?;
-        let rows = statement.query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+        let rows = statement
+            .query_map([project_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
             .map_err(|error| format!("Impossible de lire les médias natifs : {error}"))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|error| format!("Une entrée de média natif est illisible : {error}"))
     }
 
     pub fn setting_text(&self, key: &str) -> Result<Option<String>, String> {
-        let value: Option<String> = self.connection.query_row(
-            "SELECT value_json FROM app_settings WHERE setting_key=?1", [key], |row| row.get(0),
-        ).optional().map_err(|error| format!("Impossible de lire le paramètre {key} : {error}"))?;
-        value.map(|json| serde_json::from_str::<String>(&json)
-            .map_err(|error| format!("Le paramètre {key} contient un texte invalide : {error}")))
+        let value: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE setting_key=?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire le paramètre {key} : {error}"))?;
+        value
+            .map(|json| {
+                serde_json::from_str::<String>(&json).map_err(|error| {
+                    format!("Le paramètre {key} contient un texte invalide : {error}")
+                })
+            })
             .transpose()
     }
 
     pub fn set_setting_text(&mut self, key: &str, value: &str) -> Result<(), String> {
         let json = serde_json::to_string(value)
             .map_err(|error| format!("Impossible de sérialiser le paramètre {key} : {error}"))?;
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
             .unwrap_or_default();
         self.connection.execute(
@@ -918,21 +1485,34 @@ impl Database {
 }
 
 fn parse_record_json(raw: &str, field: &str, record_id: &str) -> Result<Value, String> {
-    serde_json::from_str(raw)
-        .map_err(|error| format!("Le champ {field} de l’entrée {record_id} contient un JSON invalide : {error}"))
+    serde_json::from_str(raw).map_err(|error| {
+        format!("Le champ {field} de l’entrée {record_id} contient un JSON invalide : {error}")
+    })
 }
 
 fn refresh_agent_dependency_states(plan: &mut RunPlan) {
     for index in 0..plan.tasks.len() {
-        if matches!(plan.tasks[index].status.as_str(), "completed" | "failed" | "running" | "rejected") {
+        if matches!(
+            plan.tasks[index].status.as_str(),
+            "completed" | "failed" | "running" | "rejected"
+        ) {
             continue;
         }
         let dependency_failed = plan.tasks[index].depends_on.iter().any(|dependency| {
-            plan.tasks.iter().find(|task| task.id == *dependency)
-                .is_some_and(|task| matches!(task.status.as_str(), "failed" | "blocked_dependency" | "rejected"))
+            plan.tasks
+                .iter()
+                .find(|task| task.id == *dependency)
+                .is_some_and(|task| {
+                    matches!(
+                        task.status.as_str(),
+                        "failed" | "blocked_dependency" | "rejected"
+                    )
+                })
         });
         let dependencies_ready = plan.tasks[index].depends_on.iter().all(|dependency| {
-            plan.tasks.iter().find(|task| task.id == *dependency)
+            plan.tasks
+                .iter()
+                .find(|task| task.id == *dependency)
                 .is_some_and(|task| task.status == "completed")
         });
         plan.tasks[index].status = if dependency_failed {
@@ -943,26 +1523,52 @@ fn refresh_agent_dependency_states(plan: &mut RunPlan) {
             match plan.tasks[index].executor {
                 ExecutorKind::AgentPlan => "awaiting_agent".to_owned(),
                 ExecutorKind::HumanReview => "awaiting_review".to_owned(),
-                ExecutorKind::ReadOnlyTool if plan.tasks[index].local_operation.is_none() => "unsupported_local_task".to_owned(),
+                ExecutorKind::ReadOnlyTool if plan.tasks[index].local_operation.is_none() => {
+                    "unsupported_local_task".to_owned()
+                }
                 ExecutorKind::ReadOnlyTool => plan.tasks[index].status.clone(),
             }
         };
     }
-    plan.status = if plan.tasks.iter().any(|task| task.executor == ExecutorKind::HumanReview && task.status == "rejected") {
+    plan.status = if plan
+        .tasks
+        .iter()
+        .any(|task| task.executor == ExecutorKind::HumanReview && task.status == "rejected")
+    {
         "review_rejected".to_owned()
-    } else if plan.tasks.iter().any(|task| task.status == "failed" || task.status == "blocked_dependency") {
+    } else if plan
+        .tasks
+        .iter()
+        .any(|task| task.status == "failed" || task.status == "blocked_dependency")
+    {
         "checks_failed".to_owned()
-    } else if plan.tasks.iter().any(|task| task.executor == ExecutorKind::AgentPlan && task.status != "completed") {
+    } else if plan
+        .tasks
+        .iter()
+        .any(|task| task.executor == ExecutorKind::AgentPlan && task.status != "completed")
+    {
         "awaiting_agent".to_owned()
-    } else if plan.tasks.iter().any(|task| task.executor == ExecutorKind::HumanReview && task.status != "completed") {
+    } else if plan
+        .tasks
+        .iter()
+        .any(|task| task.executor == ExecutorKind::HumanReview && task.status != "completed")
+    {
         "awaiting_review".to_owned()
     } else if plan.tasks.iter().all(|task| task.status == "completed") {
-        if plan.tasks.iter().any(|task| task.executor == ExecutorKind::HumanReview) {
+        if plan
+            .tasks
+            .iter()
+            .any(|task| task.executor == ExecutorKind::HumanReview)
+        {
             "plan_approved".to_owned()
         } else {
             "completed".to_owned()
         }
-    } else if plan.tasks.iter().any(|task| task.local_operation.is_some() && task.status != "completed") {
+    } else if plan
+        .tasks
+        .iter()
+        .any(|task| task.local_operation.is_some() && task.status != "completed")
+    {
         "checks_completed".to_owned()
     } else {
         "plan_ready".to_owned()
@@ -971,21 +1577,28 @@ fn refresh_agent_dependency_states(plan: &mut RunPlan) {
 
 fn ensure_worker_pid_column(connection: &Connection) -> Result<(), String> {
     let has_worker_pid = {
-        let mut statement = connection.prepare("PRAGMA table_info(runs)")
+        let mut statement = connection
+            .prepare("PRAGMA table_info(runs)")
             .map_err(|error| format!("Impossible de vérifier le schéma local : {error}"))?;
-        let columns = statement.query_map([], |row| row.get::<_, String>(1))
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
             .map_err(|error| format!("Impossible de lire le schéma local : {error}"))?;
         let mut found = false;
         for column in columns {
-            if column.map_err(|error| format!("Nom de colonne SQLite invalide : {error}"))? == "worker_pid" {
+            if column.map_err(|error| format!("Nom de colonne SQLite invalide : {error}"))?
+                == "worker_pid"
+            {
                 found = true;
                 break;
             }
         }
         found
     };
-    if has_worker_pid { return Ok(()); }
-    connection.execute("ALTER TABLE runs ADD COLUMN worker_pid INTEGER", [])
+    if has_worker_pid {
+        return Ok(());
+    }
+    connection
+        .execute("ALTER TABLE runs ADD COLUMN worker_pid INTEGER", [])
         .map_err(|error| format!("Impossible de mettre à jour le schéma local : {error}"))?;
     Ok(())
 }
@@ -1026,7 +1639,8 @@ mod tests {
 
     #[test]
     fn copies_prototype_database_to_desktop_and_keeps_source() {
-        let root = std::env::temp_dir().join(format!("track-content-migration-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("track-content-migration-{}", uuid::Uuid::new_v4()));
         let legacy_dir = root.join("TrackContent").join("NativePrototype");
         fs::create_dir_all(&legacy_dir).unwrap();
         let legacy_path = legacy_dir.join("track-content.db");
@@ -1035,17 +1649,29 @@ mod tests {
         drop(source);
 
         let database = Database::open_at(&root).unwrap();
-        let marker: String = database.connection.query_row("SELECT value FROM migration_marker", [], |row| row.get(0)).unwrap();
+        let marker: String = database
+            .connection
+            .query_row("SELECT value FROM migration_marker", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(marker, "copied");
-        assert!(root.join("TrackContent").join("Desktop").join("track-content.db").is_file());
-        assert!(legacy_path.is_file(), "la base source doit rester présente après l’import");
+        assert!(
+            root.join("TrackContent")
+                .join("Desktop")
+                .join("track-content.db")
+                .is_file()
+        );
+        assert!(
+            legacy_path.is_file(),
+            "la base source doit rester présente après l’import"
+        );
         drop(database);
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn lists_operations_and_artifacts_by_project_with_structured_json() {
-        let root = std::env::temp_dir().join(format!("track-content-results-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("track-content-results-{}", uuid::Uuid::new_v4()));
         let database = Database::open_at(&root).unwrap();
         database.connection.execute(
             "INSERT INTO projects(project_id,title,created_at_ms,updated_at_ms) VALUES('project-a','Projet A',1,1)", [],
@@ -1074,17 +1700,27 @@ mod tests {
 
     #[test]
     fn saves_project_artifacts_idempotently_and_refuses_content_replacement() {
-        let root = std::env::temp_dir().join(format!("track-content-artifact-save-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!(
+            "track-content-artifact-save-{}",
+            uuid::Uuid::new_v4()
+        ));
         let mut database = Database::open_at(&root).unwrap();
         database.connection.execute(
             "INSERT INTO projects(project_id,title,created_at_ms,updated_at_ms) VALUES('project-a','Projet A',1,1)", [],
         ).unwrap();
         let artifact = ArtifactRecord {
-            artifact_id: "captures-abc".to_owned(), project_id: "project-a".to_owned(), tool_id: "captures".to_owned(),
-            kind: "report".to_owned(), name: "captures.json".to_owned(), mime_type: "application/json".to_owned(),
-            storage_ref: "C:/TrackContent/captures/report.json".to_owned(), sha256: "sha-report".to_owned(),
-            prompt: Some("Brief éditorial".to_owned()), metadata: serde_json::json!({"sheets": 2}),
-            created_at_ms: 10, updated_at_ms: 10,
+            artifact_id: "captures-abc".to_owned(),
+            project_id: "project-a".to_owned(),
+            tool_id: "captures".to_owned(),
+            kind: "report".to_owned(),
+            name: "captures.json".to_owned(),
+            mime_type: "application/json".to_owned(),
+            storage_ref: "C:/TrackContent/captures/report.json".to_owned(),
+            sha256: "sha-report".to_owned(),
+            prompt: Some("Brief éditorial".to_owned()),
+            metadata: serde_json::json!({"sheets": 2}),
+            created_at_ms: 10,
+            updated_at_ms: 10,
         };
         database.save_artifact(&artifact).unwrap();
         database.save_artifact(&artifact).unwrap();
@@ -1092,8 +1728,16 @@ mod tests {
 
         let mut replacement = artifact.clone();
         replacement.sha256 = "different-content".to_owned();
-        assert!(database.save_artifact(&replacement).unwrap_err().contains("contenu différent"));
-        assert_eq!(database.list_artifacts("project-a").unwrap()[0].sha256, "sha-report");
+        assert!(
+            database
+                .save_artifact(&replacement)
+                .unwrap_err()
+                .contains("contenu différent")
+        );
+        assert_eq!(
+            database.list_artifacts("project-a").unwrap()[0].sha256,
+            "sha-report"
+        );
 
         drop(database);
         fs::remove_dir_all(root).unwrap();
@@ -1101,28 +1745,59 @@ mod tests {
 
     #[test]
     fn saves_operation_and_artifact_as_one_project_scoped_transaction() {
-        let root = std::env::temp_dir().join(format!("track-content-operation-save-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!(
+            "track-content-operation-save-{}",
+            uuid::Uuid::new_v4()
+        ));
         let mut database = Database::open_at(&root).unwrap();
         database.connection.execute(
             "INSERT INTO projects(project_id,title,created_at_ms,updated_at_ms) VALUES('project-a','Projet A',1,1)", [],
         ).unwrap();
         let operation = OperationRecord {
-            operation_id: "capture-run-1".to_owned(), project_id: "project-a".to_owned(), draft_id: None,
-            tool_id: "captures".to_owned(), status: "completed".to_owned(), settings: serde_json::json!({"mode":"interval"}),
-            inputs: serde_json::json!({"fingerprint":"source-hash"}), outputs: serde_json::json!({"captureCount":3}),
-            error: None, created_at_ms: 10, started_at_ms: Some(11), completed_at_ms: Some(25), duration_ms: Some(14),
+            operation_id: "capture-run-1".to_owned(),
+            project_id: "project-a".to_owned(),
+            draft_id: None,
+            tool_id: "captures".to_owned(),
+            status: "completed".to_owned(),
+            settings: serde_json::json!({"mode":"interval"}),
+            inputs: serde_json::json!({"fingerprint":"source-hash"}),
+            outputs: serde_json::json!({"captureCount":3}),
+            error: None,
+            created_at_ms: 10,
+            started_at_ms: Some(11),
+            completed_at_ms: Some(25),
+            duration_ms: Some(14),
         };
         let artifact = ArtifactRecord {
-            artifact_id: "captures-report-1".to_owned(), project_id: "project-a".to_owned(), tool_id: "captures".to_owned(),
-            kind: "report".to_owned(), name: "captures.json".to_owned(), mime_type: "application/json".to_owned(),
-            storage_ref: "C:/TrackContent/captures/report.json".to_owned(), sha256: "sha-report".to_owned(),
-            prompt: Some("Brief éditorial".to_owned()), metadata: serde_json::json!({"sheets": 1}),
-            created_at_ms: 25, updated_at_ms: 25,
+            artifact_id: "captures-report-1".to_owned(),
+            project_id: "project-a".to_owned(),
+            tool_id: "captures".to_owned(),
+            kind: "report".to_owned(),
+            name: "captures.json".to_owned(),
+            mime_type: "application/json".to_owned(),
+            storage_ref: "C:/TrackContent/captures/report.json".to_owned(),
+            sha256: "sha-report".to_owned(),
+            prompt: Some("Brief éditorial".to_owned()),
+            metadata: serde_json::json!({"sheets": 1}),
+            created_at_ms: 25,
+            updated_at_ms: 25,
         };
-        database.save_operation_and_artifact(&operation, &artifact).unwrap();
-        database.save_operation_and_artifact(&operation, &artifact).unwrap();
-        assert!(database.has_operation("capture-run-1", "project-a", "captures").unwrap());
-        assert!(!database.has_operation("capture-run-1", "project-b", "captures").unwrap());
+        database
+            .save_operation_and_artifact(&operation, &artifact)
+            .unwrap();
+        database
+            .save_operation_and_artifact(&operation, &artifact)
+            .unwrap();
+        assert!(
+            database
+                .has_operation("capture-run-1", "project-a", "captures")
+                .unwrap()
+        );
+        assert!(
+            !database
+                .has_operation("capture-run-1", "project-b", "captures")
+                .unwrap()
+        );
         assert_eq!(database.list_operations("project-a").unwrap().len(), 1);
         assert_eq!(database.list_artifacts("project-a").unwrap().len(), 1);
 
@@ -1130,10 +1805,20 @@ mod tests {
         conflicting_artifact.sha256 = "replacement".to_owned();
         let mut changed_operation = operation.clone();
         changed_operation.outputs = serde_json::json!({"captureCount":200});
-        assert!(database.save_operation_and_artifact(&changed_operation, &conflicting_artifact).is_err());
+        assert!(
+            database
+                .save_operation_and_artifact(&changed_operation, &conflicting_artifact)
+                .is_err()
+        );
         let persisted = database.list_operations("project-a").unwrap();
-        assert_eq!(persisted[0].outputs["captureCount"], 3, "l’échec artefact doit annuler aussi la nouvelle sortie opération");
-        assert_eq!(database.list_artifacts("project-a").unwrap()[0].sha256, "sha-report");
+        assert_eq!(
+            persisted[0].outputs["captureCount"], 3,
+            "l’échec artefact doit annuler aussi la nouvelle sortie opération"
+        );
+        assert_eq!(
+            database.list_artifacts("project-a").unwrap()[0].sha256,
+            "sha-report"
+        );
 
         drop(database);
         fs::remove_dir_all(root).unwrap();
@@ -1141,34 +1826,79 @@ mod tests {
 
     #[test]
     fn saves_multiple_outputs_atomically_with_their_operation() {
-        let root = std::env::temp_dir().join(format!("track-content-batch-results-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!(
+            "track-content-batch-results-{}",
+            uuid::Uuid::new_v4()
+        ));
         let mut database = Database::open_at(&root).unwrap();
         database.connection.execute(
             "INSERT INTO projects(project_id,title,created_at_ms,updated_at_ms) VALUES('project-a','Projet A',1,1)", [],
         ).unwrap();
         let operation = OperationRecord {
-            operation_id: "dynamic-text-run-1".to_owned(), project_id: "project-a".to_owned(), draft_id: None,
-            tool_id: "dynamic-text".to_owned(), status: "completed".to_owned(), settings: serde_json::json!({"templateId":"clean-captions"}),
-            inputs: serde_json::json!({"text":"Bonjour"}), outputs: serde_json::json!({"artifacts":2}),
-            error: None, created_at_ms: 10, started_at_ms: Some(10), completed_at_ms: Some(10), duration_ms: Some(0),
+            operation_id: "dynamic-text-run-1".to_owned(),
+            project_id: "project-a".to_owned(),
+            draft_id: None,
+            tool_id: "dynamic-text".to_owned(),
+            status: "completed".to_owned(),
+            settings: serde_json::json!({"templateId":"clean-captions"}),
+            inputs: serde_json::json!({"text":"Bonjour"}),
+            outputs: serde_json::json!({"artifacts":2}),
+            error: None,
+            created_at_ms: 10,
+            started_at_ms: Some(10),
+            completed_at_ms: Some(10),
+            duration_ms: Some(0),
         };
         let artifact = |artifact_id: &str, kind: &str, sha256: &str| ArtifactRecord {
-            artifact_id: artifact_id.to_owned(), project_id: "project-a".to_owned(), tool_id: "dynamic-text".to_owned(),
-            kind: kind.to_owned(), name: format!("{kind}.txt"), mime_type: "text/plain".to_owned(),
-            storage_ref: format!("C:/TrackContent/{kind}.txt"), sha256: sha256.to_owned(), prompt: None,
-            metadata: serde_json::json!({"operationId":"dynamic-text-run-1"}), created_at_ms: 10, updated_at_ms: 10,
+            artifact_id: artifact_id.to_owned(),
+            project_id: "project-a".to_owned(),
+            tool_id: "dynamic-text".to_owned(),
+            kind: kind.to_owned(),
+            name: format!("{kind}.txt"),
+            mime_type: "text/plain".to_owned(),
+            storage_ref: format!("C:/TrackContent/{kind}.txt"),
+            sha256: sha256.to_owned(),
+            prompt: None,
+            metadata: serde_json::json!({"operationId":"dynamic-text-run-1"}),
+            created_at_ms: 10,
+            updated_at_ms: 10,
         };
-        let outputs = [artifact("dynamic-text-srt", "srt", "hash-srt"), artifact("dynamic-text-manifest", "manifest", "hash-manifest")];
-        database.save_operation_and_artifacts(&operation, &outputs).unwrap();
+        let outputs = [
+            artifact("dynamic-text-srt", "srt", "hash-srt"),
+            artifact("dynamic-text-manifest", "manifest", "hash-manifest"),
+        ];
+        database
+            .save_operation_and_artifacts(&operation, &outputs)
+            .unwrap();
         assert_eq!(database.list_operations("project-a").unwrap().len(), 1);
         assert_eq!(database.list_artifacts("project-a").unwrap().len(), 2);
 
-        database.save_artifact(&artifact("occupied-id", "manifest", "original-hash")).unwrap();
-        let failed_operation = OperationRecord { operation_id: "must-rollback".to_owned(), ..operation.clone() };
-        let conflicting_outputs = [artifact("must-rollback-output", "srt", "new-hash"), artifact("occupied-id", "manifest", "replacement-hash")];
-        assert!(database.save_operation_and_artifacts(&failed_operation, &conflicting_outputs).is_err());
-        assert_eq!(database.list_operations("project-a").unwrap().len(), 1, "l’opération doit être annulée avec le second artefact en conflit");
-        assert_eq!(database.list_artifacts("project-a").unwrap().len(), 3, "le premier artefact du lot doit aussi être annulé");
+        database
+            .save_artifact(&artifact("occupied-id", "manifest", "original-hash"))
+            .unwrap();
+        let failed_operation = OperationRecord {
+            operation_id: "must-rollback".to_owned(),
+            ..operation.clone()
+        };
+        let conflicting_outputs = [
+            artifact("must-rollback-output", "srt", "new-hash"),
+            artifact("occupied-id", "manifest", "replacement-hash"),
+        ];
+        assert!(
+            database
+                .save_operation_and_artifacts(&failed_operation, &conflicting_outputs)
+                .is_err()
+        );
+        assert_eq!(
+            database.list_operations("project-a").unwrap().len(),
+            1,
+            "l’opération doit être annulée avec le second artefact en conflit"
+        );
+        assert_eq!(
+            database.list_artifacts("project-a").unwrap().len(),
+            3,
+            "le premier artefact du lot doit aussi être annulé"
+        );
 
         drop(database);
         fs::remove_dir_all(root).unwrap();
@@ -1176,7 +1906,10 @@ mod tests {
 
     #[test]
     fn capcut_copy_link_and_human_decision_are_atomic_and_keep_one_to_one_titles() {
-        let root = std::env::temp_dir().join(format!("track-content-variation-link-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!(
+            "track-content-variation-link-{}",
+            uuid::Uuid::new_v4()
+        ));
         let mut database = Database::open_at(&root).unwrap();
         database.connection.execute(
             "INSERT INTO projects(project_id,title,created_at_ms,updated_at_ms) VALUES('project-a','Projet A',1,1),('project-b','Projet B',1,1)", [],
@@ -1185,24 +1918,85 @@ mod tests {
             "INSERT INTO capcut_links(project_id,draft_id,studio_title,capcut_title,linked_at_ms) VALUES('project-a','draft-original','Projet A','Projet A',1),('project-b','draft-taken','Projet B','Projet B',1)", [],
         ).unwrap();
         let decision = |operation_id: &str, draft_id: &str| OperationRecord {
-            operation_id: operation_id.to_owned(), project_id: "project-a".to_owned(), draft_id: Some(draft_id.to_owned()),
-            tool_id: "visual-variation".to_owned(), status: "completed".to_owned(),
+            operation_id: operation_id.to_owned(),
+            project_id: "project-a".to_owned(),
+            draft_id: Some(draft_id.to_owned()),
+            tool_id: "visual-variation".to_owned(),
+            status: "completed".to_owned(),
             settings: serde_json::json!({"explicitDesktopConfirmation": true}),
             inputs: serde_json::json!({"expectedDraftId":"draft-original","newDraftId":draft_id,"exactTitle":"Projet A"}),
-            outputs: serde_json::json!({"linkedDraftId":draft_id}), error: None,
-            created_at_ms: 10, started_at_ms: Some(10), completed_at_ms: Some(10), duration_ms: Some(0),
+            outputs: serde_json::json!({"linkedDraftId":draft_id}),
+            error: None,
+            created_at_ms: 10,
+            started_at_ms: Some(10),
+            completed_at_ms: Some(10),
+            duration_ms: Some(0),
         };
 
-        assert!(database.replace_capcut_link_with_decision("project-a", "draft-original", "draft-taken", "Projet A", &decision("decision-taken", "draft-taken")).is_err());
-        assert!(database.replace_capcut_link_with_decision("project-a", "draft-original", "draft-copy", "Projet A différent", &decision("decision-title", "draft-copy")).is_err());
-        assert!(database.replace_capcut_link_with_decision("project-a", "draft-stale", "draft-copy", "Projet A", &decision("decision-stale", "draft-copy")).is_err());
+        assert!(
+            database
+                .replace_capcut_link_with_decision(
+                    "project-a",
+                    "draft-original",
+                    "draft-taken",
+                    "Projet A",
+                    &decision("decision-taken", "draft-taken")
+                )
+                .is_err()
+        );
+        assert!(
+            database
+                .replace_capcut_link_with_decision(
+                    "project-a",
+                    "draft-original",
+                    "draft-copy",
+                    "Projet A différent",
+                    &decision("decision-title", "draft-copy")
+                )
+                .is_err()
+        );
+        assert!(
+            database
+                .replace_capcut_link_with_decision(
+                    "project-a",
+                    "draft-stale",
+                    "draft-copy",
+                    "Projet A",
+                    &decision("decision-stale", "draft-copy")
+                )
+                .is_err()
+        );
         let links_before = database.list_projects().unwrap();
-        assert_eq!(links_before.iter().find(|project| project.project_id == "project-a").unwrap().draft_id.as_deref(), Some("draft-original"));
+        assert_eq!(
+            links_before
+                .iter()
+                .find(|project| project.project_id == "project-a")
+                .unwrap()
+                .draft_id
+                .as_deref(),
+            Some("draft-original")
+        );
         assert_eq!(database.list_operations("project-a").unwrap().len(), 0);
 
-        database.replace_capcut_link_with_decision("project-a", "draft-original", "draft-copy", "Projet A", &decision("decision-good", "draft-copy")).unwrap();
+        database
+            .replace_capcut_link_with_decision(
+                "project-a",
+                "draft-original",
+                "draft-copy",
+                "Projet A",
+                &decision("decision-good", "draft-copy"),
+            )
+            .unwrap();
         let linked = database.list_projects().unwrap();
-        assert_eq!(linked.iter().find(|project| project.project_id == "project-a").unwrap().draft_id.as_deref(), Some("draft-copy"));
+        assert_eq!(
+            linked
+                .iter()
+                .find(|project| project.project_id == "project-a")
+                .unwrap()
+                .draft_id
+                .as_deref(),
+            Some("draft-copy")
+        );
         let decisions = database.list_operations("project-a").unwrap();
         assert_eq!(decisions.len(), 1);
         assert_eq!(decisions[0].inputs["newDraftId"], "draft-copy");
@@ -1213,7 +2007,10 @@ mod tests {
 
     #[test]
     fn project_media_edits_create_immutable_revisions_and_reject_stale_saves() {
-        let root = std::env::temp_dir().join(format!("track-content-media-revision-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!(
+            "track-content-media-revision-{}",
+            uuid::Uuid::new_v4()
+        ));
         let mut database = Database::open_at(&root).unwrap();
         database.connection.execute(
             "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES('project-a','Projet A',1,'d1',1,1)", [],
@@ -1228,30 +2025,172 @@ mod tests {
         assert_eq!(revision, 1);
         content["media"] = serde_json::json!([{"mediaId":"asset:one","sourceRef":"C:/one.png","label":"one.png","kind":"image","surface":"asset","classification":"unclassified","segments":[],"treatments":[],"addedAt":"now","updatedAt":"now"}]);
         let operation = OperationRecord {
-            operation_id: "media-save-1".to_owned(), project_id: "project-a".to_owned(), draft_id: None,
-            tool_id: "media".to_owned(), status: "completed".to_owned(), settings: serde_json::json!({"catalogVersion":4}),
-            inputs: serde_json::json!({"expectedRevision":1}), outputs: serde_json::json!({"revision":2}), error: None,
-            created_at_ms: 20, started_at_ms: Some(20), completed_at_ms: Some(20), duration_ms: Some(0),
+            operation_id: "media-save-1".to_owned(),
+            project_id: "project-a".to_owned(),
+            draft_id: None,
+            tool_id: "media".to_owned(),
+            status: "completed".to_owned(),
+            settings: serde_json::json!({"catalogVersion":4}),
+            inputs: serde_json::json!({"expectedRevision":1}),
+            outputs: serde_json::json!({"revision":2}),
+            error: None,
+            created_at_ms: 20,
+            started_at_ms: Some(20),
+            completed_at_ms: Some(20),
+            duration_ms: Some(0),
         };
-        assert_eq!(database.save_project_revision_and_operation("project-a", revision, &content, &operation).unwrap(), 2);
-        let (current_revision, current_content) = database.load_project_revision("project-a").unwrap();
-        assert_eq!(database.save_project_revision("project-a", current_revision, &current_content).unwrap(), 2, "une sauvegarde identique ne crée pas une révision vide");
+        assert_eq!(
+            database
+                .save_project_revision_and_operation("project-a", revision, &content, &operation)
+                .unwrap(),
+            2
+        );
+        let (current_revision, current_content) =
+            database.load_project_revision("project-a").unwrap();
+        assert_eq!(
+            database
+                .save_project_revision("project-a", current_revision, &current_content)
+                .unwrap(),
+            2,
+            "une sauvegarde identique ne crée pas une révision vide"
+        );
         let mut conflicting_content = content.clone();
         conflicting_content["media"][0]["label"] = serde_json::json!("remplacement.png");
-        assert!(database.save_project_revision_and_operation("project-a", 2, &conflicting_content, &operation).is_err(), "un conflit de journal doit échouer");
-        assert_eq!(database.load_project_revision("project-a").unwrap().0, 2, "la révision et l’opération doivent être annulées ensemble");
-        assert!(database.save_project_revision("project-a", 1, &content).unwrap_err().contains("révision a changé"));
+        assert!(
+            database
+                .save_project_revision_and_operation(
+                    "project-a",
+                    2,
+                    &conflicting_content,
+                    &operation
+                )
+                .is_err(),
+            "un conflit de journal doit échouer"
+        );
+        assert_eq!(
+            database.load_project_revision("project-a").unwrap().0,
+            2,
+            "la révision et l’opération doivent être annulées ensemble"
+        );
+        assert!(
+            database
+                .save_project_revision("project-a", 1, &content)
+                .unwrap_err()
+                .contains("révision a changé")
+        );
         assert_eq!(database.load_project_revision("project-a").unwrap().0, 2);
-        assert_eq!(database.list_operations("project-a").unwrap().iter().filter(|item| item.tool_id == "media").count(), 1);
+        assert_eq!(
+            database
+                .list_operations("project-a")
+                .unwrap()
+                .iter()
+                .filter(|item| item.tool_id == "media")
+                .count(),
+            1
+        );
         let (_, stored) = database.load_project_revision("project-a").unwrap();
-        assert_eq!(stored.pointer("/media/0/mediaId").and_then(Value::as_str), Some("asset:one"));
-        assert_eq!(stored.pointer("/classificationSummary/classification").and_then(Value::as_str), Some("unclassified"));
-        assert_eq!(stored.pointer("/classificationSummary/mediaCount").and_then(Value::as_u64), Some(1));
+        assert_eq!(
+            stored.pointer("/media/0/mediaId").and_then(Value::as_str),
+            Some("asset:one")
+        );
+        assert_eq!(
+            stored
+                .pointer("/classificationSummary/classification")
+                .and_then(Value::as_str),
+            Some("unclassified")
+        );
+        assert_eq!(
+            stored
+                .pointer("/classificationSummary/mediaCount")
+                .and_then(Value::as_u64),
+            Some(1)
+        );
         assert_eq!(stored.get("revision").and_then(Value::as_i64), Some(8));
-        assert!(stored.get("updatedAt").and_then(Value::as_str).is_some_and(|value| value.len() >= 20 && value.contains('T') && value.ends_with('Z')));
-        let count: i64 = database.connection.query_row("SELECT COUNT(*) FROM project_revisions WHERE project_id='project-a'", [], |row| row.get(0)).unwrap();
+        assert!(
+            stored
+                .get("updatedAt")
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.len() >= 20
+                    && value.contains('T')
+                    && value.ends_with('Z'))
+        );
+        let count: i64 = database
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM project_revisions WHERE project_id='project-a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(count, 2);
 
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn native_project_creation_links_capcut_atomically_and_resumes_without_replacing_revision() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-project-create-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut database = Database::open_at(&root).unwrap();
+        let content = serde_json::json!({
+            "schemaVersion": 5, "revision": 1, "projectId": "desktop-0123456789abcdef0123456789abcdef",
+            "title": "Projet exact", "capcutDrafts": [{"draftId":"draft-exact","label":"Projet exact","relation":"created"}],
+            "media": [], "classificationSummary": {"classification":"unclassified","mediaCount":0}
+        });
+        let saved = database
+            .create_native_project_with_capcut(
+                "desktop-0123456789abcdef0123456789abcdef",
+                "Projet exact",
+                "draft-exact",
+                "Projet exact",
+                &content,
+                r"C:\CapCut\Projet exact",
+                "approval-1",
+            )
+            .unwrap();
+        assert_eq!(saved.source, "native");
+        assert_eq!(saved.draft_id.as_deref(), Some("draft-exact"));
+        assert_eq!(database.list_projects().unwrap().len(), 1);
+        assert_eq!(
+            database.list_operations(&saved.project_id).unwrap().len(),
+            1
+        );
+
+        let mut replay = content.clone();
+        replay["updatedAt"] = serde_json::json!("later");
+        let same = database
+            .create_native_project_with_capcut(
+                "desktop-0123456789abcdef0123456789abcdef",
+                "Projet exact",
+                "draft-exact",
+                "Projet exact",
+                &replay,
+                r"C:\CapCut\Projet exact",
+                "approval-2",
+            )
+            .unwrap();
+        assert_eq!(same.current_revision, 1);
+        assert_eq!(
+            database.list_projects().unwrap().len(),
+            1,
+            "la reprise ne crée ni projet ni révision en double"
+        );
+
+        let duplicate_title = database.create_native_project_with_capcut("desktop-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Projet exact", "draft-other",
+            "Projet exact", &serde_json::json!({"projectId":"desktop-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"Projet exact","capcutDrafts":[{"draftId":"draft-other","label":"Projet exact"}]}),
+            r"C:\CapCut\Autre", "approval-3");
+        assert!(
+            duplicate_title
+                .unwrap_err()
+                .contains("titre exact existe déjà")
+        );
+        let duplicate_draft = database.create_native_project_with_capcut("desktop-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "Autre titre", "draft-exact",
+            "Autre titre", &serde_json::json!({"projectId":"desktop-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","title":"Autre titre","capcutDrafts":[{"draftId":"draft-exact","label":"Autre titre"}]}),
+            r"C:\CapCut\Autre", "approval-4");
+        assert!(duplicate_draft.unwrap_err().contains("déjà lié"));
         drop(database);
         fs::remove_dir_all(root).unwrap();
     }

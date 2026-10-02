@@ -5,16 +5,20 @@ import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import ffmpegStatic from "ffmpeg-static";
+import { parseFfmpegFilterNames } from "./ffmpeg-capabilities.mjs";
 import { capcutRunning } from "./capcut-control-service.mjs";
 import {
   applyHorizontalMirror,
+  commitVisualVariationAppend,
   createVisualVariationRender,
   getVisualVariationRender,
   inspectVisualVariationProject,
   readVisualVariationOutput,
+  rollbackVisualVariationAppend,
   selectVisualMedia,
+  timelineFiles,
 } from "./capcut-visual-variation-service.mjs";
-import { getResourceSchedulerStatus } from "./resource-scheduler.mjs";
+import { getResourceSchedulerStatus, withResourceLease } from "./resource-scheduler.mjs";
 
 const MAX_MEDIA_IDS = 500;
 const MAX_WAIT_MS = 30 * 60 * 1000;
@@ -128,25 +132,25 @@ function publicProjectReport(report) {
 }
 
 function ffmpegPath(env = process.env) {
-  const configured = String(env.FFMPEG_BIN || "").trim();
+  const configured = String(env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || env.FFMPEG_BIN || "").trim();
   return configured || ffmpegStatic || "ffmpeg";
 }
 
-function probeFfmpeg(executable) {
+export function probeFfmpeg(executable) {
   const version = spawnSync(executable, ["-hide_banner", "-version"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
   if (version.error || version.status !== 0) return { ready: false, reason: version.error?.message || "FFmpeg ne répond pas à -version." };
   const filters = spawnSync(executable, ["-hide_banner", "-filters"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
   if (filters.error || filters.status !== 0) return { ready: false, reason: filters.error?.message || "FFmpeg ne répond pas à -filters." };
-  const available = [...`${filters.stdout || ""}\n${filters.stderr || ""}`.matchAll(/^\s*[TSC.]{3}\s+([a-z0-9_]+)\s/mg)].map((match) => match[1]);
+  const available = parseFfmpegFilterNames(`${filters.stdout || ""}\n${filters.stderr || ""}`);
   const encoders = spawnSync(executable, ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
   if (encoders.error || encoders.status !== 0) return { ready: false, reason: encoders.error?.message || "FFmpeg ne répond pas à -encoders." };
   const encoderOutput = `${encoders.stdout || ""}\n${encoders.stderr || ""}`;
-  const encoder = /\blibx264\b/.test(encoderOutput) ? "libx264" : /\bmpeg4\b/.test(encoderOutput) ? "mpeg4" : /\bh264_mf\b/.test(encoderOutput) ? "h264_mf" : "";
-  if (!encoder) return { ready: false, reason: "Aucun encodeur compatible n’est présent (libx264, mpeg4 ou h264_mf)." };
+  const encoder = /\blibx264\b/.test(encoderOutput) ? "libx264" : /\blibopenh264\b/.test(encoderOutput) ? "libopenh264" : /\bmpeg4\b/.test(encoderOutput) ? "mpeg4" : /\bh264_mf\b/.test(encoderOutput) ? "h264_mf" : "";
+  if (!encoder) return { ready: false, reason: "Aucun encodeur compatible n’est présent (libx264, libopenh264, mpeg4 ou h264_mf)." };
   return {
     ready: true,
     version: `${version.stdout || version.stderr}`.split(/\r?\n/u)[0].trim(),
-    filters: available,
+    filters: [...available],
     encoder,
   };
 }
@@ -167,7 +171,7 @@ export async function buildPreflight({ args, env = process.env, report, mediaIds
   }
 
   const capcut = action === "mirror" ? capcutRunning() : null;
-  if (capcut?.open) blockers.push("Ferme CapCut avant de créer une copie protégée du brouillon miroir.");
+  if (capcut?.open) blockers.push("Ferme CapCut avant d’ajouter une piste miroir au brouillon lié.");
 
   const ffmpeg = action === "render" ? probeFfmpeg(ffmpegPath(env)) : { ready: true, version: "non requis pour une modification de timeline" };
   if (!ffmpeg.ready) blockers.push(ffmpeg.reason);
@@ -179,37 +183,69 @@ export async function buildPreflight({ args, env = process.env, report, mediaIds
   }
 
   const outputDirectory = path.join(desktopDataRoot(env), "capcut-visual-variation", "jobs");
-  let freeBytes = null;
-  try {
-    const disk = await statfs(desktopDataRoot(env));
-    freeBytes = Number(disk.bavail) * Number(disk.bsize);
-  } catch (error) {
-    blockers.push(`Espace disque Desktop non vérifiable : ${error.message}`);
+  const volumeTargets = action === "mirror"
+    ? [{ id: "desktop", label: "sauvegarde Desktop", path: desktopDataRoot(env) }, { id: "capcut", label: "écritures CapCut", path: report.projectPath }]
+    : [{ id: "desktop", label: "sorties Desktop", path: desktopDataRoot(env) }];
+  const availableByVolume = {};
+  for (const target of volumeTargets) {
+    try {
+      const disk = await statfs(target.path);
+      availableByVolume[target.id] = Number(disk.bavail) * Number(disk.bsize);
+    } catch (error) {
+      blockers.push(`Espace pour ${target.label} non vérifiable : ${error.message}`);
+    }
   }
   let estimatedOutputBytes = 0;
-  for (const media of selected) {
-    const source = await stat(media.path).catch(() => null);
-    const sourceEstimate = source ? source.size * 1.5 : 0;
-    const durationEstimate = Math.max(0, Number(media.duration) || 0) * 2 * 1024 * 1024;
-    estimatedOutputBytes += Math.max(32 * 1024 * 1024, sourceEstimate, durationEstimate + 8 * 1024 * 1024);
+  if (action === "mirror") {
+    for (const timelinePath of await timelineFiles(report.projectPath)) {
+      const backup = await stat(timelinePath).catch(() => null);
+      if (backup?.isFile()) estimatedOutputBytes += backup.size;
+    }
+    if (!estimatedOutputBytes) blockers.push("Aucune timeline CapCut exploitable n’est disponible pour la sauvegarde.");
+  } else {
+    for (const media of selected) {
+      const source = await stat(media.path).catch(() => null);
+      const sourceEstimate = source ? source.size * 1.5 : 0;
+      const durationEstimate = Math.max(0, Number(media.duration) || 0) * 2 * 1024 * 1024;
+      estimatedOutputBytes += Math.max(32 * 1024 * 1024, sourceEstimate, durationEstimate + 8 * 1024 * 1024);
+    }
   }
-  if (freeBytes !== null && freeBytes < estimatedOutputBytes) {
-    blockers.push(`Espace insuffisant : environ ${formatBytes(estimatedOutputBytes)} requis, ${formatBytes(freeBytes)} disponibles.`);
+  for (const target of volumeTargets) {
+    const freeBytes = availableByVolume[target.id];
+    if (freeBytes !== undefined && freeBytes < estimatedOutputBytes) {
+      blockers.push(`Espace insuffisant pour ${target.label} : environ ${formatBytes(estimatedOutputBytes)} requis, ${formatBytes(freeBytes)} disponibles.`);
+    }
   }
 
   let scheduler = null;
-  if (action === "render") {
+  const requiredResources = action === "render"
+    ? { memoryMiB: RENDER_MEMORY_MIB, cpuThreads: RENDER_CPU_THREADS, locks: ["heavy-render"] }
+    : action === "mirror" ? { memoryMiB: 768, cpuThreads: 1, locks: ["capcut-write"] } : null;
+  if (requiredResources) {
     scheduler = await getResourceSchedulerStatus();
-    const projectedFree = scheduler.availableMemoryMiB - scheduler.limits.minimumFreeMemoryMiB;
-    if (projectedFree < RENDER_MEMORY_MIB) {
-      blockers.push(`Réserve système protégée : ${projectedFree} Mio de capacité estimée pour ${RENDER_MEMORY_MIB} Mio demandés.`);
-    }
-    const activeThreads = scheduler.active.reduce((sum, item) => sum + Number(item.resources?.cpuThreads || 0), 0);
-    if (activeThreads + RENDER_CPU_THREADS > scheduler.limits.cpuThreads) {
-      blockers.push(`Plafond CPU atteint : ${activeThreads} thread(s) déjà réservés, ${RENDER_CPU_THREADS} requis, plafond ${scheduler.limits.cpuThreads}.`);
-    }
-    if (scheduler.active.some((item) => (item.resources?.locks || []).includes("heavy-render"))) {
-      blockers.push("Un autre rendu détient déjà le verrou heavy-render.");
+    const inherited = (() => { try { return JSON.parse(env.TRACK_CONTENT_RESOURCE_LEASE || "null"); } catch { return null; } })();
+    if (inherited?.id && inherited?.resources) {
+      const inheritedLocks = new Set(inherited.resources.locks || []);
+      if (Number(inherited.resources.memoryMiB || 0) < requiredResources.memoryMiB
+        || Number(inherited.resources.cpuThreads || 0) < requiredResources.cpuThreads
+        || !requiredResources.locks.every((lock) => inheritedLocks.has(lock))) {
+        blockers.push(`Le bail partagé du lanceur ne couvre pas ${action === "mirror" ? "l’écriture CapCut" : "le rendu FFmpeg"}.`);
+      }
+    } else {
+      const active = scheduler.active;
+      const reservedMemory = active.reduce((sum, item) => sum + Number(item.resources?.memoryMiB || 0), 0);
+      const reservedCpu = active.reduce((sum, item) => sum + Number(item.resources?.cpuThreads || 0), 0);
+      const admittedMemory = scheduler.limits.totalMemoryMiB - scheduler.limits.minimumFreeMemoryMiB;
+      if (reservedMemory + requiredResources.memoryMiB > admittedMemory
+        || scheduler.availableMemoryMiB < scheduler.limits.minimumFreeMemoryMiB + requiredResources.memoryMiB) {
+        blockers.push(`La réserve mémoire système ne permet pas d’admettre ${action === "mirror" ? "l’écriture CapCut" : "le rendu FFmpeg"}.`);
+      }
+      if (reservedCpu + requiredResources.cpuThreads > scheduler.limits.cpuThreads) {
+        blockers.push(`Le plafond CPU partagé ne permet pas d’admettre ${action === "mirror" ? "l’écriture CapCut" : "le rendu FFmpeg"}.`);
+      }
+      if (active.some((item) => (item.resources?.locks || []).some((lock) => requiredResources.locks.includes(lock)))) {
+        blockers.push(action === "mirror" ? "Une autre opération détient déjà le verrou capcut-write." : "Un autre rendu détient déjà le verrou heavy-render.");
+      }
     }
   }
 
@@ -229,7 +265,9 @@ export async function buildPreflight({ args, env = process.env, report, mediaIds
     ffmpeg,
     outputDirectory,
     estimatedOutputBytes,
-    freeBytes,
+    freeBytes: availableByVolume.desktop ?? null,
+    capcutFreeBytes: availableByVolume.capcut ?? null,
+    freeBytesByVolume: availableByVolume,
     resources: action === "render" ? { memoryMiB: RENDER_MEMORY_MIB, cpuThreads: RENDER_CPU_THREADS, locks: ["heavy-render"] } : { memoryMiB: 768, cpuThreads: 1, locks: ["capcut-write"] },
     scheduler,
     capcut,
@@ -276,11 +314,11 @@ async function verifyDesktopFile(dataRoot, candidatePath) {
 function sanitizedMirrorResult(result) {
   return {
     operationId: result.operationId,
-    safeCopy: result.safeCopy,
+    safeAppend: result.safeAppend,
     alreadyApplied: result.alreadyApplied,
     status: result.status,
     source: { draftId: result.source.draftId, name: result.source.name, fingerprint: result.source.fingerprint },
-    copy: result.copy ? { draftId: result.copy.draftId, name: result.copy.name, fingerprint: result.copy.fingerprint } : null,
+    target: result.target ? { draftId: result.target.draftId, name: result.target.name } : null,
     mirror: result.mirror,
     audit: result.audit,
   };
@@ -323,26 +361,51 @@ export async function runVisualVariation(argv, env = process.env) {
   if (preflight.status !== "ready") throw new Error(`Précontrôle bloqué : ${preflight.blockers.join("; ")}`);
 
   if (args.action === "mirror") {
-    const result = await applyHorizontalMirror({
-      projectId: context.projectId,
-      draftId: context.draftId,
-      title: context.title,
-      contentOrigin: "mixed",
-      reusedMediaIds: mediaIds,
-      desiredHorizontal: args["desired-horizontal"] === "true",
-    });
-    const publicResult = sanitizedMirrorResult(result);
-    const reportPath = await saveUniqueJson(dataRoot, context.projectId, publicResult);
-    return {
-      format: "track-content-visual-variation-result",
-      schemaVersion: 1,
-      action: "mirror",
-      projectId: context.projectId,
-      draftId: context.draftId,
-      status: "completed",
-      result: publicResult,
-      artifacts: [{ kind: "report", name: `Miroir · ${result.copy?.name || context.title}`, mimeType: "application/json", storageRef: reportPath, sha256: sha256(await readFile(reportPath)), sizeBytes: (await stat(reportPath)).size }],
-    };
+    let result = null;
+    try {
+      return await withResourceLease(
+        { profile: "write", memoryMiB: 768, cpuThreads: 1, locks: ["capcut-write"] },
+        async () => {
+          result = await applyHorizontalMirror({
+            projectId: context.projectId,
+            draftId: context.draftId,
+            title: context.title,
+            contentOrigin: "mixed",
+            reusedMediaIds: mediaIds,
+            desiredHorizontal: args["desired-horizontal"] === "true",
+            targetMode: "append-current",
+            dataRoot,
+            appendAuthorization: () => verifyNativeProjectLink({
+              dataRoot,
+              projectId: context.projectId,
+              draftId: context.draftId,
+              projectTitle: context.title,
+              ownerProjectId: env.TRACK_AGENT_ARTIFACT_PROJECT_ID || "",
+            }),
+          });
+          const publicResult = sanitizedMirrorResult(result);
+          const reportPath = await saveUniqueJson(dataRoot, context.projectId, publicResult);
+          const response = {
+            format: "track-content-visual-variation-result",
+            schemaVersion: 1,
+            action: "mirror",
+            projectId: context.projectId,
+            draftId: context.draftId,
+            status: "completed",
+            result: publicResult,
+            artifacts: [{ kind: "report", name: `Miroir · ${result.target?.name || context.title}`, mimeType: "application/json", storageRef: reportPath, sha256: sha256(await readFile(reportPath)), sizeBytes: (await stat(reportPath)).size }],
+          };
+          if (result.transaction) await commitVisualVariationAppend(dataRoot, result.transaction);
+          return response;
+        },
+      );
+    } catch (error) {
+      if (result?.transaction) {
+        try { await rollbackVisualVariationAppend(dataRoot, result.transaction); }
+        catch (restoreError) { error.message += ` La restauration de la transaction ${result.transaction.transactionId} reste requise : ${restoreError.message}`; }
+      }
+      throw error;
+    }
   }
 
   const job = await createVisualVariationRender(context.draftId, {

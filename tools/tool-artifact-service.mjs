@@ -7,7 +7,7 @@ const DEFAULT_ROOT = path.resolve(fileURLToPath(new URL("../work/tools-artifacts
 const MAX_BODY_BYTES = 48 * 1024 * 1024;
 // Keep this set aligned with ToolId in app/domain/tools-workspace.ts. These
 // modules already persist results through the shared artifact API.
-const TOOL_IDS = new Set(["speech", "captures", "voice", "audio", "capcut", "reuse", "comparison", "motion", "dynamic-text", "quiz-video", "frame-animation", "visual-variation", "compilation", "hyperframes", "vectorize"]);
+const TOOL_IDS = new Set(["speech", "captures", "voice", "audio", "capcut", "reuse", "comparison", "motion", "dynamic-text", "quiz-video", "frame-animation", "visual-variation", "compilation", "hyperframes", "vectorize", "scripts", "dossiers", "media"]);
 const ARTIFACT_KINDS = new Set(["image", "audio", "video", "subtitle", "text", "json", "report"]);
 
 function safeId(value, fallback = "") {

@@ -9,10 +9,12 @@ import { inspectFrameAnimationProject } from "./capcut-frame-animation-service.m
 import { getResourceSchedulerStatus } from "./resource-scheduler.mjs";
 import {
   cancelCompilationJob,
+  commitCompilationAppend,
   createCompilationJob,
   getCompilationJob,
   hydrateCompilationJobs,
   previewCompilation,
+  rollbackCompilationAppend,
 } from "./capcut-compilation-service.mjs";
 
 const REQUIRED_RESOURCES = Object.freeze({ memoryMiB: 1024, cpuThreads: 1, locks: ["capcut-write"] });
@@ -125,19 +127,12 @@ async function hashFiles(files) {
   return Object.fromEntries(pairs);
 }
 
-async function estimateDirectoryBytes(directory) {
+async function estimateAppendBackupBytes(directory) {
+  const timeline = await canonicalTimeline(directory);
   let bytes = 0;
-  async function visit(current, depth = 0) {
-    if (depth > 32) throw new Error("Le dossier CapCut dépasse la profondeur contrôlable.");
-    const entries = await readdir(current, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.name.toLocaleLowerCase("en-US") === ".locked") continue;
-      const candidate = path.join(current, entry.name);
-      if (entry.isDirectory()) await visit(candidate, depth + 1);
-      else if (entry.isFile()) bytes += (await stat(candidate)).size;
-    }
-  }
-  await visit(directory);
+  for (const file of timeline.files) bytes += (await stat(file.path)).size;
+  const metadataPath = path.join(directory, "draft_meta_info.json");
+  try { bytes += (await stat(metadataPath)).size; } catch (error) { if (error?.code !== "ENOENT") throw error; }
   return bytes;
 }
 
@@ -177,7 +172,7 @@ async function saveReceipt(dataRoot, result) {
   return { format: "track-content-compilation-cli-receipt", schemaVersion: 1, action: result.format, status: result.status || "completed", projectId: result.projectId, draftId: result.draftId, receiptPath, sha256: sha256(bytes), sizeBytes: bytes.length };
 }
 
-async function resourceCheck(action, dataRoot, sourcePath, sourceBytes) {
+async function resourceCheck(action, dataRoot, sourcePath, backupBytes) {
   const blockers = [];
   const scheduler = await getResourceSchedulerStatus();
   const inherited = (() => { try { return JSON.parse(process.env.TRACK_CONTENT_RESOURCE_LEASE || "null"); } catch { return null; } })();
@@ -186,7 +181,7 @@ async function resourceCheck(action, dataRoot, sourcePath, sourceBytes) {
     if (!inherited?.id || Number(inherited.resources?.memoryMiB || 0) < REQUIRED_RESOURCES.memoryMiB
       || Number(inherited.resources?.cpuThreads || 0) < REQUIRED_RESOURCES.cpuThreads
       || !REQUIRED_RESOURCES.locks.every((lock) => locks.has(lock))) {
-      blockers.push("Le bail partagé ne couvre pas la copie CapCut, le budget minimal ou le verrou capcut-write.");
+      blockers.push("Le bail partagé ne couvre pas l’écriture CapCut, le budget minimal ou le verrou capcut-write.");
     }
   } else {
     const locks = new Set(scheduler.active.flatMap((lease) => lease.resources?.locks || []));
@@ -194,7 +189,7 @@ async function resourceCheck(action, dataRoot, sourcePath, sourceBytes) {
     const reservedCpu = scheduler.active.reduce((sum, lease) => sum + Number(lease.resources?.cpuThreads || 0), 0);
     const admittedMemory = scheduler.limits.totalMemoryMiB - scheduler.limits.minimumFreeMemoryMiB;
     if (reservedMemory + REQUIRED_RESOURCES.memoryMiB > admittedMemory
-      || scheduler.availableMemoryMiB < scheduler.limits.minimumFreeMemoryMiB + REQUIRED_RESOURCES.memoryMiB) blockers.push("La réserve mémoire système ne permet pas d’admettre la copie.");
+      || scheduler.availableMemoryMiB < scheduler.limits.minimumFreeMemoryMiB + REQUIRED_RESOURCES.memoryMiB) blockers.push("La réserve mémoire système ne permet pas d’admettre l’écriture CapCut.");
     if (reservedCpu + REQUIRED_RESOURCES.cpuThreads > scheduler.limits.cpuThreads) blockers.push("Le plafond CPU partagé ne permet pas d’admettre la copie.");
     if (REQUIRED_RESOURCES.locks.some((lock) => locks.has(lock))) blockers.push("Une autre opération détient le verrou capcut-write.");
   }
@@ -202,10 +197,11 @@ async function resourceCheck(action, dataRoot, sourcePath, sourceBytes) {
   let capcutFreeBytes = null;
   try { desktopFreeBytes = await freeBytes(dataRoot); } catch (error) { blockers.push(`Espace disque Desktop non vérifiable : ${error.message}`); }
   try { capcutFreeBytes = await freeBytes(sourcePath); } catch (error) { blockers.push(`Volume CapCut non vérifiable : ${error.message}`); }
-  const estimatedCopyBytes = Math.max(64 * 1024 * 1024, sourceBytes + Math.ceil(sourceBytes * 0.02));
-  if (capcutFreeBytes !== null && capcutFreeBytes < estimatedCopyBytes) blockers.push(`Espace insuffisant sur le volume CapCut : ${Math.ceil(estimatedCopyBytes / 1048576)} Mio requis, ${Math.floor(capcutFreeBytes / 1048576)} Mio disponibles.`);
-  if (desktopFreeBytes !== null && desktopFreeBytes < 16 * 1024 * 1024) blockers.push("L’espace Desktop disponible est trop faible pour enregistrer le rapport et les reçus.");
-  return { status: blockers.length ? "blocked" : "ready", required: REQUIRED_RESOURCES, scheduler, sourceBytes, estimatedCopyBytes, desktopFreeBytes, capcutFreeBytes, blockers };
+  const estimatedBackupBytes = backupBytes + Math.max(1024 * 1024, Math.ceil(backupBytes * 0.02));
+  const minimumCapcutFreeBytes = 16 * 1024 * 1024;
+  if (capcutFreeBytes !== null && capcutFreeBytes < minimumCapcutFreeBytes) blockers.push(`Espace insuffisant sur le volume CapCut : ${Math.ceil(minimumCapcutFreeBytes / 1048576)} Mio minimum, ${Math.floor(capcutFreeBytes / 1048576)} Mio disponibles.`);
+  if (desktopFreeBytes !== null && desktopFreeBytes < estimatedBackupBytes + 16 * 1024 * 1024) blockers.push(`Espace Desktop insuffisant pour la sauvegarde d’annulation : ${Math.ceil((estimatedBackupBytes + 16 * 1024 * 1024) / 1048576)} Mio requis, ${Math.floor(desktopFreeBytes / 1048576)} Mio disponibles.`);
+  return { status: blockers.length ? "blocked" : "ready", required: REQUIRED_RESOURCES, scheduler, backupBytes, estimatedBackupBytes, desktopFreeBytes, capcutFreeBytes, blockers };
 }
 
 async function makePreflight(context, report, args, action, dataRoot) {
@@ -222,8 +218,8 @@ async function makePreflight(context, report, args, action, dataRoot) {
     return source === normalizedRoot || source.startsWith(`${normalizedRoot}\\`);
   });
   if (!sourceRoot) blockers.push("Le brouillon ne se trouve pas dans un dossier CapCut reconnu.");
-  const sourceBytes = sourcePath ? await estimateDirectoryBytes(sourcePath).catch((error) => { blockers.push(`Taille de la copie source non vérifiable : ${error.message}`); return 0; }) : 0;
-  const resources = await resourceCheck(action, dataRoot, sourcePath || dataRoot, sourceBytes);
+  const backupBytes = sourcePath ? await estimateAppendBackupBytes(sourcePath).catch((error) => { blockers.push(`Taille de la sauvegarde transactionnelle non vérifiable : ${error.message}`); return 0; }) : 0;
+  const resources = await resourceCheck(action, dataRoot, sourcePath || dataRoot, backupBytes);
   blockers.push(...resources.blockers);
   return { selection, sourceRoot, sourcePath, resources, blockers };
 }
@@ -305,32 +301,42 @@ export async function runCompilation(argv, env = process.env, callbacks = {}) {
     const started = await createCompilationJob({
       projectId: context.projectId, draftId: context.draftId, mediaIds: resultBase.mediaIds,
       duration: Number(args.duration), outputTitle: args["output-title"], template: args.template,
+      targetMode: "append-current",
+      appendAuthorization: () => verifyNativeProjectLink({
+        dataRoot, projectId: context.projectId, draftId: context.draftId, projectTitle: context.title,
+      }),
     });
     activeJobId = started.jobId;
     if (cancellationRequested) await cancelCompilationJob(activeJobId);
     const job = await waitForJob(activeJobId, callbacks.onProgress || (() => undefined), () => cancellationRequested);
-    if (job.status === "cancelled") throw Object.assign(new Error(job.error || "Compilation annulée après nettoyage de la copie."), { code: "ABORT_ERR" });
-    if (job.status !== "completed" || !job.copy?.projectPath) throw new Error(job.error || "La copie CapCut n’a pas été finalisée.");
+    try {
+    if (job.status === "cancelled") throw Object.assign(new Error(job.error || "Compilation annulée; la sauvegarde du brouillon lié a été restaurée."), { code: "ABORT_ERR" });
+    if (job.status !== "completed" || !job.target?.projectPath) throw new Error(job.error || "La piste de compilation n’a pas été ajoutée au brouillon lié.");
 
-    const copyTimeline = await canonicalTimeline(job.copy.projectPath);
-    const copyHashes = await hashFiles(copyTimeline.files);
-    const unchangedTracks = JSON.stringify(copyTimeline.data.tracks.slice(0, sourceTimeline.data.tracks.length)) === JSON.stringify(sourceTimeline.data.tracks);
-    const appendedTrack = copyTimeline.data.tracks.at(-1);
-    const mirrorsInSync = new Set(Object.values(copyHashes)).size === 1;
-    const originalAfter = await hashFiles(sourceTimeline.files);
-    const originalUnchanged = JSON.stringify(sourceHashes) === JSON.stringify(originalAfter);
-    if (!unchangedTracks || !appendedTrack?.name?.startsWith("COMPILATION · ") || !mirrorsInSync || !originalUnchanged) {
-      throw new Error("La copie n’a pas passé l’audit des pistes d’origine, de la nouvelle piste, des miroirs et de l’empreinte source.");
+    const targetTimeline = await canonicalTimeline(job.target.projectPath);
+    const targetHashes = await hashFiles(targetTimeline.files);
+    const existingTracksPreserved = JSON.stringify(targetTimeline.data.tracks.slice(0, sourceTimeline.data.tracks.length)) === JSON.stringify(sourceTimeline.data.tracks);
+    const appendedTrack = targetTimeline.data.tracks.at(-1);
+    const mirrorsInSync = new Set(Object.values(targetHashes)).size === 1;
+    const sameDraft = job.target.draftId === context.draftId && job.target.name === context.title
+      && normalizePath(job.target.projectPath) === normalizePath(preflight.sourcePath);
+    if (!existingTracksPreserved || appendedTrack?.name !== args["output-title"] || !mirrorsInSync || !sameDraft) {
+      throw new Error("Le brouillon lié n’a pas passé l’audit des pistes existantes, de la piste ajoutée, des miroirs et de son identité.");
     }
     const result = {
       ...resultBase, format: "track-content-compilation-run", status: "completed", jobId: job.jobId,
       phase: job.phase, progress: job.progress, duration: job.duration, timelineDuration: job.timelineDuration,
-      segments: job.segments, copy: job.copy,
-      audit: { originalUnchanged, originalTracksPreserved: unchangedTracks, appendedTrack: appendedTrack.name, mirrorsInSync, sourceTimelineSha256: sha256(JSON.stringify(sourceHashes)), copyTimelineSha256: sha256(JSON.stringify(copyHashes)) },
+      segments: job.segments, target: job.target,
+      audit: { sameDraft, existingTracksPreserved, appendedTrack: appendedTrack.name, mirrorsInSync, sourceTimelineSha256: sha256(JSON.stringify(sourceHashes)), targetTimelineSha256: sha256(JSON.stringify(targetHashes)) },
       completedAt: job.completedAt,
     };
-    result.artifacts = [await saveJsonArtifact(dataRoot, context.projectId, `Compilation · ${job.copy.name}`, result, { phase: "run", draftId: context.draftId, jobId: job.jobId, copyDraftId: job.copy.draftId })];
+    result.artifacts = [await saveJsonArtifact(dataRoot, context.projectId, `Compilation · ${job.target.name}`, result, { phase: "run", draftId: context.draftId, jobId: job.jobId })];
+    await commitCompilationAppend(job.jobId);
     return result;
+    } catch (error) {
+      await rollbackCompilationAppend(job.jobId, error instanceof Error ? error.message : String(error));
+      throw error;
+    }
   } finally {
     if (cancellationPoll) clearInterval(cancellationPoll);
     process.off("SIGTERM", onSignal);

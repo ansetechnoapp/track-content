@@ -8,9 +8,12 @@ edition = "2024"
 rust-version = "1.90"
 publish = false
 
+[features]
+gui-diagnostics = []
+
 [dependencies]
 eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "glow"] }
-image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 rfd = { version = "=0.17.2", default-features = false }
 rusqlite = { version = "=0.40.2", features = ["backup", "bundled"] }
 serde = { version = "1", features = ["derive"] }

@@ -4,12 +4,23 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import ffmpegStatic from "ffmpeg-static";
 import {
   desktopDataRoot,
   parseArgs,
   parseMediaIds,
+  probeFfmpeg,
   verifyNativeProjectLink,
 } from "../tools/capcut-visual-variation-native-runner.mjs";
+
+test("visual variation exposes parsed FFmpeg filters as a JSON-safe list", () => {
+  const result = probeFfmpeg(ffmpegStatic);
+  assert.equal(result.ready, true, result.reason);
+  assert.ok(Array.isArray(result.filters));
+  assert.ok(result.filters.includes("scale"));
+  assert.ok(result.filters.includes("fps"));
+  assert.ok(Array.isArray(JSON.parse(JSON.stringify(result)).filters));
+});
 
 test("visual variation accepts only declared actions and option values", () => {
   const args = parseArgs([

@@ -1,13 +1,64 @@
 ﻿[CmdletBinding()]
 param(
     [string] $RuntimeRoot,
-    [string] $OutputRoot
+    [string] $OutputRoot,
+    [string] $ModelRoot
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+# Windows PowerShell can inherit a custom module search path from the host. Load
+# its installed inbox modules explicitly so hashing and CIM preflights do not
+# depend on profile-driven command autoloading.
+foreach ($moduleName in @('Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Management')) {
+    $moduleManifest = Join-Path $PSHOME "Modules/$moduleName/$moduleName.psd1"
+    if (Test-Path -LiteralPath $moduleManifest -PathType Leaf) {
+        Import-Module -Name $moduleManifest -Force -ErrorAction Stop
+    } else {
+        throw "Module Windows PowerShell requis absent : $moduleName"
+    }
+}
+. (Join-Path $PSScriptRoot 'Invoke-PackageProcess.ps1')
 $desktopRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = (Resolve-Path (Join-Path $desktopRoot '..\..')).Path
+if ([string]::IsNullOrWhiteSpace($ModelRoot)) { $ModelRoot = Join-Path $repoRoot 'models' }
+$modelSourceRoot = (Resolve-Path -LiteralPath $ModelRoot -ErrorAction Stop).Path
+$modelFiles = foreach ($modelName in @('ggml-base.bin', 'ggml-silero-v6.2.0.bin')) {
+    $modelPath = Join-Path $modelSourceRoot $modelName
+    $modelInfo = Get-Item -LiteralPath $modelPath -ErrorAction Stop
+    if ($modelInfo.PSIsContainer -or $modelInfo.LinkType -or $modelInfo.Length -lt 1024) { throw "Modèle Whisper local invalide : $modelName" }
+    $modelStream = [IO.File]::OpenRead($modelPath)
+    try {
+        $header = [byte[]]::new(4)
+        if ($modelStream.Read($header, 0, 4) -ne 4 -or [BitConverter]::ToUInt32($header, 0) -ne 0x67676d6c) {
+            throw "En-tête GGML invalide : $modelName"
+        }
+    } finally { $modelStream.Dispose() }
+    [pscustomobject]@{ path = "models/$modelName"; sourcePath = $modelPath; sha256 = (Get-FileHash -LiteralPath $modelPath -Algorithm SHA256).Hash.ToLowerInvariant(); sizeBytes = $modelInfo.Length }
+}
+$whisperSourceRoot = Join-Path $repoRoot 'tools/whisper/Release'
+$whisperFiles = @('whisper-cli.exe', 'whisper.dll', 'ggml.dll', 'ggml-base.dll')
+foreach ($whisperFile in $whisperFiles) {
+    if (-not (Test-Path -LiteralPath (Join-Path $whisperSourceRoot $whisperFile) -PathType Leaf)) { throw "Moteur Whisper local incomplet : $whisperFile" }
+}
+$whisperCpuLibraries = @(Get-ChildItem -LiteralPath $whisperSourceRoot -File -Filter 'ggml-cpu-*.dll')
+if ($whisperCpuLibraries.Count -eq 0) { throw 'Aucun backend CPU Whisper local disponible.' }
+$whisperProbe = [Diagnostics.Process]::new()
+$whisperProbe.StartInfo = [Diagnostics.ProcessStartInfo]::new()
+$whisperProbe.StartInfo.FileName = Join-Path $whisperSourceRoot 'whisper-cli.exe'
+$whisperProbe.StartInfo.Arguments = '--help'
+$whisperProbe.StartInfo.UseShellExecute = $false
+$whisperProbe.StartInfo.CreateNoWindow = $true
+$whisperProbe.StartInfo.RedirectStandardOutput = $true
+$whisperProbe.StartInfo.RedirectStandardError = $true
+try {
+    if (-not $whisperProbe.Start()) { throw 'Le moteur Whisper local ne démarre pas.' }
+    $whisperStdout = $whisperProbe.StandardOutput.ReadToEndAsync()
+    $whisperStderr = $whisperProbe.StandardError.ReadToEndAsync()
+    if (-not $whisperProbe.WaitForExit(20000)) { $whisperProbe.Kill(); throw 'Le précontrôle Whisper dépasse 20 secondes.' }
+    $whisperHelp = $whisperStdout.GetAwaiter().GetResult() + $whisperStderr.GetAwaiter().GetResult()
+    if ($whisperProbe.ExitCode -ne 0 -or $whisperHelp -notmatch 'model') { throw 'Le moteur Whisper local ne démarre pas avec ses bibliothèques.' }
+} finally { $whisperProbe.Dispose() }
 if ([string]::IsNullOrWhiteSpace($RuntimeRoot)) { $RuntimeRoot = Join-Path $desktopRoot 'runtime' }
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) { $OutputRoot = Join-Path $desktopRoot 'dist' }
 $runtime = (Resolve-Path -LiteralPath $RuntimeRoot -ErrorAction SilentlyContinue)
@@ -79,16 +130,46 @@ function Copy-Tree([string] $Source, [string] $Destination, [string[]] $ExcludeD
     if ($LASTEXITCODE -ge 8) { throw "Copie robocopy échouée ($LASTEXITCODE) : $Source" }
 }
 
+$buildLockPath = Join-Path $outputFull '.desktop-package-build.lock'
+try {
+    $buildLock = [IO.File]::Open($buildLockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+} catch {
+    throw "Un autre assemblage Desktop utilise déjà ce dossier de sortie : $outputFull"
+}
+
 try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     Copy-Tree (Join-Path $repoRoot 'tools') (Join-Path $stage 'tools')
     Copy-Tree (Join-Path $repoRoot 'remotion') (Join-Path $stage 'remotion')
     Copy-Tree (Join-Path $repoRoot 'app/domain') (Join-Path $stage 'app/domain')
+    New-Item -ItemType Directory -Path (Join-Path $stage 'models') -Force | Out-Null
+    foreach ($model in $modelFiles) {
+        Copy-Item -LiteralPath $model.sourcePath -Destination (Join-Path $stage $model.path)
+        if ((Get-FileHash -LiteralPath (Join-Path $stage $model.path) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $model.sha256) { throw "Copie du modèle modifiée : $($model.path)" }
+    }
+    [ordered]@{
+        schemaVersion = 1; source = 'existing-local-project-models'; engine = 'whisper.cpp'
+        files = @($modelFiles | Select-Object path,sha256,sizeBytes)
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $stage 'models/models-provenance.json') -Encoding UTF8
+    $runtimeValidationTests = @(
+        'tests/capcut-comparison-append-integration.test.mjs',
+        'tests/capcut-compilation-native-runner.test.mjs',
+        'tests/capcut-caption-native-runner.test.mjs',
+        'tests/resource-scheduler-inheritance.test.mjs',
+        'tests/hyperframes-process-lifecycle.test.mjs'
+    )
+    New-Item -ItemType Directory -Path (Join-Path $stage 'tests') -Force | Out-Null
+    foreach ($relativeTest in $runtimeValidationTests) {
+        Copy-Item -LiteralPath (Join-Path $repoRoot $relativeTest) -Destination (Join-Path $stage $relativeTest)
+    }
     $staleRuntimeStages = @(Get-ChildItem -LiteralPath $desktopRoot -Directory -Force |
         Where-Object { $_.Name -like 'runtime.staging-*' -or $_.Name -like 'runtime.backup-*' } |
         ForEach-Object { $_.FullName })
     $previousPackageOutputs = @(Get-ChildItem -LiteralPath $desktopRoot -Directory -Force |
         Where-Object { $_.Name -like 'dist-*' } |
+        ForEach-Object { $_.FullName })
+    $diagnosticSnapshotDirectories = @(Get-ChildItem -LiteralPath $desktopRoot -Directory -Force |
+        Where-Object { $_.Name -like 'gui-diagnostics-*' } |
         ForEach-Object { $_.FullName })
     $excludedDesktopDirectories = @(
         (Join-Path $desktopRoot 'target'),
@@ -96,7 +177,7 @@ try {
         (Join-Path $desktopRoot 'dist'),
         $runtime,
         $outputFull
-    ) + $staleRuntimeStages + $previousPackageOutputs
+    ) + $staleRuntimeStages + $previousPackageOutputs + $diagnosticSnapshotDirectories
     Copy-Tree $desktopRoot (Join-Path $stage 'native/track-content-desktop') $excludedDesktopDirectories
     $runtimeDestination = Join-Path $stage 'runtime'
     New-Item -ItemType Directory -Path $runtimeDestination -Force | Out-Null
@@ -111,7 +192,11 @@ try {
     & $node (Join-Path $desktopRoot 'packaging/hyperframes-runtime/patch-offline-fonts.mjs') (Join-Path $runtimeDestination 'hyperframes/node_modules/hyperframes')
     if ($LASTEXITCODE -ne 0) { throw 'Le correctif déterministe des polices HyperFrames a échoué.' }
     $hyperframesCli = Get-Content -LiteralPath (Join-Path $runtimeDestination 'hyperframes/node_modules/hyperframes/dist/cli.js') -Raw
-    if ($hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1') { throw 'HyperFrames incomplet pour le fonctionnement hors ligne.' }
+    if ($hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1' -or
+        $hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1' -or
+        $hyperframesCli -match 'mod\.checkForUpdate\(\)\.catch\(\(\) => null\)') {
+        throw 'HyperFrames doit embarquer ses polices et son moteur sans auto-vérification réseau.'
+    }
     Copy-Item -LiteralPath (Join-Path $repoRoot 'package.json') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repoRoot 'pnpm-lock.yaml') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-TrackContentDesktop.ps1') -Destination $stage
@@ -137,8 +222,8 @@ try {
     }
 
     $releaseBinary = Join-Path $desktopRoot 'target/release/track-content-desktop.exe'
-    $cargoStdout = Join-Path $stage 'cargo.stdout.txt'
-    $cargoStderr = Join-Path $stage 'cargo.stderr.txt'
+    $cargoStdout = Join-Path $outputFull 'cargo.stdout.txt'
+    $cargoStderr = Join-Path $outputFull 'cargo.stderr.txt'
     $rustupCommand = Get-Command rustup.exe -ErrorAction SilentlyContinue
     $cargoPath = $null
     if ($rustupCommand) {
@@ -150,8 +235,8 @@ try {
     }
     if (-not $cargoPath) { $cargoPath = (Get-Command cargo.exe -ErrorAction Stop).Source }
     $cargoArguments = @('build', '--release', '--locked', '--jobs', [string]$cpuThreads, '--manifest-path', ('"' + (Join-Path $desktopRoot 'Cargo.toml') + '"'))
-    $cargoProcess = Start-Process -FilePath $cargoPath -ArgumentList $cargoArguments -WorkingDirectory $repoRoot -NoNewWindow -Wait -PassThru -RedirectStandardOutput $cargoStdout -RedirectStandardError $cargoStderr
-    $cargoExitCode = $cargoProcess.ExitCode
+    Write-Output "Compilation Cargo Release avec $cpuThreads processeurs logiques; les journaux sont conservés dans le dossier de sortie."
+    $cargoExitCode = Invoke-PackageProcess -FilePath $cargoPath -Arguments $cargoArguments -WorkingDirectory $repoRoot -StdoutPath $cargoStdout -StderrPath $cargoStderr
     $cargoOutput = @()
     if (Test-Path -LiteralPath $cargoStdout -PathType Leaf) { $cargoOutput += Get-Content -LiteralPath $cargoStdout }
     if (Test-Path -LiteralPath $cargoStderr -PathType Leaf) { $cargoOutput += Get-Content -LiteralPath $cargoStderr }
@@ -162,11 +247,12 @@ try {
     if (-not (Test-Path -LiteralPath $releaseBinary -PathType Leaf)) {
         throw "Cargo a réussi mais le binaire Release est absent : $releaseBinary"
     }
-    Remove-Item -LiteralPath $cargoStdout,$cargoStderr -Force -ErrorAction SilentlyContinue
+    Write-Output 'Compilation Release réussie; journaux conservés hors du paquet.'
     $launcher = 'native/track-content-desktop/track-content-desktop.exe'
     $launcherPath = Join-Path $stage $launcher
     New-Item -ItemType Directory -Path (Split-Path $launcherPath) -Force | Out-Null
     Copy-Item -LiteralPath $releaseBinary -Destination $launcherPath
+    Write-Output 'Binaire Release copié dans le staging.'
     $releaseHash = (Get-FileHash -LiteralPath $releaseBinary -Algorithm SHA256).Hash
     $stagedLauncherHash = (Get-FileHash -LiteralPath $launcherPath -Algorithm SHA256).Hash
     if ($releaseHash -ne $stagedLauncherHash) { throw 'Le binaire Release copié dans le paquet ne correspond pas au binaire compilé.' }
@@ -176,14 +262,47 @@ try {
         'runtime/node.exe', 'runtime/bun.exe', 'runtime/ffmpeg.exe', 'runtime/ffprobe.exe', 'runtime/python/python.exe', 'runtime/runtime-provenance.json',
         'native/track-content-desktop/script-bridge.mjs',
         'native/track-content-desktop/resource-supervisor.mjs',
+        'native/track-content-desktop/resources/motion-template-catalog.v1.json',
+        'native/track-content-desktop/schemas/capcut-voice-sync-request.v1.schema.json',
         'tools/agent-script-registry.mjs',
+        'tools/resource-scheduler.mjs',
+        'tools/local-process.mjs',
+        'tools/project-dossier-manager.mjs',
+        'tools/project-dossier-desktop-runner.mjs',
+        'tools/motion-template-desktop-runner.mjs',
         'tools/capcut-control-native-runner.mjs',
         'tools/capcut-control-native-service.mjs',
+        'tools/capcut-caption-conversion-service.mjs',
+        'tools/capcut-caption-native-runner.mjs',
+        'tools/capcut-voice-sync-native-service.mjs',
+        'tools/capcut-compilation-service.mjs',
+        'tools/capcut-compilation-native-runner.mjs',
+        'tools/capcut-frame-animation-service.mjs',
+        'tools/capcut-frame-animation-native-runner.mjs',
+        'tools/capcut-comparison-service.mjs',
+        'tools/capcut-comparison-native-runner.mjs',
+        'tools/capcut-visual-variation-service.mjs',
+        'tools/capcut-visual-variation-native-runner.mjs',
+        'tools/ffmpeg-capabilities.mjs',
+        'tools/capcut-append-transaction-service.mjs',
         'tools/capcut-control-service.mjs',
         'tools/capcut-project-service.mjs',
+        'native/track-content-desktop/packaging/test-capcut-append-runtime.mjs',
+        'native/track-content-desktop/packaging/test-hyperframes-render.test.mjs',
+        'native/track-content-desktop/packaging/test-runtime-package.ps1',
+        'native/track-content-desktop/packaging/test-whisper-runtime.test.mjs',
+        'models/models-provenance.json',
         'runtime/hyperframes/node_modules/hyperframes/dist/cli.js',
         'runtime/hyperframes/chrome/chrome-headless-shell.exe'
     )
+    $entrypointListText = & $node (Join-Path $PSScriptRoot 'agent-script-package-audit.mjs') --paths
+    if ($LASTEXITCODE -ne 0) { throw 'Agent script entrypoint audit failed.' }
+    $entrypointList = ($entrypointListText -join "`n") | ConvertFrom-Json
+    if ($entrypointList.schemaVersion -ne 1 -or $entrypointList.registeredScripts -lt 1 -or $entrypointList.files.Count -lt 1) {
+        throw 'Agent script entrypoint audit failed.'
+    }
+    $whisperCriticalFiles = @($whisperFiles + @($whisperCpuLibraries | ForEach-Object Name) | ForEach-Object { "tools/whisper/Release/$_" })
+    $criticalFiles = @($criticalFiles + @($modelFiles | ForEach-Object path) + $whisperCriticalFiles + $runtimeValidationTests + @($entrypointList.files) + 'native/track-content-desktop/packaging/agent-script-package-audit.mjs' | Select-Object -Unique)
     $manifestFiles = foreach ($relative in $criticalFiles) {
         $path = Join-Path $stage $relative
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Fichier d'application requis absent : $relative" }
@@ -191,16 +310,31 @@ try {
     }
     @{ schemaVersion = 1; version = $version; launcher = $launcher; files = @($manifestFiles) } |
         ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'desktop-package.json') -Encoding utf8
+    Write-Output "Manifeste écrit : $($manifestFiles.Count) empreinte(s) critique(s)."
+    $entrypointAuditPath = Join-Path $stage 'native/track-content-desktop/packaging/agent-script-package-audit.mjs'
+    $entrypointAuditText = & $node $entrypointAuditPath --verify $stage
+    if ($LASTEXITCODE -ne 0) { throw 'Agent script entrypoint audit failed.' }
+    $entrypointAudit = ($entrypointAuditText -join "`n") | ConvertFrom-Json
+    if ($entrypointAudit.failures.Count -ne 0 -or $entrypointAudit.verifiedFiles -ne $entrypointAudit.referencedFiles) {
+        throw 'Agent script entrypoint audit failed.'
+    }
+    Write-Output "Points d’entrée agents vérifiés : $($entrypointAudit.registeredScripts) scripts, $($entrypointAudit.verifiedFiles) fichiers présents et hachés."
 
+    Write-Output 'Vérification des points de réanalyse dans le staging.'
     $reparsePoints = Get-ChildItem -LiteralPath $stage -Force -Recurse | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }
     if ($reparsePoints) { throw "Le paquet contient des jonctions/liens non portables : $($reparsePoints[0].FullName)" }
-    & tar.exe -a -c -f $archivePath -C $stage .
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw 'Échec de la création du fichier ZIP.' }
+    Write-Output "Aucun point de réanalyse détecté; création de l’archive ZIP."
+    $tarExitCode = Invoke-PackageProcess -FilePath (Get-Command tar.exe -ErrorAction Stop).Source `
+        -Arguments @('-a', '-c', '-f', ('"' + $archivePath + '"'), '-C', ('"' + $stage + '"'), '.') `
+        -WorkingDirectory $repoRoot -StdoutPath (Join-Path $outputFull 'archive.stdout.txt') -StderrPath (Join-Path $outputFull 'archive.stderr.txt')
+    if ($tarExitCode -ne 0 -or -not (Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw 'Échec de la création du fichier ZIP; consulter archive.stderr.txt.' }
+    Write-Output 'Archive ZIP créée.'
     Move-Item -LiteralPath $stage -Destination $finalPackage
     Write-Output "Paquet prêt : $archivePath"
     Write-Output "Taille du paquet : $([math]::Round((Get-Item $archivePath).Length / 1MB, 1)) Mio"
 } catch {
-    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-    if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath -Force }
+    Write-Warning "Assemblage interrompu; diagnostic et sortie partielle conservés : $outputFull"
     throw
+} finally {
+    if ($buildLock) { $buildLock.Dispose() }
 }

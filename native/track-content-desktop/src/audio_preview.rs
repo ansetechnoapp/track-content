@@ -7,20 +7,130 @@ const MAX_SOURCE_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PREVIEW_DURATION_SECONDS: &str = "300";
 
-pub fn prepare_preview(source: &Path, expected_sha256: &str, ffmpeg: &Path) -> Result<PathBuf, String> {
-    let metadata = std::fs::metadata(source).map_err(|error| format!("Impossible de lire les métadonnées audio : {error}"))?;
+struct PcmWave {
+    bytes: Vec<u8>,
+    data_offset: usize,
+    data_bytes: usize,
+    sample_rate: u32,
+    bytes_per_second: u32,
+    block_align: usize,
+}
+
+fn read_pcm_wave(path: &Path) -> Result<PcmWave, String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| format!("Le fichier audio temporaire est absent : {error}"))?;
+    if !metadata.is_file() || metadata.len() < 44 || metadata.len() > MAX_PREVIEW_BYTES {
+        return Err("L’aperçu WAV dépasse 64 Mio ou ne contient pas de données audio.".to_owned());
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|error| format!("Impossible de lire l’aperçu WAV : {error}"))?;
+    if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err(
+            "FFmpeg a produit un fichier qui n’est pas un conteneur WAV RIFF valide.".to_owned(),
+        );
+    }
+    let riff_end = 8usize
+        .checked_add(u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize)
+        .filter(|end| *end <= bytes.len())
+        .ok_or_else(|| "La taille RIFF de l’aperçu WAV est invalide.".to_owned())?;
+    let mut cursor = 12usize;
+    let mut pcm_format = None;
+    let mut data = None;
+    while cursor.checked_add(8).is_some_and(|end| end <= riff_end) {
+        let chunk_size =
+            u32::from_le_bytes(bytes[cursor + 4..cursor + 8].try_into().unwrap()) as usize;
+        let chunk_start = cursor + 8;
+        let chunk_end = chunk_start
+            .checked_add(chunk_size)
+            .filter(|end| *end <= riff_end)
+            .ok_or_else(|| "Un bloc de l’aperçu WAV dépasse la taille RIFF déclarée.".to_owned())?;
+        match &bytes[cursor..cursor + 4] {
+            b"fmt " if chunk_size >= 16 => {
+                let format =
+                    u16::from_le_bytes(bytes[chunk_start..chunk_start + 2].try_into().unwrap());
+                let channels =
+                    u16::from_le_bytes(bytes[chunk_start + 2..chunk_start + 4].try_into().unwrap());
+                let sample_rate =
+                    u32::from_le_bytes(bytes[chunk_start + 4..chunk_start + 8].try_into().unwrap());
+                let bytes_per_second = u32::from_le_bytes(
+                    bytes[chunk_start + 8..chunk_start + 12].try_into().unwrap(),
+                );
+                let block_align = u16::from_le_bytes(
+                    bytes[chunk_start + 12..chunk_start + 14]
+                        .try_into()
+                        .unwrap(),
+                );
+                let bits_per_sample = u16::from_le_bytes(
+                    bytes[chunk_start + 14..chunk_start + 16]
+                        .try_into()
+                        .unwrap(),
+                );
+                if format != 1
+                    || !(1..=2).contains(&channels)
+                    || sample_rate == 0
+                    || bits_per_sample != 16
+                    || block_align != channels * 2
+                    || bytes_per_second != sample_rate * u32::from(block_align)
+                {
+                    return Err(
+                        "L’aperçu WAV doit être en PCM 16 bits mono/stéréo à cadence cohérente."
+                            .to_owned(),
+                    );
+                }
+                pcm_format = Some((sample_rate, bytes_per_second, usize::from(block_align)));
+            }
+            b"data" => data = Some((chunk_start, chunk_size)),
+            _ => {}
+        }
+        cursor = chunk_end + (chunk_size & 1);
+    }
+    let (sample_rate, bytes_per_second, block_align) = pcm_format
+        .ok_or_else(|| "L’aperçu WAV ne contient pas de format PCM pris en charge.".to_owned())?;
+    let (data_offset, data_bytes) =
+        data.ok_or_else(|| "L’aperçu WAV ne contient pas de bloc audio.".to_owned())?;
+    if data_bytes == 0 || data_bytes % block_align != 0 {
+        return Err(
+            "Le bloc audio WAV est vide ou ne se termine pas sur une trame PCM complète."
+                .to_owned(),
+        );
+    }
+    Ok(PcmWave {
+        bytes,
+        data_offset,
+        data_bytes,
+        sample_rate,
+        bytes_per_second,
+        block_align,
+    })
+}
+
+pub fn prepare_preview(
+    source: &Path,
+    expected_sha256: &str,
+    ffmpeg: &Path,
+) -> Result<PathBuf, String> {
+    let metadata = std::fs::metadata(source)
+        .map_err(|error| format!("Impossible de lire les métadonnées audio : {error}"))?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_SOURCE_BYTES {
         return Err("L’audio doit être un fichier non vide de 200 Mio maximum.".to_owned());
     }
-    if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err("L’empreinte SHA-256 enregistrée pour cet audio est absente ou invalide.".to_owned());
+    if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(
+            "L’empreinte SHA-256 enregistrée pour cet audio est absente ou invalide.".to_owned(),
+        );
     }
-    let mut source_file = std::fs::File::open(source).map_err(|error| format!("Impossible d’ouvrir l’audio Desktop : {error}"))?;
+    let mut source_file = std::fs::File::open(source)
+        .map_err(|error| format!("Impossible d’ouvrir l’audio Desktop : {error}"))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
-        let read = source_file.read(&mut buffer).map_err(|error| format!("Impossible de vérifier l’audio Desktop : {error}"))?;
-        if read == 0 { break; }
+        let read = source_file
+            .read(&mut buffer)
+            .map_err(|error| format!("Impossible de vérifier l’audio Desktop : {error}"))?;
+        if read == 0 {
+            break;
+        }
         hasher.update(&buffer[..read]);
     }
     let actual_sha256 = format!("{:x}", hasher.finalize());
@@ -28,16 +138,33 @@ pub fn prepare_preview(source: &Path, expected_sha256: &str, ffmpeg: &Path) -> R
         return Err("L’empreinte de l’audio ne correspond plus au résultat enregistré.".to_owned());
     }
 
-    let cache_directory = std::env::temp_dir().join("TrackContentDesktop").join("AudioPreview");
-    std::fs::create_dir_all(&cache_directory).map_err(|error| format!("Impossible de préparer le cache audio temporaire : {error}"))?;
+    let cache_directory = std::env::temp_dir()
+        .join("TrackContentDesktop")
+        .join("AudioPreview");
+    std::fs::create_dir_all(&cache_directory)
+        .map_err(|error| format!("Impossible de préparer le cache audio temporaire : {error}"))?;
     let destination = cache_directory.join(format!("{}.wav", uuid::Uuid::new_v4()));
     let output = Command::new(ffmpeg)
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-i"])
         .arg(source)
-        .args(["-vn", "-t", MAX_PREVIEW_DURATION_SECONDS, "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", "-f", "wav"])
+        .args([
+            "-vn",
+            "-t",
+            MAX_PREVIEW_DURATION_SECONDS,
+            "-ac",
+            "2",
+            "-ar",
+            "44100",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+        ])
         .arg(&destination)
         .output()
-        .map_err(|error| format!("Impossible de lancer FFmpeg pour préparer l’écoute audio : {error}"))?;
+        .map_err(|error| {
+            format!("Impossible de lancer FFmpeg pour préparer l’écoute audio : {error}")
+        })?;
     if !output.status.success() {
         let _ = std::fs::remove_file(&destination);
         let detail = String::from_utf8_lossy(&output.stderr);
@@ -45,7 +172,10 @@ pub fn prepare_preview(source: &Path, expected_sha256: &str, ffmpeg: &Path) -> R
         return Err(if detail.is_empty() {
             "FFmpeg n’a pas pu convertir cet audio en aperçu lisible.".to_owned()
         } else {
-            format!("FFmpeg n’a pas pu préparer l’écoute audio : {}", detail.chars().take(800).collect::<String>())
+            format!(
+                "FFmpeg n’a pas pu préparer l’écoute audio : {}",
+                detail.chars().take(800).collect::<String>()
+            )
         });
     }
     if let Err(error) = validate_wave_preview(&destination) {
@@ -56,46 +186,80 @@ pub fn prepare_preview(source: &Path, expected_sha256: &str, ffmpeg: &Path) -> R
 }
 
 fn validate_wave_preview(path: &Path) -> Result<u64, String> {
-    let metadata = std::fs::metadata(path).map_err(|error| format!("Le fichier audio temporaire est absent : {error}"))?;
-    if !metadata.is_file() || metadata.len() < 44 || metadata.len() > MAX_PREVIEW_BYTES {
-        return Err("L’aperçu WAV dépasse 64 Mio ou ne contient pas de données audio.".to_owned());
-    }
-    let mut header = [0u8; 12];
-    std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut header))
-        .map_err(|error| format!("Impossible de vérifier l’en-tête WAV : {error}"))?;
-    if &header[..4] != b"RIFF" || &header[8..12] != b"WAVE" {
-        return Err("FFmpeg a produit un fichier qui n’est pas un conteneur WAV RIFF valide.".to_owned());
-    }
-    Ok(metadata.len())
+    Ok(read_pcm_wave(path)?.bytes.len() as u64)
 }
 
-#[derive(Default)]
 pub struct AudioPlayer {
     opened: bool,
     playing: bool,
     paused: bool,
     duration_ms: u64,
     position_ms: u64,
+    volume_percent: u8,
+    session: Option<wave_out::Session>,
+}
+
+impl Default for AudioPlayer {
+    fn default() -> Self {
+        Self {
+            opened: false,
+            playing: false,
+            paused: false,
+            duration_ms: 0,
+            position_ms: 0,
+            volume_percent: 100,
+            session: None,
+        }
+    }
+}
+
+fn wave_out_volume_for_percent(percent: u8) -> u32 {
+    let channel = (u32::from(percent.min(100)) * u32::from(u16::MAX)) / 100;
+    channel | (channel << 16)
 }
 
 impl AudioPlayer {
-    pub fn is_open(&self) -> bool { self.opened }
-    pub fn is_playing(&self) -> bool { self.playing }
-    pub fn is_paused(&self) -> bool { self.paused }
-    pub fn duration_ms(&self) -> u64 { self.duration_ms }
-    pub fn position_ms(&self) -> u64 { self.position_ms }
+    pub fn is_open(&self) -> bool {
+        self.opened
+    }
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+    pub fn duration_ms(&self) -> u64 {
+        self.duration_ms
+    }
+    pub fn position_ms(&self) -> u64 {
+        self.position_ms
+    }
+    pub fn volume_percent(&self) -> u8 {
+        self.volume_percent
+    }
+
+    pub fn set_volume_percent(&mut self, percent: u8) -> Result<(), String> {
+        let percent = percent.min(100);
+        if let Some(session) = self.session.as_mut() {
+            wave_out::set_volume(session, wave_out_volume_for_percent(percent))?;
+        }
+        self.volume_percent = percent;
+        Ok(())
+    }
 
     pub fn open(&mut self, path: &Path) -> Result<u64, String> {
         self.close();
-        let canonical = path.canonicalize().map_err(|error| format!("Le WAV temporaire est introuvable : {error}"))?;
-        let _ = validate_wave_preview(&canonical)?;
-        mci::open(&canonical)?;
+        let canonical = path
+            .canonicalize()
+            .map_err(|error| format!("Le WAV temporaire est introuvable : {error}"))?;
+        let wave = read_pcm_wave(&canonical)?;
+        let session = wave_out::open(wave, wave_out_volume_for_percent(self.volume_percent))?;
+        let duration_ms = wave_out::duration_ms(&session).min(300_000);
+        if duration_ms == 0 {
+            return Err("La durée de l’aperçu audio est nulle.".to_owned());
+        }
+        self.session = Some(session);
         self.opened = true;
-        let duration_ms = match mci::duration_ms() {
-            Ok(duration) if duration > 0 => duration.min(300_000),
-            Ok(_) => { self.close(); return Err("La durée de l’aperçu audio est nulle.".to_owned()); }
-            Err(error) => { self.close(); return Err(error); }
-        };
         self.duration_ms = duration_ms;
         self.position_ms = 0;
         self.playing = false;
@@ -104,12 +268,19 @@ impl AudioPlayer {
     }
 
     pub fn play(&mut self) -> Result<(), String> {
-        if !self.opened { return Err("Prépare d’abord un aperçu audio.".to_owned()); }
+        if !self.opened {
+            return Err("Prépare d’abord un aperçu audio.".to_owned());
+        }
         if self.position_ms >= self.duration_ms {
-            mci::seek(0)?;
+            wave_out::seek(self.session.as_mut().expect("open session"), 0)?;
             self.position_ms = 0;
         }
-        if self.paused { mci::resume()?; } else { mci::play()?; }
+        let session = self.session.as_mut().expect("open session");
+        if self.paused {
+            wave_out::resume(session)?;
+        } else {
+            wave_out::play(session)?;
+        }
         self.playing = true;
         self.paused = false;
         Ok(())
@@ -117,7 +288,7 @@ impl AudioPlayer {
 
     pub fn pause(&mut self) -> Result<(), String> {
         if self.opened && self.playing {
-            mci::pause()?;
+            wave_out::pause(self.session.as_mut().expect("open session"))?;
             self.playing = false;
             self.paused = true;
         }
@@ -126,8 +297,7 @@ impl AudioPlayer {
 
     pub fn stop(&mut self) -> Result<(), String> {
         if self.opened {
-            mci::stop()?;
-            mci::seek(0)?;
+            wave_out::stop(self.session.as_mut().expect("open session"))?;
         }
         self.playing = false;
         self.paused = false;
@@ -136,10 +306,14 @@ impl AudioPlayer {
     }
 
     pub fn seek(&mut self, position_ms: u64) -> Result<(), String> {
-        if !self.opened { return Err("Prépare d’abord un aperçu audio.".to_owned()); }
-        if self.playing { return Err("Mets l’audio en pause avant de déplacer sa position.".to_owned()); }
+        if !self.opened {
+            return Err("Prépare d’abord un aperçu audio.".to_owned());
+        }
+        if self.playing {
+            return Err("Mets l’audio en pause avant de déplacer sa position.".to_owned());
+        }
         let position_ms = position_ms.min(self.duration_ms);
-        mci::seek(position_ms)?;
+        wave_out::seek(self.session.as_mut().expect("open session"), position_ms)?;
         self.position_ms = position_ms;
         self.paused = false;
         Ok(())
@@ -147,8 +321,12 @@ impl AudioPlayer {
 
     pub fn refresh(&mut self) -> Result<u64, String> {
         if self.opened {
-            self.position_ms = mci::position_ms()?.min(self.duration_ms);
-            if self.playing && self.position_ms >= self.duration_ms {
+            let session = self.session.as_mut().expect("open session");
+            self.position_ms = wave_out::position_ms(session)?.min(self.duration_ms);
+            if self.playing
+                && (self.position_ms >= self.duration_ms || wave_out::is_complete(session))
+            {
+                self.position_ms = self.duration_ms;
                 self.playing = false;
                 self.paused = false;
             }
@@ -157,7 +335,7 @@ impl AudioPlayer {
     }
 
     pub fn close(&mut self) {
-        if self.opened { mci::close(); }
+        self.session.take();
         self.opened = false;
         self.playing = false;
         self.paused = false;
@@ -167,88 +345,364 @@ impl AudioPlayer {
 }
 
 impl Drop for AudioPlayer {
-    fn drop(&mut self) { self.close(); }
+    fn drop(&mut self) {
+        self.close();
+    }
 }
 
 #[cfg(windows)]
-mod mci {
+mod wave_out {
     use std::ffi::c_void;
-    use std::path::Path;
+    use std::mem::size_of;
+    use std::ptr;
 
-    const ALIAS: &str = "trackcontentdesktopartifactaudio";
+    use super::PcmWave;
+
+    const WAVE_MAPPER: u32 = u32::MAX;
+    const TIME_MS: u32 = 0x0001;
+    const TIME_SAMPLES: u32 = 0x0002;
+    const TIME_BYTES: u32 = 0x0004;
+    const WHDR_DONE: u32 = 0x0000_0001;
+
+    #[repr(C)]
+    struct WaveFormatEx {
+        format_tag: u16,
+        channels: u16,
+        samples_per_second: u32,
+        average_bytes_per_second: u32,
+        block_align: u16,
+        bits_per_sample: u16,
+        extra_size: u16,
+    }
+
+    #[repr(C)]
+    struct WaveHeader {
+        data: *mut i8,
+        buffer_length: u32,
+        bytes_recorded: u32,
+        user: usize,
+        flags: u32,
+        loops: u32,
+        next: *mut WaveHeader,
+        reserved: usize,
+    }
+
+    #[repr(C)]
+    struct MmTime {
+        kind: u32,
+        value: u32,
+        extra: u32,
+    }
 
     #[link(name = "winmm")]
     unsafe extern "system" {
-        fn mciSendStringW(command: *const u16, return_string: *mut u16, return_size: u32, callback: *mut c_void) -> u32;
-        fn mciGetErrorStringW(error: u32, error_text: *mut u16, text_size: u32) -> i32;
+        fn waveOutOpen(
+            handle: *mut *mut c_void,
+            device_id: u32,
+            format: *const WaveFormatEx,
+            callback: usize,
+            instance: usize,
+            flags: u32,
+        ) -> u32;
+        fn waveOutPrepareHeader(
+            handle: *mut c_void,
+            header: *mut WaveHeader,
+            header_size: u32,
+        ) -> u32;
+        fn waveOutWrite(handle: *mut c_void, header: *mut WaveHeader, header_size: u32) -> u32;
+        fn waveOutPause(handle: *mut c_void) -> u32;
+        fn waveOutRestart(handle: *mut c_void) -> u32;
+        fn waveOutReset(handle: *mut c_void) -> u32;
+        fn waveOutUnprepareHeader(
+            handle: *mut c_void,
+            header: *mut WaveHeader,
+            header_size: u32,
+        ) -> u32;
+        fn waveOutGetPosition(handle: *mut c_void, time: *mut MmTime, time_size: u32) -> u32;
+        fn waveOutSetVolume(handle: *mut c_void, volume: u32) -> u32;
+        fn waveOutClose(handle: *mut c_void) -> u32;
     }
 
-    fn send(command: &str) -> Result<String, String> {
-        let mut command: Vec<u16> = command.encode_utf16().chain(std::iter::once(0)).collect();
-        let mut response = [0u16; 128];
-        let error = unsafe { mciSendStringW(command.as_mut_ptr(), response.as_mut_ptr(), response.len() as u32, std::ptr::null_mut()) };
-        if error != 0 {
-            let mut error_text = [0u16; 256];
-            let has_text = unsafe { mciGetErrorStringW(error, error_text.as_mut_ptr(), error_text.len() as u32) } != 0;
-            let detail = if has_text { String::from_utf16_lossy(&error_text).trim_end_matches('\0').to_owned() } else { format!("code MCI {error}") };
-            return Err(format!("Le lecteur audio Windows a refusé la commande : {detail}"));
+    fn checked(result: u32, action: &str) -> Result<(), String> {
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(format!(
+                "Le lecteur waveform audio Windows a refusé {action} (code {result})."
+            ))
         }
-        Ok(String::from_utf16_lossy(&response).trim_end_matches('\0').trim().to_owned())
     }
 
-    pub fn open(path: &Path) -> Result<(), String> {
-        let path = path.to_str().ok_or_else(|| "Le chemin WAV ne peut pas être représenté par Windows MCI.".to_owned())?;
-        if path.contains('"') || path.contains('\0') { return Err("Le chemin WAV contient un caractère non pris en charge par Windows MCI.".to_owned()); }
-        send(&format!("open \"{path}\" type waveaudio alias {ALIAS}"))?;
-        if let Err(error) = send(&format!("set {ALIAS} time format milliseconds")) {
-            let _ = send(&format!("close {ALIAS}"));
+    pub struct Session {
+        handle: *mut c_void,
+        bytes: Vec<u8>,
+        data_offset: usize,
+        data_bytes: usize,
+        sample_rate: u32,
+        bytes_per_second: u32,
+        block_align: usize,
+        duration_ms: u64,
+        current_offset: usize,
+        header: Box<WaveHeader>,
+        prepared: bool,
+    }
+
+    impl Session {
+        fn prepare_from(&mut self, offset: usize) -> Result<(), String> {
+            if self.prepared {
+                checked(
+                    unsafe {
+                        waveOutUnprepareHeader(
+                            self.handle,
+                            &mut *self.header,
+                            size_of::<WaveHeader>() as u32,
+                        )
+                    },
+                    "libérer le tampon audio",
+                )?;
+                self.prepared = false;
+            }
+            let aligned_offset = offset.min(self.data_bytes) / self.block_align * self.block_align;
+            let remaining = self.data_bytes.saturating_sub(aligned_offset);
+            if remaining == 0 {
+                self.current_offset = aligned_offset;
+                return Ok(());
+            }
+            self.header.data = unsafe {
+                self.bytes
+                    .as_mut_ptr()
+                    .add(self.data_offset + aligned_offset) as *mut i8
+            };
+            self.header.buffer_length = remaining as u32;
+            self.header.bytes_recorded = 0;
+            self.header.user = 0;
+            self.header.flags = 0;
+            self.header.loops = 0;
+            self.header.next = ptr::null_mut();
+            self.header.reserved = 0;
+            checked(
+                unsafe {
+                    waveOutPrepareHeader(
+                        self.handle,
+                        &mut *self.header,
+                        size_of::<WaveHeader>() as u32,
+                    )
+                },
+                "préparer le tampon audio",
+            )?;
+            self.prepared = true;
+            self.current_offset = aligned_offset;
+            Ok(())
+        }
+
+        fn close(&mut self) {
+            if self.handle.is_null() {
+                return;
+            }
+            let _ = unsafe { waveOutReset(self.handle) };
+            if self.prepared {
+                let _ = unsafe {
+                    waveOutUnprepareHeader(
+                        self.handle,
+                        &mut *self.header,
+                        size_of::<WaveHeader>() as u32,
+                    )
+                };
+                self.prepared = false;
+            }
+            let _ = unsafe { waveOutClose(self.handle) };
+            self.handle = ptr::null_mut();
+        }
+    }
+
+    impl Drop for Session {
+        fn drop(&mut self) {
+            self.close();
+        }
+    }
+
+    pub fn open(wave: PcmWave, volume: u32) -> Result<Session, String> {
+        let format = WaveFormatEx {
+            format_tag: 1,
+            channels: if wave.block_align == 2 { 1 } else { 2 },
+            samples_per_second: wave.sample_rate,
+            average_bytes_per_second: wave.bytes_per_second,
+            block_align: wave.block_align as u16,
+            bits_per_sample: 16,
+            extra_size: 0,
+        };
+        let mut handle = ptr::null_mut();
+        checked(
+            unsafe { waveOutOpen(&mut handle, WAVE_MAPPER, &format, 0, 0, 0) },
+            "ouvrir le périphérique audio",
+        )?;
+        let mut session = Session {
+            handle,
+            bytes: wave.bytes,
+            data_offset: wave.data_offset,
+            data_bytes: wave.data_bytes,
+            sample_rate: wave.sample_rate,
+            bytes_per_second: wave.bytes_per_second,
+            block_align: wave.block_align,
+            duration_ms: wave.data_bytes as u64 * 1000 / u64::from(wave.bytes_per_second),
+            current_offset: 0,
+            header: Box::new(WaveHeader {
+                data: ptr::null_mut(),
+                buffer_length: 0,
+                bytes_recorded: 0,
+                user: 0,
+                flags: 0,
+                loops: 0,
+                next: ptr::null_mut(),
+                reserved: 0,
+            }),
+            prepared: false,
+        };
+        if let Err(error) = set_volume(&mut session, volume).and_then(|()| session.prepare_from(0))
+        {
+            session.close();
             return Err(error);
         }
-        Ok(())
+        Ok(session)
     }
 
-    fn numeric_status(command: &str, label: &str) -> Result<u64, String> {
-        let result = send(command)?;
-        result.parse::<u64>().map_err(|_| format!("Windows MCI a renvoyé une valeur invalide pour {label} : {result}"))
+    pub fn duration_ms(session: &Session) -> u64 {
+        session.duration_ms
     }
-
-    pub fn duration_ms() -> Result<u64, String> { numeric_status(&format!("status {ALIAS} length"), "la durée") }
-    pub fn position_ms() -> Result<u64, String> { numeric_status(&format!("status {ALIAS} position"), "la position") }
-    pub fn play() -> Result<(), String> { send(&format!("play {ALIAS}"))?; Ok(()) }
-    pub fn pause() -> Result<(), String> { send(&format!("pause {ALIAS}"))?; Ok(()) }
-    pub fn resume() -> Result<(), String> { send(&format!("resume {ALIAS}"))?; Ok(()) }
-    pub fn stop() -> Result<(), String> { send(&format!("stop {ALIAS}"))?; Ok(()) }
-    pub fn seek(position_ms: u64) -> Result<(), String> { send(&format!("seek {ALIAS} to {position_ms}"))?; Ok(()) }
-    pub fn close() { let _ = send(&format!("stop {ALIAS}")); let _ = send(&format!("close {ALIAS}")); }
+    pub fn is_complete(session: &Session) -> bool {
+        session.header.flags & WHDR_DONE != 0
+    }
+    pub fn play(session: &mut Session) -> Result<(), String> {
+        if !session.prepared {
+            session.prepare_from(session.current_offset)?;
+        }
+        checked(
+            unsafe {
+                waveOutWrite(
+                    session.handle,
+                    &mut *session.header,
+                    size_of::<WaveHeader>() as u32,
+                )
+            },
+            "démarrer la lecture",
+        )
+    }
+    pub fn pause(session: &mut Session) -> Result<(), String> {
+        checked(
+            unsafe { waveOutPause(session.handle) },
+            "mettre la lecture en pause",
+        )
+    }
+    pub fn resume(session: &mut Session) -> Result<(), String> {
+        checked(
+            unsafe { waveOutRestart(session.handle) },
+            "reprendre la lecture",
+        )
+    }
+    pub fn stop(session: &mut Session) -> Result<(), String> {
+        checked(
+            unsafe { waveOutReset(session.handle) },
+            "arrêter la lecture",
+        )?;
+        session.prepare_from(0)
+    }
+    pub fn seek(session: &mut Session, position_ms: u64) -> Result<(), String> {
+        checked(
+            unsafe { waveOutReset(session.handle) },
+            "arrêter avant le déplacement",
+        )?;
+        let offset = (position_ms.min(session.duration_ms) * u64::from(session.bytes_per_second)
+            / 1000) as usize;
+        session.prepare_from(offset)
+    }
+    pub fn position_ms(session: &mut Session) -> Result<u64, String> {
+        let mut time = MmTime {
+            kind: TIME_MS,
+            value: 0,
+            extra: 0,
+        };
+        checked(
+            unsafe { waveOutGetPosition(session.handle, &mut time, size_of::<MmTime>() as u32) },
+            "lire la position audio",
+        )?;
+        let relative_ms = match time.kind {
+            TIME_MS => u64::from(time.value),
+            TIME_SAMPLES => u64::from(time.value) * 1000 / u64::from(session.sample_rate),
+            TIME_BYTES => u64::from(time.value) * 1000 / u64::from(session.bytes_per_second),
+            other => {
+                return Err(format!(
+                    "Windows a renvoyé un format de position audio non pris en charge ({other})."
+                ));
+            }
+        };
+        let base_ms = session.current_offset as u64 * 1000 / u64::from(session.bytes_per_second);
+        Ok(base_ms.saturating_add(relative_ms).min(session.duration_ms))
+    }
+    pub fn set_volume(session: &mut Session, volume: u32) -> Result<(), String> {
+        checked(
+            unsafe { waveOutSetVolume(session.handle, volume) },
+            "régler le volume de cette lecture",
+        )
+    }
 }
 
 #[cfg(not(windows))]
-mod mci {
-    use std::path::Path;
+mod wave_out {
+    use super::PcmWave;
 
-    pub fn open(_: &Path) -> Result<(), String> { Err("L’écoute audio intégrée est disponible dans la version Windows de Track Content Desktop.".to_owned()) }
-    pub fn duration_ms() -> Result<u64, String> { Err("Lecteur audio Windows indisponible.".to_owned()) }
-    pub fn position_ms() -> Result<u64, String> { Err("Lecteur audio Windows indisponible.".to_owned()) }
-    pub fn play() -> Result<(), String> { Err("Lecteur audio Windows indisponible.".to_owned()) }
-    pub fn pause() -> Result<(), String> { Err("Lecteur audio Windows indisponible.".to_owned()) }
-    pub fn resume() -> Result<(), String> { Err("Lecteur audio Windows indisponible.".to_owned()) }
-    pub fn stop() -> Result<(), String> { Err("Lecteur audio Windows indisponible.".to_owned()) }
-    pub fn seek(_: u64) -> Result<(), String> { Err("Lecteur audio Windows indisponible.".to_owned()) }
-    pub fn close() {}
+    pub struct Session;
+    fn unavailable() -> String {
+        "L’écoute audio intégrée est disponible dans la version Windows de Track Content Desktop."
+            .to_owned()
+    }
+    pub fn open(_: PcmWave, _: u32) -> Result<Session, String> {
+        Err(unavailable())
+    }
+    pub fn duration_ms(_: &Session) -> u64 {
+        0
+    }
+    pub fn is_complete(_: &Session) -> bool {
+        false
+    }
+    pub fn position_ms(_: &mut Session) -> Result<u64, String> {
+        Err(unavailable())
+    }
+    pub fn play(_: &mut Session) -> Result<(), String> {
+        Err(unavailable())
+    }
+    pub fn pause(_: &mut Session) -> Result<(), String> {
+        Err(unavailable())
+    }
+    pub fn resume(_: &mut Session) -> Result<(), String> {
+        Err(unavailable())
+    }
+    pub fn stop(_: &mut Session) -> Result<(), String> {
+        Err(unavailable())
+    }
+    pub fn seek(_: &mut Session, _: u64) -> Result<(), String> {
+        Err(unavailable())
+    }
+    pub fn set_volume(_: &mut Session, _: u32) -> Result<(), String> {
+        Err(unavailable())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::validate_wave_preview;
+    use super::{validate_wave_preview, wave_out_volume_for_percent};
     use std::io::Write;
 
     #[test]
     fn validates_a_riff_wave_header_and_rejects_other_media() {
-        let path = std::env::temp_dir().join(format!("track-content-wave-fixture-{}.wav", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!(
+            "track-content-wave-fixture-{}.wav",
+            uuid::Uuid::new_v4()
+        ));
         let mut file = std::fs::File::create(&path).unwrap();
+        let data = [0u8; 4];
         let mut header = [0u8; 44];
         header[..4].copy_from_slice(b"RIFF");
-        header[4..8].copy_from_slice(&36u32.to_le_bytes());
+        header[4..8].copy_from_slice(&40u32.to_le_bytes());
         header[8..12].copy_from_slice(b"WAVE");
         header[12..16].copy_from_slice(b"fmt ");
         header[16..20].copy_from_slice(&16u32.to_le_bytes());
@@ -259,12 +713,89 @@ mod tests {
         header[32..34].copy_from_slice(&4u16.to_le_bytes());
         header[34..36].copy_from_slice(&16u16.to_le_bytes());
         header[36..40].copy_from_slice(b"data");
-        header[40..44].copy_from_slice(&0u32.to_le_bytes());
+        header[40..44].copy_from_slice(&(data.len() as u32).to_le_bytes());
         file.write_all(&header).unwrap();
+        file.write_all(&data).unwrap();
         drop(file);
-        assert_eq!(validate_wave_preview(&path).unwrap(), 44);
-        std::fs::write(&path, b"not-a-wave-file-with-enough-bytes-to-pass-the-minimum-size").unwrap();
+        assert_eq!(validate_wave_preview(&path).unwrap(), 48);
+        std::fs::write(
+            &path,
+            b"not-a-wave-file-with-enough-bytes-to-pass-the-minimum-size",
+        )
+        .unwrap();
         assert!(validate_wave_preview(&path).is_err());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn volume_percent_maps_to_both_wave_out_channels_and_clamps() {
+        assert_eq!(wave_out_volume_for_percent(0), 0);
+        assert_eq!(wave_out_volume_for_percent(35), 0x5999_5999);
+        assert_eq!(wave_out_volume_for_percent(100), 0xffff_ffff);
+        assert_eq!(wave_out_volume_for_percent(u8::MAX), 0xffff_ffff);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_wave_out_accepts_per_player_volume_during_silent_playback_and_transport() {
+        use super::AudioPlayer;
+        let path = std::env::temp_dir().join(format!(
+            "track-content-waveout-volume-{}.wav",
+            uuid::Uuid::new_v4()
+        ));
+        let data_bytes = 4_410u32 * 4;
+        let mut wave = vec![0u8; 44 + data_bytes as usize];
+        wave[..4].copy_from_slice(b"RIFF");
+        wave[4..8].copy_from_slice(&(36 + data_bytes).to_le_bytes());
+        wave[8..12].copy_from_slice(b"WAVE");
+        wave[12..16].copy_from_slice(b"fmt ");
+        wave[16..20].copy_from_slice(&16u32.to_le_bytes());
+        wave[20..22].copy_from_slice(&1u16.to_le_bytes());
+        wave[22..24].copy_from_slice(&2u16.to_le_bytes());
+        wave[24..28].copy_from_slice(&44_100u32.to_le_bytes());
+        wave[28..32].copy_from_slice(&176_400u32.to_le_bytes());
+        wave[32..34].copy_from_slice(&4u16.to_le_bytes());
+        wave[34..36].copy_from_slice(&16u16.to_le_bytes());
+        wave[36..40].copy_from_slice(b"data");
+        wave[40..44].copy_from_slice(&data_bytes.to_le_bytes());
+        std::fs::write(&path, wave).unwrap();
+
+        let mut player = AudioPlayer::default();
+        let result = player.open(&path).and_then(|duration| {
+            if !(80..=200).contains(&duration) {
+                return Err(format!("Durée inattendue du WAV de test : {duration} ms"));
+            }
+            player.play()?;
+            player.pause()?;
+            if !player.is_paused() {
+                return Err("La pause waveform audio n’a pas été conservée.".to_owned());
+            }
+            player.set_volume_percent(25)?;
+            if player.volume_percent() != 25 {
+                return Err("Le niveau waveform audio demandé n’a pas été conservé.".to_owned());
+            }
+            player.set_volume_percent(255)?;
+            if player.volume_percent() != 100 {
+                return Err("Le niveau waveform audio n’a pas été borné à 100 %.".to_owned());
+            }
+            player.seek(40)?;
+            if player.position_ms() != 40 {
+                return Err(
+                    "La position waveform audio n’a pas été mise à jour après recherche."
+                        .to_owned(),
+                );
+            }
+            player.play()?;
+            player.stop()?;
+            if player.position_ms() != 0 {
+                return Err("L’arrêt waveform audio n’a pas réinitialisé sa position.".to_owned());
+            }
+            Ok(())
+        });
+        player.close();
+        let _ = std::fs::remove_file(&path);
+        result.expect(
+            "Windows waveform audio doit accepter le volume par lecteur pendant une lecture muette",
+        );
     }
 }

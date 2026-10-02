@@ -6,7 +6,15 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 
-import { inspectNativeCapcutControlAudit, renderNativeCapcutCutPreviews } from "../tools/capcut-control-native-service.mjs";
+import { inspectNativeCapcutControlAudit, isAcceptedPythonResult, renderNativeCapcutCutPreviews } from "../tools/capcut-control-native-service.mjs";
+
+test("Python CapCut adapters accept their explicit restore result contract", () => {
+  assert.equal(isAcceptedPythonResult(0, { ok: true }), true);
+  assert.equal(isAcceptedPythonResult(0, { operation: "restore" }, ["restore"]), true);
+  assert.equal(isAcceptedPythonResult(0, { operation: "remove-all" }, ["restore"]), false);
+  assert.equal(isAcceptedPythonResult(1, { operation: "restore" }, ["restore"]), false);
+  assert.equal(isAcceptedPythonResult(0, null, ["restore"]), false);
+});
 
 function draft(title, draftId, mediaPaths = ["C:/media/a.mp4", "C:/media/b.mp4"]) {
   const segments = [0, 1].map((index) => ({

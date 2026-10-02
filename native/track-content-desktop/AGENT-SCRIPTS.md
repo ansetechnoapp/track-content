@@ -4,6 +4,16 @@ Le module natif `scripts` lit le même registre que `/tools` et que `tools/agent
 
 ## Commandes
 
+Les résultats de tous les modules partagent les commandes natives suivantes, également publiées dans `tools.artifact_commands` :
+
+```powershell
+track-content-desktop.exe artifacts <project-id>
+track-content-desktop.exe artifacts text <project-id> <artifact-id>
+track-content-desktop.exe artifacts export <project-id> <artifact-id> <absolute-destination>
+```
+
+Les réponses sont des objets JSON `schema_version: 1`. `text` renvoie `content` (UTF-8, maximum 4 Mio). `export` renvoie `destination` après copie en flux et vérification SHA-256. Les deux actions cherchent l’identifiant dans les résultats du projet exact, exigent un fichier sous le stockage Desktop et vérifient son empreinte. Une destination existante est refusée; une copie créée par cette action est retirée si sa vérification échoue. Ces commandes ne lancent aucun moteur et ne modifient pas CapCut.
+
 ```powershell
 track-content-desktop.exe scripts list
 track-content-desktop.exe scripts history <project-id>
@@ -38,13 +48,25 @@ Cette commande ne rend pas les autres modules `/tools` exécutables à elle seul
 track-content-desktop.exe dossiers list
 track-content-desktop.exe dossiers show <folder-id>
 track-content-desktop.exe dossiers preview-create <project-id>
+track-content-desktop.exe dossiers project-preview <title> <project-id> [draft-id]
+track-content-desktop.exe dossiers project-create <request.json>
 ```
 
 `preview-create` est en lecture seule. Il vérifie le titre exact et la liaison `projectId` / `draftId`, calcule le prochain identifiant depuis le compteur de l’Index importé et les dossiers déjà présents, puis renvoie un aperçu JSON versionné. La création elle-même reste une décision GUI : le bouton confirme l’écriture locale de `Info.md`, `plan.md`, `Prompts.md`, `users.md` et de l’Index Desktop. L’application journalise cette approbation dans SQLite. Cette action complète un dossier pour un projet Desktop déjà importé; elle ne crée aucun nouveau projet Studio ni brouillon CapCut et ne modifie pas l’Index source.
 
+`project-preview` et `project-create` sont les étapes natives de `desktop.project-dossier-create`, accessibles comme action approuvée dans la GUI Scripts. Il faut d’abord importer le registre `project/` depuis Dossiers afin que Desktop dispose de l’Index source et de son compteur. Le précontrôle lit le titre, les doublons de `projectId`/`draftId`, le prochain identifiant local et les empreintes de l’Index; il ne crée rien. À l’exécution, le runner réutilise au plus un brouillon au titre exactement égal, ou, si aucun brouillon exact n’existe, vérifie CapCut fermé, un modèle local vertical 1080×1920 avec deux pistes vidéo remplies et l’espace libre avant de créer un brouillon vide. Rust revérifie le `draftId`, le nom et la timeline dans un dossier CapCut géré, puis enregistre le projet, sa première révision et sa liaison unique dans SQLite avant d’écrire le dossier local. Une reprise conserve le même `projectId` et le même `draftId`; elle ne crée pas un deuxième projet. La décision GUI est liée au script, au run et au projet du run. Le parcours empaqueté a été vérifié avec un profil temporaire et une fixture CapCut, y compris la création et la reprise; le test sur une copie CapCut réelle et l’inspection visuelle egui restent à faire.
+
 ## Edge TTS
 
 Le catalogue déclare `audio.tts-preflight` comme lecture seule et `audio.tts-generate` comme rendu réservé à une confirmation Desktop à usage unique. Le précontrôle consulte le catalogue de voix Edge TTS sans transmettre le texte, puis vérifie les dépendances locales et l’espace disponible. Chaque action reçoit le chemin de la demande et son SHA-256 verrouillés ensemble; toute modification du fichier entre préparation, approbation et exécution est refusée. Le précontrôle peut être planifié et exécuté avec `scripts plan/run`. La demande audio conforme à [`schemas/voice-tts-request.v1.schema.json`](schemas/voice-tts-request.v1.schema.json) est créée dans `%LOCALAPPDATA%\TrackContent\Desktop\agent-inputs\`. Une audition courte contient une ouverture et un second paragraphe avec un chiffre; l’utilisateur ouvre, écoute puis valide explicitement son MP3. La narration complète exige cette validation pour le même projet, la même voix, langue, profil et réglages. Les MP3/SRT et leur rapport sont ensuite inscrits dans SQLite par le module Voix natif.
+
+## Synchronisation voix et mots dans le brouillon CapCut lié
+
+Le module Voix permet de choisir le décalage puis de préparer une demande v1 avec les artefacts MP3 et rapport de la narration courante. Le contrat fermé se trouve dans [`schemas/capcut-voice-sync-request.v1.schema.json`](schemas/capcut-voice-sync-request.v1.schema.json). `audio.capcut-sync-preflight` relit SQLite Desktop en lecture seule et vérifie le lien unique, le `projectId`/`draftId`, l’égalité exacte des titres, la révision courante, les empreintes audio/rapport, CapCut fermé, le brouillon unique et ses miroirs, FFmpeg et l’espace libre.
+
+Après le précontrôle, `audio.capcut-sync-apply` demande une approbation dans l’interface Desktop et prend le bail partagé `capcut-write` (512 Mio estimés, un thread CPU). Il ajoute un WAV sous le dossier du brouillon, puis une piste audio et une piste de textes mot par mot. Les pistes et matériaux existants restent présents; les deux fichiers de timeline sont réécrits depuis le même payload et audités. Une sauvegarde des miroirs et métadonnées précède l’écriture; toute erreur déclenche une restauration contrôlée et vérifiée. Le rapport de résultat est conservé comme artefact et opération SQLite du projet.
+
+La CLI permet de planifier l’action avec `pnpm run voice:capcut-sync -- plan audio.capcut-sync-preflight --project-id <project-id> --input requestPath=<chemin> --input requestSha256=<sha256>`. L’écriture est réservée à l’approbation de la GUI; aucun brouillon réel n’est requis pour les tests, qui utilisent des copies temporaires synthétiques.
 
 ## Comparaison A/B
 
@@ -106,6 +128,13 @@ track-content-desktop.exe motion catalog
 track-content-desktop.exe motion show <project-id>
 track-content-desktop.exe motion validate .\motion-export-request.json
 track-content-desktop.exe motion export .\motion-export-request.json
+track-content-desktop.exe motion templates catalog
+track-content-desktop.exe motion templates show <project-id>
+track-content-desktop.exe motion templates validate .\motion-template-request.json
+track-content-desktop.exe motion templates export .\motion-template-request.json
+track-content-desktop.exe motion templates recipe .\motion-template-request.json
 ```
 
 Le catalogue v1 expose les 53 séquences et leurs familles avec palettes, polices, formats, fonds et modes d’animation. `motion show <project-id>` renvoie le brouillon SQLite et la révision courante pour construire une demande à jour. La demande v1 stricte suit [`schemas/motion-export-request.v1.schema.json`](schemas/motion-export-request.v1.schema.json), inclut `project_id`, `expected_revision` et le snapshot project-scoped. `validate` refuse une révision obsolète, une option inconnue ou un média Desktop absent/déplacé/modifié; `export` enregistre le JSON de configuration dans SQLite sous l’opération Motion du projet. Ces commandes ne rendent pas le WebM et n’appellent pas CapCut.
+
+`motion templates catalog` expose les 123 templates Remotion embarqués depuis le catalogue généré. `show` lit le brouillon du projet et sa révision; `validate` contrôle une demande v1, les slots et les médias Desktop liés au même `projectId`; `export` enregistre le manifeste JSON et `recipe` enregistre la recette d’automatisation, chacun avec empreinte dans Opérations et résultats. Les rendus MP4 passent par les scripts allowlistés `video.motion-template-preflight` et `video.motion-template-render`; ils exigent le scheduler partagé et une confirmation Desktop pour rendre. Le rendu final reste partiel tant que l’intégration CapCut, les tests de copie et l’installation autonome ne sont pas validés.

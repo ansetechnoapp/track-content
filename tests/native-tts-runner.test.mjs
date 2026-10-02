@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeTtsRequest } from "../tools/native-tts-runner.mjs";
+import { createVoiceTtsReport, normalizeTtsRequest } from "../tools/native-tts-runner.mjs";
 import { getAgentScript, resolveAgentCommand, validateAgentScriptInputs } from "../tools/agent-script-registry.mjs";
 import { startAgentScript } from "../tools/agent-script-runner.mjs";
 
@@ -54,6 +54,28 @@ test("native Edge TTS requests enforce text and prosody bounds before launching 
   assert.throws(() => normalizeTtsRequest(validRequest({ text: "  " })), /texte doit contenir/);
   assert.throws(() => normalizeTtsRequest(validRequest({ text: "a".repeat(20_001) })), /20.{0,1}000 caractères/);
   assert.throws(() => normalizeTtsRequest(validRequest({ settings: { rate: 31 } })), /rate invalide/);
+});
+
+test("Edge TTS report preserves validated word cues beside the audio fingerprint", () => {
+  const request = normalizeTtsRequest(validRequest({ text: "Bonjour" }), "desktop-project-1");
+  const cues = [{ index: 0, text: "Bonjour", startUs: 120_000, durationUs: 430_000 }];
+  const report = createVoiceTtsReport({
+    request,
+    requestHash: "a".repeat(64),
+    audioBytes: Buffer.from("verified-mp3"),
+    cues,
+    durationSeconds: 1,
+    startedAt: "2026-10-01T10:00:00.000Z",
+    completedAt: "2026-10-01T10:00:01.000Z",
+  });
+  assert.deepEqual(report.wordCues, cues);
+  assert.equal(report.projectId, "desktop-project-1");
+  assert.equal(report.audioAudit.sha256.length, 64);
+  assert.equal(report.wordTimingAudit.cueCount, 1);
+  assert.throws(() => createVoiceTtsReport({
+    request, requestHash: "a".repeat(64), audioBytes: Buffer.from("verified-mp3"), cues: [],
+    durationSeconds: 1, startedAt: "start", completedAt: "end",
+  }), /repères mot par mot/);
 });
 
 test("Edge TTS preflight and generation are closed scripts with the shared speech lease", () => {

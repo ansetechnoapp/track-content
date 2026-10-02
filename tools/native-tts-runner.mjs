@@ -227,6 +227,42 @@ function textAudit(text) {
   };
 }
 
+export function createVoiceTtsReport({ request, requestHash, audioBytes, cues, durationSeconds, startedAt, completedAt }) {
+  if (!request || request.format || typeof request.project_id !== "string" || !request.selectedVoice) {
+    throw new Error("La demande Edge TTS ne contient pas son identité de projet et de voix validée.");
+  }
+  if (typeof requestHash !== "string" || !/^[a-f0-9]{64}$/i.test(requestHash)) {
+    throw new Error("L’empreinte de la demande Edge TTS est invalide.");
+  }
+  if (!Buffer.isBuffer(audioBytes) || audioBytes.length === 0) throw new Error("Le rapport Edge TTS exige le MP3 vérifié.");
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) throw new Error("La durée du MP3 Edge TTS doit être mesurée.");
+  const normalizedCues = validateWordCues(cues, Math.round(durationSeconds * 1_000_000));
+  const audit = textAudit(request.text);
+  if (normalizedCues.length !== audit.wordCount) {
+    throw new Error(`Edge TTS a fourni ${normalizedCues.length} repères mot par mot pour ${audit.wordCount} mots. Le rapport ne peut pas être enregistré.`);
+  }
+  if (typeof startedAt !== "string" || typeof completedAt !== "string") throw new Error("Les horodatages du rapport Edge TTS sont obligatoires.");
+  return {
+    format: "track-content-voice-tts-report-v1",
+    schemaVersion: 1,
+    projectId: request.project_id,
+    requestId: request.request_id,
+    requestSha256: requestHash.toLowerCase(),
+    engine: "edge-tts",
+    voice: request.selectedVoice,
+    profile: request.profile,
+    purpose: request.purpose,
+    approvedAuditionRequestId: request.approved_audition_request_id,
+    settings: request.settings,
+    textAudit: audit,
+    audioAudit: { byteCount: audioBytes.length, durationSeconds: Number(durationSeconds.toFixed(3)), sha256: sha256(audioBytes) },
+    wordTimingAudit: wordTimingAudit(normalizedCues, durationSeconds),
+    wordCues: normalizedCues,
+    startedAt,
+    completedAt,
+  };
+}
+
 async function generate(request, preflight, root, requestHash) {
   if (preflight.requestSha256 !== requestHash.toLowerCase()) throw new Error("La demande a changé entre le précontrôle et la génération.");
   const startedAt = new Date().toISOString();
@@ -279,28 +315,10 @@ async function generate(request, preflight, root, requestHash) {
     const cues = validateWordCues(metadata, Math.round(durationSeconds * 1_000_000));
     const audit = textAudit(request.text);
     if (cues.length !== audit.wordCount) throw new Error(`Edge TTS a fourni ${cues.length} repères mot par mot pour ${audit.wordCount} mots. La narration ne passe pas l’audit strict.`);
-    const timing = wordTimingAudit(cues, durationSeconds);
     await writeFile(subtitlePath, `${buildWordSrt(cues)}\n`, { encoding: "utf8", flag: "wx" });
     const audioBytes = await readFile(finalAudioPath);
     const subtitleBytes = await readFile(subtitlePath);
-    const report = {
-      format: "track-content-voice-tts-report-v1",
-      schemaVersion: 1,
-      projectId: request.project_id,
-      requestId: request.request_id,
-      requestSha256: requestHash,
-      engine: "edge-tts",
-      voice: request.selectedVoice,
-      profile: request.profile,
-      purpose: request.purpose,
-      approvedAuditionRequestId: request.approved_audition_request_id,
-      settings: request.settings,
-      textAudit: audit,
-      audioAudit: { byteCount: audioBytes.length, durationSeconds: Number(durationSeconds.toFixed(3)), sha256: sha256(audioBytes) },
-      wordTimingAudit: timing,
-      startedAt,
-      completedAt: new Date().toISOString(),
-    };
+    const report = createVoiceTtsReport({ request, requestHash, audioBytes, cues, durationSeconds, startedAt, completedAt: new Date().toISOString() });
     await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
     const reportBytes = await readFile(reportPath);
     return {

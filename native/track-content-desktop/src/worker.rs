@@ -25,8 +25,14 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
         return Err(format!("Le superviseur de ressources partagé est introuvable : {}", supervisor.display()));
     }
     let node_executable = node_executable(&install_root, cfg!(debug_assertions))?;
+    let desktop_data = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| "LOCALAPPDATA est absent; le scheduler Desktop ne peut pas être résolu.".to_owned())?
+        .join("TrackContent/Desktop");
     let mut command = Command::new(&node_executable);
     command
+        .current_dir(&install_root)
+        .env("TRACK_CONTENT_DESKTOP_DATA_DIR", &desktop_data)
         .arg(supervisor)
         .args(["--binary"])
         .arg(executable)
@@ -120,8 +126,13 @@ fn verify_inherited_lease(request: &LocalResourceRequest) -> Result<(), String> 
 
     let executable = std::env::current_exe()
         .map_err(|error| format!("Impossible de localiser le worker natif : {error}"))?;
-    let lease_path = distribution_root(&executable)?
-        .join("work/resource-scheduler/leases")
+    let distribution = distribution_root(&executable)?;
+    let working_directory = std::env::current_dir()
+        .map_err(|error| format!("Impossible de résoudre le dossier du scheduler : {error}"))?;
+    let scheduler_override = std::env::var_os("TRACK_RESOURCE_SCHEDULER_DIR").map(PathBuf::from);
+    let desktop_data = std::env::var_os("TRACK_CONTENT_DESKTOP_DATA_DIR").map(PathBuf::from);
+    let lease_path = resource_scheduler_root(&distribution, &working_directory, scheduler_override.as_deref(), desktop_data.as_deref())
+        .join("leases")
         .join(format!("{lease_id}.json"));
     let started = Instant::now();
     loop {
@@ -142,6 +153,18 @@ fn verify_inherited_lease(request: &LocalResourceRequest) -> Result<(), String> 
         }
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Same precedence and relative-path resolution as tools/resource-scheduler.mjs.
+fn resource_scheduler_root(distribution: &Path, cwd: &Path, explicit: Option<&Path>, data: Option<&Path>) -> PathBuf {
+    let chosen = if let Some(path) = explicit.filter(|path| !path.as_os_str().is_empty()) {
+        path.to_path_buf()
+    } else if let Some(path) = data.filter(|path| !path.as_os_str().is_empty()) {
+        path.join("resource-scheduler")
+    } else {
+        distribution.join("work/resource-scheduler")
+    };
+    if chosen.is_absolute() { chosen } else { cwd.join(chosen) }
 }
 
 /// Locate the same resource-scheduler layout in development and in a user install.
@@ -597,6 +620,19 @@ mod tests {
         assert_eq!(distribution_root(&executable).unwrap(), root);
 
         fs::remove_dir_all(desktop.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn worker_uses_the_same_scheduler_root_as_node_in_a_user_install() {
+        let base = std::env::temp_dir().join("scheduler-root-test");
+        let distribution = base.join("Programs/Track Content Desktop");
+        let data = base.join("TrackContent/Desktop");
+        let explicit = base.join("custom-scheduler");
+        assert_eq!(resource_scheduler_root(&distribution, &distribution, None, Some(&data)), data.join("resource-scheduler"));
+        assert_eq!(resource_scheduler_root(&distribution, &distribution, Some(&explicit), Some(&data)), explicit);
+        assert_eq!(resource_scheduler_root(&distribution, &distribution, Some(Path::new("relative")), Some(&data)), distribution.join("relative"));
+        assert_eq!(resource_scheduler_root(&distribution, &distribution, Some(Path::new("")), Some(&data)), data.join("resource-scheduler"));
+        assert_eq!(resource_scheduler_root(&distribution, &distribution, None, None), distribution.join("work/resource-scheduler"));
     }
 
     #[test]

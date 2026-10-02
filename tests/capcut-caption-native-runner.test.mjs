@@ -4,12 +4,21 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
-import { appendCapcutCaptionTrackData } from "../tools/capcut-caption-conversion-service.mjs";
-import { createVerifiedBackup, parseArgs } from "../tools/capcut-caption-native-runner.mjs";
 import { startAgentScript } from "../tools/agent-script-runner.mjs";
+let moduleImportId = 0;
 
-test("native caption runner accepts only a closed action and one exact draft id", () => {
+async function importCaptionTool(filename) {
+  const packageRoot = process.env.TRACK_CONTENT_TEST_PACKAGE_ROOT;
+  const target = packageRoot
+    ? pathToFileURL(path.join(packageRoot, "tools", filename)).href
+    : new URL(`../tools/${filename}`, import.meta.url).href;
+  return import(`${target}?test=${++moduleImportId}`);
+}
+
+test("native caption runner accepts only a closed action and one exact draft id", async () => {
+  const { parseArgs } = await importCaptionTool("capcut-caption-native-runner.mjs");
   assert.deepEqual(parseArgs(["--action", "preflight", "--draft-id", "draft-123"]), {
     action: "preflight",
     draftId: "draft-123",
@@ -20,7 +29,8 @@ test("native caption runner accepts only a closed action and one exact draft id"
   assert.throws(() => parseArgs(["--action", "preflight", "--action", "apply", "--draft-id", "draft-123"]), /répétée/);
 });
 
-test("caption conversion runner reuses the existing idempotent track engine", () => {
+test("caption conversion runner reuses the existing idempotent track engine", async () => {
+  const { appendCapcutCaptionTrackData } = await importCaptionTool("capcut-caption-conversion-service.mjs");
   const source = {
     version: 360000,
     materials: { texts: [{ id: "pro-caption", type: "subtitle", content: "Bonjour", recognize_task_id: "recognition-1" }] },
@@ -47,6 +57,7 @@ test("caption write cannot start from the command runner without a matching Desk
 });
 
 test("native caption backup copies every timeline mirror, verifies bytes, and never overwrites a backup", async (t) => {
+  const { createVerifiedBackup } = await importCaptionTool("capcut-caption-native-runner.mjs");
   const root = await mkdtemp(path.join(os.tmpdir(), "track-caption-backup-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const projectPath = path.join(root, "capcut-project");

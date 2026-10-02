@@ -7,6 +7,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+# Windows PowerShell may inherit a custom module search path from its host.
+# Resolve the inbox modules from this PowerShell installation explicitly so
+# hash checks work even when invoked with -NoProfile.
+foreach ($moduleName in @('Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Management')) {
+    $moduleManifest = Join-Path $PSHOME "Modules/$moduleName/$moduleName.psd1"
+    if (Test-Path -LiteralPath $moduleManifest -PathType Leaf) {
+        Import-Module -Name $moduleManifest -Force -ErrorAction Stop
+    } else {
+        throw "Module Windows PowerShell requis absent : $moduleName"
+    }
+}
 
 function Assert-ContainedPath([string] $Root, [string] $Candidate) {
     $fullRoot = [IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar

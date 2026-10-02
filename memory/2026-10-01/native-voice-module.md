@@ -65,3 +65,45 @@ L’écran natif ne disposait ni d’un formulaire pour préparer les paramètre
 - `cargo test --manifest-path native/track-content-desktop/Cargo.toml` : 48/48.
 - `git diff --check` : réussi, avec avertissements Git de normalisation LF/CRLF dans le dépôt.
 - Aucun appel au catalogue Edge en ligne, aucune génération audio réelle, aucun essai d’écoute ni écriture CapCut réalisés.
+
+## Synchronisation mot à mot vers le brouillon CapCut lié — 1 octobre 2026
+
+### Faits observés
+
+- Le module Voix natif produisait et enregistrait déjà une narration Edge TTS, son MP3/SRT/rapport et des repères mot à mot, mais ne synchronisait pas ces résultats au brouillon lié.
+- La fiche projet Desktop conserve `projectId`, `draftId`, les deux titres et une révision courante; les sorties TTS ont un `requestId` et des empreintes enregistrés.
+
+### Cause confirmée
+
+Il manquait un contrat reliant sans ambiguïté la narration courante, la révision Desktop et l’unique brouillon CapCut avant toute écriture, ainsi qu’une action native approuvée qui sauvegarde et audite les miroirs du brouillon. Le smoke test a d’abord été bloqué avant installation : PowerShell interprétait l’apostrophe typographique d’un message entre quotes comme son délimiteur de fin.
+
+### Résolution appliquée
+
+- Ajout du schéma fermé v1 et du service `capcut-voice-sync-native-service.mjs`, avec précontrôle en lecture seule et application sous bail partagé `capcut-write`.
+- Le service vérifie l’association unique, les titres exacts, la révision, le `requestId` commun MP3/rapport, les SHA-256, CapCut fermé et les miroirs; il refuse une destination de résultat préexistante au lieu de l’écraser.
+- L’écriture append-only ajoute une piste WAV et une piste de textes mot à mot au brouillon lié; elle sauvegarde les fichiers concernés, audite le résultat et restaure les miroirs si une erreur synchrone survient. Le rapport et l’opération sont inscrits dans SQLite par la GUI après validation du reçu.
+- Les commandes `audio.capcut-sync-preflight/apply` sont allowlistées; l’application reste réservée à la confirmation Desktop. Le module prépare la demande depuis les artefacts de la narration active et demande un précontrôle avant de révéler l’action d’écriture.
+
+### Prévention
+
+- Exiger le lien exact `projectId`/`draftId`, des titres strictement égaux et la révision courante juste avant l’écriture; une sélection de brouillon ne crée jamais à elle seule un lien.
+- Ne modifier aucune piste existante; sauvegarder les miroirs avant les écritures et vérifier la restauration après erreur.
+- Garder l’opération d’application derrière l’approbation Desktop et le verrou partagé `capcut-write`; ne jamais lancer le service sur un brouillon utilisateur pour vérifier son fonctionnement.
+- Analyser les scripts PowerShell de packaging avant exécution et éviter les apostrophes typographiques dans les chaînes à apostrophes ASCII.
+
+### Validation réalisée
+
+- `pnpm exec node --check` sur le service et son test : réussi.
+- `pnpm exec node --test --test-concurrency=1 tests/capcut-voice-sync-native-service.test.mjs tests/capcut-voice-sync-audit.test.mjs tests/agent-script-manager-contract.test.mjs` : 25/25 réussis, avec base SQLite et brouillon CapCut synthétiques, refus de révision périmée, ajout/audit/idempotence, restauration après panne simulée et restauration lors d’une annulation après l’écriture de la timeline.
+- `cargo test --locked --jobs 4 --manifest-path native/track-content-desktop/Cargo.toml` : 96 réussis, 0 échec, 1 test ignoré.
+- `pnpm run scripts:doctor` : 79 scripts agents, 5 raccourcis et 61 commandes pnpm valides; `git diff --check` réussi (avertissements de normalisation de fins de ligne seulement).
+- `pnpm run voice:capcut-sync -- plan audio.capcut-sync-preflight ...` : plan fermé affiché; aucune action de précontrôle ou écriture exécutée par la commande de validation.
+- `cargo fmt --check` non disponible : composant `rustfmt` absent de la toolchain installée. Le test Cargo a compilé et validé le code natif.
+- Après correction du message PowerShell en chaîne à guillemets doubles, l’analyseur `Parser::ParseFile` passe; le smoke test r8 se termine avec le profil temporaire désinstallé et ses données conservées.
+- `7z.exe t -mmt=4 native/track-content-desktop/dist-native-20261001-r8/TrackContentDesktop-0.1.0.zip` : `Everything is Ok`, 4 295 dossiers et 47 587 fichiers (650 Mio compressés).
+
+### Limites / risques
+
+- Aucun brouillon CapCut utilisateur n’a été ouvert ni modifié; la validation reste sur une copie synthétique, et le comportement réel sous une version installée de CapCut et Windows n’est pas encore vérifié.
+- Aucun appel au service Edge TTS, aucune génération, écoute ou inspection visuelle du GUI n’a été réalisé dans cette tranche.
+- Le paquet r8 inclut et vérifie par empreinte le service et le schéma; son smoke confirme les deux commandes allowlistées dans la CLI installée. Le traitement audio et l’écriture CapCut restent validés seulement avec fixtures synthétiques, pas sur un brouillon utilisateur.

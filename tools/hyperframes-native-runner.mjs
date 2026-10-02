@@ -2,12 +2,13 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { constants as fsConstants, existsSync } from "node:fs";
-import { access, lstat, mkdir, readFile, realpath, stat, statfs, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, readdir, realpath, rm, stat, statfs, unlink, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { registerResourceProcess, resourceLeaseEnvironment } from "./resource-scheduler.mjs";
+import { registerResourceProcess, resourceLeaseEnvironment, verifyResourceLease } from "./resource-scheduler.mjs";
+import { terminateProcessTree } from "./local-process.mjs";
 
 const SOURCE_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DATA_ROOT = path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR || "");
@@ -206,12 +207,13 @@ export async function preflightHyperFrames({ projectId, quality }) {
       `${outputDirectory || data.path}; ${Math.floor(freeBytes / 1024 ** 2)} Mio disponibles; ${quality === "final" ? 1024 : 512} Mio requis selon le profil.`);
   }
 
-  const lease = (() => {
-    try { return JSON.parse(process.env.TRACK_CONTENT_RESOURCE_LEASE || "null"); } catch { return null; }
-  })();
   if (process.env.TRACK_AGENT_SCRIPT_ACTION === "render") {
-    const adequate = lease?.resources?.locks?.includes("heavy-render") && lease.resources.memoryMiB >= 4096 && lease.resources.cpuThreads >= 2;
-    add("resource-lease", "Bail partagé", Boolean(adequate), adequate ? "Bail heavy-render transmis au moteur.": "Le rendu exige le bail heavy-render du registre agent (4 096 Mio minimum, 2 threads)." );
+    try {
+      await verifyResourceLease({ profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] });
+      add("resource-lease", "Bail partagé", true, "Bail heavy-render transmis au moteur et vérifié dans l’ordonnanceur partagé.");
+    } catch (error) {
+      add("resource-lease", "Bail partagé", false, `Le rendu exige le bail heavy-render du registre agent (4 096 Mio minimum, 2 threads) : ${error.message || error}`);
+    }
   }
 
   return {
@@ -221,24 +223,24 @@ export async function preflightHyperFrames({ projectId, quality }) {
   };
 }
 
-function run(command, args, cwd, env, { onLine = () => undefined, timeoutMs = 30 * 60 * 1000 } = {}) {
+export function runHyperFramesProcess(command, args, cwd, env, { onLine = () => undefined, timeoutMs = 30 * 60 * 1000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, env: resourceLeaseEnvironment(env), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let release = () => undefined;
     let output = "";
-    let cancelled = false;
-    let timer = setTimeout(() => { child.kill(); reject(new Error(`${path.basename(command)} a dépassé ${Math.round(timeoutMs / 1000)} secondes.`)); }, timeoutMs);
+    let terminationError;
+    let timer = setTimeout(() => {
+      terminationError = Object.assign(new Error(`${path.basename(command)} a dépassé ${Math.round(timeoutMs / 1000)} secondes.`), { code: "ETIMEDOUT" });
+      terminateProcessTree(child);
+    }, timeoutMs);
     timer.unref?.();
     const cancelFile = String(process.env.TRACK_AGENT_CANCEL_FILE || "").trim();
     const cancelPoll = cancelFile ? setInterval(async () => {
-      if (cancelled) return;
+      if (terminationError) return;
       try {
         await access(cancelFile);
-        cancelled = true;
-        if (process.platform === "win32" && child.pid) {
-          const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-          killer.unref();
-        } else child.kill("SIGTERM");
+        terminationError = Object.assign(new Error("Rendu HyperFrames annulé; les sorties partielles vont être nettoyées."), { code: "ABORT_ERR" });
+        terminateProcessTree(child);
       } catch (error) {
         if (error?.code !== "ENOENT") process.stderr.write(`Lecture du signal d’annulation impossible : ${error.message || error}\n`);
       }
@@ -256,12 +258,35 @@ function run(command, args, cwd, env, { onLine = () => undefined, timeoutMs = 30
       clearTimeout(timer);
       if (cancelPoll) clearInterval(cancelPoll);
       void release();
-      if (cancelled) reject(Object.assign(new Error("Rendu HyperFrames annulé; les sorties partielles vont être nettoyées."), { code: "ABORT_ERR" }));
+      if (terminationError) reject(terminationError);
       else if (code === 0) resolve(output);
-      else reject(new Error(`${path.basename(command)} a terminé avec le code ${code ?? "inconnu"}.`));
+      else reject(new Error(`${path.basename(command)} a terminé avec le code ${code ?? "inconnu"}.${output.trim() ? `\n${output.trim().slice(-4096)}` : ""}`));
     });
-    if (child.pid) void registerResourceProcess(child.pid).then((drop) => { release = drop; }).catch((error) => { child.kill(); reject(error); });
+    if (child.pid) void registerResourceProcess(child.pid).then((drop) => { release = drop; }).catch((error) => {
+      terminationError = error;
+      terminateProcessTree(child);
+    });
   });
+}
+
+export async function cleanupHyperFramesOutputs(outputDirectory, jobId) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(jobId)) {
+    throw new Error("Identifiant de rendu invalide pour le nettoyage HyperFrames.");
+  }
+  const directory = await safeDirectory(DATA_ROOT, outputDirectory);
+  for (const extension of ["webm", "mp4", "json"]) {
+    await unlink(path.join(directory, `${jobId}.${extension}`)).catch((error) => { if (error.code !== "ENOENT") throw error; });
+  }
+  const prefix = `.${jobId}.hf-transaction-`;
+  for (const name of await readdir(directory)) {
+    if (!name.startsWith(prefix) || !/^[A-Za-z0-9]{6}$/u.test(name.slice(prefix.length))) continue;
+    const candidate = path.join(directory, name);
+    const info = await lstat(candidate);
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`Transaction HyperFrames non sûre : ${name}`);
+    const resolved = await realpath(candidate);
+    if (path.dirname(resolved) !== directory) throw new Error(`Transaction HyperFrames hors du dossier de sortie : ${name}`);
+    await rm(resolved, { recursive: true, force: false, maxRetries: 3, retryDelay: 200 });
+  }
 }
 
 export async function renderHyperFrames({ projectId, quality }) {
@@ -274,7 +299,8 @@ export async function renderHyperFrames({ projectId, quality }) {
   const webmPath = path.join(outputDirectory, `${jobId}.webm`);
   const mp4Path = path.join(outputDirectory, `${jobId}.mp4`);
   const reportPath = path.join(outputDirectory, `${jobId}.json`);
-  const workers = Math.max(1, Math.min(3, Number.parseInt(process.env.HYPERFRAMES_RENDER_WORKERS || "2", 10) || 2));
+  const lease = await verifyResourceLease({ profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] });
+  const workers = Math.max(1, Math.min(3, lease.resources.cpuThreads, Number.parseInt(process.env.HYPERFRAMES_RENDER_WORKERS || "2", 10) || 2));
   const startedAt = new Date().toISOString();
   const startedMs = Date.now();
   const updateProgress = await createProgressWriter(projectId, quality);
@@ -286,9 +312,9 @@ export async function renderHyperFrames({ projectId, quality }) {
   const cli = [runtime.engineEntry];
   try {
   await updateProgress("Contrôle de la composition", 0.05);
-  await run(runtime.node, [...cli, "check", "--no-browser-gpu"], preflight.compositionRoot, env);
+  await runHyperFramesProcess(runtime.node, [...cli, "check", "--no-browser-gpu"], preflight.compositionRoot, env);
   await updateProgress("Préparation du rendu", 0.1);
-  await run(runtime.node, [...cli, "render", "--no-browser-gpu", "--quality", quality === "final" ? "standard" : "draft", "--format", "webm", "--workers", String(workers), "--output", webmPath], preflight.compositionRoot, env, {
+  await runHyperFramesProcess(runtime.node, [...cli, "render", "--no-browser-gpu", "--quality", quality === "final" ? "standard" : "draft", "--format", "webm", "--workers", String(workers), "--output", webmPath], preflight.compositionRoot, env, {
     onLine: (line) => {
       const match = line.match(/Capturing frame (\d+)\/(\d+)/u);
       if (match) {
@@ -301,7 +327,7 @@ export async function renderHyperFrames({ projectId, quality }) {
   await updateProgress("Conversion MP4 locale", 0.9);
   const encoder = checkH264(runtime.ffmpeg).encoder;
   if (!encoder) throw new Error("FFmpeg ne dispose plus d’un encodeur H.264 logiciel après le précontrôle.");
-  await run(runtime.ffmpeg, ["-y", "-i", webmPath, "-threads", "2", "-c:v", encoder, "-pix_fmt", "yuv420p", "-r", "30", "-an", mp4Path], outputDirectory, env);
+  await runHyperFramesProcess(runtime.ffmpeg, ["-y", "-i", webmPath, "-threads", "2", "-c:v", encoder, "-pix_fmt", "yuv420p", "-r", "30", "-an", mp4Path], outputDirectory, env);
   await updateProgress("Vérification des fichiers", 0.97);
   const [webmStat, mp4Stat] = await Promise.all([stat(webmPath), stat(mp4Path)]);
   if (!webmStat.isFile() || webmStat.size < 1024 || !mp4Stat.isFile() || mp4Stat.size < 1024) throw new Error("HyperFrames n’a pas produit des fichiers vidéo valides de taille suffisante.");
@@ -328,9 +354,14 @@ export async function renderHyperFrames({ projectId, quality }) {
   process.stdout.write(`${JSON.stringify(summary)}\n`);
   return summary;
   } catch (error) {
-    await Promise.all([webmPath, mp4Path, reportPath].map((file) => unlink(file).catch(() => undefined)));
-    const cancelled = error?.code === "ABORT_ERR";
-    await updateProgress(cancelled ? "Rendu annulé · sorties partielles supprimées" : "Rendu en échec · sorties partielles supprimées", 0, cancelled ? "cancelled" : "failed", error instanceof Error ? error.message : String(error));
+    let cleanupError;
+    try { await cleanupHyperFramesOutputs(outputDirectory, jobId); }
+    catch (failure) { cleanupError = failure; }
+    const cancelled = error?.code === "ABORT_ERR" && !cleanupError;
+    const message = `${error instanceof Error ? error.message : String(error)}${cleanupError ? ` Nettoyage des sorties incomplet : ${cleanupError.message || cleanupError}` : ""}`;
+    const phase = cleanupError ? "Rendu en échec · nettoyage incomplet" : cancelled ? "Rendu annulé · sorties partielles supprimées" : "Rendu en échec · sorties partielles supprimées";
+    await updateProgress(phase, 0, cancelled ? "cancelled" : "failed", message);
+    if (cleanupError) throw new Error(message, { cause: error });
     throw error;
   }
 }

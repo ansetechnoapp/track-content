@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { cloneSpeechCapcutProject } from "./capcut-comparison-service.mjs";
 import { defaultCapcutRoots, normalizePath } from "./capcut-project-service.mjs";
+import { capcutRunning } from "./capcut-control-service.mjs";
 import { inspectFrameAnimationProject } from "./capcut-frame-animation-service.mjs";
 
 const ROOT = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
@@ -167,7 +168,7 @@ function materialId(material) {
   return String(material?.id || material?.material_id || material?.unique_id || material?.local_id || material?.local_material_id || "").trim();
 }
 
-export function buildCompilationTimeline(sourceData, plan, template, outputTitle = sourceData.name) {
+export function buildCompilationTimeline(sourceData, plan, template, outputTitle = sourceData.name, trackName = `COMPILATION · ${template.name}`) {
   const sourceVideos = Array.isArray(sourceData.materials?.videos) ? sourceData.materials.videos : [];
   const mediaById = new Map(plan.selected.map((media) => [media.mediaId, materialForMedia(media, sourceVideos)]));
   if ([...mediaById.values()].some((material) => !materialId(material))) throw new Error("Une vidéo sélectionnée ne peut pas être reliée à son matériau CapCut.");
@@ -197,7 +198,7 @@ export function buildCompilationTimeline(sourceData, plan, template, outputTitle
     };
   });
   const renderIndex = videoTracks.reduce((maximum, item) => Math.max(maximum, number(item.render_index, -1)), -1) + 1;
-  const track = { ...clone(prototypeTrack), id: `track-${randomUUID()}`, name: `COMPILATION · ${template.name}`, render_index: renderIndex, segments };
+  const track = { ...clone(prototypeTrack), id: `track-${randomUUID()}`, name: String(trackName || `COMPILATION · ${template.name}`).trim(), render_index: renderIndex, segments };
   const next = clone(sourceData);
   next.name = String(outputTitle || sourceData.name || "Compilation");
   next.tracks = [...sourceTracks.map(clone), track];
@@ -258,12 +259,100 @@ async function cleanupCompilationCopy(copy) {
   }
 }
 
+function isWithinCapcutRoot(projectPath) {
+  const normalizedProject = normalizePath(projectPath);
+  return defaultCapcutRoots().some((root) => {
+    const normalizedRoot = normalizePath(root);
+    return normalizedProject === normalizedRoot || normalizedProject.startsWith(`${normalizedRoot}\\`);
+  });
+}
+
+function safeRelativePath(projectPath, filePath) {
+  const relative = path.relative(projectPath, filePath);
+  if (!relative || path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) {
+    throw new Error("Le fichier de sauvegarde sort du dossier du brouillon CapCut.");
+  }
+  return relative;
+}
+
+export async function createCompilationAppendBackup(job, projectPath, files) {
+  if (!isWithinCapcutRoot(projectPath)) throw new Error("Le brouillon lié ne se trouve plus dans un dossier CapCut reconnu.");
+  const backupDirectory = path.join(job.directory, "append-backup");
+  await mkdir(backupDirectory, { recursive: true });
+  const records = [];
+  try {
+    for (const [index, filePath] of [...new Set(files)].entries()) {
+      const relativePath = safeRelativePath(projectPath, filePath);
+      const backupPath = path.join(backupDirectory, `${index}.bak`);
+      await cp(filePath, backupPath, { force: false, errorOnExist: true });
+      records.push({ relativePath, backupName: `${index}.bak` });
+    }
+    const backup = { projectPath, draftId: job.draftId, directory: backupDirectory, files: records };
+    job.appendRecovery = backup;
+    await persistJob(job);
+    return backup;
+  } catch (error) {
+    await rm(backupDirectory, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function restoreCompilationAppendBackup(job) {
+  const backup = job.appendRecovery;
+  if (!backup) return;
+  if (capcutRunning().open) throw new Error("Ferme CapCut avant de restaurer la sauvegarde transactionnelle.");
+  if (backup.draftId !== job.draftId || normalizePath(backup.projectPath) !== normalizePath(job.appendProjectPath || backup.projectPath)
+    || !isWithinCapcutRoot(backup.projectPath)) {
+    throw new Error("La sauvegarde transactionnelle ne correspond plus au brouillon lié.");
+  }
+  const expectedBackupDirectory = path.resolve(job.directory, "append-backup");
+  if (path.resolve(backup.directory) !== expectedBackupDirectory) throw new Error("Le chemin de sauvegarde transactionnelle est invalide.");
+  for (const entry of backup.files || []) {
+    const relativePath = String(entry.relativePath || "");
+    if (!relativePath || path.isAbsolute(relativePath) || relativePath === ".." || relativePath.startsWith(`..${path.sep}`)) {
+      throw new Error("Le chemin relatif de la sauvegarde transactionnelle est invalide.");
+    }
+    const backupPath = path.resolve(backup.directory, String(entry.backupName || ""));
+    if (path.dirname(backupPath) !== expectedBackupDirectory) throw new Error("Un fichier de sauvegarde transactionnelle est hors du dossier du job.");
+    const destination = path.resolve(backup.projectPath, relativePath);
+    safeRelativePath(backup.projectPath, destination);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await cp(backupPath, destination, { force: true });
+  }
+  job.appendRecovery = null;
+  job.appendProjectPath = "";
+  job.appendNeedsCommit = false;
+}
+
+async function verifyAppendTarget(job, report) {
+  if (capcutRunning().open) throw new Error("CapCut doit rester fermé pendant l’ajout au brouillon lié.");
+  const current = await inspectFrameAnimationProject(job.draftId);
+  if (current.draftId !== job.draftId || current.name !== report.name
+    || normalizePath(current.projectPath) !== normalizePath(report.projectPath)) {
+    throw new Error("Le brouillon CapCut ou son chemin a changé depuis le précontrôle.");
+  }
+  if (typeof job.appendAuthorization === "function") await job.appendAuthorization();
+}
+
+async function verifyAppendedTimeline(target, originalTimeline, expectedTrackName) {
+  const result = await canonicalTimeline(target.projectPath);
+  const originalTracksPreserved = JSON.stringify(result.data.tracks.slice(0, originalTimeline.data.tracks.length))
+    === JSON.stringify(originalTimeline.data.tracks);
+  const appendedTrack = result.data.tracks.at(-1);
+  const mirrorHashes = await Promise.all(result.files.map(async (file) => createHash("sha256").update(await readFile(file)).digest("hex")));
+  const mirrorsInSync = mirrorHashes.length > 0 && new Set(mirrorHashes).size === 1;
+  if (!originalTracksPreserved || appendedTrack?.name !== expectedTrackName || !mirrorsInSync) {
+    throw new Error("La nouvelle piste n’a pas passé la vérification des pistes existantes et des miroirs; la sauvegarde sera restaurée.");
+  }
+  return { originalTracksPreserved, appendedTrack: appendedTrack.name, mirrorsInSync };
+}
+
 function publicJob(job) {
-  return Object.fromEntries(Object.entries(job).filter(([key]) => !["directory", "copyRecoveryPath", "copyRecoveryBackup"].includes(key)));
+  return Object.fromEntries(Object.entries(job).filter(([key]) => !["directory", "copyRecoveryPath", "copyRecoveryBackup", "appendAuthorization", "appendRecovery", "appendProjectPath"].includes(key)));
 }
 
 function persistedJob(job) {
-  return Object.fromEntries(Object.entries(job).filter(([key]) => key !== "directory"));
+  return Object.fromEntries(Object.entries(job).filter(([key]) => !["directory", "appendAuthorization"].includes(key)));
 }
 
 async function persistJob(job) {
@@ -276,68 +365,109 @@ async function persistJob(job) {
     jobId: job.jobId, projectId: job.projectId, draftId: job.draftId,
     status: job.status, phase: job.phase, progress: job.progress,
     error: job.error || "", outputTitle: job.outputTitle, duration: job.duration,
-    segments: job.segments, copy: job.copy,
+    segments: job.segments, copy: job.copy, target: job.target || null,
     createdAt: job.createdAt, completedAt: job.completedAt || null,
   });
 }
 
 async function renderJob(job, report) {
   let copy = null;
+  const nativeAppend = job.targetMode === "append-current";
   try {
     job.status = "running";
-    job.phase = "Préparation de la copie CapCut";
+    job.phase = nativeAppend ? "Préparation du brouillon CapCut lié" : "Préparation de la copie CapCut";
     await persistJob(job);
-    if (job.cancelRequested) throw Object.assign(new Error("Annulation demandée avant la copie CapCut."), { code: "ABORT_ERR" });
+    if (job.cancelRequested) throw Object.assign(new Error("Annulation demandée avant l’écriture CapCut."), { code: "ABORT_ERR" });
     const source = await canonicalTimeline(report.projectPath);
     const plan = buildCompilationSegments(report, job.mediaIds, job.template, job.duration);
     job.progress = 0.18;
-    job.phase = "Plans prêts, création de la copie CapCut";
+    job.phase = nativeAppend ? "Plan prêt, préparation de la sauvegarde" : "Plans prêts, création de la copie CapCut";
     await persistJob(job);
-    const roots = defaultCapcutRoots();
-    const normalizedSource = normalizePath(report.projectPath);
-    const capcutRoot = roots.find((root) => {
-      const normalizedRoot = normalizePath(root);
-      return normalizedSource === normalizedRoot || normalizedSource.startsWith(`${normalizedRoot}\\`);
-    }) || roots[0];
-    const desktopBackupRoot = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
-      ? path.join(path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR), "backups", "capcut-compilation")
-      : undefined;
-    copy = await cloneSpeechCapcutProject({ sourceProjectPath: report.projectPath, title: job.outputTitle, capcutRoot, ...(desktopBackupRoot ? { backupRoot: desktopBackupRoot } : {}) });
-    job.copyRecoveryPath = copy.projectPath;
-    job.copyRecoveryBackup = copy.rootMetadataBackup || "";
-    job.copy = { draftId: copy.draftId, name: copy.name, projectPath: copy.projectPath };
-    if (job.cancelRequested) throw Object.assign(new Error("Annulation demandée après la création de la copie CapCut."), { code: "ABORT_ERR" });
+    let target;
+    let compilation;
+    if (nativeAppend) {
+      await verifyAppendTarget(job, report);
+      target = { draftId: job.draftId, name: report.name, projectPath: report.projectPath };
+      compilation = buildCompilationTimeline(source.data, plan, job.template, source.data.name, job.outputTitle);
+      const metadataPath = path.join(report.projectPath, "draft_meta_info.json");
+      const filesToBackup = [...source.files];
+      if (await readJson(metadataPath)) filesToBackup.push(metadataPath);
+      job.appendProjectPath = report.projectPath;
+      await createCompilationAppendBackup(job, report.projectPath, filesToBackup);
+      await verifyAppendTarget(job, report);
+      job.target = target;
+    } else {
+      const roots = defaultCapcutRoots();
+      const normalizedSource = normalizePath(report.projectPath);
+      const capcutRoot = roots.find((root) => {
+        const normalizedRoot = normalizePath(root);
+        return normalizedSource === normalizedRoot || normalizedSource.startsWith(`${normalizedRoot}\\`);
+      }) || roots[0];
+      const desktopBackupRoot = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
+        ? path.join(path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR), "backups", "capcut-compilation")
+        : undefined;
+      copy = await cloneSpeechCapcutProject({ sourceProjectPath: report.projectPath, title: job.outputTitle, capcutRoot, ...(desktopBackupRoot ? { backupRoot: desktopBackupRoot } : {}) });
+      job.copyRecoveryPath = copy.projectPath;
+      job.copyRecoveryBackup = copy.rootMetadataBackup || "";
+      job.copy = { draftId: copy.draftId, name: copy.name, projectPath: copy.projectPath };
+      target = copy;
+      compilation = buildCompilationTimeline(source.data, plan, job.template, job.outputTitle);
+      if (job.cancelRequested) throw Object.assign(new Error("Annulation demandée après la création de la copie CapCut."), { code: "ABORT_ERR" });
+    }
     job.progress = 0.55;
-    job.phase = "Organisation de la timeline CapCut";
+    job.phase = nativeAppend ? "Ajout de la piste de compilation" : "Organisation de la timeline CapCut";
     await persistJob(job);
     if (job.cancelRequested) throw Object.assign(new Error("Annulation demandée avant l’écriture de la timeline."), { code: "ABORT_ERR" });
-    const target = await canonicalTimeline(copy.projectPath);
-    const compilation = buildCompilationTimeline(source.data, plan, job.template, job.outputTitle);
-    for (const file of target.files) {
+    if (nativeAppend) await verifyAppendTarget(job, report);
+    const targetTimeline = await canonicalTimeline(target.projectPath);
+    for (const file of targetTimeline.files) {
       const data = await readJson(file);
       if (data && Array.isArray(data.tracks)) await writeJsonAtomic(file, compilation.data);
     }
     job.progress = 0.86;
     job.phase = "Mise à jour des informations du brouillon";
     await persistJob(job);
-    await updateDraftMetadata(copy.projectPath, plan, compilation.materials, number(compilation.data.duration) / 1_000_000);
-    if (job.cancelRequested) throw Object.assign(new Error("Annulation demandée avant la validation de la copie."), { code: "ABORT_ERR" });
+    await updateDraftMetadata(target.projectPath, plan, compilation.materials, number(compilation.data.duration) / 1_000_000);
+    if (job.cancelRequested) throw Object.assign(new Error("Annulation demandée avant la validation CapCut."), { code: "ABORT_ERR" });
+    if (nativeAppend) await verifyAppendTarget(job, report);
+    if (nativeAppend) await verifyAppendedTimeline(target, source, job.outputTitle);
     job.duration = plan.duration;
     job.timelineDuration = number(compilation.data.duration) / 1_000_000;
     job.segments = plan.segments;
     job.copyRecoveryPath = "";
     job.copyRecoveryBackup = "";
+    if (nativeAppend) {
+      job.appendNeedsCommit = true;
+      job.phase = "Piste ajoutée au brouillon lié";
+      job.progress = 1;
+      job.status = "completed";
+      job.completedAt = new Date().toISOString();
+      await persistJob(job);
+      return;
+    }
     job.status = "completed";
     job.phase = "Copie CapCut prête";
     job.progress = 1;
   } catch (error) {
     await cleanupCompilationCopy(copy);
+    let rollbackError = null;
+    const rollbackBackupDirectory = job.appendRecovery?.directory;
+    if (nativeAppend && job.appendRecovery) {
+      try { await restoreCompilationAppendBackup(job); }
+      catch (restoreError) { rollbackError = restoreError; }
+    }
     job.copy = null;
     job.copyRecoveryPath = "";
     job.copyRecoveryBackup = "";
     job.status = error?.code === "ABORT_ERR" ? "cancelled" : "failed";
     job.phase = job.status === "cancelled" ? "Annulée" : "Échec";
-    job.error = error instanceof Error ? error.message : String(error);
+    const message = error instanceof Error ? error.message : String(error);
+    job.error = rollbackError
+      ? `${message} La restauration automatique a échoué : ${rollbackError.message}. La sauvegarde reste dans ${job.appendRecovery?.directory || "le dossier du job"}. Ferme CapCut puis relance l’action pour reprendre la récupération.`
+      : message;
+    await persistJob(job);
+    if (!rollbackError && rollbackBackupDirectory) await rm(rollbackBackupDirectory, { recursive: true, force: true }).catch(() => undefined);
+    return;
   }
   job.completedAt = new Date().toISOString();
   await persistJob(job);
@@ -352,12 +482,14 @@ export async function createCompilationJob(request = {}) {
   const mediaIds = Array.isArray(request.mediaIds) ? [...new Set(request.mediaIds.map((id) => String(id).trim()).filter(Boolean))].slice(0, 100) : [];
   if (!mediaIds.length) throw new Error("Sélectionne au moins une vidéo.");
   const template = normalizeCompilationTemplate(request.template);
+  const targetMode = request.targetMode === undefined ? "copy" : String(request.targetMode);
+  if (!new Set(["copy", "append-current"]).has(targetMode)) throw new Error("Le mode cible Compilation est invalide.");
   const requestedDuration = Math.min(MAX_DURATION, Math.max(MIN_DURATION, number(request.duration, 30)));
   const plan = buildCompilationSegments(report, mediaIds, template, requestedDuration);
   const outputTitle = request.outputTitle === undefined ? report.name : String(request.outputTitle);
-  if (!outputTitle.trim()) throw new Error("Le nom de la copie CapCut est obligatoire.");
-  if (outputTitle !== outputTitle.trim()) throw new Error("Le nom de la copie CapCut ne doit pas contenir d’espace au début ou à la fin.");
-  if (outputTitle.length > 120) throw new Error("Le nom exact de la copie CapCut ne peut pas dépasser 120 caractères.");
+  if (!outputTitle.trim()) throw new Error(targetMode === "append-current" ? "Le nom de la piste de compilation est obligatoire." : "Le nom de la copie CapCut est obligatoire.");
+  if (outputTitle !== outputTitle.trim()) throw new Error("Le nom de sortie ne doit pas contenir d’espace au début ou à la fin.");
+  if (outputTitle.length > 120 || /[\u0000-\u001f]/u.test(outputTitle)) throw new Error("Le nom de sortie ne peut pas dépasser 120 caractères ni contenir de caractères de contrôle.");
   const jobId = `compilation-${randomUUID()}`;
   const directory = path.join(ROOT, jobId);
   const job = {
@@ -372,10 +504,16 @@ export async function createCompilationJob(request = {}) {
     mediaIds,
     segments: plan.segments,
     outputTitle,
+    targetMode,
+    target: null,
     fileName: `${safeName(outputTitle)}-plan.json`,
     copy: null,
     copyRecoveryPath: "",
     copyRecoveryBackup: "",
+    appendRecovery: null,
+    appendProjectPath: "",
+    appendNeedsCommit: false,
+    appendAuthorization: typeof request.appendAuthorization === "function" ? request.appendAuthorization : null,
     error: "",
     createdAt: new Date().toISOString(),
     completedAt: null,
@@ -405,6 +543,45 @@ export async function cancelCompilationJob(jobId) {
   return publicJob(job);
 }
 
+export async function commitCompilationAppend(jobId) {
+  const job = jobs.get(String(jobId || ""));
+  if (!job || job.targetMode !== "append-current" || job.status !== "completed" || !job.appendNeedsCommit || !job.appendRecovery) {
+    throw new Error("Le job Compilation n’a pas d’ajout transactionnel à valider.");
+  }
+  await verifyAppendTarget(job, { name: job.target?.name, projectPath: job.target?.projectPath });
+  const backupDirectory = job.appendRecovery.directory;
+  const appendRecovery = job.appendRecovery;
+  const appendProjectPath = job.appendProjectPath;
+  job.appendRecovery = null;
+  job.appendProjectPath = "";
+  job.appendNeedsCommit = false;
+  try { await persistJob(job); }
+  catch (error) {
+    job.appendRecovery = appendRecovery;
+    job.appendProjectPath = appendProjectPath;
+    job.appendNeedsCommit = true;
+    throw error;
+  }
+  await rm(backupDirectory, { recursive: true, force: true }).catch(() => undefined);
+  return publicJob(job);
+}
+
+export async function rollbackCompilationAppend(jobId, reason = "Le contrôle final du runner a échoué.") {
+  const job = jobs.get(String(jobId || ""));
+  if (!job || job.targetMode !== "append-current" || !job.appendNeedsCommit || !job.appendRecovery) return job ? publicJob(job) : null;
+  const backupDirectory = job.appendRecovery.directory;
+  await restoreCompilationAppendBackup(job);
+  job.target = null;
+  job.appendNeedsCommit = false;
+  job.status = "failed";
+  job.phase = "Échec · brouillon restauré";
+  job.error = String(reason || "Le contrôle final a échoué.");
+  job.completedAt = new Date().toISOString();
+  await persistJob(job);
+  await rm(backupDirectory, { recursive: true, force: true }).catch(() => undefined);
+  return publicJob(job);
+}
+
 export function getCompilationJob(jobId) {
   const job = jobs.get(jobId);
   return job ? publicJob(job) : null;
@@ -420,13 +597,39 @@ export async function hydrateCompilationJobs() {
       const job = JSON.parse(await readFile(path.join(directory, "job.json"), "utf8"));
       if (!job?.jobId) continue;
       job.directory = directory;
+      const interruptedWrite = Boolean(job.appendRecovery);
+      if (interruptedWrite) {
+        const backupDirectory = job.appendRecovery.directory;
+        try { await restoreCompilationAppendBackup(job); }
+        catch (error) {
+          throw Object.assign(new Error(`La récupération du brouillon CapCut interrompu est requise avant toute autre écriture : ${error.message}`), { code: "CAPCUT_APPEND_RECOVERY" });
+        }
+        job.target = null;
+        job.appendNeedsCommit = false;
+        job.status = "failed";
+        job.phase = "Échec · brouillon restauré";
+        job.error = "Le processus natif s’est arrêté avant de valider le reçu; le brouillon lié a été restauré depuis sa sauvegarde.";
+        job.completedAt = new Date().toISOString();
+        await persistJob(job);
+        await rm(backupDirectory, { recursive: true, force: true }).catch(() => undefined);
+      }
       if (job.status === "queued" || job.status === "running") {
+        if (job.appendRecovery) {
+          try { await restoreCompilationAppendBackup(job); }
+          catch (error) {
+            throw Object.assign(new Error(`La récupération du brouillon CapCut interrompu est requise avant toute autre écriture : ${error.message}`), { code: "CAPCUT_APPEND_RECOVERY" });
+          }
+        }
         if (job.copyRecoveryPath) {
           await cleanupCompilationCopy({ projectPath: job.copyRecoveryPath, rootMetadataBackup: job.copyRecoveryBackup });
         }
         job.copy = null;
+        job.target = null;
         job.copyRecoveryPath = "";
         job.copyRecoveryBackup = "";
+        job.appendRecovery = null;
+        job.appendProjectPath = "";
+        job.appendAuthorization = null;
         job.status = "failed";
         job.phase = "Échec";
         job.error = "Compilation interrompue par l’arrêt du service local.";
@@ -434,6 +637,9 @@ export async function hydrateCompilationJobs() {
         await persistJob(job);
       }
       jobs.set(job.jobId, job);
-    } catch { /* ignore a partial job */ }
+    } catch (error) {
+      if (error?.code === "CAPCUT_APPEND_RECOVERY") throw error;
+      /* Ignore an incomplete job record. */
+    }
   }
 }

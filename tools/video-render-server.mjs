@@ -387,3 +387,7 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => console.log(`[video-render] moteur local prêt sur http://127.0.0.1:${PORT}`));
+
+export function closeVideoRenderServer() {
+  return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+}

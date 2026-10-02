@@ -8,6 +8,13 @@ import ffmpegStatic from "ffmpeg-static";
 import { capcutRunning } from "./capcut-control-service.mjs";
 import { cloneSpeechCapcutProject } from "./capcut-comparison-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects, normalizePath } from "./capcut-project-service.mjs";
+import {
+  beginCapcutAppendTransaction,
+  commitCapcutAppendTransaction,
+  recoverCapcutAppendTransactions,
+  rollbackCapcutAppendTransaction,
+} from "./capcut-append-transaction-service.mjs";
+import { withResourceLease } from "./resource-scheduler.mjs";
 
 const DATA_ROOT = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR
   ? path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR)
@@ -18,6 +25,7 @@ const JOBS_ROOT = path.join(ROOT, "jobs");
 const REGISTRY_FILE = path.join(ROOT, "watchers.json");
 const VIDEO_EXTENSIONS = /\.(mp4|mov|m4v|avi|mkv|webm|mpeg|mpg|wmv|ts|mts|m2ts)$/i;
 const TIMELINE_NAMES = ["draft_content.json", "template-2.tmp", "draft_info.json"];
+const NATIVE_MIRROR_TRACK_PREFIX = "Track Content · Variation miroir · ";
 const MIRROR_ORIGINS = new Set(["reused", "mixed", "hybrid"]);
 // v5 : hybrid désigne un média qui combine réutilisé et créé ici ; mixed reste
 // accepté pour des reçus historiques et exige une sélection explicite.
@@ -34,15 +42,17 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 const number = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 const safeName = (value, fallback = "variation") => String(value || fallback).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || fallback;
 const now = () => new Date().toISOString();
+const uniqueId = (prefix) => `${prefix}-${randomUUID().replaceAll("-", "").slice(0, 18)}`;
 
-function ffmpegCommand() { return process.env.FFMPEG_BIN || ffmpegStatic || "ffmpeg"; }
+function ffmpegCommand() { return process.env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || process.env.FFMPEG_BIN || ffmpegStatic || "ffmpeg"; }
 
 let cachedEncoder = "";
 function videoEncoder() {
   if (cachedEncoder) return cachedEncoder;
   const probe = spawnSync(ffmpegCommand(), ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
   const output = `${probe.stdout || ""}\n${probe.stderr || ""}`;
-  cachedEncoder = /\blibx264\b/.test(output) ? "libx264" : /\bmpeg4\b/.test(output) ? "mpeg4" : "h264_mf";
+  cachedEncoder = /\blibx264\b/.test(output) ? "libx264" : /\blibopenh264\b/.test(output) ? "libopenh264" : /\bmpeg4\b/.test(output) ? "mpeg4" : /\bh264_mf\b/.test(output) ? "h264_mf" : "";
+  if (!cachedEncoder) throw new Error("Aucun encodeur vidéo compatible (libx264, libopenh264, mpeg4, h264_mf) n’est disponible dans FFmpeg.");
   return cachedEncoder;
 }
 
@@ -179,6 +189,7 @@ export function inspectVisualVariationData(data) {
   });
   for (const [trackIndex, track] of (Array.isArray(data?.tracks) ? data.tracks : []).entries()) {
     if (String(track?.type || "") !== "video") continue;
+    if (String(track?.name || "").startsWith(NATIVE_MIRROR_TRACK_PREFIX)) continue;
     for (const [segmentIndex, segment] of (Array.isArray(track?.segments) ? track.segments : []).entries()) {
       const materialId = String(segment?.material_id || "").trim();
       const group = materialId && !ambiguousIds.has(materialId) ? idToGroup.get(materialId) : null;
@@ -404,13 +415,173 @@ async function mirrorUnlocked({ draftId, title = "", contentOrigin = "original",
   }
 }
 
+async function appendNativeMirrorTrack({ draftId, title, contentOrigin, reusedMediaIds, desiredHorizontal, dataRoot, appendAuthorization }) {
+  if (typeof appendAuthorization === "function") await appendAuthorization();
+  const source = await projectByDraftId(draftId);
+  if (title && source.name !== title) throw new Error("Le titre du brouillon CapCut ne correspond plus au titre exact lié au projet Desktop.");
+  if (capcutRunning().open) throw new Error("Ferme CapCut avant d’ajouter la piste miroir au brouillon lié.");
+
+  const targetMediaIds = [...new Set((Array.isArray(reusedMediaIds) ? reusedMediaIds : []).map(String))].sort();
+  const transactionRoot = path.resolve(String(dataRoot || path.join(DATA_ROOT, "Desktop")));
+  await recoverCapcutAppendTransactions(transactionRoot);
+
+  const timeline = await readProjectTimeline(source.projectPath);
+  const report = inspectVisualVariationData(timeline.canonical);
+  const selected = selectVisualMedia({ media: report }, contentOrigin, targetMediaIds);
+  if (!selected.length) {
+    return {
+      operationId: `visual-mirror-${randomUUID()}`, safeAppend: true, alreadyApplied: true, status: "not-applicable",
+      source: { draftId: source.draftId, name: source.name, fingerprint: timeline.fingerprint },
+      target: { draftId: source.draftId, name: source.name, projectPath: source.projectPath },
+      mirror: { desiredHorizontal, mediaIds: [], changedSegmentCount: 0, targetedSegmentCount: 0, trackName: "" },
+      audit: { sameDraft: true, existingTracksPreserved: true, timelinesInSync: true },
+    };
+  }
+  const mediaIds = selected.map((media) => media.mediaId).sort();
+  const references = selected.flatMap((media) => media.occurrences
+    .filter((occurrence) => occurrence.visible)
+    .map((occurrence) => ({ trackIndex: occurrence.trackIndex, segmentIndex: occurrence.segmentIndex, occurrence }))
+  ).sort((a, b) => a.trackIndex - b.trackIndex || a.segmentIndex - b.segmentIndex);
+  if (!references.length) throw new Error("Aucun segment vidéo visible n’est disponible pour la piste miroir.");
+  const segmentRefs = references.map(({ trackIndex, segmentIndex }) => {
+    const segment = timeline.canonical.tracks?.[trackIndex]?.segments?.[segmentIndex];
+    if (!segment || String(segment?.type || "video") !== "video") throw new Error("Un segment sélectionné a changé avant l’ajout de la piste miroir.");
+    return { trackIndex, segmentIndex, segment };
+  });
+  const sourceTracks = Array.isArray(timeline.canonical.tracks) ? timeline.canonical.tracks : [];
+  const signature = {
+    draftId: source.draftId,
+    mediaIds,
+    desiredHorizontal: Boolean(desiredHorizontal),
+    segments: segmentRefs.map(({ segment }) => ({
+      materialId: String(segment.material_id || ""),
+      source: segment.source_timerange || null,
+      target: segment.target_timerange || null,
+      speed: number(segment.speed, 1),
+      reverse: segment.reverse === true,
+    })),
+  };
+  const signatureHash = createHash("sha256").update(JSON.stringify(signature)).digest("hex").slice(0, 12);
+  const trackName = `${NATIVE_MIRROR_TRACK_PREFIX}${signatureHash}`;
+  const expectedSegments = segmentRefs.map(({ segment }) => {
+    const copy = clone(segment);
+    copy.id = uniqueId("segment");
+    copy.clip = { ...(copy.clip || {}), flip: { ...(copy.clip?.flip || {}), horizontal: Boolean(desiredHorizontal) } };
+    return copy;
+  });
+
+  const currentTracks = sourceTracks;
+  const priorTrackIndex = currentTracks.findLastIndex((track) => track?.name === trackName);
+  const priorTrack = priorTrackIndex >= 0 ? currentTracks[priorTrackIndex] : null;
+  const priorTrackValid = Boolean(priorTrack && Array.isArray(priorTrack.segments)
+    && priorTrack.segments.length === expectedSegments.length
+    && priorTrack.segments.every((segment, index) => {
+      const expected = expectedSegments[index];
+      return String(segment?.material_id || "") === String(expected?.material_id || "")
+        && JSON.stringify(segment?.source_timerange || null) === JSON.stringify(expected?.source_timerange || null)
+        && JSON.stringify(segment?.target_timerange || null) === JSON.stringify(expected?.target_timerange || null)
+        && Boolean(segment?.clip?.flip?.horizontal) === Boolean(desiredHorizontal);
+    }));
+  const highestRenderIndex = Math.max(-1, ...currentTracks.map((track) => number(track?.render_index, -1)));
+  const priorTrackIsTop = priorTrackValid && number(priorTrack.render_index, -1) === highestRenderIndex;
+  if (priorTrackIsTop) {
+    if (typeof appendAuthorization === "function") await appendAuthorization();
+    return {
+      operationId: `visual-mirror-${randomUUID()}`, safeAppend: true, alreadyApplied: true, status: "already-applied",
+      source: { draftId: source.draftId, name: source.name, fingerprint: timeline.fingerprint },
+      target: { draftId: source.draftId, name: source.name, projectPath: source.projectPath },
+      mirror: { desiredHorizontal, mediaIds, changedSegmentCount: expectedSegments.length, targetedSegmentCount: expectedSegments.length, trackName },
+      audit: { sameDraft: true, existingTracksPreserved: true, timelinesInSync: true, verified: true },
+    };
+  }
+
+  const overlayMaterialIds = new Set(currentTracks
+    .filter((track) => String(track?.name || "").startsWith(NATIVE_MIRROR_TRACK_PREFIX))
+    .flatMap((track) => Array.isArray(track?.segments) ? track.segments.map((segment) => String(segment?.material_id || "")) : []));
+  const sourceAlreadyDesired = references.every(({ occurrence }) => occurrence.horizontal === Boolean(desiredHorizontal));
+  const conflictingOverlay = references.some(({ occurrence }) => overlayMaterialIds.has(String(occurrence.materialId || "")));
+  if (sourceAlreadyDesired && !conflictingOverlay) {
+    if (typeof appendAuthorization === "function") await appendAuthorization();
+    return {
+      operationId: `visual-mirror-${randomUUID()}`, safeAppend: true, alreadyApplied: true, status: "already-applied",
+      source: { draftId: source.draftId, name: source.name, fingerprint: timeline.fingerprint },
+      target: { draftId: source.draftId, name: source.name, projectPath: source.projectPath },
+      mirror: { desiredHorizontal, mediaIds, changedSegmentCount: 0, targetedSegmentCount: references.length, trackName: "" },
+      audit: { sameDraft: true, existingTracksPreserved: true, timelinesInSync: true, verified: true },
+    };
+  }
+
+  const next = clone(timeline.canonical);
+  const renderIndex = Math.max(-1, ...currentTracks.map((track) => number(track?.render_index, -1))) + 1;
+  const outputTrack = { id: uniqueId("track"), type: "video", name: trackName, render_index: renderIndex, segments: expectedSegments };
+  next.tracks = [...currentTracks, outputTrack];
+  next.update_time = Math.floor(Date.now() / 1000);
+  const transaction = await beginCapcutAppendTransaction({
+    dataRoot: transactionRoot, projectPath: source.projectPath, draftId: source.draftId, title: source.name,
+    files: timeline.files,
+  });
+  try {
+    if (capcutRunning().open) throw new Error("CapCut a été ouvert pendant l’ajout du miroir.");
+    if (await fingerprintTimelineFiles(timeline.files) !== timeline.fingerprint) {
+      throw new Error("La timeline CapCut a changé depuis le précontrôle du miroir; la transaction est annulée.");
+    }
+    for (const file of timeline.files) await writeJsonAtomic(file, next);
+    if (capcutRunning().open) throw new Error("CapCut a été ouvert pendant l’écriture de la piste miroir.");
+    const rechecked = await projectByDraftId(source.draftId);
+    if (rechecked.name !== source.name || normalizePath(rechecked.projectPath) !== normalizePath(source.projectPath)) {
+      throw new Error("L’identité ou le chemin du brouillon lié a changé pendant l’ajout du miroir.");
+    }
+    if (typeof appendAuthorization === "function") await appendAuthorization();
+    const mirrorHashes = await Promise.all(timeline.files.map(async (file) => createHash("sha256").update(await readFile(file)).digest("hex")));
+    const mirrorsInSync = mirrorHashes.length > 0 && new Set(mirrorHashes).size === 1;
+    const verified = await readJson(timeline.files[0]);
+    const existingTracksPreserved = JSON.stringify(verified?.tracks?.slice(0, currentTracks.length)) === JSON.stringify(currentTracks);
+    const appendedTrack = verified?.tracks?.at(-1);
+    const appendedTrackVerified = appendedTrack?.name === trackName
+      && appendedTrack?.segments?.length === expectedSegments.length
+      && appendedTrack.segments.every((segment, index) => String(segment?.material_id || "") === String(expectedSegments[index]?.material_id || "")
+        && Boolean(segment?.clip?.flip?.horizontal) === Boolean(desiredHorizontal));
+    if (!mirrorsInSync || !existingTracksPreserved || !appendedTrackVerified) {
+      throw new Error("La préservation des pistes, la nouvelle piste miroir ou la synchronisation des timelines n’a pas passé l’audit.");
+    }
+    return {
+      operationId: `visual-mirror-${randomUUID()}`, safeAppend: true, alreadyApplied: false, status: "completed",
+      source: { draftId: source.draftId, name: source.name, fingerprint: timeline.fingerprint },
+      target: { draftId: source.draftId, name: source.name, projectPath: source.projectPath },
+      transaction,
+      mirror: { desiredHorizontal, mediaIds, changedSegmentCount: expectedSegments.length, targetedSegmentCount: expectedSegments.length, trackName },
+      audit: { sameDraft: true, existingTracksPreserved, timelinesInSync: mirrorsInSync, appendedTrackVerified },
+    };
+  } catch (error) {
+    try { await rollbackCapcutAppendTransaction(transactionRoot, transaction); }
+    catch (restoreError) { error.message += ` La restauration de la transaction ${transaction.transactionId} reste requise : ${restoreError.message}`; }
+    throw error;
+  }
+}
+
 export async function applyHorizontalMirror(options) {
   if (!String(options?.projectId || "").trim()) throw new Error("Le projet Studio est obligatoire pour cette opération de variation.");
   const previous = mirrorLock;
   let release;
   mirrorLock = new Promise((resolve) => { release = resolve; });
   await previous;
-  try { return await mirrorUnlocked({ ...options, desiredHorizontal: options?.desiredHorizontal !== false }); } finally { release(); }
+  try {
+    if (options?.targetMode === "append-current") {
+      return await withResourceLease(
+        { profile: "write", memoryMiB: 768, cpuThreads: 1, locks: ["capcut-write"] },
+        () => appendNativeMirrorTrack({ ...options, desiredHorizontal: options?.desiredHorizontal !== false }),
+      );
+    }
+    return await mirrorUnlocked({ ...options, desiredHorizontal: options?.desiredHorizontal !== false });
+  } finally { release(); }
+}
+
+export async function commitVisualVariationAppend(dataRoot, transaction) {
+  await commitCapcutAppendTransaction(dataRoot, transaction);
+}
+
+export async function rollbackVisualVariationAppend(dataRoot, transaction) {
+  await rollbackCapcutAppendTransaction(dataRoot, transaction);
 }
 
 function normalizeWatcher(input) {
