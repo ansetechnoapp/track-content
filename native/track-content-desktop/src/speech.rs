@@ -28,6 +28,33 @@ impl Decision {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum VisualContext {
+    HumanVisible,
+    NonHumanVisible,
+    #[default]
+    Unknown,
+}
+
+impl VisualContext {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::HumanVisible => "humain visible",
+            Self::NonHumanVisible => "aucun humain détecté",
+            Self::Unknown => "contexte inconnu",
+        }
+    }
+
+    fn separation_category(&self) -> Option<&'static str> {
+        match self {
+            Self::HumanVisible => Some("speech-human"),
+            Self::NonHumanVisible => Some("speech-non-human"),
+            Self::Unknown => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewSegment {
@@ -43,7 +70,17 @@ pub struct ReviewSegment {
     #[serde(default)]
     pub sources: Vec<String>,
     #[serde(default)]
+    pub visual_context: VisualContext,
+    #[serde(default)]
     pub decision: Decision,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SeparationRange {
+    pub start: f64,
+    pub end: f64,
+    pub category: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -123,6 +160,11 @@ impl ReviewRequest {
                 confidence: number("confidence"),
                 reason: row.get("reason").and_then(Value::as_str).unwrap_or_default().to_owned(),
                 sources,
+                visual_context: match row.get("visualContext").and_then(Value::as_str) {
+                    Some("human-visible") => VisualContext::HumanVisible,
+                    Some("non-human-visible") => VisualContext::NonHumanVisible,
+                    _ => VisualContext::Unknown,
+                },
                 decision: match row.get("review").or_else(|| row.get("decision")).and_then(Value::as_str) {
                     Some("keep" | "conserver") => Decision::Keep,
                     _ => Decision::Remove,
@@ -202,6 +244,30 @@ impl ReviewRequest {
         Preflight { ready: blockers.is_empty(), blockers, warnings, remove_count, keep_count, removed_duration_seconds }
     }
 
+    /// Build only the explicitly reviewed speech ranges. CapCut's separate
+    /// adapter places every other interval in its RESTE category.
+    pub fn separation_ranges(&self) -> Result<Vec<SeparationRange>, String> {
+        let preflight = self.preflight();
+        if !preflight.ready {
+            return Err(format!("La séparation est bloquée par la revue : {}", preflight.blockers.join(" ")));
+        }
+        if preflight.remove_count == 0 {
+            return Err("Aucune plage parlée n’est marquée pour la séparation.".to_owned());
+        }
+        let mut ranges = Vec::with_capacity(preflight.remove_count);
+        for segment in self.segments.iter().filter(|segment| segment.decision == Decision::Remove) {
+            let category = segment.visual_context.separation_category().ok_or_else(|| {
+                format!("Le segment {} n’a pas de contexte visuel confirmé; relancez l’analyse visuelle ou corrigez la revue.", segment.segment_id)
+            })?;
+            ranges.push(SeparationRange {
+                start: segment.start_seconds,
+                end: segment.end_seconds,
+                category: category.to_owned(),
+            });
+        }
+        Ok(ranges)
+    }
+
     pub fn report(&self) -> Value {
         let preflight = self.preflight();
         let removal_ranges = self.segments.iter().filter(|segment| segment.decision == Decision::Remove)
@@ -217,10 +283,10 @@ impl ReviewRequest {
 
     pub fn markdown(&self) -> String {
         let preflight = self.preflight();
-        let mut output = format!("# Revue des segments parlés\n\n- projectId : `{}`\n- draftId : `{}`\n- Source : `{}`\n- Durée : {:.3} s\n- Segments à retirer : {}\n- Segments conservés : {}\n- Durée retirée préparée : {:.3} s\n\n> Ce rapport prépare la décision; il n’écrit pas dans CapCut.\n\n| Début (s) | Fin (s) | Décision | Confiance | Texte | Motif |\n|---:|---:|---|---:|---|---|\n", self.project_id, self.draft_id, self.source_path, self.duration_seconds, preflight.remove_count, preflight.keep_count, preflight.removed_duration_seconds);
+        let mut output = format!("# Revue des segments parlés\n\n- projectId : `{}`\n- draftId : `{}`\n- Source : `{}`\n- Durée : {:.3} s\n- Segments à retirer : {}\n- Segments conservés : {}\n- Durée retirée préparée : {:.3} s\n\n> Ce rapport prépare la décision; il n’écrit pas dans CapCut.\n\n| Début (s) | Fin (s) | Décision | Contexte visuel | Confiance | Texte | Motif |\n|---:|---:|---|---|---:|---|---|\n", self.project_id, self.draft_id, self.source_path, self.duration_seconds, preflight.remove_count, preflight.keep_count, preflight.removed_duration_seconds);
         for segment in &self.segments {
             let confidence = segment.confidence.map(|value| format!("{value:.3}")).unwrap_or_else(|| "—".to_owned());
-            output.push_str(&format!("| {:.3} | {:.3} | {} | {} | {} | {} |\n", segment.start_seconds, segment.end_seconds, segment.decision.label(), confidence, markdown_cell(&segment.text), markdown_cell(&segment.reason)));
+            output.push_str(&format!("| {:.3} | {:.3} | {} | {} | {} | {} | {} |\n", segment.start_seconds, segment.end_seconds, segment.decision.label(), segment.visual_context.label(), confidence, markdown_cell(&segment.text), markdown_cell(&segment.reason)));
         }
         output
     }
@@ -432,12 +498,34 @@ mod tests {
     #[test]
     fn imports_analysis_envelope_and_preserves_reviewable_fields() {
         let path = source_file();
-        let value = json!({"state":{"sourcePath":path},"analysis":{"duration":8.0,"sourceHash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","segments":[{"start":1.0,"end":2.0,"text":"Bonjour","confidence":0.9,"reason":"parole confirmée","sources":["speech"]}]}});
+        let value = json!({"state":{"sourcePath":path},"analysis":{"duration":8.0,"sourceHash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","segments":[{"start":1.0,"end":2.0,"text":"Bonjour","confidence":0.9,"reason":"parole confirmée","sources":["speech"],"visualContext":"human-visible"}]}});
         let request = ReviewRequest::from_analysis_json(&value, "project-1", "draft-1", 2, "").unwrap();
         assert_eq!(request.segments.len(), 1);
         assert_eq!(request.segments[0].text, "Bonjour");
         assert_eq!(request.segments[0].decision, Decision::Remove);
+        assert_eq!(request.segments[0].visual_context, VisualContext::HumanVisible);
+        let ranges = request.separation_ranges().unwrap();
+        assert_eq!(ranges, vec![SeparationRange {
+            start: 1.0, end: 2.0, category: "speech-human".to_owned(),
+        }]);
+        assert_eq!(serde_json::to_value(ranges).unwrap(), json!([{
+            "start": 1.0, "end": 2.0, "category": "speech-human"
+        }]));
         assert!(request.preflight().ready);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn separation_plan_requires_visual_context_only_for_removed_segments() {
+        let path = source_file();
+        let value = json!({"duration":8.0,"segments":[
+            {"start":1.0,"end":2.0,"text":"Bonjour","visualContext":"non-human-visible"},
+            {"start":3.0,"end":4.0,"text":"À garder","visualContext":"unknown","review":"keep"}
+        ]});
+        let mut request = ReviewRequest::from_analysis_json(&value, "project-1", "draft-1", 2, path.to_str().unwrap()).unwrap();
+        assert_eq!(request.separation_ranges().unwrap()[0].category, "speech-non-human");
+        request.segments[0].visual_context = VisualContext::Unknown;
+        assert!(request.separation_ranges().unwrap_err().contains("contexte visuel confirmé"));
         std::fs::remove_file(path).unwrap();
     }
 

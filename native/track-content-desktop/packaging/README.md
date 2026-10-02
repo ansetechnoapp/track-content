@@ -58,7 +58,7 @@ Ajouter `-RenderHyperFrames` pour valider un vrai rendu de la composition embarq
 
 Le smoke utilise un source UTF-8 avec BOM et force les sorties natives en UTF-8 pour Windows PowerShell 5.1. Ses messages indiquent les phases et affichent l’erreur avant le nettoyage. Ajouter `-KeepFailedProfile` pour conserver uniquement le profil temporaire d’un test échoué, afin d’inspecter les fichiers, SQLite et journaux; le test affiche alors son chemin. Un test réussi nettoie toujours son profil.
 
-Les sources après r33 étendent `test-runtime-package.ps1` aux ressources HyperFrames embarquées : le smoke inspecte le catalogue versionné, exporte MP4/WebM/VTT dans le profil isolé, recalcule tailles et SHA-256, puis valide les deux vidéos avec FFprobe. Cet ajout attend un nouvel assemblage; il n’est pas vérifié par le smoke r33.
+Le snapshot r36 inclut les ressources HyperFrames et le harnais les exporte depuis l’installation ZIP, en vérifie le catalogue, les tailles et SHA-256 puis valide les deux vidéos avec FFprobe. Le smoke invoque aussi les scripts Install/Uninstall extraits du ZIP dans un nouveau processus Windows PowerShell `-NoProfile`. Le rendu installé vérifie en parallèle le scheduler; r35 a révélé puis permis de corriger le cas où Windows renvoyait `EPERM` pour une tentative d’ouverture exclusive d’un mutex déjà présent. Les résultats sont détaillés dans [`docs/packaging-validation.md`](../docs/packaging-validation.md).
 
 Le parcours création/reprise de projet a aussi un smoke test ciblé sur un profil temporaire avec brouillon CapCut synthétique :
 

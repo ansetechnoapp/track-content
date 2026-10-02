@@ -1,5 +1,10 @@
 # Mémoire opérationnelle du projet
 
+- 2026-10-02 — [Réponse Windows EPERM sur le scheduler](2026-10-02/native-scheduler-windows-eperm.md) : r35 échouait pendant le suivi concurrent du rendu HyperFrames; le mutex accepte maintenant `EPERM` uniquement si le fichier de verrou existe. Test déterministe 4/4 et smoke du paquet r36 0/1 échec, helpers ZIP exécutés sous `-NoProfile`.
+
+- 2026-10-02 — [Smoke installé du paquet Desktop r36](2026-10-02/native-release-package-r36-smoke.md) : ZIP autonome installé hors dépôt; le smoke a atteint son marqueur de réussite, validant l’installateur, la CLI, les fixtures, Whisper/VAD, un rendu HyperFrames MP4/WebM, l’annulation et la désinstallation avec conservation des données. La parité des 18 modules reste incomplète.
+- 2026-10-02 — [Contrat CapCut du module Speech](2026-10-02/native-speech-capcut-policy-conflict.md) : le ripple-delete web est incompatible avec la règle Desktop de préserver les pistes. Le modèle et l’écran natifs conservent les contextes visuels et copient un plan de séparation en lecture seule; la copie, l’écriture séparée et le remplacement contrôlé de la liaison restent à porter et à valider.
+
 - 2026-10-02 — [Ressources de référence HyperFrames Desktop](2026-10-02/native-hyperframes-reference-resources.md) : aperçu intégré avec lecteur partagé, exports CLI MP4/WebM/VTT versionnés/immuables, et extensions du smoke installé à empaqueter; vérifications source/empreinte/FFprobe passent.
 - 2026-10-02 — [Diagnostic des écrans natifs](2026-10-02/native-gui-framebuffer-diagnostics.md) : 25 captures visuellement inspectées, layout, contraste, positions et lisibilité corrigés; navigation stickman visible et quatre identifiants d’historique séparés; Rust 121/0/1. Captures restent des preuves du rendu seulement, humaines/actions toujours à valider.
 

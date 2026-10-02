@@ -58,7 +58,8 @@ pub const MODULES: &[ToolModule] = &[
             "Conserver les segments ambigus",
             "Fusionner les silences courts",
             "Importer un rapport JSON existant",
-            "Éditer les bornes, le texte et la décision de chaque segment"
+            "Éditer les bornes, le texte et la décision de chaque segment",
+            "Consulter le contexte visuel associé à chaque segment"
         ],
         [
             "Liaison projectId/draftId active et unique",
@@ -77,22 +78,25 @@ pub const MODULES: &[ToolModule] = &[
             "Relire et corriger les bornes, le texte et la décision de chaque segment",
             "Précontrôler les segments",
             "Copier ou enregistrer le rapport de revue et le plan Markdown",
+            "Copier ou calculer en CLI un plan de séparation visuelle en lecture seule",
             "Consulter les artefacts liés au projet"
         ],
         [
             "Rapport JSON d’analyse et copie Desktop de la source vérifiée",
             "Rapport JSON des décisions et plages à retirer",
             "Plan Markdown de revue",
+            "Plan JSON des plages classées pour séparation en trois pistes, sans écriture CapCut",
             "Opération et artefacts SQLite consultables"
         ],
         [
             "Contrôle du moteur local et de l’espace avant analyse",
             "Confirmation Desktop et bail RAM/CPU partagé",
             "État d’enregistrement et erreurs de révision/source visibles",
+            "Plan de séparation bloqué si le contexte visuel manque; la CLI revalide la liaison, la révision et SHA-256",
             "Aucune écriture de timeline CapCut par ces actions"
         ],
         "Moteur local whisper.cpp/FFmpeg réutilisé derrière des commandes allowlistées; revue et résultats SQLite natifs",
-        "Adaptateur natif partiel : inventaire des vidéos du projet exactement lié, précontrôle moteur/source/espace, analyse approuvée avec scheduler partagé, source et rapport enregistrés dans Desktop, revue de segments et résultats SQLite; modes retirer/séparer, copie CapCut protégée et écriture CapCut restent à raccorder"
+        "Adaptateur natif partiel : inventaire des vidéos du projet exactement lié, précontrôle moteur/source/espace, analyse approuvée avec scheduler partagé, source et rapport enregistrés dans Desktop, revue de segments avec contexte visuel, plan de séparation en lecture seule GUI/CLI; copie CapCut protégée, écriture trois pistes et liaison contrôlée restent à raccorder"
     ),
     module!(
         "captures",
@@ -993,6 +997,7 @@ pub fn available_native_commands(module_id: &str) -> &'static [&'static str] {
         "speech" => &[
             "speech validate <request.json>",
             "speech export <request.json>",
+            "speech separation-plan <request.json>",
         ],
         "dynamic-text" => &[
             "dynamic-text validate <request.json>",
@@ -1264,7 +1269,8 @@ mod tests {
                 "captures preflight <request.json>"
             ]
         );
-        assert_eq!(available_native_commands("speech").len(), 2);
+        assert_eq!(available_native_commands("speech").len(), 3);
+        assert!(available_native_commands("speech").contains(&"speech separation-plan <request.json>"));
         assert!(
             available_native_commands("speech")
                 .iter()

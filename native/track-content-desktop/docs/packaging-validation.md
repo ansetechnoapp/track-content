@@ -1,6 +1,6 @@
 # Validation du paquet Windows Desktop 0.1.0
 
-Validations Release réalisées les 1 et 2 octobre 2026. r33 est le snapshot d’installation vérifié le plus récent; `/tools` reste la surface active pendant que la parité métier se complète.
+Validations Release réalisées les 1 et 2 octobre 2026. r36 est le snapshot d’installation vérifié le plus récent; `/tools` reste la surface active pendant que la parité métier se complète.
 
 ## Snapshot historique r9
 
@@ -209,3 +209,11 @@ Le smoke livré dans r33, exécuté contre le ZIP extrait puis installé dans un
 Le rendu HyperFrames couvre `2026-10-02T15:32:00.491Z` à `2026-10-02T15:33:13.175Z`, soit 72 684 ms selon le runner. Durée totale inconnue sans les horodatages du gestionnaire. Un observateur de processus externe, ajouté après le staging r33, collecte 70 échantillons de `15:29:26.4657327Z` à `15:35:47.9642907Z` : working sets cumulés au plus 1 347 227 648 octets, mémoire privée cumulée au plus 1 354 690 560 octets et CPU au plus 42,46 % de la machine parmi les échantillons. La collecte commence après le début du test; les processus courts peuvent être absents et les pages partagées comptées plusieurs fois. Le rapport `runtime-resource-samples.json` expose ces limites. Ces chiffres ne prouvent pas les maxima matériels ni les performances du flux complet demandé.
 
 Le chargement des modèles corrige une dépendance manquante; il ne valide pas Speech/Audacity sur une voix réelle. La matrice des 18 modules demeure partielle et `/tools` reste actif.
+
+## Snapshot r36 — contention du mutex et helpers réellement livrés
+
+r35 était intégralement lisible par 7-Zip et son smoke confirmait l’installation no-profile, mais le test du rendu échouait quand une lecture périodique du scheduler recevait `EPERM` sur `scheduler.lock`. La pile pointait `open(..., "wx")` dans le scheduler du paquet pendant que le rendu détenait le même mutex. Un test déterministe simule ce retour Windows avec le fichier présent. `resource-scheduler.mjs` vérifie désormais l’existence avant de traiter `EPERM` comme une contention, réessaie si le verrou disparaît et laisse remonter les erreurs de permission si le chemin n’existe pas.
+
+Le ZIP r36 `dist-native-20261002-r36/TrackContentDesktop-0.1.0.zip` fait 739 005 017 octets, SHA-256 `791C759989D7C7BB31A3E2DAEB0D0CE14E15B464F783C778B0A68AA322983FE1`. 7-Zip : `Everything is Ok`, 47 619 fichiers, 4 298 dossiers et 1 965 767 342 octets décompressés. Le Release Rust est resté identique au binaire r35; le nouveau snapshot embarque le scheduler corrigé, l’import explicite des modules PowerShell et le harnais d’installation corrigé.
+
+`test-runtime-package.ps1 -PackageRoot <ZIP r36> -RenderHyperFrames` passe avec code 0 depuis l’archive extraite : Install/Uninstall du ZIP dans des processus PowerShell `-NoProfile`, démarrage GUI et SQLite, CLI 18 modules/2 pages/83 scripts, 32 points d’entrée hachés, fixtures CapCut, exports HyperFrames, rendu MP4/WebM/rapport vérifiés, annulation pendant le moteur et nettoyage, Whisper/VAD chargés et désinstallation préservant les données. La sonde du scheduler a suivi le rendu et le test HyperFrames passe 1/1; le test modèles passe 1/1. Le profil `LOCALAPPDATA` était temporaire sous le compte `kevin`; aucun compte Windows distinct ni action GUI approuvée n’a été validé. Les pics mémoire ne sont pas mesurés. La migration fonctionnelle des 18 modules, l’import D1/IndexedDB et le flux complet CapCut restent à faire.

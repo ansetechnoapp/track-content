@@ -18003,6 +18003,7 @@ impl TrackContentApp {
         }
 
         let preflight = self.speech_review.preflight();
+        let separation_plan = self.speech_review.separation_ranges();
         let context_matches = active.as_ref().is_some_and(|project| {
             project.project_id == self.speech_review.project_id
                 && project.draft_id.as_deref() == Some(self.speech_review.draft_id.as_str())
@@ -18027,6 +18028,30 @@ impl TrackContentApp {
                 ui.small("Une empreinte fournie est recalculée sur la vidéo avant l’enregistrement.");
                 ui.small("Cette revue n’écrit jamais dans le brouillon CapCut.");
             });
+        });
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Séparation sur copie · plan en lecture seule").strong());
+            match &separation_plan {
+                Ok(ranges) => {
+                    ui.label(format!("{} plage(s) parlée(s) classée(s); le reste reste dans la catégorie RESTE.", ranges.len()));
+                    if ui.add_enabled(context_matches, egui::Button::new("Copier le plan de séparation JSON")).clicked() {
+                        let plan = json!({
+                            "format": "track-content-speech-separation-plan-v1",
+                            "schemaVersion": 1,
+                            "projectId": &self.speech_review.project_id,
+                            "draftId": &self.speech_review.draft_id,
+                            "expectedRevision": self.speech_review.expected_revision,
+                            "sourceMediaId": &self.speech_review.source_media_id,
+                            "sourceSha256": &self.speech_review.source_sha256,
+                            "ranges": ranges,
+                            "capcutWritePerformed": false,
+                        });
+                        ui.ctx().copy_text(serde_json::to_string_pretty(&plan).unwrap_or_default());
+                    }
+                    ui.small("Ce plan reprend uniquement les plages marquées « retirer » et leur contexte visuel confirmé; il n’écrit pas dans CapCut.");
+                }
+                Err(reason) => { ui.colored_label(crate::ui_theme::warning(ui), reason); }
+            }
         });
         for warning in &preflight.warnings {
             ui.colored_label(crate::ui_theme::warning(ui), warning);
@@ -18076,6 +18101,7 @@ impl TrackContentApp {
                         ui.strong("Début s");
                         ui.strong("Fin s");
                         ui.strong("Décision");
+                        ui.strong("Contexte visuel");
                         ui.strong("Confiance");
                         ui.strong("Texte / motif");
                         ui.strong("");
@@ -18085,6 +18111,7 @@ impl TrackContentApp {
                                 && !segment.text.to_lowercase().contains(&query)
                                 && !segment.reason.to_lowercase().contains(&query)
                                 && !segment.segment_id.to_lowercase().contains(&query)
+                                && !segment.visual_context.label().to_lowercase().contains(&query)
                             {
                                 continue;
                             }
@@ -18117,6 +18144,7 @@ impl TrackContentApp {
                                     "conserver",
                                 );
                             });
+                            ui.label(segment.visual_context.label());
                             ui.label(
                                 segment
                                     .confidence

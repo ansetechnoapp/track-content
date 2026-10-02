@@ -219,6 +219,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [command, action, request_path] if command == "speech" && action == "export" => {
             export_speech_review(request_path)
         }
+        [command, action, request_path]
+            if command == "speech" && action == "separation-plan" =>
+        {
+            speech_separation_plan(request_path)
+        }
         [command, action, request_path] if command == "quiz-video" && action == "validate" => {
             validate_quiz_video(request_path)
         }
@@ -550,6 +555,26 @@ fn export_speech_review(request_path: &str) -> Result<(), String> {
         "operation": saved.operation,
         "artifacts": saved.artifacts,
         "result_dir": saved.result_dir,
+        "capcut_write_performed": false
+    }))
+}
+
+fn speech_separation_plan(request_path: &str) -> Result<(), String> {
+    let request = crate::speech::read_request(request_path)?;
+    let database = Database::open()?;
+    crate::speech::validate_link(&request, &database)?;
+    crate::speech::verify_source(&request)?;
+    let ranges = request.separation_ranges()?;
+    print_json(&json!({
+        "format": "track-content-speech-separation-plan-v1",
+        "schema_version": 1,
+        "tool_id": "speech",
+        "project_id": request.project_id,
+        "draft_id": request.draft_id,
+        "expected_revision": request.expected_revision,
+        "source_media_id": request.source_media_id,
+        "source_sha256": request.source_sha256,
+        "ranges": ranges,
         "capcut_write_performed": false
     }))
 }

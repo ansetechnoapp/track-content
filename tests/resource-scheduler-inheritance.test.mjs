@@ -84,3 +84,31 @@ if (process.argv[2] === 'child') {
   });
 }`);
 });
+
+test("an EPERM on an existing Windows scheduler lock is retried as contention", async (t) => {
+  await fixture(t, `
+const fs = (await import('node:fs/promises')).default;
+const { syncBuiltinESMExports } = await import('node:module');
+const path = await import('node:path');
+const schedulerRoot = process.env.TRACK_RESOURCE_SCHEDULER_DIR;
+const mutexPath = path.join(schedulerRoot, 'scheduler.lock');
+await fs.mkdir(schedulerRoot, { recursive: true });
+await fs.writeFile(mutexPath, JSON.stringify({ pid: process.pid, token: 'fixture', createdAt: Date.now() }));
+const originalOpen = fs.open;
+let deniedOnce = true;
+fs.open = async (file, flags, ...args) => {
+  if (deniedOnce && path.resolve(String(file)) === path.resolve(mutexPath) && flags === 'wx') {
+    deniedOnce = false;
+    throw Object.assign(new Error('simulated Windows exclusive-open collision'), { code: 'EPERM' });
+  }
+  return originalOpen(file, flags, ...args);
+};
+syncBuiltinESMExports();
+const pending = getResourceSchedulerStatus();
+await new Promise((resolve) => setTimeout(resolve, 10));
+await fs.rm(mutexPath, { force: true });
+const status = await pending;
+assert.equal(deniedOnce, false, 'scheduler must observe the simulated Windows EPERM');
+assert.deepEqual(status.active, []);
+`);
+});
