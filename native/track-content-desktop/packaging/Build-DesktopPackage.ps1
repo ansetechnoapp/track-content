@@ -295,6 +295,8 @@ try {
         'runtime/node.exe', 'runtime/bun.exe', 'runtime/ffmpeg.exe', 'runtime/ffprobe.exe', 'runtime/python/python.exe', 'runtime/runtime-provenance.json',
         'native/track-content-desktop/script-bridge.mjs',
         'native/track-content-desktop/resource-supervisor.mjs',
+        'native/track-content-desktop/sites-resource-supervisor.mjs',
+        'native/track-content-desktop/docs/sites-integration.md',
         'native/track-content-desktop/resources/motion-template-catalog.v1.json',
         'native/track-content-desktop/schemas/capcut-voice-sync-request.v1.schema.json',
         'tools/agent-script-registry.mjs',

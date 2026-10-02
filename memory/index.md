@@ -1,5 +1,7 @@
 # Mémoire opérationnelle du projet
 
+- 2026-10-03 — [Verrou `index.lock` et 1,7 Gio d’artefacts Cargo](2026-10-03/git-index-lock-target-sites-untracked.md) : cause racine hors symptôme — `/target/` ancré ne couvrait pas `target-sites/`, d’où un `git add -A` de 2 425 fichiers retenant le verrou. Ignorance `/target*/`, désindexage et `commit --amend` : HEAD `6956f866`, 38 fichiers au lieu de 2 464, index 1 501 au lieu de 3 926. `skip-worktree` écarté à juste titre et `core.untrackedCache` mesuré inactif sur Git 2.56 Windows. Nettoyage `.git` (2 186,6 MiB) en attente, commit pollué jamais poussé.
+
 - 2026-10-03 — [Paquet Desktop r39 installé et lancé](2026-10-03/native-release-package-r39.md) : CRC ZIP, 104 empreintes, CLI 18/2/84 et base conservée; deux smokes complets code 0, dont ZIP extrait hors dépôt avec Paroles/HyperFrames/Whisper-VAD et désinstallation. Migration des 18 modules encore ouverte.
 
 - 2026-10-02 — [Contrat réel de l’export Motion WebM](2026-10-02/native-motion-webm-export-contract.md) : audit source distinguant les 53 aperçus du dessin commun des 52 exports et du cas Maison; dimensions, montage, audio et durée recensés. Aucun exporter ajouté; parité ouverte.

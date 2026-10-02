@@ -102,6 +102,45 @@ try {
     if ($catalog.schema_version -ne 1 -or $catalog.modules.Count -ne 18 -or $catalog.reference_pages.Count -ne 2) {
         throw "Parité CLI installée incorrecte : $($catalog.modules.Count) module(s), $($catalog.reference_pages.Count) page(s) stickman."
     }
+    $sitesCatalogText = & $launcher sites catalog
+    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Sites du binaire installé a échoué.' }
+    $sitesCatalog = ($sitesCatalogText -join "`n") | ConvertFrom-Json
+    $siteProviderIds = @($sitesCatalog.providers | ForEach-Object { $_.id })
+    $expectedSiteProviders = @('meta-ai', 'google-flow', 'google-vids', 'pexels', 'pixabay')
+    $siteModule = @($sitesCatalog.module)
+    if ($sitesCatalog.schema_version -ne 1 -or $siteModule.Count -ne 1 -or
+        $siteModule[0].historical_module_count -ne 18 -or $catalog.modules.Count -ne 18 -or
+        ($siteProviderIds -join ',') -ne ($expectedSiteProviders -join ',') -or
+        $sitesCatalog.browser.browser_extension_required -ne $false -or
+        $sitesCatalog.commands -notcontains 'sites runtime') {
+        throw "Le catalogue Sites installé doit publier les cinq fournisseurs dans l'ordre demandé, hors des 18 modules historiques."
+    }
+    foreach ($providerId in @('meta-ai', 'google-flow', 'google-vids')) {
+        $provider = @($sitesCatalog.providers | Where-Object { $_.id -eq $providerId })[0]
+        if (@($provider.actions | Where-Object { $_.ready }).Count -ne 0) {
+            throw "Le parcours $providerId ne peut pas être marqué disponible sans vérification connectée."
+        }
+    }
+    $sitesRuntimeText = & $launcher sites runtime
+    if ($LASTEXITCODE -ne 0) { throw 'Le contrôle du runtime WebView2 installé a échoué.' }
+    $sitesRuntime = ($sitesRuntimeText -join "`n") | ConvertFrom-Json
+    if ($sitesRuntime.schema_version -ne 1 -or -not ($sitesRuntime.available -is [bool]) -or
+        $sitesRuntime.automatic_download -ne $false -or
+        ($sitesRuntime.available -and [string]::IsNullOrWhiteSpace($sitesRuntime.version)) -or
+        (-not $sitesRuntime.available -and [string]::IsNullOrWhiteSpace($sitesRuntime.message))) {
+        throw 'Le contrôle WebView2 doit donner une version ou un diagnostic, sans téléchargement automatique.'
+    }
+    $sitesOpenText = & $launcher sites open meta-ai
+    if ($LASTEXITCODE -ne 0) { throw 'La commande Sites open du binaire installé a échoué.' }
+    $sitesOpen = ($sitesOpenText -join "`n") | ConvertFrom-Json
+    if ($sitesOpen.schema_version -ne 1 -or $sitesOpen.provider -ne 'meta-ai' -or $sitesOpen.status -ne 'waiting_for_desktop') {
+        throw 'La commande Sites open doit déposer la navigation pour la GUI installée.'
+    }
+    foreach ($relative in @('native/track-content-desktop/sites-resource-supervisor.mjs', 'native/track-content-desktop/docs/sites-integration.md')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
+            throw "Le paquet Sites installé ne contient pas son superviseur ou sa documentation : $relative"
+        }
+    }
     $hyperframesModule = @($catalog.modules | Where-Object { $_.id -eq 'hyperframes' })
     if ($hyperframesModule.Count -ne 1 -or
         @($hyperframesModule[0].available_native_commands) -notcontains 'hyperframes resources' -or
