@@ -128,9 +128,10 @@ export function verifyNativeProjectLink({ dataRoot, projectId, draftId, projectT
   try {
     const row = database.prepare(`
       SELECT p.project_id, p.title, l.draft_id, l.studio_title, l.capcut_title
-      FROM projects p JOIN capcut_links l ON l.project_id=p.project_id WHERE p.project_id=?
+      FROM projects p JOIN capcut_links l ON l.project_id=p.project_id
+      WHERE p.project_id=? AND p.archived_at_ms IS NULL
     `).get(projectId);
-    if (!row) throw new Error(`Le projet natif ${projectId} n’existe pas ou ne possède pas de liaison CapCut.`);
+    if (!row) throw new Error(`Le projet natif ${projectId} n’existe pas, est archivé ou ne possède pas de liaison CapCut.`);
     if (row.draft_id !== draftId) throw new Error("draftId refusé : il ne correspond pas à la liaison unique du projet actif.");
     if (row.title !== projectTitle || row.studio_title !== projectTitle || row.capcut_title !== projectTitle) {
       throw new Error("L’animation exige le titre Studio et le titre CapCut strictement identiques au contexte natif.");

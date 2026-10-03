@@ -4,8 +4,8 @@ import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { activeCapCutLinkRequirementError, archiveAfterCapCutDeletion, linkedCapCutDraftIds, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
-import { capcutReportToMediaRecords, mediaOriginSummary, mergeCapcutMedia, mergeToolMediaCatalog, type ContentMediaRecord } from "../domain/content-media";
+import { activeCapCutLinkRequirementError, linkedCapCutDraftIds, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
+import { capcutReportToMediaRecords, mediaOriginSummary } from "../domain/content-media";
 import type { ToolContext } from "../domain/tools-workspace";
 import {
   normalizeStudioRoute,
@@ -27,7 +27,15 @@ import {
 } from "../store/studio-slice";
 import { selectProjects, selectThoughtTrees, selectWorkspaceHydrated, selectWorkspacePhase } from "../store/workspace-slice";
 import { selectToolsAssets, selectToolsHydrated } from "../store/tools-slice";
-import { flushWorkspaceDocument, saveProject } from "../store/workspace-thunks";
+import {
+  archiveCapcutDraftIfStillMissing,
+  flushWorkspaceDocument,
+  linkCapcutDraftAtomically,
+  patchProject,
+  replaceCapcutDraftAtomically,
+  saveProjectMediaEdits,
+  syncToolMediaCatalog,
+} from "../store/workspace-thunks";
 import { useCapcutProjectsQuery } from "../store/api";
 import ProductionSyncStatus from "./production-sync-status";
 import StudioProjectManager from "./studio-project-manager";
@@ -327,7 +335,6 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
   const [capcutDeletionNotice, setCapcutDeletionNotice] = useState("");
   const mobileMenuToggleRef = useRef<HTMLButtonElement | null>(null);
   const mobileMenuWasOpenRef = useRef(false);
-  const pendingStudioProjectsRef = useRef(new Map<string, ContentProductionProject>());
   const capcutDeletionInFlightRef = useRef(new Set<string>());
   const { data: capcutInventory } = useCapcutProjectsQuery(undefined, {
     skip: !hydrated,
@@ -369,18 +376,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
 
   useEffect(() => {
     if (!hydrated || !toolsHydrated || !activeProject) return;
-    const nextMedia = mergeToolMediaCatalog(activeProject.media, toolAssets, activeProject.projectId, new Date().toISOString());
-    const changed = nextMedia.length !== activeProject.media.length
-      || nextMedia.some((media, index) => {
-        const previous = activeProject.media[index];
-        return !previous
-          || previous.mediaId !== media.mediaId
-          || previous.sourceRef !== media.sourceRef
-          || previous.label !== media.label
-          || previous.kind !== media.kind;
-      });
-    if (!changed) return;
-    void dispatch(saveProject({ ...activeProject, media: nextMedia, updatedAt: new Date().toISOString() })).unwrap().catch(() => {
+    void dispatch(syncToolMediaCatalog({ projectId: activeProject.projectId, assets: toolAssets, updatedAt: new Date().toISOString() })).unwrap().catch(() => {
       // Le catalogue local des outils reste disponible ; il sera resynchronisé
       // au prochain passage lorsque la sauvegarde serveur redevient possible.
     });
@@ -407,9 +403,14 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
         if (!missingDraftId) continue;
         capcutDeletionInFlightRef.current.add(project.projectId);
         try {
-          const archived = archiveAfterCapCutDeletion(project, missingDraftId, new Date().toISOString());
+          const archived = await dispatch(archiveCapcutDraftIfStillMissing({
+            projectId: project.projectId,
+            draftId: missingDraftId,
+            availableDraftIds: [...availableDraftIds],
+            inventoryCheckedAt: capcutInventory.checkedAt,
+            archivedAt: new Date().toISOString(),
+          })).unwrap();
           if (!archived) continue;
-          await dispatch(saveProject(archived)).unwrap();
           await dispatch(flushWorkspaceDocument({ kind: "project", id: project.projectId })).unwrap();
           archivedTitles.push(project.title);
           if (route.projectId === project.projectId) {
@@ -647,30 +648,10 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
   async function linkCapcutDraft(draftId: string, label: string, relation: CapCutDraftLink["relation"], explicitProjectId = "", explicitStudioTitle = "") {
     const targetProjectId = explicitProjectId || route.projectId;
     if (!targetProjectId) throw new Error("Sélectionnez ou créez un projet studio avant de lier ce brouillon CapCut.");
-    const knownProjects = [...projects];
-    for (const pending of pendingStudioProjectsRef.current.values()) {
-      if (!knownProjects.some((project) => project.projectId === pending.projectId)) knownProjects.push(pending);
-    }
-    const target = knownProjects.find((project) => project.projectId === targetProjectId);
+    const target = projects.find((project) => project.projectId === targetProjectId);
     if (!target) throw new Error("Le projet studio cible est introuvable.");
     const targetTitle = explicitStudioTitle || target.title;
-    const targetComparisonDraftId = target.comparison?.capcutDraftId || "";
-    const targetHasCapcutLink = target.capcutDrafts.length > 0 || Boolean(targetComparisonDraftId);
-    if (targetHasCapcutLink && targetTitle !== target.title) {
-      throw new Error("Le projet Studio est déjà lié à CapCut. Détachez explicitement le lien avant de modifier son titre.");
-    }
-    const owners = knownProjects.filter((project) => project.capcutDrafts.some((draft) => draft.draftId === draftId) || project.comparison?.capcutDraftId === draftId);
-    if (owners.length > 1) throw new Error("Ce projet CapCut est déjà associé à plusieurs projets Studio. Corrigez les liaisons existantes avant de continuer.");
-    const owner = owners[0];
-    if (owner && owner.projectId !== targetProjectId) {
-      throw new Error(`Ce projet CapCut est déjà lié au projet Studio « ${owner.title} ». Détachez-le explicitement avant de le déplacer.`);
-    }
-    if (!target.capcutDrafts.length && target.comparison?.capcutDraftId && target.comparison.capcutDraftId !== draftId) {
-      throw new Error(`Le projet Studio « ${target.title} » est déjà lié au projet CapCut « ${target.comparison.capcutDraftId} ». Détache-le avant d’en choisir un autre.`);
-    }
-    if ((target.capcutDrafts.length && target.capcutDrafts[0].draftId !== draftId) || (target.comparison?.capcutDraftId && target.comparison.capcutDraftId !== draftId)) {
-      throw new Error(`Le projet Studio « ${target.title} » est déjà lié au projet CapCut « ${target.capcutDrafts[0].label} ». Détachez-le avant d’en choisir un autre.`);
-    }
+    if (targetTitle !== target.title) throw new Error("Le titre Studio fourni ne correspond plus au projet sélectionné. Aucun renommage automatique n’est appliqué.");
     const capcutResponse = await fetch(`${CAPCUT_CONTROL_SERVER}/api/capcut/control/projects`, { cache: "no-store" });
     const capcutPayload = await capcutResponse.json().catch(() => null) as { projects?: Array<{ draftId?: string; name?: string }> } | null;
     const capcutProject = capcutPayload?.projects?.find((project) => project.draftId === draftId);
@@ -683,33 +664,26 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     if (capcutProject.name !== targetTitle) {
       throw new Error(`Liaison refusée : le titre CapCut « ${capcutProject.name} » doit être exactement identique au titre Studio « ${targetTitle} ».`);
     }
-    const existing = target.capcutDrafts.find((draft) => draft.draftId === draftId);
-    const nextLink: CapCutDraftLink = existing
-      ? { ...existing, label: capcutProject.name, relation: existing.relation || relation }
-      : { draftId, label: capcutProject.name, linkedAt: new Date().toISOString(), relation };
     // Sélection du draft : enregistrer les médias CapCut visibles dans le
     // catalogue du projet (les classifications déjà éditées sont conservées).
-    let visibleMedia: ContentMediaRecord[] | null = null;
+    let visibleMedia: ReturnType<typeof capcutReportToMediaRecords> | undefined;
     try {
       const mediaResponse = await fetch(`http://127.0.0.1:8789/api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}?projectId=${encodeURIComponent(targetProjectId)}`, { cache: "no-store" });
       const mediaPayload = await mediaResponse.json().catch(() => null) as { report?: unknown } | null;
       if (mediaResponse.ok && mediaPayload?.report) {
-        visibleMedia = mergeCapcutMedia(target.media, capcutReportToMediaRecords(mediaPayload.report, new Date().toISOString()));
+        visibleMedia = capcutReportToMediaRecords(mediaPayload.report, new Date().toISOString());
       }
     } catch {
       // L'inventaire média est facultatif à la liaison : le catalogue reste
       // éditable depuis l'outil de classification.
     }
-    const nextProject = {
-      ...target,
-      title: targetTitle,
-      capcutDrafts: [nextLink],
-      ...(visibleMedia ? { media: visibleMedia } : {}),
-      updatedAt: new Date().toISOString(),
-    };
-    await dispatch(saveProject(nextProject)).unwrap();
+    await dispatch(linkCapcutDraftAtomically({
+      projectId: targetProjectId,
+      expectedStudioTitle: targetTitle,
+      draft: { draftId, label: capcutProject.name, linkedAt: new Date().toISOString(), relation },
+      visibleMedia,
+    })).unwrap();
     await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProjectId })).unwrap();
-    pendingStudioProjectsRef.current.delete(targetProjectId);
   }
 
   async function replaceCapcutDraft(previousDraftId: string, nextDraftId: string, label: string, projectPath = "") {
@@ -736,10 +710,16 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     if (!response.ok || !next?.draftId || next.name !== target.title || next.name !== label) throw new Error("La nouvelle copie CapCut ne respecte pas le titre exact du projet Studio.");
     const otherOwner = projects.find((project) => project.projectId !== targetProjectId && (project.capcutDrafts.some((draft) => draft.draftId === nextDraftId) || project.comparison?.capcutDraftId === nextDraftId));
     if (otherOwner) throw new Error(`La copie CapCut est déjà liée au projet Studio « ${otherOwner.title} ».`);
-    const comparison = target.comparison?.capcutDraftId === previousDraftId
-      ? { ...target.comparison, capcutDraftId: nextDraftId, capcutProjectPath: projectPath || target.comparison.capcutProjectPath, capcutCreatedAt: new Date().toISOString(), planStatus: "monté dans CapCut" as const }
-      : target.comparison;
-    await dispatch(saveProject({ ...target, capcutDrafts: [{ ...current, draftId: nextDraftId, label: next.name, linkedAt: new Date().toISOString(), relation: "created" }, ...target.capcutDrafts.filter((draft) => draft.draftId !== previousDraftId)], comparison, updatedAt: new Date().toISOString() })).unwrap();
+    await dispatch(replaceCapcutDraftAtomically({
+      projectId: targetProjectId,
+      previousDraftId,
+      expectedPreviousLinkedAt: current.linkedAt,
+      nextDraftId,
+      expectedStudioTitle: target.title,
+      nextLabel: next.name,
+      projectPath,
+      changedAt: new Date().toISOString(),
+    })).unwrap();
     await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProjectId })).unwrap();
     navigate({ capcutDraftId: nextDraftId, capcutMediaId: "" });
   }
@@ -791,33 +771,36 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
               watcherEnabled: activeProject.audacityLink.watcherEnabled,
             }
             : null}
-          onAudacityLinkChanged={(link) => {
-            if (!activeProject) return;
+          onAudacityLinkChanged={async (link) => {
+            if (!activeProject) throw new Error("Aucun projet Studio actif pour enregistrer la liaison Audacity.");
             const targetProject = activeProject;
-            void (async () => {
-              try {
-                await dispatch(saveProject({
-                  ...targetProject,
-                  audacityLink: link
-                    ? {
-                      projectPath: link.projectPath,
-                      title: link.title,
-                      fingerprint: link.fingerprint,
-                      appVersion: link.appVersion,
-                      linkedAt: targetProject.audacityLink?.linkedAt || new Date().toISOString(),
-                      lastSeenAt: new Date().toISOString(),
-                      selectedTrackId: link.selectedTrackId,
-                      selectedTrackName: link.selectedTrackName,
-                      watcherEnabled: link.watcherEnabled,
-                    }
-                    : null,
-                  updatedAt: new Date().toISOString(),
-                })).unwrap();
-                await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProject.projectId })).unwrap();
-              } catch (error) {
-                console.error("[tools] enregistrement de la liaison Audacity impossible", error);
-              }
-            })();
+            const linkedAt = targetProject.audacityLink?.linkedAt || new Date().toISOString();
+            await dispatch(patchProject({
+              projectId: targetProject.projectId,
+              patch: {
+                audacityLink: link
+                ? {
+                  projectPath: link.projectPath,
+                  title: link.title,
+                  fingerprint: link.fingerprint,
+                  appVersion: link.appVersion,
+                  linkedAt,
+                  lastSeenAt: new Date().toISOString(),
+                  selectedTrackId: link.selectedTrackId,
+                  selectedTrackName: link.selectedTrackName,
+                  watcherEnabled: link.watcherEnabled,
+                }
+                : null,
+                updatedAt: new Date().toISOString(),
+              },
+            })).unwrap();
+            try {
+              await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProject.projectId })).unwrap();
+              return null;
+            } catch (error) {
+              const detail = error instanceof Error ? error.message : "la synchronisation D1 a échoué";
+              return `Liaison enregistrée localement; synchronisation D1 en attente : ${detail}`;
+            }
           }}
         />;
       case "capcut":
@@ -912,15 +895,14 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
           projectTitle={activeProject?.title || ""}
           linkedDraftId={currentLinkedDraftId}
           media={activeProject?.media || []}
-          onMediaChanged={(nextMedia) => {
-            if (!activeProject) return;
-            void (async () => {
-              try {
-                await dispatch(saveProject({ ...activeProject, media: nextMedia, updatedAt: new Date().toISOString() })).unwrap();
-              } catch {
-                // Le classeur affiche déjà l'erreur de sauvegarde si besoin.
-              }
-            })();
+          onMediaChanged={async (nextMedia) => {
+            if (!activeProject) throw new Error("Aucun projet actif pour enregistrer le catalogue média.");
+            await dispatch(saveProjectMediaEdits({
+              projectId: activeProject.projectId,
+              baseMedia: activeProject.media,
+              editedMedia: nextMedia,
+              updatedAt: new Date().toISOString(),
+            })).unwrap();
           }}
         />;
       default:

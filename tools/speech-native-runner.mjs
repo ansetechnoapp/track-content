@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createReadStream, createWriteStream } from "node:fs";
-import { access, lstat, mkdir, open, readdir, realpath, rename, rm, statfs, writeFile, readFile } from "node:fs/promises";
+import { access, lstat, mkdir, open, readdir, realpath, rename, rm, stat, statfs, writeFile, readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
@@ -19,8 +19,10 @@ const MIN_RESULT_RESERVE_BYTES = 64 * 1024 * 1024;
 const SERVICE_READY_TIMEOUT_MS = 15_000;
 const SPEECH_ANALYSIS_RESOURCES = { profile: "render", memoryMiB: 6144, cpuThreads: 2, locks: ["heavy-render", "capcut-write"] };
 const SPEECH_SEPARATION_RESOURCES = { profile: "write", memoryMiB: 512, cpuThreads: 1, locks: ["capcut-write"] };
+const SPEECH_PREVIEW_RESOURCES = { profile: "light", memoryMiB: 512, cpuThreads: 1, locks: ["heavy-render"] };
 const MAX_REVIEW_REQUEST_BYTES = 8 * 1024 * 1024;
 const MAX_DESKTOP_SOURCE_BYTES = 250 * 1024 * 1024;
+const MAX_PREVIEW_FRAME_BYTES = 2 * 1024 * 1024;
 export const SUPPORTED_SPEECH_ANALYSIS_VERSION = "word-timecodes-v6-visual-context-speech-only";
 
 export function assertSeparationHealth(health) {
@@ -31,7 +33,7 @@ export function assertSeparationHealth(health) {
 
 export function parseArgs(argv) {
   const values = {};
-  const allowed = new Set(["--action", "--project-id", "--draft-id", "--project-title", "--source-media-id", "--sensitivity", "--keep-ambiguous", "--merge-short-gaps", "--review-request-path", "--review-request-sha256"]);
+  const allowed = new Set(["--action", "--project-id", "--draft-id", "--project-title", "--source-media-id", "--timestamp-seconds", "--sensitivity", "--keep-ambiguous", "--merge-short-gaps", "--review-request-path", "--review-request-sha256"]);
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
     if (!key.startsWith("--") || index + 1 >= argv.length || argv[index + 1].startsWith("--")) {
@@ -42,7 +44,7 @@ export function parseArgs(argv) {
     values[key] = argv[++index];
   }
   const action = values["--action"];
-  if (!new Set(["inspect", "preflight", "analyze", "separate-copy"]).has(action)) throw new Error("Action speech attendue : inspect, preflight, analyze ou separate-copy.");
+  if (!new Set(["inspect", "preview-frame", "preflight", "analyze", "separate-copy"]).has(action)) throw new Error("Action speech attendue : inspect, preview-frame, preflight, analyze ou separate-copy.");
   const projectId = required(values, "--project-id");
   const draftId = required(values, "--draft-id");
   const projectTitle = required(values, "--project-title");
@@ -51,6 +53,13 @@ export function parseArgs(argv) {
   if (projectTitle.length > 160) throw new Error("Le titre du projet dépasse 160 caractères.");
   const sourceMediaId = values["--source-media-id"] || "";
   if (sourceMediaId && !/^[A-Za-z0-9._:-]{1,180}$/.test(sourceMediaId)) throw new Error("sourceMediaId invalide.");
+  const timestampText = values["--timestamp-seconds"];
+  const timestampSeconds = timestampText === undefined ? null : Number(timestampText);
+  if (timestampText !== undefined && (!/^\d+(?:\.\d+)?$/.test(timestampText) || !Number.isFinite(timestampSeconds) || timestampSeconds < 0 || timestampSeconds > 86_400)) {
+    throw new Error("Le repère visuel doit être un nombre entre 0 et 86400 secondes.");
+  }
+  if (action === "preview-frame" && timestampSeconds === null) throw new Error("Le repère visuel est obligatoire pour preview-frame.");
+  if (action !== "preview-frame" && timestampText !== undefined) throw new Error("--timestamp-seconds ne s’utilise qu’avec preview-frame.");
   const sensitivity = values["--sensitivity"] || "normal";
   if (!new Set(["prudent", "normal", "agressif"]).has(sensitivity)) throw new Error("La sensibilité doit être prudent, normal ou agressif.");
   const boolean = (key, fallback) => {
@@ -65,7 +74,7 @@ export function parseArgs(argv) {
   if (action === "separate-copy" && (!reviewRequestPath || !/^[a-f0-9]{64}$/i.test(reviewRequestSha256))) {
     throw new Error("La séparation exige la demande Paroles enregistrée dans Desktop et son SHA-256.");
   }
-  return { action, projectId, draftId, projectTitle, sourceMediaId, sensitivity,
+  return { action, projectId, draftId, projectTitle, sourceMediaId, timestampSeconds, sensitivity,
     reviewRequestPath, reviewRequestSha256,
     keepAmbiguous: boolean("--keep-ambiguous", true), mergeShortGaps: boolean("--merge-short-gaps", true) };
 }
@@ -125,6 +134,104 @@ export function speechAnalysisSource(source) {
     mediaId,
     fileName: String(source.fileName || ""),
     path: String(source.path || ""),
+  };
+}
+
+function runPreviewFfmpeg(executable, sourcePath, timestampSeconds) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, [
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
+      "-ss", timestampSeconds.toFixed(3), "-i", sourcePath,
+      "-frames:v", "1", "-an", "-sn", "-dn",
+      "-vf", "scale=320:320:force_original_aspect_ratio=decrease,pad=320:320:(ow-iw)/2:(oh-ih)/2,setsar=1",
+      "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "5", "pipe:1",
+    ], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const output = [];
+    const errors = [];
+    let outputBytes = 0;
+    let errorBytes = 0;
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill(); }, 30_000);
+    child.stdout.on("data", (chunk) => {
+      outputBytes += chunk.length;
+      if (outputBytes > MAX_PREVIEW_FRAME_BYTES) child.kill();
+      else output.push(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      if (errorBytes < 64 * 1024) {
+        errors.push(chunk.subarray(0, 64 * 1024 - errorBytes));
+        errorBytes += chunk.length;
+      }
+    });
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(new Error(`FFmpeg n’a pas pu démarrer : ${error.message}`));
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      if (timedOut) return reject(new Error("L’extraction de l’image a dépassé 30 secondes."));
+      if (outputBytes > MAX_PREVIEW_FRAME_BYTES) return reject(new Error("L’image extraite dépasse la limite Desktop de 2 Mio."));
+      const bytes = Buffer.concat(output);
+      if (code !== 0 || bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+        const detail = Buffer.concat(errors).toString("utf8").trim();
+        return reject(new Error(detail || `FFmpeg n’a pas extrait l’image (code ${code}).`));
+      }
+      resolve(bytes);
+    });
+  });
+}
+
+async function previewFrame(baseUrl, context) {
+  const { project, media } = await loadSpeechProject(baseUrl, context);
+  const source = media.find((item) => item.mediaId === context.sourceMediaId);
+  if (!source) throw new Error("La vidéo choisie n’existe plus dans le brouillon CapCut lié.");
+  const timestampSeconds = context.timestampSeconds;
+  if (timestampSeconds === null || timestampSeconds > source.duration) {
+    throw new Error("Le repère visuel dépasse la durée actuelle de la vidéo CapCut.");
+  }
+  if (!source.path) throw new Error("Le chemin du média choisi est absent du brouillon CapCut.");
+  const resolvedPath = await realpath(source.path).catch((error) => {
+    throw new Error(`La vidéo liée n’est pas accessible sur disque : ${error.message}`);
+  });
+  const sourceStat = await stat(resolvedPath).catch((error) => {
+    throw new Error(`Lecture des métadonnées de la vidéo liée impossible : ${error.message}`);
+  });
+  if (!sourceStat.isFile() || sourceStat.size <= 0 || sourceStat.size > MAX_DESKTOP_SOURCE_BYTES) {
+    throw new Error("L’aperçu accepte uniquement le fichier vidéo ordinaire sélectionné dans CapCut, d’une taille maximale de 250 Mio.");
+  }
+  const sourceSnapshot = { size: sourceStat.size, mtimeMs: sourceStat.mtimeMs };
+  const projectKey = createHash("sha256").update(context.projectId).digest("hex").slice(0, 24);
+  const previewDirectory = path.join(context.dataDir, "artifacts", "speech-preview", projectKey);
+  await mkdir(previewDirectory, { recursive: true });
+  const filesystem = await statfs(context.dataDir, { bigint: true });
+  const freeBytes = filesystem.bavail * filesystem.bsize;
+  if (freeBytes < BigInt(MAX_PREVIEW_FRAME_BYTES)) throw new Error("L’espace libre de la bibliothèque Desktop ne suffit pas pour le fichier d’aperçu de 2 Mio.");
+  const staleBefore = Date.now() - 24 * 60 * 60 * 1000;
+  for (const entry of await readdir(previewDirectory, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^speech-frame-[0-9a-f-]{36}\.jpg$/i.test(entry.name)) continue;
+    const candidate = path.join(previewDirectory, entry.name);
+    const metadata = await stat(candidate).catch(() => null);
+    if (metadata && metadata.mtimeMs < staleBefore) await rm(candidate, { force: true }).catch(() => undefined);
+  }
+  const imagePath = path.join(previewDirectory, `speech-frame-${randomUUID()}.jpg`);
+  const health = await getJson(baseUrl, "/health");
+  if (health?.ffmpeg !== true) throw new Error(health?.message || "FFmpeg est indisponible pour l’aperçu visuel.");
+  const executable = String(process.env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || process.env.FFMPEG_BIN || "ffmpeg").trim();
+  const image = await runPreviewFfmpeg(executable, resolvedPath, timestampSeconds);
+  const sourceAfter = await stat(resolvedPath).catch((error) => {
+    throw new Error(`La source CapCut n’est plus accessible après l’extraction : ${error.message}`);
+  });
+  if (sourceAfter.size !== sourceSnapshot.size || sourceAfter.mtimeMs !== sourceSnapshot.mtimeMs) {
+    throw new Error("La vidéo CapCut a changé pendant l’extraction; l’aperçu est rejeté et la source reste intacte.");
+  }
+  await writeFile(imagePath, image, { flag: "wx" });
+  return {
+    format: "track-content-speech-frame-preview-v1", schemaVersion: 1,
+    projectId: context.projectId, projectTitle: project.name, draftId: context.draftId,
+    sourceMediaId: context.sourceMediaId, fileName: source.fileName,
+    timestampSeconds, mimeType: "image/jpeg", imagePath,
+    imageSha256: createHash("sha256").update(image).digest("hex"),
+    capcutWritePerformed: false,
   };
 }
 
@@ -520,6 +627,7 @@ async function run(context) {
       return { format: "track-content-speech-sources-v1", schemaVersion: 1, projectId: link.projectId, projectTitle: link.projectTitle,
         draftId: link.draftId, sources: media, speechStatus: project.speechStatus || "untouched", stateAvailable: project.speechStateAvailable === true };
     }
+    if (context.action === "preview-frame") return await previewFrame(baseUrl, { ...link, ...context, dataDir });
     if (context.action === "separate-copy") {
       return await runSpeechSeparationOnCopy(dataDir, baseUrl, link, { ...context, expectedRevision: link.expectedRevision, runId: randomUUID() });
     }
@@ -579,7 +687,12 @@ async function run(context) {
 async function main() {
   try {
     const request = parseArgs(process.argv.slice(2));
-    const receipt = request.action === "analyze"
+    const receipt = request.action === "preview-frame"
+      ? await withResourceLease(SPEECH_PREVIEW_RESOURCES, () => run(request), {
+        onWaiting: () => process.stderr.write("En attente du bail pour l’aperçu de la vidéo CapCut.\n"),
+        onAcquired: () => process.stderr.write("Bail d’aperçu réservé · 512 Mio RAM · 1 thread.\n"),
+      })
+      : request.action === "analyze"
       ? await withResourceLease(SPEECH_ANALYSIS_RESOURCES, () => run(request), {
         onWaiting: (resources) => process.stderr.write(`En attente du bail speech · ${resources.memoryMiB} Mio RAM · ${resources.cpuThreads} threads.\n`),
         onAcquired: (resources) => process.stderr.write(`Bail speech réservé · ${resources.memoryMiB} Mio RAM · ${resources.cpuThreads} threads.\n`),

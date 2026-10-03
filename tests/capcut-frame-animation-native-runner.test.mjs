@@ -68,9 +68,9 @@ test("frame animation checks the exact project, CapCut draft and title link read
   await mkdir(dataRoot, { recursive: true });
   const database = new DatabaseSync(path.join(dataRoot, "track-content.db"));
   database.exec(`
-    CREATE TABLE projects(project_id TEXT PRIMARY KEY, title TEXT NOT NULL);
+    CREATE TABLE projects(project_id TEXT PRIMARY KEY, title TEXT NOT NULL, archived_at_ms INTEGER);
     CREATE TABLE capcut_links(project_id TEXT PRIMARY KEY, draft_id TEXT UNIQUE, studio_title TEXT, capcut_title TEXT);
-    INSERT INTO projects VALUES('project-a', 'Projet A');
+    INSERT INTO projects(project_id, title) VALUES('project-a', 'Projet A');
     INSERT INTO capcut_links VALUES('project-a', 'draft-a', 'Projet A', 'Projet A');
   `);
   database.close();
@@ -81,6 +81,10 @@ test("frame animation checks the exact project, CapCut draft and title link read
   assert.throws(() => verifyNativeProjectLink({ dataRoot, projectId: "project-a", draftId: "draft-other", projectTitle: "Projet A" }), /draftId refusé/u);
   assert.throws(() => verifyNativeProjectLink({ dataRoot, projectId: "project-a", draftId: "draft-a", projectTitle: "Projet proche" }), /titre Studio et le titre CapCut/u);
   assert.throws(() => verifyNativeProjectLink({ dataRoot, projectId: "project-a", draftId: "draft-a", projectTitle: "Projet A", ownerProjectId: "project-b" }), /ne correspondent pas/u);
+  const archive = new DatabaseSync(path.join(dataRoot, "track-content.db"));
+  archive.prepare("UPDATE projects SET archived_at_ms=? WHERE project_id=?").run(Date.now(), "project-a");
+  archive.close();
+  assert.throws(() => verifyNativeProjectLink({ dataRoot, projectId: "project-a", draftId: "draft-a", projectTitle: "Projet A" }), /est archivé/u);
   const check = new DatabaseSync(path.join(dataRoot, "track-content.db"), { readOnly: true });
   assert.equal(check.prepare("SELECT draft_id FROM capcut_links WHERE project_id='project-a'").get().draft_id, "draft-a");
   check.close();

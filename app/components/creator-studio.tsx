@@ -35,7 +35,10 @@ export default function CreatorStudio({ seed }: { seed?: ContentIdea | null }) {
   const projects = projectsQuery.data || [];
   const projectsLoading = projectsQuery.isLoading;
   const projectsError = projectsQuery.error ? readQueryError(projectsQuery.error) : null;
-  const displayedPlan = openingProject ? projectQuery.data : plan;
+  const loadedProjectPlan = projectQuery.currentData;
+  const displayedPlan = openingProject
+    ? loadedProjectPlan?.projectId === openingProject ? loadedProjectPlan : null
+    : plan;
   const projectError = projectQuery.error ? readQueryError(projectQuery.error) : null;
 
   async function openProject(projectId: string) {
@@ -104,7 +107,11 @@ export default function CreatorStudio({ seed }: { seed?: ContentIdea | null }) {
     </form>
 
     {error || projectError ? <div className="workspace-error" role="alert">{error || projectError}</div> : null}
-    {displayedPlan ? <StudioPlanView plan={displayedPlan} /> : <div className="studio-empty"><strong>Le pipeline en six étapes</strong><span>Source autorisée → angle original → script → storyboard → contrôle des droits → export local.</span></div>}
+    {openingProject && projectQuery.isFetching && !displayedPlan
+      ? <div className="studio-empty" role="status">Chargement du projet sélectionné…</div>
+      : displayedPlan
+        ? <StudioPlanView plan={displayedPlan} />
+        : <div className="studio-empty"><strong>Le pipeline en six étapes</strong><span>Source autorisée → angle original → script → storyboard → contrôle des droits → export local.</span></div>}
   </section>;
 }
 

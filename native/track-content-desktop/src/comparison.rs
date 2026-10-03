@@ -91,6 +91,7 @@ pub const LAYOUTS: &[Layout] = &[
 #[serde(rename_all = "camelCase", default)]
 pub struct Source {
     pub source_id: String,
+    pub project_id: String,
     pub label: String,
     pub placement: String,
     pub platform: String,
@@ -252,7 +253,7 @@ impl Default for CapCutSettings {
             split_layout: "a-top-b-bottom".to_owned(),
             source_audio_muted: true,
             add_text_overlays: true,
-            open_after_create: true,
+            open_after_create: false,
             extra: BTreeMap::new(),
         }
     }
@@ -413,7 +414,7 @@ impl Draft {
             || !self.height.eq(&self.capcut_settings.height)
         {
             warnings.push(
-                "Les dimensions du projet et les réglages de copie CapCut diffèrent.".to_owned(),
+                "Le format de sortie de la fiche est descriptif; l’ajout conserve le canevas et la cadence du brouillon CapCut lié.".to_owned(),
             );
         }
         if self.width == 0 || self.height == 0 || self.width > 3840 || self.height > 3840 {
@@ -620,10 +621,24 @@ impl Draft {
 
     pub fn manifest(&self, project_id: &str, project_title: &str) -> Value {
         let preflight = self.preflight();
+        let mut blockers = preflight.blockers;
+        let mut comparison = serde_json::to_value(self).unwrap_or_else(|_| json!({}));
+        for role in ["sourceA", "sourceB"] {
+            if let Some(source) = comparison.get_mut(role).and_then(Value::as_object_mut) {
+                match source.get("projectId").and_then(Value::as_str).filter(|value| !value.is_empty()) {
+                    Some(source_project_id) if source_project_id != project_id => blockers.push(format!(
+                        "La source {role} est liée au projectId {source_project_id}, pas au projet Comparaison actif."
+                    )),
+                    Some(_) => {}
+                    None => { source.insert("projectId".to_owned(), Value::String(project_id.to_owned())); }
+                }
+            }
+        }
+        let ready = blockers.is_empty();
         json!({
             "format": "track-content-comparison-plan", "schemaVersion": 1,
             "projectId": project_id, "projectTitle": project_title,
-            "comparison": self, "preflight": {"ready": preflight.ready, "blockers": preflight.blockers, "warnings": preflight.warnings},
+            "comparison": comparison, "preflight": {"ready": ready, "blockers": blockers, "warnings": preflight.warnings},
             "template": self.selected_template().map(|template| json!({
                 "id": template.id, "label": template.label, "description": template.description,
                 "sequence": template.sequence_label,
@@ -708,10 +723,7 @@ impl Draft {
                 }
             ),
             format!(
-                "- CapCut : {} × {} à {} i/s · audio source {} · textes {} · ouverture {}",
-                self.capcut_settings.width,
-                self.capcut_settings.height,
-                self.capcut_settings.frame_rate,
+                "- CapCut : ajout au brouillon lié · canevas et cadence conservés · audio source {} · textes {} · ouverture après ajout {}",
                 if self.capcut_settings.source_audio_muted {
                     "coupé"
                 } else {
@@ -723,9 +735,9 @@ impl Draft {
                     "désactivés"
                 },
                 if self.capcut_settings.open_after_create {
-                    "demandée"
+                    "activée"
                 } else {
-                    "non demandée"
+                    "désactivée"
                 }
             ),
             format!("- Notes de voix off : {}", self.voice_over_note),
@@ -1601,6 +1613,41 @@ mod tests {
             usage_status: "étudiée".to_owned(),
             ..Source::default()
         }
+    }
+
+    #[test]
+    fn comparison_manifest_binds_unbound_sources_and_rejects_a_foreign_project_id() {
+        let mut draft = Draft::default();
+        draft.source_a = short_source('a', 20.0);
+        draft.source_b = short_source('b', 21.0);
+        draft.hook = "Accroche".to_owned();
+        draft.reveal = "Révélation".to_owned();
+        draft.cta = "Abonne-toi".to_owned();
+        draft.regenerate_timeline();
+
+        let manifest = draft.manifest("project-a", "Projet A");
+        assert_eq!(manifest["comparison"]["sourceA"]["projectId"], "project-a");
+        assert_eq!(manifest["comparison"]["sourceB"]["projectId"], "project-a");
+        assert_eq!(manifest["preflight"]["ready"], true);
+
+        draft.source_b.project_id = "project-b".to_owned();
+        let foreign = draft.manifest("project-a", "Projet A");
+        assert_eq!(foreign["preflight"]["ready"], false);
+        assert!(
+            foreign["preflight"]["blockers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("projectId project-b"))
+        );
+    }
+
+    #[test]
+    fn comparison_capcut_defaults_do_not_request_unsupported_auto_open() {
+        assert!(!CapCutSettings::default().open_after_create);
     }
 
     #[test]

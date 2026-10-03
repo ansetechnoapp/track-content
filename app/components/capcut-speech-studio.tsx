@@ -5,6 +5,7 @@ import { createToolRun } from "../domain/tools-workspace";
 import { useCreateToolsArtifactMutation } from "../store/api";
 import { useAppDispatch } from "../store/hooks";
 import { toolRunUpserted } from "../store/tools-slice";
+import { requestSpeechAnalysis } from "../lib/speech-analysis-request";
 import V2Sidebar from "./v2-sidebar";
 import { StudioContextBarSurface } from "./studio-context-bar";
 import type { CapCutDraftLink } from "../domain/content-production";
@@ -979,8 +980,8 @@ export default function CapCutSpeechStudio({
   }
 
   async function analyzeSpeech() {
-    if (!studioProjectId || !projectId) {
-      setError("Chaque outil doit être ouvert depuis un projet Studio lié à un brouillon CapCut.");
+    if (!studioProjectId) {
+      setError("Ouvre cet outil depuis un projet Studio actif avant de lancer l’analyse.");
       return;
     }
     if (!projectId && !analysisSession) {
@@ -999,29 +1000,22 @@ export default function CapCutSpeechStudio({
     setMessage(null);
     const operation = createToolRun(
       "speech",
-      { projectId: studioProjectId, draftId: projectId },
+      { projectId: studioProjectId, draftId: projectId || "" },
       [projectId || analysisSession?.sessionId || "direct-upload", selectedMediaId],
       { action: "speech-analysis", sensitivity, keepAmbiguous, mergeShortGaps },
     );
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
-      let response: Response;
-      if (projectId) {
-        const formData = new FormData();
-        formData.set("draftId", projectId);
-        formData.set("sourceMediaId", selectedMediaId);
-        formData.set("sensitivity", sensitivity);
-        formData.set("keepAmbiguous", String(keepAmbiguous));
-        formData.set("mergeShortGaps", String(mergeShortGaps));
-        formData.set("assistants", JSON.stringify({ mediaInfo: true, sceneDetection: true, visualHuman: true, subtitleSync: false }));
-        response = await fetch(`${SPEECH_SERVER}/api/speech/analyze`, { method: "POST", body: formData });
-      } else {
-        response = await fetch(`${SPEECH_SERVER}/api/capcut/control/analysis-sessions/${encodeURIComponent(analysisSession!.sessionId)}/analyze`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sensitivity, keepAmbiguous, mergeShortGaps }),
-        });
-      }
+      const response = await requestSpeechAnalysis({
+        serverUrl: SPEECH_SERVER,
+        draftId: projectId,
+        sessionId: analysisSession?.sessionId,
+        sourceMediaId: selectedMediaId,
+        sensitivity,
+        keepAmbiguous,
+        mergeShortGaps,
+        assistants: { mediaInfo: true, sceneDetection: true, visualHuman: true, subtitleSync: false },
+      });
       const payload = await response.json().catch(() => null) as { error?: string; analysis?: SpeechAnalysis; session?: AnalysisSession } | null;
       if (!response.ok || !payload?.analysis) throw new Error(payload?.error || "L’analyse de la parole a échoué.");
       setAnalysis(payload.analysis);

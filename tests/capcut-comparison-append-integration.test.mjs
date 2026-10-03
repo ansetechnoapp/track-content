@@ -71,10 +71,10 @@ test("comparison appends transactionally to the exact synthetic CapCut draft and
     const { commitCapcutAppendTransaction } = await importComparisonTool("capcut-append-transaction-service.mjs");
     const comparison = {
       targetDurationSeconds: 4, width: 1080, height: 1920, frameRate: 30,
-      sourceA: { label: "A", localPath: sourceA, fileName: "source-a.mp4", durationSeconds: 8 },
-      sourceB: { label: "B", localPath: sourceB, fileName: "source-b.mp4", durationSeconds: 8 },
+      sourceA: { sourceId: "asset:source-a", projectId: "project-comparison-append", label: "A", localPath: sourceA, fileName: "source-a.mp4", durationSeconds: 8, sha256: createHash("sha256").update("synthetic-video-a").digest("hex"), mediaRegistryId: "media:source-a" },
+      sourceB: { sourceId: "asset:source-b", projectId: "project-comparison-append", label: "B", localPath: sourceB, fileName: "source-b.mp4", durationSeconds: 8, sha256: createHash("sha256").update("synthetic-video-b").digest("hex") },
       audio: { enabled: false }, introMotion: { enabled: false },
-      capcutSettings: { sourceAudioMuted: true, addTextOverlays: false },
+      capcutSettings: { width: 720, height: 1280, frameRate: 25, sourceAudioMuted: true, addTextOverlays: false, openAfterCreate: false },
       hook: "Comparaison", reveal: "A puis B", cta: "Choisis.",
       timeline: [
         { id: "a", startSeconds: 0, endSeconds: 2, layout: "source-a-full", sourceAStartSeconds: 0, sourceBStartSeconds: 0, caption: "A" },
@@ -86,7 +86,8 @@ test("comparison appends transactionally to the exact synthetic CapCut draft and
     const auth = async () => undefined;
     await assert.rejects(
       () => appendComparisonToCurrent({
-        comparison: { ...comparison, sourceA: { ...comparison.sourceA, localPath: externalSource } },
+        comparison: { ...comparison, sourceA: { ...comparison.sourceA, localPath: externalSource, sha256: createHash("sha256").update("external-video").digest("hex") } },
+        projectId: "project-comparison-append",
         draftId: "draft-synthetic", projectTitle: "Projet synthétique", dataRoot,
         appendAuthorization: auth, capcutStatus,
       }),
@@ -94,16 +95,35 @@ test("comparison appends transactionally to the exact synthetic CapCut draft and
     );
     assert.deepEqual(await Promise.all(timelinePaths.map((file) => readFile(file, "utf8"))), snapshotsBefore);
 
+    await assert.rejects(
+      () => appendComparisonToCurrent({
+        comparison: { ...comparison, sourceA: { ...comparison.sourceA, sha256: "0".repeat(64) } },
+        projectId: "project-comparison-append",
+        draftId: "draft-synthetic", projectTitle: "Projet synthétique", dataRoot,
+        appendAuthorization: auth, capcutStatus,
+      }),
+      /SHA-256 actuel de la source A/,
+    );
+    assert.deepEqual(await Promise.all(timelinePaths.map((file) => readFile(file, "utf8"))), snapshotsBefore);
+
     const preflight = await appendComparisonToCurrent({
-      comparison, draftId: "draft-synthetic", projectTitle: "Projet synthétique", dataRoot,
+      comparison, projectId: "project-comparison-append", draftId: "draft-synthetic", projectTitle: "Projet synthétique", dataRoot,
       appendAuthorization: auth, capcutStatus, preflightOnly: true,
     });
     assert.equal(preflight.status, "ready");
     assert.equal(preflight.audit.importedMediaCount, 0);
+    assert.equal(preflight.audit.projectSettingsPreserved, true);
+    assert.deepEqual(preflight.draftSettings.canvasConfig, initial.canvas_config);
+    assert.equal(preflight.draftSettings.fps, initial.fps);
+    assert.equal(preflight.sourceBindings.a.sha256, comparison.sourceA.sha256);
+    assert.equal(preflight.sourceBindings.a.materialId, "material-a");
+    assert.equal(preflight.appliedSettings.canvasAndFrameRate, "preserved");
+    assert.equal(preflight.formatIntent.linkedDraftProfileApplied, false);
+    assert.deepEqual(preflight.formatIntent.legacyCapCutProfile, { width: 720, height: 1280, frameRate: 25 });
     assert.deepEqual(await Promise.all(timelinePaths.map((file) => readFile(file, "utf8"))), snapshotsBefore);
 
     const result = await appendComparisonToCurrent({
-      comparison, draftId: "draft-synthetic", projectTitle: "Projet synthétique", dataRoot,
+      comparison, projectId: "project-comparison-append", draftId: "draft-synthetic", projectTitle: "Projet synthétique", dataRoot,
       appendAuthorization: auth, capcutStatus,
     });
     assert.equal(result.safeAppend, true);
@@ -112,6 +132,7 @@ test("comparison appends transactionally to the exact synthetic CapCut draft and
     assert.equal(result.audit.existingVideoMaterialsPreserved, true);
     assert.equal(result.audit.mirrorsInSync, true);
     assert.equal(result.audit.importedMediaCount, 0);
+    assert.equal(result.audit.projectSettingsPreserved, true);
     assert.equal(result.inserted.startSeconds, 2);
     assert.equal(result.inserted.durationSeconds, 4);
     const next = JSON.parse(await readFile(timelinePaths[0], "utf8"));
@@ -123,6 +144,8 @@ test("comparison appends transactionally to the exact synthetic CapCut draft and
     assert.equal(next.tracks[2].segments[0].material_id, "material-b");
     assert.deepEqual(next.materials.videos, initial.materials.videos);
     assert.equal(next.duration, 6_000_000);
+    assert.equal(next.fps, initial.fps);
+    assert.deepEqual(next.canvas_config, initial.canvas_config);
     const mirrorTexts = await Promise.all(timelinePaths.map((file) => readFile(file, "utf8")));
     assert.equal(new Set(mirrorTexts).size, 1);
     const biz = JSON.parse(await readFile(path.join(projectPath, "draft_biz_config.json"), "utf8"));
@@ -143,16 +166,20 @@ test("comparison appends transactionally to the exact synthetic CapCut draft and
     await writeFile(manifestPath, manifestBytes);
     const database = new DatabaseSync(path.join(dataRoot, "track-content.db"));
     database.exec(`
-      CREATE TABLE projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, current_revision INTEGER NOT NULL);
+      CREATE TABLE projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, current_revision INTEGER NOT NULL, archived_at_ms INTEGER DEFAULT NULL);
       CREATE TABLE capcut_links (project_id TEXT PRIMARY KEY, draft_id TEXT NOT NULL, studio_title TEXT NOT NULL, capcut_title TEXT NOT NULL);
       CREATE TABLE artifacts (artifact_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, tool_id TEXT NOT NULL, name TEXT NOT NULL, mime_type TEXT NOT NULL, storage_ref TEXT NOT NULL, sha256 TEXT NOT NULL, metadata_json TEXT NOT NULL);
+      CREATE TABLE project_revisions (project_id TEXT NOT NULL, revision INTEGER NOT NULL, content_json TEXT NOT NULL);
     `);
-    database.prepare("INSERT INTO projects VALUES (?, ?, ?)").run(projectId, "Projet synthétique", 1);
+    database.prepare("INSERT INTO projects (project_id, title, current_revision) VALUES (?, ?, ?)").run(projectId, "Projet synthétique", 1);
     database.prepare("INSERT INTO capcut_links VALUES (?, ?, ?, ?)").run(projectId, "draft-synthetic", "Projet synthétique", "Projet synthétique");
     database.prepare("INSERT INTO artifacts VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
       "comparison-manifest", projectId, "comparison", "manifest.json", "application/json", manifestPath,
       createHash("sha256").update(manifestBytes).digest("hex"), JSON.stringify({ expectedRevision: 1 }),
     );
+    database.prepare("INSERT INTO project_revisions VALUES (?, ?, ?)").run(projectId, 1, JSON.stringify({ media: [
+      { mediaId: "media:source-a", kind: "video", sourceRef: sourceA },
+    ] }));
     database.close();
     const { runComparisonAppend } = await importComparisonTool("capcut-comparison-native-runner.mjs");
     const cliArgs = [
@@ -170,9 +197,52 @@ test("comparison appends transactionally to the exact synthetic CapCut draft and
     });
     assert.equal(report.status, "ready");
     assert.equal(report.append.audit.importedMediaCount, 0);
+    assert.equal(report.append.audit.projectSettingsPreserved, true);
+    assert.equal(report.sourceA.capcutMaterialId, "material-a");
+    assert.equal(report.currentDraftSettings.fps, initial.fps);
     assert.equal(report.append.inserted.startSeconds, 6);
     assert.equal(report.artifacts.length, 1);
     assert.deepEqual(await Promise.all(timelinePaths.map((file) => readFile(file, "utf8"))), beforeRunner);
+
+    const insertManifest = { ...manifest, comparison: { ...comparison, capcutSettings: { ...comparison.capcutSettings, openAfterCreate: true } } };
+    const insertBytes = Buffer.from(`${JSON.stringify(insertManifest, null, 2)}\n`, "utf8");
+    await writeFile(manifestPath, insertBytes);
+    const insertDb = new DatabaseSync(path.join(dataRoot, "track-content.db"));
+    insertDb.prepare("UPDATE artifacts SET sha256=? WHERE artifact_id='comparison-manifest'").run(createHash("sha256").update(insertBytes).digest("hex"));
+    insertDb.close();
+    const inserted = await runComparisonAppend([
+      "--action", "insert", ...cliArgs.slice(2),
+    ], { LOCALAPPDATA: local, TRACK_CONTENT_DESKTOP_DATA_DIR: dataRoot }, {
+      capcutStatus: () => ({ open: false, detectable: true }),
+      openCapcutDraftExact: async ({ draftId, projectTitle }) => {
+        assert.equal(draftId, "draft-synthetic");
+        assert.equal(projectTitle, "Projet synthétique");
+        return { launched: true, executable: "synthetic-capcut.exe" };
+      },
+      getResourceSchedulerStatus: async () => ({
+        limits: { totalMemoryMiB: 32768, minimumFreeMemoryMiB: 8192, cpuThreads: 4 },
+        availableMemoryMiB: 24000,
+        active: [],
+      }),
+    });
+    assert.equal(inserted.status, "completed");
+    assert.equal(inserted.capcutLaunch.status, "launched");
+    assert.equal(inserted.capcutLaunch.executable, "synthetic-capcut.exe");
+    assert.equal(inserted.artifacts.length, 2);
+    const afterInsertSettings = JSON.parse(await readFile(timelinePaths[0], "utf8"));
+    assert.equal(afterInsertSettings.fps, initial.fps);
+    assert.deepEqual(afterInsertSettings.canvas_config, initial.canvas_config);
+
+    const wrongSourceBinding = { ...manifest, comparison: { ...comparison, sourceA: { ...comparison.sourceA, projectId: "another-project" } } };
+    const wrongSourceBytes = Buffer.from(`${JSON.stringify(wrongSourceBinding, null, 2)}\n`, "utf8");
+    await writeFile(manifestPath, wrongSourceBytes);
+    const hashDatabase = new DatabaseSync(path.join(dataRoot, "track-content.db"));
+    hashDatabase.prepare("UPDATE artifacts SET sha256=? WHERE artifact_id='comparison-manifest'").run(createHash("sha256").update(wrongSourceBytes).digest("hex"));
+    hashDatabase.close();
+    await assert.rejects(() => runComparisonAppend(cliArgs, { LOCALAPPDATA: local, TRACK_CONTENT_DESKTOP_DATA_DIR: dataRoot }, {
+      capcutStatus: () => ({ open: false, detectable: true }),
+      getResourceSchedulerStatus: async () => ({ limits: { totalMemoryMiB: 32768, minimumFreeMemoryMiB: 8192, cpuThreads: 4 }, availableMemoryMiB: 24000, active: [] }),
+    }), /La source A n’est pas liée au projectId actif/);
     await writeFile(manifestPath, `${JSON.stringify({ ...manifest, comparison: { ...comparison, hook: "Manifeste altéré" } })}\n`, "utf8");
     await assert.rejects(() => runComparisonAppend(cliArgs, { LOCALAPPDATA: local, TRACK_CONTENT_DESKTOP_DATA_DIR: dataRoot }, {
       capcutStatus: () => ({ open: false, detectable: true }),

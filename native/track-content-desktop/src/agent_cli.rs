@@ -12,11 +12,13 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_SUBMISSION_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_MEDIA_REQUEST_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_COMPARISON_REQUEST_BYTES: u64 = 8 * 1024 * 1024;
+static COMPACT_OUTPUT: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +26,8 @@ struct PlanRequest {
     schema_version: u32,
     recipe_id: String,
     project_title: String,
+    #[serde(default)]
+    project_id: Option<String>,
     brief: String,
     #[serde(default)]
     inputs: BTreeMap<String, String>,
@@ -35,6 +39,9 @@ struct AgentTaskSubmission {
     schema_version: u32,
     run_id: String,
     task_id: String,
+    project_id: String,
+    #[serde(default)]
+    agent_id: Option<String>,
     result: serde_json::Value,
 }
 
@@ -157,7 +164,35 @@ struct NativeProjectCreateRequest {
 
 /// Closed native command surface for local agents. No command accepts a shell string.
 pub fn run(args: &[String]) -> Result<(), String> {
+    let (compact, command_args) = match args.first().map(String::as_str) {
+        Some("--compact") => (true, &args[1..]),
+        _ => (false, args),
+    };
+    COMPACT_OUTPUT.store(compact, Ordering::Relaxed);
+    dispatch(command_args)
+}
+
+fn dispatch(args: &[String]) -> Result<(), String> {
     match args {
+        [command, action] if command == "agent" && action == "context" => print_agent_context(None),
+        [command, action, project_id] if command == "agent" && action == "context" => {
+            print_agent_context(Some(project_id))
+        }
+        [command, action] if command == "projects" && action == "list" => {
+            list_native_projects(0, 25)
+        }
+        [command, action, offset, limit] if command == "projects" && action == "list" => {
+            let offset = offset
+                .parse::<usize>()
+                .map_err(|_| "projects list offset doit être un entier positif.".to_owned())?;
+            let limit = limit
+                .parse::<usize>()
+                .map_err(|_| "projects list limit doit être un entier positif.".to_owned())?;
+            list_native_projects(offset, limit)
+        }
+        [command, action, project_id] if command == "projects" && action == "show" => {
+            show_native_project(project_id)
+        }
         [command] if command == "recipes" => print_json(&catalog::load_recipes()?),
         [command] if command == "tools" => print_tool_catalog(),
         [command, tool_id] if command == "tool" => print_tool(tool_id),
@@ -182,7 +217,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [command, action, request_id] if command == "sites" && action == "task" => {
             print_json(&crate::sites::show_job(request_id)?)
         }
-        [command, action, request_id] if command == "sites" && matches!(action.as_str(), "pause" | "resume" | "cancel") => {
+        [command, action, request_id]
+            if command == "sites" && matches!(action.as_str(), "pause" | "resume" | "cancel") =>
+        {
             print_json(&crate::sites::transition_job(request_id, action)?)
         }
         [command, action] if command == "motion" && action == "catalog" => {
@@ -243,9 +280,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [command, action, request_path] if command == "speech" && action == "export" => {
             export_speech_review(request_path)
         }
-        [command, action, request_path]
-            if command == "speech" && action == "separation-plan" =>
-        {
+        [command, action, request_path] if command == "speech" && action == "separation-plan" => {
             speech_separation_plan(request_path)
         }
         [command, action, request_path] if command == "quiz-video" && action == "validate" => {
@@ -290,16 +325,47 @@ pub fn run(args: &[String]) -> Result<(), String> {
             preview_capcut_cut(request_path)
         }
         [command, project_id] if command == "operations" => list_native_operations(project_id),
+        [command, action, project_id, operation_id]
+            if command == "operations" && action == "show" =>
+        {
+            show_native_operation(project_id, operation_id)
+        }
+        [command, action, project_id, offset, limit]
+            if command == "operations" && action == "page" =>
+        {
+            list_native_operation_page(project_id, offset, limit)
+        }
         [command, project_id] if command == "artifacts" => list_native_artifacts(project_id),
+        [command, action, project_id, offset, limit]
+            if command == "artifacts" && action == "page" =>
+        {
+            list_native_artifact_page(project_id, offset, limit)
+        }
         [command, action, project_id, artifact_id]
             if command == "artifacts" && action == "text" =>
         {
-            access_native_artifact(project_id, artifact_id, None)
+            access_native_artifact(project_id, artifact_id, None, Some((0, 8 * 1024)))
+        }
+        [command, action, project_id, artifact_id, offset, limit]
+            if command == "artifacts" && action == "text" =>
+        {
+            let offset = offset.parse::<usize>().map_err(|_| {
+                "artifacts text offset_bytes doit être un entier positif.".to_owned()
+            })?;
+            let limit = limit.parse::<usize>().map_err(|_| {
+                "artifacts text limit_bytes doit être un entier positif.".to_owned()
+            })?;
+            if !(4..=8 * 1024).contains(&limit) {
+                return Err(
+                    "artifacts text limit_bytes doit être compris entre 4 et 8192.".to_owned(),
+                );
+            }
+            access_native_artifact(project_id, artifact_id, None, Some((offset, limit)))
         }
         [command, action, project_id, artifact_id, destination]
             if command == "artifacts" && action == "export" =>
         {
-            access_native_artifact(project_id, artifact_id, Some(destination))
+            access_native_artifact(project_id, artifact_id, Some(destination), None)
         }
         [command, action] if command == "dossiers" && action == "list" => list_native_dossiers(),
         [command, action, folder_id] if command == "dossiers" && action == "show" => {
@@ -342,8 +408,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [command, action] if command == "hyperframes" && action == "resources" => {
             print_json(&crate::hyperframes_resources::catalog())
         }
-        [command, action, resource, destination] if command == "hyperframes" && action == "export-reference" => {
-            print_json(&crate::hyperframes_resources::export(resource, std::path::Path::new(destination))?)
+        [command, action, resource, destination]
+            if command == "hyperframes" && action == "export-reference" =>
+        {
+            print_json(&crate::hyperframes_resources::export(
+                resource,
+                std::path::Path::new(destination),
+            )?)
         }
         [command, subcommand, kind]
             if command == "stickman" && subcommand == "export" && kind == "bundle" =>
@@ -372,8 +443,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [command, request_path] if command == "validate" => validate_request(request_path),
         [command, request_path] if command == "create" => create_plan(request_path),
         [command, run_id] if command == "show" => show_run(run_id),
+        [command, run_id, format] if command == "show" && format == "--summary" => {
+            show_run_summary(run_id)
+        }
         [command, run_id] if command == "run-checks" => run_local_checks(run_id),
-        [command, run_id] if command == "next-task" => next_task(run_id),
+        [command, run_id, claim_flag, agent_id]
+            if command == "next-task" && claim_flag == "--claim" =>
+        {
+            next_task(run_id, Some(agent_id))
+        }
+        [command, run_id] if command == "next-task" => next_task(run_id, None),
+        [command, action, run_id, task_id, agent_id]
+            if command == "task-claim" && action == "release" =>
+        {
+            release_agent_task_claim(run_id, task_id, agent_id)
+        }
         [command, run_id, task_id, result_path] if command == "submit-task" => {
             submit_task(run_id, task_id, result_path)
         }
@@ -382,10 +466,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             print_help();
             Ok(())
         }
-        _ => {
-            print_help();
-            Err("Commande native inconnue ou paramètres invalides.".to_owned())
-        }
+        _ => Err("Commande native inconnue ou paramètres invalides.".to_owned()),
     }
 }
 
@@ -1532,20 +1613,81 @@ fn list_native_operations(project_id: &str) -> Result<(), String> {
     print_json(&json!({"schema_version": 1, "project_id": project_id, "operations": operations}))
 }
 
+fn show_native_operation(project_id: &str, operation_id: &str) -> Result<(), String> {
+    let operation = Database::open()?
+        .get_operation(project_id, operation_id)?
+        .ok_or_else(|| format!("L’opération {operation_id} n’appartient pas au projet demandé."))?;
+    print_json(&json!({
+        "schema_version": 1,
+        "project_id": project_id,
+        "operation": operation,
+    }))
+}
+
+fn list_native_operation_page(project_id: &str, offset: &str, limit: &str) -> Result<(), String> {
+    let (offset, limit) = parse_page_args(offset, limit)?;
+    let database = Database::open()?;
+    let (total, _) = database.project_result_counts(project_id)?;
+    let operations = database.operation_summaries_page(project_id, offset, limit)?;
+    let next_offset = offset
+        .checked_add(operations.len())
+        .filter(|next_offset| i64::try_from(*next_offset).is_ok_and(|next| next < total));
+    print_json(&json!({
+        "schema_version": 1,
+        "project_id": project_id,
+        "offset": offset,
+        "limit": limit,
+        "total": total,
+        "next_offset": next_offset,
+        "operations": operations,
+    }))
+}
+
 fn list_native_artifacts(project_id: &str) -> Result<(), String> {
     let artifacts = Database::open()?.list_artifacts(project_id)?;
     print_json(&json!({"schema_version": 1, "project_id": project_id, "artifacts": artifacts}))
+}
+
+fn list_native_artifact_page(project_id: &str, offset: &str, limit: &str) -> Result<(), String> {
+    let (offset, limit) = parse_page_args(offset, limit)?;
+    let database = Database::open()?;
+    let (_, total) = database.project_result_counts(project_id)?;
+    let artifacts = database.artifact_summaries_page(project_id, offset, limit)?;
+    let next_offset = offset
+        .checked_add(artifacts.len())
+        .filter(|next_offset| i64::try_from(*next_offset).is_ok_and(|next| next < total));
+    print_json(&json!({
+        "schema_version": 1,
+        "project_id": project_id,
+        "offset": offset,
+        "limit": limit,
+        "total": total,
+        "next_offset": next_offset,
+        "artifacts": artifacts,
+    }))
+}
+
+fn parse_page_args(offset: &str, limit: &str) -> Result<(usize, usize), String> {
+    let offset = offset
+        .parse::<usize>()
+        .map_err(|_| "Offset doit être un entier positif.".to_owned())?;
+    let limit = limit
+        .parse::<usize>()
+        .map_err(|_| "Limit doit être un entier positif.".to_owned())?;
+    if !(1..=100).contains(&limit) {
+        return Err("Limit doit être compris entre 1 et 100.".to_owned());
+    }
+    Ok((offset, limit))
 }
 
 fn access_native_artifact(
     project_id: &str,
     artifact_id: &str,
     destination: Option<&String>,
+    text_page: Option<(usize, usize)>,
 ) -> Result<(), String> {
     let artifact = Database::open()?
-        .list_artifacts(project_id)?
-        .into_iter()
-        .find(|artifact| artifact.artifact_id == artifact_id)
+        .get_artifact(project_id, artifact_id)?
         .ok_or("Cet artefact n’appartient pas au projet demandé.")?;
     let source = crate::artifact_access::local_path(&artifact.storage_ref)?;
     let mut response = json!({"schema_version": 1, "project_id": project_id, "artifact_id": artifact_id, "sha256": artifact.sha256});
@@ -1553,9 +1695,194 @@ fn access_native_artifact(
         crate::artifact_access::export(&source, &artifact.sha256, Path::new(destination))?;
         response["destination"] = json!(destination);
     } else {
-        response["content"] = json!(crate::artifact_access::text(&source, &artifact.sha256)?);
+        let (offset_bytes, limit_bytes) = text_page.unwrap_or((0, 8 * 1024));
+        let content = crate::artifact_access::text(&source, &artifact.sha256)?;
+        let total_bytes = content.len();
+        if offset_bytes > total_bytes {
+            return Err(format!(
+                "artifacts text offset_bytes dépasse la taille du texte ({total_bytes})."
+            ));
+        }
+        if !content.is_char_boundary(offset_bytes) {
+            return Err(
+                "artifacts text offset_bytes doit pointer vers le début d’un caractère UTF-8."
+                    .to_owned(),
+            );
+        }
+        let mut end_bytes = offset_bytes.saturating_add(limit_bytes).min(total_bytes);
+        while !content.is_char_boundary(end_bytes) {
+            end_bytes -= 1;
+        }
+        response["content"] = json!(&content[offset_bytes..end_bytes]);
+        response["offset_bytes"] = json!(offset_bytes);
+        response["limit_bytes"] = json!(limit_bytes);
+        response["total_bytes"] = json!(total_bytes);
+        response["next_offset_bytes"] = if end_bytes < total_bytes {
+            json!(end_bytes)
+        } else {
+            Value::Null
+        };
     }
     print_json(&response)
+}
+
+fn native_project_json(project: &crate::storage::NativeProjectSummary) -> Value {
+    json!({
+        "project_id": project.project_id,
+        "title": project.title,
+        "revision": project.current_revision,
+        "source": project.source,
+        "capcut_link": match (&project.draft_id, &project.capcut_title) {
+            (Some(draft_id), Some(capcut_title)) => json!({
+                "draft_id": draft_id,
+                "title": capcut_title,
+                "exact_title_match": capcut_title == &project.title,
+            }),
+            _ => Value::Null,
+        }
+    })
+}
+
+fn list_native_projects(offset: usize, limit: usize) -> Result<(), String> {
+    if !(1..=100).contains(&limit) {
+        return Err("projects list limit doit être compris entre 1 et 100.".to_owned());
+    }
+    let projects = Database::open()?.list_projects()?;
+    let total = projects.len();
+    let page = projects.iter().skip(offset).take(limit).collect::<Vec<_>>();
+    let next_offset = offset
+        .checked_add(page.len())
+        .filter(|next_offset| *next_offset < total);
+    print_json(&json!({
+        "schema_version": 1,
+        "projects": page.iter().map(|project| native_project_json(project)).collect::<Vec<_>>(),
+        "offset": offset,
+        "limit": limit,
+        "total": total,
+        "next_offset": next_offset,
+    }))
+}
+
+fn show_native_project(project_id: &str) -> Result<(), String> {
+    let database = Database::open()?;
+    let project = database
+        .list_projects()?
+        .into_iter()
+        .find(|project| project.project_id == project_id)
+        .ok_or_else(|| format!("Le projet natif {project_id} n’existe pas ou est archivé."))?;
+    let (operation_count, artifact_count) = database.project_result_counts(project_id)?;
+    let recent_runs = database
+        .recent_project_runs(project_id, 5)?
+        .into_iter()
+        .map(|run| {
+            json!({
+                "run_id": run.run_id,
+                "recipe_id": run.recipe_id,
+                "recipe_version": run.recipe_version,
+                "status": run.status,
+                "created_at_ms": run.created_at_ms,
+            })
+        })
+        .collect::<Vec<_>>();
+    print_json(&json!({
+        "schema_version": 1,
+        "project": native_project_json(&project),
+        "counts": {
+            "operations": operation_count,
+            "artifacts": artifact_count,
+        },
+        "recent_runs": recent_runs,
+    }))
+}
+
+fn print_agent_context(project_id: Option<&String>) -> Result<(), String> {
+    let database = Database::open()?;
+    let projects = database.list_projects()?;
+    let modules = crate::tool_catalog::MODULES
+        .iter()
+        .map(|module| {
+            json!({
+                "id": module.id,
+                "title": module.title,
+                "execution_status": crate::tool_catalog::execution_status(module.id),
+                "native_command_count": crate::tool_catalog::available_native_commands(module.id).len(),
+            })
+        })
+        .collect::<Vec<_>>();
+    let selected_project = match project_id {
+        Some(project_id) => Some(
+            projects
+                .iter()
+                .find(|project| project.project_id == project_id.as_str())
+                .ok_or_else(|| {
+                    format!("Le projet natif {project_id} n’existe pas ou est archivé.")
+                })?,
+        ),
+        None => None,
+    };
+    let project_context = if let Some(project) = selected_project {
+        let (operation_count, artifact_count) =
+            database.project_result_counts(&project.project_id)?;
+        let recent_runs = database
+            .recent_project_runs(&project.project_id, 5)?
+            .into_iter()
+            .map(|run| {
+                json!({
+                    "run_id": run.run_id,
+                    "recipe_id": run.recipe_id,
+                    "recipe_version": run.recipe_version,
+                    "status": run.status,
+                    "created_at_ms": run.created_at_ms,
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "selection": native_project_json(project),
+            "counts": {
+                "operations": operation_count,
+                "artifacts": artifact_count,
+            },
+            "recent_runs": recent_runs,
+        })
+    } else {
+        let project_page = projects
+            .iter()
+            .take(25)
+            .map(native_project_json)
+            .collect::<Vec<_>>();
+        json!({
+            "projects": project_page,
+            "project_count": projects.len(),
+            "projects_next_offset": (projects.len() > 25).then_some(25),
+        })
+    };
+    print_json(&json!({
+        "schema_version": 1,
+        "protocol": "track-content-agent-cli.v1",
+        "product": "Track Content Desktop",
+        "application_version": env!("CARGO_PKG_VERSION"),
+        "selection_policy": "Pass an explicit project_id to every project-scoped action; GUI selection is never inferred.",
+        "approval_policy": "Protected writes and renders require an explicit Desktop approval receipt.",
+        "project_context": project_context,
+        "modules": modules,
+        "discovery": {
+            "module_details": "tool <module-id>",
+            "projects": "projects list <offset> <limit>; projects show <project-id>",
+            "operations": "operations page <project-id> <offset> <limit>; operations show <project-id> <operation-id>",
+            "artifacts": "artifacts page <project-id> <offset> <limit>; artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]; artifacts export <project-id> <artifact-id> <absolute-destination>",
+            "recipes": "recipes",
+            "schemas": {
+                "context": "native/track-content-desktop/schemas/agent-context.v1.schema.json",
+                "projects": "native/track-content-desktop/schemas/agent-projects.v1.schema.json",
+                "history_pages": "native/track-content-desktop/schemas/agent-history-pages.v1.schema.json",
+                "artifact_text": "native/track-content-desktop/schemas/agent-artifact-text.v1.schema.json",
+                "next_task": "native/track-content-desktop/schemas/agent-next-task.v1.schema.json",
+                "run_summary": "native/track-content-desktop/schemas/agent-run-summary.v1.schema.json",
+                "task_accepted": "native/track-content-desktop/schemas/agent-task-accepted.v1.schema.json",
+                "error": "native/track-content-desktop/schemas/agent-cli-error.v1.schema.json",
+            }
+        }
+    }))
 }
 
 fn load_media_catalog_request(
@@ -2183,8 +2510,10 @@ fn cancel_agent_script_run(project_id: &str, run_id: &str) -> Result<(), String>
 
 fn validate_request(request_path: &str) -> Result<(), String> {
     let (recipe, request) = load_request(request_path)?;
+    let project = resolve_plan_project(&request)?;
     let plan = planner::build_plan(
         &recipe,
+        &project.project_id,
         &request.project_title,
         &request.brief,
         &request.inputs,
@@ -2193,6 +2522,7 @@ fn validate_request(request_path: &str) -> Result<(), String> {
         "valid": true,
         "recipe_id": recipe.id,
         "recipe_version": recipe.version,
+        "project_id": plan.project_id,
         "project_title": plan.project_title,
         "media_mode": recipe.media_mode,
         "task_count": plan.tasks.len(),
@@ -2202,8 +2532,10 @@ fn validate_request(request_path: &str) -> Result<(), String> {
 
 fn create_plan(request_path: &str) -> Result<(), String> {
     let (recipe, request) = load_request(request_path)?;
+    let project = resolve_plan_project(&request)?;
     let plan = planner::build_plan(
         &recipe,
+        &project.project_id,
         &request.project_title,
         &request.brief,
         &request.inputs,
@@ -2212,9 +2544,86 @@ fn create_plan(request_path: &str) -> Result<(), String> {
     print_json(&plan)
 }
 
+fn resolve_plan_project(
+    request: &PlanRequest,
+) -> Result<crate::storage::NativeProjectSummary, String> {
+    let project_id = request.project_id.as_deref().ok_or_else(|| {
+        "project_id est obligatoire pour valider ou créer un plan; ajoute l’identifiant exact d’un projet Desktop actif.".to_owned()
+    })?;
+    if project_id.trim().is_empty() || project_id == "desktop-global" {
+        return Err("project_id doit désigner un projet natif existant.".to_owned());
+    }
+    let project = Database::open()?
+        .list_projects()?
+        .into_iter()
+        .find(|project| project.project_id == project_id)
+        .ok_or_else(|| format!("Le project_id natif {project_id} n’existe pas."))?;
+    if request.project_title != project.title {
+        return Err(format!(
+            "Le titre fourni ne correspond pas exactement au project_id {project_id}; utilise « {} ».",
+            project.title
+        ));
+    }
+    Ok(project)
+}
+
 fn show_run(run_id: &str) -> Result<(), String> {
     let plan = Database::open()?.load_plan(run_id)?;
     print_json(&plan)
+}
+
+fn show_run_summary(run_id: &str) -> Result<(), String> {
+    let plan = Database::open()?.load_plan(run_id)?;
+    print_json(&run_summary_json(&plan))
+}
+
+fn run_summary_json(plan: &RunPlan) -> Value {
+    let completed = plan
+        .tasks
+        .iter()
+        .filter(|task| task.status == "completed")
+        .count();
+    let pending_agents = plan
+        .tasks
+        .iter()
+        .filter(|task| {
+            task.executor == ExecutorKind::AgentPlan
+                && !matches!(
+                    task.status.as_str(),
+                    "completed" | "failed" | "blocked_dependency"
+                )
+        })
+        .count();
+    let pending_reviews = plan
+        .tasks
+        .iter()
+        .filter(|task| {
+            task.executor == ExecutorKind::HumanReview && task.status == "awaiting_review"
+        })
+        .count();
+    json!({
+        "schema_version": 1,
+        "run_id": plan.run_id,
+        "project_id": plan.project_id,
+        "project_title": plan.project_title,
+        "recipe_id": plan.recipe_id,
+        "recipe_version": plan.recipe_version,
+        "status": plan.status,
+        "progress": {
+            "completed": completed,
+            "total": plan.tasks.len(),
+            "pending_agent_tasks": pending_agents,
+            "pending_human_reviews": pending_reviews,
+        },
+        "tasks": plan.tasks.iter().map(|task| json!({
+            "task_id": task.id,
+            "title": task.title,
+            "executor": task.executor,
+            "status": task.status,
+            "depends_on": task.depends_on,
+            "error": task.error,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 fn run_local_checks(run_id: &str) -> Result<(), String> {
@@ -2231,15 +2640,17 @@ fn run_worker_checks(run_id: &str) -> Result<(), String> {
     print_json(&plan)
 }
 
-fn next_task(run_id: &str) -> Result<(), String> {
-    let database = Database::open()?;
+fn next_task(run_id: &str, claim_owner: Option<&String>) -> Result<(), String> {
+    let mut database = Database::open()?;
     let plan = database.load_plan(run_id)?;
+    database.validate_plan_project(&plan)?;
     if plan.status == "running_checks" {
         return Err(format!(
             "Le plan {run_id} exécute encore ses contrôles locaux."
         ));
     }
     let recipe = load_matching_recipe(&plan)?;
+    let mut claimed_by_other_count = 0;
     for task in &plan.tasks {
         if task.executor != ExecutorKind::AgentPlan
             || matches!(
@@ -2280,6 +2691,25 @@ fn next_task(run_id: &str) -> Result<(), String> {
                 task.id
             ));
         }
+        let task_claim = if let Some(agent_id) = claim_owner {
+            match database.claim_agent_task(run_id, &task.id, agent_id, 900) {
+                Ok(claim) => Some(claim),
+                Err(error) if error.starts_with("AGENT_TASK_ALREADY_CLAIMED:") => {
+                    claimed_by_other_count += 1;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            if database
+                .active_agent_task_claim(run_id, &task.id)?
+                .is_some()
+            {
+                claimed_by_other_count += 1;
+                continue;
+            }
+            None
+        };
         let completed_dependencies = task
             .depends_on
             .iter()
@@ -2299,6 +2729,7 @@ fn next_task(run_id: &str) -> Result<(), String> {
             "schema_version": 1,
             "ready": true,
             "run_id": plan.run_id,
+            "project_id": plan.project_id,
             "project_title": plan.project_title,
             "recipe_id": plan.recipe_id,
             "recipe_version": plan.recipe_version,
@@ -2308,6 +2739,7 @@ fn next_task(run_id: &str) -> Result<(), String> {
             "brief": plan.brief,
             "inputs": plan.inputs,
             "task": {"id": task.id, "title": task.title, "depends_on": task.depends_on, "output_contract": contract},
+            "task_claim": task_claim,
             "completed_dependencies": completed_dependencies,
             "result_schema": crate::agent_contract::result_schema(contract, &plan.inputs.keys().cloned().collect::<Vec<_>>())
         }));
@@ -2316,9 +2748,23 @@ fn next_task(run_id: &str) -> Result<(), String> {
         "schema_version": 1,
         "ready": false,
         "run_id": plan.run_id,
+        "project_id": plan.project_id,
         "plan_status": plan.status,
+        "reason": if claimed_by_other_count > 0 { Some("all_ready_tasks_claimed") } else { None },
         "pending_agent_tasks": plan.tasks.iter().filter(|task| task.executor == ExecutorKind::AgentPlan && task.status != "completed").map(|task| json!({"task_id": task.id, "status": task.status})).collect::<Vec<_>>(),
         "pending_review_tasks": plan.tasks.iter().filter(|task| task.executor == ExecutorKind::HumanReview && task.status == "awaiting_review").map(|task| json!({"task_id": task.id, "status": task.status})).collect::<Vec<_>>()
+    }))
+}
+
+fn release_agent_task_claim(run_id: &str, task_id: &str, agent_id: &str) -> Result<(), String> {
+    let mut database = Database::open()?;
+    database.release_agent_task_claim(run_id, task_id, agent_id)?;
+    print_json(&json!({
+        "schema_version": 1,
+        "released": true,
+        "run_id": run_id,
+        "task_id": task_id,
+        "agent_id": agent_id,
     }))
 }
 
@@ -2355,6 +2801,13 @@ fn submit_task(run_id: &str, task_id: &str, submission_path: &str) -> Result<(),
             submission.schema_version
         ));
     }
+    if submission
+        .agent_id
+        .as_deref()
+        .is_some_and(|agent_id| agent_id.trim().is_empty() || agent_id.chars().count() > 120)
+    {
+        return Err("agent_id de soumission doit contenir de 1 à 120 caractères.".to_owned());
+    }
     if submission.run_id != run_id || submission.task_id != task_id {
         return Err(
             "Les identifiants run_id/task_id du fichier ne correspondent pas à la commande."
@@ -2364,6 +2817,8 @@ fn submit_task(run_id: &str, task_id: &str, submission_path: &str) -> Result<(),
 
     let mut database = Database::open()?;
     let plan = database.load_plan(run_id)?;
+    validate_submission_project_id(&submission.project_id, plan.project_id.as_deref())?;
+    database.validate_plan_project(&plan)?;
     let recipe = load_matching_recipe(&plan)?;
     let definition = recipe
         .tasks
@@ -2392,10 +2847,54 @@ fn submit_task(run_id: &str, task_id: &str, submission_path: &str) -> Result<(),
         crate::agent_contract::validate_result(contract, &submission.result, &plan)?;
     let result_json = serde_json::to_string_pretty(&validated_result)
         .map_err(|error| format!("Impossible de sérialiser le résultat validé : {error}"))?;
-    let updated = database.submit_agent_result(run_id, task_id, contract, &result_json)?;
-    print_json(
-        &json!({"accepted": true, "run_id": run_id, "task_id": task_id, "plan_status": updated.status, "plan": updated}),
-    )
+    let updated = database.submit_agent_result(
+        run_id,
+        task_id,
+        contract,
+        &result_json,
+        submission.agent_id.as_deref(),
+    )?;
+    let summary = run_summary_json(&updated);
+    print_json(&json!({
+        "schema_version": 1,
+        "accepted": true,
+        "run_id": run_id,
+        "task_id": task_id,
+        "project_id": submission.project_id,
+        "plan_status": updated.status,
+        "progress": summary["progress"],
+        "next_action": if updated.status == "completed" {
+            "complete"
+        } else if summary["progress"]["pending_human_reviews"].as_u64().unwrap_or(0) > 0
+            && summary["progress"]["pending_agent_tasks"].as_u64().unwrap_or(0) == 0
+        {
+            "human_review"
+        } else {
+            "agent_or_local_checks"
+        },
+    }))
+}
+
+fn validate_submission_project_id(
+    submission_project_id: &str,
+    plan_project_id: Option<&str>,
+) -> Result<(), String> {
+    if submission_project_id.trim().is_empty() || submission_project_id.chars().count() > 150 {
+        return Err(
+            "Le project_id de la soumission est vide ou dépasse 150 caractères.".to_owned(),
+        );
+    }
+    let Some(plan_project_id) = plan_project_id else {
+        return Err(
+            "Ce plan historique sans project_id ne peut pas accepter de résultat agent.".to_owned(),
+        );
+    };
+    if submission_project_id != plan_project_id {
+        return Err(format!(
+            "Le project_id de la soumission ne correspond pas au projet du plan ({plan_project_id})."
+        ));
+    }
+    Ok(())
 }
 
 fn load_matching_recipe(plan: &RunPlan) -> Result<RecipeManifest, String> {
@@ -2503,8 +3002,12 @@ fn load_request(request_path: &str) -> Result<(RecipeManifest, PlanRequest), Str
 }
 
 fn print_json(value: &impl serde::Serialize) -> Result<(), String> {
-    let json = serde_json::to_string_pretty(value)
-        .map_err(|error| format!("Impossible de sérialiser la réponse JSON : {error}"))?;
+    let json = if COMPACT_OUTPUT.load(Ordering::Relaxed) {
+        serde_json::to_string(value)
+    } else {
+        serde_json::to_string_pretty(value)
+    }
+    .map_err(|error| format!("Impossible de sérialiser la réponse JSON : {error}"))?;
     println!("{json}");
     Ok(())
 }
@@ -2515,6 +3018,55 @@ mod linked_caption_target_tests {
         CapcutCutPreviewRequest, CapcutTransitionPlanRequest, CapturePreflightRequest,
         validate_exact_caption_link,
     };
+
+    #[test]
+    fn plan_request_keeps_legacy_v1_readable_but_actions_require_exact_project_id() {
+        let legacy = br#"{"schema_version":1,"recipe_id":"software-tutorial","project_title":"Projet A","brief":"Pr\u00e9parer le tutoriel."}"#;
+        let legacy_request: super::PlanRequest = serde_json::from_slice(legacy).unwrap();
+        assert_eq!(legacy_request.project_id, None);
+        assert!(
+            super::resolve_plan_project(&legacy_request)
+                .unwrap_err()
+                .contains("project_id est obligatoire")
+        );
+
+        let linked = br#"{"schema_version":1,"recipe_id":"software-tutorial","project_title":"Projet A","project_id":"project-a","brief":"Pr\u00e9parer le tutoriel."}"#;
+        let linked_request: super::PlanRequest = serde_json::from_slice(linked).unwrap();
+        assert_eq!(linked_request.project_id.as_deref(), Some("project-a"));
+
+        let unknown = br#"{"schema_version":1,"recipe_id":"software-tutorial","project_title":"Projet A","project_id":"project-a","brief":"Pr\u00e9parer le tutoriel.","shell":"cmd.exe"}"#;
+        assert!(serde_json::from_slice::<super::PlanRequest>(unknown).is_err());
+    }
+
+    #[test]
+    fn agent_task_submission_requires_the_exact_project_id_of_its_plan() {
+        let valid = br#"{"schema_version":1,"run_id":"7616e8cf-2aef-428a-a8d0-e9c87096bf86","task_id":"draft-outline","project_id":"project-a","result":{}}"#;
+        let submission: super::AgentTaskSubmission = serde_json::from_slice(valid).unwrap();
+        assert_eq!(submission.project_id, "project-a");
+        assert!(
+            super::validate_submission_project_id(&submission.project_id, Some("project-a"))
+                .is_ok()
+        );
+        assert!(
+            super::validate_submission_project_id(&submission.project_id, Some("project-b"))
+                .unwrap_err()
+                .contains("ne correspond pas")
+        );
+        assert!(
+            super::validate_submission_project_id(&submission.project_id, None)
+                .unwrap_err()
+                .contains("plan historique")
+        );
+        let too_long_project_id = "x".repeat(151);
+        assert!(
+            super::validate_submission_project_id(&too_long_project_id, Some("project-a"))
+                .unwrap_err()
+                .contains("150 caractères")
+        );
+
+        let missing_project_id = br#"{"schema_version":1,"run_id":"7616e8cf-2aef-428a-a8d0-e9c87096bf86","task_id":"draft-outline","result":{}}"#;
+        assert!(serde_json::from_slice::<super::AgentTaskSubmission>(missing_project_id).is_err());
+    }
 
     #[test]
     fn capcut_cut_preview_request_is_versioned_closed_and_typed() {
@@ -2631,7 +3183,9 @@ fn print_tool_catalog() -> Result<(), String> {
     print_json(&serde_json::json!({
         "schema_version": 1,
         "native_features": {"sites": crate::sites::catalog()},
+        "agent_commands": crate::tool_catalog::AGENT_COMMANDS,
         "artifact_commands": crate::tool_catalog::ARTIFACT_COMMANDS,
+        "operation_commands": crate::tool_catalog::OPERATION_COMMANDS,
         "modules": crate::tool_catalog::MODULES.iter().map(|module| serde_json::json!({
             "id": module.id,
             "title": module.title,
@@ -2662,6 +3216,9 @@ fn print_tool_catalog() -> Result<(), String> {
             "settings": page.settings,
             "actions": page.actions,
             "outputs": page.outputs,
+            "source_reference": page.source_reference,
+            "source_url": page.source_url,
+            "available_native_commands": page.native_commands,
             "native_status": page.native_status
         })).collect::<Vec<_>>()
     }))
@@ -2764,6 +3321,11 @@ fn preview_browser_import(source_path: &str) -> Result<(), String> {
 fn print_help() {
     eprintln!(
         "Track Content native agent commands:\n\
+         --compact <command>  (emit compact JSON for the command)\n\
+         agent context [project-id]\n\
+         projects list\n\
+         projects list <offset> <limit>\n\
+         projects show <project-id>\n\
          tools\n\
          tool <module-id>\n\
          sites catalog\n\
@@ -2797,8 +3359,11 @@ fn print_help() {
          capcut cut-preview <request.json>\n\
          capcut transitions-plan <request.json>\n\
          operations <project-id>\n\
+         operations page <project-id> <offset> <limit>\n\
+         operations show <project-id> <operation-id>\n\
          artifacts <project-id>\n\
-         artifacts text <project-id> <artifact-id>\n\
+         artifacts page <project-id> <offset> <limit>\n\
+         artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]\n\
          artifacts export <project-id> <artifact-id> <absolute-destination>\n\
          dossiers list\n\
          dossiers show <folder-id>\n\
@@ -2809,6 +3374,7 @@ fn print_help() {
          scripts run <request.json>\n\
          scripts show <project-id> <run-id>\n\
          scripts cancel <project-id> <run-id>\n\
+         task-claim release <run-id> <task-id> <agent-id>\n\
          import-d1-preview <readonly-sqlite-file>\n\
          stickman\n\
          stickman export bundle|manifest|mp4\n\
@@ -2820,9 +3386,14 @@ fn print_help() {
          create <request.json>\n\
          show <run-id>\n\
          run-checks <run-id>\n\
-         next-task <run-id>\n\
+         next-task <run-id> [--claim <agent-id>]\n\
          submit-task <run-id> <task-id> <result.json>\n\n\
-         Requests use schema_version, recipe_id, project_title, brief, and optional inputs.\n\
+         show <run-id> [--summary]\n\
+         Requests require schema_version, recipe_id, project_id, its exact project_title, and brief; inputs are optional. A legacy JSON without project_id can be decoded but validate/create reject it until the exact ID is added. Historical stored runs without an ID remain readable and cannot be resumed.\n\
+         Task results require schema_version: 1, run_id, task_id, the exact project_id returned by next-task, and result. A project mismatch or historical unlinked plan is rejected.\n\
+         Use a stable agent_id with `next-task <run-id> --claim <agent-id>` to reserve one ready task for 15 minutes; repeating the call as that owner renews the lease. Include agent_id in submit-task. Release early with `task-claim release`; expired leases are reclaimed automatically.\n\
+         Agent context reports the protocol/version, project IDs and exact CapCut bindings (up to 25 projects). It does not infer the GUI’s selected project. Use the returned projects_next_offset with `projects list <offset> <limit>` for the next page. `projects show` includes revision, operation/artifact counts and recent runs.\n\
+         CLI errors are JSON v1 on stderr; successful command responses are JSON on stdout. Prefix a command with --compact to omit formatting whitespace.\n\
          Script requests use schema_version: 1, script_id, optional project_id, and declared string inputs. Capture sources are always resolved from the exact persistent Studio/CapCut link; captures preflight is read-only and accepts no source path. Launch a capture render in the Desktop GUI to record its approval.\n\
          Sites requests use schema_version: 1, request_id, project_id, provider, action, and params. Pexels/Pixabay media.search and media.download need API keys stored in Windows Credential Manager. Meta AI, Flow, and Google Vids generation actions remain unavailable until their signed-in adapters are verified. `sites open` is queued for the Desktop GUI; it does not start another browser or transfer Chrome cookies.\n\
          Comparison requests use schema_version: 1, project_id, expected_revision, and a comparison document; export writes a manifest and Markdown plan. The inspect request uses schema_version: 1 and media_path for bounded, read-only FFprobe metadata.\n\

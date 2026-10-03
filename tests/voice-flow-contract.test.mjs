@@ -29,9 +29,10 @@ test("une narration générée peut devenir automatiquement l’entrée du netto
 });
 
 test("Henri est ajouté comme option sans retirer les deux voix existantes", async () => {
-  const [panel, server] = await Promise.all([
+  const [panel, server, voiceCatalog] = await Promise.all([
     readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/tts-voice-catalog.mjs", import.meta.url), "utf8"),
   ]);
 
   assert.match(panel, /type TtsVoice = "male" \| "female" \| "henri"/);
@@ -39,9 +40,14 @@ test("Henri est ajouté comme option sans retirer les deux voix existantes", asy
   assert.match(panel, /value: "female", label: "Féminine"/);
   assert.match(panel, /value: "henri", label: "Henri"/);
   assert.match(panel, /Henri reste une option séparée/);
-  assert.match(server, /henri: \{ id: "fr-FR-HenriNeural", label: "Voix masculine · Henri" \}/);
-  assert.match(server, /const TTS_VOICE_KEYS = new Set\(\["male", "female", "henri"\]\)/);
+  assert.match(server, /from "\.\/tts-voice-catalog\.mjs"/);
+  assert.match(voiceCatalog, /henri: \{ id: "fr-FR-HenriNeural", label: "Voix masculine · Henri" \}/);
+  assert.match(voiceCatalog, /export const TTS_VOICE_KEYS = new Set\(\["male", "female", "henri"\]\)/);
   assert.match(server, /voiceKey === "henri" && detection\.language !== "fr"/);
+
+  const { resolveTtsVoice } = await import("../tools/tts-voice-catalog.mjs");
+  assert.equal(resolveTtsVoice("henri", "fr", "Bonjour").id, "fr-FR-HenriNeural");
+  assert.throws(() => resolveTtsVoice("henri", "en", "Hello"), /uniquement pour le français/u);
 });
 
 test("la narration complète expose un audit du texte et un téléchargement fiable", async () => {

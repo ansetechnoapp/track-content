@@ -41,9 +41,9 @@ test("Desktop visual mirror appends an idempotent overlay track to the exact lin
     ]);
     const database = new DatabaseSync(path.join(dataRoot, "track-content.db"));
     database.exec(`
-      CREATE TABLE projects(project_id TEXT PRIMARY KEY, title TEXT NOT NULL);
+      CREATE TABLE projects(project_id TEXT PRIMARY KEY, title TEXT NOT NULL, archived_at_ms INTEGER);
       CREATE TABLE capcut_links(project_id TEXT PRIMARY KEY, draft_id TEXT UNIQUE, studio_title TEXT, capcut_title TEXT);
-      INSERT INTO projects VALUES('project-a', 'Projet synthétique');
+      INSERT INTO projects VALUES('project-a', 'Projet synthétique', NULL);
       INSERT INTO capcut_links VALUES('project-a', 'draft-synthetic', 'Projet synthétique', 'Projet synthétique');
     `);
     database.close();

@@ -21,7 +21,6 @@ foreach ($moduleName in @('Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $OutputEncoding
 $packageInput = (Resolve-Path -LiteralPath $PackageRoot).Path
-$packagingRoot = $PSScriptRoot
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('track-content-runtime-package-test-' + [guid]::NewGuid().ToString('N'))
 $localAppDataRoot = Join-Path $tempRoot 'LocalAppData'
 $roamingRoot = Join-Path $tempRoot 'Roaming'
@@ -94,7 +93,198 @@ try {
     Stop-Process -Id $guiProcess.Id -Force
     Wait-Process -Id $guiProcess.Id -Timeout 10 -ErrorAction SilentlyContinue
     $guiProcess = $null
+    Write-Output 'Test du paquet : démarrage GUI avec le chemin de données explicite réussi.'
+
+    $fallbackLocalAppDataRoot = Join-Path $tempRoot 'FallbackLocalAppData'
+    $fallbackDataRoot = Join-Path $fallbackLocalAppDataRoot 'TrackContent/Desktop'
+    $previousLocalAppData = [Environment]::GetEnvironmentVariable('LOCALAPPDATA', 'Process')
+    $previousDesktopDataDir = [Environment]::GetEnvironmentVariable('TRACK_CONTENT_DESKTOP_DATA_DIR', 'Process')
+    try {
+        New-Item -ItemType Directory -Path $fallbackLocalAppDataRoot -Force | Out-Null
+        $env:LOCALAPPDATA = $fallbackLocalAppDataRoot
+        Remove-Item Env:TRACK_CONTENT_DESKTOP_DATA_DIR -ErrorAction SilentlyContinue
+        if ([Environment]::GetEnvironmentVariable('TRACK_CONTENT_DESKTOP_DATA_DIR', 'Process')) {
+            throw "Le précontrôle du démarrage par défaut n’a pas supprimé TRACK_CONTENT_DESKTOP_DATA_DIR."
+        }
+        Write-Output 'Test du paquet : démarrage GUI sans override des données, vérification du fallback LOCALAPPDATA.'
+        $guiProcess = Start-Process -FilePath $launcher -WorkingDirectory $outsideWorkDirectory -WindowStyle Hidden -PassThru
+        $fallbackGuiReady = $false
+        for ($attempt = 0; $attempt -lt 15; $attempt++) {
+            $guiProcess.Refresh()
+            if ($guiProcess.HasExited) { throw "La GUI Desktop a quitté pendant le démarrage sans override (code $($guiProcess.ExitCode))." }
+            if (Test-Path -LiteralPath (Join-Path $fallbackDataRoot 'track-content.db') -PathType Leaf) { $fallbackGuiReady = $true; break }
+            Start-Sleep -Seconds 1
+        }
+        if (-not $fallbackGuiReady) { throw "La GUI Desktop n’a pas initialisé la base au chemin par défaut : $fallbackDataRoot" }
+        Stop-Process -Id $guiProcess.Id -Force
+        Wait-Process -Id $guiProcess.Id -Timeout 10 -ErrorAction SilentlyContinue
+        $guiProcess = $null
+    } finally {
+        if ($guiProcess) {
+            $guiProcess.Refresh()
+            if (-not $guiProcess.HasExited) { Stop-Process -Id $guiProcess.Id -Force -ErrorAction SilentlyContinue }
+            $guiProcess = $null
+        }
+        if ($null -eq $previousLocalAppData) { Remove-Item Env:LOCALAPPDATA -ErrorAction SilentlyContinue }
+        else { $env:LOCALAPPDATA = $previousLocalAppData }
+        if ($null -eq $previousDesktopDataDir) { Remove-Item Env:TRACK_CONTENT_DESKTOP_DATA_DIR -ErrorAction SilentlyContinue }
+        else { $env:TRACK_CONTENT_DESKTOP_DATA_DIR = $previousDesktopDataDir }
+    }
     Write-Output 'Test du paquet : démarrage GUI et SQLite réussi; contrôle de la CLI.'
+
+    $importFixtureRoot = Join-Path $tempRoot 'import-preview-fixtures'
+    $importFixtureScript = Join-Path $tempRoot 'create-import-preview-fixtures.mjs'
+    $importFixtureSource = @'
+import { DatabaseSync } from "node:sqlite";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+const root = path.resolve(process.argv[2]);
+await mkdir(root, { recursive: true });
+
+const d1Path = path.join(root, "d1-import-fixture.sqlite");
+const d1 = new DatabaseSync(d1Path);
+d1.exec("CREATE TABLE content_production_projects(owner_user_id TEXT, project_id TEXT, title TEXT, project_json TEXT);");
+const d1ProjectId = "package-d1-import-smoke";
+const d1Title = "D1 package import smoke";
+const d1Project = {
+  projectId: d1ProjectId,
+  title: d1Title,
+  capcutDrafts: [{ draftId: "PACKAGE-D1-IMPORT-SMOKE", label: d1Title }],
+  revision: 1,
+  description: "Synthetic package smoke fixture; no user data"
+};
+d1.prepare("INSERT INTO content_production_projects(owner_user_id,project_id,title,project_json) VALUES(?,?,?,?)")
+  .run("package-smoke-owner", d1ProjectId, d1Title, JSON.stringify(d1Project));
+d1.close();
+
+const browserProjectId = "package-browser-import-smoke";
+const browserTitle = "Browser package import smoke";
+const browserDraftId = "PACKAGE-BROWSER-IMPORT-SMOKE";
+const browserProject = {
+  projectId: browserProjectId,
+  title: browserTitle,
+  capcutDrafts: [{ draftId: browserDraftId, label: browserTitle }],
+  media: []
+};
+const browserRun = {
+  operationId: "package-smoke-browser-run",
+  toolId: "captures",
+  projectId: browserProjectId,
+  draftId: browserDraftId,
+  inputAssetIds: ["package-smoke-asset"],
+  inputFingerprints: ["synthetic-package-smoke-input"],
+  settings: { mode: "frames" },
+  status: "completed",
+  outputIds: ["package-smoke-capture"],
+  createdAt: "2026-09-30T12:00:00.000Z",
+  updatedAt: "2026-09-30T12:00:02.000Z"
+};
+const browserPayload = {
+  schema_version: 1,
+  kind: "track-content-browser-storage-export",
+  exported_at: "2026-09-30T12:00:00.000Z",
+  origin: "http://localhost:3000",
+  local_storage: {
+    "track-content-projects": JSON.stringify(browserProject),
+    "track-content:tools-state:v1": JSON.stringify({ assets: [], runs: [browserRun] })
+  },
+  indexed_db: [
+    {
+      name: "TrackContent",
+      version: 4,
+      stores: [
+        {
+          name: "assets",
+          keyPath: "id",
+          autoIncrement: false,
+          count: 1,
+          entries: [{
+            key: "package-smoke-asset",
+            value: {
+              name: "package-smoke.bin",
+              data: {
+                $type: "file",
+                name: "package-smoke.bin",
+                lastModified: 1759320000000,
+                mimeType: "application/octet-stream",
+                size: 4,
+                base64: "AQIDBA=="
+              }
+            }
+          }]
+        },
+        { name: "generated", keyPath: null, autoIncrement: true, count: 0, entries: [] },
+        { name: "compound", keyPath: ["tenantId", "assetId"], autoIncrement: false, count: 0, entries: [] }
+      ]
+    },
+    { name: "EmptyDatabase", version: 7, stores: [] }
+  ]
+};
+await writeFile(path.join(root, "browser-export-fixture.json"), JSON.stringify(browserPayload), "utf8");
+'@
+    [IO.File]::WriteAllText($importFixtureScript, $importFixtureSource, [Text.UTF8Encoding]::new($false))
+    & $node $importFixtureScript $importFixtureRoot
+    if ($LASTEXITCODE -ne 0) { throw "Impossible de créer les fixtures synthétiques d’aperçu D1/navigateur." }
+
+    $d1FixturePath = Join-Path $importFixtureRoot 'd1-import-fixture.sqlite'
+    $browserFixturePath = Join-Path $importFixtureRoot 'browser-export-fixture.json'
+    $d1FixtureHashBefore = (Get-FileHash -LiteralPath $d1FixturePath -Algorithm SHA256).Hash
+    $browserFixtureHashBefore = (Get-FileHash -LiteralPath $browserFixturePath -Algorithm SHA256).Hash
+    $previewLocalAppDataRoot = Join-Path $tempRoot 'ImportPreviewLocalAppData'
+    $previousPreviewLocalAppData = [Environment]::GetEnvironmentVariable('LOCALAPPDATA', 'Process')
+    $previousPreviewDataDir = [Environment]::GetEnvironmentVariable('TRACK_CONTENT_DESKTOP_DATA_DIR', 'Process')
+    try {
+        New-Item -ItemType Directory -Path $previewLocalAppDataRoot -Force | Out-Null
+        $env:LOCALAPPDATA = $previewLocalAppDataRoot
+        Remove-Item Env:TRACK_CONTENT_DESKTOP_DATA_DIR -ErrorAction SilentlyContinue
+        if ([Environment]::GetEnvironmentVariable('TRACK_CONTENT_DESKTOP_DATA_DIR', 'Process')) {
+            throw "Le contrôle import n’a pas supprimé TRACK_CONTENT_DESKTOP_DATA_DIR avant de lancer le binaire installé."
+        }
+
+        $d1PreviewText = & $launcher import-d1-preview $d1FixturePath 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "L’aperçu D1 du binaire installé a échoué : $($d1PreviewText -join ' ')" }
+        $d1Preview = ($d1PreviewText -join "`n") | ConvertFrom-Json
+        if ($d1Preview.schema_version -ne 1 -or $d1Preview.project_count -ne 1 -or
+            $d1Preview.new_projects -ne 1 -or $d1Preview.safe_links -ne 1 -or $d1Preview.blocked_links -ne 0 -or
+            $d1Preview.projects.Count -ne 1 -or $d1Preview.projects[0].project_id -ne 'package-d1-import-smoke' -or
+            $d1Preview.projects[0].title -ne 'D1 package import smoke' -or
+            $d1Preview.projects[0].draft_id -ne 'PACKAGE-D1-IMPORT-SMOKE' -or
+            $d1Preview.source_fingerprint -notmatch '^[0-9A-Fa-f]{64}$') {
+            throw "L’aperçu D1 installé ne correspond pas à la fixture synthétique ou ne fournit pas une empreinte SHA-256."
+        }
+
+        $browserPreviewText = & $launcher browser-export-preview $browserFixturePath 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "L’aperçu navigateur du binaire installé a échoué : $($browserPreviewText -join ' ')" }
+        $browserPreview = ($browserPreviewText -join "`n") | ConvertFrom-Json
+        if ($browserPreview.schema_version -ne 1 -or $browserPreview.local_storage_key_count -ne 2 -or
+            $browserPreview.indexed_database_count -ne 2 -or $browserPreview.indexed_store_count -ne 3 -or
+            $browserPreview.indexed_record_count -ne 1 -or $browserPreview.tool_runs_found -ne 1 -or
+            $browserPreview.embedded_binary_bytes -ne 4 -or $browserPreview.project_versions_found -ne 1 -or
+            $browserPreview.new_projects -ne 1 -or $browserPreview.safe_links -ne 1 -or
+            $browserPreview.blocked_links -ne 0 -or
+            $browserPreview.source_fingerprint -notmatch '^[0-9A-Fa-f]{64}$') {
+            throw "L’aperçu navigateur installé ne correspond pas aux entrées synthétiques ou ne fournit pas une empreinte SHA-256."
+        }
+
+        $projectsAfterPreviewText = & $launcher projects list 0 100 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "La vérification du profil isolé après aperçu a échoué : $($projectsAfterPreviewText -join ' ')" }
+        $projectsAfterPreview = ($projectsAfterPreviewText -join "`n") | ConvertFrom-Json
+        if ($projectsAfterPreview.total -ne 0 -or @($projectsAfterPreview.projects).Count -ne 0) {
+            throw "Un aperçu d’import a écrit un projet dans le profil temporaire; aucune application GUI n’a été confirmée."
+        }
+    } finally {
+        if ($null -eq $previousPreviewLocalAppData) { Remove-Item Env:LOCALAPPDATA -ErrorAction SilentlyContinue }
+        else { $env:LOCALAPPDATA = $previousPreviewLocalAppData }
+        if ($null -eq $previousPreviewDataDir) { Remove-Item Env:TRACK_CONTENT_DESKTOP_DATA_DIR -ErrorAction SilentlyContinue }
+        else { $env:TRACK_CONTENT_DESKTOP_DATA_DIR = $previousPreviewDataDir }
+    }
+    $d1FixtureHashAfter = (Get-FileHash -LiteralPath $d1FixturePath -Algorithm SHA256).Hash
+    $browserFixtureHashAfter = (Get-FileHash -LiteralPath $browserFixturePath -Algorithm SHA256).Hash
+    if ($d1FixtureHashAfter -ne $d1FixtureHashBefore -or $browserFixtureHashAfter -ne $browserFixtureHashBefore) {
+        throw "Un aperçu d’import a modifié une fixture source; les empreintes SHA-256 avant/après diffèrent."
+    }
+    Write-Output 'Test du paquet : aperçus D1 et navigateur installés vérifiés en lecture seule sur fixtures synthétiques.'
 
     $catalogText = & $launcher tools
     if ($LASTEXITCODE -ne 0) { throw "La commande CLI tools du binaire installé a échoué." }
@@ -216,6 +406,21 @@ try {
         $scriptIds -notcontains 'project.dossier-create' -or $scriptIds -notcontains 'desktop.project-dossier-create') {
         throw 'Le registre installé ne contient pas les commandes audio, synchronisation CapCut et création native attendues.'
     }
+    $voiceTtsV1Path = Join-Path $installRoot 'native/track-content-desktop/schemas/voice-tts-request.v1.schema.json'
+    $voiceTtsBatchV2Path = Join-Path $installRoot 'native/track-content-desktop/schemas/voice-tts-batch-request.v2.schema.json'
+    if (-not (Test-Path -LiteralPath $voiceTtsV1Path -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $voiceTtsBatchV2Path -PathType Leaf)) {
+        throw 'Les schémas TTS simple v1 et batch v2 doivent être présents dans le paquet installé.'
+    }
+    $voiceTtsV1Schema = Get-Content -LiteralPath $voiceTtsV1Path -Raw | ConvertFrom-Json
+    $voiceTtsBatchV2Schema = Get-Content -LiteralPath $voiceTtsBatchV2Path -Raw | ConvertFrom-Json
+    if ($voiceTtsV1Schema.properties.schema_version.const -ne 1 -or
+        $voiceTtsBatchV2Schema.properties.schema_version.const -ne 2 -or
+        $voiceTtsBatchV2Schema.properties.profiles.minItems -ne 4 -or
+        $voiceTtsBatchV2Schema.properties.profiles.maxItems -ne 4 -or
+        $voiceTtsBatchV2Schema.properties.profiles.allOf.Count -ne 4) {
+        throw 'Le contrat TTS empaqueté doit conserver la compatibilité v1 et les quatre profils distincts du schéma v2.'
+    }
     $entrypointAuditPath = Join-Path $installRoot 'native/track-content-desktop/packaging/agent-script-package-audit.mjs'
     if (-not (Test-Path -LiteralPath $entrypointAuditPath -PathType Leaf)) {
         throw 'The packaged agent script auditor is missing.'
@@ -223,8 +428,11 @@ try {
     $entrypointAuditText = & $node $entrypointAuditPath --verify $installRoot
     $entrypointAuditExitCode = $LASTEXITCODE
     $entrypointAudit = ($entrypointAuditText -join "`n") | ConvertFrom-Json
+    # These four legacy CapCut writes stay registered and package-audited, but
+    # Desktop intentionally hides them until their inputs bind to the selected draft.
+    $hiddenUnboundCapCutScriptCount = 4
     if ($entrypointAuditExitCode -ne 0 -or $entrypointAudit.schemaVersion -ne 1 -or
-        $entrypointAudit.registeredScripts -ne $scriptIds.Count -or
+        ($entrypointAudit.registeredScripts - $scriptIds.Count) -ne $hiddenUnboundCapCutScriptCount -or
         $entrypointAudit.verifiedFiles -ne $entrypointAudit.referencedFiles -or
         $entrypointAudit.failures.Count -ne 0) {
         throw 'Agent script entrypoint audit failed.'
@@ -485,8 +693,40 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
     $speechRunnerOutput = & $node --disable-warning=ExperimentalWarning --test $speechRunnerTest 2>&1
     $speechRunnerExitCode = $LASTEXITCODE
     $speechRunnerOutputText = $speechRunnerOutput -join "`n"
-    if ($speechRunnerExitCode -ne 0 -or $speechRunnerOutputText -notmatch '# pass 8' -or $speechRunnerOutputText -match '# skipped [1-9]') {
+    $speechTestCountMatch = [regex]::Match($speechRunnerOutputText, '(?m)^# tests (\d+)$')
+    $speechPassCountMatch = [regex]::Match($speechRunnerOutputText, '(?m)^# pass (\d+)$')
+    $speechFailCountMatch = [regex]::Match($speechRunnerOutputText, '(?m)^# fail (\d+)$')
+    $speechSkipCountMatch = [regex]::Match($speechRunnerOutputText, '(?m)^# skipped (\d+)$')
+    $speechTestCount = if ($speechTestCountMatch.Success) { [int]$speechTestCountMatch.Groups[1].Value } else { 0 }
+    $speechPassCount = if ($speechPassCountMatch.Success) { [int]$speechPassCountMatch.Groups[1].Value } else { -1 }
+    if ($speechRunnerExitCode -ne 0 -or $speechTestCount -lt 1 -or $speechPassCount -ne $speechTestCount -or
+        -not $speechFailCountMatch.Success -or [int]$speechFailCountMatch.Groups[1].Value -ne 0 -or
+        ($speechSkipCountMatch.Success -and [int]$speechSkipCountMatch.Groups[1].Value -ne 0)) {
         throw "Le contrat du runner Paroles natif a échoué dans l’installation : $($speechRunnerOutput -join ' ')"
+    }
+    $ttsRunnerTest = Join-Path $installRoot 'tests/native-tts-runner.test.mjs'
+    $ttsRunnerOutput = & $node --disable-warning=ExperimentalWarning --test $ttsRunnerTest 2>&1
+    $ttsRunnerExitCode = $LASTEXITCODE
+    $ttsRunnerOutputText = $ttsRunnerOutput -join "`n"
+    $ttsTestCountMatch = [regex]::Match($ttsRunnerOutputText, '(?m)^# tests (\d+)$')
+    $ttsPassCountMatch = [regex]::Match($ttsRunnerOutputText, '(?m)^# pass (\d+)$')
+    $ttsFailCountMatch = [regex]::Match($ttsRunnerOutputText, '(?m)^# fail (\d+)$')
+    $ttsSkipCountMatch = [regex]::Match($ttsRunnerOutputText, '(?m)^# skipped (\d+)$')
+    $ttsTestCount = if ($ttsTestCountMatch.Success) { [int]$ttsTestCountMatch.Groups[1].Value } else { 0 }
+    $ttsPassCount = if ($ttsPassCountMatch.Success) { [int]$ttsPassCountMatch.Groups[1].Value } else { -1 }
+    if ($ttsRunnerExitCode -ne 0 -or $ttsTestCount -lt 1 -or $ttsPassCount -ne $ttsTestCount -or
+        -not $ttsFailCountMatch.Success -or [int]$ttsFailCountMatch.Groups[1].Value -ne 0 -or
+        ($ttsSkipCountMatch.Success -and [int]$ttsSkipCountMatch.Groups[1].Value -ne 0)) {
+        throw "Le contrat Edge TTS natif a échoué dans l’installation : $($ttsRunnerOutput -join ' ')"
+    }
+    $nativeScriptBridgeTest = Join-Path $installRoot 'tests/native-script-bridge-policy.test.mjs'
+    $nativeScriptBridgeOutput = & $node --disable-warning=ExperimentalWarning --test $nativeScriptBridgeTest 2>&1
+    $nativeScriptBridgeExitCode = $LASTEXITCODE
+    $nativeScriptBridgeOutputText = $nativeScriptBridgeOutput -join "`n"
+    if ($nativeScriptBridgeExitCode -ne 0 -or
+        $nativeScriptBridgeOutputText -notmatch 'native script bridge hides unbound CapCut writes' -or
+        $nativeScriptBridgeOutputText -notmatch '# pass 1' -or $nativeScriptBridgeOutputText -match '# skipped [1-9]') {
+        throw "Le pont Desktop a exposé une action CapCut non liée dans l’installation : $($nativeScriptBridgeOutput -join ' ')"
     }
     # Exercise the Rust supervisor against the same per-user scheduler used by
     # the installed Node scripts, from a working directory outside the repo.
@@ -495,7 +735,7 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
     [IO.File]::WriteAllText($workerSource, "label,value`nfixture,7`n", [Text.UTF8Encoding]::new($false))
     $workerSourceHash = (Get-FileHash -LiteralPath $workerSource -Algorithm SHA256).Hash
     $workerRequestValue = @{
-        schema_version = 1; recipe_id = 'data-explainer'; project_title = 'Installed worker fixture'
+        schema_version = 1; recipe_id = 'data-explainer'; project_id = 'package-smoke'; project_title = 'Package smoke test'
         brief = 'Inspect the fixture CSV before the agent plans the explanation.'
         inputs = @{ data_source = $workerSource }
     } | ConvertTo-Json -Depth 5
@@ -513,7 +753,7 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
         }
     }
     if ((Get-FileHash -LiteralPath $workerSource -Algorithm SHA256).Hash -ne $workerSourceHash) { throw 'Le worker a modifié le CSV source.' }
-    $dossierCreateTest = Join-Path $PSScriptRoot 'test-project-dossier-create.test.mjs'
+    $dossierCreateTest = Join-Path $installRoot 'native/track-content-desktop/packaging/test-project-dossier-create.test.mjs'
     $dossierCreateTestOutput = & $node --test $dossierCreateTest 2>&1
     $dossierCreateTestExitCode = $LASTEXITCODE
     $dossierCreateTestOutputText = $dossierCreateTestOutput -join "`n"
@@ -521,8 +761,7 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
         throw "La création/reprise native d’un projet Desktop a échoué sur le profil CapCut synthétique (code $dossierCreateTestExitCode) : $($dossierCreateTestOutput -join ' ')"
     }
 
-    $comparisonAppendTest = Join-Path $PSScriptRoot '..\..\..\tests\capcut-comparison-append-integration.test.mjs'
-    $comparisonAppendTest = (Resolve-Path -LiteralPath $comparisonAppendTest).Path
+    $comparisonAppendTest = Join-Path $installRoot 'tests/capcut-comparison-append-integration.test.mjs'
     $comparisonAppendOutput = & $node --disable-warning=ExperimentalWarning --test $comparisonAppendTest 2>&1
     $comparisonAppendExitCode = $LASTEXITCODE
     $comparisonAppendOutputText = $comparisonAppendOutput -join "`n"
@@ -532,8 +771,7 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
         throw "L’ajout Comparaison depuis le paquet installé a échoué sur le brouillon synthétique (code $comparisonAppendExitCode) : $($comparisonAppendOutput -join ' ')"
     }
 
-    $compilationTest = Join-Path $PSScriptRoot '..\..\..\tests\capcut-compilation-native-runner.test.mjs'
-    $compilationTest = (Resolve-Path -LiteralPath $compilationTest).Path
+    $compilationTest = Join-Path $installRoot 'tests/capcut-compilation-native-runner.test.mjs'
     $compilationOutput = & $node --disable-warning=ExperimentalWarning --test $compilationTest 2>&1
     $compilationExitCode = $LASTEXITCODE
     $compilationOutputText = $compilationOutput -join "`n"
@@ -542,8 +780,7 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
         throw "Le runner Compilation chargé depuis le paquet installé a échoué (code $compilationExitCode) : $($compilationOutput -join ' ')"
     }
 
-    $captionTest = Join-Path $PSScriptRoot '..\..\..\tests\capcut-caption-native-runner.test.mjs'
-    $captionTest = (Resolve-Path -LiteralPath $captionTest).Path
+    $captionTest = Join-Path $installRoot 'tests/capcut-caption-native-runner.test.mjs'
     $captionOutput = & $node --disable-warning=ExperimentalWarning --test $captionTest 2>&1
     $captionExitCode = $LASTEXITCODE
     $captionOutputText = $captionOutput -join "`n"
@@ -625,7 +862,7 @@ globalThis.fetch = async (input) => {
 
     if ($RenderHyperFrames) {
         Write-Output 'Test du paquet : rendu HyperFrames réel et annulation.'
-        & $node --test (Join-Path $packagingRoot 'test-hyperframes-render.test.mjs')
+        & $node --test (Join-Path $installRoot 'native/track-content-desktop/packaging/test-hyperframes-render.test.mjs')
         if ($LASTEXITCODE -ne 0) { throw 'Le rendu HyperFrames depuis le runtime installé a échoué.' }
         if (Test-Path -LiteralPath $networkLog) { throw "Le rendu installé a tenté un accès réseau : $((Get-Content -LiteralPath $networkLog) -join ', ')" }
     }
@@ -642,7 +879,7 @@ globalThis.fetch = async (input) => {
     if ($LASTEXITCODE -ne 0) { throw 'Le script de désinstallation inclus dans le ZIP a échoué.' }
     if (Test-Path -LiteralPath $installRoot) { throw 'La désinstallation temporaire a laissé les fichiers applicatifs.' }
     if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) { throw 'La désinstallation a supprimé les données Desktop temporaires.' }
-    Write-Output "Paquet natif vérifié hors dépôt : installateur par utilisateur, démarrage GUI et base locale, CLI 18/2, $($scriptIds.Count) scripts et $($entrypointAudit.verifiedFiles) points d’entrée hachés, recherche médias et précontrôle Texte dynamique Remotion/FFmpeg/Chromium, synchronisation vocale, Compilation et conversion des légendes CapCut allowlistées, création/reprise projet-Dossier sur fixture CapCut, append Comparaison exécuté depuis les services empaquetés, tests Compilation et légendes Pro chargés depuis les services empaquetés, ajout Variation visuelle et Animation des captures sur de nouvelles pistes synthétiques, aperçu Dossiers en lecture seule, audit/plan CapCut, services CapCut embarqués, stickman 3/9 et MP4 décodé par FFmpeg, précontrôle HyperFrames prêt et données conservées après désinstallation."
+    Write-Output "Paquet natif vérifié hors dépôt : installateur par utilisateur, démarrages GUI avec override et fallback LOCALAPPDATA, base locale, CLI 18/2, $($scriptIds.Count) scripts exposés sur $($entrypointAudit.registeredScripts) enregistrés (4 écritures CapCut non liées masquées), $($entrypointAudit.verifiedFiles) points d’entrée hachés, recherche médias et précontrôle Texte dynamique Remotion/FFmpeg/Chromium, synchronisation vocale, Compilation et conversion des légendes CapCut allowlistées, création/reprise projet-Dossier sur fixture CapCut, append Comparaison exécuté depuis les services empaquetés, tests Compilation et légendes Pro chargés depuis les services empaquetés, ajout Variation visuelle et Animation des captures sur de nouvelles pistes synthétiques, aperçu Dossiers en lecture seule, audit/plan CapCut, services CapCut embarqués, stickman 3/9 et MP4 décodé par FFmpeg, précontrôle HyperFrames prêt et données conservées après désinstallation."
     $testCompleted = $true
 } catch {
     Write-Output "Échec du test du paquet : $($_.Exception.Message)"

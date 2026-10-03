@@ -8,7 +8,7 @@ import {
   serializeAgentScript,
   validateAgentScriptInputs,
 } from "./agent-script-registry.mjs";
-import { getAgentScriptRun, startAgentScript } from "./agent-script-runner.mjs";
+import { agentScriptNeedsHumanApproval, getAgentScriptRun, startAgentScript } from "./agent-script-runner.mjs";
 
 function usage() {
   console.log(`Gestionnaire de scripts agent · Track Content
@@ -27,6 +27,7 @@ Raccourcis package.json : pnpm run scripts:list | scripts:commands | scripts:fin
 
 Les exécutables sont allowlistés dans tools/agent-script-registry.mjs.
 Les workflows s’exécutent dans l’ordre déclaré, sans shell arbitraire.`);
+  console.log("Le terminal peut consulter un plan et exécuter les actions en lecture seule. Les rendus et écritures doivent être confirmés dans Track Content Desktop.");
 }
 
 function parseArgs(argv) {
@@ -127,6 +128,9 @@ async function main() {
     return;
   }
   if (options.command !== "run" && options.command !== "quick") throw new Error(`Commande inconnue : ${options.command}`);
+  if (!options.dryRun && agentScriptNeedsHumanApproval(script.id)) {
+    throw new Error("Les actions qui écrivent ou rendent exigent une approbation dans Track Content Desktop. Utilise « plan » pour consulter les commandes sans les exécuter.");
+  }
 
   const runOwner = process.env.TRACK_AGENT_SCRIPT_OWNER?.trim() || "terminal";
   const run = await startAgentScript({

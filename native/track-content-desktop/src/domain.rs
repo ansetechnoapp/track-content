@@ -84,15 +84,21 @@ pub enum MediaMode {
 }
 
 impl Default for MediaMode {
-    fn default() -> Self { Self::UserSourceRequired }
+    fn default() -> Self {
+        Self::UserSourceRequired
+    }
 }
 
 impl std::fmt::Display for MediaMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let label = match self {
             Self::UserSourceRequired => "Source(s) de départ à fournir par l’utilisateur",
-            Self::AgentCreatesOriginal => "Création originale prévue par l’agent (agent non connecté dans ce prototype)",
-            Self::UserSourcePlusAgentGaps => "Sources utilisateur + créations d’appoint prévues par l’agent",
+            Self::AgentCreatesOriginal => {
+                "Création originale prévue par l’agent (agent non connecté dans ce prototype)"
+            }
+            Self::UserSourcePlusAgentGaps => {
+                "Sources utilisateur + créations d’appoint prévues par l’agent"
+            }
         };
         f.write_str(label)
     }
@@ -155,6 +161,8 @@ pub struct PlannedTask {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RunPlan {
     pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub project_title: String,
     pub recipe_id: String,
     pub recipe_version: u32,
@@ -174,6 +182,7 @@ pub struct RunPlan {
 #[derive(Clone, Debug)]
 pub struct RunSummary {
     pub run_id: String,
+    pub project_id: Option<String>,
     pub project_title: String,
     pub recipe_id: String,
     pub recipe_version: u32,

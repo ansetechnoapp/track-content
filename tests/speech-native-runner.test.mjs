@@ -30,6 +30,16 @@ test("speech native runner requires explicit source selection for preflight and 
   assert.throws(() => parseArgs(["--action", "analyze", ...base, "--source-media-id", "media-1", "--keep-ambiguous", "yes"]), /true ou false/);
 });
 
+test("speech frame preview is limited to a selected source and a finite timestamp", () => {
+  const base = ["--project-id", "project-a", "--draft-id", "draft-a", "--project-title", "Projet A", "--source-media-id", "media-1"];
+  const parsed = parseArgs(["--action", "preview-frame", ...base, "--timestamp-seconds", "12.375"]);
+  assert.equal(parsed.timestampSeconds, 12.375);
+  assert.throws(() => parseArgs(["--action", "preview-frame", ...base]), /repère visuel est obligatoire/);
+  assert.throws(() => parseArgs(["--action", "preview-frame", ...base, "--timestamp-seconds", "Infinity"]), /entre 0 et 86400/);
+  assert.throws(() => parseArgs(["--action", "preview-frame", "--project-id", "project-a", "--draft-id", "draft-a", "--project-title", "Projet A", "--timestamp-seconds", "1"]), /sourceMediaId/);
+  assert.throws(() => parseArgs(["--action", "preflight", ...base, "--timestamp-seconds", "1"]), /ne s’utilise qu’avec preview-frame/);
+});
+
 test("speech separation requires a hash-bound Desktop review request", () => {
   const base = ["--project-id", "project-a", "--draft-id", "draft-a", "--project-title", "Projet A", "--source-media-id", "media-1"];
   assert.throws(() => parseArgs(["--action", "separate-copy", ...base]), /demande Paroles enregistrée/);
@@ -95,14 +105,21 @@ test("speech preflight retains the selected media identity needed by source veri
   assert.equal(speechAnalysisSource({ fileName: "missing-id.mp4" }), null);
 });
 
-test("speech source, preflight, analysis and copy separation commands are registered with Desktop approvals and resource leases", () => {
+test("speech source, frame preview, preflight, analysis and copy separation commands are registered with resource leases", () => {
   const base = { projectId: "project-a", draftId: "draft-a", projectTitle: "Projet A" };
   const inspect = getAgentScript("speech.sources");
+  const preview = getAgentScript("speech.preview-frame");
   const preflight = getAgentScript("speech.preflight");
   const analyze = getAgentScript("speech.analyze");
   const separateCopy = getAgentScript("speech.separate-copy");
-  assert.ok(inspect && preflight && analyze && separateCopy);
+  assert.ok(inspect && preview && preflight && analyze && separateCopy);
   assert.deepEqual(validateAgentScriptInputs(inspect, base), base);
+  const previewInputs = { ...base, sourceMediaId: "video-1", timestampSeconds: "12.375" };
+  assert.deepEqual(validateAgentScriptInputs(preview, previewInputs), previewInputs);
+  assert.equal(preview.risk, "read");
+  assert.equal(preview.resources.memoryMiB, 512);
+  assert.equal(preview.resources.cpuThreads, 1);
+  assert.ok(preview.resources.locks.includes("heavy-render"));
   const analysisInputs = {
     ...base,
     sourceMediaId: "video-1",

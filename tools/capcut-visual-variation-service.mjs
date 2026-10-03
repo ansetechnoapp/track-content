@@ -829,6 +829,22 @@ export async function hydrateVisualVariationJobs() {
   for (const entry of entries.filter((item) => item.isDirectory())) {
     const job = await readJson(path.join(JOBS_ROOT, entry.name, "job.json"));
     if (!job?.jobId) continue;
+    // A job already present in this process may still be actively rendering.
+    // Only jobs loaded from disk with an empty in-memory slot are candidates
+    // for interrupted-run recovery.
+    if (jobs.has(job.jobId)) continue;
+    job.directory = path.join(JOBS_ROOT, entry.name);
+    if (job.status === "queued" || job.status === "running") {
+      job.status = "failed";
+      job.phase = "Interrompu";
+      job.error = "Le rendu a été interrompu par l’arrêt ou le redémarrage du service local. Relancez la génération; les sorties terminées restent disponibles.";
+      job.completedAt ||= now();
+      try {
+        await saveJob(job);
+      } catch (error) {
+        job.error += ` L’état récupéré n’a pas pu être enregistré : ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
     jobs.set(job.jobId, job);
   }
 }

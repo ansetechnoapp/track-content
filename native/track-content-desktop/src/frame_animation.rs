@@ -19,18 +19,115 @@ pub struct FrameAnimationTemplate {
 }
 
 impl FrameAnimationTemplate {
-    fn preset(id: &str, name: &str, layout: &str, order: &str, motion: &str, transition: &str, intensity: f64, background: &str, accent: &str, gap: u32, hero_count: u32) -> Self {
-        Self { version: 1, id: id.into(), name: name.into(), layout: layout.into(), order: order.into(), motion: motion.into(), transition: transition.into(), intensity, background: background.into(), accent: accent.into(), gap, hero_count }
+    fn preset(
+        id: &str,
+        name: &str,
+        layout: &str,
+        order: &str,
+        motion: &str,
+        transition: &str,
+        intensity: f64,
+        background: &str,
+        accent: &str,
+        gap: u32,
+        hero_count: u32,
+    ) -> Self {
+        Self {
+            version: 1,
+            id: id.into(),
+            name: name.into(),
+            layout: layout.into(),
+            order: order.into(),
+            motion: motion.into(),
+            transition: transition.into(),
+            intensity,
+            background: background.into(),
+            accent: accent.into(),
+            gap,
+            hero_count,
+        }
     }
 
     pub fn builtins() -> Vec<Self> {
         vec![
-            Self::preset("flipbook", "Flipbook rapide", "flipbook", "chronological", "none", "cut", 0.8, "#09090b", "#f8fafc", 0, 12),
-            Self::preset("photo-montage", "Montage photo animé", "photo-montage", "chronological", "zoom-in", "crossfade", 0.55, "#111827", "#fbbf24", 10, 12),
-            Self::preset("collage", "Collage animé", "collage", "ping-pong", "pan", "slide", 0.7, "#18181b", "#67e8f9", 18, 9),
-            Self::preset("filmstrip", "Pellicule", "filmstrip", "chronological", "zoom-out", "cut", 0.4, "#020617", "#f8fafc", 6, 15),
-            Self::preset("cards", "Cartes éditoriales", "cards", "chronological", "pan", "flash", 0.6, "#0f172a", "#a7f3d0", 22, 8),
-            Self::preset("grid", "Grille dynamique", "grid", "chronological", "none", "crossfade", 0.35, "#030712", "#c4b5fd", 12, 16),
+            Self::preset(
+                "flipbook",
+                "Flipbook rapide",
+                "flipbook",
+                "chronological",
+                "none",
+                "cut",
+                0.8,
+                "#09090b",
+                "#f8fafc",
+                0,
+                12,
+            ),
+            Self::preset(
+                "photo-montage",
+                "Montage photo animé",
+                "photo-montage",
+                "chronological",
+                "zoom-in",
+                "crossfade",
+                0.55,
+                "#111827",
+                "#fbbf24",
+                10,
+                12,
+            ),
+            Self::preset(
+                "collage",
+                "Collage animé",
+                "collage",
+                "ping-pong",
+                "pan",
+                "slide",
+                0.7,
+                "#18181b",
+                "#67e8f9",
+                18,
+                9,
+            ),
+            Self::preset(
+                "filmstrip",
+                "Pellicule",
+                "filmstrip",
+                "chronological",
+                "zoom-out",
+                "cut",
+                0.4,
+                "#020617",
+                "#f8fafc",
+                6,
+                15,
+            ),
+            Self::preset(
+                "cards",
+                "Cartes éditoriales",
+                "cards",
+                "chronological",
+                "pan",
+                "flash",
+                0.6,
+                "#0f172a",
+                "#a7f3d0",
+                22,
+                8,
+            ),
+            Self::preset(
+                "grid",
+                "Grille dynamique",
+                "grid",
+                "chronological",
+                "none",
+                "crossfade",
+                0.35,
+                "#030712",
+                "#c4b5fd",
+                12,
+                16,
+            ),
         ]
     }
 
@@ -38,14 +135,41 @@ impl FrameAnimationTemplate {
         self.version = 1;
         self.id = self.id.chars().take(80).collect();
         self.name = self.name.trim().chars().take(80).collect();
-        if self.name.is_empty() { self.name = "Template personnalisé".into(); }
-        if !["flipbook", "photo-montage", "collage", "filmstrip", "cards", "grid"].contains(&self.layout.as_str()) { self.layout = "flipbook".into(); }
-        if !["chronological", "reverse", "ping-pong"].contains(&self.order.as_str()) { self.order = "chronological".into(); }
-        if !["none", "zoom-in", "zoom-out", "pan"].contains(&self.motion.as_str()) { self.motion = "none".into(); }
-        if !["cut", "crossfade", "flash", "slide"].contains(&self.transition.as_str()) { self.transition = "cut".into(); }
-        self.intensity = if self.intensity.is_finite() { self.intensity.clamp(0.0, 1.0) } else { 0.0 };
-        if !valid_color(&self.background) { self.background = "#09090b".into(); }
-        if !valid_color(&self.accent) { self.accent = "#f8fafc".into(); }
+        if self.name.is_empty() {
+            self.name = "Template personnalisé".into();
+        }
+        if ![
+            "flipbook",
+            "photo-montage",
+            "collage",
+            "filmstrip",
+            "cards",
+            "grid",
+        ]
+        .contains(&self.layout.as_str())
+        {
+            self.layout = "flipbook".into();
+        }
+        if !["chronological", "reverse", "ping-pong"].contains(&self.order.as_str()) {
+            self.order = "chronological".into();
+        }
+        if !["none", "zoom-in", "zoom-out", "pan"].contains(&self.motion.as_str()) {
+            self.motion = "none".into();
+        }
+        if !["cut", "crossfade", "flash", "slide"].contains(&self.transition.as_str()) {
+            self.transition = "cut".into();
+        }
+        self.intensity = if self.intensity.is_finite() {
+            self.intensity.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if !valid_color(&self.background) {
+            self.background = "#09090b".into();
+        }
+        if !valid_color(&self.accent) {
+            self.accent = "#f8fafc".into();
+        }
         self.gap = self.gap.min(80);
         self.hero_count = self.hero_count.clamp(4, 30);
     }
@@ -80,7 +204,9 @@ pub fn from_engine_json(value: &Value) -> Result<FrameAnimationTemplate, String>
 }
 
 fn valid_color(value: &str) -> bool {
-    value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+    value.len() == 7
+        && value.starts_with('#')
+        && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 #[cfg(test)]
@@ -99,9 +225,11 @@ mod tests {
 
     #[test]
     fn imported_custom_template_is_bounded_and_keeps_supported_options() {
-        let mut value = FrameAnimationTemplate::builtins().remove(2).to_engine_json();
+        let mut value = FrameAnimationTemplate::builtins()
+            .remove(2)
+            .to_engine_json();
         value["id"] = "x".repeat(100).into();
-        value["name"] = "   " .into();
+        value["name"] = "   ".into();
         value["intensity"] = 3.5.into();
         value["background"] = "#xyzxyz".into();
         value["gap"] = 100.into();

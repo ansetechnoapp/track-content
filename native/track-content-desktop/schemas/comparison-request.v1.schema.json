@@ -57,7 +57,7 @@
     "source": {
       "type": "object", "additionalProperties": true,
       "properties": {
-        "sourceId": { "type": "string" }, "label": { "type": "string" },
+        "sourceId": { "type": "string" }, "projectId": { "type": "string", "maxLength": 150 }, "label": { "type": "string" },
         "placement": { "enum": ["top", "bottom"] }, "platform": { "enum": ["TikTok", "Autre"] },
         "canonicalUrl": { "type": "string" }, "videoId": { "type": "string" },
         "creator": { "type": "string" }, "title": { "type": "string" },

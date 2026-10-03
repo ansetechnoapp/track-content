@@ -56,6 +56,7 @@
     "scripts:commands": "node tools/agent-script-manager.mjs commands",
     "scripts:doctor": "node scripts/doctor.mjs",
     "desktop:sync-motion-catalog": "node --import tsx/esm tools/generate-motion-template-catalog.mjs",
+    "desktop:package-build": "node native/track-content-desktop/packaging/build-desktop-package.mjs",
     "scripts:resources": "node tools/agent-script-manager.mjs quick resources",
     "scripts:find": "node tools/agent-script-manager.mjs search",
     "scripts:preflight": "node tools/agent-script-manager.mjs quick preflight",

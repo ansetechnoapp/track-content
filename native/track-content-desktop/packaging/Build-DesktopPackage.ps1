@@ -116,6 +116,26 @@ if ($env:TRACK_RESOURCE_CPU_THREADS -match '^\d+$') { $cpuThreads = [int]$env:TR
 if ($cpuThreads -lt 1 -or $cpuThreads -gt $logicalCpuCount) { throw "Budget CPU invalide : $cpuThreads threads pour $logicalCpuCount processeurs logiques." }
 $outputFull = [IO.Path]::GetFullPath($OutputRoot)
 $runtimeFull = [IO.Path]::GetFullPath($runtime)
+$recursiveCopyRoots = @(
+    [IO.Path]::GetFullPath((Join-Path $repoRoot 'tools')),
+    [IO.Path]::GetFullPath((Join-Path $repoRoot 'remotion')),
+    [IO.Path]::GetFullPath((Join-Path $repoRoot 'app/domain')),
+    [IO.Path]::GetFullPath((Join-Path $desktopRoot 'resources')),
+    [IO.Path]::GetFullPath((Join-Path $runtime 'python')),
+    [IO.Path]::GetFullPath((Join-Path $runtime 'hyperframes'))
+)
+function Test-PathWithinCopySource([string] $Candidate, [string] $Source) {
+    $candidateFull = [IO.Path]::GetFullPath($Candidate)
+    $sourceFull = [IO.Path]::GetFullPath($Source)
+    $sourcePrefix = if ($sourceFull.EndsWith('\')) { $sourceFull } else { "$sourceFull\" }
+    return $candidateFull.Equals($sourceFull, [StringComparison]::OrdinalIgnoreCase) -or
+        $candidateFull.StartsWith($sourcePrefix, [StringComparison]::OrdinalIgnoreCase)
+}
+foreach ($copyRoot in $recursiveCopyRoots) {
+    if (Test-PathWithinCopySource $outputFull $copyRoot) {
+        throw "OutputRoot ne peut pas se trouver dans un arbre recopié : $copyRoot"
+    }
+}
 if ($runtimeFull.StartsWith($outputFull.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
     $outputFull.StartsWith($runtimeFull.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
     $runtimeFull.Equals($outputFull, [StringComparison]::OrdinalIgnoreCase)) {
@@ -135,7 +155,7 @@ $version = $Matches[1]
 $packageName = "TrackContentDesktop-$version"
 $finalPackage = Join-Path $outputFull $packageName
 $archivePath = "$finalPackage.zip"
-if ((Test-Path -LiteralPath $finalPackage) -or (Test-Path -LiteralPath $archivePath)) { throw "La sortie existe déjà; choisis un autre OutputRoot : $finalPackage" }
+if (Test-Path -LiteralPath $finalPackage) { throw "Le dossier de paquet existe déjà; choisis un autre OutputRoot : $finalPackage" }
 $stage = Join-Path $outputFull ('.staging-' + [guid]::NewGuid().ToString('N'))
 if (-not [string]::IsNullOrWhiteSpace($ResumeStagingRoot)) {
     $stage = (Resolve-Path -LiteralPath $ResumeStagingRoot -ErrorAction Stop).Path
@@ -162,6 +182,24 @@ try {
 }
 
 try {
+    $leaseVerifier = Join-Path $PSScriptRoot 'verify-package-build-lease.mjs'
+    $leaseVerification = @(& $node $leaseVerifier '--cpu-threads' ([string]$cpuThreads) 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        throw "L’assemblage Desktop doit être lancé avec son bail de ressources partagé : $($leaseVerification -join ' ')"
+    }
+    Write-Output ($leaseVerification -join ' ')
+    if (Test-Path -LiteralPath $archivePath) {
+        if ([string]::IsNullOrWhiteSpace($ResumeStagingRoot)) {
+            throw "L’archive de sortie existe déjà; choisis un autre OutputRoot ou reprends explicitement le staging : $archivePath"
+        }
+        $existingArchive = Get-Item -LiteralPath $archivePath -Force
+        if ($existingArchive.PSIsContainer -or $existingArchive.LinkType -or ($existingArchive.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "L’archive déjà présente n’est pas un fichier ordinaire; reprise refusée."
+        }
+        $preservedArchive = Join-Path $outputFull ("TrackContentDesktop-$version.partial-" + [guid]::NewGuid().ToString('N') + '.zip')
+        Move-Item -LiteralPath $archivePath -Destination $preservedArchive
+        Write-Output "Archive précédente conservée comme fichier partiel : $preservedArchive"
+    }
     if ([string]::IsNullOrWhiteSpace($ResumeStagingRoot)) { New-Item -ItemType Directory -Path $stage | Out-Null }
     foreach ($asset in $embeddedBuildAssets) {
         $assetDestination = Join-Path $stage $asset
@@ -184,7 +222,9 @@ try {
         'tests/capcut-comparison-append-integration.test.mjs',
         'tests/capcut-compilation-native-runner.test.mjs',
         'tests/capcut-caption-native-runner.test.mjs',
+        'tests/native-tts-runner.test.mjs',
         'tests/speech-native-runner.test.mjs',
+        'tests/native-script-bridge-policy.test.mjs',
         'tests/resource-scheduler-inheritance.test.mjs',
         'tests/hyperframes-process-lifecycle.test.mjs'
     )
@@ -229,9 +269,9 @@ try {
     }
     Copy-Item -LiteralPath (Join-Path $repoRoot 'package.json') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repoRoot 'pnpm-lock.yaml') -Destination $stage
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-TrackContentDesktop.ps1') -Destination $stage
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall-TrackContentDesktop.ps1') -Destination $stage
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $stage 'INSTALL-README.md')
+    Copy-Item -LiteralPath (Join-Path $desktopRoot 'packaging/Install-TrackContentDesktop.ps1') -Destination $stage
+    Copy-Item -LiteralPath (Join-Path $desktopRoot 'packaging/Uninstall-TrackContentDesktop.ps1') -Destination $stage
+    Copy-Item -LiteralPath (Join-Path $desktopRoot 'packaging/README.md') -Destination (Join-Path $stage 'INSTALL-README.md')
 
     Push-Location $stage
     try {
@@ -297,8 +337,26 @@ try {
         'native/track-content-desktop/resource-supervisor.mjs',
         'native/track-content-desktop/sites-resource-supervisor.mjs',
         'native/track-content-desktop/docs/sites-integration.md',
+        'native/track-content-desktop/docs/agent-first-cli.md',
+        'native/track-content-desktop/packaging/Install-TrackContentDesktop.ps1',
+        'native/track-content-desktop/packaging/Uninstall-TrackContentDesktop.ps1',
+        'native/track-content-desktop/packaging/README.md',
+        'native/track-content-desktop/packaging/test-project-dossier-create.test.mjs',
+        'Install-TrackContentDesktop.ps1',
+        'Uninstall-TrackContentDesktop.ps1',
+        'INSTALL-README.md',
         'native/track-content-desktop/resources/motion-template-catalog.v1.json',
         'native/track-content-desktop/schemas/capcut-voice-sync-request.v1.schema.json',
+        'native/track-content-desktop/schemas/agent-context.v1.schema.json',
+          'native/track-content-desktop/schemas/agent-artifact-text.v1.schema.json',
+        'native/track-content-desktop/schemas/agent-projects.v1.schema.json',
+        'native/track-content-desktop/schemas/agent-history-pages.v1.schema.json',
+        'native/track-content-desktop/schemas/agent-next-task.v1.schema.json',
+        'native/track-content-desktop/schemas/agent-run-summary.v1.schema.json',
+        'native/track-content-desktop/schemas/agent-task-accepted.v1.schema.json',
+        'native/track-content-desktop/schemas/agent-cli-error.v1.schema.json',
+        'native/track-content-desktop/schemas/voice-tts-request.v1.schema.json',
+        'native/track-content-desktop/schemas/voice-tts-batch-request.v2.schema.json',
         'tools/agent-script-registry.mjs',
         'tools/resource-scheduler.mjs',
         'tools/local-process.mjs',
@@ -361,13 +419,29 @@ try {
     $reparsePoints = Get-ChildItem -LiteralPath $stage -Force -Recurse | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }
     if ($reparsePoints) { throw "Le paquet contient des jonctions/liens non portables : $($reparsePoints[0].FullName)" }
     Write-Output "Aucun point de réanalyse détecté; création de l’archive ZIP."
-    $tarExitCode = Invoke-PackageProcess -FilePath (Get-Command tar.exe -ErrorAction Stop).Source `
-        -Arguments @('-a', '-c', '-f', ('"' + $archivePath + '"'), '-C', ('"' + $stage + '"'), '.') `
-        -WorkingDirectory $repoRoot -StdoutPath (Join-Path $outputFull 'archive.stdout.txt') -StderrPath (Join-Path $outputFull 'archive.stderr.txt')
-    if ($tarExitCode -ne 0 -or -not (Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw 'Échec de la création du fichier ZIP; consulter archive.stderr.txt.' }
+    $archiveStdout = Join-Path $outputFull 'archive.stdout.txt'
+    $archiveStderr = Join-Path $outputFull 'archive.stderr.txt'
+    $sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
+    if ($sevenZip) {
+        $archiveArguments = @('a', '-tzip', '-mx=1', ("-mmt=$cpuThreads"), '-y', ('"' + $archivePath + '"'), '.\*', '-r')
+        $archiveExitCode = Invoke-PackageProcess -FilePath $sevenZip.Source `
+            -Arguments $archiveArguments -WorkingDirectory $stage -StdoutPath $archiveStdout -StderrPath $archiveStderr -TimeoutSeconds 3600
+        if ($archiveExitCode -ne 0 -or -not (Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw 'Échec de la création du ZIP avec 7-Zip; consulter archive.stderr.txt.' }
+        $archiveTestExitCode = Invoke-PackageProcess -FilePath $sevenZip.Source `
+            -Arguments @('t', ('"' + $archivePath + '"')) -WorkingDirectory $stage `
+            -StdoutPath (Join-Path $outputFull 'archive-test.stdout.txt') -StderrPath (Join-Path $outputFull 'archive-test.stderr.txt') -TimeoutSeconds 3600
+        if ($archiveTestExitCode -ne 0) { throw 'Le contrôle CRC 7-Zip du ZIP a échoué; consulter archive-test.stderr.txt.' }
+        Write-Output 'ZIP créé et contrôle CRC 7-Zip réussi.'
+    } else {
+        $tarExitCode = Invoke-PackageProcess -FilePath (Get-Command tar.exe -ErrorAction Stop).Source `
+            -Arguments @('-a', '-c', '-f', ('"' + $archivePath + '"'), '-C', ('"' + $stage + '"'), '.') `
+            -WorkingDirectory $repoRoot -StdoutPath $archiveStdout -StderrPath $archiveStderr -TimeoutSeconds 7200
+        if ($tarExitCode -ne 0 -or -not (Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw 'Échec de la création du ZIP avec tar.exe; consulter archive.stderr.txt.' }
+        Write-Output 'ZIP créé avec le fallback tar.exe.'
+    }
     Write-Output 'Archive ZIP créée.'
     Move-Item -LiteralPath $stage -Destination $finalPackage
-    Write-Output "Paquet prêt : $archivePath"
+    Write-Output "Archive construite et CRC vérifié; smoke d’installation requis avant de qualifier le paquet de prêt : $archivePath"
     Write-Output "Taille du paquet : $([math]::Round((Get-Item $archivePath).Length / 1MB, 1)) Mio"
 } catch {
     Write-Warning "Assemblage interrompu; diagnostic et sortie partielle conservés : $outputFull"

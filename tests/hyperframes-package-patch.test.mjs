@@ -7,6 +7,20 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const patcher = fileURLToPath(new URL("../native/track-content-desktop/packaging/hyperframes-runtime/patch-offline-fonts.mjs", import.meta.url));
+const AUTO_CHECK_START = 'if (!isHelp && !hasJsonFlag && command !== "upgrade" && command !== "events" && command !== "telemetry" && command !== "skills") {';
+const AUTO_CHECKS = `${AUTO_CHECK_START}
+  Promise.resolve().then(() => (init_updateCheck(), updateCheck_exports)).then(async (mod) => {
+    const result = await mod.checkForUpdate().catch(() => null);
+    if (result?.updateAvailable) {
+      const auto = await Promise.resolve().then(() => (init_autoUpdate(), autoUpdate_exports)).catch(() => null);
+      auto?.scheduleBackgroundInstall(result.latest, result.current);
+    }
+  });
+  Promise.resolve().then(() => (init_skillsUpdateCheck(), skillsUpdateCheck_exports)).then(async (mod) => {
+    await mod.checkSkillsForUpdate().catch(() => null);
+  });
+}
+var commandStart = Date.now();`;
 
 async function fixture(t, version = "0.8.41") {
   const root = await mkdtemp(path.join(os.tmpdir(), "track-hyperframes-offline-patch-"));
@@ -18,7 +32,7 @@ async function fixture(t, version = "0.8.41") {
   const packageRoot = path.join(root, "node_modules", "hyperframes");
   await mkdir(path.join(packageRoot, "dist"), { recursive: true });
   await writeFile(path.join(packageRoot, "package.json"), JSON.stringify({ name: "hyperframes", version }));
-  await writeFile(path.join(packageRoot, "dist", "cli.js"), "async function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n  return [];\n}\n");
+  await writeFile(path.join(packageRoot, "dist", "cli.js"), `async function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n  return [];\n}\n${AUTO_CHECKS}\n`);
   return packageRoot;
 }
 
@@ -31,10 +45,13 @@ test("le correctif des polices HyperFrames cible la version empaquetée et reste
   const cliPath = path.join(packageRoot, "dist", "cli.js");
   const patched = await readFile(cliPath, "utf8");
   assert.match(patched, /TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1\n  return \[\];\n  const slug/u);
+  assert.match(patched, /TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1/u);
+  assert.doesNotMatch(patched, /mod\.checkForUpdate\(\)\.catch\(\(\) => null\)/u);
+  assert.doesNotMatch(patched, /mod\.checkSkillsForUpdate\(\)\.catch\(\(\) => null\)/u);
 
   const second = run();
   assert.equal(second.status, 0, second.stderr);
-  assert.match(second.stdout, /déjà appliqué/u);
+  assert.match(second.stdout, /TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1/u);
   assert.equal(await readFile(cliPath, "utf8"), patched);
 });
 

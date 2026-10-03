@@ -52,6 +52,38 @@ pub struct ArtifactRecord {
     pub updated_at_ms: i64,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct OperationSummary {
+    pub operation_id: String,
+    pub draft_id: Option<String>,
+    pub tool_id: String,
+    pub status: String,
+    pub has_error: bool,
+    pub created_at_ms: i64,
+    pub duration_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ArtifactSummary {
+    pub artifact_id: String,
+    pub tool_id: String,
+    pub kind: String,
+    pub name: String,
+    pub mime_type: String,
+    pub sha256: String,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AgentTaskClaim {
+    pub run_id: String,
+    pub task_id: String,
+    pub agent_id: String,
+    pub claimed_at_ms: i64,
+    pub lease_expires_at_ms: i64,
+}
+
 impl Database {
     pub fn open() -> Result<Self, String> {
         let local_app_data = std::env::var_os("LOCALAPPDATA")
@@ -92,6 +124,7 @@ impl Database {
                 "PRAGMA foreign_keys = ON;
                  CREATE TABLE IF NOT EXISTS runs (
                    run_id TEXT PRIMARY KEY,
+                   project_id TEXT,
                    project_title TEXT NOT NULL,
                    recipe_id TEXT NOT NULL,
                    recipe_version INTEGER NOT NULL,
@@ -108,6 +141,16 @@ impl Database {
                    task_json TEXT NOT NULL,
                    PRIMARY KEY (run_id, task_id)
                  );
+                 CREATE TABLE IF NOT EXISTS agent_task_claims (
+                   run_id TEXT NOT NULL,
+                   task_id TEXT NOT NULL,
+                   agent_id TEXT NOT NULL,
+                   claimed_at_ms INTEGER NOT NULL,
+                   lease_expires_at_ms INTEGER NOT NULL,
+                   PRIMARY KEY (run_id, task_id),
+                   FOREIGN KEY (run_id, task_id) REFERENCES tasks(run_id, task_id) ON DELETE CASCADE
+                 );
+                 CREATE INDEX IF NOT EXISTS agent_task_claims_expiry ON agent_task_claims(lease_expires_at_ms);
                  CREATE TABLE IF NOT EXISTS app_settings (
                    setting_key TEXT PRIMARY KEY,
                    value_json TEXT NOT NULL,
@@ -182,6 +225,33 @@ impl Database {
                    completed_at_ms INTEGER,
                    duration_ms INTEGER
                  );
+                 CREATE TABLE IF NOT EXISTS visual_variation_watchers (
+                   project_id TEXT PRIMARY KEY REFERENCES projects(project_id) ON DELETE CASCADE,
+                   watcher_id TEXT NOT NULL UNIQUE,
+                   draft_id TEXT NOT NULL,
+                   project_title TEXT NOT NULL,
+                   media_ids_json TEXT NOT NULL,
+                   enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
+                   status TEXT NOT NULL DEFAULT 'stopped',
+                   last_source_fingerprint TEXT NOT NULL DEFAULT '',
+                   pending_fingerprint TEXT NOT NULL DEFAULT '',
+                   stable_count INTEGER NOT NULL DEFAULT 0,
+                   last_operation_id TEXT,
+                   last_result_json TEXT,
+                   approval_id TEXT,
+                   approved_at_ms INTEGER,
+                   error TEXT NOT NULL DEFAULT '',
+                   created_at_ms INTEGER NOT NULL,
+                   updated_at_ms INTEGER NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS visual_variation_watchers_enabled
+                   ON visual_variation_watchers(enabled, updated_at_ms);
+                 CREATE TABLE IF NOT EXISTS visual_variation_watcher_service (
+                   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                   owner_token TEXT NOT NULL,
+                   worker_pid INTEGER NOT NULL,
+                   heartbeat_at_ms INTEGER NOT NULL
+                 );
                  CREATE TABLE IF NOT EXISTS artifacts (
                    artifact_id TEXT PRIMARY KEY,
                    project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
@@ -220,6 +290,25 @@ impl Database {
                    UNIQUE(source_fingerprint,storage_kind,database_name,store_name,key_fingerprint)
                  );
                  CREATE INDEX IF NOT EXISTS browser_storage_import ON browser_storage_entries(source_fingerprint,storage_kind);
+                 CREATE TABLE IF NOT EXISTS browser_storage_databases (
+                   source_fingerprint TEXT NOT NULL,
+                   database_name TEXT NOT NULL,
+                   version INTEGER NOT NULL CHECK (version > 0),
+                   imported_at_ms INTEGER NOT NULL,
+                   PRIMARY KEY(source_fingerprint,database_name)
+                 );
+                 CREATE TABLE IF NOT EXISTS browser_storage_stores (
+                   source_fingerprint TEXT NOT NULL,
+                   database_name TEXT NOT NULL,
+                   store_name TEXT NOT NULL,
+                   key_path_json TEXT NOT NULL,
+                   auto_increment INTEGER NOT NULL CHECK (auto_increment IN (0,1)),
+                   imported_at_ms INTEGER NOT NULL,
+                   PRIMARY KEY(source_fingerprint,database_name,store_name),
+                   FOREIGN KEY(source_fingerprint,database_name)
+                     REFERENCES browser_storage_databases(source_fingerprint,database_name) ON DELETE CASCADE
+                 );
+                 CREATE INDEX IF NOT EXISTS browser_storage_stores_import ON browser_storage_stores(source_fingerprint);
                  CREATE TABLE IF NOT EXISTS browser_import_files (
                    source_fingerprint TEXT NOT NULL,
                    sha256 TEXT NOT NULL,
@@ -260,11 +349,35 @@ impl Database {
             )
             .map_err(|error| format!("Impossible de préparer la base locale : {error}"))?;
         ensure_worker_pid_column(&connection)?;
+        ensure_project_id_column(&connection)?;
+        connection
+            .execute("CREATE INDEX IF NOT EXISTS runs_project_created ON runs(project_id, created_at_ms DESC)", [])
+            .map_err(|error| format!("Impossible d’indexer les plans par projet : {error}"))?;
+        connection
+            .pragma_update(None, "user_version", 4)
+            .map_err(|error| {
+                format!("Impossible de mettre à jour la version du schéma local : {error}")
+            })?;
 
         Ok(Self { connection })
     }
 
+    pub fn has_enabled_visual_variation_watchers(&self) -> Result<bool, String> {
+        self.connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM visual_variation_watchers WHERE enabled=1)",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|enabled| enabled != 0)
+            .map_err(|error| format!("Impossible de lire l’état des watchers visuels : {error}"))
+    }
+
     pub fn save_plan(&mut self, plan: &RunPlan) -> Result<(), String> {
+        let project_id = plan.project_id.as_deref().ok_or_else(|| {
+            "project_id est obligatoire pour enregistrer un nouveau plan.".to_owned()
+        })?;
+        validate_project_binding(&self.connection, project_id, &plan.project_title)?;
         let plan_json = serde_json::to_string_pretty(plan)
             .map_err(|error| format!("Impossible de sérialiser le plan : {error}"))?;
         let transaction = self
@@ -273,9 +386,9 @@ impl Database {
             .map_err(|error| format!("Impossible de démarrer la transaction SQLite : {error}"))?;
 
         transaction.execute(
-            "INSERT INTO runs (run_id, project_title, recipe_id, recipe_version, status, created_at_ms, worker_pid, plan_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![plan.run_id, plan.project_title, plan.recipe_id, plan.recipe_version, plan.status, plan.created_at_ms, plan.worker_pid.map(i64::from), plan_json],
+            "INSERT INTO runs (run_id, project_id, project_title, recipe_id, recipe_version, status, created_at_ms, worker_pid, plan_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![plan.run_id, plan.project_id, plan.project_title, plan.recipe_id, plan.recipe_version, plan.status, plan.created_at_ms, plan.worker_pid.map(i64::from), plan_json],
         ).map_err(|error| format!("Impossible d’enregistrer le plan : {error}"))?;
         for task in &plan.tasks {
             let task_json = serde_json::to_string(task).map_err(|error| {
@@ -297,11 +410,15 @@ impl Database {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| format!("Impossible de réserver l’exécution : {error}"))?;
-        let (current_status, current_plan_json): (String, String) = transaction
+        let (current_status, stored_project_id, current_plan_json): (
+            String,
+            Option<String>,
+            String,
+        ) = transaction
             .query_row(
-                "SELECT status, plan_json FROM runs WHERE run_id = ?1",
+                "SELECT status, project_id, plan_json FROM runs WHERE run_id = ?1",
                 [run_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
         if current_status == "running_checks" {
@@ -309,6 +426,8 @@ impl Database {
         }
         let mut plan: RunPlan = serde_json::from_str(&current_plan_json)
             .map_err(|error| format!("Le plan {run_id} est illisible : {error}"))?;
+        ensure_run_project_consistency(&plan, stored_project_id.as_deref())?;
+        ensure_plan_project_is_active(&transaction, &plan)?;
         plan.status = "running_checks".to_owned();
         plan.worker_pid = Some(worker_pid);
         let plan_json = serde_json::to_string_pretty(&plan)
@@ -333,14 +452,23 @@ impl Database {
             .connection
             .transaction()
             .map_err(|error| format!("Impossible de démarrer la transaction SQLite : {error}"))?;
+        let stored_project_id: Option<String> = transaction
+            .query_row(
+                "SELECT project_id FROM runs WHERE run_id = ?1",
+                [&plan.run_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("Impossible de vérifier le projet du plan : {error}"))?;
+        ensure_run_project_consistency(plan, stored_project_id.as_deref())?;
         let changed = transaction
             .execute(
-                "UPDATE runs SET status = ?2, worker_pid = ?3, plan_json = ?4 WHERE run_id = ?1",
+                "UPDATE runs SET status = ?2, worker_pid = ?3, plan_json = ?4 WHERE run_id = ?1 AND project_id IS ?5",
                 params![
                     plan.run_id,
                     plan.status,
                     plan.worker_pid.map(i64::from),
-                    plan_json
+                    plan_json,
+                    plan.project_id
                 ],
             )
             .map_err(|error| format!("Impossible de mettre à jour le plan : {error}"))?;
@@ -372,6 +500,7 @@ impl Database {
         task_id: &str,
         contract: AgentOutputContract,
         result_json: &str,
+        agent_id: Option<&str>,
     ) -> Result<RunPlan, String> {
         let transaction = self
             .connection
@@ -379,13 +508,14 @@ impl Database {
             .map_err(|error| {
                 format!("Impossible de réserver l’enregistrement du résultat : {error}")
             })?;
-        let (run_status, current_plan_json): (String, String) = transaction
-            .query_row(
-                "SELECT status, plan_json FROM runs WHERE run_id = ?1",
-                [run_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
+        let (run_status, stored_project_id, current_plan_json): (String, Option<String>, String) =
+            transaction
+                .query_row(
+                    "SELECT status, project_id, plan_json FROM runs WHERE run_id = ?1",
+                    [run_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
         if run_status == "running_checks" {
             return Err(format!(
                 "Le plan {run_id} exécute encore ses contrôles locaux."
@@ -393,6 +523,8 @@ impl Database {
         }
         let mut plan: RunPlan = serde_json::from_str(&current_plan_json)
             .map_err(|error| format!("Le plan {run_id} est illisible : {error}"))?;
+        ensure_run_project_consistency(&plan, stored_project_id.as_deref())?;
+        ensure_plan_project_is_active(&transaction, &plan)?;
         if plan.run_id != run_id {
             return Err("L’identifiant interne du plan ne correspond pas à la demande.".to_owned());
         }
@@ -407,6 +539,23 @@ impl Database {
         if plan.tasks[index].output_contract != Some(contract) {
             return Err(format!(
                 "Le contrat de sortie ne correspond pas à la tâche {task_id}."
+            ));
+        }
+        let now_ms = unix_time_ms();
+        let active_claim: Option<(String, i64)> = transaction
+            .query_row(
+                "SELECT agent_id, lease_expires_at_ms FROM agent_task_claims WHERE run_id = ?1 AND task_id = ?2",
+                params![run_id, task_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de vérifier la réservation de la tâche : {error}"))?;
+        if let Some((owner, expires_at_ms)) = active_claim
+            && expires_at_ms > now_ms
+            && agent_id != Some(owner.as_str())
+        {
+            return Err(format!(
+                "AGENT_TASK_ALREADY_CLAIMED: la tâche est réservée par un autre agent jusqu’à {expires_at_ms}."
             ));
         }
         if matches!(
@@ -438,10 +587,6 @@ impl Database {
         plan.tasks[index].status = "completed".to_owned();
         plan.tasks[index].result = Some(result_json.to_owned());
         plan.tasks[index].error = None;
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
-            .unwrap_or_default();
         plan.tasks[index].finished_at_ms = Some(now_ms);
         plan.tasks[index].duration_ms = None;
 
@@ -469,9 +614,185 @@ impl Database {
             ).map_err(|error| format!("Impossible d’enregistrer la tâche {} : {error}", task.id))?;
         }
         transaction
+            .execute(
+                "DELETE FROM agent_task_claims WHERE run_id = ?1 AND task_id = ?2",
+                params![run_id, task_id],
+            )
+            .map_err(|error| {
+                format!("Impossible de libérer la réservation après soumission : {error}")
+            })?;
+        transaction
             .commit()
             .map_err(|error| format!("Impossible de valider le résultat agent : {error}"))?;
         Ok(plan)
+    }
+
+    /// Atomically reserve one ready agent task. Repeating the claim as its owner extends the lease.
+    pub fn claim_agent_task(
+        &mut self,
+        run_id: &str,
+        task_id: &str,
+        agent_id: &str,
+        lease_seconds: u32,
+    ) -> Result<AgentTaskClaim, String> {
+        if agent_id.trim().is_empty() || agent_id.chars().count() > 120 {
+            return Err(
+                "AGENT_TASK_CLAIM_INVALID: agent_id doit contenir de 1 à 120 caractères."
+                    .to_owned(),
+            );
+        }
+        if !(60..=3600).contains(&lease_seconds) {
+            return Err(
+                "AGENT_TASK_CLAIM_INVALID: lease_seconds doit être compris entre 60 et 3600."
+                    .to_owned(),
+            );
+        }
+        let now_ms = unix_time_ms();
+        let lease_expires_at_ms = now_ms.saturating_add(i64::from(lease_seconds) * 1000);
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| format!("Impossible de réserver une tâche agent : {error}"))?;
+        let (run_status, stored_project_id, plan_json): (String, Option<String>, String) =
+            transaction
+                .query_row(
+                    "SELECT status, project_id, plan_json FROM runs WHERE run_id = ?1",
+                    [run_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
+        let plan: RunPlan = serde_json::from_str(&plan_json)
+            .map_err(|error| format!("Le plan {run_id} est illisible : {error}"))?;
+        ensure_run_project_consistency(&plan, stored_project_id.as_deref())?;
+        ensure_plan_project_is_active(&transaction, &plan)?;
+        if run_status == "running_checks" {
+            return Err(
+                "AGENT_TASK_CLAIM_INVALID: le plan exécute encore ses contrôles locaux.".to_owned(),
+            );
+        }
+        let task = plan
+            .tasks
+            .iter()
+            .find(|task| task.id == task_id)
+            .ok_or_else(|| format!("AGENT_TASK_CLAIM_INVALID: tâche inconnue {task_id}."))?;
+        if task.executor != ExecutorKind::AgentPlan
+            || matches!(
+                task.status.as_str(),
+                "completed" | "failed" | "blocked_dependency"
+            )
+        {
+            return Err(
+                "AGENT_TASK_CLAIM_INVALID: la tâche n’est pas ouverte à une réservation agent."
+                    .to_owned(),
+            );
+        }
+        if !task.depends_on.iter().all(|dependency| {
+            plan.tasks
+                .iter()
+                .any(|candidate| candidate.id == *dependency && candidate.status == "completed")
+        }) {
+            return Err(
+                "AGENT_TASK_CLAIM_INVALID: les dépendances de cette tâche ne sont pas terminées."
+                    .to_owned(),
+            );
+        }
+        transaction
+            .execute(
+                "DELETE FROM agent_task_claims WHERE lease_expires_at_ms <= ?1",
+                [now_ms],
+            )
+            .map_err(|error| {
+                format!("Impossible de nettoyer les réservations expirées : {error}")
+            })?;
+        let existing: Option<(String, i64, i64)> = transaction
+            .query_row(
+                "SELECT agent_id, claimed_at_ms, lease_expires_at_ms FROM agent_task_claims WHERE run_id = ?1 AND task_id = ?2",
+                params![run_id, task_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire la réservation existante : {error}"))?;
+        if let Some((owner, _, expires_at_ms)) = existing.as_ref()
+            && *expires_at_ms > now_ms
+            && owner.as_str() != agent_id
+        {
+            return Err(format!(
+                "AGENT_TASK_ALREADY_CLAIMED: la tâche est réservée jusqu’à {expires_at_ms}."
+            ));
+        }
+        let claimed_at_ms = existing
+            .as_ref()
+            .filter(|(owner, _, expires_at_ms)| {
+                owner.as_str() == agent_id && *expires_at_ms > now_ms
+            })
+            .map(|(_, claimed_at_ms, _)| *claimed_at_ms)
+            .unwrap_or(now_ms);
+        transaction
+            .execute(
+                "INSERT INTO agent_task_claims(run_id,task_id,agent_id,claimed_at_ms,lease_expires_at_ms)
+                 VALUES(?1,?2,?3,?4,?5)
+                 ON CONFLICT(run_id,task_id) DO UPDATE SET agent_id=excluded.agent_id,claimed_at_ms=excluded.claimed_at_ms,lease_expires_at_ms=excluded.lease_expires_at_ms",
+                params![run_id, task_id, agent_id, claimed_at_ms, lease_expires_at_ms],
+            )
+            .map_err(|error| format!("Impossible d’enregistrer la réservation agent : {error}"))?;
+        transaction
+            .commit()
+            .map_err(|error| format!("Impossible de valider la réservation agent : {error}"))?;
+        Ok(AgentTaskClaim {
+            run_id: run_id.to_owned(),
+            task_id: task_id.to_owned(),
+            agent_id: agent_id.to_owned(),
+            claimed_at_ms,
+            lease_expires_at_ms,
+        })
+    }
+
+    pub fn release_agent_task_claim(
+        &mut self,
+        run_id: &str,
+        task_id: &str,
+        agent_id: &str,
+    ) -> Result<(), String> {
+        let changed = self
+            .connection
+            .execute(
+                "DELETE FROM agent_task_claims WHERE run_id = ?1 AND task_id = ?2 AND agent_id = ?3",
+                params![run_id, task_id, agent_id],
+            )
+            .map_err(|error| format!("Impossible de libérer la réservation agent : {error}"))?;
+        if changed != 1 {
+            return Err(
+                "AGENT_TASK_CLAIM_INVALID: la tâche n’est pas réservée par cet agent.".to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    pub fn active_agent_task_claim(
+        &self,
+        run_id: &str,
+        task_id: &str,
+    ) -> Result<Option<AgentTaskClaim>, String> {
+        let claim: Option<(String, i64, i64)> = self
+            .connection
+            .query_row(
+                "SELECT agent_id, claimed_at_ms, lease_expires_at_ms FROM agent_task_claims WHERE run_id = ?1 AND task_id = ?2",
+                params![run_id, task_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire la réservation de la tâche : {error}"))?;
+        Ok(
+            claim.and_then(|(agent_id, claimed_at_ms, lease_expires_at_ms)| {
+                (lease_expires_at_ms > unix_time_ms()).then(|| AgentTaskClaim {
+                    run_id: run_id.to_owned(),
+                    task_id: task_id.to_owned(),
+                    agent_id,
+                    claimed_at_ms,
+                    lease_expires_at_ms,
+                })
+            }),
+        )
     }
 
     /// Persist one explicit human decision for a review task after all of its dependencies complete.
@@ -494,13 +815,14 @@ impl Database {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| format!("Impossible de réserver la décision de revue : {error}"))?;
-        let (run_status, current_plan_json): (String, String) = transaction
-            .query_row(
-                "SELECT status, plan_json FROM runs WHERE run_id = ?1",
-                [run_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
+        let (run_status, stored_project_id, current_plan_json): (String, Option<String>, String) =
+            transaction
+                .query_row(
+                    "SELECT status, project_id, plan_json FROM runs WHERE run_id = ?1",
+                    [run_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
         if run_status == "running_checks" {
             return Err(format!(
                 "Le plan {run_id} exécute encore ses contrôles locaux."
@@ -508,6 +830,8 @@ impl Database {
         }
         let mut plan: RunPlan = serde_json::from_str(&current_plan_json)
             .map_err(|error| format!("Le plan {run_id} est illisible : {error}"))?;
+        ensure_run_project_consistency(&plan, stored_project_id.as_deref())?;
+        ensure_plan_project_is_active(&transaction, &plan)?;
         if plan.run_id != run_id {
             return Err("L’identifiant interne du plan ne correspond pas à la demande.".to_owned());
         }
@@ -588,21 +912,36 @@ impl Database {
     }
 
     pub fn load_plan(&self, run_id: &str) -> Result<RunPlan, String> {
-        let plan_json: String = self
+        let (stored_project_id, plan_json): (Option<String>, String) = self
             .connection
             .query_row(
-                "SELECT plan_json FROM runs WHERE run_id = ?1",
+                "SELECT project_id, plan_json FROM runs WHERE run_id = ?1",
                 [run_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(|error| format!("Impossible de retrouver le plan {run_id} : {error}"))?;
-        serde_json::from_str(&plan_json)
-            .map_err(|error| format!("Le plan enregistré est illisible : {error}"))
+        let plan: RunPlan = serde_json::from_str(&plan_json)
+            .map_err(|error| format!("Le plan enregistré est illisible : {error}"))?;
+        ensure_run_project_consistency(&plan, stored_project_id.as_deref())?;
+        Ok(plan)
+    }
+
+    pub fn validate_plan_project(&self, plan: &RunPlan) -> Result<(), String> {
+        let stored_project_id: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT project_id FROM runs WHERE run_id = ?1",
+                [&plan.run_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("Impossible de vérifier le projet du plan : {error}"))?;
+        ensure_run_project_consistency(plan, stored_project_id.as_deref())?;
+        ensure_plan_project_is_active(&self.connection, plan)
     }
 
     pub fn recover_interrupted(&mut self) -> Result<usize, String> {
         let running: Vec<(String, String, Option<i64>)> = {
-            let mut statement = self.connection.prepare("SELECT run_id, plan_json, worker_pid FROM runs WHERE status = 'running_checks'")
+            let mut statement = self.connection.prepare("SELECT run_id, plan_json, worker_pid FROM runs WHERE status = 'running_checks' AND project_id IS NOT NULL AND length(trim(project_id)) > 0")
                 .map_err(|error| format!("Impossible de rechercher les opérations interrompues : {error}"))?;
             let rows = statement
                 .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -638,22 +977,230 @@ impl Database {
 
     pub fn recent_runs(&self) -> Result<Vec<RunSummary>, String> {
         let mut statement = self.connection.prepare(
-            "SELECT run_id, project_title, recipe_id, recipe_version, status, created_at_ms FROM runs ORDER BY created_at_ms DESC",
+            "SELECT run_id, project_id, project_title, recipe_id, recipe_version, status, created_at_ms FROM runs ORDER BY created_at_ms DESC",
         ).map_err(|error| format!("Impossible de lire l’historique : {error}"))?;
         let rows = statement
             .query_map([], |row| {
                 Ok(RunSummary {
                     run_id: row.get(0)?,
-                    project_title: row.get(1)?,
-                    recipe_id: row.get(2)?,
-                    recipe_version: row.get(3)?,
-                    status: row.get(4)?,
-                    created_at_ms: row.get(5)?,
+                    project_id: row.get(1)?,
+                    project_title: row.get(2)?,
+                    recipe_id: row.get(3)?,
+                    recipe_version: row.get(4)?,
+                    status: row.get(5)?,
+                    created_at_ms: row.get(6)?,
                 })
             })
             .map_err(|error| format!("Impossible de parcourir l’historique : {error}"))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|error| format!("Une entrée de l’historique est illisible : {error}"))
+    }
+
+    pub fn recent_project_runs(
+        &self,
+        project_id: &str,
+        limit: u32,
+    ) -> Result<Vec<RunSummary>, String> {
+        if !(1..=100).contains(&limit) {
+            return Err("La limite d’historique doit être comprise entre 1 et 100.".to_owned());
+        }
+        let mut statement = self.connection.prepare(
+            "SELECT run_id, project_id, project_title, recipe_id, recipe_version, status, created_at_ms
+             FROM runs WHERE project_id = ?1 ORDER BY created_at_ms DESC, run_id LIMIT ?2",
+        ).map_err(|error| format!("Impossible de lire l’historique du projet : {error}"))?;
+        let rows = statement
+            .query_map(params![project_id, i64::from(limit)], |row| {
+                Ok(RunSummary {
+                    run_id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    project_title: row.get(2)?,
+                    recipe_id: row.get(3)?,
+                    recipe_version: row.get(4)?,
+                    status: row.get(5)?,
+                    created_at_ms: row.get(6)?,
+                })
+            })
+            .map_err(|error| format!("Impossible de parcourir l’historique du projet : {error}"))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|error| {
+            format!("Une entrée de l’historique du projet est illisible : {error}")
+        })
+    }
+
+    pub fn project_result_counts(&self, project_id: &str) -> Result<(i64, i64), String> {
+        self.connection
+            .query_row(
+                "SELECT
+                   (SELECT COUNT(*) FROM operations WHERE project_id = ?1),
+                   (SELECT COUNT(*) FROM artifacts WHERE project_id = ?1)",
+                [project_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| format!("Impossible de compter les résultats du projet : {error}"))
+    }
+
+    pub fn operation_summaries_page(
+        &self,
+        project_id: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<OperationSummary>, String> {
+        let (offset, limit) = checked_page(offset, limit)?;
+        let mut statement = self.connection.prepare(
+            "SELECT operation_id,draft_id,tool_id,status,error IS NOT NULL,created_at_ms,duration_ms
+             FROM operations WHERE project_id=?1 ORDER BY created_at_ms DESC,operation_id LIMIT ?2 OFFSET ?3",
+        ).map_err(|error| format!("Impossible de préparer la page d’opérations : {error}"))?;
+        let rows = statement
+            .query_map(params![project_id, limit, offset], |row| {
+                Ok(OperationSummary {
+                    operation_id: row.get(0)?,
+                    draft_id: row.get(1)?,
+                    tool_id: row.get(2)?,
+                    status: row.get(3)?,
+                    has_error: row.get(4)?,
+                    created_at_ms: row.get(5)?,
+                    duration_ms: row.get(6)?,
+                })
+            })
+            .map_err(|error| format!("Impossible de parcourir la page d’opérations : {error}"))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| format!("Une opération de la page est illisible : {error}"))
+    }
+
+    pub fn get_operation(
+        &self,
+        project_id: &str,
+        operation_id: &str,
+    ) -> Result<Option<OperationRecord>, String> {
+        let row: Option<(
+            String,
+            String,
+            Option<String>,
+            String,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            i64,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+        )> = self
+            .connection
+            .query_row(
+                "SELECT operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms
+                 FROM operations WHERE project_id=?1 AND operation_id=?2",
+                params![project_id, operation_id],
+                |row| {
+                    Ok((
+                        row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,
+                        row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?,
+                        row.get(10)?, row.get(11)?, row.get(12)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire l’opération {operation_id} : {error}"))?;
+        row.map(|row| {
+            Ok(OperationRecord {
+                operation_id: row.0.clone(),
+                project_id: row.1,
+                draft_id: row.2,
+                tool_id: row.3,
+                status: row.4,
+                settings: parse_record_json(&row.5, "settings", &row.0)?,
+                inputs: parse_record_json(&row.6, "inputs", &row.0)?,
+                outputs: parse_record_json(&row.7, "outputs", &row.0)?,
+                error: row.8,
+                created_at_ms: row.9,
+                started_at_ms: row.10,
+                completed_at_ms: row.11,
+                duration_ms: row.12,
+            })
+        })
+        .transpose()
+    }
+
+    pub fn artifact_summaries_page(
+        &self,
+        project_id: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<ArtifactSummary>, String> {
+        let (offset, limit) = checked_page(offset, limit)?;
+        let mut statement = self.connection.prepare(
+            "SELECT artifact_id,tool_id,kind,name,mime_type,sha256,created_at_ms,updated_at_ms
+             FROM artifacts WHERE project_id=?1 ORDER BY updated_at_ms DESC,artifact_id LIMIT ?2 OFFSET ?3",
+        ).map_err(|error| format!("Impossible de préparer la page d’artefacts : {error}"))?;
+        let rows = statement
+            .query_map(params![project_id, limit, offset], |row| {
+                Ok(ArtifactSummary {
+                    artifact_id: row.get(0)?,
+                    tool_id: row.get(1)?,
+                    kind: row.get(2)?,
+                    name: row.get(3)?,
+                    mime_type: row.get(4)?,
+                    sha256: row.get(5)?,
+                    created_at_ms: row.get(6)?,
+                    updated_at_ms: row.get(7)?,
+                })
+            })
+            .map_err(|error| format!("Impossible de parcourir la page d’artefacts : {error}"))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| format!("Un artefact de la page est illisible : {error}"))
+    }
+
+    pub fn get_artifact(
+        &self,
+        project_id: &str,
+        artifact_id: &str,
+    ) -> Result<Option<ArtifactRecord>, String> {
+        let row: Option<(
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            String,
+            i64,
+            i64,
+        )> = self
+            .connection
+            .query_row(
+                "SELECT artifact_id,project_id,tool_id,kind,name,mime_type,storage_ref,sha256,prompt,metadata_json,created_at_ms,updated_at_ms
+                 FROM artifacts WHERE project_id=?1 AND artifact_id=?2",
+                params![project_id, artifact_id],
+                |row| {
+                    Ok((
+                        row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,
+                        row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?,
+                        row.get(10)?, row.get(11)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire l’artefact {artifact_id} : {error}"))?;
+        row.map(|row| {
+            Ok(ArtifactRecord {
+                artifact_id: row.0.clone(),
+                project_id: row.1,
+                tool_id: row.2,
+                kind: row.3,
+                name: row.4,
+                mime_type: row.5,
+                storage_ref: row.6,
+                sha256: row.7,
+                prompt: row.8,
+                metadata: parse_record_json(&row.9, "metadata", &row.0)?,
+                created_at_ms: row.10,
+                updated_at_ms: row.11,
+            })
+        })
+        .transpose()
     }
 
     pub fn list_operations(&self, project_id: &str) -> Result<Vec<OperationRecord>, String> {
@@ -824,7 +1371,12 @@ impl Database {
         decision: &OperationRecord,
     ) -> Result<(), String> {
         self.replace_capcut_link_with_decision_and_artifacts(
-            project_id, expected_draft_id, new_draft_id, exact_title, decision, &[],
+            project_id,
+            expected_draft_id,
+            new_draft_id,
+            exact_title,
+            decision,
+            &[],
         )
     }
 
@@ -858,8 +1410,13 @@ impl Database {
         {
             return Err("La décision de liaison doit être une opération terminée du même projectId et module.".to_owned());
         }
-        if artifacts.iter().any(|artifact| artifact.project_id != project_id || artifact.tool_id != decision.tool_id) {
-            return Err("La décision et ses artefacts doivent partager le même projet et le même module.".to_owned());
+        if artifacts.iter().any(|artifact| {
+            artifact.project_id != project_id || artifact.tool_id != decision.tool_id
+        }) {
+            return Err(
+                "La décision et ses artefacts doivent partager le même projet et le même module."
+                    .to_owned(),
+            );
         }
         if decision.draft_id.as_deref() != Some(new_draft_id)
             || decision
@@ -958,7 +1515,10 @@ impl Database {
         }
         for artifact in artifacts {
             let metadata_json = serde_json::to_string(&artifact.metadata).map_err(|error| {
-                format!("Impossible de sérialiser les métadonnées de l’artefact {} : {error}", artifact.artifact_id)
+                format!(
+                    "Impossible de sérialiser les métadonnées de l’artefact {} : {error}",
+                    artifact.artifact_id
+                )
             })?;
             let changed = transaction.execute(
                 "INSERT INTO artifacts(artifact_id,project_id,tool_id,kind,name,mime_type,storage_ref,sha256,prompt,metadata_json,created_at_ms,updated_at_ms)
@@ -973,7 +1533,10 @@ impl Database {
                     artifact.created_at_ms, artifact.updated_at_ms],
             ).map_err(|error| format!("Impossible d’enregistrer l’artefact {} : {error}", artifact.artifact_id))?;
             if changed != 1 {
-                return Err(format!("L’identifiant d’artefact {} existe déjà avec un contenu différent; la liaison reste inchangée.", artifact.artifact_id));
+                return Err(format!(
+                    "L’identifiant d’artefact {} existe déjà avec un contenu différent; la liaison reste inchangée.",
+                    artifact.artifact_id
+                ));
             }
         }
         transaction.commit().map_err(|error| {
@@ -1121,10 +1684,15 @@ impl Database {
         if !matches!(status, "completed" | "failed" | "cancelled") {
             return Err(format!("Statut final de tâche Sites refusé : {status}."));
         }
-        if operation.tool_id != "sites" || artifacts.iter().any(|artifact| {
-            artifact.project_id != operation.project_id || artifact.tool_id != operation.tool_id
-        }) {
-            return Err("L’opération Sites et ses artefacts ne correspondent pas au même projet.".to_owned());
+        if operation.tool_id != "sites"
+            || artifacts.iter().any(|artifact| {
+                artifact.project_id != operation.project_id || artifact.tool_id != operation.tool_id
+            })
+        {
+            return Err(
+                "L’opération Sites et ses artefacts ne correspondent pas au même projet."
+                    .to_owned(),
+            );
         }
         let settings_json = serde_json::to_string(&operation.settings)
             .map_err(|error| format!("Réglages Sites illisibles : {error}"))?;
@@ -1134,8 +1702,12 @@ impl Database {
             .map_err(|error| format!("Sorties Sites illisibles : {error}"))?;
         let receipt_json = serde_json::to_string(outputs)
             .map_err(|error| format!("Reçu de tâche Sites illisible : {error}"))?;
-        let transaction = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| format!("Impossible de réserver la fin de la tâche Sites : {error}"))?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                format!("Impossible de réserver la fin de la tâche Sites : {error}")
+            })?;
         let operation_changed = transaction.execute(
             "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
@@ -1149,7 +1721,10 @@ impl Database {
                 operation.created_at_ms, operation.started_at_ms, operation.completed_at_ms, operation.duration_ms],
         ).map_err(|error| format!("Impossible d’inscrire l’opération Sites : {error}"))?;
         if operation_changed != 1 {
-            return Err(format!("L’identifiant d’opération Sites {} est déjà associé ailleurs.", operation.operation_id));
+            return Err(format!(
+                "L’identifiant d’opération Sites {} est déjà associé ailleurs.",
+                operation.operation_id
+            ));
         }
         for artifact in artifacts {
             let metadata_json = serde_json::to_string(&artifact.metadata)
@@ -1167,7 +1742,10 @@ impl Database {
                     artifact.prompt, metadata_json, artifact.created_at_ms, artifact.updated_at_ms],
             ).map_err(|error| format!("Impossible d’inscrire l’artefact {} : {error}", artifact.artifact_id))?;
             if changed != 1 {
-                return Err(format!("L’artefact Sites {} existe avec un contenu différent.", artifact.artifact_id));
+                return Err(format!(
+                    "L’artefact Sites {} existe avec un contenu différent.",
+                    artifact.artifact_id
+                ));
             }
         }
         let job_changed = transaction.execute(
@@ -1178,9 +1756,13 @@ impl Database {
                 operation.project_id],
         ).map_err(|error| format!("Impossible de finaliser la tâche Sites : {error}"))?;
         if job_changed != 1 {
-            return Err(format!("La tâche {job_id} a changé d’état ou de projet avant sa finalisation."));
+            return Err(format!(
+                "La tâche {job_id} a changé d’état ou de projet avant sa finalisation."
+            ));
         }
-        transaction.commit().map_err(|error| format!("Impossible de valider la tâche et ses résultats Sites : {error}"))
+        transaction.commit().map_err(|error| {
+            format!("Impossible de valider la tâche et ses résultats Sites : {error}")
+        })
     }
 
     pub fn list_projects(&self) -> Result<Vec<NativeProjectSummary>, String> {
@@ -1745,6 +2327,131 @@ fn ensure_worker_pid_column(connection: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+fn ensure_project_id_column(connection: &Connection) -> Result<(), String> {
+    let has_project_id = {
+        let mut statement = connection
+            .prepare("PRAGMA table_info(runs)")
+            .map_err(|error| format!("Impossible de vérifier le schéma local : {error}"))?;
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|error| format!("Impossible de lire le schéma local : {error}"))?;
+        let mut found = false;
+        for column in columns {
+            if column.map_err(|error| format!("Nom de colonne SQLite invalide : {error}"))?
+                == "project_id"
+            {
+                found = true;
+                break;
+            }
+        }
+        found
+    };
+    if has_project_id {
+        return Ok(());
+    }
+    connection
+        .execute("ALTER TABLE runs ADD COLUMN project_id TEXT", [])
+        .map_err(|error| {
+            format!("Impossible d’ajouter l’identité projet aux plans locaux : {error}")
+        })?;
+    Ok(())
+}
+
+fn validate_project_binding(
+    connection: &Connection,
+    project_id: &str,
+    project_title: &str,
+) -> Result<(), String> {
+    if project_id.trim().is_empty() || project_id == "desktop-global" {
+        return Err("project_id doit désigner un projet natif existant.".to_owned());
+    }
+    let title: Option<String> = connection
+        .query_row(
+            "SELECT title FROM projects WHERE project_id = ?1 AND archived_at_ms IS NULL",
+            [project_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| format!("Impossible de vérifier le projet du plan : {error}"))?;
+    let Some(title) = title else {
+        return Err(format!(
+            "Le projet natif {project_id} n’existe pas ou est archivé."
+        ));
+    };
+    if title != project_title {
+        return Err(format!(
+            "Le titre du plan ne correspond pas exactement au project_id {project_id}."
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_plan_project_is_active(connection: &Connection, plan: &RunPlan) -> Result<(), String> {
+    let project_id = plan.project_id.as_deref().ok_or_else(|| {
+        format!(
+            "Le plan {} est historique et sans projectId; ouvre-le en lecture seule, puis recrée-le depuis un projet actif pour le reprendre.",
+            plan.run_id
+        )
+    })?;
+    if project_id.trim().is_empty() || project_id == "desktop-global" {
+        return Err("Le projectId du plan est invalide; son exécution est bloquée.".to_owned());
+    }
+    let exists: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE project_id = ?1 AND archived_at_ms IS NULL)",
+            [project_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| format!("Impossible de vérifier le projet du plan : {error}"))?;
+    if !exists {
+        return Err(format!(
+            "Le projet {} lié au plan n’existe plus ou est archivé; son exécution est bloquée.",
+            project_id
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_run_project_consistency(
+    plan: &RunPlan,
+    stored_project_id: Option<&str>,
+) -> Result<(), String> {
+    if plan.project_id.as_deref() != stored_project_id {
+        return Err(format!(
+            "Le projectId du plan {} ne correspond pas à son identité enregistrée; aucune modification n’a été appliquée.",
+            plan.run_id
+        ));
+    }
+    if plan
+        .project_id
+        .as_deref()
+        .is_some_and(|project_id| project_id.trim().is_empty())
+    {
+        return Err(
+            "Le projectId du plan est vide; aucune modification n’a été appliquée.".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+fn unix_time_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or_default()
+}
+
+fn checked_page(offset: usize, limit: usize) -> Result<(i64, i64), String> {
+    if !(1..=100).contains(&limit) {
+        return Err("La limite de page doit être comprise entre 1 et 100.".to_owned());
+    }
+    let offset = i64::try_from(offset)
+        .map_err(|_| "L’offset de page dépasse la plage SQLite.".to_owned())?;
+    let limit = i64::try_from(limit)
+        .map_err(|_| "La limite de page dépasse la plage SQLite.".to_owned())?;
+    Ok((offset, limit))
+}
+
 fn process_is_running(pid: u32) -> Result<bool, String> {
     #[cfg(windows)]
     {
@@ -1778,6 +2485,145 @@ fn process_is_running(pid: u32) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_run_plan(run_id: &str, project_id: Option<&str>, project_title: &str) -> RunPlan {
+        RunPlan {
+            run_id: run_id.to_owned(),
+            project_id: project_id.map(str::to_owned),
+            project_title: project_title.to_owned(),
+            recipe_id: "test-recipe".to_owned(),
+            recipe_version: 1,
+            content_family: "test".to_owned(),
+            production_approach: "test".to_owned(),
+            media_mode: Default::default(),
+            brief: "test".to_owned(),
+            inputs: std::collections::BTreeMap::new(),
+            tasks: Vec::new(),
+            status: "plan_ready".to_owned(),
+            created_at_ms: 1,
+            worker_pid: None,
+        }
+    }
+
+    #[test]
+    fn project_bound_plans_migrate_without_guessing_legacy_project_ids() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-run-project-migration-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let database_path = root
+            .join("TrackContent")
+            .join("Desktop")
+            .join("track-content.db");
+        fs::create_dir_all(database_path.parent().unwrap()).unwrap();
+        let legacy = Connection::open(&database_path).unwrap();
+        legacy
+            .execute_batch(
+                "CREATE TABLE runs (
+                   run_id TEXT PRIMARY KEY,
+                   project_title TEXT NOT NULL,
+                   recipe_id TEXT NOT NULL,
+                   recipe_version INTEGER NOT NULL,
+                   status TEXT NOT NULL,
+                   created_at_ms INTEGER NOT NULL,
+                   worker_pid INTEGER,
+                   plan_json TEXT NOT NULL
+                 );",
+            )
+            .unwrap();
+        let mut legacy_plan = test_run_plan("legacy-run", None, "Projet A");
+        legacy_plan.status = "running_checks".to_owned();
+        let legacy_json = serde_json::to_string(&legacy_plan).unwrap();
+        legacy.execute(
+            "INSERT INTO runs(run_id,project_title,recipe_id,recipe_version,status,created_at_ms,worker_pid,plan_json)
+             VALUES(?1,?2,?3,?4,?5,?6,NULL,?7)",
+            params![legacy_plan.run_id, legacy_plan.project_title, legacy_plan.recipe_id, legacy_plan.recipe_version, legacy_plan.status, legacy_plan.created_at_ms, legacy_json],
+        ).unwrap();
+        let mut legacy_ready_plan = test_run_plan("legacy-ready-run", None, "Projet A");
+        legacy_ready_plan.created_at_ms = 2;
+        let legacy_ready_json = serde_json::to_string(&legacy_ready_plan).unwrap();
+        legacy.execute(
+            "INSERT INTO runs(run_id,project_title,recipe_id,recipe_version,status,created_at_ms,worker_pid,plan_json)
+             VALUES(?1,?2,?3,?4,?5,?6,NULL,?7)",
+            params![legacy_ready_plan.run_id, legacy_ready_plan.project_title, legacy_ready_plan.recipe_id, legacy_ready_plan.recipe_version, legacy_ready_plan.status, legacy_ready_plan.created_at_ms, legacy_ready_json],
+        ).unwrap();
+        drop(legacy);
+
+        let mut database = Database::open_at(&root).unwrap();
+        let version: i64 = database
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 4);
+        let historical = database.load_plan("legacy-run").unwrap();
+        assert_eq!(historical.project_id, None);
+        assert!(
+            database
+                .claim_run("legacy-run", std::process::id())
+                .unwrap_err()
+                .contains("déjà en cours")
+        );
+        let legacy_ready = database.load_plan("legacy-ready-run").unwrap();
+        assert_eq!(legacy_ready.project_id, None);
+        assert!(
+            database
+                .claim_run("legacy-ready-run", std::process::id())
+                .unwrap_err()
+                .contains("sans projectId")
+        );
+        assert_eq!(
+            database.load_plan("legacy-ready-run").unwrap().status,
+            "plan_ready"
+        );
+        let history = database.recent_runs().unwrap();
+        assert_eq!(history.len(), 2);
+        assert!(history.iter().all(|run| run.project_id.is_none()));
+        assert_eq!(database.recover_interrupted().unwrap(), 0);
+        assert_eq!(
+            database.load_plan("legacy-run").unwrap().status,
+            "running_checks"
+        );
+        let new_unbound_plan = test_run_plan("new-unbound-run", None, "Projet A");
+        assert!(
+            database
+                .save_plan(&new_unbound_plan)
+                .unwrap_err()
+                .contains("project_id est obligatoire")
+        );
+
+        database.connection.execute(
+            "INSERT INTO projects(project_id,title,created_at_ms,updated_at_ms) VALUES('project-a','Projet A',1,1)",
+            [],
+        ).unwrap();
+        let invalid_title = test_run_plan("invalid-title-run", Some("project-a"), "Projet A bis");
+        assert!(
+            database
+                .save_plan(&invalid_title)
+                .unwrap_err()
+                .contains("exactement")
+        );
+        let mut bound_plan = test_run_plan("bound-run", Some("project-a"), "Projet A");
+        bound_plan.created_at_ms = 3;
+        database.save_plan(&bound_plan).unwrap();
+        database.validate_plan_project(&bound_plan).unwrap();
+        let saved = database.load_plan("bound-run").unwrap();
+        assert_eq!(saved.project_id.as_deref(), Some("project-a"));
+        assert_eq!(
+            database.recent_runs().unwrap()[0].project_id.as_deref(),
+            Some("project-a")
+        );
+
+        let mut reassigned = bound_plan;
+        reassigned.project_id = Some("another-project".to_owned());
+        assert!(
+            database
+                .save_progress(&reassigned)
+                .unwrap_err()
+                .contains("ne correspond pas")
+        );
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn copies_prototype_database_to_desktop_and_keeps_source() {

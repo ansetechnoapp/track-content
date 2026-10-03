@@ -25,7 +25,7 @@ Git marque les 16 fichiers `tmp_*` comme déchets, mais l’origine exacte de le
 
 Après le passage de la session aux permissions gérées `workspace-write`, les 33 dossiers extraits identifiés ont été supprimés en une seule opération PowerShell avec une liste fixe de parents, contrôle préalable de chaque ZIP frère, vérification que les cibles restaient sous `native/track-content-desktop`, et `Remove-Item -LiteralPath ... -Recurse -Force`. Les 33 ZIP ont été préservés. Le volume C: affichait 40,16 Gio libres avant cette opération, puis 79,07 Gio à sa fin, soit 38,91 Gio récupérés pendant la suppression des extractions.
 
-Les 16 fichiers `tmp_obj_*` / `tmp_pack_*` signalés par Git ont ensuite été revérifiés: 117 807 831 octets, aucun processus Git actif. Comme `.git` était en lecture seule dans le profil de permissions, la suppression a été soumise à l’approbation d’accès hors sandbox; après autorisation, les 16 fichiers ont été retirés. `git count-objects -vH` confirme ensuite `garbage: 0` et `size-garbage: 0 bytes`. Aucun commit, objet atteignable via reflog, pack Git, runtime, cache Cargo, paquet r36–r40, projet CapCut ou média utilisateur n’a été supprimé.
+Les 16 fichiers `tmp_obj_*` / `tmp_pack_*` signalés par Git ont ensuite été revérifiés: 117 807 831 octets, aucun processus Git actif. Comme `.git` était en lecture seule dans le profil de permissions, la suppression a été soumise à l’approbation d’accès hors sandbox; après autorisation, les 16 fichiers ont été retirés. `git count-objects -vH` confirme ensuite `garbage: 0` et `size-garbage: 0 bytes`. Pendant cette première phase, aucun commit, objet atteignable via reflog, pack Git, runtime, cache Cargo, paquet r36–r40, projet CapCut ou média utilisateur n’a été supprimé.
 
 ## Prévention
 
@@ -51,7 +51,7 @@ Les opérations dans `.git` exigeaient une autorisation distincte parce que ce r
 
 ## Validation
 
-- 33 paires de chemins ont été validées sous le répertoire de sortie `native/track-content-desktop`; après suppression, 0 dossier extrait ciblé subsiste et les 33 ZIP restent présents. Les archives r36–r40 sont exclues et préservées.
+- 33 paires de chemins ont été validées sous le répertoire de sortie `native/track-content-desktop`; après suppression, 0 dossier extrait ciblé subsiste et les 33 ZIP restent présents. Lors de cette première phase, les archives r36–r40 ont été exclues et préservées.
 - La lecture des tables centrales a compté 1 570 710 entrées et 58,68 Gio de longueurs de fichiers.
 - Cinq CRC ont réussi; les 28 autres ZIP ciblés disposent de validations historiques documentées.
 - `git count-objects -vH` après suppression rapporte 0 déchet Git; les 16 chemins temporaires sont absents.
@@ -96,4 +96,38 @@ Les deux caches Cargo totalisaient 7 106 875 058 octets (environ 6,62 Gio); les 
 
 ### Limites / risques
 
-Le prochain build natif devra recréer les caches Cargo supprimés. Les contenus de `dist`, `dist-native-*`, `runtime*`, les versions distribuées, `work`, `node_modules`, les environnements virtuels, les bases, les médias et les projets CapCut ont été conservés. Ces ensembles expliquent encore une part importante de l’espace occupé et n’ont pas été retirés sans preuve qu’ils étaient des doublons jetables.
+Le prochain build natif devra recréer les caches Cargo supprimés. Lors de cette seconde phase, les contenus de `dist`, `dist-native-*`, `runtime*`, les versions distribuées, `work`, `node_modules`, les environnements virtuels, les bases, les médias et les projets CapCut ont été conservés. Ces ensembles expliquaient encore une part importante de l’espace occupé.
+
+## Complément — suppression des anciennes versions Desktop (3 octobre 2026)
+
+### Contexte
+
+L’utilisateur a explicitement demandé de supprimer les anciennes versions `dist-native-*`.
+
+### Symptôme observé
+
+Sous `native/track-content-desktop`, 40 dossiers `dist-native-*` antérieurs à r39 totalisaient 40 509 083 321 octets logiques (37,727 Gio). Les noms couvraient les snapshots de fonctionnalité non numérotés, r5–r35 et r36–r38. `git ls-files` n’a trouvé aucun fichier suivi sous ces chemins. Le README identifie r39 comme la version installée et r40 comme le paquet le plus récent.
+
+### Cause confirmée
+
+Les snapshots de versions successives, y compris plusieurs répertoires extraits contenant près de 48 000 fichiers chacun, s’étaient accumulés avec leurs archives. Ils n’étaient pas nécessaires pour la version installée r39 ni pour le paquet courant r40.
+
+### Résolution
+
+Suppression des 40 dossiers `dist-native-*` antérieurs à r39, y compris les snapshots r36, r37 et r38, à la suite de la demande explicite. Conservation de `dist-native-20261002-r39` et `dist-native-20261003-sites-r40`, avec leurs ZIP.
+
+### Prévention
+
+Après validation d’une nouvelle version Desktop, conserver le paquet installé ou de référence et le paquet le plus récent; purger les snapshots `dist-native-*` antérieurs lorsque l’utilisateur demande le nettoyage, sans toucher aux sources, à `dist/` ni aux autres données du projet.
+
+### Validation
+
+- Le listing final ne contient que `dist-native-20261002-r39` et `dist-native-20261003-sites-r40`; les deux archives correspondantes sont présentes.
+- L’espace libre C: est passé de 95 037 145 088 à 129 973 866 496 octets, soit +34 936 721 408 octets (environ 32,54 Gio) mesurés. Les dossiers supprimés totalisaient 37,727 Gio logiques; l’espace rendu au volume est inférieur, sans autre cause isolée.
+- Un relevé ultérieur après vérification indiquait 129 281 826 816 octets libres (environ 120,40 Gio), soit 692 039 680 octets de moins que la mesure immédiatement après suppression; la cause de cette variation n’a pas été isolée.
+- `git ls-files` ne trouve aucun contenu suivi sous `dist-native-*`; le statut Git ne montre aucune suppression de code source.
+- Une commande de vérification en lecture seule a d’abord échoué avec `ParserError` car un pipeline PowerShell suivait directement une boucle `foreach`; la requête a été réécrite en affectant d’abord les lignes à `$rows`. Cette tentative n’a lancé aucune suppression.
+
+### Limites / risques
+
+Les paquets historiques supprimés ne sont plus disponibles comme artefacts locaux. Les rapports de validation restent dans la documentation et la mémoire du projet; r39 et r40 restent disponibles.

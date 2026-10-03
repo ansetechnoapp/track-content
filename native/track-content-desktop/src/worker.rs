@@ -14,6 +14,7 @@ const MAX_DATA_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_MEDIA_FILES: usize = 1000;
 
 pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
+    Database::open()?.validate_plan_project(&plan)?;
     let Some(resources) = local_resource_request(&plan)? else {
         return execute_local_checks_inner(plan);
     };
@@ -22,12 +23,17 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
     let install_root = distribution_root(&executable)?;
     let supervisor = install_root.join("native/track-content-desktop/resource-supervisor.mjs");
     if !supervisor.is_file() {
-        return Err(format!("Le superviseur de ressources partagé est introuvable : {}", supervisor.display()));
+        return Err(format!(
+            "Le superviseur de ressources partagé est introuvable : {}",
+            supervisor.display()
+        ));
     }
     let node_executable = node_executable(&install_root, cfg!(debug_assertions))?;
     let desktop_data = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
-        .ok_or_else(|| "LOCALAPPDATA est absent; le scheduler Desktop ne peut pas être résolu.".to_owned())?
+        .ok_or_else(|| {
+            "LOCALAPPDATA est absent; le scheduler Desktop ne peut pas être résolu.".to_owned()
+        })?
         .join("TrackContent/Desktop");
     let mut command = Command::new(&node_executable);
     command
@@ -40,7 +46,10 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
         .arg(resources.memory_mib.to_string())
         .args(["--cpu-threads"])
         .arg(resources.cpu_threads.to_string());
-    if let Some(runtime_dir) = node_executable.parent().filter(|_| node_executable.is_file()) {
+    if let Some(runtime_dir) = node_executable
+        .parent()
+        .filter(|_| node_executable.is_file())
+    {
         let existing_path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![runtime_dir.to_path_buf()];
         paths.extend(std::env::split_paths(&existing_path));
@@ -56,11 +65,22 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .map_err(|error| format!("Impossible de lancer Node.js pour demander un bail au scheduler partagé : {error}"))?;
+        .map_err(|error| {
+            format!(
+                "Impossible de lancer Node.js pour demander un bail au scheduler partagé : {error}"
+            )
+        })?;
     if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr).trim().chars().take(1000).collect::<String>();
+        let detail = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .chars()
+            .take(1000)
+            .collect::<String>();
         return Err(if detail.is_empty() {
-            format!("Le worker natif supervisé s’est terminé avec le code {}.", output.status)
+            format!(
+                "Le worker natif supervisé s’est terminé avec le code {}.",
+                output.status
+            )
         } else {
             detail
         });
@@ -75,6 +95,7 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
 pub fn execute_checks_with_inherited_lease(run_id: &str) -> Result<RunPlan, String> {
     let database = Database::open()?;
     let plan = database.load_plan(run_id)?;
+    database.validate_plan_project(&plan)?;
     let resources = local_resource_request(&plan)?;
     if let Some(resources) = resources {
         verify_inherited_lease(&resources)?;
@@ -95,7 +116,9 @@ fn local_resource_request(plan: &RunPlan) -> Result<Option<LocalResourceRequest>
     let mut locks = std::collections::BTreeSet::new();
     let mut has_local_operation = false;
     for task in &plan.tasks {
-        if task.local_operation.is_none() { continue; }
+        if task.local_operation.is_none() {
+            continue;
+        }
         has_local_operation = true;
         let estimate = task.resource_estimate.as_ref().ok_or_else(|| format!(
             "La tâche locale {} n’a pas d’estimation de ressources; recrée le plan avec une recette v2.", task.id
@@ -104,24 +127,40 @@ fn local_resource_request(plan: &RunPlan) -> Result<Option<LocalResourceRequest>
         cpu_threads = cpu_threads.max(estimate.cpu_threads);
         locks.extend(task.resource_locks.iter().cloned());
     }
-    if !has_local_operation { return Ok(None); }
+    if !has_local_operation {
+        return Ok(None);
+    }
     if memory_mib == 0 || cpu_threads == 0 {
         return Err("Le plan local déclare un budget RAM/CPU nul.".to_owned());
     }
-    Ok(Some(LocalResourceRequest { memory_mib, cpu_threads, locks: locks.into_iter().collect() }))
+    Ok(Some(LocalResourceRequest {
+        memory_mib,
+        cpu_threads,
+        locks: locks.into_iter().collect(),
+    }))
 }
 
 fn verify_inherited_lease(request: &LocalResourceRequest) -> Result<(), String> {
-    let encoded = std::env::var("TRACK_CONTENT_RESOURCE_LEASE")
-        .map_err(|_| "Exécution refusée : le worker natif doit hériter d’un bail du scheduler partagé.".to_owned())?;
+    let encoded = std::env::var("TRACK_CONTENT_RESOURCE_LEASE").map_err(|_| {
+        "Exécution refusée : le worker natif doit hériter d’un bail du scheduler partagé."
+            .to_owned()
+    })?;
     let lease: Value = serde_json::from_str(&encoded)
         .map_err(|_| "Le bail de ressources hérité n’est pas un JSON valide.".to_owned())?;
-    let lease_id = lease.get("id").and_then(Value::as_str)
+    let lease_id = lease
+        .get("id")
+        .and_then(Value::as_str)
         .ok_or_else(|| "Le bail de ressources hérité ne contient pas d’identifiant.".to_owned())?;
-    if lease_id.len() != 36 || !lease_id.chars().all(|character| character.is_ascii_hexdigit() || character == '-') {
+    if lease_id.len() != 36
+        || !lease_id
+            .chars()
+            .all(|character| character.is_ascii_hexdigit() || character == '-')
+    {
         return Err("Le bail de ressources hérité ne contient pas d’identifiant.".to_owned());
     }
-    let resources = lease.get("resources").ok_or_else(|| "Le bail hérité ne contient aucun budget.".to_owned())?;
+    let resources = lease
+        .get("resources")
+        .ok_or_else(|| "Le bail hérité ne contient aucun budget.".to_owned())?;
     validate_lease_budget(resources, request)?;
 
     let executable = std::env::current_exe()
@@ -131,19 +170,31 @@ fn verify_inherited_lease(request: &LocalResourceRequest) -> Result<(), String> 
         .map_err(|error| format!("Impossible de résoudre le dossier du scheduler : {error}"))?;
     let scheduler_override = std::env::var_os("TRACK_RESOURCE_SCHEDULER_DIR").map(PathBuf::from);
     let desktop_data = std::env::var_os("TRACK_CONTENT_DESKTOP_DATA_DIR").map(PathBuf::from);
-    let lease_path = resource_scheduler_root(&distribution, &working_directory, scheduler_override.as_deref(), desktop_data.as_deref())
-        .join("leases")
-        .join(format!("{lease_id}.json"));
+    let lease_path = resource_scheduler_root(
+        &distribution,
+        &working_directory,
+        scheduler_override.as_deref(),
+        desktop_data.as_deref(),
+    )
+    .join("leases")
+    .join(format!("{lease_id}.json"));
     let started = Instant::now();
     loop {
-        let persisted = fs::read(&lease_path).ok()
+        let persisted = fs::read(&lease_path)
+            .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
         if let Some(persisted) = persisted {
             let same_lease = persisted.get("id").and_then(Value::as_str) == Some(lease_id);
-            let own_pid = persisted.get("pids").and_then(Value::as_array)
-                .is_some_and(|pids| pids.iter().any(|pid| pid.as_u64() == Some(u64::from(std::process::id()))));
+            let own_pid = persisted
+                .get("pids")
+                .and_then(Value::as_array)
+                .is_some_and(|pids| {
+                    pids.iter()
+                        .any(|pid| pid.as_u64() == Some(u64::from(std::process::id())))
+                });
             if same_lease && own_pid {
-                let persisted_resources = persisted.get("resources")
+                let persisted_resources = persisted
+                    .get("resources")
                     .ok_or_else(|| "Le bail enregistré ne contient aucun budget.".to_owned())?;
                 return validate_lease_budget(persisted_resources, request);
             }
@@ -156,7 +207,12 @@ fn verify_inherited_lease(request: &LocalResourceRequest) -> Result<(), String> 
 }
 
 /// Same precedence and relative-path resolution as tools/resource-scheduler.mjs.
-fn resource_scheduler_root(distribution: &Path, cwd: &Path, explicit: Option<&Path>, data: Option<&Path>) -> PathBuf {
+fn resource_scheduler_root(
+    distribution: &Path,
+    cwd: &Path,
+    explicit: Option<&Path>,
+    data: Option<&Path>,
+) -> PathBuf {
     let chosen = if let Some(path) = explicit.filter(|path| !path.as_os_str().is_empty()) {
         path.to_path_buf()
     } else if let Some(path) = data.filter(|path| !path.as_os_str().is_empty()) {
@@ -164,7 +220,11 @@ fn resource_scheduler_root(distribution: &Path, cwd: &Path, explicit: Option<&Pa
     } else {
         distribution.join("work/resource-scheduler")
     };
-    if chosen.is_absolute() { chosen } else { cwd.join(chosen) }
+    if chosen.is_absolute() {
+        chosen
+    } else {
+        cwd.join(chosen)
+    }
 }
 
 /// Locate the same resource-scheduler layout in development and in a user install.
@@ -173,7 +233,9 @@ fn resource_scheduler_root(distribution: &Path, cwd: &Path, explicit: Option<&Pa
 fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
     for candidate in executable.ancestors() {
         if candidate.join("tools/resource-scheduler.mjs").is_file()
-            && candidate.join("native/track-content-desktop/resource-supervisor.mjs").is_file()
+            && candidate
+                .join("native/track-content-desktop/resource-supervisor.mjs")
+                .is_file()
         {
             return Ok(candidate.to_path_buf());
         }
@@ -186,8 +248,12 @@ fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
 
 fn node_executable(root: &Path, allow_path_fallback: bool) -> Result<PathBuf, String> {
     let bundled = root.join("runtime/node.exe");
-    if bundled.is_file() { return Ok(bundled); }
-    if allow_path_fallback { return Ok(PathBuf::from("node")); }
+    if bundled.is_file() {
+        return Ok(bundled);
+    }
+    if allow_path_fallback {
+        return Ok(PathBuf::from("node"));
+    }
     Err(format!(
         "Runtime Desktop incomplet : Node.js embarqué absent de {}.",
         bundled.display()
@@ -195,18 +261,32 @@ fn node_executable(root: &Path, allow_path_fallback: bool) -> Result<PathBuf, St
 }
 
 fn validate_lease_budget(resources: &Value, request: &LocalResourceRequest) -> Result<(), String> {
-    let memory_mib = resources.get("memoryMiB").and_then(Value::as_u64).unwrap_or_default();
-    let cpu_threads = resources.get("cpuThreads").and_then(Value::as_u64).unwrap_or_default();
-    let granted_locks: std::collections::HashSet<&str> = resources.get("locks")
+    let memory_mib = resources
+        .get("memoryMiB")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    let cpu_threads = resources
+        .get("cpuThreads")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    let granted_locks: std::collections::HashSet<&str> = resources
+        .get("locks")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    if memory_mib < u64::from(request.memory_mib) || cpu_threads < u64::from(request.cpu_threads)
-        || request.locks.iter().any(|lock| !granted_locks.contains(lock.as_str()))
+    if memory_mib < u64::from(request.memory_mib)
+        || cpu_threads < u64::from(request.cpu_threads)
+        || request
+            .locks
+            .iter()
+            .any(|lock| !granted_locks.contains(lock.as_str()))
     {
-        return Err("Le bail hérité est inférieur au budget ou aux verrous requis par cette recette.".to_owned());
+        return Err(
+            "Le bail hérité est inférieur au budget ou aux verrous requis par cette recette."
+                .to_owned(),
+        );
     }
     Ok(())
 }
@@ -226,13 +306,26 @@ fn execute_local_checks_inner(plan: RunPlan) -> Result<RunPlan, String> {
                 continue;
             }
             let dependencies_ready = plan.tasks[index].depends_on.iter().all(|dependency| {
-                plan.tasks.iter().find(|task| task.id == *dependency).is_some_and(|task| task.status == "completed")
+                plan.tasks
+                    .iter()
+                    .find(|task| task.id == *dependency)
+                    .is_some_and(|task| task.status == "completed")
             });
             if !dependencies_ready {
                 let dependency_failed = plan.tasks[index].depends_on.iter().any(|dependency| {
-                    plan.tasks.iter().find(|task| task.id == *dependency).is_some_and(|task| task.status == "failed" || task.status == "blocked_dependency")
+                    plan.tasks
+                        .iter()
+                        .find(|task| task.id == *dependency)
+                        .is_some_and(|task| {
+                            task.status == "failed" || task.status == "blocked_dependency"
+                        })
                 });
-                plan.tasks[index].status = if dependency_failed { "blocked_dependency" } else { "waiting_dependencies" }.to_owned();
+                plan.tasks[index].status = if dependency_failed {
+                    "blocked_dependency"
+                } else {
+                    "waiting_dependencies"
+                }
+                .to_owned();
                 plan.tasks[index].error = Some(if dependency_failed {
                     "Une étape précédente a échoué; cette opération est bloquée.".to_owned()
                 } else {
@@ -264,14 +357,27 @@ fn execute_local_checks_inner(plan: RunPlan) -> Result<RunPlan, String> {
                 }
             }
             plan.tasks[index].finished_at_ms = Some(timestamp_ms());
-            plan.tasks[index].duration_ms = Some(operation_started.elapsed().as_millis().min(u64::MAX as u128) as u64);
+            plan.tasks[index].duration_ms = Some(
+                operation_started
+                    .elapsed()
+                    .as_millis()
+                    .min(u64::MAX as u128) as u64,
+            );
             database.save_progress(&plan)?;
         } else {
             let dependencies_ready = plan.tasks[index].depends_on.iter().all(|dependency| {
-                plan.tasks.iter().find(|task| task.id == *dependency).is_some_and(|task| task.status == "completed")
+                plan.tasks
+                    .iter()
+                    .find(|task| task.id == *dependency)
+                    .is_some_and(|task| task.status == "completed")
             });
             let dependency_failed = plan.tasks[index].depends_on.iter().any(|dependency| {
-                plan.tasks.iter().find(|task| task.id == *dependency).is_some_and(|task| task.status == "failed" || task.status == "blocked_dependency")
+                plan.tasks
+                    .iter()
+                    .find(|task| task.id == *dependency)
+                    .is_some_and(|task| {
+                        task.status == "failed" || task.status == "blocked_dependency"
+                    })
             });
             plan.tasks[index].status = if dependency_failed {
                 "blocked_dependency".to_owned()
@@ -281,7 +387,9 @@ fn execute_local_checks_inner(plan: RunPlan) -> Result<RunPlan, String> {
                 match plan.tasks[index].executor {
                     crate::domain::ExecutorKind::AgentPlan => "awaiting_agent".to_owned(),
                     crate::domain::ExecutorKind::HumanReview => "awaiting_review".to_owned(),
-                    crate::domain::ExecutorKind::ReadOnlyTool => "unsupported_local_task".to_owned(),
+                    crate::domain::ExecutorKind::ReadOnlyTool => {
+                        "unsupported_local_task".to_owned()
+                    }
                 }
             };
         }
@@ -313,7 +421,11 @@ fn run_operation(plan: &RunPlan, operation: LocalOperation) -> Result<String, St
             probe_media(&path)
         }
         LocalOperation::InventoryMedia => {
-            let key = if plan.recipe_id == "hybrid" { "existing_media" } else { "source_media" };
+            let key = if plan.recipe_id == "hybrid" {
+                "existing_media"
+            } else {
+                "source_media"
+            };
             let path = input_path(plan, key)?;
             inventory_media(&path)
         }
@@ -325,10 +437,16 @@ fn run_operation(plan: &RunPlan, operation: LocalOperation) -> Result<String, St
 }
 
 fn input_path(plan: &RunPlan, key: &str) -> Result<PathBuf, String> {
-    let raw = plan.inputs.get(key).ok_or_else(|| format!("L’entrée locale « {key} » manque dans ce plan."))?;
+    let raw = plan
+        .inputs
+        .get(key)
+        .ok_or_else(|| format!("L’entrée locale « {key} » manque dans ce plan."))?;
     let path = PathBuf::from(raw);
     if !path.exists() {
-        return Err(format!("La source indiquée n’existe plus : {}", path.display()));
+        return Err(format!(
+            "La source indiquée n’existe plus : {}",
+            path.display()
+        ));
     }
     Ok(path)
 }
@@ -349,8 +467,14 @@ pub struct MediaProbe {
 
 /// Bounded, read-only media inspection shared by the local worker and native modules.
 pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, String> {
-    let metadata = fs::metadata(path).map_err(|error| format!("Impossible de lire {} : {error}", path.display()))?;
-    if !metadata.is_file() { return Err(format!("La source n’est pas un fichier : {}", path.display())); }
+    let metadata = fs::metadata(path)
+        .map_err(|error| format!("Impossible de lire {} : {error}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "La source n’est pas un fichier : {}",
+            path.display()
+        ));
+    }
     let mut child = Command::new("ffprobe")
         .args(["-v", "error", "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate", "-of", "json"])
         .arg(path)
@@ -360,8 +484,14 @@ pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, String> {
         .spawn()
         .map_err(|error| format!("Impossible de lancer FFprobe (vérifie qu’il est installé et accessible) : {error}"))?;
 
-    let stdout = child.stdout.take().ok_or_else(|| "FFprobe n’a pas fourni sa sortie JSON.".to_owned())?;
-    let stderr = child.stderr.take().ok_or_else(|| "FFprobe n’a pas fourni son journal d’erreur.".to_owned())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "FFprobe n’a pas fourni sa sortie JSON.".to_owned())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "FFprobe n’a pas fourni son journal d’erreur.".to_owned())?;
     let stdout_reader = thread::spawn(move || read_bounded(stdout, MAX_FFPROBE_OUTPUT));
     let stderr_reader = thread::spawn(move || read_bounded(stderr, 32 * 1024));
 
@@ -383,36 +513,96 @@ pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, String> {
             let _ = child.wait();
             let _ = stdout_reader.join();
             let _ = stderr_reader.join();
-            return Err("FFprobe a dépassé la limite de 30 secondes; le processus a été arrêté.".to_owned());
+            return Err(
+                "FFprobe a dépassé la limite de 30 secondes; le processus a été arrêté.".to_owned(),
+            );
         }
         thread::sleep(Duration::from_millis(50));
     };
-    let (stdout, stdout_truncated) = stdout_reader.join().map_err(|_| "Lecture de la sortie FFprobe interrompue.".to_owned())?;
-    let (stderr, _) = stderr_reader.join().map_err(|_| "Lecture du journal FFprobe interrompue.".to_owned())?;
+    let (stdout, stdout_truncated) = stdout_reader
+        .join()
+        .map_err(|_| "Lecture de la sortie FFprobe interrompue.".to_owned())?;
+    let (stderr, _) = stderr_reader
+        .join()
+        .map_err(|_| "Lecture du journal FFprobe interrompue.".to_owned())?;
     if stdout_truncated {
         return Err("La sortie FFprobe dépasse la limite de sécurité de 1 Mio.".to_owned());
     }
     if !status.success() {
-        let detail = String::from_utf8_lossy(&stderr).trim().chars().take(500).collect::<String>();
-        return Err(if detail.is_empty() { format!("FFprobe s’est terminé avec le code {status}.") } else { format!("FFprobe : {detail}") });
+        let detail = String::from_utf8_lossy(&stderr)
+            .trim()
+            .chars()
+            .take(500)
+            .collect::<String>();
+        return Err(if detail.is_empty() {
+            format!("FFprobe s’est terminé avec le code {status}.")
+        } else {
+            format!("FFprobe : {detail}")
+        });
     }
 
-    let value: Value = serde_json::from_slice(&stdout).map_err(|error| format!("La sortie JSON FFprobe est invalide : {error}"))?;
+    let value: Value = serde_json::from_slice(&stdout)
+        .map_err(|error| format!("La sortie JSON FFprobe est invalide : {error}"))?;
     let format = value.get("format").and_then(Value::as_object);
-    let duration_seconds = format.and_then(|object| object.get("duration")).and_then(|value| value.as_str().and_then(|s| s.parse().ok()).or_else(|| value.as_f64()));
-    let container = format.and_then(|object| object.get("format_name")).and_then(Value::as_str).map(str::to_owned);
-    let streams = value.get("streams").and_then(Value::as_array).ok_or_else(|| "FFprobe n’a trouvé aucune piste exploitable.".to_owned())?;
-    let video = streams.iter().find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("video"));
-    let audio_codecs = streams.iter().filter(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("audio"))
-        .filter_map(|stream| stream.get("codec_name").and_then(Value::as_str).map(str::to_owned)).collect::<Vec<_>>();
+    let duration_seconds = format
+        .and_then(|object| object.get("duration"))
+        .and_then(|value| {
+            value
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .or_else(|| value.as_f64())
+        });
+    let container = format
+        .and_then(|object| object.get("format_name"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let streams = value
+        .get("streams")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "FFprobe n’a trouvé aucune piste exploitable.".to_owned())?;
+    let video = streams
+        .iter()
+        .find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("video"));
+    let audio_codecs = streams
+        .iter()
+        .filter(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("audio"))
+        .filter_map(|stream| {
+            stream
+                .get("codec_name")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect::<Vec<_>>();
     Ok(MediaProbe {
-        duration_seconds: duration_seconds.filter(|value| value.is_finite() && *value > 0.0), container,
-        width: video.and_then(|stream| stream.get("width").and_then(Value::as_u64)).and_then(|value| u32::try_from(value).ok()),
-        height: video.and_then(|stream| stream.get("height").and_then(Value::as_u64)).and_then(|value| u32::try_from(value).ok()),
-        frame_rate: video.and_then(|stream| stream.get("avg_frame_rate").and_then(Value::as_str).and_then(parse_frame_rate)
-            .or_else(|| stream.get("r_frame_rate").and_then(Value::as_str).and_then(parse_frame_rate))),
-        video_codec: video.and_then(|stream| stream.get("codec_name").and_then(Value::as_str).map(str::to_owned)),
-        has_video: video.is_some(), has_audio: !audio_codecs.is_empty(), audio_codecs,
+        duration_seconds: duration_seconds.filter(|value| value.is_finite() && *value > 0.0),
+        container,
+        width: video
+            .and_then(|stream| stream.get("width").and_then(Value::as_u64))
+            .and_then(|value| u32::try_from(value).ok()),
+        height: video
+            .and_then(|stream| stream.get("height").and_then(Value::as_u64))
+            .and_then(|value| u32::try_from(value).ok()),
+        frame_rate: video.and_then(|stream| {
+            stream
+                .get("avg_frame_rate")
+                .and_then(Value::as_str)
+                .and_then(parse_frame_rate)
+                .or_else(|| {
+                    stream
+                        .get("r_frame_rate")
+                        .and_then(Value::as_str)
+                        .and_then(parse_frame_rate)
+                })
+        }),
+        video_codec: video.and_then(|stream| {
+            stream
+                .get("codec_name")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        }),
+        has_video: video.is_some(),
+        has_audio: !audio_codecs.is_empty(),
+        audio_codecs,
     })
 }
 
@@ -427,13 +617,33 @@ fn parse_frame_rate(value: &str) -> Option<f64> {
 fn probe_media(path: &Path) -> Result<String, String> {
     let probe = inspect_media_file(path)?;
     let container = probe.container.as_deref().unwrap_or("inconnu");
-    let duration = probe.duration_seconds.map(|value| format!("{value:.3}")).unwrap_or_else(|| "inconnue".to_owned());
+    let duration = probe
+        .duration_seconds
+        .map(|value| format!("{value:.3}"))
+        .unwrap_or_else(|| "inconnue".to_owned());
     let mut streams = Vec::new();
     if let Some(codec) = probe.video_codec.as_deref() {
-        streams.push(format!("vidéo: {codec}{}", match (probe.width, probe.height) { (Some(w), Some(h)) => format!(", {w}×{h}"), _ => String::new() }));
+        streams.push(format!(
+            "vidéo: {codec}{}",
+            match (probe.width, probe.height) {
+                (Some(w), Some(h)) => format!(", {w}×{h}"),
+                _ => String::new(),
+            }
+        ));
     }
-    streams.extend(probe.audio_codecs.iter().map(|codec| format!("audio: {codec}")));
-    Ok(format!("{} · conteneur {container} · durée {duration} s · {}", path.file_name().and_then(|name| name.to_str()).unwrap_or("média"), streams.join("; ")))
+    streams.extend(
+        probe
+            .audio_codecs
+            .iter()
+            .map(|codec| format!("audio: {codec}")),
+    );
+    Ok(format!(
+        "{} · conteneur {container} · durée {duration} s · {}",
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("média"),
+        streams.join("; ")
+    ))
 }
 
 fn read_bounded<R: Read>(mut reader: R, limit: usize) -> (Vec<u8>, bool) {
@@ -458,13 +668,23 @@ fn inventory_media(root: &Path) -> Result<String, String> {
     let root_metadata = fs::symlink_metadata(root)
         .map_err(|error| format!("Impossible de lire {} : {error}", root.display()))?;
     if root_metadata.file_type().is_symlink() {
-        return Err("La source racine est un lien symbolique; sélectionne le fichier ou dossier réel.".to_owned());
+        return Err(
+            "La source racine est un lien symbolique; sélectionne le fichier ou dossier réel."
+                .to_owned(),
+        );
     }
     if root_metadata.is_file() {
         let mut names = Vec::new();
         let count = usize::from(is_media_file(root));
         let bytes = if count == 1 { root_metadata.len() } else { 0 };
-        if count == 1 { names.push(root.file_name().and_then(|name| name.to_str()).unwrap_or("(nom non UTF-8)").to_owned()); }
+        if count == 1 {
+            names.push(
+                root.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("(nom non UTF-8)")
+                    .to_owned(),
+            );
+        }
         return Ok(inventory_summary(count, bytes, &names, false));
     }
     if !root_metadata.is_dir() {
@@ -478,74 +698,186 @@ fn inventory_media(root: &Path) -> Result<String, String> {
     let mut visited_entries = 0_usize;
     let mut truncated = false;
     while let Some((directory, depth)) = stack.pop() {
-        if depth > 12 { truncated = true; continue; }
-        let entries = fs::read_dir(&directory).map_err(|error| format!("Impossible de lire {} : {error}", directory.display()))?;
+        if depth > 12 {
+            truncated = true;
+            continue;
+        }
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| format!("Impossible de lire {} : {error}", directory.display()))?;
         for entry in entries {
-            let entry = entry.map_err(|error| format!("Impossible de lire une entrée dans {} : {error}", directory.display()))?;
+            let entry = entry.map_err(|error| {
+                format!(
+                    "Impossible de lire une entrée dans {} : {error}",
+                    directory.display()
+                )
+            })?;
             visited_entries += 1;
-            if visited_entries > 10_000 { truncated = true; break; }
+            if visited_entries > 10_000 {
+                truncated = true;
+                break;
+            }
             let path = entry.path();
-            let metadata = fs::symlink_metadata(&path).map_err(|error| format!("Impossible de lire les métadonnées de {} : {error}", path.display()))?;
-            if metadata.file_type().is_symlink() { continue; }
-            if metadata.is_dir() { stack.push((path, depth + 1)); continue; }
-            if !metadata.is_file() || !is_media_file(&path) { continue; }
+            let metadata = fs::symlink_metadata(&path).map_err(|error| {
+                format!(
+                    "Impossible de lire les métadonnées de {} : {error}",
+                    path.display()
+                )
+            })?;
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            if metadata.is_dir() {
+                stack.push((path, depth + 1));
+                continue;
+            }
+            if !metadata.is_file() || !is_media_file(&path) {
+                continue;
+            }
             media_count += 1;
             total_bytes = total_bytes.saturating_add(metadata.len());
             if names.len() < 10 {
-                names.push(path.file_name().and_then(|name| name.to_str()).unwrap_or("(nom non UTF-8)").to_owned());
+                names.push(
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("(nom non UTF-8)")
+                        .to_owned(),
+                );
             }
-            if media_count >= MAX_MEDIA_FILES { truncated = true; break; }
+            if media_count >= MAX_MEDIA_FILES {
+                truncated = true;
+                break;
+            }
         }
-        if visited_entries > 10_000 || media_count >= MAX_MEDIA_FILES { break; }
+        if visited_entries > 10_000 || media_count >= MAX_MEDIA_FILES {
+            break;
+        }
     }
-    Ok(inventory_summary(media_count, total_bytes, &names, truncated))
+    Ok(inventory_summary(
+        media_count,
+        total_bytes,
+        &names,
+        truncated,
+    ))
 }
 
 fn inventory_summary(count: usize, total_bytes: u64, names: &[String], truncated: bool) -> String {
-    let examples = if names.is_empty() { "aucun média reconnu".to_owned() } else { names.join(", ") };
-    format!("{count} fichier(s) image/vidéo/audio · {} Mio cumulés · exemples : {examples}{}", total_bytes / (1024 * 1024), if truncated { " · inventaire plafonné" } else { "" })
+    let examples = if names.is_empty() {
+        "aucun média reconnu".to_owned()
+    } else {
+        names.join(", ")
+    };
+    format!(
+        "{count} fichier(s) image/vidéo/audio · {} Mio cumulés · exemples : {examples}{}",
+        total_bytes / (1024 * 1024),
+        if truncated {
+            " · inventaire plafonné"
+        } else {
+            ""
+        }
+    )
 }
 
 fn is_media_file(path: &Path) -> bool {
-    let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("").to_ascii_lowercase();
-    matches!(extension.as_str(), "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" | "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "tif" | "tiff")
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        extension.as_str(),
+        "mp4"
+            | "mov"
+            | "mkv"
+            | "webm"
+            | "avi"
+            | "m4v"
+            | "mp3"
+            | "wav"
+            | "m4a"
+            | "aac"
+            | "flac"
+            | "ogg"
+            | "jpg"
+            | "jpeg"
+            | "png"
+            | "webp"
+            | "gif"
+            | "bmp"
+            | "tif"
+            | "tiff"
+    )
 }
 
 fn inspect_data_file(path: &Path) -> Result<String, String> {
-    match path.extension().and_then(|extension| extension.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "json" => inspect_json(path),
         "csv" => inspect_csv(path),
-        extension => Err(format!("Format « .{extension} » non pris en charge; utilise un fichier .json ou .csv.")),
+        extension => Err(format!(
+            "Format « .{extension} » non pris en charge; utilise un fichier .json ou .csv."
+        )),
     }
 }
 
 fn read_small_file(path: &Path) -> Result<Vec<u8>, String> {
-    let metadata = fs::metadata(path).map_err(|error| format!("Impossible de lire les métadonnées de {} : {error}", path.display()))?;
+    let metadata = fs::metadata(path).map_err(|error| {
+        format!(
+            "Impossible de lire les métadonnées de {} : {error}",
+            path.display()
+        )
+    })?;
     if metadata.len() > MAX_DATA_BYTES {
         return Err("Le fichier dépasse la limite d’inspection de 10 Mio.".to_owned());
     }
-    let file = fs::File::open(path).map_err(|error| format!("Impossible d’ouvrir {} : {error}", path.display()))?;
+    let file = fs::File::open(path)
+        .map_err(|error| format!("Impossible d’ouvrir {} : {error}", path.display()))?;
     let mut bytes = Vec::with_capacity(metadata.len().min(MAX_DATA_BYTES) as usize);
-    file.take(MAX_DATA_BYTES + 1).read_to_end(&mut bytes)
+    file.take(MAX_DATA_BYTES + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| format!("Impossible de lire {} : {error}", path.display()))?;
     if bytes.len() as u64 > MAX_DATA_BYTES {
-        return Err("Le fichier a dépassé la limite d’inspection de 10 Mio pendant la lecture.".to_owned());
+        return Err(
+            "Le fichier a dépassé la limite d’inspection de 10 Mio pendant la lecture.".to_owned(),
+        );
     }
     Ok(bytes)
 }
 
 fn inspect_json(path: &Path) -> Result<String, String> {
     let bytes = read_small_file(path)?;
-    let value: Value = serde_json::from_slice(&bytes).map_err(|error| format!("JSON invalide : {error}"))?;
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(|error| format!("JSON invalide : {error}"))?;
     let summary = match &value {
         Value::Array(items) => format!("{} enregistrement(s)", items.len()),
         Value::Object(object) => format!("objet de {} champ(s)", object.len()),
         _ => "valeur JSON scalaire".to_owned(),
     };
-    let fields = value.as_array().and_then(|items| items.first()).and_then(Value::as_object)
+    let fields = value
+        .as_array()
+        .and_then(|items| items.first())
+        .and_then(Value::as_object)
         .or_else(|| value.as_object());
-    let field_names = fields.map(|object| object.keys().take(20).cloned().collect::<Vec<_>>().join(", ")).unwrap_or_else(|| "aucun champ".to_owned());
-    Ok(format!("{} · {summary} · champs : {field_names}", path.file_name().and_then(|name| name.to_str()).unwrap_or("données")))
+    let field_names = fields
+        .map(|object| {
+            object
+                .keys()
+                .take(20)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_else(|| "aucun champ".to_owned());
+    Ok(format!(
+        "{} · {summary} · champs : {field_names}",
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("données")
+    ))
 }
 
 fn inspect_csv(path: &Path) -> Result<String, String> {
@@ -562,36 +894,78 @@ fn inspect_csv(path: &Path) -> Result<String, String> {
         let byte = data[index];
         if in_quotes {
             if byte == b'"' {
-                if data.get(index + 1) == Some(&b'"') { record.push(b'"'); index += 1; }
-                else { in_quotes = false; }
-            } else { record.push(byte); }
+                if data.get(index + 1) == Some(&b'"') {
+                    record.push(b'"');
+                    index += 1;
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                record.push(byte);
+            }
         } else {
             match byte {
-                b'"' if at_field_start => { in_quotes = true; at_field_start = false; }
-                b',' => { record.push(0); at_field_start = true; }
+                b'"' if at_field_start => {
+                    in_quotes = true;
+                    at_field_start = false;
+                }
+                b',' => {
+                    record.push(0);
+                    at_field_start = true;
+                }
                 b'\n' => {
-                    if records == 0 { first_record = std::mem::take(&mut record); }
-                    records += 1; record.clear(); at_field_start = true;
+                    if records == 0 {
+                        first_record = std::mem::take(&mut record);
+                    }
+                    records += 1;
+                    record.clear();
+                    at_field_start = true;
                 }
                 b'\r' if data.get(index + 1) == Some(&b'\n') => {}
                 b'\r' => {
-                    if records == 0 { first_record = std::mem::take(&mut record); }
-                    records += 1; record.clear(); at_field_start = true;
+                    if records == 0 {
+                        first_record = std::mem::take(&mut record);
+                    }
+                    records += 1;
+                    record.clear();
+                    at_field_start = true;
                 }
-                other => { record.push(other); at_field_start = false; }
+                other => {
+                    record.push(other);
+                    at_field_start = false;
+                }
             }
         }
         index += 1;
     }
-    if in_quotes { return Err("CSV invalide : guillemet non fermé.".to_owned()); }
+    if in_quotes {
+        return Err("CSV invalide : guillemet non fermé.".to_owned());
+    }
     if !record.is_empty() || (records == 0 && !data.is_empty()) {
-        if records == 0 { first_record = record.clone(); }
+        if records == 0 {
+            first_record = record.clone();
+        }
         records += 1;
     }
-    let headers = first_record.split(|byte| *byte == 0)
+    let headers = first_record
+        .split(|byte| *byte == 0)
         .map(|field| String::from_utf8_lossy(field).trim().to_owned())
-        .filter(|field| !field.is_empty()).take(20).collect::<Vec<_>>();
-    Ok(format!("{} · {} ligne(s) de données · {} colonne(s) · en-têtes : {}", path.file_name().and_then(|name| name.to_str()).unwrap_or("données"), records.saturating_sub(1), headers.len(), if headers.is_empty() { "aucun".to_owned() } else { headers.join(", ") }))
+        .filter(|field| !field.is_empty())
+        .take(20)
+        .collect::<Vec<_>>();
+    Ok(format!(
+        "{} · {} ligne(s) de données · {} colonne(s) · en-têtes : {}",
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("données"),
+        records.saturating_sub(1),
+        headers.len(),
+        if headers.is_empty() {
+            "aucun".to_owned()
+        } else {
+            headers.join(", ")
+        }
+    ))
 }
 
 #[cfg(test)]
@@ -609,7 +983,10 @@ mod tests {
 
     #[test]
     fn locates_a_packaged_install_without_a_cargo_target_directory() {
-        let root = std::env::temp_dir().join(format!("track-content-install-layout-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!(
+            "track-content-install-layout-{}",
+            uuid::Uuid::new_v4()
+        ));
         let desktop = root.join("native/track-content-desktop");
         fs::create_dir_all(&desktop).unwrap();
         fs::create_dir_all(root.join("tools")).unwrap();
@@ -628,22 +1005,57 @@ mod tests {
         let distribution = base.join("Programs/Track Content Desktop");
         let data = base.join("TrackContent/Desktop");
         let explicit = base.join("custom-scheduler");
-        assert_eq!(resource_scheduler_root(&distribution, &distribution, None, Some(&data)), data.join("resource-scheduler"));
-        assert_eq!(resource_scheduler_root(&distribution, &distribution, Some(&explicit), Some(&data)), explicit);
-        assert_eq!(resource_scheduler_root(&distribution, &distribution, Some(Path::new("relative")), Some(&data)), distribution.join("relative"));
-        assert_eq!(resource_scheduler_root(&distribution, &distribution, Some(Path::new("")), Some(&data)), data.join("resource-scheduler"));
-        assert_eq!(resource_scheduler_root(&distribution, &distribution, None, None), distribution.join("work/resource-scheduler"));
+        assert_eq!(
+            resource_scheduler_root(&distribution, &distribution, None, Some(&data)),
+            data.join("resource-scheduler")
+        );
+        assert_eq!(
+            resource_scheduler_root(&distribution, &distribution, Some(&explicit), Some(&data)),
+            explicit
+        );
+        assert_eq!(
+            resource_scheduler_root(
+                &distribution,
+                &distribution,
+                Some(Path::new("relative")),
+                Some(&data)
+            ),
+            distribution.join("relative")
+        );
+        assert_eq!(
+            resource_scheduler_root(
+                &distribution,
+                &distribution,
+                Some(Path::new("")),
+                Some(&data)
+            ),
+            data.join("resource-scheduler")
+        );
+        assert_eq!(
+            resource_scheduler_root(&distribution, &distribution, None, None),
+            distribution.join("work/resource-scheduler")
+        );
     }
 
     #[test]
     fn release_worker_requires_bundled_node_while_development_can_use_path() {
-        let root = std::env::temp_dir().join(format!("track-content-worker-node-runtime-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!(
+            "track-content-worker-node-runtime-{}",
+            uuid::Uuid::new_v4()
+        ));
         fs::create_dir_all(&root).unwrap();
         assert_eq!(node_executable(&root, true).unwrap(), PathBuf::from("node"));
-        assert!(node_executable(&root, false).unwrap_err().contains("Node.js embarqué absent"));
+        assert!(
+            node_executable(&root, false)
+                .unwrap_err()
+                .contains("Node.js embarqué absent")
+        );
         fs::create_dir_all(root.join("runtime")).unwrap();
         fs::write(root.join("runtime/node.exe"), "test-runtime").unwrap();
-        assert_eq!(node_executable(&root, false).unwrap(), root.join("runtime/node.exe"));
+        assert_eq!(
+            node_executable(&root, false).unwrap(),
+            root.join("runtime/node.exe")
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

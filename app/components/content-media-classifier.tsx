@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   capcutReportToMediaRecords,
   computeProjectClassification,
@@ -37,7 +37,7 @@ type Props = {
   projectTitle: string;
   linkedDraftId: string;
   media: ContentMediaRecord[];
-  onMediaChanged: (media: ContentMediaRecord[]) => void;
+  onMediaChanged: (media: ContentMediaRecord[]) => Promise<void>;
 };
 
 const EXISTING_DETAILS: ExistingSourceDetail[] = ["brut", "reposte", "compilation", "spiral-hypnose", "histoire"];
@@ -68,6 +68,8 @@ function StageBadge({ visible, label }: { visible: boolean; label: string }) {
 
 export default function ContentMediaClassifier({ projectId, projectTitle, linkedDraftId, media, onMediaChanged }: Props) {
   const dispatch = useAppDispatch();
+  const [workingMedia, setWorkingMedia] = useState(media);
+  const [hasUnsavedMedia, setHasUnsavedMedia] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [importing, setImporting] = useState(false);
@@ -78,54 +80,77 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
   const [surfaceFilter, setSurfaceFilter] = useState<MediaSurface | "all">("all");
   const [treatmentFilter, setTreatmentFilter] = useState<MediaTreatment | "all">("all");
   const { data: toolArtifacts, isFetching: toolArtifactsFetching } = useToolsArtifactsQuery({ projectId }, { skip: !projectId });
+  const persistQueue = useRef(Promise.resolve());
+  const persistGeneration = useRef(0);
+  const persist = useCallback(async (nextMedia: ContentMediaRecord[]): Promise<boolean> => {
+    const generation = ++persistGeneration.current;
+    setWorkingMedia(nextMedia);
+    setHasUnsavedMedia(true);
+    setNotice("");
+    setError("");
+    const write = persistQueue.current.then(() => onMediaChanged(nextMedia));
+    persistQueue.current = write.then(() => undefined, () => undefined);
+    try {
+      await write;
+      if (generation === persistGeneration.current) {
+        setHasUnsavedMedia(false);
+        setNotice("Catalogue des médias enregistré sur cet appareil.");
+      }
+      return true;
+    } catch (cause) {
+      if (generation === persistGeneration.current) {
+        setHasUnsavedMedia(true);
+        setError(failureMessage(cause, "L'enregistrement local du catalogue a échoué."));
+        setNotice("Tes modifications restent affichées dans ce module. Réessaie de les enregistrer avant de quitter.");
+      }
+      return false;
+    }
+  }, [onMediaChanged]);
 
-  const summary = useMemo(() => computeProjectClassification(media), [media]);
+  const visibleMedia = hasUnsavedMedia ? workingMedia : media;
+
+  const summary = useMemo(() => computeProjectClassification(visibleMedia), [visibleMedia]);
   const treatments = useMemo(
-    () => [...new Set(media.flatMap((item) => item.treatments.map((step) => step.treatment)))],
-    [media],
+    () => [...new Set(visibleMedia.flatMap((item) => item.treatments.map((step) => step.treatment)))],
+    [visibleMedia],
   );
-  const classifiedCount = media.filter((item) => item.classification === "classified").length;
-  const allMediaClassified = media.length > 0 && classifiedCount === media.length;
+  const classifiedCount = visibleMedia.filter((item) => item.classification === "classified").length;
+  const allMediaClassified = visibleMedia.length > 0 && classifiedCount === visibleMedia.length;
   const workflow = useMemo(() => unionWorkflowRequirements(treatments, allMediaClassified), [treatments, allMediaClassified]);
-  const filteredMedia = useMemo(() => media.filter((item) => {
+  const filteredMedia = useMemo(() => visibleMedia.filter((item) => {
     if (originFilter !== "all" && mediaOriginSummary(item) !== originFilter) return false;
     if (classificationFilter !== "all" && item.classification !== classificationFilter) return false;
     if (detailFilter !== "all" && !item.segments.some((segment) => segment.detail === detailFilter)) return false;
     if (surfaceFilter !== "all" && item.surface !== surfaceFilter) return false;
     if (treatmentFilter !== "all" && !item.treatments.some((step) => step.treatment === treatmentFilter)) return false;
     return true;
-  }), [classificationFilter, detailFilter, media, originFilter, surfaceFilter, treatmentFilter]);
+  }), [classificationFilter, detailFilter, originFilter, surfaceFilter, treatmentFilter, visibleMedia]);
 
   useEffect(() => {
     if (toolArtifactsFetching || toolArtifacts === undefined) return;
-    const nextMedia = mergeToolMediaCatalog(media, undefined, projectId, new Date().toISOString(), toolArtifacts);
-    const changed = nextMedia.length !== media.length
+    const nextMedia = mergeToolMediaCatalog(visibleMedia, undefined, projectId, new Date().toISOString(), toolArtifacts);
+    const changed = nextMedia.length !== visibleMedia.length
       || nextMedia.some((item, index) => {
-        const previous = media[index];
+        const previous = visibleMedia[index];
         return !previous
           || previous.mediaId !== item.mediaId
           || previous.sourceRef !== item.sourceRef
           || previous.label !== item.label
           || previous.kind !== item.kind;
       });
-    if (changed) onMediaChanged(nextMedia);
-  }, [media, onMediaChanged, projectId, toolArtifacts, toolArtifactsFetching]);
+    if (!changed) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void persist(nextMedia);
+    });
+    return () => { active = false; };
+  }, [persist, projectId, toolArtifacts, toolArtifactsFetching, visibleMedia]);
 
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(""), 6000);
     return () => window.clearTimeout(timer);
   }, [notice]);
-
-  async function persist(nextMedia: ContentMediaRecord[]) {
-    try {
-      onMediaChanged(nextMedia);
-      setError("");
-      setNotice("Catalogue des médias enregistré.");
-    } catch (cause) {
-      setError(failureMessage(cause, "L'enregistrement du catalogue a échoué."));
-    }
-  }
 
   async function importCapcutMedia() {
     if (!linkedDraftId || !projectId) return;
@@ -136,7 +161,7 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
       if (!response.ok || !payload?.report) throw new Error("Le projet CapCut lié est illisible pour l'inventaire média.");
       const visible = capcutReportToMediaRecords(payload.report, new Date().toISOString());
       if (!visible.length) throw new Error("Aucun média visible dans le projet CapCut lié.");
-      await persist(mergeCapcutMedia(media, visible));
+      await persist(mergeCapcutMedia(visibleMedia, visible));
     } catch (cause) {
       setError(failureMessage(cause, "L'import des médias CapCut a échoué."));
     } finally {
@@ -145,7 +170,7 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
   }
 
   function updateMedia(mediaId: string, update: (media: ContentMediaRecord) => ContentMediaRecord) {
-    onMediaChanged(media.map((item) => (item.mediaId === mediaId ? update(item) : item)));
+    void persist(visibleMedia.map((item) => (item.mediaId === mediaId ? update(item) : item)));
   }
 
   function addSegment(media: ContentMediaRecord, kind: "source-existante" | "source-ia", detail: ExistingSourceDetail | AiSourceDetail) {
@@ -190,12 +215,13 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
       },
       now,
     );
-    void persist([...media, derived]);
+    void persist([...visibleMedia, derived]);
     setOpenMediaId(derived.mediaId);
   }
 
   async function saveNow() {
     try {
+      if (hasUnsavedMedia && !await persist(visibleMedia)) return;
       await dispatch(flushWorkspaceDocument({ kind: "project", id: projectId })).unwrap();
       setNotice("Catalogue enregistré dans D1.");
     } catch (cause) {
@@ -218,8 +244,8 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
           <button type="button" className="tools-dashboard-quiet-button" onClick={() => void importCapcutMedia()} disabled={!linkedDraftId || importing}>
             {importing ? "Lecture du brouillon…" : "Importer les médias CapCut visibles"}
           </button>
-          <button type="button" className="studio-project-primary-button" onClick={() => void saveNow()}>
-            Enregistrer dans D1
+          <button type="button" className="studio-project-primary-button" onClick={() => void saveNow()} disabled={hasUnsavedMedia && !error}>
+            {hasUnsavedMedia ? "Réessayer puis enregistrer dans D1" : "Enregistrer dans D1"}
           </button>
         </div>
       </header>

@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -184,9 +184,8 @@ impl Drop for StickmanPlayer {
 mod stickman_frame_reader_tests {
     use super::{
         ComparisonProbeTarget, STICKMAN_PREVIEW_DURATION_MS, STICKMAN_PREVIEW_LAST_FRAME_MS,
-        StickmanPlayer, comparison_audio_preview_artifact_record,
-        comparison_audio_preview_matches, comparison_preview_artifact_record,
-        read_stickman_rgba_frame,
+        StickmanPlayer, comparison_audio_preview_artifact_record, comparison_audio_preview_matches,
+        comparison_preview_artifact_record, read_stickman_rgba_frame,
     };
     use crate::comparison::Source;
     use std::io::{Cursor, ErrorKind};
@@ -267,15 +266,17 @@ mod stickman_frame_reader_tests {
         .unwrap();
         assert_eq!(intro.metadata["target"], "intro");
         assert_eq!(intro.name, "intro.mp4");
-        assert!(comparison_preview_artifact_record(
-            "project-a",
-            ComparisonProbeTarget::Audio,
-            "audio.mp3",
-            &source.local_path,
-            &source.sha256,
-            Some(3.0),
-        )
-        .is_err());
+        assert!(
+            comparison_preview_artifact_record(
+                "project-a",
+                ComparisonProbeTarget::Audio,
+                "audio.mp3",
+                &source.local_path,
+                &source.sha256,
+                Some(3.0),
+            )
+            .is_err()
+        );
         assert!(
             comparison_preview_artifact_record(
                 "desktop-global",
@@ -333,30 +334,36 @@ mod stickman_frame_reader_tests {
         assert_eq!(artifact.project_id, "project-a");
         assert_eq!(artifact.mime_type, "audio/*");
         assert_eq!(artifact.metadata["target"], "audio");
-        assert!(comparison_audio_preview_artifact_record(
-            "desktop-global",
-            "music.mp3",
-            &path,
-            &"b".repeat(64),
-            Some(32.0),
-        )
-        .is_err());
-        assert!(comparison_audio_preview_artifact_record(
-            "project-a",
-            "music.mp3",
-            "workflow:audio",
-            &"b".repeat(64),
-            Some(32.0),
-        )
-        .is_err());
-        assert!(comparison_audio_preview_artifact_record(
-            "project-a",
-            "music.mp3",
-            &path,
-            "invalid",
-            Some(32.0),
-        )
-        .is_err());
+        assert!(
+            comparison_audio_preview_artifact_record(
+                "desktop-global",
+                "music.mp3",
+                &path,
+                &"b".repeat(64),
+                Some(32.0),
+            )
+            .is_err()
+        );
+        assert!(
+            comparison_audio_preview_artifact_record(
+                "project-a",
+                "music.mp3",
+                "workflow:audio",
+                &"b".repeat(64),
+                Some(32.0),
+            )
+            .is_err()
+        );
+        assert!(
+            comparison_audio_preview_artifact_record(
+                "project-a",
+                "music.mp3",
+                &path,
+                "invalid",
+                Some(32.0),
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -374,16 +381,31 @@ mod stickman_frame_reader_tests {
         };
         assert!(current());
         assert!(!comparison_audio_preview_matches(
-            "project-b", "project-a", "C:/Desktop/audio.mp3", &"c".repeat(64),
-            "project-a", "C:/Desktop/audio.mp3", &"c".repeat(64),
+            "project-b",
+            "project-a",
+            "C:/Desktop/audio.mp3",
+            &"c".repeat(64),
+            "project-a",
+            "C:/Desktop/audio.mp3",
+            &"c".repeat(64),
         ));
         assert!(!comparison_audio_preview_matches(
-            "project-a", "project-a", "C:/Desktop/other.mp3", &"c".repeat(64),
-            "project-a", "C:/Desktop/audio.mp3", &"c".repeat(64),
+            "project-a",
+            "project-a",
+            "C:/Desktop/other.mp3",
+            &"c".repeat(64),
+            "project-a",
+            "C:/Desktop/audio.mp3",
+            &"c".repeat(64),
         ));
         assert!(!comparison_audio_preview_matches(
-            "project-a", "project-a", "C:/Desktop/audio.mp3", &"d".repeat(64),
-            "project-a", "C:/Desktop/audio.mp3", &"c".repeat(64),
+            "project-a",
+            "project-a",
+            "C:/Desktop/audio.mp3",
+            &"d".repeat(64),
+            "project-a",
+            "C:/Desktop/audio.mp3",
+            &"c".repeat(64),
         ));
     }
 }
@@ -424,7 +446,9 @@ mod comparison_registry_selection_tests {
             duration_seconds: Some(12.0),
             ..Source::default()
         };
-        source.extra.insert("desktopMediaProbe".into(), json!({"width": 9}));
+        source
+            .extra
+            .insert("desktopMediaProbe".into(), json!({"width": 9}));
         assign_comparison_registry_media(&mut source, &media(path.display().to_string()));
         assert_eq!(source.source_id, "desktop-asset:clip-a");
         assert_eq!(source.local_path, path.display().to_string());
@@ -448,6 +472,7 @@ mod comparison_registry_selection_tests {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
     Home,
+    Settings,
     Sites,
     Production,
     History,
@@ -533,6 +558,9 @@ pub struct TrackContentApp {
     recipes: Vec<RecipeManifest>,
     selected_recipe: usize,
     screen: Screen,
+    ui_density: crate::ui_theme::Density,
+    settings_feedback: Option<String>,
+    open_tabs: Vec<Screen>,
     selected_tool_id: String,
     selected_reference_id: String,
     module_search: String,
@@ -546,6 +574,8 @@ pub struct TrackContentApp {
     dossier_view: Option<std::sync::Arc<crate::dossiers::DossierView>>,
     dossier_active_document: String,
     dossier_users_draft: String,
+    dossier_users_drafts: std::collections::HashMap<String, String>,
+    dossier_reload_confirmation: bool,
     dossier_export_path: String,
     dossier_conflict: Option<(String, String)>,
     dossier_search: String,
@@ -578,6 +608,8 @@ pub struct TrackContentApp {
     artifact_jobs: ArtifactJobs,
     artifact_job_project: String,
     artifact_image_project: String,
+    artifact_image_preview_artifact_id: String,
+    artifact_image_preview_tool_id: String,
     artifact_job_status: Option<Result<String, String>>,
     artifact_text: Option<(String, String, String)>,
     artifact_image_preview: Option<(String, egui::TextureHandle)>,
@@ -681,6 +713,7 @@ pub struct TrackContentApp {
     visual_variation_preflight: Option<Value>,
     visual_variation_selected_ids: BTreeSet<String>,
     visual_variation_loaded_project_id: String,
+    visual_variation_watcher_receipt: Option<Value>,
     visual_variation_registered_run_id: String,
     visual_variation_error: Option<String>,
     visual_variation_notice: Option<String>,
@@ -737,6 +770,8 @@ pub struct TrackContentApp {
     voice_tts_voice: String,
     voice_tts_profile: String,
     voice_tts_settings: BTreeMap<String, i32>,
+    voice_tts_batch_mode: bool,
+    voice_tts_batch_settings: BTreeMap<String, BTreeMap<String, i32>>,
     voice_tts_loaded_project_id: String,
     voice_tts_request_path: Option<PathBuf>,
     voice_tts_request_id: String,
@@ -753,6 +788,11 @@ pub struct TrackContentApp {
     voice_tts_error: Option<String>,
     voice_tts_notice: Option<String>,
     voice_tts_export_path: String,
+    voice_polish_input_path: String,
+    voice_polish_output_directory: String,
+    voice_polish_output_path: String,
+    voice_polish_report_path: String,
+    voice_polish_error: Option<String>,
     voice_sync_offset_seconds: f64,
     voice_sync_request_path: Option<PathBuf>,
     voice_sync_request_sha256: String,
@@ -768,6 +808,25 @@ pub struct TrackContentApp {
     audacity_comparison_receiver: Option<Receiver<Result<Vec<AudacityComparisonPreview>, String>>>,
     audacity_comparison_loading: bool,
     audacity_comparison_error: Option<String>,
+    audacity_loaded_project_id: String,
+    audacity_project_path: String,
+    audacity_app_version: String,
+    audacity_project_info: Option<Value>,
+    audacity_link_preflight: Option<Value>,
+    audacity_link_status: Option<Value>,
+    audacity_watch_status: Option<Value>,
+    audacity_run_files_result: Option<Value>,
+    audacity_capcut_preflight: Option<Value>,
+    audacity_selected_track_id: String,
+    audacity_selected_run_id: String,
+    audacity_variant_profile: String,
+    audacity_approved_variant_profile: String,
+    audacity_audio_approved: bool,
+    audacity_transcription_approved: bool,
+    audacity_replace_existing: bool,
+    audacity_last_workflow_run_signature: String,
+    audacity_watch_poll_plan_pending: Option<Value>,
+    audacity_next_watch_poll: Instant,
     speech_review: crate::speech::ReviewRequest,
     speech_import_path: String,
     speech_search: String,
@@ -775,6 +834,10 @@ pub struct TrackContentApp {
     speech_notice: Option<String>,
     speech_sources: Vec<Value>,
     speech_selected_media_id: String,
+    speech_preview_timestamp: f64,
+    speech_preview_image: Option<(String, u64, egui::ColorImage)>,
+    speech_preview_texture: Option<(String, u64, egui::TextureHandle)>,
+    speech_preview_error: Option<String>,
     speech_loaded_context: String,
     speech_preflight: Option<Value>,
     speech_registered_runs: BTreeSet<String>,
@@ -903,6 +966,36 @@ fn comparison_pick_file(title: &str, filter: &str, extensions: &[&str]) -> Optio
         .pick_file()
 }
 
+fn voice_polish_candidate_paths(
+    source: &Path,
+    output_directory: &Path,
+) -> Result<(PathBuf, PathBuf), String> {
+    if !source.is_file() {
+        return Err("Choisis un fichier audio source existant.".to_owned());
+    }
+    if !output_directory.is_dir() {
+        return Err("Le dossier de sortie doit exister.".to_owned());
+    }
+    let stem = source
+        .file_stem()
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_string_lossy().into_owned())
+        .ok_or_else(|| "Le nom du fichier audio source est invalide.".to_owned())?;
+    for sequence in 1..=10_000 {
+        let suffix = if sequence == 1 {
+            String::new()
+        } else {
+            format!("-{sequence}")
+        };
+        let output_path = output_directory.join(format!("{stem}-nettoyee{suffix}.wav"));
+        let report_path = output_directory.join(format!("{stem}-nettoyee{suffix}-rapport.json"));
+        if output_path != source && !output_path.exists() && !report_path.exists() {
+            return Ok((output_path, report_path));
+        }
+    }
+    Err("Aucun nom de sortie libre n’a été trouvé dans ce dossier.".to_owned())
+}
+
 fn apply_probe_to_source(
     source: &mut crate::comparison::Source,
     probe: &worker::MediaProbe,
@@ -962,6 +1055,43 @@ fn comparison_probe_summary(details: &Value) -> String {
         values.push(container.to_owned());
     }
     values.join(" · ")
+}
+
+fn is_speech_preview_storage_path(path: &Path, project_id: &str) -> bool {
+    let project_key = format!("{:x}", Sha256::digest(project_id.as_bytes()))[..24].to_owned();
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let Some(uuid) = file_name
+        .strip_prefix("speech-frame-")
+        .and_then(|name| name.strip_suffix(".jpg"))
+    else {
+        return false;
+    };
+    let uuid_bytes = uuid.as_bytes();
+    let valid_uuid = uuid_bytes.len() == 36
+        && [8, 13, 18, 23]
+            .iter()
+            .all(|index| uuid_bytes[*index] == b'-')
+        && uuid_bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit());
+    let parent = path.parent();
+    let component_is = |candidate: Option<&Path>, expected: &str| {
+        candidate
+            .and_then(Path::file_name)
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(expected))
+    };
+    path.is_absolute()
+        && valid_uuid
+        && component_is(parent, &project_key)
+        && component_is(parent.and_then(Path::parent), "speech-preview")
+        && component_is(
+            parent.and_then(Path::parent).and_then(Path::parent),
+            "artifacts",
+        )
 }
 
 fn comparison_source_editor(
@@ -1252,6 +1382,13 @@ fn voice_tts_default_settings() -> BTreeMap<String, i32> {
     voice_tts_profile_settings("natural")
 }
 
+fn voice_tts_default_batch_settings() -> BTreeMap<String, BTreeMap<String, i32>> {
+    ["natural", "warm", "clear", "dynamic"]
+        .into_iter()
+        .map(|profile| (profile.to_owned(), voice_tts_profile_settings(profile)))
+        .collect()
+}
+
 fn voice_tts_profile_settings(profile: &str) -> BTreeMap<String, i32> {
     let values = match profile {
         "warm" => [
@@ -1308,25 +1445,65 @@ fn voice_tts_signature(project_id: &str, result: &Value) -> Option<String> {
 }
 
 fn saved_voice_auditions(operations: &[OperationRecord]) -> Vec<Value> {
-    operations
-        .iter()
-        .filter(|operation| {
-            operation.tool_id == "voice"
-                && operation.status == "completed"
-                && operation.settings.get("scriptId").and_then(Value::as_str)
-                    == Some("audio.tts-generate")
-                && operation.outputs.get("format").and_then(Value::as_str)
-                    == Some("track-content-voice-tts-result-v1")
-                && operation.outputs.get("purpose").and_then(Value::as_str) == Some("audition")
-                && operation
-                    .outputs
-                    .get("requestId")
-                    .and_then(Value::as_str)
-                    .is_some_and(|request_id| !request_id.is_empty())
-        })
-        .take(12)
-        .map(|operation| operation.outputs.clone())
-        .collect()
+    let mut auditions = Vec::new();
+    for operation in operations {
+        if operation.tool_id != "voice"
+            || operation.settings.get("scriptId").and_then(Value::as_str)
+                != Some("audio.tts-generate")
+        {
+            continue;
+        }
+        let output = &operation.outputs;
+        match output.get("format").and_then(Value::as_str) {
+            Some("track-content-voice-tts-result-v1")
+                if operation.status == "completed"
+                    && output.get("purpose").and_then(Value::as_str) == Some("audition")
+                    && output
+                        .get("requestId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| !id.is_empty()) =>
+            {
+                auditions.push(output.clone());
+            }
+            Some("track-content-voice-tts-batch-result-v1")
+                if matches!(operation.status.as_str(), "completed" | "failed")
+                    && operation
+                        .settings
+                        .get("receiptValidated")
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                    && matches!(
+                        output.get("status").and_then(Value::as_str),
+                        Some("completed" | "partial")
+                    )
+                    && output.get("purpose").and_then(Value::as_str) == Some("audition") =>
+            {
+                if let Some(results) = output.get("results").and_then(Value::as_array) {
+                    auditions.extend(
+                        results
+                            .iter()
+                            .filter(|result| {
+                                result.get("format").and_then(Value::as_str)
+                                    == Some("track-content-voice-tts-result-v1")
+                                    && result.get("purpose").and_then(Value::as_str)
+                                        == Some("audition")
+                                    && result
+                                        .get("requestId")
+                                        .and_then(Value::as_str)
+                                        .is_some_and(|id| !id.is_empty())
+                            })
+                            .cloned(),
+                    );
+                }
+            }
+            _ => {}
+        }
+        auditions.truncate(12);
+        if auditions.len() == 12 {
+            break;
+        }
+    }
+    auditions
 }
 
 type VoiceComparisonPreview = (String, String, PathBuf);
@@ -1367,7 +1544,7 @@ fn audacity_audio_comparison_candidates(files: &[Value]) -> Vec<(String, String,
 mod voice_audition_history_tests {
     use super::saved_voice_auditions;
     use crate::storage::OperationRecord;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn operation(
         id: &str,
@@ -1391,6 +1568,39 @@ mod voice_audition_history_tests {
             completed_at_ms: Some(2),
             duration_ms: Some(1),
         }
+    }
+
+    fn batch_operation(status: &str, result_status: &str, results: Vec<Value>) -> OperationRecord {
+        OperationRecord {
+            operation_id: "batch-a".to_owned(),
+            project_id: "project-a".to_owned(),
+            draft_id: None,
+            tool_id: "voice".to_owned(),
+            status: status.to_owned(),
+            settings: json!({"scriptId":"audio.tts-generate","receiptValidated":true}),
+            inputs: json!({}),
+            outputs: json!({
+                "format":"track-content-voice-tts-batch-result-v1",
+                "schemaVersion":1,
+                "purpose":"audition",
+                "status":result_status,
+                "results":results
+            }),
+            error: (status == "failed").then(|| "Un profil a échoué.".to_owned()),
+            created_at_ms: 1,
+            started_at_ms: Some(1),
+            completed_at_ms: Some(2),
+            duration_ms: Some(1),
+        }
+    }
+
+    fn audition_result(request_id: &str) -> Value {
+        json!({
+            "format":"track-content-voice-tts-result-v1",
+            "schemaVersion":1,
+            "purpose":"audition",
+            "requestId":request_id
+        })
     }
 
     #[test]
@@ -1428,6 +1638,256 @@ mod voice_audition_history_tests {
         let history = saved_voice_auditions(&operations);
         assert_eq!(history.len(), 1);
         assert_eq!(history[0]["requestId"], "audition-a");
+    }
+
+    #[test]
+    fn audition_history_flattens_batch_results_and_keeps_completed_profiles_from_partial_batches() {
+        let operations = vec![
+            batch_operation(
+                "failed",
+                "partial",
+                vec![
+                    audition_result("batch-natural"),
+                    audition_result("batch-warm"),
+                ],
+            ),
+            operation(
+                "single-audition",
+                "completed",
+                "audio.tts-generate",
+                "audition",
+                "track-content-voice-tts-result-v1",
+            ),
+        ];
+        let history = saved_voice_auditions(&operations);
+        assert_eq!(
+            history
+                .iter()
+                .map(|result| result["requestId"].as_str().unwrap_or_default())
+                .collect::<Vec<_>>(),
+            vec!["batch-natural", "batch-warm", "single-audition"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod voice_tts_batch_contract_tests {
+    use super::{
+        LocalVoiceTtsProfile, LocalVoiceTtsRequestMetadata, voice_tts_batch_result_artifacts,
+        voice_tts_default_batch_settings, voice_tts_preflight_matches,
+    };
+    use serde_json::{Value, json};
+    use sha2::Digest;
+    use std::path::PathBuf;
+
+    fn request_ids() -> (&'static str, [&'static str; 4]) {
+        (
+            "00000000-0000-4000-8000-000000000000",
+            [
+                "10000000-0000-4000-8000-000000000001",
+                "20000000-0000-4000-8000-000000000002",
+                "30000000-0000-4000-8000-000000000003",
+                "40000000-0000-4000-8000-000000000004",
+            ],
+        )
+    }
+
+    fn metadata() -> LocalVoiceTtsRequestMetadata {
+        let (batch_id, request_ids) = request_ids();
+        let defaults = voice_tts_default_batch_settings();
+        LocalVoiceTtsRequestMetadata {
+            schema_version: 2,
+            request_id: batch_id.to_owned(),
+            project_id: "project-a".to_owned(),
+            voice: "female".to_owned(),
+            language: "auto".to_owned(),
+            purpose: "audition".to_owned(),
+            approved_audition_id: None,
+            request_sha256: "a".repeat(64),
+            profiles: ["natural", "warm", "clear", "dynamic"]
+                .into_iter()
+                .zip(request_ids)
+                .map(|(profile, request_id)| LocalVoiceTtsProfile {
+                    profile: profile.to_owned(),
+                    request_id: request_id.to_owned(),
+                    settings: defaults.get(profile).cloned().unwrap_or_default(),
+                })
+                .collect(),
+        }
+    }
+
+    fn preflight(metadata: &LocalVoiceTtsRequestMetadata) -> Value {
+        let profiles = metadata
+            .profiles
+            .iter()
+            .map(|profile| {
+                json!({
+                    "profile": profile.profile,
+                    "requestId": profile.request_id,
+                    "preflight": {
+                        "format":"track-content-voice-tts-preflight-v1",
+                        "schemaVersion":1,
+                        "ready":true,
+                        "projectId":metadata.project_id,
+                        "requestId":profile.request_id,
+                        "requestSha256":metadata.request_sha256,
+                        "voiceId":"fr-FR-VivienneMultilingualNeural",
+                        "language":"fr",
+                        "profile":profile.profile,
+                        "purpose":"audition",
+                        "settings":profile.settings,
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "format":"track-content-voice-tts-batch-preflight-v1",
+            "schemaVersion":1,
+            "ready":true,
+            "projectId":metadata.project_id,
+            "batchId":metadata.request_id,
+            "requestSha256":metadata.request_sha256,
+            "voiceId":"fr-FR-VivienneMultilingualNeural",
+            "language":"fr",
+            "purpose":"audition",
+            "profiles":profiles,
+        })
+    }
+
+    #[test]
+    fn batch_preflight_requires_each_profile_to_match_its_local_request() {
+        let metadata = metadata();
+        let mut receipt = preflight(&metadata);
+        assert!(voice_tts_preflight_matches(
+            &receipt,
+            &metadata,
+            "project-a"
+        ));
+        receipt["profiles"][2]["preflight"]["settings"]["rate"] = json!(30);
+        assert!(!voice_tts_preflight_matches(
+            &receipt,
+            &metadata,
+            "project-a"
+        ));
+        let receipt = preflight(&metadata);
+        assert!(!voice_tts_preflight_matches(
+            &receipt,
+            &metadata,
+            "project-other"
+        ));
+    }
+
+    fn fake_individual_result(
+        metadata: &LocalVoiceTtsRequestMetadata,
+        local_app_data: &std::path::Path,
+    ) -> Value {
+        let profile = &metadata.profiles[0];
+        let project_hash = format!("{:x}", sha2::Sha256::digest(metadata.project_id.as_bytes()));
+        let output_dir = local_app_data
+            .join("TrackContent")
+            .join("Desktop")
+            .join("artifacts")
+            .join("voice")
+            .join(&project_hash[..24])
+            .join(format!("tts-{}", profile.request_id));
+        std::fs::create_dir_all(&output_dir).expect("test output folder can be created");
+        let files: [(&str, &str, &str, &[u8]); 3] = [
+            ("narration.mp3", "audio", "audio/mpeg", b"fake-mp3"),
+            (
+                "narration-mot-par-mot.srt",
+                "subtitle",
+                "application/x-subrip",
+                b"1\n00:00:00,000 --> 00:00:00,500\nBonjour\n",
+            ),
+            ("rapport.json", "report", "application/json", b"{}\n"),
+        ];
+        let items = files
+            .iter()
+            .map(|(filename, kind, mime, bytes)| {
+                let path: PathBuf = output_dir.join(filename);
+                std::fs::write(&path, bytes).expect("test artifact can be written");
+                json!({
+                    "storageRef":path.to_string_lossy(),
+                    "name":filename,
+                    "kind":kind,
+                    "mimeType":mime,
+                    "sizeBytes":bytes.len(),
+                    "sha256":format!("{:x}",sha2::Sha256::digest(bytes)),
+                    "metadata":{"profile":profile.profile},
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "format":"track-content-voice-tts-result-v1",
+            "schemaVersion":1,
+            "status":"completed",
+            "projectId":metadata.project_id,
+            "requestId":profile.request_id,
+            "requestSha256":metadata.request_sha256,
+            "engine":"edge-tts",
+            "language":"fr",
+            "requestedLanguage":metadata.language,
+            "voice":"female",
+            "voiceId":"fr-FR-VivienneMultilingualNeural",
+            "voiceLabel":"Voix féminine · Vivienne",
+            "profile":profile.profile,
+            "purpose":"audition",
+            "approvedAuditionRequestId":null,
+            "settings":profile.settings,
+            "durationSeconds":2.0,
+            "artifacts":items,
+        })
+    }
+
+    #[test]
+    fn partial_batch_receipt_registers_only_verified_completed_profiles() {
+        let metadata = metadata();
+        let local_app_data = std::env::temp_dir().join(format!(
+            "track-content-tts-batch-contract-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let individual = fake_individual_result(&metadata, &local_app_data);
+        let completed_artifacts = individual["artifacts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let profiles = json!([
+            {"profile":"natural","requestId":metadata.profiles[0].request_id,"status":"completed","durationSeconds":2.0},
+            {"profile":"warm","requestId":metadata.profiles[1].request_id,"status":"failed","error":"La génération Edge TTS du profil warm a échoué."},
+            {"profile":"clear","requestId":metadata.profiles[2].request_id,"status":"not_run","reason":"Un profil précédent a échoué."},
+            {"profile":"dynamic","requestId":metadata.profiles[3].request_id,"status":"not_run","reason":"Un profil précédent a échoué."}
+        ]);
+        let mut receipt = json!({
+            "format":"track-content-voice-tts-batch-result-v1",
+            "schemaVersion":1,
+            "status":"partial",
+            "projectId":metadata.project_id,
+            "batchId":metadata.request_id,
+            "requestSha256":metadata.request_sha256,
+            "engine":"edge-tts",
+            "purpose":"audition",
+            "voiceId":"fr-FR-VivienneMultilingualNeural",
+            "language":"fr",
+            "profileCount":4,
+            "completedProfileCount":1,
+            "failedProfileCount":1,
+            "notRunProfileCount":2,
+            "profiles":profiles,
+            "results":[individual],
+            "failures":[{"profile":"warm","requestId":metadata.profiles[1].request_id,"error":"La génération Edge TTS du profil warm a échoué."}],
+            "artifacts":completed_artifacts,
+        });
+        let artifacts = voice_tts_batch_result_artifacts(&receipt, &metadata, &local_app_data, 10)
+            .expect("completed profile assets and partial receipt are valid");
+        assert_eq!(artifacts.len(), 3);
+        assert!(artifacts.iter().all(|artifact| {
+            artifact.metadata.get("profile").and_then(Value::as_str) == Some("natural")
+        }));
+        receipt["failures"][0]["requestId"] = json!(metadata.profiles[2].request_id);
+        assert!(
+            voice_tts_batch_result_artifacts(&receipt, &metadata, &local_app_data, 10).is_err()
+        );
+        std::fs::remove_dir_all(local_app_data).expect("test output folder can be removed");
     }
 }
 
@@ -1556,11 +2016,7 @@ fn comparison_preview_artifact_record(
         return Err("Le média de comparaison n’a pas un chemin absolu Desktop vérifiable.".into());
     }
     Ok(ArtifactRecord {
-        artifact_id: format!(
-            "comparison-preview-{}-{}",
-            target.key(),
-            &sha256[..16]
-        ),
+        artifact_id: format!("comparison-preview-{}-{}", target.key(), &sha256[..16]),
         project_id: project_id.to_owned(),
         tool_id: "comparison-preview".to_owned(),
         kind: "preview".to_owned(),
@@ -1590,7 +2046,9 @@ fn comparison_audio_preview_artifact_record(
         return Err("Un projectId natif actif est obligatoire pour préécouter l’audio.".into());
     }
     if local_path.trim().is_empty() || !PathBuf::from(local_path).is_absolute() {
-        return Err("Sélectionne et importe l’audio dans Desktop avant son écoute intégrée.".into());
+        return Err(
+            "Sélectionne et importe l’audio dans Desktop avant son écoute intégrée.".into(),
+        );
     }
     if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("L’audio doit être importé ou mesuré pour obtenir un SHA-256 valide.".into());
@@ -1629,6 +2087,55 @@ fn comparison_audio_preview_matches(
         && loaded_project_id == active_project_id
         && current_path == preview_path
         && current_sha256.eq_ignore_ascii_case(preview_sha256)
+}
+
+fn vectorize_preview_matches_artifact(
+    preview_tool_id: &str,
+    preview_artifact_id: &str,
+    artifact_id: &str,
+) -> bool {
+    preview_tool_id == "vectorize"
+        && !preview_artifact_id.is_empty()
+        && preview_artifact_id == artifact_id
+}
+
+fn visual_watcher_status_label(status: &str) -> &'static str {
+    match status {
+        "watching" => "Surveillance active",
+        "waiting-stability" => "Attente d’une source stable",
+        "waiting-capcut-close" => "CapCut doit être fermé",
+        "waiting-resources" => "En attente des ressources partagées",
+        "processing" => "Ajout de la piste miroir en cours",
+        "stopping" => "Arrêt demandé; la transaction finit ou restaure sa sauvegarde",
+        "up-to-date" => "Projet à jour",
+        "needs-media-selection" => "Sélection de médias requise",
+        "error" => "Erreur du watcher",
+        "stopped" => "Surveillance arrêtée",
+        _ => "État inconnu",
+    }
+}
+
+fn visual_watcher_heartbeat_label(timestamp_ms: i64) -> String {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(timestamp_ms);
+    let seconds = now_ms.saturating_sub(timestamp_ms).max(0) / 1_000;
+    if seconds < 60 {
+        format!("il y a {seconds} s")
+    } else if seconds < 3_600 {
+        format!("il y a {} min", seconds / 60)
+    } else {
+        format!("il y a {} h", seconds / 3_600)
+    }
+}
+
+fn visual_watcher_heartbeat_is_stale(timestamp_ms: i64) -> bool {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(timestamp_ms);
+    now_ms.saturating_sub(timestamp_ms) > 10_000
 }
 
 fn assign_comparison_registry_media(
@@ -1681,9 +2188,27 @@ fn script_stdout_json(run: &Value) -> Option<Value> {
         })
 }
 
-fn local_voice_request_metadata(
-    request_path: &str,
-) -> Option<(String, String, Option<String>, String)> {
+#[derive(Clone, Debug)]
+struct LocalVoiceTtsProfile {
+    profile: String,
+    request_id: String,
+    settings: BTreeMap<String, i32>,
+}
+
+#[derive(Clone, Debug)]
+struct LocalVoiceTtsRequestMetadata {
+    schema_version: u64,
+    request_id: String,
+    project_id: String,
+    voice: String,
+    language: String,
+    purpose: String,
+    approved_audition_id: Option<String>,
+    request_sha256: String,
+    profiles: Vec<LocalVoiceTtsProfile>,
+}
+
+fn local_voice_request_metadata(request_path: &str) -> Option<LocalVoiceTtsRequestMetadata> {
     let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
     let input_root = local_app_data
         .join("TrackContent")
@@ -1702,11 +2227,20 @@ fn local_voice_request_metadata(
     }
     let bytes = std::fs::read(canonical).ok()?;
     let value: Value = serde_json::from_slice(&bytes).ok()?;
-    let request_id = value.get("request_id").and_then(Value::as_str)?.to_owned();
-    let purpose = value
-        .get("purpose")
-        .and_then(Value::as_str)
-        .unwrap_or("audition");
+    let schema_version = value.get("schema_version").and_then(Value::as_u64)?;
+    let project_id = value.get("project_id").and_then(Value::as_str)?.to_owned();
+    let voice = value.get("voice").and_then(Value::as_str)?.to_owned();
+    let language = value.get("language").and_then(Value::as_str)?.to_owned();
+    if project_id.trim().is_empty()
+        || !matches!(voice.as_str(), "male" | "female" | "henri")
+        || !matches!(
+            language.as_str(),
+            "auto" | "fr" | "en" | "es" | "it" | "de" | "pt"
+        )
+    {
+        return None;
+    }
+    let purpose = value.get("purpose").and_then(Value::as_str)?;
     if !matches!(purpose, "audition" | "narration") {
         return None;
     }
@@ -1714,16 +2248,536 @@ fn local_voice_request_metadata(
         .get("approved_audition_request_id")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    if (purpose == "narration") != approved_audition_id.is_some() {
+    if (purpose == "narration") != approved_audition_id.is_some()
+        || approved_audition_id
+            .as_deref()
+            .is_some_and(|id| !is_uuid_v4_identifier(id))
+    {
         return None;
     }
+    let (request_id, profiles) = match schema_version {
+        1 => {
+            let request_id = value.get("request_id").and_then(Value::as_str)?.to_owned();
+            let profile = value.get("profile").and_then(Value::as_str)?.to_owned();
+            let settings = local_voice_tts_settings(value.get("settings")?)?;
+            if !is_uuid_v4_identifier(&request_id)
+                || !matches!(profile.as_str(), "natural" | "warm" | "clear" | "dynamic")
+            {
+                return None;
+            }
+            (
+                request_id.clone(),
+                vec![LocalVoiceTtsProfile {
+                    profile,
+                    request_id,
+                    settings,
+                }],
+            )
+        }
+        2 if purpose == "audition" && approved_audition_id.is_none() => {
+            let batch_id = value.get("batch_id").and_then(Value::as_str)?.to_owned();
+            if !is_uuid_v4_identifier(&batch_id) {
+                return None;
+            }
+            let entries = value.get("profiles").and_then(Value::as_array)?;
+            let expected_profiles = ["natural", "warm", "clear", "dynamic"];
+            if entries.len() != expected_profiles.len() {
+                return None;
+            }
+            let mut request_ids = BTreeSet::from([batch_id.to_lowercase()]);
+            let mut profiles = Vec::with_capacity(expected_profiles.len());
+            for (entry, expected_profile) in entries.iter().zip(expected_profiles) {
+                let profile = entry.get("profile").and_then(Value::as_str)?;
+                let request_id = entry.get("request_id").and_then(Value::as_str)?;
+                if profile != expected_profile
+                    || !is_uuid_v4_identifier(request_id)
+                    || !request_ids.insert(request_id.to_lowercase())
+                {
+                    return None;
+                }
+                profiles.push(LocalVoiceTtsProfile {
+                    profile: profile.to_owned(),
+                    request_id: request_id.to_owned(),
+                    settings: local_voice_tts_settings(entry.get("settings")?)?,
+                });
+            }
+            (batch_id, profiles)
+        }
+        _ => return None,
+    };
     let request_sha256 = format!("{:x}", sha2::Sha256::digest(&bytes));
-    Some((
+    Some(LocalVoiceTtsRequestMetadata {
+        schema_version,
         request_id,
-        purpose.to_owned(),
+        project_id,
+        voice,
+        language,
+        purpose: purpose.to_owned(),
         approved_audition_id,
         request_sha256,
-    ))
+        profiles,
+    })
+}
+
+fn local_voice_tts_settings(value: &Value) -> Option<BTreeMap<String, i32>> {
+    let object = value.as_object()?;
+    let expected_keys = ["rate", "pitch", "volume", "bass", "presence", "brilliance"];
+    if object.len() != expected_keys.len()
+        || object
+            .keys()
+            .any(|key| !expected_keys.contains(&key.as_str()))
+    {
+        return None;
+    }
+    let mut settings = BTreeMap::new();
+    for (key, minimum, maximum) in [
+        ("rate", -30, 30),
+        ("pitch", -40, 40),
+        ("volume", -20, 20),
+        ("bass", -6, 6),
+        ("presence", -6, 6),
+        ("brilliance", -6, 6),
+    ] {
+        let setting = value
+            .get(key)?
+            .as_i64()
+            .and_then(|number| i32::try_from(number).ok())?;
+        if !(minimum..=maximum).contains(&setting) {
+            return None;
+        }
+        settings.insert(key.to_owned(), setting);
+    }
+    Some(settings)
+}
+
+fn is_uuid_v4_identifier(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && [8, 13, 18, 23]
+            .into_iter()
+            .all(|index| bytes[index] == b'-')
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| [8, 13, 18, 23].contains(&index) || byte.is_ascii_hexdigit())
+        && bytes[14] == b'4'
+        && matches!(bytes[19].to_ascii_lowercase(), b'8' | b'9' | b'a' | b'b')
+}
+
+fn voice_tts_preflight_request_id(preflight: &Value) -> Option<&str> {
+    match preflight.get("format").and_then(Value::as_str) {
+        Some("track-content-voice-tts-preflight-v1") => {
+            preflight.get("requestId").and_then(Value::as_str)
+        }
+        Some("track-content-voice-tts-batch-preflight-v1") => {
+            preflight.get("batchId").and_then(Value::as_str)
+        }
+        _ => None,
+    }
+}
+
+fn voice_tts_preflight_matches(
+    preflight: &Value,
+    metadata: &LocalVoiceTtsRequestMetadata,
+    project_id: &str,
+) -> bool {
+    if preflight.get("schemaVersion").and_then(Value::as_u64) != Some(1)
+        || preflight.get("ready").and_then(Value::as_bool) != Some(true)
+        || preflight.get("projectId").and_then(Value::as_str) != Some(project_id)
+        || metadata.project_id != project_id
+        || preflight.get("requestSha256").and_then(Value::as_str)
+            != Some(metadata.request_sha256.as_str())
+        || preflight.get("purpose").and_then(Value::as_str) != Some(metadata.purpose.as_str())
+    {
+        return false;
+    }
+    match metadata.schema_version {
+        1 => {
+            preflight.get("format").and_then(Value::as_str)
+                == Some("track-content-voice-tts-preflight-v1")
+                && preflight.get("requestId").and_then(Value::as_str)
+                    == Some(metadata.request_id.as_str())
+                && preflight
+                    .get("approvedAuditionRequestId")
+                    .and_then(Value::as_str)
+                    == metadata.approved_audition_id.as_deref()
+                && metadata.profiles.first().is_some_and(|profile| {
+                    preflight.get("profile").and_then(Value::as_str)
+                        == Some(profile.profile.as_str())
+                        && preflight.get("settings") == Some(&json!(profile.settings))
+                })
+        }
+        2 => {
+            if preflight.get("format").and_then(Value::as_str)
+                != Some("track-content-voice-tts-batch-preflight-v1")
+                || preflight.get("batchId").and_then(Value::as_str)
+                    != Some(metadata.request_id.as_str())
+            {
+                return false;
+            }
+            let Some(batch_voice_id) = preflight
+                .get("voiceId")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+            else {
+                return false;
+            };
+            let Some(batch_language) = preflight
+                .get("language")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+            else {
+                return false;
+            };
+            let Some(profile_preflights) = preflight.get("profiles").and_then(Value::as_array)
+            else {
+                return false;
+            };
+            profile_preflights.len() == metadata.profiles.len()
+                && profile_preflights
+                    .iter()
+                    .zip(&metadata.profiles)
+                    .all(|(entry, expected)| {
+                        entry.get("profile").and_then(Value::as_str)
+                            == Some(expected.profile.as_str())
+                            && entry.get("requestId").and_then(Value::as_str)
+                                == Some(expected.request_id.as_str())
+                            && entry.get("preflight").is_some_and(|inner| {
+                                inner.get("format").and_then(Value::as_str)
+                                    == Some("track-content-voice-tts-preflight-v1")
+                                    && inner.get("schemaVersion").and_then(Value::as_u64) == Some(1)
+                                    && inner.get("ready").and_then(Value::as_bool) == Some(true)
+                                    && inner.get("projectId").and_then(Value::as_str)
+                                        == Some(project_id)
+                                    && inner.get("requestId").and_then(Value::as_str)
+                                        == Some(expected.request_id.as_str())
+                                    && inner.get("requestSha256").and_then(Value::as_str)
+                                        == Some(metadata.request_sha256.as_str())
+                                    && inner.get("profile").and_then(Value::as_str)
+                                        == Some(expected.profile.as_str())
+                                    && inner.get("purpose").and_then(Value::as_str)
+                                        == Some("audition")
+                                    && inner.get("settings") == Some(&json!(expected.settings))
+                                    && inner.get("voiceId").and_then(Value::as_str)
+                                        == Some(batch_voice_id)
+                                    && inner.get("language").and_then(Value::as_str)
+                                        == Some(batch_language)
+                            })
+                    })
+        }
+        _ => false,
+    }
+}
+
+fn voice_tts_result_artifacts(
+    result: &Value,
+    project_id: &str,
+    request_id: &str,
+    request_sha256: &str,
+    expected_profile: &LocalVoiceTtsProfile,
+    expected_voice: &str,
+    expected_language: &str,
+    purpose: &str,
+    approved_audition_id: Option<&str>,
+    local_app_data: &std::path::Path,
+    created_at_ms: i64,
+) -> Result<Vec<ArtifactRecord>, String> {
+    if !is_uuid_v4_identifier(request_id)
+        || result.get("format").and_then(Value::as_str) != Some("track-content-voice-tts-result-v1")
+        || result.get("schemaVersion").and_then(Value::as_u64) != Some(1)
+        || result.get("status").and_then(Value::as_str) != Some("completed")
+        || result.get("projectId").and_then(Value::as_str) != Some(project_id)
+        || result.get("requestId").and_then(Value::as_str) != Some(request_id)
+        || result.get("profile").and_then(Value::as_str) != Some(expected_profile.profile.as_str())
+        || result.get("voice").and_then(Value::as_str) != Some(expected_voice)
+        || result.get("requestedLanguage").and_then(Value::as_str) != Some(expected_language)
+        || result.get("settings") != Some(&json!(expected_profile.settings))
+        || !result
+            .get("requestSha256")
+            .and_then(Value::as_str)
+            .is_some_and(|hash| hash.eq_ignore_ascii_case(request_sha256))
+        || result.get("purpose").and_then(Value::as_str) != Some(purpose)
+        || result
+            .get("approvedAuditionRequestId")
+            .and_then(Value::as_str)
+            != approved_audition_id
+    {
+        return Err(
+            "Le reçu individuel Edge TTS ne correspond pas à sa demande approuvée.".to_owned(),
+        );
+    }
+    let items = result
+        .get("artifacts")
+        .and_then(Value::as_array)
+        .filter(|items| items.len() == 3)
+        .ok_or("Le reçu individuel doit contenir un MP3, un SRT et un rapport.")?;
+    let project_hash = format!("{:x}", sha2::Sha256::digest(project_id.as_bytes()));
+    let output_dir = local_app_data
+        .join("TrackContent")
+        .join("Desktop")
+        .join("artifacts")
+        .join("voice")
+        .join(&project_hash[..24])
+        .join(format!("tts-{request_id}"))
+        .canonicalize()
+        .map_err(|_| {
+            "Le dossier individuel Edge TTS est absent de la bibliothèque Desktop.".to_owned()
+        })?;
+    let mut seen_kinds = BTreeSet::new();
+    let mut artifacts = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or_default();
+        let (expected_name, expected_mime, display_name) = match kind {
+            "audio" => ("narration.mp3", "audio/mpeg", "Narration Edge TTS"),
+            "subtitle" => (
+                "narration-mot-par-mot.srt",
+                "application/x-subrip",
+                "Sous-titres mot par mot",
+            ),
+            "report" => ("rapport.json", "application/json", "Rapport de narration"),
+            _ => return Err(format!("La sortie vocale {} a un type inconnu.", index + 1)),
+        };
+        let storage_ref = item
+            .get("storageRef")
+            .and_then(Value::as_str)
+            .filter(|storage_ref| !storage_ref.trim().is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "La référence de la sortie vocale {} est absente.",
+                    index + 1
+                )
+            })?;
+        let candidate = PathBuf::from(storage_ref);
+        let info = std::fs::symlink_metadata(&candidate)
+            .map_err(|_| format!("La sortie vocale {} est absente.", index + 1))?;
+        if !info.is_file() || info.file_type().is_symlink() || info.len() > 128 * 1024 * 1024 {
+            return Err(format!(
+                "La sortie vocale {} n’est pas un fichier ordinaire.",
+                index + 1
+            ));
+        }
+        let artifact_path = candidate
+            .canonicalize()
+            .map_err(|_| format!("La sortie vocale {} ne peut pas être vérifiée.", index + 1))?;
+        if artifact_path.parent() != Some(output_dir.as_path())
+            || artifact_path.file_name().and_then(|name| name.to_str()) != Some(expected_name)
+            || item.get("mimeType").and_then(Value::as_str) != Some(expected_mime)
+            || !seen_kinds.insert(kind.to_owned())
+        {
+            return Err(format!(
+                "La sortie vocale {} ne correspond pas au dossier, au nom ou au format attendu.",
+                index + 1
+            ));
+        }
+        let bytes = std::fs::read(&artifact_path)
+            .map_err(|_| format!("La sortie vocale {} ne peut pas être lue.", index + 1))?;
+        let actual_sha = format!("{:x}", sha2::Sha256::digest(&bytes));
+        let expected_sha = item
+            .get("sha256")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if expected_sha.len() != 64
+            || !actual_sha.eq_ignore_ascii_case(expected_sha)
+            || item.get("sizeBytes").and_then(Value::as_u64) != Some(bytes.len() as u64)
+        {
+            return Err(format!(
+                "La taille ou l’empreinte SHA-256 de la sortie vocale {} ne correspond pas au reçu.",
+                index + 1
+            ));
+        }
+        let mut metadata = item
+            .get("metadata")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        metadata.insert("requestId".to_owned(), json!(request_id));
+        metadata.insert("sizeBytes".to_owned(), json!(bytes.len()));
+        metadata.insert("profile".to_owned(), json!(expected_profile.profile));
+        metadata.insert("voice".to_owned(), json!(expected_voice));
+        metadata.insert("requestedLanguage".to_owned(), json!(expected_language));
+        artifacts.push(ArtifactRecord {
+            artifact_id: format!("voice-tts-{request_id}-{index}"),
+            project_id: project_id.to_owned(),
+            tool_id: "voice".to_owned(),
+            kind: kind.to_owned(),
+            name: display_name.to_owned(),
+            mime_type: expected_mime.to_owned(),
+            storage_ref: artifact_path.to_string_lossy().into_owned(),
+            sha256: actual_sha,
+            prompt: None,
+            metadata: Value::Object(metadata),
+            created_at_ms,
+            updated_at_ms: created_at_ms,
+        });
+    }
+    if seen_kinds
+        != BTreeSet::from([
+            "audio".to_owned(),
+            "subtitle".to_owned(),
+            "report".to_owned(),
+        ])
+    {
+        return Err(
+            "Le reçu individuel ne contient pas exactement un MP3, un SRT et un rapport."
+                .to_owned(),
+        );
+    }
+    Ok(artifacts)
+}
+
+fn voice_tts_batch_result_artifacts(
+    result: &Value,
+    metadata: &LocalVoiceTtsRequestMetadata,
+    local_app_data: &std::path::Path,
+    created_at_ms: i64,
+) -> Result<Vec<ArtifactRecord>, String> {
+    let invalid = || {
+        "Le reçu batch Edge TTS ne correspond pas à la demande et à ses quatre profils.".to_owned()
+    };
+    if metadata.schema_version != 2
+        || metadata.purpose != "audition"
+        || !is_uuid_v4_identifier(&metadata.request_id)
+        || result.get("format").and_then(Value::as_str)
+            != Some("track-content-voice-tts-batch-result-v1")
+        || result.get("schemaVersion").and_then(Value::as_u64) != Some(1)
+        || result.get("projectId").and_then(Value::as_str) != Some(metadata.project_id.as_str())
+        || result.get("batchId").and_then(Value::as_str) != Some(metadata.request_id.as_str())
+        || !result
+            .get("requestSha256")
+            .and_then(Value::as_str)
+            .is_some_and(|hash| hash.eq_ignore_ascii_case(&metadata.request_sha256))
+        || result.get("purpose").and_then(Value::as_str) != Some("audition")
+        || result.get("profileCount").and_then(Value::as_u64) != Some(4)
+    {
+        return Err(invalid());
+    }
+    let completed = result
+        .get("completedProfileCount")
+        .and_then(Value::as_u64)
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or_else(invalid)?;
+    let failed = result
+        .get("failedProfileCount")
+        .and_then(Value::as_u64)
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or_else(invalid)?;
+    let not_run = result
+        .get("notRunProfileCount")
+        .and_then(Value::as_u64)
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or_else(invalid)?;
+    let status = result
+        .get("status")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid)?;
+    if completed + failed + not_run != 4
+        || (status == "completed" && (completed != 4 || failed != 0 || not_run != 0))
+        || (status == "partial"
+            && (completed == 0 || completed >= 4 || failed != 1 || not_run != 3 - completed))
+        || !matches!(status, "completed" | "partial")
+    {
+        return Err(invalid());
+    }
+    let profiles = result
+        .get("profiles")
+        .and_then(Value::as_array)
+        .filter(|profiles| profiles.len() == metadata.profiles.len())
+        .ok_or_else(invalid)?;
+    let results = result
+        .get("results")
+        .and_then(Value::as_array)
+        .filter(|results| results.len() == completed)
+        .ok_or_else(invalid)?;
+    let failures = result
+        .get("failures")
+        .and_then(Value::as_array)
+        .filter(|failures| failures.len() == failed)
+        .ok_or_else(invalid)?;
+    let mut expected_flattened_artifacts = Vec::new();
+    let mut artifacts = Vec::with_capacity(completed * 3);
+    let mut expected_voice_id: Option<&str> = None;
+    let mut expected_language: Option<&str> = None;
+    for (index, (profile_status, expected)) in profiles.iter().zip(&metadata.profiles).enumerate() {
+        let state = if index < completed {
+            "completed"
+        } else if index == completed && failed == 1 {
+            "failed"
+        } else {
+            "not_run"
+        };
+        if profile_status.get("profile").and_then(Value::as_str) != Some(expected.profile.as_str())
+            || profile_status.get("requestId").and_then(Value::as_str)
+                != Some(expected.request_id.as_str())
+            || profile_status.get("status").and_then(Value::as_str) != Some(state)
+        {
+            return Err(invalid());
+        }
+        if index >= completed {
+            continue;
+        }
+        let profile_result = results.get(index).ok_or_else(invalid)?;
+        let voice_id = profile_result
+            .get("voiceId")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        let language = profile_result
+            .get("language")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        if expected_voice_id.is_some_and(|value| value != voice_id)
+            || expected_language.is_some_and(|value| value != language)
+        {
+            return Err(invalid());
+        }
+        expected_voice_id = Some(voice_id);
+        expected_language = Some(language);
+        let inner = voice_tts_result_artifacts(
+            profile_result,
+            &metadata.project_id,
+            &expected.request_id,
+            &metadata.request_sha256,
+            expected,
+            &metadata.voice,
+            &metadata.language,
+            "audition",
+            None,
+            local_app_data,
+            created_at_ms,
+        )?;
+        if let Some(items) = profile_result.get("artifacts").and_then(Value::as_array) {
+            expected_flattened_artifacts.extend(items.iter().cloned());
+        } else {
+            return Err(invalid());
+        }
+        artifacts.extend(inner);
+    }
+    if status == "partial" {
+        let failure = failures.first().ok_or_else(invalid)?;
+        let failed_index = completed;
+        let expected = metadata.profiles.get(failed_index).ok_or_else(invalid)?;
+        if failure.get("profile").and_then(Value::as_str) != Some(expected.profile.as_str())
+            || failure.get("requestId").and_then(Value::as_str)
+                != Some(expected.request_id.as_str())
+            || !failure
+                .get("error")
+                .and_then(Value::as_str)
+                .is_some_and(|error| !error.trim().is_empty() && error.len() <= 1_000)
+        {
+            return Err(invalid());
+        }
+    }
+    if result.get("artifacts") != Some(&Value::Array(expected_flattened_artifacts)) {
+        return Err(invalid());
+    }
+    if expected_voice_id
+        .is_some_and(|voice_id| result.get("voiceId").and_then(Value::as_str) != Some(voice_id))
+        || expected_language.is_some_and(|language| {
+            result.get("language").and_then(Value::as_str) != Some(language)
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(artifacts)
 }
 
 fn local_voice_sync_request(request_path: &str, expected_sha256: &str) -> Option<Value> {
@@ -1939,6 +2993,37 @@ mod artifact_path_tests {
     }
 }
 
+fn audacity_approval_matches_variant(
+    selected_variant: &str,
+    approved_variant: &str,
+    audio_approved: bool,
+    variant_ready: bool,
+) -> bool {
+    audio_approved
+        && variant_ready
+        && !selected_variant.is_empty()
+        && selected_variant == approved_variant
+}
+
+fn audacity_approval_values(
+    run: Option<&Value>,
+    receipt_variant: &str,
+    receipt_audio_approved: bool,
+) -> (String, bool) {
+    if let Some(approval) = run.and_then(|run| run.get("approval")) {
+        return (
+            approval
+                .get("variantProfile")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            approval.get("audioApproved").and_then(Value::as_bool) == Some(true),
+        );
+    }
+
+    (receipt_variant.to_owned(), receipt_audio_approved)
+}
+
 impl TrackContentApp {
     fn comparison_audio_preview_is_current(&self) -> bool {
         let (Some(storage_ref), Some(sha256)) = (
@@ -2004,9 +3089,8 @@ impl TrackContentApp {
             self.comparison_audio_preview_project_id = project_id;
             self.comparison_audio_preview_ref = Some(storage_ref);
             self.comparison_audio_preview_sha256 = Some(sha256);
-            self.comparison.notice = Some(
-                "Vérification SHA-256 puis préparation de l’écoute audio…".to_owned(),
-            );
+            self.comparison.notice =
+                Some("Vérification SHA-256 puis préparation de l’écoute audio…".to_owned());
             self.comparison.error = None;
         }
     }
@@ -2018,6 +3102,9 @@ impl TrackContentApp {
                     recipes,
                     selected_recipe: 0,
                     screen: Screen::Home,
+                    ui_density: crate::ui_theme::Density::Standard,
+                    settings_feedback: None,
+                    open_tabs: vec![Screen::Home, Screen::Projects, Screen::Production],
                     selected_tool_id: "speech".to_owned(),
                     selected_reference_id: "stickman-mocap".to_owned(),
                     module_search: String::new(),
@@ -2031,6 +3118,8 @@ impl TrackContentApp {
                     dossier_view: None,
                     dossier_active_document: "Info.md".to_owned(),
                     dossier_users_draft: String::new(),
+                    dossier_users_drafts: std::collections::HashMap::new(),
+                    dossier_reload_confirmation: false,
                     dossier_export_path: String::new(),
                     dossier_conflict: None,
                     dossier_search: String::new(),
@@ -2063,6 +3152,8 @@ impl TrackContentApp {
                     artifact_jobs: ArtifactJobs::default(),
                     artifact_job_project: String::new(),
                     artifact_image_project: String::new(),
+                    artifact_image_preview_artifact_id: String::new(),
+                    artifact_image_preview_tool_id: String::new(),
                     artifact_job_status: None,
                     artifact_text: None,
                     artifact_image_preview: None,
@@ -2166,6 +3257,7 @@ impl TrackContentApp {
                     visual_variation_preflight: None,
                     visual_variation_selected_ids: BTreeSet::new(),
                     visual_variation_loaded_project_id: String::new(),
+                    visual_variation_watcher_receipt: None,
                     visual_variation_registered_run_id: String::new(),
                     visual_variation_error: None,
                     visual_variation_notice: None,
@@ -2224,6 +3316,8 @@ impl TrackContentApp {
                     voice_tts_voice: "male".to_owned(),
                     voice_tts_profile: "natural".to_owned(),
                     voice_tts_settings: voice_tts_default_settings(),
+                    voice_tts_batch_mode: false,
+                    voice_tts_batch_settings: voice_tts_default_batch_settings(),
                     voice_tts_loaded_project_id: String::new(),
                     voice_tts_request_path: None,
                     voice_tts_request_id: String::new(),
@@ -2240,6 +3334,11 @@ impl TrackContentApp {
                     voice_tts_error: None,
                     voice_tts_notice: None,
                     voice_tts_export_path: String::new(),
+                    voice_polish_input_path: String::new(),
+                    voice_polish_output_directory: String::new(),
+                    voice_polish_output_path: String::new(),
+                    voice_polish_report_path: String::new(),
+                    voice_polish_error: None,
                     voice_sync_offset_seconds: 0.0,
                     voice_sync_request_path: None,
                     voice_sync_request_sha256: String::new(),
@@ -2255,6 +3354,25 @@ impl TrackContentApp {
                     audacity_comparison_receiver: None,
                     audacity_comparison_loading: false,
                     audacity_comparison_error: None,
+                    audacity_loaded_project_id: String::new(),
+                    audacity_project_path: String::new(),
+                    audacity_app_version: "3.7.x".to_owned(),
+                    audacity_project_info: None,
+                    audacity_link_preflight: None,
+                    audacity_link_status: None,
+                    audacity_watch_status: None,
+                    audacity_run_files_result: None,
+                    audacity_capcut_preflight: None,
+                    audacity_selected_track_id: String::new(),
+                    audacity_selected_run_id: String::new(),
+                    audacity_variant_profile: String::new(),
+                    audacity_approved_variant_profile: String::new(),
+                    audacity_audio_approved: false,
+                    audacity_transcription_approved: false,
+                    audacity_replace_existing: false,
+                    audacity_last_workflow_run_signature: String::new(),
+                    audacity_watch_poll_plan_pending: None,
+                    audacity_next_watch_poll: Instant::now(),
                     speech_review: crate::speech::ReviewRequest::empty(),
                     speech_import_path: String::new(),
                     speech_search: String::new(),
@@ -2262,6 +3380,10 @@ impl TrackContentApp {
                     speech_notice: None,
                     speech_sources: Vec::new(),
                     speech_selected_media_id: String::new(),
+                    speech_preview_timestamp: 0.0,
+                    speech_preview_image: None,
+                    speech_preview_texture: None,
+                    speech_preview_error: None,
                     speech_loaded_context: String::new(),
                     speech_preflight: None,
                     speech_registered_runs: BTreeSet::new(),
@@ -2314,6 +3436,9 @@ impl TrackContentApp {
                     recipes: Vec::new(),
                     selected_recipe: 0,
                     screen: Screen::Home,
+                    ui_density: crate::ui_theme::Density::Standard,
+                    settings_feedback: None,
+                    open_tabs: vec![Screen::Home, Screen::Projects, Screen::Production],
                     selected_tool_id: "speech".to_owned(),
                     selected_reference_id: "stickman-mocap".to_owned(),
                     module_search: String::new(),
@@ -2327,6 +3452,8 @@ impl TrackContentApp {
                     dossier_view: None,
                     dossier_active_document: "Info.md".to_owned(),
                     dossier_users_draft: String::new(),
+                    dossier_users_drafts: std::collections::HashMap::new(),
+                    dossier_reload_confirmation: false,
                     dossier_export_path: String::new(),
                     dossier_conflict: None,
                     dossier_search: String::new(),
@@ -2359,6 +3486,8 @@ impl TrackContentApp {
                     artifact_jobs: ArtifactJobs::default(),
                     artifact_job_project: String::new(),
                     artifact_image_project: String::new(),
+                    artifact_image_preview_artifact_id: String::new(),
+                    artifact_image_preview_tool_id: String::new(),
                     artifact_job_status: None,
                     artifact_text: None,
                     artifact_image_preview: None,
@@ -2462,6 +3591,7 @@ impl TrackContentApp {
                     visual_variation_preflight: None,
                     visual_variation_selected_ids: BTreeSet::new(),
                     visual_variation_loaded_project_id: String::new(),
+                    visual_variation_watcher_receipt: None,
                     visual_variation_registered_run_id: String::new(),
                     visual_variation_error: None,
                     visual_variation_notice: None,
@@ -2520,6 +3650,8 @@ impl TrackContentApp {
                     voice_tts_voice: "male".to_owned(),
                     voice_tts_profile: "natural".to_owned(),
                     voice_tts_settings: voice_tts_default_settings(),
+                    voice_tts_batch_mode: false,
+                    voice_tts_batch_settings: voice_tts_default_batch_settings(),
                     voice_tts_loaded_project_id: String::new(),
                     voice_tts_request_path: None,
                     voice_tts_request_id: String::new(),
@@ -2536,6 +3668,11 @@ impl TrackContentApp {
                     voice_tts_error: None,
                     voice_tts_notice: None,
                     voice_tts_export_path: String::new(),
+                    voice_polish_input_path: String::new(),
+                    voice_polish_output_directory: String::new(),
+                    voice_polish_output_path: String::new(),
+                    voice_polish_report_path: String::new(),
+                    voice_polish_error: None,
                     voice_sync_offset_seconds: 0.0,
                     voice_sync_request_path: None,
                     voice_sync_request_sha256: String::new(),
@@ -2551,6 +3688,25 @@ impl TrackContentApp {
                     audacity_comparison_receiver: None,
                     audacity_comparison_loading: false,
                     audacity_comparison_error: None,
+                    audacity_loaded_project_id: String::new(),
+                    audacity_project_path: String::new(),
+                    audacity_app_version: "3.7.x".to_owned(),
+                    audacity_project_info: None,
+                    audacity_link_preflight: None,
+                    audacity_link_status: None,
+                    audacity_watch_status: None,
+                    audacity_run_files_result: None,
+                    audacity_capcut_preflight: None,
+                    audacity_selected_track_id: String::new(),
+                    audacity_selected_run_id: String::new(),
+                    audacity_variant_profile: String::new(),
+                    audacity_approved_variant_profile: String::new(),
+                    audacity_audio_approved: false,
+                    audacity_transcription_approved: false,
+                    audacity_replace_existing: false,
+                    audacity_last_workflow_run_signature: String::new(),
+                    audacity_watch_poll_plan_pending: None,
+                    audacity_next_watch_poll: Instant::now(),
                     speech_review: crate::speech::ReviewRequest::empty(),
                     speech_import_path: String::new(),
                     speech_search: String::new(),
@@ -2558,6 +3714,10 @@ impl TrackContentApp {
                     speech_notice: None,
                     speech_sources: Vec::new(),
                     speech_selected_media_id: String::new(),
+                    speech_preview_timestamp: 0.0,
+                    speech_preview_image: None,
+                    speech_preview_texture: None,
+                    speech_preview_error: None,
                     speech_loaded_context: String::new(),
                     speech_preflight: None,
                     speech_registered_runs: BTreeSet::new(),
@@ -2619,7 +3779,9 @@ impl TrackContentApp {
         }
         if let Ok(mut database) = Database::open() {
             if let Err(error) = crate::sites::recover_interrupted(&mut database) {
-                if app.error.is_none() { app.error = Some(error); }
+                if app.error.is_none() {
+                    app.error = Some(error);
+                }
             }
         }
         match Database::open() {
@@ -2644,6 +3806,16 @@ impl TrackContentApp {
                     Ok(None) => {}
                     Err(error) if app.error.is_none() => app.error = Some(error),
                     Err(_) => {}
+                }
+                match database.setting_text("ui_density") {
+                    Ok(density) => {
+                        app.ui_density = crate::ui_theme::Density::from_setting(density.as_deref());
+                    }
+                    Err(error) => {
+                        app.settings_feedback = Some(format!(
+                            "Impossible de lire la préférence d’affichage : {error}"
+                        ));
+                    }
                 }
             }
             Err(error) if app.error.is_none() => app.error = Some(error),
@@ -2675,6 +3847,8 @@ impl TrackContentApp {
             "history" => Screen::History,
             "production" => Screen::Production,
             "import" => Screen::Import,
+            "sites" => Screen::Sites,
+            "settings" => Screen::Settings,
             "stickman-mocap" | "stickman-template" => {
                 app.selected_reference_id = surface.to_owned();
                 Screen::Reference
@@ -2691,12 +3865,39 @@ impl TrackContentApp {
     fn create_plan(&mut self) {
         self.error = None;
         self.notice = None;
+        let Some(project_id) =
+            (!self.project_id.trim().is_empty()).then(|| self.project_id.clone())
+        else {
+            self.error = Some("Sélectionne d’abord un projet actif dans « Projets et import » pour lier le plan à son projectId.".to_owned());
+            return;
+        };
+        let project = match Database::open().and_then(|database| database.list_projects()) {
+            Ok(projects) => projects
+                .into_iter()
+                .find(|project| project.project_id == project_id),
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
+        let Some(project) = project else {
+            self.error = Some("Le projet actif n’existe plus ou est archivé. Actualise la bibliothèque avant de créer un plan.".to_owned());
+            return;
+        };
+        if self.project_title != project.title {
+            self.error = Some(format!(
+                "Le titre doit correspondre exactement au projet actif « {} ».",
+                project.title
+            ));
+            return;
+        }
         let Some(recipe) = self.selected_recipe() else {
             self.error = Some("Le catalogue ne contient aucune recette.".to_owned());
             return;
         };
         match planner::build_plan(
             &recipe,
+            &project_id,
             &self.project_title,
             &self.brief,
             &self.input_values,
@@ -2721,6 +3922,10 @@ impl TrackContentApp {
                 Some("Construis ou ouvre un plan avant de lancer les contrôles.".to_owned());
             return;
         };
+        if !self.plan_matches_active_project(&plan) {
+            self.error = Some("Ce plan n’est pas lié au projectId actif. Ouvre le projet exact depuis l’historique ou recrée un plan lié avant de le reprendre.".to_owned());
+            return;
+        }
         if !plan.tasks.iter().any(|task| task.local_operation.is_some()) {
             self.notice = Some(
                 "Cette recette ne contient pas encore d’opération locale automatisée.".to_owned(),
@@ -2743,6 +3948,11 @@ impl TrackContentApp {
         };
         match receiver.try_recv() {
             Ok(Ok(plan)) => {
+                if !self.plan_matches_active_project(&plan) {
+                    self.worker_active = false;
+                    self.notice = Some("Les contrôles terminés appartiennent à un autre projectId; le résultat reste dans son historique et n’a pas remplacé le plan du projet actif.".to_owned());
+                    return;
+                }
                 let failed = plan.status == "checks_failed";
                 self.current_plan = Some(plan);
                 self.worker_active = false;
@@ -2804,11 +4014,15 @@ impl TrackContentApp {
         self.refresh_operations();
         self.home_snapshot_project_id = self.project_id.clone();
         self.home_snapshot_refreshed_at = Some(Instant::now());
-        self.home_latest_plan = self.history.first().and_then(|run| {
-            Database::open()
-                .and_then(|database| database.load_plan(&run.run_id))
-                .ok()
-        });
+        self.home_latest_plan = self
+            .history
+            .iter()
+            .find(|run| run.project_id.as_deref() == Some(self.project_id.as_str()))
+            .and_then(|run| {
+                Database::open()
+                    .and_then(|database| database.load_plan(&run.run_id))
+                    .ok()
+            });
     }
 
     fn refresh_home_snapshot_if_needed(&mut self) {
@@ -2841,6 +4055,13 @@ impl TrackContentApp {
                 self.project_id = project_id;
                 self.draft_id = draft_id;
                 self.project_title = project.title.clone();
+                if self.current_plan.as_ref().is_some_and(|plan| {
+                    plan.project_id.as_deref() != Some(self.project_id.as_str())
+                }) {
+                    self.current_plan = None;
+                }
+                self.home_latest_plan = None;
+                self.home_snapshot_project_id.clear();
                 self.notice = Some(format!(
                     "Projet actif : {} · liaison CapCut {}.",
                     project.title,
@@ -2942,9 +4163,11 @@ impl TrackContentApp {
         }) {
             Ok(report) => {
                 self.notice = Some(format!(
-                    "Archive navigateur conservée dans Desktop : {} entrées, {} exécutions intégrées, {} exécutions à vérifier, {} fichiers médias.",
+                    "Archive navigateur conservée dans Desktop : {} entrées, {} exécutions intégrées, {} rejouées sans doublon, {} versions conservées en conflit, {} exécutions à vérifier, {} fichiers médias.",
                     report.storage_entries_imported,
                     report.tool_runs_imported,
+                    report.tool_runs_replayed,
+                    report.tool_run_conflicts_preserved,
                     report.blocked_tool_runs,
                     report.binary_files_imported
                 ));
@@ -2957,9 +4180,16 @@ impl TrackContentApp {
     }
 
     fn decide_review(&mut self, task_id: &str, approved: bool) {
-        let Some(run_id) = self.current_plan.as_ref().map(|plan| plan.run_id.clone()) else {
+        let Some(plan) = self.current_plan.as_ref() else {
             return;
         };
+        if !self.plan_matches_active_project(plan) {
+            self.error = Some(
+                "La décision est bloquée : ce plan n’appartient pas au projectId actif.".to_owned(),
+            );
+            return;
+        }
+        let run_id = plan.run_id.clone();
         let note = self.review_notes.get(task_id).cloned().unwrap_or_default();
         match Database::open().and_then(|mut database| {
             database.decide_human_review(&run_id, task_id, approved, &note)
@@ -2981,9 +4211,36 @@ impl TrackContentApp {
     }
 
     fn open_run(&mut self, run_id: &str) {
-        match Database::open().and_then(|database| database.load_plan(run_id)) {
-            Ok(plan) => {
-                self.project_title = plan.project_title.clone();
+        let loaded = Database::open().and_then(|database| {
+            let plan = database.load_plan(run_id)?;
+            let project = if let Some(project_id) = plan.project_id.as_deref() {
+                Some(
+                    database
+                        .list_projects()?
+                        .into_iter()
+                        .find(|project| project.project_id == project_id)
+                        .ok_or_else(|| {
+                            format!(
+                                "Le projet {project_id} lié à ce plan n’existe plus ou est archivé."
+                            )
+                        })?,
+                )
+            } else {
+                None
+            };
+            Ok((plan, project))
+        });
+        match loaded {
+            Ok((plan, project)) => {
+                if let Some(project) = project.as_ref() {
+                    self.activate_project(project);
+                    if self.project_id != project.project_id {
+                        return;
+                    }
+                }
+                self.project_title = project
+                    .map(|project| project.title.clone())
+                    .unwrap_or_else(|| plan.project_title.clone());
                 self.brief = plan.brief.clone();
                 if let Some(index) = self
                     .recipes
@@ -2997,7 +4254,18 @@ impl TrackContentApp {
                 self.current_plan = Some(plan);
                 self.screen = Screen::Production;
                 self.error = None;
-                self.notice = Some("Plan chargé depuis l’historique.".to_owned());
+                self.notice = Some(
+                    if self
+                        .current_plan
+                        .as_ref()
+                        .is_some_and(|plan| plan.project_id.is_none())
+                    {
+                        "Plan historique chargé en lecture seule : aucun projectId n’a été conservé, il ne peut pas être repris ni rattaché par titre.".to_owned()
+                    } else {
+                        "Plan chargé depuis l’historique et projet exact activé par projectId."
+                            .to_owned()
+                    },
+                );
             }
             Err(error) => self.error = Some(error),
         }
@@ -3006,6 +4274,10 @@ impl TrackContentApp {
     fn reload_current_run(&mut self, run_id: &str) {
         match Database::open().and_then(|database| database.load_plan(run_id)) {
             Ok(plan) => {
+                if plan.project_id.as_deref() != Some(self.project_id.as_str()) {
+                    self.error = Some("Rechargement refusé : le plan ne correspond pas exactement au projectId actif.".to_owned());
+                    return;
+                }
                 self.current_plan = Some(plan);
                 self.error = None;
                 self.notice = Some("Plan rechargé depuis la base locale.".to_owned());
@@ -3014,61 +4286,367 @@ impl TrackContentApp {
         }
     }
 
+    fn plan_matches_active_project(&self, plan: &RunPlan) -> bool {
+        !self.project_id.trim().is_empty()
+            && plan.project_id.as_deref() == Some(self.project_id.as_str())
+    }
+
+    fn primary_tab_label(screen: Screen) -> Option<(&'static str, &'static str)> {
+        match screen {
+            Screen::Home => Some(("Accueil agents", "⌂")),
+            Screen::Projects => Some(("Projets et import", "▱")),
+            Screen::Production => Some(("Nouvelle production", "＋")),
+            _ => None,
+        }
+    }
+
+    fn primary_tab_rank(screen: Screen) -> Option<usize> {
+        match screen {
+            Screen::Home => Some(0),
+            Screen::Projects => Some(1),
+            Screen::Production => Some(2),
+            _ => None,
+        }
+    }
+
+    fn ensure_primary_tab_open(&mut self, screen: Screen) {
+        let Some(rank) = Self::primary_tab_rank(screen) else {
+            return;
+        };
+        if self.open_tabs.contains(&screen) {
+            return;
+        }
+        let insert_at = self
+            .open_tabs
+            .iter()
+            .position(|open| {
+                Self::primary_tab_rank(*open).is_some_and(|open_rank| open_rank > rank)
+            })
+            .unwrap_or(self.open_tabs.len());
+        self.open_tabs.insert(insert_at, screen);
+    }
+
+    fn navigate_to_primary(&mut self, screen: Screen) {
+        self.ensure_primary_tab_open(screen);
+        self.screen = screen;
+        if screen == Screen::Projects {
+            self.refresh_projects();
+        }
+    }
+
+    fn menu_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("application-menu")
+            .frame(
+                egui::Frame::new()
+                    .fill(egui::Color32::WHITE)
+                    .inner_margin(egui::Margin::symmetric(14, 2)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.menu_button("Fichier", |ui| {
+                        if ui.button("Nouvelle production").clicked() {
+                            self.navigate_to_primary(Screen::Production);
+                            ui.close();
+                        }
+                        if ui.button("Projets et import").clicked() {
+                            self.navigate_to_primary(Screen::Projects);
+                            ui.close();
+                        }
+                        if ui.button("Importer les projets").clicked() {
+                            self.screen = Screen::Import;
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("Quitter Track Content Desktop").clicked() {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                            ui.close();
+                        }
+                    });
+                    ui.menu_button("Modifier", |ui| {
+                        let can_copy_project = !self.project_id.is_empty();
+                        if ui
+                            .add_enabled(
+                                can_copy_project,
+                                egui::Button::new("Copier le projectId actif"),
+                            )
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(self.project_id.clone());
+                            ui.close();
+                        }
+                        let can_copy_draft = !self.draft_id.is_empty();
+                        if ui
+                            .add_enabled(
+                                can_copy_draft,
+                                egui::Button::new("Copier le draftId CapCut lié"),
+                            )
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(self.draft_id.clone());
+                            ui.close();
+                        }
+                        if ui.button("Effacer les recherches").clicked() {
+                            self.module_search.clear();
+                            self.script_search.clear();
+                            self.operations_search.clear();
+                            self.dossier_search.clear();
+                            self.media_search_query.clear();
+                            self.capcut_history_search.clear();
+                            self.speech_search.clear();
+                            self.comparison_media_search.clear();
+                            ui.close();
+                        }
+                    });
+                    ui.menu_button("Affichage", |ui| {
+                        if ui.button("Accueil agents").clicked() {
+                            self.navigate_to_primary(Screen::Home);
+                            ui.close();
+                        }
+                        if ui.button("Projets et import").clicked() {
+                            self.navigate_to_primary(Screen::Projects);
+                            ui.close();
+                        }
+                        if ui.button("Nouvelle production").clicked() {
+                            self.navigate_to_primary(Screen::Production);
+                            ui.close();
+                        }
+                        if ui.button("Opérations et résultats").clicked() {
+                            self.screen = Screen::History;
+                            self.refresh_operations();
+                            ui.close();
+                        }
+                        if ui.button("Scripts agents").clicked() {
+                            self.selected_tool_id = "scripts".to_owned();
+                            self.screen = Screen::Module;
+                            ui.close();
+                        }
+                    });
+                    ui.menu_button("Aide", |ui| {
+                        if ui.button("Paramètres et informations").clicked() {
+                            self.screen = Screen::Settings;
+                            ui.close();
+                        }
+                    });
+                });
+            });
+    }
+
+    fn tab_bar(&mut self, ctx: &egui::Context) {
+        let tabs = self.open_tabs.clone();
+        let mut close_tab = None;
+        egui::TopBottomPanel::top("primary-tabs")
+            .frame(
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgb(248, 250, 252))
+                    .inner_margin(egui::Margin::symmetric(12, 5)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    for tab in tabs {
+                        let Some((title, icon)) = Self::primary_tab_label(tab) else {
+                            continue;
+                        };
+                        let selected = self.screen == tab;
+                        egui::Frame::new()
+                            .fill(if selected {
+                                egui::Color32::WHITE
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            })
+                            .stroke(egui::Stroke::new(
+                                1.0,
+                                if selected {
+                                    egui::Color32::from_rgb(219, 234, 254)
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                },
+                            ))
+                            .corner_radius(egui::CornerRadius::same(7))
+                            .inner_margin(egui::Margin::symmetric(8, 2))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let tab_text = egui::RichText::new(format!("{icon}  {title}"))
+                                        .size(13.5)
+                                        .color(if selected {
+                                            egui::Color32::from_rgb(37, 99, 235)
+                                        } else {
+                                            egui::Color32::from_rgb(55, 65, 81)
+                                        });
+                                    if ui.selectable_label(selected, tab_text).clicked() {
+                                        self.navigate_to_primary(tab);
+                                    }
+                                    if ui
+                                        .small_button("×")
+                                        .on_hover_text("Fermer l’onglet")
+                                        .clicked()
+                                    {
+                                        close_tab = Some(tab);
+                                    }
+                                });
+                            });
+                    }
+                });
+            });
+        if let Some(tab) = close_tab {
+            self.open_tabs.retain(|open| *open != tab);
+            if self.open_tabs.is_empty() {
+                self.open_tabs.push(Screen::Home);
+            }
+            if self.screen == tab {
+                let next_screen = self.open_tabs[0];
+                self.navigate_to_primary(next_screen);
+            }
+        }
+    }
+
+    fn navigation_rail(&mut self, ctx: &egui::Context) {
+        let mut selected_screen = None;
+        egui::SidePanel::left("navigation-rail")
+            .exact_width(76.0)
+            .resizable(false)
+            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(248, 250, 252)))
+            .show(ctx, |ui| {
+                ui.add_space(14.0);
+                ui.vertical_centered(|ui| {
+                    let rail_button = |ui: &mut egui::Ui,
+                                       icon: &str,
+                                       title: &str,
+                                       selected: bool,
+                                       enabled: bool| {
+                        let color = if selected {
+                            egui::Color32::from_rgb(37, 99, 235)
+                        } else {
+                            egui::Color32::from_rgb(55, 65, 81)
+                        };
+                        ui.add_enabled(
+                            enabled,
+                            egui::Button::new(
+                                egui::RichText::new(format!("{icon}\n{title}"))
+                                    .size(12.0)
+                                    .color(color),
+                            )
+                            .min_size(egui::vec2(62.0, 58.0))
+                            .fill(if selected {
+                                egui::Color32::from_rgb(239, 246, 255)
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            })
+                            .stroke(egui::Stroke::NONE),
+                        )
+                    };
+                    if rail_button(ui, "⌂", "Accueil", self.screen == Screen::Home, true).clicked()
+                    {
+                        selected_screen = Some(Screen::Home);
+                    }
+                    ui.add_space(5.0);
+                    if rail_button(
+                        ui,
+                        "▱",
+                        "Projet",
+                        matches!(self.screen, Screen::Projects | Screen::Import),
+                        true,
+                    )
+                    .clicked()
+                    {
+                        selected_screen = Some(Screen::Projects);
+                    }
+                    ui.add_space(5.0);
+                    if rail_button(ui, "⚙", "Paramètres", self.screen == Screen::Settings, true)
+                        .clicked()
+                    {
+                        selected_screen = Some(Screen::Settings);
+                    }
+                });
+            });
+        if let Some(screen) = selected_screen {
+            if screen == Screen::Settings {
+                self.screen = screen;
+            } else {
+                self.navigate_to_primary(screen);
+            }
+        }
+    }
+
     fn sidebar(&mut self, ctx: &egui::Context) {
         egui::SidePanel::left("navigation")
-            .exact_width(236.0)
+            .exact_width(270.0)
             .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgb(248, 250, 252))
+                    .inner_margin(egui::Margin::symmetric(13, 10)),
+            )
             .show(ctx, |ui| {
-                ui.add_space(12.0);
-                ui.heading("TRACK CONTENT");
-                ui.label("Desktop · production locale");
-                ui.add_space(16.0);
-                if ui
-                    .selectable_label(self.screen == Screen::Home, "Accueil agents")
-                    .clicked()
-                {
-                    self.screen = Screen::Home;
-                }
-                if ui
-                    .selectable_label(self.screen == Screen::Projects, "Projets et import")
-                    .clicked()
-                {
-                    self.screen = Screen::Projects;
-                    self.refresh_projects();
-                }
-                if ui
-                    .selectable_label(self.screen == Screen::Import, "Importer les projets")
-                    .clicked()
-                {
-                    self.screen = Screen::Import;
-                }
-                if ui
-                    .selectable_label(self.screen == Screen::Production, "Nouvelle production")
-                    .clicked()
-                {
-                    self.screen = Screen::Production;
-                }
-                if ui
-                    .selectable_label(self.screen == Screen::History, "Opérations et résultats")
-                    .clicked()
-                {
-                    self.screen = Screen::History;
-                    self.refresh_operations();
-                }
-                if ui
-                    .selectable_label(self.screen == Screen::Sites, "Sites et médias")
-                    .clicked()
-                {
-                    self.screen = Screen::Sites;
-                }
+                ui.add_space(5.0);
+                ui.label(egui::RichText::new("TRACK CONTENT").size(16.0).strong());
+                ui.label(
+                    egui::RichText::new("Desktop · production locale")
+                        .size(12.5)
+                        .color(egui::Color32::from_rgb(75, 85, 99)),
+                );
                 ui.add_space(10.0);
                 ui.separator();
-                ui.small("MODULES · /TOOLS");
+                ui.label(
+                    egui::RichText::new("ESPACE DE TRAVAIL")
+                        .size(10.5)
+                        .strong()
+                        .color(egui::Color32::from_rgb(100, 116, 139)),
+                );
+                let links = [
+                    (Screen::Home, "⌂   Accueil agents"),
+                    (Screen::Projects, "▱   Projets et import"),
+                    (Screen::Import, "⇧   Importer les projets"),
+                    (Screen::Production, "＋   Nouvelle production"),
+                    (Screen::History, "◷   Opérations et résultats"),
+                    (Screen::Sites, "◇   Sites et médias"),
+                ];
+                for (screen, title) in links {
+                    if ui.selectable_label(self.screen == screen, title).clicked() {
+                        if matches!(screen, Screen::Home | Screen::Projects | Screen::Production) {
+                            self.navigate_to_primary(screen);
+                        } else {
+                            self.screen = screen;
+                            if screen == Screen::History {
+                                self.refresh_operations();
+                            }
+                        }
+                    }
+                }
+                ui.add_space(7.0);
+                ui.separator();
+                ui.label(
+                    egui::RichText::new("MODULES · /TOOLS")
+                        .size(10.5)
+                        .strong()
+                        .color(egui::Color32::from_rgb(100, 116, 139)),
+                );
+                let mut clear_module_search = false;
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.module_search)
+                            .desired_width(ui.available_width() - 30.0)
+                            .hint_text("Rechercher un module ou une ressource…"),
+                    );
+                    if !self.module_search.is_empty() && ui.small_button("×").clicked() {
+                        clear_module_search = true;
+                    }
+                });
+                if clear_module_search {
+                    self.module_search.clear();
+                }
+                let module_matches = crate::tool_catalog::search_modules(&self.module_search);
+                let reference_matches =
+                    crate::tool_catalog::search_reference_pages(&self.module_search);
+                ui.small(format!(
+                    "{} module(s) · {} ressource(s)",
+                    module_matches.len(),
+                    reference_matches.len()
+                ));
                 egui::ScrollArea::vertical()
                     .id_salt("sidebar-modules-and-references")
-                    .max_height((ui.available_height() - 64.0).max(120.0))
+                    .max_height((ui.available_height() - 110.0).max(120.0))
                     .show(ui, |ui| {
-                        for module in crate::tool_catalog::MODULES {
+                        for module in &module_matches {
                             let selected =
                                 self.screen == Screen::Module && self.selected_tool_id == module.id;
                             if ui.selectable_label(selected, module.title).clicked() {
@@ -3076,9 +4654,14 @@ impl TrackContentApp {
                                 self.screen = Screen::Module;
                             }
                         }
-                        ui.separator();
-                        ui.small("RESSOURCES STICKMAN");
-                        for page in crate::tool_catalog::REFERENCE_PAGES {
+                        if module_matches.is_empty() {
+                            ui.small("Aucun module correspondant.");
+                        }
+                        if !reference_matches.is_empty() {
+                            ui.separator();
+                            ui.small("RESSOURCES STICKMAN");
+                        }
+                        for page in &reference_matches {
                             let selected = self.screen == Screen::Reference
                                 && self.selected_reference_id == page.id;
                             if ui.selectable_label(selected, page.title).clicked() {
@@ -3094,7 +4677,14 @@ impl TrackContentApp {
                         .iter()
                         .find(|project| project.project_id == self.project_id)
                     {
-                        ui.small(format!("Projet actif · {}", active.title));
+                        let label = if active.project_id == "gui-fixture"
+                            && active.draft_id.as_deref() == Some("GUI-FIXTURE-DRAFT")
+                        {
+                            "Démonstration"
+                        } else {
+                            "Projet actif"
+                        };
+                        ui.small(format!("{label} · {}", active.title));
                     } else {
                         ui.small("Aucun projet actif");
                     }
@@ -3105,59 +4695,152 @@ impl TrackContentApp {
 
     fn home_screen(&mut self, ui: &mut egui::Ui) {
         self.refresh_home_snapshot_if_needed();
-        ui.heading("Espace de production des agents");
-        ui.label("Prépare les plans, garde le contexte projet visible et retrouve directement chaque module de production.");
-        ui.add_space(12.0);
-        ui.group(|ui| {
-            ui.label(egui::RichText::new("Contexte actif").strong());
-            if let Some(active) = self
-                .projects
-                .iter()
-                .find(|project| project.project_id == self.project_id)
-            {
-                ui.label(format!(
-                    "{} · projectId {}",
-                    active.title, active.project_id
-                ));
-                ui.label(format!(
-                    "draftId CapCut : {}",
-                    active.draft_id.as_deref().unwrap_or("aucune liaison")
-                ));
-            } else {
-                ui.label("Aucun projet importé ou sélectionné.");
-                if ui.button("Importer ou sélectionner un projet >").clicked() {
-                    self.screen = Screen::Projects;
-                }
-            }
+        ui.label(
+            egui::RichText::new("Espace de production des agents")
+                .size(28.0)
+                .strong()
+                .color(egui::Color32::from_rgb(17, 24, 39)),
+        );
+        ui.label(
+            egui::RichText::new(
+                "Prépare les plans, garde le contexte projet visible et retrouve chaque module de production.",
+            )
+            .size(15.0)
+            .color(egui::Color32::from_rgb(75, 85, 99)),
+        );
+        ui.add_space(14.0);
+        let active_project = self
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.project_id)
+            .cloned();
+        let is_diagnostic_fixture = active_project.as_ref().is_some_and(|active| {
+            active.project_id == "gui-fixture"
+                && active.draft_id.as_deref() == Some("GUI-FIXTURE-DRAFT")
         });
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            if ui.button("Projets et import").clicked() {
-                self.screen = Screen::Projects;
+        crate::ui_theme::surface_card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(if is_diagnostic_fixture {
+                            "DÉMONSTRATION"
+                        } else if active_project.is_some() {
+                            "PROJET ACTIF"
+                        } else {
+                            "PROJET REQUIS"
+                        })
+                        .size(10.5)
+                        .strong()
+                        .color(egui::Color32::from_rgb(37, 99, 235)),
+                    );
+                    if let Some(active) = &active_project {
+                        ui.label(
+                            egui::RichText::new(&active.title)
+                                .size(20.0)
+                                .strong()
+                                .color(egui::Color32::from_rgb(17, 24, 39)),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!("projectId · {}", active.project_id))
+                                .size(12.5)
+                                .color(egui::Color32::from_rgb(75, 85, 99)),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "draftId CapCut · {}",
+                                active.draft_id.as_deref().unwrap_or("aucune liaison")
+                            ))
+                            .size(12.5)
+                            .color(egui::Color32::from_rgb(75, 85, 99)),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Aucun projet importé ou sélectionné.")
+                                .size(17.0)
+                                .strong(),
+                        );
+                        ui.label(
+                            egui::RichText::new(
+                                "Sélectionne un projet pour associer les plans et les résultats à son projectId.",
+                            )
+                            .size(13.0)
+                            .color(egui::Color32::from_rgb(75, 85, 99)),
+                        );
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let primary = egui::Button::new(
+                        egui::RichText::new("＋  Créer un plan agent")
+                            .size(14.0)
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(37, 99, 235))
+                    .stroke(egui::Stroke::NONE)
+                    .min_size(egui::vec2(190.0, 42.0));
+                    if ui.add_enabled(active_project.is_some(), primary).clicked() {
+                        self.navigate_to_primary(Screen::Production);
+                    }
+                    if active_project.is_none() {
+                        ui.label(
+                            egui::RichText::new("Choisis d’abord un projet")
+                                .size(11.5)
+                                .color(egui::Color32::from_rgb(75, 85, 99)),
+                        );
+                    }
+                });
+            });
+        });
+        ui.add_space(9.0);
+        ui.horizontal_wrapped(|ui| {
+            let secondary = |label: &str| {
+                egui::Button::new(egui::RichText::new(label).size(13.0))
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::NONE)
+            };
+            if ui.add(secondary("▱  Projets et import")).clicked() {
+                self.navigate_to_primary(Screen::Projects);
             }
-            if ui.button("Créer un plan agent").clicked() {
-                self.screen = Screen::Production;
-            }
-            if ui.button("Voir les exécutions").clicked() {
+            if ui.add(secondary("▶  Voir les exécutions")).clicked() {
                 self.screen = Screen::History;
                 self.refresh_operations();
             }
-            if ui.button("Consulter les ressources stickman").clicked() {
+            if ui
+                .add(secondary("▣  Consulter les ressources stickman"))
+                .clicked()
+            {
                 self.screen = Screen::Reference;
             }
-            if ui.button("Actualiser le suivi").clicked() {
+            if ui.add(secondary("↻  Actualiser le suivi")).clicked() {
                 self.refresh_home_snapshot();
             }
         });
-        ui.add_space(10.0);
-        ui.heading("Pilotage agent");
+        ui.add_space(9.0);
+        ui.label(
+            egui::RichText::new("Pilotage agent")
+                .size(21.0)
+                .strong()
+                .color(egui::Color32::from_rgb(17, 24, 39)),
+        );
         let dashboard_plan = self
             .current_plan
-            .clone()
-            .or_else(|| self.home_latest_plan.clone());
+            .as_ref()
+            .filter(|plan| self.plan_matches_active_project(plan))
+            .cloned()
+            .or_else(|| {
+                self.home_latest_plan
+                    .as_ref()
+                    .filter(|plan| self.plan_matches_active_project(plan))
+                    .cloned()
+            });
         ui.columns(2, |columns| {
-            columns[0].group(|ui| {
-                ui.label(egui::RichText::new("Plan et tâches").strong());
+            crate::ui_theme::surface_card(&mut columns[0], |ui| {
+                ui.label(
+                    egui::RichText::new("Plan et tâches")
+                        .size(17.0)
+                        .strong(),
+                );
+                ui.add_space(5.0);
                 if let Some(plan) = &dashboard_plan {
                     let progress = summarize_task_statuses(plan.tasks.iter().map(|task| task.status.as_str()));
                     ui.strong(format!("{} · {} · {}", plan.project_title, plan.recipe_id, plan.status));
@@ -3182,20 +4865,41 @@ impl TrackContentApp {
                     }
                     if ui.button("Ouvrir ce plan >").clicked() { self.open_run(&plan.run_id); }
                 } else {
-                    if let Some(run) = self.history.first().cloned() {
+                    if active_project.is_none() {
+                        ui.label("Choisis un projet actif pour afficher ses plans et tâches.");
+                        if ui.small_button("Ouvrir les projets  ›").clicked() {
+                            self.navigate_to_primary(Screen::Projects);
+                        }
+                    } else if let Some(run) = self
+                        .history
+                        .iter()
+                        .find(|run| run.project_id.as_deref() == Some(self.project_id.as_str()))
+                        .cloned()
+                    {
                         ui.label(format!("{} · {} · {}", run.recipe_id, run.project_title, run.status));
                         ui.small("Le détail des tâches n’a pas pu être chargé.");
                         if ui.button("Ouvrir le dernier plan >").clicked() { self.open_run(&run.run_id); }
                     } else {
-                        ui.label("Aucun plan enregistré sur cet ordinateur.");
-                        if ui.button("Préparer un plan agent >").clicked() { self.screen = Screen::Production; }
+                        ui.label("Aucun plan enregistré pour ce projet.");
+                        ui.small("Les tâches apparaîtront ici après la création d’un plan.");
                     }
                 }
             });
-            columns[1].group(|ui| {
-                ui.label(egui::RichText::new("Exécutions récentes").strong());
+            crate::ui_theme::surface_card(&mut columns[1], |ui| {
+                ui.label(
+                    egui::RichText::new("Exécutions récentes")
+                        .size(17.0)
+                        .strong(),
+                );
+                ui.add_space(5.0);
                 let mut shown = 0;
-                let recent_runs = self.history.iter().take(3).cloned().collect::<Vec<_>>();
+                let recent_runs = self
+                    .history
+                    .iter()
+                    .filter(|run| run.project_id.as_deref() == Some(self.project_id.as_str()))
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>();
                 for run in &recent_runs {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(format!("{} · {} · {}", run.recipe_id, run.status, run.project_title));
@@ -3226,12 +4930,23 @@ impl TrackContentApp {
                         });
                     }
                 }
-                if shown == 0 && self.history.is_empty() { ui.small("Aucun plan récent."); }
+                if shown == 0 {
+                    ui.small(if self.project_id.trim().is_empty() {
+                        "Choisis un projet pour afficher ses plans récents."
+                    } else {
+                        "Aucun plan récent lié à ce projectId."
+                    });
+                }
             });
         });
-        ui.add_space(8.0);
-        ui.group(|ui| {
-            ui.label(egui::RichText::new("Échecs et validations à reprendre").strong());
+        ui.add_space(12.0);
+        crate::ui_theme::surface_card(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Échecs et validations à reprendre")
+                    .size(17.0)
+                    .strong(),
+            );
+            ui.add_space(5.0);
             let mut issues = 0usize;
             if let Some(plan) = &dashboard_plan {
                 for task in plan
@@ -3307,93 +5022,17 @@ impl TrackContentApp {
                 issues += 1;
             }
             if issues == 0 {
-                ui.label("Aucun échec enregistré dans les plans et exécutions chargés.");
+                ui.label(
+                    egui::RichText::new(
+                        "Aucun échec enregistré dans les plans et exécutions chargés.",
+                    )
+                    .color(egui::Color32::from_rgb(75, 85, 99)),
+                );
             }
-            if ui.small_button("Consulter tous les résultats >").clicked() {
+            if ui.small_button("Consulter tous les résultats  ›").clicked() {
                 self.screen = Screen::History;
                 self.refresh_operations();
             }
-        });
-        ui.add_space(14.0);
-        ui.heading("Catalogue des modules");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.module_search)
-                .desired_width(ui.available_width())
-                .hint_text("Rechercher un module, un réglage ou un moteur…"),
-        );
-        let query = self.module_search.trim().to_lowercase();
-        let modules = crate::tool_catalog::MODULES
-            .iter()
-            .filter(|module| {
-                query.is_empty()
-                    || module.id.contains(&query)
-                    || module.title.to_lowercase().contains(&query)
-                    || module.category.to_lowercase().contains(&query)
-                    || module.summary.to_lowercase().contains(&query)
-                    || module.source_component.to_lowercase().contains(&query)
-                    || module
-                        .settings
-                        .iter()
-                        .any(|item| item.to_lowercase().contains(&query))
-                    || module
-                        .preflight
-                        .iter()
-                        .any(|item| item.to_lowercase().contains(&query))
-                    || module
-                        .actions
-                        .iter()
-                        .any(|item| item.to_lowercase().contains(&query))
-                    || module
-                        .outputs
-                        .iter()
-                        .any(|item| item.to_lowercase().contains(&query))
-                    || module
-                        .history_and_errors
-                        .iter()
-                        .any(|item| item.to_lowercase().contains(&query))
-                    || module.engine.to_lowercase().contains(&query)
-            })
-            .collect::<Vec<_>>();
-        for pair in modules.chunks(2) {
-            // Resolve column widths once for the row; let its tallest card
-            // determine the following row instead of imposing a fixed height.
-            ui.columns(2, |columns| {
-                for (column, module) in columns.iter_mut().zip(pair) {
-                    column.push_id(module.id, |ui| {
-                        ui.group(|ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.horizontal_wrapped(|ui| {
-                                ui.strong(module.title);
-                                ui.small(module.category);
-                            });
-                            ui.label(module.summary);
-                            if ui.button("Consulter le module >").clicked() {
-                                self.selected_tool_id = module.id.to_owned();
-                                self.screen = Screen::Module;
-                            }
-                        });
-                    });
-                }
-            });
-            ui.add_space(10.0);
-        }
-        if modules.is_empty() {
-            ui.label("Aucun module ne correspond à la recherche.");
-        }
-        ui.add_space(14.0);
-        ui.heading("Ressources complémentaires");
-        ui.horizontal_wrapped(|ui| {
-            for page in crate::tool_catalog::REFERENCE_PAGES {
-                if ui.button(format!("{} >", page.title)).clicked() {
-                    self.selected_reference_id = page.id.to_owned();
-                    self.screen = Screen::Reference;
-                }
-            }
-        });
-        ui.add_space(8.0);
-        ui.group(|ui| {
-            ui.label(egui::RichText::new("État du portage").strong());
-            ui.label("Les recettes éditoriales et la CLI de plans fonctionnent déjà. Le catalogue confirme le périmètre des modules; leurs interfaces, réglages et moteurs restent à porter et à valider avant de pouvoir annoncer la parité complète.");
         });
     }
 
@@ -3800,6 +5439,9 @@ impl TrackContentApp {
                 "scripts.plan" | "module-action.plan" => {
                     self.script_plan = Some(result.clone());
                     self.error = None;
+                    if id == "module-action.plan" {
+                        self.finish_audacity_watch_poll_plan(result);
+                    }
                 }
                 "scripts.approve" | "module-action.approve" => {
                     if let Some(mut payload) = self.script_pending_approval.take() {
@@ -4606,7 +6248,65 @@ impl TrackContentApp {
     }
 
     fn open_dossier(&mut self, folder_id: &str) {
+        self.load_dossier(folder_id, false);
+    }
+
+    fn transition_dossier_user_draft(
+        drafts: &mut std::collections::HashMap<String, String>,
+        current_folder_id: &str,
+        current_draft: &str,
+        target_folder_id: &str,
+        saved_content: &str,
+        discard_target_draft: bool,
+    ) -> String {
+        if !current_folder_id.is_empty() && current_folder_id != target_folder_id {
+            drafts.insert(current_folder_id.to_owned(), current_draft.to_owned());
+        } else if !current_folder_id.is_empty() && !discard_target_draft {
+            drafts.insert(current_folder_id.to_owned(), current_draft.to_owned());
+        }
+        if discard_target_draft {
+            drafts.remove(target_folder_id);
+        }
+        let draft = drafts
+            .get(target_folder_id)
+            .cloned()
+            .unwrap_or_else(|| saved_content.to_owned());
+        drafts.insert(target_folder_id.to_owned(), draft.clone());
+        draft
+    }
+
+    fn dossier_user_draft_is_dirty(draft: &str, saved_content: &str) -> bool {
+        draft != saved_content
+    }
+
+    fn request_dossier_notes_reload(&mut self) {
+        let Some(view) = self.dossier_view.as_ref() else {
+            return;
+        };
+        let folder_id = view.summary.folder_id.clone();
+        let saved_content = view
+            .documents
+            .get("users.md")
+            .map(String::as_str)
+            .unwrap_or("");
+        if Self::dossier_user_draft_is_dirty(&self.dossier_users_draft, saved_content) {
+            self.dossier_reload_confirmation = true;
+        } else {
+            self.load_dossier(&folder_id, true);
+        }
+    }
+
+    fn confirm_dossier_notes_reload(&mut self) {
+        let folder_id = self.dossier_selected_id.clone();
+        if !folder_id.is_empty() {
+            self.load_dossier(&folder_id, true);
+        }
+    }
+
+    fn load_dossier(&mut self, folder_id: &str, discard_target_draft: bool) {
         self.dossier_error = None;
+        let current_folder_id = self.dossier_selected_id.clone();
+        let current_draft = self.dossier_users_draft.clone();
         let result = self
             .dossier_store
             .as_ref()
@@ -4614,11 +6314,27 @@ impl TrackContentApp {
             .and_then(|store| store.load(folder_id));
         match result {
             Ok(view) => {
-                self.dossier_selected_id = view.summary.folder_id.clone();
-                self.dossier_users_draft =
-                    view.documents.get("users.md").cloned().unwrap_or_default();
-                self.dossier_active_document = "Info.md".to_owned();
+                let loaded_folder_id = view.summary.folder_id.clone();
+                let same_dossier = current_folder_id == loaded_folder_id;
+                let saved_content = view
+                    .documents
+                    .get("users.md")
+                    .map(String::as_str)
+                    .unwrap_or("");
+                self.dossier_users_draft = Self::transition_dossier_user_draft(
+                    &mut self.dossier_users_drafts,
+                    &current_folder_id,
+                    &current_draft,
+                    &loaded_folder_id,
+                    saved_content,
+                    discard_target_draft,
+                );
+                self.dossier_selected_id = loaded_folder_id;
+                if !same_dossier {
+                    self.dossier_active_document = "Info.md".to_owned();
+                }
                 self.dossier_conflict = None;
+                self.dossier_reload_confirmation = false;
                 self.dossier_view = Some(std::sync::Arc::new(view));
             }
             Err(error) => self.dossier_error = Some(error),
@@ -4897,11 +6613,8 @@ impl TrackContentApp {
                     .clicked()
                 {
                     self.dossier_active_document = name.to_owned();
-                    if name == "users.md" {
-                        self.dossier_users_draft =
-                            view.documents.get(name).cloned().unwrap_or_default();
-                    }
                     self.dossier_conflict = None;
+                    self.dossier_reload_confirmation = false;
                 }
             }
             for prompt in &view.prompt_files {
@@ -4919,6 +6632,7 @@ impl TrackContentApp {
                 {
                     self.dossier_active_document = id;
                     self.dossier_conflict = None;
+                    self.dossier_reload_confirmation = false;
                 }
             }
         });
@@ -4966,13 +6680,34 @@ impl TrackContentApp {
                     self.save_dossier_notes();
                 }
                 if ui.button("Recharger la version enregistrée").clicked() {
-                    self.open_dossier(&view.summary.folder_id);
+                    self.request_dossier_notes_reload();
                 }
                 ui.label(format!(
                     "{} / 100 000 octets",
                     self.dossier_users_draft.len()
                 ));
             });
+            if self.dossier_reload_confirmation {
+                let mut confirm_reload = false;
+                let mut keep_editing = false;
+                ui.group(|ui| {
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        "Cette saisie diffère de users.md enregistré. La recharger effacera ce brouillon.",
+                    );
+                    ui.horizontal(|ui| {
+                        confirm_reload = ui
+                            .button("Abandonner ma saisie et recharger")
+                            .clicked();
+                        keep_editing = ui.button("Garder ma saisie").clicked();
+                    });
+                });
+                if keep_editing {
+                    self.dossier_reload_confirmation = false;
+                } else if confirm_reload {
+                    self.confirm_dossier_notes_reload();
+                }
+            }
             if let Some((remote, _)) = &self.dossier_conflict {
                 ui.group(|ui| {
                     ui.colored_label(
@@ -5092,6 +6827,12 @@ impl TrackContentApp {
             return;
         }
         let script_id = self.module_action_id.clone();
+        let voice_tts_request_ready =
+            self.voice_tts_request_path.is_some() && !self.voice_tts_request_stale;
+        if module_id == "voice" && !voice_tts_request_ready && script_id != "audio.voice-polish" {
+            ui.small("Les actions TTS attendent une demande native versionnée. Le nettoyage d’un fichier importé reste disponible ci-dessus.");
+            return;
+        }
         if matches!(
             script_id.as_str(),
             "audio.tts-preflight" | "audio.tts-generate"
@@ -5243,12 +6984,80 @@ impl TrackContentApp {
                             artifact.name == "manifest.json"
                                 && self.comparison.loaded_project_id == self.project_id
                                 && !self.comparison.dirty
-                                && artifact.metadata.get("expectedRevision").and_then(Value::as_i64)
+                                && artifact
+                                    .metadata
+                                    .get("expectedRevision")
+                                    .and_then(Value::as_i64)
                                     == Some(self.comparison.loaded_revision)
                         })
                         .map(|artifact| artifact.storage_ref.clone())
                 } else {
                     None
+                }
+            } else {
+                None
+            };
+            let locked_voice_polish_path = if script_id == "audio.voice-polish" {
+                match id.as_str() {
+                    "inputAudio" => Some(self.voice_polish_input_path.clone()),
+                    "outputAudio" => Some(self.voice_polish_output_path.clone()),
+                    "reportPath" => Some(self.voice_polish_report_path.clone()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let locked_audacity_value = if module_id == "audio" {
+                match id.as_str() {
+                    "projectPath" => Some(self.audacity_project_path.clone()),
+                    "appVersion" => Some(self.audacity_app_version.clone()),
+                    "fingerprint" => Some(
+                        self.audacity_project_info
+                            .as_ref()
+                            .and_then(|project| project.get("fingerprint"))
+                            .and_then(Value::as_str)
+                            .or_else(|| {
+                                self.audacity_link_preflight
+                                    .as_ref()
+                                    .and_then(|preflight| preflight.get("fingerprint"))
+                                    .and_then(Value::as_str)
+                            })
+                            .unwrap_or_default()
+                            .to_owned(),
+                    ),
+                    "trackId" => Some(self.audacity_selected_track_id.clone()),
+                    "trackName" => Some(
+                        self.audacity_project_info
+                            .as_ref()
+                            .and_then(|project| project.get("tracks"))
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .find(|track| {
+                                track.get("trackId").and_then(Value::as_str)
+                                    == Some(self.audacity_selected_track_id.as_str())
+                            })
+                            .and_then(|track| track.get("name"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    ),
+                    "runId" => Some(self.audacity_selected_run_id.clone()),
+                    "variantProfile" => Some(self.audacity_variant_profile.clone()),
+                    "audioApproved" => Some(self.audacity_audio_approved.to_string()),
+                    "transcriptionApproved" => {
+                        Some(self.audacity_transcription_approved.to_string())
+                    }
+                    "replaceExisting" => Some(self.audacity_replace_existing.to_string()),
+                    "expectedCurrentFingerprint" => Some(
+                        self.audacity_link_status
+                            .as_ref()
+                            .and_then(|status| status.pointer("/link/fingerprint"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    ),
+                    _ => None,
                 }
             } else {
                 None
@@ -5272,6 +7081,17 @@ impl TrackContentApp {
                     });
                 });
                 ui.small("Le brouillon cible est repris du projet actif; il ne peut pas être remplacé par une autre valeur ici.");
+            } else if let Some(locked) = locked_audacity_value {
+                *value = locked.clone();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("{}{}", label, if required { " *" } else { "" }));
+                    ui.monospace(if locked.is_empty() {
+                        "À renseigner dans le parcours guidé ci-dessus".to_owned()
+                    } else {
+                        locked
+                    });
+                });
+                ui.small("Cette valeur provient du fichier, de la piste, de la prise ou du projet actif; elle n’est pas ressaisie dans ce formulaire.");
             } else if let Some(request_path) = locked_request_path {
                 *value = request_path.clone();
                 ui.horizontal_wrapped(|ui| {
@@ -5282,6 +7102,21 @@ impl TrackContentApp {
                     }
                 });
                 ui.small("La demande provient du brouillon natif et du projet actif; ce chemin est verrouillé dans cette action.");
+            } else if let Some(path) = locked_voice_polish_path {
+                *value = path.clone();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("{}{}", label, if required { " *" } else { "" }));
+                    ui.monospace(if path.is_empty() {
+                        "Choisis d’abord un fichier et une destination dans le panneau Voix."
+                            .to_owned()
+                    } else {
+                        path
+                    });
+                    if !value.is_empty() && ui.small_button("Copier").clicked() {
+                        ui.ctx().copy_text(value.clone());
+                    }
+                });
+                ui.small("Le fichier source, le WAV et le rapport viennent du panneau de nettoyage; les destinations sont protégées contre le remplacement.");
             } else if id == "requestPath"
                 && matches!(
                     script_id.as_str(),
@@ -5389,6 +7224,94 @@ impl TrackContentApp {
         };
         let vectorize_preflight_valid =
             script_id != "vectorize.run" || self.vectorize_preflight_matches_current();
+        let voice_polish_paths_valid =
+            script_id != "audio.voice-polish" || self.voice_polish_paths_ready();
+        let audacity_status_poll_busy =
+            module_id == "audio" && self.audacity_watch_poll_plan_pending.is_some();
+        let audio_active_project = self
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.project_id);
+        let audio_capcut_target_valid = module_id != "audio"
+            || audio_active_project.is_some_and(|project| {
+                !self.draft_id.is_empty()
+                    && project.draft_id.as_deref() == Some(self.draft_id.as_str())
+                    && project.capcut_title.as_deref() == Some(project.title.as_str())
+            });
+        let audacity_file_valid = module_id != "audio"
+            || (Path::new(&self.audacity_project_path).is_file()
+                && Path::new(&self.audacity_project_path)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("aup3"))
+                && Self::audacity_file_title(&self.audacity_project_path)
+                    == self.audacity_active_project_title()
+                && matches!(self.audacity_app_version.as_str(), "3.7.x" | "4.x"));
+        let audacity_linked = self
+            .audacity_link_status
+            .as_ref()
+            .and_then(|status| status.get("link"))
+            .is_some_and(|link| !link.is_null());
+        let audacity_run_selected = !self.audacity_selected_run_id.is_empty()
+            && self.audacity_watch_status.as_ref().is_some_and(|status| {
+                status
+                    .get("runs")
+                    .and_then(Value::as_array)
+                    .is_some_and(|runs| {
+                        runs.iter().any(|run| {
+                            run.get("runId").and_then(Value::as_str)
+                                == Some(self.audacity_selected_run_id.as_str())
+                        })
+                    })
+            });
+        let audacity_context_valid = if module_id != "audio" {
+            true
+        } else {
+            match script_id.as_str() {
+                "audacity.health"
+                | "audacity.projects"
+                | "audacity.link-status"
+                | "audacity.watch-status" => !self.project_id.trim().is_empty(),
+                "audacity.project-info" | "audacity.link-preflight" => {
+                    !self.project_id.trim().is_empty() && audacity_file_valid
+                }
+                "audacity.link-save" => {
+                    !self.project_id.trim().is_empty()
+                        && audacity_file_valid
+                        && !self.audacity_selected_track_id.is_empty()
+                        && self.audacity_link_preflight_matches_current()
+                        && (!self.audacity_replace_existing
+                            || !self
+                                .audacity_link_status
+                                .as_ref()
+                                .and_then(|status| status.pointer("/link/fingerprint"))
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .is_empty())
+                }
+                "audacity.watch-start" => audacity_linked,
+                "audacity.watch-stop" => !self.project_id.trim().is_empty(),
+                "audacity.run-files" => audacity_run_selected,
+                "audacity.run-approve" => {
+                    audacity_run_selected
+                        && self.audacity_audio_approved
+                        && self.audacity_selected_variant_ready()
+                        && self.audacity_selected_run_awaits_validation()
+                }
+                "audacity.capcut-preflight" => {
+                    audacity_run_selected
+                        && audio_capcut_target_valid
+                        && self.audacity_audio_approval_matches_current()
+                }
+                "audacity.capcut-apply" => {
+                    audacity_run_selected
+                        && audio_capcut_target_valid
+                        && self.audacity_audio_approval_matches_current()
+                        && self.audacity_capcut_preflight_matches_current()
+                }
+                _ => true,
+            }
+        };
         if !plan_matches_inputs {
             self.script_write_confirmed = false;
         }
@@ -5396,7 +7319,15 @@ impl TrackContentApp {
         let mut run_clicked = false;
         let mut cancel_clicked = false;
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Précontrôler cette action").clicked() {
+            if ui
+                .add_enabled(
+                    voice_polish_paths_valid
+                        && audacity_context_valid
+                        && !audacity_status_poll_busy,
+                    egui::Button::new("Précontrôler cette action"),
+                )
+                .clicked()
+            {
                 plan_clicked = true;
             }
             if requires_approval {
@@ -5411,6 +7342,9 @@ impl TrackContentApp {
                 && speech_preflight_valid
                 && vectorize_context_valid
                 && vectorize_preflight_valid
+                && voice_polish_paths_valid
+                && audacity_context_valid
+                && !audacity_status_poll_busy
                 && (!requires_approval || self.script_write_confirmed);
             if ui
                 .add_enabled(
@@ -5452,6 +7386,23 @@ impl TrackContentApp {
         }
         if !vectorize_preflight_valid {
             ui.colored_label(crate::ui_theme::warning(ui), "Le précontrôle Vectorize doit être prêt et correspondre au projet, à la photo, au profil et au prompt actuels.");
+        }
+        if !voice_polish_paths_valid {
+            ui.colored_label(crate::ui_theme::warning(ui), "Choisis une source audio existante et vérifie que le WAV et le rapport proposés sont encore libres avant le précontrôle.");
+        }
+        if !audacity_context_valid {
+            ui.colored_label(crate::ui_theme::warning(ui), match script_id.as_str() {
+                "audacity.project-info" | "audacity.link-preflight" => "Choisis un .aup3 existant dont le nom correspond exactement au projet Desktop, puis confirme la version Audacity.",
+                "audacity.link-save" => "Charge les pistes, sélectionne une piste et réussis le précontrôle du fichier avant la liaison.",
+                "audacity.watch-start" => "Recharge ou crée d’abord la liaison Audacity exacte du projet actif.",
+                "audacity.run-files" | "audacity.run-approve" => "Actualise l’état Audacity puis sélectionne une prise du projet actif.",
+                "audacity.capcut-preflight" => "Sélectionne une prise et approuve son audio; le draftId et le titre CapCut exact doivent être liés.",
+                "audacity.capcut-apply" => "Précontrôle CapCut réussi, approbation audio et liaison exacte requis avant ajout.",
+                _ => "Le contexte projet requis n’est pas disponible.",
+            });
+        }
+        if audacity_status_poll_busy {
+            ui.small("Actualisation du watcher en cours; l’action attend que son précontrôle de lecture seule termine.");
         }
         let input_object = self
             .script_inputs
@@ -5508,11 +7459,34 @@ impl TrackContentApp {
                 }
             });
         }
-        if let Some(run) = self
+        let saved_audacity_run = (module_id == "audio" && script_id == "audacity.run-files")
+            .then(|| {
+                self.audacity_run_files_result.as_ref().map(|output| {
+                    json!({
+                        "scriptId": "audacity.run-files",
+                        "status": "completed",
+                        "runId": output.get("runId"),
+                        "createdAt": "résultat conservé dans Desktop",
+                        "logs": [{
+                            "stream": "stdout",
+                            "message": serde_json::to_string(output).unwrap_or_default(),
+                        }],
+                    })
+                })
+            })
+            .flatten();
+        let display_run = self
             .script_run
             .as_ref()
-            .filter(|run| run.get("scriptId").and_then(Value::as_str) == Some(script_id.as_str()))
-        {
+            .filter(|run| {
+                run.get("scriptId").and_then(Value::as_str) == Some(script_id.as_str())
+                    && (module_id != "audio"
+                        || run.get("projectId").and_then(Value::as_str)
+                            == Some(self.project_id.as_str()))
+            })
+            .cloned()
+            .or(saved_audacity_run);
+        if let Some(run) = display_run.as_ref() {
             let audacity_files = if module_id == "audio" && script_id == "audacity.run-files" {
                 script_stdout_json(run)
                     .filter(|result| {
@@ -5523,11 +7497,15 @@ impl TrackContentApp {
             } else {
                 None
             };
-            let audacity_run_id = run
-                .get("runId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
+            let audacity_run_id = script_stdout_json(run)
+                .and_then(|result| {
+                    result
+                        .get("runId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .or_else(|| run.get("runId").and_then(Value::as_str).map(str::to_owned))
+                .unwrap_or_default();
             let audacity_audio_candidates = audacity_files
                 .as_deref()
                 .map(audacity_audio_comparison_candidates)
@@ -6869,11 +8847,18 @@ impl TrackContentApp {
                 "project_id": if self.project_id.is_empty() { "desktop-global" } else { self.project_id.as_str() }
             }));
         }
+        let voice_tts_request_ready =
+            self.voice_tts_request_path.is_some() && !self.voice_tts_request_stale;
         let inline_scripts: Vec<&str> = related_scripts
             .iter()
             .copied()
             .filter(|script_id| !(module_id == "captures" && *script_id == "video.contact-sheets"))
             .filter(|script_id| !(module_id == "speech" && *script_id == "speech.separate-copy"))
+            .filter(|script_id| {
+                !(module_id == "voice"
+                    && !voice_tts_request_ready
+                    && *script_id != "audio.voice-polish")
+            })
             .filter(|script_id| {
                 !(module_id == "voice"
                     && *script_id == "audio.tts-generate"
@@ -6924,6 +8909,32 @@ impl TrackContentApp {
         if module_id == "vectorize" {
             self.sync_vectorize_script_inputs();
         }
+        if module_id == "voice" && self.module_action_id == "audio.voice-polish" {
+            self.script_inputs.insert(
+                "inputAudio".to_owned(),
+                self.voice_polish_input_path.clone(),
+            );
+            self.script_inputs.insert(
+                "outputAudio".to_owned(),
+                self.voice_polish_output_path.clone(),
+            );
+            self.script_inputs.insert(
+                "reportPath".to_owned(),
+                self.voice_polish_report_path.clone(),
+            );
+            self.script_inputs
+                .entry("voiceSource".to_owned())
+                .or_insert_with(|| "recorded".to_owned());
+            self.script_inputs
+                .entry("voicePace".to_owned())
+                .or_insert_with(|| "normal".to_owned());
+            self.script_inputs
+                .entry("hum".to_owned())
+                .or_insert_with(|| "auto".to_owned());
+            self.script_inputs
+                .entry("declip".to_owned())
+                .or_insert_with(|| "off".to_owned());
+        }
         if module_id == "audio" {
             let title = self
                 .projects
@@ -6967,12 +8978,16 @@ impl TrackContentApp {
                     artifact.name == "manifest.json"
                         && self.comparison.loaded_project_id == self.project_id
                         && !self.comparison.dirty
-                        && artifact.metadata.get("expectedRevision").and_then(Value::as_i64)
+                        && artifact
+                            .metadata
+                            .get("expectedRevision")
+                            .and_then(Value::as_i64)
                             == Some(self.comparison.loaded_revision)
                 })
                 .map(|artifact| artifact.storage_ref.clone())
                 .unwrap_or_default();
-            self.script_inputs.insert("requestPath".to_owned(), request_path);
+            self.script_inputs
+                .insert("requestPath".to_owned(), request_path);
             self.script_inputs
                 .insert("trackTitle".to_owned(), "COMPARAISON".to_owned());
         }
@@ -7080,6 +9095,7 @@ impl TrackContentApp {
             self.visual_variation_report = None;
             self.visual_variation_preflight = None;
             self.visual_variation_selected_ids.clear();
+            self.visual_variation_watcher_receipt = None;
             self.visual_variation_error = None;
             self.visual_variation_notice = None;
             self.visual_variation_registered_run_id.clear();
@@ -7395,6 +9411,72 @@ impl TrackContentApp {
 
         self.render_module_action_shortcuts(ui, "visual-variation");
 
+        let watcher_receipt = self.visual_variation_watcher_receipt.clone();
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Surveillance miroir persistante").strong());
+            ui.small("Le watcher ne traite que les médias explicitement choisis. Son état est conservé dans SQLite et son worker est relancé au démarrage de Desktop.");
+            if ui.button("Choisir l’action « Consulter l’état »").clicked() {
+                self.module_action_id = "capcut.visual-variation-watch-status".to_owned();
+                self.script_selected_id = self.module_action_id.clone();
+                self.script_inputs.clear();
+                self.script_plan = None;
+                self.script_pending_approval = None;
+                self.script_write_confirmed = false;
+            }
+            if let Some(receipt) = watcher_receipt {
+                ui.separator();
+                if let Some(watcher) = receipt.get("watcher").filter(|value| !value.is_null()) {
+                    let status = watcher.get("status").and_then(Value::as_str).unwrap_or("unknown");
+                    ui.label(format!("État : {}", visual_watcher_status_label(status)));
+                    ui.small(format!("Médias suivis : {} · dernier append : {}",
+                        watcher.get("mediaIds").and_then(Value::as_array).map(Vec::len).unwrap_or(0),
+                        watcher.get("lastOperationId").and_then(Value::as_str).unwrap_or("aucun")));
+                    let stale_binding = watcher.get("draftId").and_then(Value::as_str) != Some(self.draft_id.as_str())
+                        || watcher.get("projectTitle").and_then(Value::as_str) != active.as_ref().map(|project| project.title.as_str());
+                    if stale_binding && watcher.get("enabled").and_then(Value::as_bool) == Some(true) {
+                        ui.colored_label(crate::ui_theme::warning(ui), "Cette configuration active pointe vers un ancien draft ou titre. Arrête-la avant de démarrer la surveillance sur la liaison actuelle.");
+                    } else if stale_binding {
+                        ui.small("Configuration conservée pour un ancien draft; elle est inactive.");
+                    }
+                    if let Some(error) = watcher.get("error").and_then(Value::as_str).filter(|error| !error.is_empty()) {
+                        ui.colored_label(crate::ui_theme::error(ui), error);
+                    }
+                    if let Some(last_result) = watcher.get("lastResult") {
+                        ui.small(format!("Dernier résultat : {}", last_result.get("status").and_then(Value::as_str).unwrap_or("reçu conservé")));
+                    }
+                } else {
+                    ui.label("Aucune surveillance enregistrée pour ce projet.");
+                }
+                if let Some(service) = receipt.get("service") {
+                    let running = service.get("running").and_then(Value::as_bool) == Some(true);
+                    let heartbeat_at = service.get("heartbeatAtMs").and_then(Value::as_i64);
+                    let heartbeat_stale = heartbeat_at.is_some_and(visual_watcher_heartbeat_is_stale);
+                    let worker_label = if !running {
+                        "arrêté ou non démarré"
+                    } else if heartbeat_stale {
+                        "processus joignable, signal ancien — worker possiblement bloqué"
+                    } else {
+                        "actif"
+                    };
+                    ui.label(format!("Worker : {worker_label}"));
+                    if let Some(pid) = service.get("workerPid").and_then(Value::as_u64) {
+                        ui.small(format!("PID {pid}"));
+                    }
+                    if let Some(heartbeat) = heartbeat_at {
+                        ui.small(format!("Dernier signal : {}", visual_watcher_heartbeat_label(heartbeat)));
+                    }
+                }
+                if receipt.get("pendingAppend").and_then(Value::as_bool) == Some(true) {
+                    ui.colored_label(crate::ui_theme::warning(ui), "Un append déjà engagé se termine ou restaure sa sauvegarde avant l’arrêt.");
+                }
+                if receipt.get("pendingResourceAdmission").and_then(Value::as_bool) == Some(true) {
+                    ui.colored_label(crate::ui_theme::warning(ui), "Arrêt en attente : le worker quitte avant de demander un bail d’écriture.");
+                }
+            } else {
+                ui.label("État non chargé. Sélectionne « Consulter l’état » dans les actions natives, puis exécute l’action de lecture.");
+            }
+        });
+
         if let Some(error) = &self.visual_variation_error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
@@ -7488,17 +9570,17 @@ impl TrackContentApp {
             .and_then(local_voice_request_metadata);
         let expected_request_id = request_metadata
             .as_ref()
-            .map(|(request_id, _, _, _)| request_id.as_str());
+            .map(|metadata| metadata.request_id.as_str());
         let expected_purpose = request_metadata
             .as_ref()
-            .map(|(_, purpose, _, _)| purpose.as_str())
+            .map(|metadata| metadata.purpose.as_str())
             .unwrap_or("audition");
         let expected_approved_audition_id = request_metadata
             .as_ref()
-            .and_then(|(_, _, audition_id, _)| audition_id.as_deref());
+            .and_then(|metadata| metadata.approved_audition_id.as_deref());
         let expected_request_sha256 = request_metadata
             .as_ref()
-            .map(|(_, _, _, request_sha)| request_sha.as_str());
+            .map(|metadata| metadata.request_sha256.as_str());
         let draft_id = self
             .projects
             .iter()
@@ -7525,6 +9607,8 @@ impl TrackContentApp {
             });
         let mut receipt_error = None;
         let mut artifacts = Vec::new();
+        let mut saved_partial_batch = false;
+        let mut validated_tts_receipt = false;
         let mut operation_status = if status == "completed" {
             "completed"
         } else {
@@ -7540,27 +9624,101 @@ impl TrackContentApp {
                         Some("La commande vocale s’est terminée sans reçu JSON.".to_owned());
                 }
                 Some(receipt) if script_id == "audio.tts-preflight" => {
-                    if receipt.get("format").and_then(Value::as_str)
-                        != Some("track-content-voice-tts-preflight-v1")
-                        || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
-                        || receipt.get("ready").and_then(Value::as_bool) != Some(true)
-                        || receipt.get("projectId").and_then(Value::as_str)
-                            != Some(project_id.as_str())
-                        || receipt.get("requestId").and_then(Value::as_str)
-                            != expected_request_id.as_deref()
-                        || receipt.get("requestSha256").and_then(Value::as_str)
-                            != expected_request_sha256
-                        || receipt.get("purpose").and_then(Value::as_str) != Some(expected_purpose)
-                        || receipt
-                            .get("approvedAuditionRequestId")
-                            .and_then(Value::as_str)
-                            != expected_approved_audition_id
-                    {
+                    if !request_metadata.as_ref().is_some_and(|metadata| {
+                        voice_tts_preflight_matches(receipt, metadata, &project_id)
+                    }) {
                         operation_status = "failed";
-                        operation_error = Some(
-                            "Le reçu Edge TTS ne correspond pas au projet ou au préflight v1."
-                                .to_owned(),
-                        );
+                        operation_error = Some("Le reçu Edge TTS ne correspond pas au projet, à la demande ou au précontrôle v1/v2.".to_owned());
+                    }
+                }
+                Some(receipt)
+                    if script_id == "audio.tts-generate"
+                        && receipt.get("format").and_then(Value::as_str)
+                            == Some("track-content-voice-tts-batch-result-v1") =>
+                {
+                    let validated = request_metadata.as_ref().filter(|metadata| {
+                        metadata.schema_version == 2
+                            && metadata.purpose == "audition"
+                            && metadata.project_id == project_id
+                            && Some(metadata.request_id.as_str()) == expected_request_id
+                    }).ok_or_else(|| "Le reçu batch Edge TTS n’est lié à aucune demande v2 Desktop.".to_owned())
+                    .and_then(|metadata| {
+                        let local_app_data = std::env::var_os("LOCALAPPDATA")
+                            .map(PathBuf::from)
+                            .ok_or_else(|| "LOCALAPPDATA est absent; le reçu TTS ne peut pas être vérifié.".to_owned())?;
+                        let validated = voice_tts_batch_result_artifacts(
+                            receipt, metadata, &local_app_data, created_at_ms,
+                        )?;
+                        if receipt.get("status").and_then(Value::as_str) == Some("partial") {
+                            saved_partial_batch = true;
+                            operation_status = "failed";
+                            let completed = receipt.get("completedProfileCount").and_then(Value::as_u64).unwrap_or(0);
+                            operation_error = Some(format!(
+                                "Le batch a conservé {completed} audition(s) vérifiée(s); un profil a échoué et les profils suivants n’ont pas été lancés."
+                            ));
+                        }
+                        Ok(validated)
+                    });
+                    match validated {
+                        Ok(validated) => {
+                            artifacts = validated;
+                            validated_tts_receipt = true;
+                        }
+                        Err(error) => {
+                            operation_status = "failed";
+                            operation_error = Some(error);
+                        }
+                    }
+                }
+                Some(receipt)
+                    if script_id == "audio.tts-generate"
+                        && receipt.get("format").and_then(Value::as_str)
+                            == Some("track-content-voice-tts-result-v1") =>
+                {
+                    let validated = request_metadata
+                        .as_ref()
+                        .filter(|metadata| {
+                            metadata.schema_version == 1
+                                && metadata.project_id == project_id
+                                && metadata.request_id == expected_request_id.unwrap_or_default()
+                        })
+                        .map(|metadata| {
+                            let profile = metadata.profiles.first().ok_or_else(|| {
+                                "La demande TTS vérifiée ne contient aucun profil.".to_owned()
+                            })?;
+                            let local_app_data = std::env::var_os("LOCALAPPDATA")
+                                .map(PathBuf::from)
+                                .ok_or_else(|| {
+                                    "LOCALAPPDATA est absent; le reçu TTS ne peut pas être vérifié."
+                                        .to_owned()
+                                })?;
+                            voice_tts_result_artifacts(
+                                receipt,
+                                &metadata.project_id,
+                                &metadata.request_id,
+                                &metadata.request_sha256,
+                                profile,
+                                &metadata.voice,
+                                &metadata.language,
+                                &metadata.purpose,
+                                metadata.approved_audition_id.as_deref(),
+                                &local_app_data,
+                                created_at_ms,
+                            )
+                        });
+                    match validated {
+                        Some(Ok(validated)) => {
+                            artifacts = validated;
+                            validated_tts_receipt = true;
+                        }
+                        Some(Err(error)) => {
+                            operation_status = "failed";
+                            operation_error = Some(error);
+                        }
+                        None => {
+                            operation_status = "failed";
+                            operation_error = Some("Le reçu TTS individuel ne correspond à aucune demande v1 vérifiable.".to_owned());
+                        }
                     }
                 }
                 Some(receipt) => {
@@ -7732,7 +9890,7 @@ impl TrackContentApp {
             draft_id,
             tool_id: "voice".to_owned(),
             status: operation_status.to_owned(),
-            settings: json!({"scriptId": script_id, "purpose": expected_purpose, "approvedAuditionRequestId": expected_approved_audition_id, "requestSha256": expected_request_sha256}),
+            settings: json!({"scriptId": script_id, "purpose": expected_purpose, "approvedAuditionRequestId": expected_approved_audition_id, "requestSha256": expected_request_sha256, "receiptValidated": validated_tts_receipt}),
             inputs: run.get("inputs").cloned().unwrap_or(Value::Null),
             outputs,
             error: operation_error.clone(),
@@ -7757,6 +9915,10 @@ impl TrackContentApp {
         match saved {
             Ok((operations, registered_artifacts)) => {
                 if project_id == self.project_id {
+                    let refreshed_voice_tts_auditions = (script_id == "audio.tts-generate"
+                        && (operation_status == "completed" || saved_partial_batch)
+                        && expected_purpose == "audition")
+                        .then(|| saved_voice_auditions(&operations));
                     self.operations = operations;
                     self.voice_tts_artifacts = registered_artifacts
                         .into_iter()
@@ -7765,27 +9927,37 @@ impl TrackContentApp {
                     self.voice_tts_error = operation_error;
                     if script_id == "audio.tts-preflight" && operation_status == "completed" {
                         if let Some(receipt) = receipt.as_ref() {
-                            if receipt.get("requestId").and_then(Value::as_str)
+                            if voice_tts_preflight_request_id(receipt)
                                 == Some(self.voice_tts_request_id.as_str())
                             {
                                 self.voice_tts_preflight = Some(receipt.clone());
                                 self.voice_tts_notice = Some("Edge TTS, FFmpeg, destination et bail partagé vérifiés. Le texte n’a pas été transmis.".to_owned());
                             }
                         }
-                    } else if script_id == "audio.tts-generate" && operation_status == "completed" {
+                    } else if script_id == "audio.tts-generate"
+                        && (operation_status == "completed" || saved_partial_batch)
+                    {
+                        self.voice_tts_request_stale = true;
+                        self.voice_tts_preflight = None;
                         if expected_purpose == "audition" {
-                            self.voice_tts_audition_result = receipt.clone();
-                            if let Some(receipt) = receipt.as_ref() {
-                                self.voice_tts_audition_history.retain(|saved| {
-                                    saved.get("requestId") != receipt.get("requestId")
-                                });
-                                self.voice_tts_audition_history.insert(0, receipt.clone());
-                                self.voice_tts_audition_history.truncate(12);
-                            }
+                            self.voice_tts_audition_history =
+                                refreshed_voice_tts_auditions.unwrap_or_default();
+                            self.voice_tts_audition_result =
+                                self.voice_tts_audition_history.first().cloned();
                             self.voice_tts_audition_opened_request_id = None;
                             self.voice_tts_approved_signature = None;
                             self.voice_tts_approved_audition_request_id = None;
-                            self.voice_tts_notice = Some("Audition enregistrée. Ouvre et écoute le MP3, puis valide explicitement la voix avant toute narration complète.".to_owned());
+                            self.voice_tts_batch_mode = false;
+                            self.voice_tts_notice = Some(if saved_partial_batch {
+                                "Batch partiel enregistré. Les auditions terminées restent disponibles dans l’historique; ouvre et écoute un profil avant de le valider pour la narration.".to_owned()
+                            } else if receipt.as_ref().is_some_and(|receipt| {
+                                receipt.get("format").and_then(Value::as_str)
+                                    == Some("track-content-voice-tts-batch-result-v1")
+                            }) {
+                                "Les quatre auditions vérifiées sont enregistrées. Ouvre et écoute le profil choisi dans l’historique avant de le valider pour la narration.".to_owned()
+                            } else {
+                                "Audition enregistrée. Ouvre et écoute le MP3, puis valide explicitement la voix avant toute narration complète.".to_owned()
+                            });
                         } else {
                             self.voice_tts_result = receipt.clone();
                             self.voice_tts_notice = Some("La narration complète, son SRT et son rapport ont été vérifiés et enregistrés dans les résultats du projet.".to_owned());
@@ -8288,6 +10460,121 @@ impl TrackContentApp {
             }
 
             match script_id {
+                "capcut.visual-variation-watch-status"
+                | "capcut.visual-variation-watch-start"
+                | "capcut.visual-variation-watch-stop" => {
+                    let expected_action = match script_id {
+                        "capcut.visual-variation-watch-status" => "watch-status",
+                        "capcut.visual-variation-watch-start" => "watch-start",
+                        _ => "watch-stop",
+                    };
+                    if receipt.get("format").and_then(Value::as_str)
+                        != Some("track-content-visual-variation-watch-v1")
+                        || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
+                        || receipt.get("action").and_then(Value::as_str) != Some(expected_action)
+                        || receipt.get("projectId").and_then(Value::as_str) != Some(project_id)
+                        || receipt.get("draftId").and_then(Value::as_str) != Some(draft_id)
+                        || receipt.get("projectTitle").and_then(Value::as_str)
+                            != Some(expected_title)
+                        || receipt
+                            .pointer("/service/running")
+                            .and_then(Value::as_bool)
+                            .is_none()
+                    {
+                        return Err("Le reçu du watcher ne correspond pas à l’action, au projet lié ou au schéma v1.".to_owned());
+                    }
+                    let watcher = receipt.get("watcher").filter(|value| !value.is_null());
+                    let watcher_binding_matches = watcher.is_some_and(|watcher| {
+                        watcher.get("projectId").and_then(Value::as_str) == Some(project_id)
+                            && watcher.get("draftId").and_then(Value::as_str) == Some(draft_id)
+                            && watcher.get("projectTitle").and_then(Value::as_str)
+                                == Some(expected_title)
+                    });
+                    let actual_stale_binding = watcher.is_some() && !watcher_binding_matches;
+                    let watcher_status_known = watcher.is_none_or(|watcher| {
+                        watcher
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .is_some_and(|status| {
+                                matches!(
+                                    status,
+                                    "watching"
+                                        | "waiting-stability"
+                                        | "waiting-capcut-close"
+                                        | "waiting-resources"
+                                        | "processing"
+                                        | "stopping"
+                                        | "up-to-date"
+                                        | "needs-media-selection"
+                                        | "error"
+                                        | "stopped"
+                                )
+                            })
+                    });
+                    if watcher.is_some_and(|watcher| {
+                        watcher.get("projectId").and_then(Value::as_str) != Some(project_id)
+                    }) || !watcher_status_known
+                    {
+                        return Err("La configuration persistée du watcher cible un autre projet ou un état inconnu.".to_owned());
+                    }
+                    match script_id {
+                        "capcut.visual-variation-watch-status" => {
+                            if receipt.get("watcherConfigured").and_then(Value::as_bool)
+                                != Some(watcher.is_some())
+                                || receipt.get("staleBinding").and_then(Value::as_bool)
+                                    != Some(actual_stale_binding)
+                            {
+                                return Err("Le statut du watcher n’annonce pas correctement l’absence de configuration ou une liaison obsolète.".to_owned());
+                            }
+                        }
+                        "capcut.visual-variation-watch-start" => {
+                            if watcher.is_none()
+                                || !watcher_binding_matches
+                                || watcher.is_some_and(|watcher| {
+                                    watcher.get("enabled").and_then(Value::as_bool) != Some(true)
+                                })
+                            {
+                                return Err("Le démarrage n’a pas renvoyé une configuration active pour la liaison exacte.".to_owned());
+                            }
+                        }
+                        "capcut.visual-variation-watch-stop" => {
+                            if watcher.is_none()
+                                || watcher.is_some_and(|watcher| {
+                                    watcher.get("enabled").and_then(Value::as_bool) != Some(false)
+                                })
+                                || receipt.get("stopRequested").and_then(Value::as_bool)
+                                    != Some(true)
+                            {
+                                return Err("L’arrêt n’a pas renvoyé une configuration désactivée et un reçu de demande d’arrêt.".to_owned());
+                            }
+                        }
+                        _ => unreachable!("les actions watcher sont filtrées avant ce bras"),
+                    }
+                    let created_at_ms = run
+                        .get("createdAt")
+                        .and_then(parse_run_timestamp_ms)
+                        .unwrap_or_default();
+                    return Ok((
+                        OperationRecord {
+                            operation_id: format!("visual-variation-watcher-{run_id}"),
+                            project_id: project_id.to_owned(),
+                            draft_id: Some(draft_id.to_owned()),
+                            tool_id: "visual-variation".to_owned(),
+                            status: "completed".to_owned(),
+                            settings: json!({"scriptId": script_id, "action": expected_action}),
+                            inputs: run.get("inputs").cloned().unwrap_or(Value::Null),
+                            outputs: receipt.clone(),
+                            error: None,
+                            created_at_ms,
+                            started_at_ms,
+                            completed_at_ms,
+                            duration_ms: started_at_ms
+                                .zip(completed_at_ms)
+                                .map(|(start, end)| (end - start).max(0)),
+                        },
+                        Vec::new(),
+                    ));
+                }
                 "capcut.visual-variation-inspect" => {
                     if receipt.get("format").and_then(Value::as_str)
                         != Some("track-content-visual-variation-inspect")
@@ -8527,13 +10814,29 @@ impl TrackContentApp {
                 match save {
                     Ok(()) => {
                         self.visual_variation_error = None;
-                        self.visual_variation_notice = Some(if operation.status == "blocked" {
-                            "Précontrôle enregistré : une ou plusieurs gardes bloquent cette action.".to_owned()
-                        } else if project_id == self.project_id {
-                            "Résultat vérifié, empreintes contrôlées et enregistrés dans le projet actif.".to_owned()
-                        } else {
-                            format!("Résultat vérifié et enregistré dans le projet {project_id}.")
-                        });
+                        if operation.outputs.get("format").and_then(Value::as_str)
+                            == Some("track-content-visual-variation-watch-v1")
+                            && project_id == self.project_id
+                        {
+                            self.visual_variation_watcher_receipt = Some(operation.outputs.clone());
+                        }
+                        self.visual_variation_notice = Some(
+                            if script_id == "capcut.visual-variation-watch-start" {
+                                "Surveillance activée : configuration enregistrée et état visible dans ce module.".to_owned()
+                            } else if script_id == "capcut.visual-variation-watch-stop" {
+                                "Arrêt demandé; consulte l’état pour vérifier la fin de transaction ou l’arrêt du worker.".to_owned()
+                            } else if script_id == "capcut.visual-variation-watch-status" {
+                                "État du watcher actualisé depuis SQLite.".to_owned()
+                            } else if operation.status == "blocked" {
+                                "Précontrôle enregistré : une ou plusieurs gardes bloquent cette action.".to_owned()
+                            } else if project_id == self.project_id {
+                                "Résultat vérifié, empreintes contrôlées et enregistrés dans le projet actif.".to_owned()
+                            } else {
+                                format!(
+                                    "Résultat vérifié et enregistré dans le projet {project_id}."
+                                )
+                            },
+                        );
                         self.refresh_operations();
                     }
                     Err(error) => self.record_visual_variation_failure(
@@ -8784,6 +11087,8 @@ impl TrackContentApp {
         self.voice_tts_voice = "male".to_owned();
         self.voice_tts_profile = "natural".to_owned();
         self.voice_tts_settings = voice_tts_default_settings();
+        self.voice_tts_batch_mode = false;
+        self.voice_tts_batch_settings = voice_tts_default_batch_settings();
         self.voice_tts_request_path = None;
         self.voice_tts_request_id.clear();
         self.voice_tts_request_sha256.clear();
@@ -8899,27 +11204,52 @@ impl TrackContentApp {
                 .and_then(Value::as_str)
                 .unwrap_or("male")
                 .to_owned();
-            self.voice_tts_profile = request
-                .get("profile")
-                .and_then(Value::as_str)
-                .unwrap_or("natural")
-                .to_owned();
-            if let Some(settings) = request.get("settings").and_then(Value::as_object) {
-                for key in ["rate", "pitch", "volume", "bass", "presence", "brilliance"] {
-                    if let Some(value) = settings
-                        .get(key)
-                        .and_then(Value::as_i64)
-                        .and_then(|value| i32::try_from(value).ok())
-                    {
-                        self.voice_tts_settings.insert(key.to_owned(), value);
+            self.voice_tts_batch_mode =
+                request.get("schema_version").and_then(Value::as_u64) == Some(2);
+            if self.voice_tts_batch_mode {
+                self.voice_tts_request_id = request
+                    .get("batch_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                self.voice_tts_batch_settings = voice_tts_default_batch_settings();
+                if let Some(profiles) = request.get("profiles").and_then(Value::as_array) {
+                    for entry in profiles {
+                        let Some(profile) = entry.get("profile").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let Some(settings) =
+                            local_voice_tts_settings(entry.get("settings").unwrap_or(&Value::Null))
+                        else {
+                            continue;
+                        };
+                        self.voice_tts_batch_settings
+                            .insert(profile.to_owned(), settings);
                     }
                 }
+                self.voice_tts_profile = "natural".to_owned();
+                self.voice_tts_settings = self
+                    .voice_tts_batch_settings
+                    .get("natural")
+                    .cloned()
+                    .unwrap_or_else(voice_tts_default_settings);
+            } else {
+                self.voice_tts_request_id = request
+                    .get("request_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                self.voice_tts_profile = request
+                    .get("profile")
+                    .and_then(Value::as_str)
+                    .unwrap_or("natural")
+                    .to_owned();
+                if let Some(settings) =
+                    local_voice_tts_settings(request.get("settings").unwrap_or(&Value::Null))
+                {
+                    self.voice_tts_settings = settings;
+                }
             }
-            self.voice_tts_request_id = request
-                .get("request_id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
             self.voice_tts_request_path = Some(canonical_request);
             if let Some(request_path) = self.voice_tts_request_path.clone() {
                 self.module_action_id = "audio.tts-preflight".to_owned();
@@ -8962,6 +11292,86 @@ impl TrackContentApp {
                 Some((result.clone(), artifact))
             })
             .collect()
+    }
+
+    fn approve_voice_tts_audition(&mut self, audition: &Value) {
+        let Some(signature) = voice_tts_signature(&self.project_id, audition) else {
+            self.voice_tts_error = Some(
+                "L’audition ne contient pas une signature voix/langue/profil vérifiable."
+                    .to_owned(),
+            );
+            return;
+        };
+        let voice_id = audition
+            .get("voiceId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let voice_label = audition
+            .get("voiceLabel")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let voice = audition
+            .get("voice")
+            .and_then(Value::as_str)
+            .filter(|voice| matches!(*voice, "male" | "female" | "henri"))
+            .or_else(|| {
+                if voice_id.ends_with("-HenriNeural") || voice_label.contains("Henri") {
+                    Some("henri")
+                } else if voice_label.starts_with("Voix féminine") {
+                    Some("female")
+                } else if voice_label.starts_with("Voix masculine") {
+                    Some("male")
+                } else {
+                    None
+                }
+            });
+        let language = audition
+            .get("requestedLanguage")
+            .and_then(Value::as_str)
+            .filter(|language| {
+                matches!(*language, "auto" | "fr" | "en" | "es" | "it" | "de" | "pt")
+            })
+            .or_else(|| {
+                audition
+                    .get("language")
+                    .and_then(Value::as_str)
+                    .filter(|language| matches!(*language, "fr" | "en" | "es" | "it" | "de" | "pt"))
+            });
+        let profile = audition
+            .get("profile")
+            .and_then(Value::as_str)
+            .filter(|profile| matches!(*profile, "natural" | "warm" | "clear" | "dynamic"));
+        let settings = audition.get("settings").and_then(local_voice_tts_settings);
+        let Some((voice, language, profile, settings)) =
+            voice.zip(language).zip(profile).zip(settings).map(
+                |(((voice, language), profile), settings)| (voice, language, profile, settings),
+            )
+        else {
+            self.voice_tts_error = Some("Impossible de reprendre la voix, la langue ou les réglages exacts de cette audition.".to_owned());
+            return;
+        };
+        let request_id = audition
+            .get("requestId")
+            .and_then(Value::as_str)
+            .filter(|request_id| is_uuid_v4_identifier(request_id));
+        let Some(request_id) = request_id else {
+            self.voice_tts_error =
+                Some("L’identifiant de l’audition ne peut pas être validé.".to_owned());
+            return;
+        };
+        self.voice_tts_voice = voice.to_owned();
+        self.voice_tts_language = language.to_owned();
+        self.voice_tts_profile = profile.to_owned();
+        self.voice_tts_settings = settings.clone();
+        self.voice_tts_batch_settings
+            .insert(profile.to_owned(), settings);
+        self.voice_tts_batch_mode = false;
+        self.voice_tts_approved_signature = Some(signature);
+        self.voice_tts_approved_audition_request_id = Some(request_id.to_owned());
+        self.voice_tts_request_stale = true;
+        self.voice_tts_preflight = None;
+        self.voice_tts_error = None;
+        self.voice_tts_notice = Some("Profil d’audition validé. La voix, la langue et les réglages exacts sont chargés pour une narration individuelle.".to_owned());
     }
 
     fn start_voice_comparison(&mut self) {
@@ -9262,6 +11672,10 @@ impl TrackContentApp {
             );
             return;
         }
+        if self.voice_tts_purpose == "narration" && self.voice_tts_batch_mode {
+            self.voice_tts_error = Some("La narration complète utilise un seul profil validé; prépare une demande individuelle après avoir écouté une audition.".to_owned());
+            return;
+        }
         let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
             self.voice_tts_error = Some(
                 "LOCALAPPDATA est absent; la demande Desktop ne peut pas être créée.".to_owned(),
@@ -9277,17 +11691,53 @@ impl TrackContentApp {
             "presence": self.voice_tts_settings.get("presence").copied().unwrap_or(0),
             "brilliance": self.voice_tts_settings.get("brilliance").copied().unwrap_or(0),
         });
-        let mut request = json!({
-            "schema_version": 1,
-            "request_id": request_id,
-            "project_id": self.project_id,
-            "purpose": self.voice_tts_purpose.as_str(),
-            "text": text,
-            "language": self.voice_tts_language,
-            "voice": self.voice_tts_voice,
-            "profile": self.voice_tts_profile,
-            "settings": settings,
-        });
+        let mut request = if self.voice_tts_batch_mode {
+            let mut allocated_ids = BTreeSet::from([request_id.to_lowercase()]);
+            let profiles: Vec<Value> = ["natural", "warm", "clear", "dynamic"]
+                .into_iter()
+                .map(|profile| {
+                    let profile_settings = self
+                        .voice_tts_batch_settings
+                        .get(profile)
+                        .cloned()
+                        .unwrap_or_else(|| voice_tts_profile_settings(profile));
+                    let profile_request_id = loop {
+                        let candidate = uuid::Uuid::new_v4().to_string();
+                        if allocated_ids.insert(candidate.to_lowercase()) {
+                            break candidate;
+                        }
+                    };
+                    json!({
+                        "request_id": profile_request_id,
+                        "profile": profile,
+                        "settings": profile_settings,
+                    })
+                })
+                .collect();
+            json!({
+                "schema_version": 2,
+                "batch_id": request_id,
+                "project_id": self.project_id,
+                "purpose": "audition",
+                "text": text,
+                "language": self.voice_tts_language,
+                "voice": self.voice_tts_voice,
+                "profiles": profiles,
+            })
+        } else {
+            json!({
+                "schema_version": 1,
+                "request_id": request_id,
+                "project_id": self.project_id,
+                "purpose": self.voice_tts_purpose.as_str(),
+                "text": text,
+                "language": self.voice_tts_language,
+                "voice": self.voice_tts_voice,
+                "profile": self.voice_tts_profile,
+                "settings": settings,
+            })
+        };
+        let request_id = request_id;
         if self.voice_tts_purpose == "narration" {
             request["approved_audition_request_id"] =
                 json!(self.voice_tts_approved_audition_request_id.as_deref());
@@ -9346,13 +11796,15 @@ impl TrackContentApp {
 
     fn prepare_voice_tts_generation(&mut self) {
         let ready = self.voice_tts_preflight.as_ref().is_some_and(|preflight| {
-            preflight.get("ready").and_then(Value::as_bool) == Some(true)
-                && preflight.get("projectId").and_then(Value::as_str)
-                    == Some(self.project_id.as_str())
-                && preflight.get("requestId").and_then(Value::as_str)
-                    == Some(self.voice_tts_request_id.as_str())
-                && preflight.get("requestSha256").and_then(Value::as_str)
-                    == Some(self.voice_tts_request_sha256.as_str())
+            self.voice_tts_request_path
+                .as_ref()
+                .and_then(|path| local_voice_request_metadata(&path.to_string_lossy()))
+                .is_some_and(|metadata| {
+                    (metadata.schema_version == 2) == self.voice_tts_batch_mode
+                        && metadata.request_id == self.voice_tts_request_id
+                        && metadata.request_sha256 == self.voice_tts_request_sha256
+                        && voice_tts_preflight_matches(preflight, &metadata, &self.project_id)
+                })
         });
         if self.voice_tts_request_stale || !ready {
             self.voice_tts_error = Some("Prépare une nouvelle demande puis termine son précontrôle avant de lancer Edge TTS.".to_owned());
@@ -9406,12 +11858,19 @@ impl TrackContentApp {
         let Some(preflight) = self.voice_tts_preflight.as_ref() else {
             return false;
         };
-        if preflight.get("ready").and_then(Value::as_bool) != Some(true)
+        let expected_format = if self.voice_tts_batch_mode {
+            "track-content-voice-tts-batch-preflight-v1"
+        } else {
+            "track-content-voice-tts-preflight-v1"
+        };
+        if preflight.get("format").and_then(Value::as_str) != Some(expected_format)
+            || preflight.get("ready").and_then(Value::as_bool) != Some(true)
             || preflight.get("projectId").and_then(Value::as_str) != Some(self.project_id.as_str())
-            || preflight.get("requestId").and_then(Value::as_str)
-                != Some(self.voice_tts_request_id.as_str())
+            || voice_tts_preflight_request_id(preflight) != Some(self.voice_tts_request_id.as_str())
             || preflight.get("requestSha256").and_then(Value::as_str)
                 != Some(self.voice_tts_request_sha256.as_str())
+            || preflight.get("purpose").and_then(Value::as_str)
+                != Some(self.voice_tts_purpose.as_str())
         {
             return false;
         }
@@ -9597,10 +12056,243 @@ impl TrackContentApp {
         self.start_artifact_job(artifact, ArtifactAction::Export(requested));
     }
 
+    fn refresh_voice_polish_destination(&mut self) {
+        self.voice_polish_error = None;
+        let source = PathBuf::from(self.voice_polish_input_path.trim());
+        let output_directory = PathBuf::from(self.voice_polish_output_directory.trim());
+        match voice_polish_candidate_paths(&source, &output_directory) {
+            Ok((output, report)) => {
+                self.voice_polish_output_path = output.display().to_string();
+                self.voice_polish_report_path = report.display().to_string();
+            }
+            Err(error) => {
+                self.voice_polish_output_path.clear();
+                self.voice_polish_report_path.clear();
+                self.voice_polish_error = Some(error);
+            }
+        }
+        if self.module_action_id == "audio.voice-polish" {
+            self.script_plan = None;
+            self.script_write_confirmed = false;
+            self.script_inputs.insert(
+                "inputAudio".to_owned(),
+                self.voice_polish_input_path.clone(),
+            );
+            self.script_inputs.insert(
+                "outputAudio".to_owned(),
+                self.voice_polish_output_path.clone(),
+            );
+            self.script_inputs.insert(
+                "reportPath".to_owned(),
+                self.voice_polish_report_path.clone(),
+            );
+        }
+    }
+
+    fn voice_polish_paths_ready(&self) -> bool {
+        let input = PathBuf::from(self.voice_polish_input_path.trim());
+        let output = PathBuf::from(self.voice_polish_output_path.trim());
+        let report = PathBuf::from(self.voice_polish_report_path.trim());
+        input.is_file()
+            && output.is_absolute()
+            && report.is_absolute()
+            && output != input
+            && !output.exists()
+            && !report.exists()
+            && output.parent().is_some_and(Path::is_dir)
+            && report.parent().is_some_and(Path::is_dir)
+    }
+
+    fn render_voice_polish_import(&mut self, ui: &mut egui::Ui) {
+        let active = self.script_run.as_ref().is_some_and(|run| {
+            run.get("scriptId").and_then(Value::as_str) == Some("audio.voice-polish")
+                && run
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|status| matches!(status, "queued" | "running"))
+        });
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Nettoyer un enregistrement importé").strong());
+            ui.small("Choisis une prise locale. La source reste intacte; Desktop propose un nouveau WAV et un rapport JSON sans remplacer de fichier existant.");
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(!active, egui::Button::new("Choisir un fichier audio…"))
+                    .clicked()
+                {
+                    if let Some(path) = comparison_pick_file(
+                        "Choisir un enregistrement audio",
+                        "Audio",
+                        &["wav", "flac", "mp3", "m4a", "aac", "ogg", "opus", "wma"],
+                    ) {
+                        match path.canonicalize() {
+                            Ok(path) => {
+                                self.voice_polish_input_path = path.display().to_string();
+                                self.voice_polish_output_directory = path
+                                    .parent()
+                                    .unwrap_or_else(|| Path::new("."))
+                                    .display()
+                                    .to_string();
+                                self.refresh_voice_polish_destination();
+                            }
+                            Err(error) => {
+                                self.voice_polish_error = Some(format!(
+                                    "Impossible de résoudre le fichier audio sélectionné : {error}"
+                                ));
+                            }
+                        }
+                    }
+                }
+                if ui
+                    .add_enabled(!active && !self.voice_polish_input_path.is_empty(), egui::Button::new("Choisir le dossier de sortie…"))
+                    .clicked()
+                {
+                    if let Some(directory) = rfd::FileDialog::new()
+                        .set_title("Choisir le dossier du nouveau WAV et du rapport")
+                        .pick_folder()
+                    {
+                        self.voice_polish_output_directory = directory.display().to_string();
+                        self.refresh_voice_polish_destination();
+                    }
+                }
+            });
+            if self.voice_polish_input_path.is_empty() {
+                ui.label("Aucun enregistrement sélectionné.");
+            } else {
+                ui.small(format!("Source : {}", self.voice_polish_input_path));
+                ui.small(format!("Dossier de sortie : {}", self.voice_polish_output_directory));
+                if self.voice_polish_output_path.is_empty() {
+                    ui.colored_label(crate::ui_theme::warning(ui), "Aucun chemin de sortie libre n’est disponible.");
+                } else {
+                    ui.small(format!("Nouveau WAV : {}", self.voice_polish_output_path));
+                    ui.small(format!("Rapport : {}", self.voice_polish_report_path));
+                }
+            }
+            if active {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Nettoyage local en cours; les chemins restent verrouillés jusqu’à la fin.");
+                });
+            }
+            if let Some(error) = &self.voice_polish_error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+            let destination_conflict = !active
+                && !self.voice_polish_output_path.is_empty()
+                && (Path::new(&self.voice_polish_output_path).exists()
+                    || Path::new(&self.voice_polish_report_path).exists());
+            if destination_conflict {
+                ui.colored_label(crate::ui_theme::warning(ui), "Une sortie vient d’apparaître à cet emplacement. Choisis un autre dossier pour éviter tout remplacement.");
+                if ui.small_button("Proposer un autre nom libre").clicked() {
+                    self.refresh_voice_polish_destination();
+                }
+            }
+            if ui
+                .add_enabled(
+                    !active && self.voice_polish_paths_ready(),
+                    egui::Button::new("Préparer le nettoyage local"),
+                )
+                .clicked()
+            {
+                self.module_action_id = "audio.voice-polish".to_owned();
+                self.script_selected_id = self.module_action_id.clone();
+                self.script_inputs.clear();
+                self.script_inputs.insert("inputAudio".to_owned(), self.voice_polish_input_path.clone());
+                self.script_inputs.insert("outputAudio".to_owned(), self.voice_polish_output_path.clone());
+                self.script_inputs.insert("reportPath".to_owned(), self.voice_polish_report_path.clone());
+                self.script_inputs.insert("voiceSource".to_owned(), "recorded".to_owned());
+                self.script_inputs.insert("voicePace".to_owned(), "normal".to_owned());
+                self.script_inputs.insert("hum".to_owned(), "auto".to_owned());
+                self.script_inputs.insert("declip".to_owned(), "off".to_owned());
+                self.script_plan = None;
+                self.script_write_confirmed = false;
+                self.voice_polish_error = None;
+            }
+        });
+    }
+
+    fn render_voice_polish_result(&mut self, ui: &mut egui::Ui) {
+        let Some(run) = self.script_run.clone().filter(|run| {
+            run.get("scriptId").and_then(Value::as_str) == Some("audio.voice-polish")
+        }) else {
+            return;
+        };
+        let inputs = run.get("inputs").cloned().unwrap_or(Value::Null);
+        let output = inputs
+            .get("outputAudio")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let report = inputs
+            .get("reportPath")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let status = run
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("inconnu");
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Résultats du nettoyage importé").strong());
+            ui.small(format!(
+                "Exécution {} · {}",
+                run.get("runId").and_then(Value::as_str).unwrap_or("—"),
+                status
+            ));
+            if let Some(error) = run.get("error").and_then(Value::as_str) {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+            if output.is_empty() {
+                ui.colored_label(
+                    crate::ui_theme::warning(ui),
+                    "Le run ne contient pas le chemin de sortie du WAV.",
+                );
+            } else if let Ok(metadata) = std::fs::metadata(&output) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong("WAV nettoyé");
+                    ui.label(format!("{} · {} octets", output, metadata.len()));
+                    if ui.small_button("Copier le chemin").clicked() {
+                        ui.ctx().copy_text(output.clone());
+                    }
+                    if ui.small_button("Ouvrir / écouter").clicked() {
+                        self.reveal_desktop_path(Path::new(&output), false);
+                    }
+                });
+            } else if matches!(status, "succeeded" | "completed" | "success") {
+                ui.colored_label(
+                    crate::ui_theme::error(ui),
+                    format!(
+                        "Le run est marqué réussi, mais le WAV annoncé est introuvable : {output}"
+                    ),
+                );
+            } else {
+                ui.small(format!("WAV prévu : {output}"));
+            }
+            if !report.is_empty() {
+                if let Ok(metadata) = std::fs::metadata(&report) {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong("Rapport JSON");
+                        ui.label(format!("{} · {} octets", report, metadata.len()));
+                        if ui.small_button("Copier le chemin du rapport").clicked() {
+                            ui.ctx().copy_text(report.clone());
+                        }
+                        if ui.small_button("Ouvrir le rapport").clicked() {
+                            self.reveal_desktop_path(Path::new(&report), false);
+                        }
+                    });
+                } else if matches!(status, "succeeded" | "completed" | "success") {
+                    ui.colored_label(
+                        crate::ui_theme::error(ui),
+                        format!("Le rapport annoncé est introuvable : {report}"),
+                    );
+                }
+            }
+        });
+    }
+
     fn voice_module_screen(&mut self, ui: &mut egui::Ui) {
         self.ensure_voice_tts_loaded();
-        ui.heading("Voix · Edge TTS");
-        ui.label("Prépare une demande locale, vérifie les dépendances puis lance un profil à la fois. Le texte ne part qu’au moment de la génération confirmée.");
+        ui.heading("Voix · Nettoyage et narration");
+        ui.label("Nettoie une prise locale sans TTS, ou prépare une narration Edge TTS après son audition confirmée.");
         ui.group(|ui| {
             ui.label(egui::RichText::new("Contexte Desktop").strong());
             ui.label(format!(
@@ -9624,6 +12316,10 @@ impl TrackContentApp {
             }
         });
         ui.add_space(10.0);
+        self.render_voice_polish_import(ui);
+        ui.add_space(10.0);
+        ui.heading("Narration Edge TTS");
+        ui.label("Le texte reste local jusqu’à la génération confirmée; prépare une demande, vérifie les dépendances puis lance un profil à la fois.");
         let mut purpose_changed = false;
         ui.horizontal_wrapped(|ui| {
             ui.label("Étape");
@@ -9643,6 +12339,21 @@ impl TrackContentApp {
                 .changed();
         });
         let audition_mode = self.voice_tts_purpose == "audition";
+        let mut batch_mode_changed = false;
+        if audition_mode {
+            batch_mode_changed = ui
+                .checkbox(
+                    &mut self.voice_tts_batch_mode,
+                    "Comparer les quatre profils en une seule audition batch",
+                )
+                .changed();
+            if self.voice_tts_batch_mode {
+                ui.small("Les quatre profils sont générés séquentiellement avec le même extrait, la même langue et la même voix. Si un profil échoue, les précédents restent disponibles et les suivants ne sont pas lancés.");
+            }
+        } else if self.voice_tts_batch_mode {
+            self.voice_tts_batch_mode = false;
+            batch_mode_changed = true;
+        }
         ui.label(
             egui::RichText::new(if audition_mode {
                 "Texte d’audition représentatif"
@@ -9703,21 +12414,27 @@ impl TrackContentApp {
                             .changed();
                     }
                 });
-            ui.label("Profil");
-            egui::ComboBox::from_id_salt("voice-tts-profile")
-                .selected_text(self.voice_tts_profile.clone())
-                .show_ui(ui, |ui| {
-                    for (value, label) in [
-                        ("natural", "Naturelle"),
-                        ("warm", "Chaleureuse"),
-                        ("clear", "Claire"),
-                        ("dynamic", "Dynamique"),
-                    ] {
-                        profile_changed |= ui
-                            .selectable_value(&mut self.voice_tts_profile, value.to_owned(), label)
-                            .changed();
-                    }
-                });
+            if !self.voice_tts_batch_mode {
+                ui.label("Profil");
+                egui::ComboBox::from_id_salt("voice-tts-profile")
+                    .selected_text(self.voice_tts_profile.clone())
+                    .show_ui(ui, |ui| {
+                        for (value, label) in [
+                            ("natural", "Naturelle"),
+                            ("warm", "Chaleureuse"),
+                            ("clear", "Claire"),
+                            ("dynamic", "Dynamique"),
+                        ] {
+                            profile_changed |= ui
+                                .selectable_value(
+                                    &mut self.voice_tts_profile,
+                                    value.to_owned(),
+                                    label,
+                                )
+                                .changed();
+                        }
+                    });
+            }
         });
         if profile_changed {
             self.voice_tts_settings = voice_tts_profile_settings(&self.voice_tts_profile);
@@ -9732,28 +12449,63 @@ impl TrackContentApp {
         if self.voice_tts_voice == "henri" && self.voice_tts_language == "auto" {
             ui.small("Henri n’est disponible que si la détection confirme le français.");
         }
-        ui.label(egui::RichText::new("Réglages vocaux").strong());
-        for (key, label, min, max, unit) in [
+        ui.label(
+            egui::RichText::new(if self.voice_tts_batch_mode {
+                "Réglages par profil"
+            } else {
+                "Réglages vocaux"
+            })
+            .strong(),
+        );
+        let setting_controls = [
             ("rate", "Cadence", -30, 30, "%"),
             ("pitch", "Tonalité", -40, 40, "Hz"),
             ("volume", "Volume", -20, 20, "%"),
             ("bass", "Graves", -6, 6, "dB"),
             ("presence", "Présence", -6, 6, "dB"),
             ("brilliance", "Brillance", -6, 6, "dB"),
-        ] {
-            let value = self.voice_tts_settings.entry(key.to_owned()).or_default();
-            ui.horizontal(|ui| {
-                ui.label(format!("{label} · {value} {unit}"));
-                controls_changed |= ui
-                    .add(egui::DragValue::new(value).range(min..=max).speed(1))
-                    .changed();
-            });
+        ];
+        if self.voice_tts_batch_mode {
+            for (profile, label) in [
+                ("natural", "Naturelle"),
+                ("warm", "Chaleureuse"),
+                ("clear", "Claire"),
+                ("dynamic", "Dynamique"),
+            ] {
+                egui::CollapsingHeader::new(format!("{label} · {profile}"))
+                    .default_open(profile == "natural")
+                    .show(ui, |ui| {
+                        let settings = self
+                            .voice_tts_batch_settings
+                            .entry(profile.to_owned())
+                            .or_insert_with(|| voice_tts_profile_settings(profile));
+                        for (key, setting_label, min, max, unit) in setting_controls {
+                            let value = settings.entry(key.to_owned()).or_default();
+                            ui.horizontal(|ui| {
+                                ui.label(format!("{setting_label} · {value} {unit}"));
+                                controls_changed |= ui
+                                    .add(egui::DragValue::new(value).range(min..=max).speed(1))
+                                    .changed();
+                            });
+                        }
+                    });
+            }
+        } else {
+            for (key, label, min, max, unit) in setting_controls {
+                let value = self.voice_tts_settings.entry(key.to_owned()).or_default();
+                ui.horizontal(|ui| {
+                    ui.label(format!("{label} · {value} {unit}"));
+                    controls_changed |= ui
+                        .add(egui::DragValue::new(value).range(min..=max).speed(1))
+                        .changed();
+                });
+            }
         }
         if controls_changed {
             self.voice_tts_approved_signature = None;
             self.voice_tts_approved_audition_request_id = None;
         }
-        if text_changed || controls_changed || purpose_changed {
+        if batch_mode_changed || text_changed || controls_changed || purpose_changed {
             self.voice_tts_request_stale = true;
             self.voice_tts_preflight = None;
             self.script_plan = None;
@@ -9810,7 +12562,7 @@ impl TrackContentApp {
             ui.group(|ui| {
                 ui.label(egui::RichText::new("Précontrôle Edge TTS prêt").strong());
                 ui.label(format!(
-                    "Moteur {} · voix {} · profil {}",
+                    "Moteur {} · voix {} · {}",
                     preflight
                         .get("engine")
                         .and_then(Value::as_str)
@@ -9819,10 +12571,16 @@ impl TrackContentApp {
                         .get("voiceId")
                         .and_then(Value::as_str)
                         .unwrap_or("—"),
-                    preflight
-                        .get("profile")
-                        .and_then(Value::as_str)
-                        .unwrap_or("—")
+                    if preflight.get("format").and_then(Value::as_str)
+                        == Some("track-content-voice-tts-batch-preflight-v1")
+                    {
+                        "4 profils · natural / warm / clear / dynamic"
+                    } else {
+                        preflight
+                            .get("profile")
+                            .and_then(Value::as_str)
+                            .unwrap_or("profil inconnu")
+                    }
                 ));
                 ui.label(format!(
                     "Étape : {}",
@@ -9862,11 +12620,8 @@ impl TrackContentApp {
             }
         }
         ui.add_space(10.0);
-        if self.voice_tts_request_path.is_some() && !self.voice_tts_request_stale {
-            self.render_module_action_shortcuts(ui, "voice");
-        } else {
-            ui.small("Les actions allowlistées de précontrôle et de génération apparaissent après création d’une demande versionnée.");
-        }
+        self.render_module_action_shortcuts(ui, "voice");
+        self.render_voice_polish_result(ui);
         if let Some(audition) = self.voice_tts_audition_result.clone() {
             let audition_id = audition
                 .get("requestId")
@@ -9897,9 +12652,7 @@ impl TrackContentApp {
                 if self.voice_tts_audition_opened_request_id.as_deref() == Some(audition_id.as_str()) {
                     ui.small("Écoute l’extrait dans le lecteur audio, puis confirme seulement si la voix et la diction conviennent.");
                     if ui.button("J’ai écouté et je valide cette audition").clicked() {
-                        self.voice_tts_approved_signature = signature.clone();
-                        self.voice_tts_approved_audition_request_id = Some(audition_id.clone());
-                        self.voice_tts_notice = Some("Audition validée. La narration complète sera autorisée seulement avec les mêmes voix et réglages.".to_owned());
+                        self.approve_voice_tts_audition(&audition);
                     }
                 }
                 if signature.is_some() && self.voice_tts_approved_signature == signature {
@@ -9929,8 +12682,14 @@ impl TrackContentApp {
                         if ui.small_button("Copier le chemin").clicked() { ui.ctx().copy_text(artifact.storage_ref.clone()); }
                         if ui.small_button("Ouvrir seul").clicked() {
                             self.reveal_desktop_path(PathBuf::from(&artifact.storage_ref).as_path(), false);
+                            self.voice_tts_audition_opened_request_id = Some(request_id.clone());
                         }
                     });
+                    if self.voice_tts_audition_opened_request_id.as_deref() == Some(request_id.as_str())
+                        && ui.button("J’ai écouté ce profil et je le valide pour la narration").clicked()
+                    {
+                        self.approve_voice_tts_audition(result);
+                    }
                 });
                 if selected != was_selected { selection_changes.push((request_id, selected)); }
             }
@@ -10276,9 +13035,8 @@ impl TrackContentApp {
                 self.comparison.draft.intro_motion.duration_seconds,
             ),
             ComparisonProbeTarget::Audio => {
-                self.comparison.error = Some(
-                    "L’aperçu vidéo ne peut pas ouvrir une piste audio.".into(),
-                );
+                self.comparison.error =
+                    Some("L’aperçu vidéo ne peut pas ouvrir une piste audio.".into());
                 return;
             }
         };
@@ -11200,8 +13958,7 @@ impl TrackContentApp {
 
     fn comparison_module_screen(&mut self, ui: &mut egui::Ui) {
         self.ensure_comparison_loaded();
-        if self.artifact_audio_preview_name.is_some()
-            && self.comparison_audio_preview_ref.is_none()
+        if self.artifact_audio_preview_name.is_some() && self.comparison_audio_preview_ref.is_none()
         {
             self.close_artifact_audio_preview();
         }
@@ -11231,10 +13988,7 @@ impl TrackContentApp {
             .map(|project| project.title.clone())
             .unwrap_or_default();
         let active_matches = self.comparison.loaded_project_id == self.project_id;
-        if active_matches
-            && self.media_loaded_project_id != self.project_id
-            && !self.media_dirty
-        {
+        if active_matches && self.media_loaded_project_id != self.project_id && !self.media_dirty {
             self.ensure_media_catalog_loaded();
         }
         let comparison_registry_ready =
@@ -11350,52 +14104,35 @@ impl TrackContentApp {
             )
             .changed();
         ui.horizontal_wrapped(|ui| {
-            ui.label("Format du projet");
+            ui.label("Format indicatif du plan");
             changed |= ui
-                .add(
+                .add_enabled(
+                    false,
                     egui::DragValue::new(&mut self.comparison.draft.width)
                         .prefix("L ")
                         .range(1..=3840),
                 )
                 .changed();
             changed |= ui
-                .add(
+                .add_enabled(
+                    false,
                     egui::DragValue::new(&mut self.comparison.draft.height)
                         .prefix("H ")
                         .range(1..=3840),
                 )
                 .changed();
             changed |= ui
-                .add(
+                .add_enabled(
+                    false,
                     egui::DragValue::new(&mut self.comparison.draft.frame_rate)
                         .prefix("i/s ")
                         .range(1..=120),
                 )
                 .changed();
         });
+        ui.small("Ces valeurs décrivent le plan. L’ajout conserve exactement le canevas et la cadence du brouillon CapCut déjà lié.");
         ui.horizontal_wrapped(|ui| {
-            ui.label("Réglages copie CapCut");
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut self.comparison.draft.capcut_settings.width)
-                        .prefix("L ")
-                        .range(1..=3840),
-                )
-                .changed();
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut self.comparison.draft.capcut_settings.height)
-                        .prefix("H ")
-                        .range(1..=3840),
-                )
-                .changed();
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut self.comparison.draft.capcut_settings.frame_rate)
-                        .prefix("i/s ")
-                        .range(1..=120),
-                )
-                .changed();
+            ui.label("Options appliquées aux nouvelles pistes CapCut");
             changed |= ui
                 .checkbox(
                     &mut self.comparison.draft.capcut_settings.source_audio_muted,
@@ -11411,14 +14148,14 @@ impl TrackContentApp {
             changed |= ui
                 .checkbox(
                     &mut self.comparison.draft.capcut_settings.open_after_create,
-                    "Ouvrir après création",
+                    "Ouvrir le brouillon lié après l’ajout",
                 )
                 .changed();
         });
 
         ui.add_space(8.0);
         ui.heading("Sources");
-        ui.small("Choisis une vidéo du registre média du projet ou depuis Windows. Pour conserver une copie gérée, importe-la dans Desktop; la source ne sera pas modifiée.");
+        ui.small("Choisis une vidéo du registre média du projet ou depuis Windows. L’import crée une copie dans Desktop et ne l’ajoute pas à CapCut; le précontrôle exige ensuite le même fichier, avec son SHA-256, déjà présent dans le brouillon CapCut lié.");
         let mut selected_registry_source_a = None;
         let mut selected_registry_source_b = None;
         ui.group(|ui| {
@@ -11520,6 +14257,8 @@ impl TrackContentApp {
         let (source_a_changed, duration_a_changed) =
             comparison_source_editor(ui, "A", &mut self.comparison.draft.source_a);
         if source_a_path_before != self.comparison.draft.source_a.local_path {
+            self.comparison.draft.source_a.source_id =
+                format!("comparison-source-a-{}", uuid::Uuid::new_v4().simple());
             self.comparison.draft.source_a.file_name =
                 std::path::Path::new(&self.comparison.draft.source_a.local_path)
                     .file_name()
@@ -11539,11 +14278,18 @@ impl TrackContentApp {
                 .source_a
                 .extra
                 .remove("desktopMediaProbe");
+            self.comparison
+                .draft
+                .source_a
+                .extra
+                .remove("mediaRegistryId");
         }
         let source_b_path_before = self.comparison.draft.source_b.local_path.clone();
         let (source_b_changed, duration_b_changed) =
             comparison_source_editor(ui, "B", &mut self.comparison.draft.source_b);
         if source_b_path_before != self.comparison.draft.source_b.local_path {
+            self.comparison.draft.source_b.source_id =
+                format!("comparison-source-b-{}", uuid::Uuid::new_v4().simple());
             self.comparison.draft.source_b.file_name =
                 std::path::Path::new(&self.comparison.draft.source_b.local_path)
                     .file_name()
@@ -11563,6 +14309,11 @@ impl TrackContentApp {
                 .source_b
                 .extra
                 .remove("desktopMediaProbe");
+            self.comparison
+                .draft
+                .source_b
+                .extra
+                .remove("mediaRegistryId");
         }
         changed |= source_a_changed || source_b_changed;
         let mut selected_source_a = None;
@@ -12099,7 +14850,10 @@ impl TrackContentApp {
             }
         }
         for warning in &preflight.warnings {
-            ui.colored_label(crate::ui_theme::warning(ui), format!("À vérifier : {warning}"));
+            ui.colored_label(
+                crate::ui_theme::warning(ui),
+                format!("À vérifier : {warning}"),
+            );
         }
         ui.label(format!(
             "{} segment(s) · {:.3} secondes · mode {}",
@@ -15694,20 +18448,36 @@ impl TrackContentApp {
                 ui.label("Clip de référence inclus · 10 s · 1080 × 1920 · 30 fps");
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Lire l’aperçu de référence").clicked() {
-                        let desktop = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+                        let desktop = std::env::var_os("LOCALAPPDATA")
+                            .map(PathBuf::from)
                             .map(|root| root.join("TrackContent/Desktop"));
-                        match desktop.ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())
-                            .and_then(|root| crate::hyperframes_resources::preview(&self.project_id, &root)) {
-                            Ok(artifact) => { self.start_artifact_job(&artifact, ArtifactAction::Video); }
+                        match desktop
+                            .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())
+                            .and_then(|root| {
+                                crate::hyperframes_resources::preview(&self.project_id, &root)
+                            }) {
+                            Ok(artifact) => {
+                                self.start_artifact_job(&artifact, ArtifactAction::Video);
+                            }
                             Err(error) => self.hyperframes_error = Some(error),
                         }
                     }
-                    for (id, label) in [("mp4", "Enregistrer le MP4 original…"), ("webm", "Enregistrer le WebM original…"), ("captions", "Enregistrer les sous-titres VTT…")] {
+                    for (id, label) in [
+                        ("mp4", "Enregistrer le MP4 original…"),
+                        ("webm", "Enregistrer le WebM original…"),
+                        ("captions", "Enregistrer les sous-titres VTT…"),
+                    ] {
                         if ui.button(label).clicked() {
-                            if let Some(root) = rfd::FileDialog::new().set_title("Enregistrer la ressource HyperFrames").pick_folder() {
+                            if let Some(root) = rfd::FileDialog::new()
+                                .set_title("Enregistrer la ressource HyperFrames")
+                                .pick_folder()
+                            {
                                 match crate::hyperframes_resources::export(id, &root) {
                                     Ok(result) => {
-                                        self.hyperframes_notice = Some(format!("Ressource enregistrée : {}", result["path"].as_str().unwrap_or("")));
+                                        self.hyperframes_notice = Some(format!(
+                                            "Ressource enregistrée : {}",
+                                            result["path"].as_str().unwrap_or("")
+                                        ));
                                         self.hyperframes_error = None;
                                     }
                                     Err(error) => self.hyperframes_error = Some(error),
@@ -15908,7 +18678,9 @@ impl TrackContentApp {
                         "{} · {} · {}",
                         operation.status,
                         operation.operation_id,
-                        operation.duration_ms.map(|duration| format!("{duration} ms"))
+                        operation
+                            .duration_ms
+                            .map(|duration| format!("{duration} ms"))
                             .unwrap_or_else(|| "durée inconnue".to_owned())
                     ));
                     if let Some(error) = operation.error {
@@ -16435,6 +19207,18 @@ impl TrackContentApp {
                                 );
                             }
                             "vectorize.run" if operation_status == "completed" => {
+                                if self.artifact_image_project == project_id
+                                    && self.artifact_image_preview_tool_id == "vectorize"
+                                    && self
+                                        .artifact_image_preview
+                                        .as_ref()
+                                        .is_some_and(|(name, _)| name == "optimized.svg")
+                                {
+                                    self.artifact_image_preview = None;
+                                    self.artifact_image_project.clear();
+                                    self.artifact_image_preview_artifact_id.clear();
+                                    self.artifact_image_preview_tool_id.clear();
+                                }
                                 self.vectorize_job_id = receipt
                                     .get("jobId")
                                     .and_then(Value::as_str)
@@ -17330,51 +20114,73 @@ impl TrackContentApp {
             })
             .cloned()
             .collect::<Vec<_>>();
+        let vectorize_has_svg_preview = vectorize_artifacts.iter().any(|artifact| {
+            artifact.name == "optimized.svg" && artifact.mime_type == "image/svg+xml"
+        });
         if !vectorize_artifacts.is_empty() {
             ui.add_space(8.0);
             ui.heading("Fichiers du projet");
-            for artifact in vectorize_artifacts {
+            for artifact in &vectorize_artifacts {
                 ui.group(|ui| {
-                    ui.label(egui::RichText::new(&artifact.name).strong());
-                    ui.small(format!("{} · {} · SHA-256 {}", artifact.kind, artifact.mime_type, artifact.sha256));
+                    self.module_artifact_actions(ui, artifact);
                     ui.horizontal_wrapped(|ui| {
-                        if ui.small_button("Copier le chemin").clicked() { ui.ctx().copy_text(artifact.storage_ref.clone()); }
+                        if artifact.name == "optimized.svg"
+                            && artifact.mime_type == "image/svg+xml"
+                            && ui
+                                .add_enabled(
+                                    !self.artifact_jobs.busy(),
+                                    egui::Button::new("Aperçu SVG"),
+                                )
+                                .clicked()
+                        {
+                            self.artifact_image_preview = None;
+                            self.artifact_image_project.clear();
+                            self.artifact_image_preview_artifact_id.clear();
+                            self.artifact_image_preview_tool_id.clear();
+                            self.start_artifact_job(artifact, ArtifactAction::Image);
+                        }
+                        if ui.small_button("Copier le chemin").clicked() {
+                            ui.ctx().copy_text(artifact.storage_ref.clone());
+                        }
                         if ui.small_button("Afficher le fichier").clicked() {
                             match local_desktop_artifact_path(&artifact.storage_ref) {
                                 Ok(path) => self.reveal_desktop_path(&path, true),
                                 Err(error) => self.vectorize_error = Some(error),
                             }
                         }
-                        if ui.small_button("Enregistrer une copie…").clicked() {
-                            if let Some(destination) = rfd::FileDialog::new().set_title("Enregistrer une copie du résultat Vectorize").set_file_name(&artifact.name).save_file() {
-                                let result = local_desktop_artifact_path(&artifact.storage_ref).and_then(|source| {
-                                    if destination.exists() { return Err("Le fichier choisi existe déjà; sélectionne une nouvelle destination.".to_owned()); }
-                                    let bytes = std::fs::read(source).map_err(|error| format!("Lecture du résultat impossible : {error}"))?;
-                                    let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&destination)
-                                        .map_err(|error| format!("Impossible de créer la copie : {error}"))?;
-                                    let write_result = std::io::Write::write_all(&mut output, &bytes)
-                                        .and_then(|_| output.sync_all());
-                                    if let Err(error) = write_result {
-                                        drop(output);
-                                        let _ = std::fs::remove_file(&destination);
-                                        return Err(format!("La copie du résultat est incomplète : {error}"));
-                                    }
-                                    Ok(())
-                                });
-                                match result {
-                                    Ok(()) => self.vectorize_notice = Some(format!("Copie enregistrée : {}", destination.display())),
-                                    Err(error) => self.vectorize_error = Some(error),
-                                }
-                            }
-                        }
                     });
                 });
             }
+        }
+        if vectorize_has_svg_preview
+            && self.artifact_image_project == self.project_id
+            && vectorize_artifacts.iter().any(|artifact| {
+                artifact.name == "optimized.svg"
+                    && vectorize_preview_matches_artifact(
+                        &self.artifact_image_preview_tool_id,
+                        &self.artifact_image_preview_artifact_id,
+                        &artifact.artifact_id,
+                    )
+            })
+            && let Some((_, texture)) = self
+                .artifact_image_preview
+                .as_ref()
+                .filter(|(name, _)| name == "optimized.svg")
+        {
+            ui.group(|ui| {
+                ui.heading("Aperçu SVG optimisé");
+                ui.add(
+                    egui::Image::new((texture.id(), texture.size_vec2()))
+                        .max_width(600.0)
+                        .max_height(520.0),
+                );
+            });
         }
         ui.add_space(8.0);
         if !selected_photo_available {
             ui.colored_label(crate::ui_theme::warning(ui), "Sélectionne une photo disponible du brouillon pour lancer le précontrôle Vectorize.");
         }
+        self.artifact_video_preview_screen(ui);
         self.render_module_action_shortcuts(ui, "vectorize");
     }
 
@@ -17425,6 +20231,9 @@ impl TrackContentApp {
             Ok(request) => {
                 self.speech_import_path = path.display().to_string();
                 self.speech_selected_media_id = request.source_media_id.clone().unwrap_or_default();
+                self.speech_preview_image = None;
+                self.speech_preview_texture = None;
+                self.speech_preview_error = None;
                 self.speech_preflight = None;
                 self.speech_review = request;
                 self.speech_notice = Some(format!(
@@ -17443,7 +20252,11 @@ impl TrackContentApp {
             .unwrap_or_default();
         if !matches!(
             script_id,
-            "speech.sources" | "speech.preflight" | "speech.analyze" | "speech.separate-copy"
+            "speech.sources"
+                | "speech.preview-frame"
+                | "speech.preflight"
+                | "speech.analyze"
+                | "speech.separate-copy"
         ) {
             return;
         }
@@ -17494,6 +20307,12 @@ impl TrackContentApp {
                 self.record_speech_separation_failure(run, &message);
                 return;
             }
+            if script_id == "speech.preview-frame" {
+                if self.project_id == project_id {
+                    self.speech_preview_error = Some(message);
+                }
+                return;
+            }
             if self.project_id == project_id {
                 self.speech_error = Some(message);
             }
@@ -17535,7 +20354,97 @@ impl TrackContentApp {
         }
         match script_id {
             "speech.separate-copy" => {
-                self.save_speech_separation_result(&run, &receipt, project_id, draft_id, inputs.get("projectTitle").and_then(Value::as_str).unwrap_or_default());
+                self.save_speech_separation_result(
+                    &run,
+                    &receipt,
+                    project_id,
+                    draft_id,
+                    inputs
+                        .get("projectTitle")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                );
+            }
+            "speech.preview-frame" => {
+                let requested_timestamp = inputs
+                    .get("timestampSeconds")
+                    .and_then(Value::as_str)
+                    .and_then(|value| value.parse::<f64>().ok());
+                let received_timestamp = receipt.get("timestampSeconds").and_then(Value::as_f64);
+                let image_path = receipt
+                    .get("imagePath")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let image_sha256 = receipt
+                    .get("imageSha256")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let valid = receipt.get("format").and_then(Value::as_str)
+                    == Some("track-content-speech-frame-preview-v1")
+                    && receipt.get("schemaVersion").and_then(Value::as_u64) == Some(1)
+                    && receipt.get("projectId").and_then(Value::as_str) == Some(project_id)
+                    && receipt.get("draftId").and_then(Value::as_str) == Some(draft_id)
+                    && receipt.get("sourceMediaId").and_then(Value::as_str)
+                        == Some(source_media_id)
+                    && receipt.get("mimeType").and_then(Value::as_str) == Some("image/jpeg")
+                    && receipt.get("capcutWritePerformed").and_then(Value::as_bool) == Some(false)
+                    && requested_timestamp
+                        .zip(received_timestamp)
+                        .is_some_and(|(requested, received)| (requested - received).abs() < 0.001)
+                    && !image_path.is_empty()
+                    && image_sha256.len() == 64
+                    && image_sha256.bytes().all(|byte| byte.is_ascii_hexdigit());
+                if !valid
+                    || self.project_id != project_id
+                    || self.speech_selected_media_id != source_media_id
+                {
+                    if self.project_id == project_id {
+                        self.speech_preview_error = Some("L’aperçu reçu ne correspond plus au projet, au brouillon, à la source ou au repère sélectionné.".to_owned());
+                    }
+                    return;
+                }
+                let image_path_buf = PathBuf::from(image_path);
+                if !is_speech_preview_storage_path(&image_path_buf, project_id) {
+                    self.speech_preview_error = Some("Le chemin du fichier temporaire ne correspond pas au cache d’aperçu de ce projet Desktop.".to_owned());
+                    return;
+                }
+                let loaded_image = match crate::artifact_access::image(image_path, image_sha256) {
+                    Ok((canonical_path, image))
+                        if is_speech_preview_storage_path(&canonical_path, project_id) =>
+                    {
+                        let _ = std::fs::remove_file(canonical_path);
+                        if image.size[0] > 320 || image.size[1] > 320 {
+                            Err("L’aperçu décodé dépasse les dimensions maximales de 320 × 320 pixels.".to_owned())
+                        } else {
+                            Ok(image)
+                        }
+                    }
+                    Ok(_) => Err(
+                        "Le fichier d’aperçu résout vers un emplacement Desktop inattendu."
+                            .to_owned(),
+                    ),
+                    Err(error) => {
+                        let _ = std::fs::remove_file(&image_path_buf);
+                        Err(error)
+                    }
+                };
+                match loaded_image {
+                    Ok(image) => {
+                        self.speech_preview_timestamp = received_timestamp.unwrap_or_default();
+                        self.speech_preview_image = Some((
+                            source_media_id.to_owned(),
+                            (self.speech_preview_timestamp * 1000.0).round() as u64,
+                            image,
+                        ));
+                        self.speech_preview_texture = None;
+                        self.speech_preview_error = None;
+                        self.speech_notice = Some(format!(
+                            "Image du brouillon CapCut chargé au repère {:.3} s.",
+                            self.speech_preview_timestamp
+                        ));
+                    }
+                    Err(error) => self.speech_preview_error = Some(error),
+                }
             }
             "speech.sources" => {
                 let valid = receipt.get("format").and_then(Value::as_str)
@@ -17555,6 +20464,9 @@ impl TrackContentApp {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
+                self.speech_preview_image = None;
+                self.speech_preview_texture = None;
+                self.speech_preview_error = None;
                 self.speech_preflight = None;
                 self.speech_error = None;
                 self.speech_notice = Some(format!(
@@ -17679,6 +20591,9 @@ impl TrackContentApp {
             self.speech_loaded_context = context;
             self.speech_sources.clear();
             self.speech_selected_media_id.clear();
+            self.speech_preview_image = None;
+            self.speech_preview_texture = None;
+            self.speech_preview_error = None;
             self.speech_preflight = None;
             if self.speech_review.project_id != self.project_id
                 || self.speech_review.draft_id != active_draft
@@ -17706,6 +20621,7 @@ impl TrackContentApp {
             "draftId",
             "projectTitle",
             "sourceMediaId",
+            "timestampSeconds",
             "sensitivity",
             "keepAmbiguous",
             "mergeShortGaps",
@@ -17722,7 +20638,10 @@ impl TrackContentApp {
             .insert("draftId".to_owned(), active_draft);
         self.script_inputs
             .insert("projectTitle".to_owned(), active_title);
-        if self.module_action_id != "speech.sources" {
+        if !matches!(
+            self.module_action_id.as_str(),
+            "speech.sources" | "speech.preview-frame"
+        ) {
             self.script_inputs.insert(
                 "sourceMediaId".to_owned(),
                 self.speech_selected_media_id.clone(),
@@ -17738,6 +20657,16 @@ impl TrackContentApp {
             self.script_inputs.insert(
                 "mergeShortGaps".to_owned(),
                 self.speech_review.merge_short_gaps.to_string(),
+            );
+        }
+        if self.module_action_id == "speech.preview-frame" {
+            self.script_inputs.insert(
+                "sourceMediaId".to_owned(),
+                self.speech_selected_media_id.clone(),
+            );
+            self.script_inputs.insert(
+                "timestampSeconds".to_owned(),
+                format!("{:.3}", self.speech_preview_timestamp.max(0.0)),
             );
         }
     }
@@ -17764,38 +20693,50 @@ impl TrackContentApp {
     fn plan_speech_separation_copy_action(&mut self) {
         self.speech_error = None;
         self.speech_notice = None;
-        let (path, sha256) = match crate::speech::write_separation_action_request(&self.speech_review) {
-            Ok(request) => request,
-            Err(error) => {
-                self.speech_error = Some(error);
-                return;
-            }
-        };
+        let (path, sha256) =
+            match crate::speech::write_separation_action_request(&self.speech_review) {
+                Ok(request) => request,
+                Err(error) => {
+                    self.speech_error = Some(error);
+                    return;
+                }
+            };
         self.speech_action_request_sha256 = sha256.clone();
         self.module_action_id = "speech.separate-copy".to_owned();
         self.script_selected_id = self.module_action_id.clone();
         self.script_inputs.clear();
         self.sync_speech_script_inputs();
-        self.script_inputs.insert("reviewRequestPath".to_owned(), path.display().to_string());
-        self.script_inputs.insert("reviewRequestSha256".to_owned(), sha256);
+        self.script_inputs
+            .insert("reviewRequestPath".to_owned(), path.display().to_string());
+        self.script_inputs
+            .insert("reviewRequestSha256".to_owned(), sha256);
         self.script_plan = None;
         self.script_write_confirmed = false;
-        let inputs = self.script_inputs.iter()
+        let inputs = self
+            .script_inputs
+            .iter()
             .map(|(key, value)| (key.clone(), json!(value)))
             .collect::<serde_json::Map<_, _>>();
         self.send_script_request(
-            "module-action.plan", "plan",
+            "module-action.plan",
+            "plan",
             json!({ "script_id": "speech.separate-copy", "inputs": inputs }),
         );
     }
 
     fn invalidate_stale_speech_separation_plan(&mut self) {
-        if self.module_action_id != "speech.separate-copy" || self.speech_action_request_sha256.is_empty() {
+        if self.module_action_id != "speech.separate-copy"
+            || self.speech_action_request_sha256.is_empty()
+        {
             return;
         }
-        let Ok(bytes) = serde_json::to_vec_pretty(&self.speech_review) else { return; };
+        let Ok(bytes) = serde_json::to_vec_pretty(&self.speech_review) else {
+            return;
+        };
         let current = format!("{:x}", Sha256::digest(bytes));
-        if current == self.speech_action_request_sha256 { return; }
+        if current == self.speech_action_request_sha256 {
+            return;
+        }
         self.module_action_id.clear();
         self.script_selected_id.clear();
         self.script_plan = None;
@@ -17857,100 +20798,234 @@ impl TrackContentApp {
 
     fn record_speech_separation_failure(&mut self, run: &Value, message: &str) {
         let inputs = run.get("inputs").cloned().unwrap_or_else(|| json!({}));
-        let project_id = inputs.get("projectId").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let draft_id = inputs.get("draftId").and_then(Value::as_str).unwrap_or_default();
-        if project_id.is_empty() || draft_id.is_empty() { return; }
-        let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64).unwrap_or_default();
-        let started_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms).unwrap_or(now_ms);
-        let completed_at_ms = run.get("completedAt").and_then(parse_run_timestamp_ms).unwrap_or(now_ms);
-        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or("unknown-run");
+        let project_id = inputs
+            .get("projectId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let draft_id = inputs
+            .get("draftId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if project_id.is_empty() || draft_id.is_empty() {
+            return;
+        }
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+            .unwrap_or_default();
+        let started_at_ms = run
+            .get("startedAt")
+            .and_then(parse_run_timestamp_ms)
+            .unwrap_or(now_ms);
+        let completed_at_ms = run
+            .get("completedAt")
+            .and_then(parse_run_timestamp_ms)
+            .unwrap_or(now_ms);
+        let run_id = run
+            .get("runId")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown-run");
         let operation = OperationRecord {
-            operation_id: format!("speech-separation-failed-{run_id}"), project_id: project_id.clone(),
-            draft_id: Some(draft_id.to_owned()), tool_id: "speech".to_owned(), status: "failed".to_owned(),
-            settings: json!({"action":"separate-copy","explicitDesktopConfirmation":true}), inputs,
-            outputs: json!({"linkChanged":false,"sourceDraftTimelineWritten":false,"workingCopyMayExist":true}), error: Some(message.to_owned()),
-            created_at_ms: started_at_ms, started_at_ms: Some(started_at_ms), completed_at_ms: Some(completed_at_ms),
+            operation_id: format!("speech-separation-failed-{run_id}"),
+            project_id: project_id.clone(),
+            draft_id: Some(draft_id.to_owned()),
+            tool_id: "speech".to_owned(),
+            status: "failed".to_owned(),
+            settings: json!({"action":"separate-copy","explicitDesktopConfirmation":true}),
+            inputs,
+            outputs: json!({"linkChanged":false,"sourceDraftTimelineWritten":false,"workingCopyMayExist":true}),
+            error: Some(message.to_owned()),
+            created_at_ms: started_at_ms,
+            started_at_ms: Some(started_at_ms),
+            completed_at_ms: Some(completed_at_ms),
             duration_ms: Some(completed_at_ms.saturating_sub(started_at_ms).max(0)),
         };
         match Database::open().and_then(|mut database| {
             database.save_operation_record(&operation)?;
-            Ok((database.list_operations(&project_id)?, database.list_artifacts(&project_id)?))
+            Ok((
+                database.list_operations(&project_id)?,
+                database.list_artifacts(&project_id)?,
+            ))
         }) {
             Ok((operations, artifacts)) => {
-                if self.project_id == project_id { self.operations = operations; self.artifacts = artifacts; }
+                if self.project_id == project_id {
+                    self.operations = operations;
+                    self.artifacts = artifacts;
+                }
                 self.speech_error = Some(message.to_owned());
             }
-            Err(error) => self.speech_error = Some(format!("{message} L’opération d’échec n’a pas pu être inscrite dans SQLite : {error}")),
+            Err(error) => {
+                self.speech_error = Some(format!(
+                    "{message} L’opération d’échec n’a pas pu être inscrite dans SQLite : {error}"
+                ))
+            }
         }
     }
 
-    fn save_speech_separation_result(&mut self, run: &Value, receipt: &Value, project_id: &str, source_draft_id: &str, project_title: &str) {
-        let string = |key: &str| receipt.get(key).and_then(Value::as_str).filter(|value| !value.trim().is_empty());
+    fn save_speech_separation_result(
+        &mut self,
+        run: &Value,
+        receipt: &Value,
+        project_id: &str,
+        source_draft_id: &str,
+        project_title: &str,
+    ) {
+        let string = |key: &str| {
+            receipt
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+        };
         let Some(new_draft_id) = string("draftId") else {
-            self.record_speech_separation_failure(run, "Le reçu de séparation ne contient pas le draftId de la copie."); return;
+            self.record_speech_separation_failure(
+                run,
+                "Le reçu de séparation ne contient pas le draftId de la copie.",
+            );
+            return;
         };
         let Some(operation_id) = string("operationId") else {
-            self.record_speech_separation_failure(run, "Le reçu de séparation ne contient pas d’identifiant d’opération."); return;
+            self.record_speech_separation_failure(
+                run,
+                "Le reçu de séparation ne contient pas d’identifiant d’opération.",
+            );
+            return;
         };
         let Some(report_ref) = string("reportPath") else {
-            self.record_speech_separation_failure(run, "La séparation n’a pas produit de rapport Desktop vérifiable."); return;
+            self.record_speech_separation_failure(
+                run,
+                "La séparation n’a pas produit de rapport Desktop vérifiable.",
+            );
+            return;
         };
         let expected_sha256 = string("reportSha256").unwrap_or_default();
-        let expected_title = run.pointer("/inputs/projectTitle").and_then(Value::as_str).unwrap_or_default();
-        let expected_source_media_id = run.pointer("/inputs/sourceMediaId").and_then(Value::as_str).unwrap_or_default();
+        let expected_title = run
+            .pointer("/inputs/projectTitle")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let expected_source_media_id = run
+            .pointer("/inputs/sourceMediaId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let source_sha256 = string("sourceSha256").unwrap_or_default();
-        let expected_revision = run.pointer("/inputs/projectRevision").and_then(Value::as_i64)
-            .or_else(|| receipt.get("expectedRevision").and_then(Value::as_i64)).unwrap_or_default();
-        let expected_copy_path = receipt.pointer("/copy/projectPath").and_then(Value::as_str).unwrap_or_default();
+        let expected_revision = run
+            .pointer("/inputs/projectRevision")
+            .and_then(Value::as_i64)
+            .or_else(|| receipt.get("expectedRevision").and_then(Value::as_i64))
+            .unwrap_or_default();
+        let expected_copy_path = receipt
+            .pointer("/copy/projectPath")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let report_check = (|| -> Result<(PathBuf, Vec<u8>, Value), String> {
-            if receipt.get("format").and_then(Value::as_str) != Some("track-content-speech-separation-output-v1")
+            if receipt.get("format").and_then(Value::as_str)
+                != Some("track-content-speech-separation-output-v1")
                 || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
                 || receipt.get("capcutWritePerformed").and_then(Value::as_bool) != Some(true)
                 || receipt.get("projectId").and_then(Value::as_str) != Some(project_id)
                 || receipt.get("projectTitle").and_then(Value::as_str) != Some(project_title)
                 || receipt.get("sourceDraftId").and_then(Value::as_str) != Some(source_draft_id)
-                || new_draft_id == source_draft_id || expected_title != project_title
-                || receipt.get("sourceMediaId").and_then(Value::as_str).is_none()
+                || new_draft_id == source_draft_id
+                || expected_title != project_title
+                || receipt
+                    .get("sourceMediaId")
+                    .and_then(Value::as_str)
+                    .is_none()
                 || expected_source_media_id.is_empty()
                 || receipt.pointer("/copy/title").and_then(Value::as_str) != Some(project_title)
-                || receipt.pointer("/state/automationMode").and_then(Value::as_str) != Some("working-copy")
-                || receipt.get("categoryCount").and_then(Value::as_u64).unwrap_or_default() < 3
-                || receipt.get("createdTrackCount").and_then(Value::as_u64).unwrap_or_default() < 3
+                || receipt
+                    .pointer("/state/automationMode")
+                    .and_then(Value::as_str)
+                    != Some("working-copy")
+                || receipt
+                    .get("categoryCount")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default()
+                    < 3
+                || receipt
+                    .get("createdTrackCount")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default()
+                    < 3
             {
                 return Err("Le reçu de séparation ne correspond pas au projet, à la source liée ou à l’action autorisée.".to_owned());
             }
-            if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            if expected_sha256.len() != 64
+                || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
                 return Err("Le SHA-256 du rapport de séparation est invalide.".to_owned());
             }
             let path = local_desktop_artifact_path(report_ref)?;
-            let metadata = std::fs::symlink_metadata(&path).map_err(|error| format!("Rapport de séparation inaccessible : {error}"))?;
-            if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
+            let metadata = std::fs::symlink_metadata(&path)
+                .map_err(|error| format!("Rapport de séparation inaccessible : {error}"))?;
+            if metadata.file_type().is_symlink()
+                || !metadata.is_file()
+                || metadata.len() > 16 * 1024 * 1024
+            {
                 return Err("Le rapport de séparation doit être un fichier Desktop ordinaire inférieur à 16 Mio.".to_owned());
             }
-            let bytes = std::fs::read(&path).map_err(|error| format!("Lecture du rapport de séparation impossible : {error}"))?;
+            let bytes = std::fs::read(&path).map_err(|error| {
+                format!("Lecture du rapport de séparation impossible : {error}")
+            })?;
             let actual_sha256 = format!("{:x}", Sha256::digest(&bytes));
-            if actual_sha256 != expected_sha256 { return Err("Le SHA-256 du rapport de séparation ne correspond pas au reçu.".to_owned()); }
-            let report: Value = serde_json::from_slice(&bytes).map_err(|error| format!("Rapport de séparation JSON invalide : {error}"))?;
-            let source_before = report.get("sourceTimelineSha256Before").and_then(Value::as_str).unwrap_or_default();
-            let source_after = report.get("sourceTimelineSha256After").and_then(Value::as_str).unwrap_or_default();
-            if report.get("format").and_then(Value::as_str) != Some("track-content-speech-separation-report-v1")
+            if actual_sha256 != expected_sha256 {
+                return Err(
+                    "Le SHA-256 du rapport de séparation ne correspond pas au reçu.".to_owned(),
+                );
+            }
+            let report: Value = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("Rapport de séparation JSON invalide : {error}"))?;
+            let source_before = report
+                .get("sourceTimelineSha256Before")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let source_after = report
+                .get("sourceTimelineSha256After")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if report.get("format").and_then(Value::as_str)
+                != Some("track-content-speech-separation-report-v1")
                 || report.get("operationId").and_then(Value::as_str) != Some(operation_id)
                 || report.get("projectId").and_then(Value::as_str) != Some(project_id)
                 || report.get("projectTitle").and_then(Value::as_str) != Some(project_title)
                 || report.get("sourceDraftId").and_then(Value::as_str) != Some(source_draft_id)
                 || report.get("draftId").and_then(Value::as_str) != Some(new_draft_id)
                 || report.get("expectedRevision").and_then(Value::as_i64) != Some(expected_revision)
-                || report.get("sourceMediaId").and_then(Value::as_str) != Some(receipt.get("sourceMediaId").and_then(Value::as_str).unwrap_or_default())
+                || report.get("sourceMediaId").and_then(Value::as_str)
+                    != Some(
+                        receipt
+                            .get("sourceMediaId")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                    )
                 || report.get("sourceSha256").and_then(Value::as_str) != Some(source_sha256)
                 || report.pointer("/applied/operation").and_then(Value::as_str) != Some("separate")
-                || report.pointer("/applied/category_count").and_then(Value::as_u64).unwrap_or_default() < 3
-                || report.pointer("/applied/existing_tracks_preserved").and_then(Value::as_bool) != Some(true)
-                || report.pointer("/applied/created_track_count").and_then(Value::as_u64).unwrap_or_default() < 3
-                || report.pointer("/preflight/source/result/preflight/ok").and_then(Value::as_bool) != Some(true)
-                || report.pointer("/preflight/copy/result/preflight/ok").and_then(Value::as_bool) != Some(true)
-                || source_before.is_empty() || source_before != source_after
-                || expected_copy_path.is_empty() || report.pointer("/copy/path").and_then(Value::as_str) != Some(expected_copy_path)
+                || report
+                    .pointer("/applied/category_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default()
+                    < 3
+                || report
+                    .pointer("/applied/existing_tracks_preserved")
+                    .and_then(Value::as_bool)
+                    != Some(true)
+                || report
+                    .pointer("/applied/created_track_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default()
+                    < 3
+                || report
+                    .pointer("/preflight/source/result/preflight/ok")
+                    .and_then(Value::as_bool)
+                    != Some(true)
+                || report
+                    .pointer("/preflight/copy/result/preflight/ok")
+                    .and_then(Value::as_bool)
+                    != Some(true)
+                || source_before.is_empty()
+                || source_before != source_after
+                || expected_copy_path.is_empty()
+                || report.pointer("/copy/path").and_then(Value::as_str) != Some(expected_copy_path)
             {
                 return Err("Le rapport ne confirme pas trois pistes, le brouillon source intact et le titre exact de la copie.".to_owned());
             }
@@ -17958,26 +21033,55 @@ impl TrackContentApp {
         })();
         let (report_path, report_bytes, _report) = match report_check {
             Ok(result) => result,
-            Err(error) => { self.record_speech_separation_failure(run, &format!("La copie {} existe, mais son rapport n’a pas été validé; la liaison Desktop reste sur le brouillon source. {error}", new_draft_id)); return; }
+            Err(error) => {
+                self.record_speech_separation_failure(run, &format!("La copie {} existe, mais son rapport n’a pas été validé; la liaison Desktop reste sur le brouillon source. {error}", new_draft_id));
+                return;
+            }
         };
-        let created_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms)
+        let created_at_ms = run
+            .get("startedAt")
+            .and_then(parse_run_timestamp_ms)
             .or_else(|| run.get("completedAt").and_then(parse_run_timestamp_ms))
-            .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_millis().min(i64::MAX as u128) as i64).unwrap_or_default());
-        let completed_at_ms = run.get("completedAt").and_then(parse_run_timestamp_ms).unwrap_or(created_at_ms);
-        let started_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms).unwrap_or(created_at_ms);
+            .unwrap_or_else(|| {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+                    .unwrap_or_default()
+            });
+        let completed_at_ms = run
+            .get("completedAt")
+            .and_then(parse_run_timestamp_ms)
+            .unwrap_or(created_at_ms);
+        let started_at_ms = run
+            .get("startedAt")
+            .and_then(parse_run_timestamp_ms)
+            .unwrap_or(created_at_ms);
         let sha256 = format!("{:x}", Sha256::digest(&report_bytes));
         let artifact_id = format!("{operation_id}-report");
         let artifact = ArtifactRecord {
-            artifact_id: artifact_id.clone(), project_id: project_id.to_owned(), tool_id: "speech".to_owned(),
-            kind: "report".to_owned(), name: "speech-separation-report.json".to_owned(), mime_type: "application/json".to_owned(),
-            storage_ref: report_path.display().to_string(), sha256: sha256.clone(), prompt: None,
+            artifact_id: artifact_id.clone(),
+            project_id: project_id.to_owned(),
+            tool_id: "speech".to_owned(),
+            kind: "report".to_owned(),
+            name: "speech-separation-report.json".to_owned(),
+            mime_type: "application/json".to_owned(),
+            storage_ref: report_path.display().to_string(),
+            sha256: sha256.clone(),
+            prompt: None,
             metadata: json!({"operationId":operation_id,"sourceDraftId":source_draft_id,"draftId":new_draft_id,"sourceSha256":source_sha256}),
-            created_at_ms, updated_at_ms: completed_at_ms,
+            created_at_ms,
+            updated_at_ms: completed_at_ms,
         };
-        let new_source_media_id = receipt.get("sourceMediaId").and_then(Value::as_str).unwrap_or(expected_source_media_id);
+        let new_source_media_id = receipt
+            .get("sourceMediaId")
+            .and_then(Value::as_str)
+            .unwrap_or(expected_source_media_id);
         let operation = OperationRecord {
-            operation_id: operation_id.to_owned(), project_id: project_id.to_owned(), draft_id: Some(new_draft_id.to_owned()),
-            tool_id: "speech".to_owned(), status: "completed".to_owned(),
+            operation_id: operation_id.to_owned(),
+            project_id: project_id.to_owned(),
+            draft_id: Some(new_draft_id.to_owned()),
+            tool_id: "speech".to_owned(),
+            status: "completed".to_owned(),
             settings: json!({"action":"separate-copy","mode":"separate","explicitDesktopConfirmation":true}),
             inputs: json!({"expectedDraftId":source_draft_id,"newDraftId":new_draft_id,"exactTitle":project_title,
                 "sourceMediaId":expected_source_media_id,"sourceSha256":source_sha256,"expectedRevision":expected_revision}),
@@ -17985,12 +21089,26 @@ impl TrackContentApp {
                 "rangeCount":receipt.get("rangeCount"),"categoryCount":receipt.get("categoryCount"),
                 "createdTrackCount":receipt.get("createdTrackCount"),"sourceTimelineUnchanged":true,
                 "reportPath":report_path.display().to_string(),"reportSha256":sha256,"artifactId":artifact_id}),
-            error: None, created_at_ms, started_at_ms: Some(started_at_ms), completed_at_ms: Some(completed_at_ms),
+            error: None,
+            created_at_ms,
+            started_at_ms: Some(started_at_ms),
+            completed_at_ms: Some(completed_at_ms),
             duration_ms: Some(completed_at_ms.saturating_sub(started_at_ms).max(0)),
         };
         let stored = Database::open().and_then(|mut database| {
-            database.replace_capcut_link_with_decision_and_artifacts(project_id, source_draft_id, new_draft_id, project_title, &operation, std::slice::from_ref(&artifact))?;
-            Ok((database.list_projects()?, database.list_operations(project_id)?, database.list_artifacts(project_id)?))
+            database.replace_capcut_link_with_decision_and_artifacts(
+                project_id,
+                source_draft_id,
+                new_draft_id,
+                project_title,
+                &operation,
+                std::slice::from_ref(&artifact),
+            )?;
+            Ok((
+                database.list_projects()?,
+                database.list_operations(project_id)?,
+                database.list_artifacts(project_id)?,
+            ))
         });
         match stored {
             Ok((projects, operations, artifacts)) => {
@@ -17999,6 +21117,9 @@ impl TrackContentApp {
                     self.speech_review.draft_id = new_draft_id.to_owned();
                     self.speech_review.source_media_id = Some(new_source_media_id.to_owned());
                     self.speech_selected_media_id = new_source_media_id.to_owned();
+                    self.speech_preview_image = None;
+                    self.speech_preview_texture = None;
+                    self.speech_preview_error = None;
                     self.speech_import_path = report_path.display().to_string();
                     self.speech_loaded_context = format!("{}|{}|{}", project_id, new_draft_id, expected_revision);
                     self.speech_sources.clear();
@@ -18020,6 +21141,23 @@ impl TrackContentApp {
 
     fn speech_module_screen(&mut self, ui: &mut egui::Ui) {
         self.sync_speech_script_inputs();
+        if let Some((media_id, timestamp_ms, image)) = self.speech_preview_image.take() {
+            if image.size[0] <= 320 && image.size[1] <= 320 {
+                let texture = ui.ctx().load_texture(
+                    format!("speech-frame-preview-{media_id}-{timestamp_ms}"),
+                    image,
+                    egui::TextureOptions::LINEAR,
+                );
+                self.speech_preview_texture = Some((media_id, timestamp_ms, texture));
+                self.speech_preview_error = None;
+            } else {
+                self.speech_preview_texture = None;
+                self.speech_preview_error = Some(
+                    "L’aperçu décodé dépasse les dimensions maximales de 320 × 320 pixels."
+                        .to_owned(),
+                );
+            }
+        }
         ui.heading("Paroles et transcription");
         ui.label("Choisis une vidéo du brouillon lié, précontrôle le moteur local, analyse les paroles puis révise chaque plage avant d’enregistrer les résultats.");
         ui.add_space(8.0);
@@ -18129,6 +21267,11 @@ impl TrackContentApp {
                     let height = source.get("height").and_then(Value::as_u64).unwrap_or_default();
                     ui.horizontal_wrapped(|ui| {
                         if ui.selectable_label(self.speech_selected_media_id == media_id, file_name).clicked() {
+                            if self.speech_selected_media_id != media_id {
+                                self.speech_preview_image = None;
+                                self.speech_preview_texture = None;
+                                self.speech_preview_error = None;
+                            }
                             self.speech_selected_media_id = media_id.to_owned();
                             self.speech_preflight = None;
                         }
@@ -18340,8 +21483,37 @@ impl TrackContentApp {
                 }
             }
         });
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Contexte visuel du segment").strong());
+            if let Some((media_id, timestamp_ms, texture)) = &self.speech_preview_texture {
+                if media_id == &self.speech_selected_media_id {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Image::new((texture.id(), texture.size_vec2()))
+                            .fit_to_exact_size(egui::vec2(240.0, 240.0)));
+                        ui.vertical(|ui| {
+                            let file_name = self.speech_sources.iter()
+                                .find(|source| source.get("mediaId").and_then(Value::as_str) == Some(media_id.as_str()))
+                                .and_then(|source| source.get("fileName"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("Vidéo CapCut");
+                            ui.label(format!("{file_name} · {:.3} s", *timestamp_ms as f64 / 1000.0));
+                            ui.small("Image extraite de la vidéo choisie dans le brouillon lié; aucune piste CapCut n’a été modifiée.");
+                        });
+                    });
+                }
+            } else if let Some(error) = &self.speech_preview_error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            } else {
+                ui.small("Dans le tableau, choisis « Voir » sur un segment pour afficher l’image correspondante de la vidéo liée.");
+            }
+        });
         let query = self.speech_search.trim().to_lowercase();
         let mut remove_ids = Vec::new();
+        let mut preview_segment_timestamp = None;
+        let selected_source_available = self.speech_sources.iter().any(|source| {
+            source.get("mediaId").and_then(Value::as_str)
+                == Some(self.speech_selected_media_id.as_str())
+        });
         egui::ScrollArea::vertical()
             .max_height(350.0)
             .show(ui, |ui| {
@@ -18353,6 +21525,7 @@ impl TrackContentApp {
                         ui.strong("Fin s");
                         ui.strong("Décision");
                         ui.strong("Contexte visuel");
+                        ui.strong("Image");
                         ui.strong("Confiance");
                         ui.strong("Texte / motif");
                         ui.strong("");
@@ -18362,7 +21535,11 @@ impl TrackContentApp {
                                 && !segment.text.to_lowercase().contains(&query)
                                 && !segment.reason.to_lowercase().contains(&query)
                                 && !segment.segment_id.to_lowercase().contains(&query)
-                                && !segment.visual_context.label().to_lowercase().contains(&query)
+                                && !segment
+                                    .visual_context
+                                    .label()
+                                    .to_lowercase()
+                                    .contains(&query)
                             {
                                 continue;
                             }
@@ -18396,6 +21573,13 @@ impl TrackContentApp {
                                 );
                             });
                             ui.label(segment.visual_context.label());
+                            if ui
+                                .add_enabled(selected_source_available, egui::Button::new("Voir"))
+                                .clicked()
+                            {
+                                preview_segment_timestamp =
+                                    Some((segment.start_seconds + segment.end_seconds) / 2.0);
+                            }
                             ui.label(
                                 segment
                                     .confidence
@@ -18421,6 +21605,13 @@ impl TrackContentApp {
                         }
                     });
             });
+        if let Some(timestamp) = preview_segment_timestamp {
+            self.speech_preview_timestamp = timestamp.max(0.0);
+            self.speech_preview_image = None;
+            self.speech_preview_texture = None;
+            self.speech_preview_error = None;
+            self.plan_speech_action("speech.preview-frame");
+        }
         if !remove_ids.is_empty() {
             self.speech_review
                 .segments
@@ -18470,11 +21661,21 @@ impl TrackContentApp {
         self.invalidate_stale_speech_separation_plan();
         let separation_ready = context_matches
             && preflight.ready
-            && separation_plan.as_ref().is_ok_and(|ranges| !ranges.is_empty())
+            && separation_plan
+                .as_ref()
+                .is_ok_and(|ranges| !ranges.is_empty())
             && self.speech_review.analysis_version == crate::speech::ANALYSIS_VERSION
-            && self.speech_review.source_sha256.as_deref().is_some_and(|hash| hash.len() == 64)
-            && self.speech_review.source_media_id.as_deref() == Some(self.speech_selected_media_id.as_str());
-        let exact_title = active.as_ref().map(|project| project.title.clone()).unwrap_or_default();
+            && self
+                .speech_review
+                .source_sha256
+                .as_deref()
+                .is_some_and(|hash| hash.len() == 64)
+            && self.speech_review.source_media_id.as_deref()
+                == Some(self.speech_selected_media_id.as_str());
+        let exact_title = active
+            .as_ref()
+            .map(|project| project.title.clone())
+            .unwrap_or_default();
         ui.group(|ui| {
             ui.label(egui::RichText::new("Séparer sur une copie CapCut").strong());
             ui.small(format!("Desktop précontrôlera « {exact_title} », créera une copie portant ce titre exact et appliquera trois pistes sur cette copie. Le brouillon source sera vérifié intact; la liaison changera après validation du rapport."));
@@ -20784,7 +23985,10 @@ impl TrackContentApp {
                             ui.horizontal(|ui| {
                                 ui.label(format!("{:03} · {}", slot.index, slot.role));
                                 if slot.media_name.is_empty() {
-                                    ui.colored_label(crate::ui_theme::warning(ui), "image manquante");
+                                    ui.colored_label(
+                                        crate::ui_theme::warning(ui),
+                                        "image manquante",
+                                    );
                                 } else {
                                     ui.label(&slot.media_name);
                                 }
@@ -22443,6 +25647,1051 @@ impl TrackContentApp {
             });
     }
 
+    fn audacity_active_project_title(&self) -> String {
+        self.projects
+            .iter()
+            .find(|project| project.project_id == self.project_id)
+            .map(|project| project.title.clone())
+            .unwrap_or_default()
+    }
+
+    fn audacity_file_title(project_path: &str) -> String {
+        Path::new(project_path)
+            .file_stem()
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    fn audacity_link_preflight_matches_current(&self) -> bool {
+        let title = self.audacity_active_project_title();
+        self.audacity_link_preflight
+            .as_ref()
+            .is_some_and(|preflight| {
+                preflight.get("projectPath").and_then(Value::as_str)
+                    == Some(self.audacity_project_path.as_str())
+                    && preflight.get("title").and_then(Value::as_str) == Some(title.as_str())
+                    && preflight.get("appVersion").and_then(Value::as_str)
+                        == Some(self.audacity_app_version.as_str())
+                    && self.audacity_project_info.as_ref().is_none_or(|project| {
+                        project.get("fingerprint").and_then(Value::as_str)
+                            == preflight.get("fingerprint").and_then(Value::as_str)
+                    })
+            })
+    }
+
+    fn audacity_capcut_preflight_matches_current(&self) -> bool {
+        let title = self.audacity_active_project_title();
+        self.audacity_capcut_preflight.as_ref().is_some_and(|plan| {
+            plan.get("runId").and_then(Value::as_str)
+                == Some(self.audacity_selected_run_id.as_str())
+                && plan.get("projectId").and_then(Value::as_str) == Some(self.project_id.as_str())
+                && plan.get("draftId").and_then(Value::as_str) == Some(self.draft_id.as_str())
+                && plan.get("title").and_then(Value::as_str) == Some(title.as_str())
+                && plan.get("variantProfile").and_then(Value::as_str)
+                    == Some(self.audacity_variant_profile.as_str())
+        })
+    }
+
+    fn audacity_selected_run(&self) -> Option<&Value> {
+        self.audacity_watch_status
+            .as_ref()?
+            .get("runs")?
+            .as_array()?
+            .iter()
+            .find(|run| {
+                run.get("runId").and_then(Value::as_str)
+                    == Some(self.audacity_selected_run_id.as_str())
+            })
+    }
+
+    fn audacity_selected_variant_ready(&self) -> bool {
+        self.audacity_selected_run()
+            .and_then(|run| run.get("variants"))
+            .and_then(Value::as_array)
+            .is_some_and(|variants| {
+                variants.iter().any(|variant| {
+                    variant.get("profile").and_then(Value::as_str)
+                        == Some(self.audacity_variant_profile.as_str())
+                        && variant.get("state").and_then(Value::as_str) == Some("ready")
+                })
+            })
+    }
+
+    fn audacity_selected_run_awaits_validation(&self) -> bool {
+        self.audacity_selected_run()
+            .and_then(|run| run.get("state"))
+            .and_then(Value::as_str)
+            == Some("awaiting-validation")
+    }
+
+    fn audacity_selected_run_approved(&self) -> bool {
+        self.audacity_selected_run()
+            .and_then(|run| run.get("state"))
+            .and_then(Value::as_str)
+            == Some("approved")
+    }
+
+    fn audacity_audio_approval_matches_current(&self) -> bool {
+        let (approved_variant, audio_approved) = audacity_approval_values(
+            self.audacity_selected_run(),
+            &self.audacity_approved_variant_profile,
+            self.audacity_audio_approved,
+        );
+        audacity_approval_matches_variant(
+            &self.audacity_variant_profile,
+            &approved_variant,
+            audio_approved,
+            self.audacity_selected_variant_ready(),
+        )
+    }
+
+    fn audacity_selected_transcription_complete(&self) -> bool {
+        self.audacity_selected_run()
+            .and_then(|run| run.get("transcription"))
+            .and_then(|transcription| transcription.get("wordTimecodesComplete"))
+            .and_then(Value::as_bool)
+            == Some(true)
+    }
+
+    fn adopt_saved_audacity_link(&mut self, link: &Value) {
+        let linked_path = link
+            .get("projectPath")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let adopt_linked_path = self.audacity_project_path.is_empty();
+        if adopt_linked_path {
+            self.audacity_project_path = linked_path.to_owned();
+        }
+        if adopt_linked_path || self.audacity_project_path == linked_path {
+            self.audacity_app_version = link
+                .get("appVersion")
+                .and_then(Value::as_str)
+                .unwrap_or("3.7.x")
+                .to_owned();
+        }
+        if self.audacity_selected_track_id.is_empty()
+            && (adopt_linked_path || self.audacity_project_path == linked_path)
+        {
+            self.audacity_selected_track_id = link
+                .get("selectedTrackId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+        }
+    }
+
+    fn restore_audacity_approval_for_selected_run(&mut self) {
+        let run_id = self.audacity_selected_run_id.clone();
+        let saved = self
+            .operations
+            .iter()
+            .filter(|operation| {
+                operation.project_id == self.project_id
+                    && operation.tool_id == "audio"
+                    && operation.status == "completed"
+                    && operation.settings.get("scriptId").and_then(Value::as_str)
+                        == Some("audacity.run-approve")
+                    && operation.inputs.get("runId").and_then(Value::as_str)
+                        == Some(run_id.as_str())
+                    && operation
+                        .inputs
+                        .get("audioApproved")
+                        .and_then(Value::as_str)
+                        == Some("true")
+            })
+            .max_by_key(|operation| operation.created_at_ms)
+            .and_then(|operation| {
+                Some((
+                    operation
+                        .inputs
+                        .get("variantProfile")
+                        .and_then(Value::as_str)?
+                        .to_owned(),
+                    operation
+                        .inputs
+                        .get("transcriptionApproved")
+                        .and_then(Value::as_str)
+                        == Some("true"),
+                ))
+            });
+        if let Some((variant, transcription_approved)) = saved {
+            self.audacity_approved_variant_profile = variant.clone();
+            self.audacity_variant_profile = variant;
+            self.audacity_audio_approved = true;
+            self.audacity_transcription_approved = transcription_approved;
+        }
+    }
+
+    fn select_audacity_action(&mut self, script_id: &str) {
+        if self.module_action_id != script_id {
+            self.module_action_id = script_id.to_owned();
+            self.script_selected_id = script_id.to_owned();
+            self.script_inputs.clear();
+            self.script_plan = None;
+            self.script_write_confirmed = false;
+        }
+        self.sync_audacity_script_inputs();
+    }
+
+    fn sync_audacity_script_inputs(&mut self) {
+        let declared_inputs = self
+            .script_catalog
+            .iter()
+            .find(|script| {
+                script.get("id").and_then(Value::as_str) == Some(self.module_action_id.as_str())
+            })
+            .and_then(|script| script.get("inputs"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|input| input.get("id").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        if declared_inputs.is_empty() {
+            return;
+        }
+        let active_project = self
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.project_id);
+        let mut values = vec![
+            ("projectId", self.project_id.clone()),
+            (
+                "projectTitle",
+                active_project
+                    .map(|project| project.title.clone())
+                    .unwrap_or_default(),
+            ),
+            ("projectPath", self.audacity_project_path.clone()),
+            ("appVersion", self.audacity_app_version.clone()),
+            (
+                "fingerprint",
+                self.audacity_project_info
+                    .as_ref()
+                    .and_then(|project| project.get("fingerprint"))
+                    .and_then(Value::as_str)
+                    .or_else(|| {
+                        self.audacity_link_preflight
+                            .as_ref()
+                            .and_then(|preflight| preflight.get("fingerprint"))
+                            .and_then(Value::as_str)
+                    })
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            ("trackId", self.audacity_selected_track_id.clone()),
+            (
+                "trackName",
+                self.audacity_project_info
+                    .as_ref()
+                    .and_then(|project| project.get("tracks"))
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .find(|track| {
+                        track.get("trackId").and_then(Value::as_str)
+                            == Some(self.audacity_selected_track_id.as_str())
+                    })
+                    .and_then(|track| track.get("name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            ("runId", self.audacity_selected_run_id.clone()),
+            (
+                "draftId",
+                active_project
+                    .and_then(|project| project.draft_id.clone())
+                    .unwrap_or_default(),
+            ),
+            ("variantProfile", self.audacity_variant_profile.clone()),
+            ("audioApproved", self.audacity_audio_approved.to_string()),
+            (
+                "transcriptionApproved",
+                self.audacity_transcription_approved.to_string(),
+            ),
+            (
+                "replaceExisting",
+                self.audacity_replace_existing.to_string(),
+            ),
+            (
+                "expectedCurrentFingerprint",
+                self.audacity_link_status
+                    .as_ref()
+                    .and_then(|status| status.pointer("/link/fingerprint"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+        ];
+        self.script_inputs
+            .retain(|id, _| declared_inputs.contains(id));
+        for (id, value) in values.drain(..) {
+            if declared_inputs.contains(id) {
+                self.script_inputs.insert(id.to_owned(), value);
+            }
+        }
+    }
+
+    fn sync_audacity_workflow_from_script_run(&mut self) {
+        let Some(run) = self.script_run.clone() else {
+            return;
+        };
+        let script_id = run
+            .get("scriptId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !script_id.starts_with("audacity.")
+            || run.get("projectId").and_then(Value::as_str) != Some(self.project_id.as_str())
+        {
+            return;
+        }
+        let status = run
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if matches!(status, "queued" | "running") {
+            return;
+        }
+        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
+        let updated_at = run
+            .get("completedAt")
+            .or_else(|| run.get("updatedAt"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let signature = format!("{run_id}|{status}|{updated_at}");
+        if signature == self.audacity_last_workflow_run_signature {
+            return;
+        }
+        self.audacity_last_workflow_run_signature = signature;
+        if status != "completed" {
+            return;
+        }
+        let Some(output) = script_stdout_json(&run) else {
+            return;
+        };
+        match script_id {
+            "audacity.project-info" => {
+                self.audacity_project_info = output.get("project").cloned();
+                self.audacity_link_preflight = None;
+                self.audacity_capcut_preflight = None;
+                let tracks = self
+                    .audacity_project_info
+                    .as_ref()
+                    .and_then(|project| project.get("tracks"))
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if !tracks.iter().any(|track| {
+                    track.get("trackId").and_then(Value::as_str)
+                        == Some(self.audacity_selected_track_id.as_str())
+                }) {
+                    self.audacity_selected_track_id = tracks
+                        .first()
+                        .and_then(|track| track.get("trackId"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+            }
+            "audacity.link-preflight" => {
+                self.audacity_link_preflight = output.get("preflight").cloned();
+                self.audacity_capcut_preflight = None;
+            }
+            "audacity.link-status" => {
+                self.audacity_link_status = Some(output.clone());
+                if let Some(link) = output.get("link").filter(|link| !link.is_null()) {
+                    self.adopt_saved_audacity_link(link);
+                }
+            }
+            "audacity.link-save" => {
+                self.audacity_link_status = Some(json!({
+                    "format": "track-content-audacity-link-status-v1",
+                    "projectId": output.get("projectId"),
+                    "projectTitle": output.get("projectTitle"),
+                    "link": output.get("link"),
+                }));
+                self.audacity_link_preflight = None;
+                self.audacity_watch_status = None;
+                self.audacity_next_watch_poll = Instant::now();
+            }
+            "audacity.watch-status" => {
+                self.audacity_watch_status = Some(output.clone());
+                if let Some(link) = output.get("link").filter(|link| !link.is_null()) {
+                    self.audacity_link_status = Some(json!({
+                        "format": "track-content-audacity-link-status-v1",
+                        "projectId": output.get("projectId"),
+                        "projectTitle": output.get("projectTitle"),
+                        "link": link,
+                    }));
+                    self.adopt_saved_audacity_link(link);
+                }
+                let runs = output
+                    .get("runs")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if !runs.iter().any(|item| {
+                    item.get("runId").and_then(Value::as_str)
+                        == Some(self.audacity_selected_run_id.as_str())
+                }) {
+                    let previous_run = self.audacity_selected_run_id.clone();
+                    self.audacity_selected_run_id = runs
+                        .first()
+                        .and_then(|item| item.get("runId"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    if self.audacity_selected_run_id != previous_run {
+                        self.audacity_run_files_result = None;
+                        self.audacity_variant_profile.clear();
+                        self.audacity_approved_variant_profile.clear();
+                        self.audacity_audio_approved = false;
+                        self.audacity_transcription_approved = false;
+                        self.audacity_capcut_preflight = None;
+                        self.restore_audacity_approval_for_selected_run();
+                    }
+                }
+                self.audacity_next_watch_poll = Instant::now() + Duration::from_secs(5);
+            }
+            "audacity.run-files" => {
+                self.audacity_run_files_result = Some(output.clone());
+                self.audacity_selected_run_id = output
+                    .get("runId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+            }
+            "audacity.run-approve" => {
+                self.audacity_approved_variant_profile = self.audacity_variant_profile.clone();
+                self.audacity_capcut_preflight = None;
+                self.audacity_next_watch_poll = Instant::now();
+            }
+            "audacity.capcut-preflight" => {
+                self.audacity_capcut_preflight = output.get("plan").cloned();
+            }
+            "audacity.capcut-apply" => {
+                self.audacity_capcut_preflight = None;
+                self.audacity_next_watch_poll = Instant::now();
+            }
+            "audacity.watch-start" | "audacity.watch-stop" => {
+                let mut status = self
+                    .audacity_watch_status
+                    .clone()
+                    .unwrap_or_else(|| json!({"runs": []}));
+                if let Some(object) = status.as_object_mut() {
+                    object.insert(
+                        "serviceRunning".to_owned(),
+                        output
+                            .get("serviceRunning")
+                            .cloned()
+                            .unwrap_or(Value::Bool(false)),
+                    );
+                    object.insert(
+                        "watcher".to_owned(),
+                        output.get("watcher").cloned().unwrap_or(Value::Null),
+                    );
+                }
+                self.audacity_watch_status = Some(status);
+                self.audacity_next_watch_poll = Instant::now();
+            }
+            _ => {}
+        }
+        self.sync_audacity_script_inputs();
+    }
+
+    fn request_audacity_watch_poll(&mut self) {
+        if self.audacity_watch_poll_plan_pending.is_some()
+            || self.script_bridge.is_none()
+            || self.script_plan.is_some()
+            || self.script_write_confirmed
+            || self.script_pending_approval.is_some()
+            || self.script_run.as_ref().is_some_and(|run| {
+                matches!(
+                    run.get("status").and_then(Value::as_str),
+                    Some("queued" | "running")
+                )
+            })
+        {
+            self.audacity_next_watch_poll = Instant::now() + Duration::from_secs(1);
+            return;
+        }
+        let project_title = self.audacity_active_project_title();
+        if self.project_id.trim().is_empty() || project_title.is_empty() {
+            return;
+        }
+        let inputs = json!({
+            "projectId": self.project_id,
+            "projectTitle": project_title,
+        });
+        self.audacity_watch_poll_plan_pending = Some(json!({
+            "projectId": self.project_id,
+            "inputs": inputs,
+        }));
+        self.send_script_request(
+            "module-action.plan",
+            "plan",
+            json!({ "script_id": "audacity.watch-status", "inputs": inputs }),
+        );
+        self.audacity_next_watch_poll = Instant::now() + Duration::from_secs(5);
+    }
+
+    fn finish_audacity_watch_poll_plan(&mut self, result: &Value) {
+        let Some(pending) = self.audacity_watch_poll_plan_pending.take() else {
+            return;
+        };
+        let pending_project = pending
+            .get("projectId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let inputs = pending.get("inputs").cloned().unwrap_or(Value::Null);
+        let plan_matches = result.pointer("/script/id").and_then(Value::as_str)
+            == Some("audacity.watch-status")
+            && result.get("resolved_inputs") == Some(&inputs)
+            && pending_project == self.project_id;
+        if !plan_matches {
+            self.audacity_next_watch_poll = Instant::now() + Duration::from_secs(5);
+            return;
+        }
+        self.script_plan = None;
+        self.send_script_request(
+            "module-action.run",
+            "run",
+            json!({
+                "script_id": "audacity.watch-status",
+                "project_id": pending_project,
+                "inputs": inputs,
+            }),
+        );
+    }
+
+    fn audacity_module_screen(&mut self, ui: &mut egui::Ui) {
+        if !self.script_catalog_requested {
+            self.script_catalog_requested = true;
+            self.send_script_request("scripts.catalog", "catalog", json!({}));
+            self.send_script_request(
+                "scripts.history",
+                "runs",
+                json!({"project_id": if self.project_id.is_empty() { "desktop-global" } else { self.project_id.as_str() }}),
+            );
+        }
+        if self.audacity_loaded_project_id != self.project_id {
+            self.audacity_loaded_project_id = self.project_id.clone();
+            self.audacity_project_path.clear();
+            self.audacity_project_info = None;
+            self.audacity_link_preflight = None;
+            self.audacity_link_status = None;
+            self.audacity_watch_status = None;
+            self.audacity_run_files_result = None;
+            self.audacity_capcut_preflight = None;
+            self.audacity_selected_track_id.clear();
+            self.audacity_selected_run_id.clear();
+            self.audacity_variant_profile.clear();
+            self.audacity_approved_variant_profile.clear();
+            self.audacity_audio_approved = false;
+            self.audacity_transcription_approved = false;
+            self.audacity_replace_existing = false;
+            self.audacity_watch_poll_plan_pending = None;
+            self.audacity_last_workflow_run_signature.clear();
+            self.audacity_next_watch_poll = Instant::now();
+            self.refresh_operations();
+            if self.module_action_id.starts_with("audacity.") {
+                self.module_action_id.clear();
+                self.script_inputs.clear();
+                self.script_plan = None;
+                self.script_write_confirmed = false;
+            }
+        }
+        self.sync_audacity_workflow_from_script_run();
+
+        let mut choose_project_file = false;
+        let mut action_to_select: Option<String> = None;
+        let active_project = self
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.project_id)
+            .cloned();
+        let active_title = active_project
+            .as_ref()
+            .map(|project| project.title.clone())
+            .unwrap_or_default();
+        let capcut_target_ready = active_project.as_ref().is_some_and(|project| {
+            !self.draft_id.is_empty()
+                && project.draft_id.as_deref() == Some(self.draft_id.as_str())
+                && project.capcut_title.as_deref() == Some(project.title.as_str())
+        });
+        let file_exists = Path::new(&self.audacity_project_path).is_file()
+            && Path::new(&self.audacity_project_path)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("aup3"));
+        let audacity_title = Self::audacity_file_title(&self.audacity_project_path);
+        let exact_audacity_title = !audacity_title.is_empty() && audacity_title == active_title;
+
+        ui.heading("Audio · Audacity");
+        ui.label("Parcours guidé de la prise Audacity vers une nouvelle piste CapCut, avec états et identifiants repris automatiquement.");
+        ui.small("Toutes les commandes restent allowlistées; chaque écriture conserve son précontrôle et son approbation Desktop.");
+        ui.add_space(8.0);
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("Projet Desktop actif").strong());
+            if let Some(project) = &active_project {
+                ui.label(format!("{} · projectId {}", project.title, project.project_id));
+                ui.label(format!("draftId CapCut : {}", project.draft_id.as_deref().unwrap_or("aucune liaison")));
+                if project.capcut_title.as_deref() != Some(project.title.as_str()) {
+                    ui.colored_label(crate::ui_theme::warning(ui), "Le titre CapCut doit être exactement identique au titre du projet Desktop avant toute écriture.");
+                }
+            } else {
+                ui.colored_label(crate::ui_theme::warning(ui), "Sélectionne un projet Desktop avant de lier Audacity.");
+            }
+            if ui.button("Choisir le projet Desktop…").clicked() {
+                self.screen = Screen::Projects;
+            }
+        });
+
+        ui.add_space(8.0);
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("1 · Projet Audacity et piste").strong());
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Choisir un fichier .aup3…").clicked() {
+                    choose_project_file = true;
+                }
+                if ui.button("Contrôler Audacity").clicked() {
+                    action_to_select = Some("audacity.health".to_owned());
+                }
+                if ui.button("Relire la liaison").clicked() {
+                    action_to_select = Some("audacity.link-status".to_owned());
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Version de l’adaptateur");
+                egui::ComboBox::from_id_salt("audacity-app-version")
+                    .selected_text(&self.audacity_app_version)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_value(&mut self.audacity_app_version, "3.7.x".to_owned(), "3.7.x").changed()
+                            || ui.selectable_value(&mut self.audacity_app_version, "4.x".to_owned(), "4.x").changed()
+                        {
+                            self.audacity_project_info = None;
+                            self.audacity_link_preflight = None;
+                            self.audacity_selected_track_id.clear();
+                            self.audacity_capcut_preflight = None;
+                            self.script_plan = None;
+                            self.script_write_confirmed = false;
+                        }
+                    });
+            });
+            if self.audacity_project_path.is_empty() {
+                ui.small("Choisis le .aup3 exact à surveiller. Le fichier ne sera ni déplacé ni renommé.");
+            } else {
+                ui.monospace(&self.audacity_project_path);
+                if !file_exists {
+                    ui.colored_label(crate::ui_theme::error(ui), "Le fichier doit exister localement et porter l’extension .aup3.");
+                } else if !exact_audacity_title {
+                    ui.colored_label(crate::ui_theme::warning(ui), format!("Liaison bloquée : le nom Audacity « {audacity_title} » doit être exactement « {active_title} ». Renomme le projet explicitement ou choisis le bon fichier."));
+                } else {
+                    ui.small(format!("Titre exact confirmé : {audacity_title}"));
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(file_exists && exact_audacity_title, egui::Button::new("Lire les pistes et l’empreinte"))
+                    .clicked() {
+                    action_to_select = Some("audacity.project-info".to_owned());
+                }
+                if ui.add_enabled(file_exists && exact_audacity_title, egui::Button::new("Précontrôler le lien"))
+                    .clicked() {
+                    action_to_select = Some("audacity.link-preflight".to_owned());
+                }
+            });
+            if let Some(project_info) = &self.audacity_project_info {
+                let tracks = project_info
+                    .get("tracks")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                ui.separator();
+                ui.label(format!("{} piste(s) audio trouvée(s) · empreinte {}", tracks.len(), project_info.get("fingerprint").and_then(Value::as_str).unwrap_or("indisponible")));
+                if tracks.is_empty() {
+                    ui.colored_label(crate::ui_theme::warning(ui), "Aucune piste audio sélectionnable n’a été renvoyée par Audacity.");
+                } else {
+                    let selected_track = tracks.iter().find(|track| {
+                        track.get("trackId").and_then(Value::as_str)
+                            == Some(self.audacity_selected_track_id.as_str())
+                    });
+                    let selected_text = selected_track
+                        .and_then(|track| track.get("name"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| "Choisir une piste…".to_owned());
+                    egui::ComboBox::from_id_salt("audacity-track-selection")
+                        .selected_text(selected_text)
+                        .show_ui(ui, |ui| {
+                            for track in &tracks {
+                                let id = track.get("trackId").and_then(Value::as_str).unwrap_or_default();
+                                let name = track.get("name").and_then(Value::as_str).unwrap_or("Piste sans nom");
+                                let start = track.get("startSeconds").and_then(Value::as_f64).unwrap_or(0.0);
+                                let end = track.get("endSeconds").and_then(Value::as_f64).unwrap_or(0.0);
+                                ui.selectable_value(&mut self.audacity_selected_track_id, id.to_owned(), format!("{name} · {}–{} s", start.round() as u64, end.round() as u64));
+                            }
+                        });
+                    if self.audacity_link_preflight_matches_current() {
+                        ui.small("Précontrôle du fichier prêt. La liaison revalide le fichier, l’empreinte, la piste et le titre avant sauvegarde.");
+                    }
+                    ui.checkbox(&mut self.audacity_replace_existing, "Remplacer une liaison Audacity existante");
+                    if self.audacity_replace_existing {
+                        let current_fingerprint = self.audacity_link_status
+                            .as_ref()
+                            .and_then(|status| status.pointer("/link/fingerprint"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("aucune liaison chargée");
+                        ui.small(format!("Empreinte attendue pour le remplacement : {current_fingerprint}"));
+                    }
+                    if ui.add_enabled(
+                        file_exists && exact_audacity_title && !self.audacity_selected_track_id.is_empty()
+                            && self.audacity_link_preflight_matches_current(),
+                        egui::Button::new("Lier ce projet et cette piste…"),
+                    ).clicked() {
+                        action_to_select = Some("audacity.link-save".to_owned());
+                    }
+                }
+            }
+            if let Some(link) = self.audacity_link_status.as_ref().and_then(|status| status.get("link")).filter(|link| !link.is_null()) {
+                ui.separator();
+                ui.label(egui::RichText::new("Liaison enregistrée").strong());
+                ui.small(format!("{} · piste {} · draftId {}", link.get("projectPath").and_then(Value::as_str).unwrap_or("chemin absent"), link.get("selectedTrackName").and_then(Value::as_str).unwrap_or("piste inconnue"), link.get("draftId").and_then(Value::as_str).unwrap_or("aucun")));
+            }
+        });
+
+        ui.add_space(8.0);
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("2 · Surveillance et prises").strong());
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Actualiser l’état et les prises").clicked() {
+                    action_to_select = Some("audacity.watch-status".to_owned());
+                }
+                if ui
+                    .add_enabled(
+                        self.audacity_link_status
+                            .as_ref()
+                            .and_then(|status| status.get("link"))
+                            .is_some_and(|link| !link.is_null()),
+                        egui::Button::new("Démarrer la surveillance…"),
+                    )
+                    .clicked()
+                {
+                    action_to_select = Some("audacity.watch-start".to_owned());
+                }
+                if ui.button("Arrêter la surveillance…").clicked() {
+                    action_to_select = Some("audacity.watch-stop".to_owned());
+                }
+            });
+            if let Some(status) = &self.audacity_watch_status {
+                let watcher = status.get("watcher").filter(|watcher| !watcher.is_null());
+                if let Some(watcher) = watcher {
+                    ui.label(format!(
+                        "Watcher : {} · état {} · dernière prise {}",
+                        if watcher
+                            .get("watcherEnabled")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                        {
+                            "actif"
+                        } else {
+                            "arrêté"
+                        },
+                        watcher
+                            .get("state")
+                            .and_then(Value::as_str)
+                            .unwrap_or("inconnu"),
+                        watcher
+                            .get("lastRunId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("aucune")
+                    ));
+                    if let Some(error) = watcher
+                        .get("lastError")
+                        .and_then(Value::as_str)
+                        .filter(|error| !error.is_empty())
+                    {
+                        ui.colored_label(crate::ui_theme::error(ui), error);
+                    }
+                } else {
+                    ui.small(
+                        "Aucun watcher persistant n’est encore configuré pour le projet actif.",
+                    );
+                }
+                let watcher_enabled = watcher.is_some_and(|item| {
+                    item.get("watcherEnabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                });
+                let service_running = status
+                    .get("serviceRunning")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let runs = status
+                    .get("runs")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if !runs.is_empty() {
+                    let selected_run = runs.iter().find(|run| {
+                        run.get("runId").and_then(Value::as_str)
+                            == Some(self.audacity_selected_run_id.as_str())
+                    });
+                    let selected_label = selected_run
+                        .map(|run| {
+                            format!(
+                                "{} · {} · {}",
+                                run.get("selectedTrackName")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("piste"),
+                                run.get("state")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("état inconnu"),
+                                run.get("startedAt")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("date inconnue")
+                            )
+                        })
+                        .unwrap_or_else(|| "Choisir une prise…".to_owned());
+                    let mut selected_changed = false;
+                    egui::ComboBox::from_id_salt("audacity-run-selection")
+                        .selected_text(selected_label)
+                        .show_ui(ui, |ui| {
+                            for run in &runs {
+                                let run_id =
+                                    run.get("runId").and_then(Value::as_str).unwrap_or_default();
+                                let track = run
+                                    .get("selectedTrackName")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("piste");
+                                let state = run
+                                    .get("state")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("état inconnu");
+                                let started = run
+                                    .get("startedAt")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("date inconnue");
+                                selected_changed |= ui
+                                    .selectable_value(
+                                        &mut self.audacity_selected_run_id,
+                                        run_id.to_owned(),
+                                        format!("{track} · {state} · {started}"),
+                                    )
+                                    .changed();
+                            }
+                        });
+                    if selected_changed {
+                        self.audacity_run_files_result = None;
+                        self.audacity_variant_profile.clear();
+                        self.audacity_approved_variant_profile.clear();
+                        self.audacity_audio_approved = false;
+                        self.audacity_transcription_approved = false;
+                        self.audacity_capcut_preflight = None;
+                        self.script_plan = None;
+                        self.script_write_confirmed = false;
+                        self.restore_audacity_approval_for_selected_run();
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.audacity_selected_run_id.is_empty(),
+                            egui::Button::new("Charger les sorties du run"),
+                        )
+                        .clicked()
+                    {
+                        action_to_select = Some("audacity.run-files".to_owned());
+                    }
+                }
+                if service_running && watcher_enabled {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.small("Mise à jour automatique de l’état toutes les cinq secondes.");
+                    });
+                }
+            }
+        });
+
+        ui.add_space(8.0);
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("3 · Écoute et décisions").strong());
+            let ready_variants = self
+                .audacity_selected_run()
+                .and_then(|run| run.get("variants"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|variant| {
+                    variant.get("state").and_then(Value::as_str) == Some("ready")
+                })
+                .filter_map(|variant| {
+                    variant
+                        .get("profile")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>();
+            let transcription_complete = self.audacity_selected_transcription_complete();
+            let previous_variant = self.audacity_variant_profile.clone();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Variante à écouter puis choisir");
+                egui::ComboBox::from_id_salt("audacity-variant-selection")
+                    .selected_text(if ready_variants.contains(&self.audacity_variant_profile) {
+                        self.audacity_variant_profile.as_str()
+                    } else {
+                        "Choisir une variante prête…"
+                    })
+                    .show_ui(ui, |ui| {
+                        for variant in &ready_variants {
+                            ui.selectable_value(&mut self.audacity_variant_profile, variant.clone(), variant.as_str());
+                        }
+                    });
+            });
+            if ready_variants.is_empty() {
+                ui.colored_label(crate::ui_theme::warning(ui), "Aucune variante n’est encore prête pour cette prise.");
+            }
+            if self.audacity_variant_profile != previous_variant {
+                self.audacity_approved_variant_profile.clear();
+                self.audacity_audio_approved = false;
+                self.audacity_capcut_preflight = None;
+                self.script_plan = None;
+                self.script_write_confirmed = false;
+            }
+            ui.checkbox(&mut self.audacity_audio_approved, "J’ai écouté et j’approuve l’audio de cette variante");
+            if transcription_complete {
+                ui.checkbox(&mut self.audacity_transcription_approved, "J’approuve séparément la transcription complète");
+            } else {
+                self.audacity_transcription_approved = false;
+                ui.add_enabled(false, egui::Checkbox::new(&mut self.audacity_transcription_approved, "Transcription incomplète : pas d’approbation de texte possible"));
+            }
+            if self.audacity_selected_run_approved()
+                && self.audacity_approved_variant_profile.is_empty()
+                && self.audacity_audio_approved
+            {
+                ui.colored_label(crate::ui_theme::warning(ui), "Ce run est déjà approuvé, mais Desktop ne retrouve pas la variante de cette décision. Le préflight est bloqué tant que cette information n’est pas disponible.");
+            } else if !self.audacity_approved_variant_profile.is_empty()
+                && self.audacity_approved_variant_profile == self.audacity_variant_profile
+            {
+                ui.small("Approbation précédente retrouvée dans Opérations et résultats pour cette prise et cette variante.");
+            }
+            ui.small("L’approbation transcription n’est transmise que si elle est cochée; l’action conserve en plus la confirmation Desktop avant écriture.");
+            if ui.add_enabled(
+                !self.audacity_selected_run_id.is_empty()
+                    && self.audacity_audio_approved
+                    && ready_variants.contains(&self.audacity_variant_profile)
+                    && self.audacity_selected_run_awaits_validation(),
+                egui::Button::new("Enregistrer ces décisions…"),
+            ).clicked() {
+                action_to_select = Some("audacity.run-approve".to_owned());
+            }
+            if self.audacity_run_files_result.is_some() {
+                ui.small("Les sorties du run restent disponibles ci-dessous, avec écoute séquentielle et comparaison A/B.");
+            }
+        });
+
+        ui.add_space(8.0);
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("4 · Ajouter à CapCut").strong());
+            if !capcut_target_ready {
+                ui.colored_label(crate::ui_theme::warning(ui), "Préflight bloqué tant que le projet actif n’a pas de draftId CapCut lié et un titre strictement identique.");
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(capcut_target_ready && !self.audacity_selected_run_id.is_empty() && self.audacity_audio_approval_matches_current(), egui::Button::new("Précontrôler l’ajout CapCut"))
+                    .clicked() {
+                    action_to_select = Some("audacity.capcut-preflight".to_owned());
+                }
+                if ui.add_enabled(
+                    capcut_target_ready && !self.audacity_selected_run_id.is_empty() && self.audacity_audio_approval_matches_current() && self.audacity_capcut_preflight_matches_current(),
+                    egui::Button::new("Ajouter à la fin de la timeline…"),
+                ).clicked() {
+                    action_to_select = Some("audacity.capcut-apply".to_owned());
+                }
+            });
+            if let Some(plan) = &self.audacity_capcut_preflight {
+                ui.monospace(serde_json::to_string_pretty(plan).unwrap_or_default());
+                ui.small("L’application refait le préflight, écrit uniquement en ajout à la fin, sauvegarde et restaure en cas d’erreur.");
+            }
+        });
+
+        if let Some(action) = action_to_select {
+            self.select_audacity_action(&action);
+        }
+        if choose_project_file {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Choisir un projet Audacity .aup3")
+                .add_filter("Projet Audacity", &["aup3"])
+                .pick_file()
+            {
+                if path.is_file()
+                    && path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("aup3"))
+                {
+                    self.audacity_project_path = path.display().to_string();
+                    self.audacity_project_info = None;
+                    self.audacity_link_preflight = None;
+                    self.audacity_selected_track_id.clear();
+                    self.audacity_capcut_preflight = None;
+                    self.script_plan = None;
+                    self.script_write_confirmed = false;
+                    self.sync_audacity_script_inputs();
+                } else {
+                    self.error =
+                        Some("Le fichier choisi doit être un projet .aup3 existant.".to_owned());
+                }
+            }
+        }
+
+        if self.audacity_watch_status.as_ref().is_some_and(|status| {
+            status
+                .get("serviceRunning")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                && status
+                    .pointer("/watcher/watcherEnabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+        }) {
+            if Instant::now() >= self.audacity_next_watch_poll {
+                self.request_audacity_watch_poll();
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
+
+        if self.module_action_id.starts_with("audacity.") {
+            self.sync_audacity_script_inputs();
+            ui.add_space(8.0);
+            ui.group(|ui| {
+                ui.label(egui::RichText::new("Action guidée sélectionnée").strong());
+                self.render_module_action_form(ui, "audio");
+            });
+        }
+
+        let action_ids = crate::tool_catalog::available_script_ids("audio").to_vec();
+        egui::CollapsingHeader::new(format!("Toutes les actions allowlistées · {}", action_ids.len()))
+            .id_salt("audacity-all-actions")
+            .show(ui, |ui| {
+                ui.small("Les treize actions restent disponibles ici. Les paramètres d’identité sont repris du parcours guidé; les deux approbations et l’approbation Desktop restent distinctes.");
+                ui.horizontal_wrapped(|ui| {
+                    for script_id in action_ids {
+                        let title = self.script_catalog.iter()
+                            .find(|script| script.get("id").and_then(Value::as_str) == Some(script_id))
+                            .and_then(|script| script.get("name").and_then(Value::as_str))
+                            .unwrap_or(script_id);
+                        if ui.selectable_label(self.module_action_id == script_id, title).clicked() {
+                            self.select_audacity_action(script_id);
+                        }
+                    }
+                });
+            });
+        if let Some(error) = &self.error {
+            ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+        if let Some(notice) = &self.notice {
+            ui.colored_label(crate::ui_theme::success(ui), notice);
+        }
+    }
+
     fn module_screen(&mut self, ui: &mut egui::Ui) {
         if self.selected_tool_id == "capcut" {
             self.capcut_module_screen(ui);
@@ -22509,6 +26758,10 @@ impl TrackContentApp {
         }
         if self.selected_tool_id == "motion" {
             self.motion_module_screen(ui);
+            return;
+        }
+        if self.selected_tool_id == "audio" {
+            self.audacity_module_screen(ui);
             return;
         }
         let Some(module) = crate::tool_catalog::find_module(&self.selected_tool_id) else {
@@ -23900,6 +28153,143 @@ impl TrackContentApp {
         });
     }
 
+    fn save_ui_density(&mut self, density: crate::ui_theme::Density) {
+        if density == self.ui_density {
+            return;
+        }
+        match Database::open().and_then(|mut database| {
+            database.set_setting_text("ui_density", density.setting_value())
+        }) {
+            Ok(()) => {
+                self.ui_density = density;
+                self.settings_feedback = Some(match density {
+                    crate::ui_theme::Density::Compact => {
+                        "Densité compacte enregistrée sur ce profil Desktop.".to_owned()
+                    }
+                    crate::ui_theme::Density::Standard => {
+                        "Densité standard enregistrée sur ce profil Desktop.".to_owned()
+                    }
+                });
+            }
+            Err(error) => {
+                self.settings_feedback = Some(format!(
+                    "La préférence n’a pas été enregistrée; le réglage précédent reste actif : {error}"
+                ));
+            }
+        }
+    }
+
+    fn settings_screen(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.heading("Paramètres et informations");
+                ui.label("Préférences propres à ce profil Windows; le projet actif et les règles CapCut ne sont pas modifiés ici.");
+                ui.add_space(8.0);
+
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Densité de l’interface").strong());
+                    ui.small("Compact réduit l’espacement des contrôles. Standard conserve la présentation actuelle.");
+                    let mut selected_density = None;
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_label(
+                                self.ui_density == crate::ui_theme::Density::Standard,
+                                "Standard",
+                            )
+                            .clicked()
+                        {
+                            selected_density = Some(crate::ui_theme::Density::Standard);
+                        }
+                        if ui
+                            .selectable_label(
+                                self.ui_density == crate::ui_theme::Density::Compact,
+                                "Compact",
+                            )
+                            .clicked()
+                        {
+                            selected_density = Some(crate::ui_theme::Density::Compact);
+                        }
+                    });
+                    if let Some(density) = selected_density {
+                        self.save_ui_density(density);
+                    }
+                });
+
+                ui.add_space(8.0);
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Projet actif").strong());
+                    if self.project_id.is_empty() {
+                        ui.label("Aucun projet sélectionné. Choisis un projet dans Projets et import.");
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.monospace(format!("projectId · {}", self.project_id));
+                            if ui.small_button("Copier").clicked() {
+                                ui.ctx().copy_text(self.project_id.clone());
+                            }
+                        });
+                        if !self.draft_id.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.monospace(format!("draftId lié · {}", self.draft_id));
+                                if ui.small_button("Copier").clicked() {
+                                    ui.ctx().copy_text(self.draft_id.clone());
+                                }
+                            });
+                        }
+                    }
+                });
+
+                ui.add_space(8.0);
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Dossier des données locales").strong());
+                    match std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) {
+                        Some(local_app_data) => {
+                            let data_directory = local_app_data.join("TrackContent").join("Desktop");
+                            ui.monospace(data_directory.display().to_string());
+                            ui.horizontal(|ui| {
+                                if ui.button("Copier le chemin").clicked() {
+                                    ui.ctx().copy_text(data_directory.display().to_string());
+                                    self.settings_feedback = Some(
+                                        "Chemin du dossier local copié.".to_owned(),
+                                    );
+                                }
+                                if ui.button("Ouvrir le dossier").clicked() {
+                                    match Command::new("explorer.exe").arg(&data_directory).spawn() {
+                                        Ok(_) => {
+                                            self.settings_feedback = None;
+                                        }
+                                        Err(error) => {
+                                            self.settings_feedback = Some(format!(
+                                                "Impossible d’ouvrir le dossier local : {error}"
+                                            ));
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        None => {
+                            ui.colored_label(
+                                crate::ui_theme::error(ui),
+                                "LOCALAPPDATA est absent; le chemin des données ne peut pas être déterminé.",
+                            );
+                        }
+                    }
+                });
+
+                ui.add_space(8.0);
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("À propos").strong());
+                    ui.label(format!("Track Content Desktop · version {}", env!("CARGO_PKG_VERSION")));
+                    ui.small("Les projets et artefacts restent dans le dossier local après désinstallation.");
+                });
+
+                if let Some(message) = &self.settings_feedback {
+                    ui.add_space(8.0);
+                    ui.colored_label(crate::ui_theme::success(ui), message);
+                }
+            });
+    }
+
     fn projects_screen(&mut self, ui: &mut egui::Ui) {
         ui.heading("Projets et contexte actif");
         ui.label("Les projets Studio et leurs liaisons CapCut sont importés depuis l’ancien registre. Les identifiants saisis ne remplacent jamais une liaison vérifiée.");
@@ -23979,8 +28369,12 @@ impl TrackContentApp {
                 ui.label(format!("{} nouveaux", preview.new_projects));
                 ui.label(format!("{} identiques", preview.unchanged_projects));
                 ui.label(format!(
-                    "{} nouvelles révisions D1",
+                    "{} nouvelles révisions D1 courantes",
                     preview.new_d1_revisions
+                ));
+                ui.label(format!(
+                    "{} checkpoints historiques",
+                    preview.history_revisions_found
                 ));
                 ui.label(format!(
                     "{} conflits locaux conservés",
@@ -24027,7 +28421,7 @@ impl TrackContentApp {
             ui.add_space(10.0);
             ui.group(|ui| {
                 ui.heading("Reçu d’import");
-                ui.label(format!("{} projets · {} révisions · {} liaisons · {} conflits conservés · {} liaisons bloquées", report.projects_imported, report.revisions_added, report.links_added, report.conflicts_preserved, report.blocked_links));
+                ui.label(format!("{} projets · {} révisions au total dont {} checkpoints historiques · {} liaisons · {} conflits conservés · {} liaisons bloquées", report.projects_imported, report.revisions_added, report.history_revisions_added, report.links_added, report.conflicts_preserved, report.blocked_links));
                 if report.idempotent_replay { ui.label("Cette source avait déjà été importée; aucune donnée n’a été réécrite."); }
                 if ui.button("Copier le reçu JSON").clicked() {
                     if let Ok(json) = serde_json::to_string_pretty(report) { ui.ctx().copy_text(json); }
@@ -24058,8 +28452,8 @@ impl TrackContentApp {
             ui.add_space(8.0);
             ui.group(|ui| {
                 ui.heading("Aperçu de l’archive navigateur");
-                ui.label(format!("{} clés localStorage · {} bases IndexedDB · {} enregistrements · {} exécutions historiques · {} versions de projet · {:.1} Mio de données binaires · {} conflits locaux · {} liaisons bloquées",
-                    preview.local_storage_key_count, preview.indexed_database_count, preview.indexed_record_count, preview.tool_runs_found, preview.project_versions_found,
+                ui.label(format!("{} clés localStorage · {} bases IndexedDB · {} magasins IndexedDB · {} enregistrements · {} exécutions historiques · {} versions de projet · {:.1} Mio de données binaires · {} conflits locaux · {} liaisons bloquées",
+                    preview.local_storage_key_count, preview.indexed_database_count, preview.indexed_store_count, preview.indexed_record_count, preview.tool_runs_found, preview.project_versions_found,
                     preview.embedded_binary_bytes as f64 / 1_048_576.0, preview.local_conflicts, preview.blocked_links));
                 ui.small(format!("Empreinte : {}", preview.source_fingerprint));
                 if ui.button("Confirmer l’import navigateur").clicked() { self.apply_browser_import(); }
@@ -24070,8 +28464,9 @@ impl TrackContentApp {
             ui.add_space(8.0);
             ui.group(|ui| {
                 ui.heading("Reçu d’import navigateur");
-                ui.label(format!("{} entrées · {} exécutions intégrées · {} exécutions à vérifier · {} projets · {} révisions · {} conflits conservés · {} liaisons · {} fichiers · {} octets{}",
-                    report.storage_entries_imported, report.tool_runs_imported, report.blocked_tool_runs, report.projects_imported, report.project_revisions_added, report.conflicts_preserved,
+                ui.label(format!("{} entrées de stockage navigateur · {} bases IndexedDB · {} magasins IndexedDB · {} exécutions intégrées · {} rejeux idempotents · {} versions d’exécution en conflit conservées · {} exécutions à vérifier · {} projets · {} révisions · {} conflits conservés · {} liaisons · {} fichiers · {} octets{}",
+                    report.storage_entries_imported, report.indexed_databases_imported, report.indexed_stores_imported, report.tool_runs_imported, report.tool_runs_replayed, report.tool_run_conflicts_preserved,
+                    report.blocked_tool_runs, report.projects_imported, report.project_revisions_added, report.conflicts_preserved,
                     report.links_added, report.binary_files_imported, report.binary_bytes_imported,
                     if report.idempotent_replay { " · déjà importé" } else { "" }));
                 if ui.button("Copier le reçu navigateur JSON").clicked() {
@@ -24092,12 +28487,36 @@ impl TrackContentApp {
             .iter()
             .find(|page| page.id == self.selected_reference_id)
         else {
-            ui.colored_label(crate::ui_theme::error(ui), "Ressource absente du catalogue.");
+            ui.colored_label(
+                crate::ui_theme::error(ui),
+                "Ressource absente du catalogue.",
+            );
             return;
         };
         ui.heading(page.title);
         ui.label(page.summary);
         ui.colored_label(crate::ui_theme::warning(ui), page.native_status);
+        if !page.source_reference.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Source : {}", page.source_reference));
+                if ui.button("Copier l’URL source").clicked() {
+                    ui.ctx().copy_text(page.source_url.to_owned());
+                    self.notice =
+                        Some("URL source copiée; aucun navigateur n’a été ouvert.".to_owned());
+                }
+            });
+        }
+        ui.collapsing("Commandes natives disponibles pour les agents", |ui| {
+            for command in page.native_commands {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(*command).monospace());
+                    if ui.button("Copier").clicked() {
+                        ui.ctx().copy_text((*command).to_owned());
+                        self.notice = Some("Commande Stickman copiée.".to_owned());
+                    }
+                });
+            }
+        });
         ui.add_space(10.0);
         if page.id == "stickman-mocap" {
             self.stickman_mocap_page(ui);
@@ -24390,6 +28809,8 @@ impl TrackContentApp {
                     );
                     self.artifact_image_preview = Some((name.clone(), texture));
                     self.artifact_image_project = done.artifact.project_id;
+                    self.artifact_image_preview_artifact_id = done.artifact.artifact_id;
+                    self.artifact_image_preview_tool_id = done.artifact.tool_id;
                     Ok(format!("Aperçu image prêt : {name}"))
                 }
                 Ok(ArtifactOutput::Text(content)) => {
@@ -25571,6 +29992,13 @@ impl TrackContentApp {
     fn show_plan(&mut self, ui: &mut egui::Ui, plan: &RunPlan) {
         ui.separator();
         ui.heading("Plan de production");
+        let plan_matches_active = self.plan_matches_active_project(plan);
+        if !plan_matches_active {
+            ui.colored_label(
+                crate::ui_theme::warning(ui),
+                "Lecture seule : ce plan n’est pas lié au projectId actif. Les anciens plans sans projectId ne sont jamais rattachés par titre.",
+            );
+        }
         ui.horizontal(|ui| {
             ui.label(format!(
                 "{} · recette v{}",
@@ -25591,7 +30019,7 @@ impl TrackContentApp {
             let has_local = plan.tasks.iter().any(|task| task.local_operation.is_some());
             if ui
                 .add_enabled(
-                    has_local && !self.worker_active,
+                    plan_matches_active && has_local && !self.worker_active,
                     egui::Button::new(if self.worker_active {
                         "Contrôles en cours…"
                     } else {
@@ -25729,8 +30157,8 @@ impl TrackContentApp {
                     .desired_width(ui.available_width())
                     .hint_text("Note facultative si tu approuves; obligatoire si tu refuses."));
                 ui.horizontal(|ui| {
-                    if ui.button("Approuver le plan").clicked() { self.decide_review(&task.id, true); }
-                    if ui.button("Refuser cette version").clicked() { self.decide_review(&task.id, false); }
+                    if ui.add_enabled(plan_matches_active, egui::Button::new("Approuver le plan")).clicked() { self.decide_review(&task.id, true); }
+                    if ui.add_enabled(plan_matches_active, egui::Button::new("Refuser cette version")).clicked() { self.decide_review(&task.id, false); }
                 });
             });
         }
@@ -26230,6 +30658,73 @@ mod timestamp_tests {
 }
 
 #[cfg(test)]
+mod audacity_variant_approval_tests {
+    use super::{audacity_approval_matches_variant, audacity_approval_values};
+
+    #[test]
+    fn capcut_approval_requires_the_exact_persisted_ready_variant() {
+        assert!(audacity_approval_matches_variant(
+            "claire", "claire", true, true
+        ));
+        assert!(!audacity_approval_matches_variant(
+            "naturelle",
+            "claire",
+            true,
+            true
+        ));
+        assert!(!audacity_approval_matches_variant("claire", "", true, true));
+        assert!(!audacity_approval_matches_variant("", "claire", true, true));
+        assert!(!audacity_approval_matches_variant(
+            "claire", "claire", true, false
+        ));
+        assert!(!audacity_approval_matches_variant(
+            "claire", "claire", false, true
+        ));
+    }
+
+    #[test]
+    fn public_run_approval_is_authoritative_and_legacy_receipts_only_fill_missing_data() {
+        let public_approval = serde_json::json!({
+            "approval": {
+                "variantProfile": "claire",
+                "audioApproved": true,
+                "transcriptionApproved": false
+            }
+        });
+        assert_eq!(
+            audacity_approval_values(Some(&public_approval), "naturelle", true),
+            ("claire".to_owned(), true),
+        );
+
+        let mismatched_public_approval = serde_json::json!({
+            "approval": {
+                "variantProfile": "naturelle",
+                "audioApproved": true
+            }
+        });
+        let (variant, approved) =
+            audacity_approval_values(Some(&mismatched_public_approval), "claire", true);
+        assert_eq!(variant, "naturelle");
+        assert!(approved);
+        assert!(!audacity_approval_matches_variant(
+            "claire", &variant, approved, true
+        ));
+
+        let explicit_empty_approval = serde_json::json!({ "approval": null });
+        assert_eq!(
+            audacity_approval_values(Some(&explicit_empty_approval), "claire", true),
+            (String::new(), false),
+            "une approbation publique explicitement vide ne doit pas réactiver un ancien reçu local",
+        );
+        assert_eq!(
+            audacity_approval_values(Some(&serde_json::json!({})), "claire", true),
+            ("claire".to_owned(), true),
+            "les snapshots historiques sans champ approval gardent le repli sur le reçu Desktop",
+        );
+    }
+}
+
+#[cfg(test)]
 mod speech_action_input_tests {
     use super::*;
 
@@ -26238,22 +30733,37 @@ mod speech_action_input_tests {
         let mut app = TrackContentApp::new();
         app.project_id = "speech-fixture".to_owned();
         app.projects.push(NativeProjectSummary {
-            project_id: app.project_id.clone(), title: "Speech fixture".to_owned(),
-            current_revision: 1, source: "fixture".to_owned(),
-            draft_id: Some("draft-fixture".to_owned()), capcut_title: Some("Speech fixture".to_owned()),
+            project_id: app.project_id.clone(),
+            title: "Speech fixture".to_owned(),
+            current_revision: 1,
+            source: "fixture".to_owned(),
+            draft_id: Some("draft-fixture".to_owned()),
+            capcut_title: Some("Speech fixture".to_owned()),
         });
         app.sync_speech_script_inputs();
         app.module_action_id = "speech.separate-copy".to_owned();
         app.script_selected_id = app.module_action_id.clone();
         app.speech_action_request_sha256 = "a".repeat(64);
-        app.script_inputs.insert("reviewRequestPath".to_owned(), "fixture-review.json".to_owned());
-        app.script_inputs.insert("reviewRequestSha256".to_owned(), "a".repeat(64));
+        app.script_inputs.insert(
+            "reviewRequestPath".to_owned(),
+            "fixture-review.json".to_owned(),
+        );
+        app.script_inputs
+            .insert("reviewRequestSha256".to_owned(), "a".repeat(64));
         app.script_plan = Some(json!({"fixture":true}));
         app.script_write_confirmed = true;
         app.sync_speech_script_inputs();
         app.sync_speech_script_inputs();
-        assert_eq!(app.script_inputs.get("reviewRequestPath").map(String::as_str), Some("fixture-review.json"));
-        assert_eq!(app.script_inputs.get("reviewRequestSha256"), Some(&"a".repeat(64)));
+        assert_eq!(
+            app.script_inputs
+                .get("reviewRequestPath")
+                .map(String::as_str),
+            Some("fixture-review.json")
+        );
+        assert_eq!(
+            app.script_inputs.get("reviewRequestSha256"),
+            Some(&"a".repeat(64))
+        );
         assert!(app.script_plan.is_some());
         app.projects[0].current_revision = 2;
         app.sync_speech_script_inputs();
@@ -26263,6 +30773,41 @@ mod speech_action_input_tests {
         assert!(!app.script_write_confirmed);
         assert!(app.speech_action_request_sha256.is_empty());
         assert!(app.module_action_id.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod speech_preview_path_tests {
+    use super::*;
+
+    #[test]
+    fn preview_files_must_be_uuid_named_and_scoped_to_the_active_project_cache() {
+        let project_id = "speech-preview-fixture";
+        let project_key = format!("{:x}", Sha256::digest(project_id.as_bytes()))[..24].to_owned();
+        let desktop_root = std::env::temp_dir().join("TrackContent").join("Desktop");
+        let preview = desktop_root
+            .join("artifacts")
+            .join("speech-preview")
+            .join(&project_key);
+        assert!(is_speech_preview_storage_path(
+            &preview.join("speech-frame-123e4567-e89b-12d3-a456-426614174000.jpg"),
+            project_id,
+        ));
+        assert!(!is_speech_preview_storage_path(
+            &preview.join("speech-frame-123e4567-e89b-12d3-a456-426614174000.jpg"),
+            "another-project",
+        ));
+        assert!(!is_speech_preview_storage_path(
+            &preview.join("speech-frame-not-a-uuid.jpg"),
+            project_id,
+        ));
+        assert!(!is_speech_preview_storage_path(
+            &desktop_root
+                .join("artifacts")
+                .join("other-project")
+                .join("frame.jpg"),
+            project_id,
+        ));
     }
 }
 
@@ -26688,6 +31233,7 @@ impl Drop for TrackContentApp {
 
 impl eframe::App for TrackContentApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        crate::ui_theme::configure(ctx, self.ui_density);
         if self.artifact_video_preview_name.is_some()
             && self.artifact_video_preview_project_id != self.project_id
         {
@@ -26699,6 +31245,9 @@ impl eframe::App for TrackContentApp {
         }
         if self.artifact_image_project != self.project_id {
             self.artifact_image_preview = None;
+            self.artifact_image_project.clear();
+            self.artifact_image_preview_artifact_id.clear();
+            self.artifact_image_preview_tool_id.clear();
         }
         self.poll_artifact_jobs(ctx);
         self.poll_worker();
@@ -26737,6 +31286,10 @@ impl eframe::App for TrackContentApp {
         if self.screen == Screen::Home {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
+        self.ensure_primary_tab_open(self.screen);
+        self.menu_bar(ctx);
+        self.tab_bar(ctx);
+        self.navigation_rail(ctx);
         self.sidebar(ctx);
         if self.artifact_jobs.busy() || self.artifact_job_status.is_some() {
             egui::TopBottomPanel::top("artifact-access-status").show(ctx, |ui| {
@@ -26818,6 +31371,7 @@ impl eframe::App for TrackContentApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.home_screen(ui));
             }
+            Screen::Settings => self.settings_screen(ui),
             Screen::Sites => {
                 sites_browser_rect = self.sites_workspace.ui(ui, &self.project_id);
             }
@@ -26848,7 +31402,8 @@ impl eframe::App for TrackContentApp {
                     .show(ui, |ui| self.import_screen(ui));
             }
         });
-        self.sites_workspace.sync_browser(frame, self.screen == Screen::Sites, sites_browser_rect);
+        self.sites_workspace
+            .sync_browser(frame, self.screen == Screen::Sites, sites_browser_rect);
         let audio_workspace_open = self.screen == Screen::Module
             && self.selected_tool_id == "audio"
             && self.module_action_id == "audacity.run-files"
@@ -26880,5 +31435,102 @@ impl eframe::App for TrackContentApp {
         {
             self.close_voice_comparison();
         }
+    }
+}
+
+#[cfg(test)]
+mod dossier_user_draft_transition_tests {
+    use super::TrackContentApp;
+    use std::collections::HashMap;
+
+    #[test]
+    fn switching_dossiers_keeps_each_users_draft() {
+        let mut drafts = HashMap::new();
+        let second = TrackContentApp::transition_dossier_user_draft(
+            &mut drafts,
+            "00000001",
+            "remarque locale du premier dossier",
+            "00000002",
+            "texte enregistré du second dossier",
+            false,
+        );
+        assert_eq!(second, "texte enregistré du second dossier");
+
+        let first = TrackContentApp::transition_dossier_user_draft(
+            &mut drafts,
+            "00000002",
+            "brouillon du second dossier",
+            "00000001",
+            "texte enregistré du premier dossier",
+            false,
+        );
+        assert_eq!(first, "remarque locale du premier dossier");
+        assert_eq!(
+            drafts.get("00000002").unwrap(),
+            "brouillon du second dossier"
+        );
+    }
+
+    #[test]
+    fn reloading_requires_confirmation_only_for_changed_text() {
+        assert!(!TrackContentApp::dossier_user_draft_is_dirty(
+            "même texte",
+            "même texte"
+        ));
+        assert!(TrackContentApp::dossier_user_draft_is_dirty(
+            "saisie locale",
+            "version enregistrée"
+        ));
+    }
+
+    #[test]
+    fn confirmed_reload_replaces_only_the_target_dossier_draft() {
+        let mut drafts = HashMap::from([
+            ("00000001".to_owned(), "brouillon à abandonner".to_owned()),
+            ("00000002".to_owned(), "autre brouillon conservé".to_owned()),
+        ]);
+        let reloaded = TrackContentApp::transition_dossier_user_draft(
+            &mut drafts,
+            "00000001",
+            "brouillon à abandonner",
+            "00000001",
+            "version enregistrée fraîche",
+            true,
+        );
+        assert_eq!(reloaded, "version enregistrée fraîche");
+        assert_eq!(
+            drafts.get("00000001").unwrap(),
+            "version enregistrée fraîche"
+        );
+        assert_eq!(drafts.get("00000002").unwrap(), "autre brouillon conservé");
+    }
+}
+
+#[cfg(test)]
+mod vectorize_preview_identity_tests {
+    use super::vectorize_preview_matches_artifact;
+
+    #[test]
+    fn preview_is_shown_only_for_the_exact_vectorize_artifact() {
+        assert!(vectorize_preview_matches_artifact(
+            "vectorize",
+            "vectorize-job-7-3",
+            "vectorize-job-7-3",
+        ));
+        assert!(!vectorize_preview_matches_artifact(
+            "another-tool",
+            "vectorize-job-7-3",
+            "vectorize-job-7-3",
+        ));
+        assert!(!vectorize_preview_matches_artifact(
+            "vectorize",
+            "vectorize-job-6-3",
+            "vectorize-job-7-3",
+        ));
+        assert!(!vectorize_preview_matches_artifact(
+            "vectorize",
+            "",
+            "vectorize-job-7-3"
+        ));
     }
 }

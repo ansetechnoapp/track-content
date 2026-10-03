@@ -4,6 +4,8 @@
 //! the native module already executes those workflows. `native_status` stays
 //! explicit until a native adapter and its validations are complete.
 
+use std::sync::OnceLock;
+
 #[derive(Clone, Copy, Debug)]
 pub struct ToolModule {
     pub id: &'static str,
@@ -74,6 +76,7 @@ pub const MODULES: &[ToolModule] = &[
         ],
         [
             "Choisir uniquement une vidéo du projet CapCut lié",
+            "Afficher une image de contexte à l’instant du segment sélectionné, sans écrire dans CapCut",
             "Régler la sensibilité et la fusion des silences",
             "Analyser les paroles et garder une copie source vérifiable",
             "Relire et corriger les bornes, le texte et la décision de chaque segment",
@@ -99,7 +102,7 @@ pub const MODULES: &[ToolModule] = &[
             "L’écriture des trois pistes ne touche que la copie; le brouillon source est vérifié intact avant le remplacement atomique de la liaison"
         ],
         "Moteur local whisper.cpp/FFmpeg réutilisé derrière des commandes allowlistées; revue et résultats SQLite natifs",
-        "Adaptateur natif partiel : inventaire, analyse locale approuvée, revue avec contexte visuel et plan CLI en lecture seule; la GUI crée maintenant une copie au titre exact, précontrôle puis applique trois pistes sur celle-ci sous scheduler/verrou CapCut fermé, contrôle les miroirs source, et remplace la liaison avec décision SQLite et rapport hashé; validation fixture et paquet courant requise avant d’évaluer cette action comme opérationnellement vérifiée"
+        "Adaptateur natif partiel : inventaire, aperçu d’une image de contexte à un repère de segment avec FFmpeg sous bail léger, analyse locale approuvée, revue avec contexte visuel et plan CLI en lecture seule; la GUI crée maintenant une copie au titre exact, précontrôle puis applique trois pistes sur celle-ci sous scheduler/verrou CapCut fermé, contrôle les miroirs source, et remplace la liaison avec décision SQLite et rapport hashé; validation fixture et paquet courant requise avant d’évaluer cette action comme opérationnellement vérifiée"
     ),
     module!(
         "captures",
@@ -153,6 +156,8 @@ pub const MODULES: &[ToolModule] = &[
         "app/components/voice-polish-panel.tsx",
         true,
         [
+            "Nettoyage autonome d’un enregistrement importé, sans demande TTS",
+            "WAV de sortie et rapport JSON choisis dans un dossier local sans remplacement",
             "Source voix générée/enregistrée",
             "Cadence normale/calme/rapide",
             "Hum auto/off/50/60 Hz",
@@ -172,6 +177,7 @@ pub const MODULES: &[ToolModule] = &[
             "Précontrôler Edge TTS sans transmettre le texte",
             "Générer une audition, l’ouvrir et confirmer l’écoute",
             "Après validation, générer une narration complète",
+            "Importer une prise locale, précontrôler le nettoyage puis ouvrir/copier WAV et rapport",
             "Nettoyer/pré-écouter",
             "Comparer, lire et télécharger l’audio et les sous-titres",
             "Précontrôler la synchronisation puis ajouter voix et mots au brouillon CapCut lié après confirmation Desktop"
@@ -187,7 +193,7 @@ pub const MODULES: &[ToolModule] = &[
             "Statut du pipeline audio consultable"
         ],
         "Edge TTS, Python, FFmpeg et pipeline audio local",
-        "Adaptateur natif partiel : audition courte requise puis validation liée au projet/voix/réglages; narration Edge TTS confirmée par Desktop avec bail partagé, MP3/SRT/rapport inscrit dans SQLite; synchronisation mot par mot append-only dans le brouillon courant avec titre exact, miroirs, sauvegarde/restauration et approbation Desktop; nettoyage et auditions allowlistés; installateur reste à raccorder"
+        "Adaptateur natif partiel : nettoyage d’un enregistrement importé accessible sans demande TTS, WAV et rapport proposés dans Desktop avec chemins libres et résultats ouvrables/copiables; moteur à publication sans remplacement même en cas de collision tardive; audition courte requise puis validation liée au projet/voix/réglages; narration Edge TTS confirmée par Desktop avec bail partagé, MP3/SRT/rapport inscrit dans SQLite; synchronisation mot à mot append-only dans le brouillon courant avec titre exact, miroirs, sauvegarde/restauration et approbation Desktop; traitements et interface installée restent à valider"
     ),
     module!(
         "audio",
@@ -640,7 +646,12 @@ pub const MODULES: &[ToolModule] = &[
             "Consulter et copier les rapports avec contrôle SHA-256",
             "Enregistrer une copie vérifiée des fichiers"
         ],
-        ["MP4/WebM", "Rapport", "Artefact sauvegardé", "MP4/WebM/VTT de référence"],
+        [
+            "MP4/WebM",
+            "Rapport",
+            "Artefact sauvegardé",
+            "MP4/WebM/VTT de référence"
+        ],
         [
             "Historique par projectId avec reçu SHA-256",
             "Erreurs de dépendance, rendu et enregistrement visibles"
@@ -821,6 +832,9 @@ pub struct ReferencePage {
     pub settings: &'static [&'static str],
     pub actions: &'static [&'static str],
     pub outputs: &'static [&'static str],
+    pub source_reference: &'static str,
+    pub source_url: &'static str,
+    pub native_commands: &'static [&'static str],
     pub native_status: &'static str,
 }
 
@@ -844,6 +858,12 @@ pub const REFERENCE_PAGES: &[ReferencePage] = &[
             "Télécharger le manifeste",
         ],
         outputs: &["MP4 cinq secondes", "JSON de pose", "Neuf PNG"],
+        source_reference: "CMU Graphics Lab Motion Capture Database · Subject 90 · Trial 17 « BannanaPeelSlip »",
+        source_url: "https://mocap.cs.cmu.edu/search.php?subjectnumber=90",
+        native_commands: &[
+            "stickman export bundle|manifest|mp4",
+            "stickman export pose <1-9>",
+        ],
         native_status: "neuf poses, prompts, exports et lecteur vidéo natifs; export MP4 et décodage FFmpeg validés dans le paquet r33 hors dépôt; actions GUI et lecture interactive Release restent à valider",
     },
     ReferencePage {
@@ -872,9 +892,119 @@ pub const REFERENCE_PAGES: &[ReferencePage] = &[
             "Manifeste réutilisable",
             "MP4 et poses de référence",
         ],
+        source_reference: "",
+        source_url: "",
+        native_commands: &[
+            "stickman export bundle|manifest|mp4",
+            "stickman export pose <1-9>",
+        ],
         native_status: "trois presets, prompt adapté, exports et lecteur natifs; le MP4 de référence reste commun aux presets comme dans la page web; export/décodage installé r33 vérifiés, actions GUI et lecture interactive Release restent à valider",
     },
 ];
+
+static MODULE_SEARCH_INDEX: OnceLock<Vec<(&'static ToolModule, String)>> = OnceLock::new();
+static REFERENCE_SEARCH_INDEX: OnceLock<Vec<(&'static ReferencePage, String)>> = OnceLock::new();
+
+fn module_search_text(module: &ToolModule) -> String {
+    [
+        module.id,
+        module.title,
+        module.category,
+        module.summary,
+        module.source_route,
+        module.source_component,
+        module.engine,
+        module.native_status,
+    ]
+    .into_iter()
+    .chain(
+        [
+            module.settings,
+            module.preflight,
+            module.actions,
+            module.outputs,
+            module.history_and_errors,
+        ]
+        .into_iter()
+        .flat_map(|items| items.iter().copied()),
+    )
+    .chain(available_script_ids(module.id).iter().copied())
+    .chain(available_native_commands(module.id).iter().copied())
+    .collect::<Vec<_>>()
+    .join(" ")
+    .to_lowercase()
+}
+
+fn reference_search_text(page: &ReferencePage) -> String {
+    [
+        page.id,
+        page.title,
+        page.source_route,
+        page.source_component,
+        page.summary,
+        page.source_reference,
+        page.source_url,
+        page.native_status,
+    ]
+    .into_iter()
+    .chain(
+        [
+            page.assets,
+            page.settings,
+            page.actions,
+            page.outputs,
+            page.native_commands,
+        ]
+        .into_iter()
+        .flat_map(|items| items.iter().copied()),
+    )
+    .collect::<Vec<_>>()
+    .join(" ")
+    .to_lowercase()
+}
+
+fn query_terms(query: &str) -> Vec<String> {
+    query.split_whitespace().map(str::to_lowercase).collect()
+}
+
+fn contains_all_terms(haystack: &str, terms: &[String]) -> bool {
+    terms.iter().all(|term| haystack.contains(term))
+}
+
+/// Search the parity catalog by module identity, settings, actions, outputs,
+/// prerequisites, source, engine, and current native validation status.
+/// Metadata is indexed lazily so each UI frame only folds the user's query.
+pub fn search_modules(query: &str) -> Vec<&'static ToolModule> {
+    let terms = query_terms(query);
+    let index = MODULE_SEARCH_INDEX.get_or_init(|| {
+        MODULES
+            .iter()
+            .map(|module| (module, module_search_text(module)))
+            .collect()
+    });
+    index
+        .iter()
+        .filter(|(_, haystack)| contains_all_terms(haystack, &terms))
+        .map(|(module, _)| *module)
+        .collect()
+}
+
+/// Search the two Stickman reference pages using the same case-insensitive
+/// substring behavior as module search.
+pub fn search_reference_pages(query: &str) -> Vec<&'static ReferencePage> {
+    let terms = query_terms(query);
+    let index = REFERENCE_SEARCH_INDEX.get_or_init(|| {
+        REFERENCE_PAGES
+            .iter()
+            .map(|page| (page, reference_search_text(page)))
+            .collect()
+    });
+    index
+        .iter()
+        .filter(|(_, haystack)| contains_all_terms(haystack, &terms))
+        .map(|(page, _)| *page)
+        .collect()
+}
 
 pub fn find_module(id: &str) -> Option<&'static ToolModule> {
     MODULES.iter().find(|module| module.id == id)
@@ -904,11 +1034,7 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "capcut.adapters",
             "capcut.inspect",
             "capcut.split-preflight",
-            "capcut.split-apply",
             "capcut.remove-preflight",
-            "capcut.remove-apply",
-            "capcut.production-export",
-            "capcut.overlay-insert",
             "capcut.transitions-plan",
             "capcut.transitions-apply",
             "capcut.transitions-remove-all",
@@ -923,7 +1049,6 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "video.motion-template-render",
             "video.overlay-render",
             "video.overlay-preview",
-            "capcut.overlay-insert",
         ],
         "dynamic-text" => &["video.dynamic-text-preflight", "video.dynamic-text-render"],
         "quiz-video" => &["quiz-video.preflight", "quiz-video.render"],
@@ -944,6 +1069,9 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "capcut.visual-variation-preflight",
             "capcut.visual-variation-mirror",
             "capcut.visual-variation-render",
+            "capcut.visual-variation-watch-status",
+            "capcut.visual-variation-watch-start",
+            "capcut.visual-variation-watch-stop",
         ],
         "media" => &["capcut.visual-variation-inspect"],
         "audio" => &[
@@ -966,7 +1094,13 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "capcut.compilation-preflight",
             "capcut.compilation-run",
         ],
-        "speech" => &["speech.sources", "speech.preflight", "speech.analyze", "speech.separate-copy"],
+        "speech" => &[
+            "speech.sources",
+            "speech.preview-frame",
+            "speech.preflight",
+            "speech.analyze",
+            "speech.separate-copy",
+        ],
         "vectorize" => &["vectorize.preflight", "vectorize.run", "vectorize.export"],
         "dossiers" => &["desktop.project-dossier-create"],
         _ => &[],
@@ -975,8 +1109,27 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
 
 pub const ARTIFACT_COMMANDS: &[&str] = &[
     "artifacts <project-id>",
-    "artifacts text <project-id> <artifact-id>",
+    "artifacts page <project-id> <offset> <limit>",
+    "artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]",
     "artifacts export <project-id> <artifact-id> <absolute-destination>",
+];
+
+pub const OPERATION_COMMANDS: &[&str] = &[
+    "operations <project-id>",
+    "operations page <project-id> <offset> <limit>",
+    "operations show <project-id> <operation-id>",
+];
+
+pub const AGENT_COMMANDS: &[&str] = &[
+    "agent context [project-id]",
+    "projects list [<offset> <limit>]",
+    "projects show <project-id>",
+    "--compact <command>",
+    "next-task <run-id> [--claim <agent-id>]",
+    "task-claim release <run-id> <task-id> <agent-id>",
+    "submit-task <run-id> <task-id> <result.json>",
+    "show <run-id> [--summary]",
+    "help",
 ];
 
 pub fn available_native_commands(module_id: &str) -> &'static [&'static str] {
@@ -1061,6 +1214,43 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn shared_search_covers_modules_settings_actions_and_engines() {
+        assert_eq!(search_modules("  ").len(), MODULES.len());
+        assert!(
+            search_modules("FUSIONNER les silences courts")
+                .iter()
+                .any(|module| module.id == "speech")
+        );
+        assert!(
+            search_modules("whisper.cpp")
+                .iter()
+                .any(|module| module.id == "speech")
+        );
+        assert!(
+            search_modules("motion templates export")
+                .iter()
+                .any(|module| module.id == "motion")
+        );
+        assert!(
+            search_modules("planche brief timeline")
+                .iter()
+                .any(|module| module.id == "captures")
+        );
+        assert!(search_modules("aucun résultat attendu").is_empty());
+    }
+
+    #[test]
+    fn shared_search_includes_both_stickman_reference_pages() {
+        assert_eq!(search_reference_pages("").len(), REFERENCE_PAGES.len());
+        assert!(
+            search_reference_pages("TÉLÉCHARGER les poses")
+                .iter()
+                .any(|page| page.id == "stickman-mocap")
+        );
+        assert!(search_reference_pages("not-a-resource").is_empty());
+    }
+
+    #[test]
     fn catalog_covers_all_eighteen_tools_and_two_reference_pages() {
         assert_eq!(MODULES.len(), 18);
         assert_eq!(REFERENCE_PAGES.len(), 2);
@@ -1122,14 +1312,48 @@ mod tests {
         let hyperframes = find_module("hyperframes").unwrap();
         assert_eq!(execution_status("hyperframes"), "native_adapter_partial");
         assert!(hyperframes.native_status.contains("formulaires egui"));
-        assert!(hyperframes.native_status.contains("Un rendu réel depuis l’interface installée"));
+        assert!(
+            hyperframes
+                .native_status
+                .contains("Un rendu réel depuis l’interface installée")
+        );
         assert!(!available_script_ids("dossiers").contains(&"quiz-video.render"));
         for page in REFERENCE_PAGES {
             assert!(!page.source_component.is_empty());
             assert!(!page.actions.is_empty());
             assert!(!page.outputs.is_empty());
+            assert!(
+                page.native_commands
+                    .contains(&"stickman export bundle|manifest|mp4")
+            );
+            assert!(page.native_commands.contains(&"stickman export pose <1-9>"));
             assert!(!page.native_status.is_empty());
         }
+    }
+
+    #[test]
+    fn stickman_catalog_copies_agent_commands_and_the_mocap_source_without_opening_a_browser() {
+        let mocap = REFERENCE_PAGES
+            .iter()
+            .find(|page| page.id == "stickman-mocap")
+            .unwrap();
+        assert!(
+            mocap
+                .source_reference
+                .contains("CMU Graphics Lab Motion Capture Database")
+        );
+        assert_eq!(
+            mocap.source_url,
+            "https://mocap.cs.cmu.edu/search.php?subjectnumber=90"
+        );
+        assert!(
+            REFERENCE_PAGES
+                .iter()
+                .find(|page| page.id == "stickman-template")
+                .unwrap()
+                .source_url
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1185,6 +1409,7 @@ mod tests {
             "audacity.capcut-preflight",
             "audacity.capcut-apply",
             "speech.sources",
+            "speech.preview-frame",
             "speech.preflight",
             "speech.analyze",
             "speech.separate-copy",
@@ -1207,6 +1432,9 @@ mod tests {
             "capcut.visual-variation-preflight",
             "capcut.visual-variation-mirror",
             "capcut.visual-variation-render",
+            "capcut.visual-variation-watch-status",
+            "capcut.visual-variation-watch-start",
+            "capcut.visual-variation-watch-stop",
             "hyperframes.preflight",
             "hyperframes.render",
             "vectorize.preflight",
@@ -1274,7 +1502,9 @@ mod tests {
             ]
         );
         assert_eq!(available_native_commands("speech").len(), 3);
-        assert!(available_native_commands("speech").contains(&"speech separation-plan <request.json>"));
+        assert!(
+            available_native_commands("speech").contains(&"speech separation-plan <request.json>")
+        );
         assert!(
             available_native_commands("speech")
                 .iter()
@@ -1290,7 +1520,13 @@ mod tests {
         );
         assert_eq!(
             available_script_ids("speech"),
-            &["speech.sources", "speech.preflight", "speech.analyze", "speech.separate-copy"]
+            &[
+                "speech.sources",
+                "speech.preview-frame",
+                "speech.preflight",
+                "speech.analyze",
+                "speech.separate-copy"
+            ]
         );
         assert!(available_script_ids("voice").contains(&"audio.capcut-sync-preflight"));
         assert!(available_script_ids("voice").contains(&"audio.capcut-sync-apply"));
@@ -1304,15 +1540,14 @@ mod tests {
         );
         assert_eq!(execution_status("capcut"), "native_adapter_partial");
         assert_eq!(execution_status("motion"), "native_adapter_partial");
-        assert_eq!(available_script_ids("capcut").len(), 12);
+        assert_eq!(available_script_ids("capcut").len(), 8);
         assert_eq!(
             available_script_ids("motion"),
             &[
                 "video.motion-template-preflight",
                 "video.motion-template-render",
                 "video.overlay-render",
-                "video.overlay-preview",
-                "capcut.overlay-insert"
+                "video.overlay-preview"
             ]
         );
         assert_eq!(available_script_ids("comparison").len(), 2);
@@ -1357,5 +1592,18 @@ mod tests {
             ]
         );
         assert_eq!(execution_status("vectorize"), "native_adapter_partial");
+    }
+
+    #[test]
+    fn unbound_or_destructive_capcut_writers_are_not_advertised_to_native_agents() {
+        for script_id in [
+            "capcut.split-apply",
+            "capcut.remove-apply",
+            "capcut.production-export",
+            "capcut.overlay-insert",
+        ] {
+            assert!(!available_script_ids("capcut").contains(&script_id));
+            assert!(!available_script_ids("motion").contains(&script_id));
+        }
     }
 }

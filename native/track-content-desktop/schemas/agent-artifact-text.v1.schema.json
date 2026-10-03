@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "track-content://schemas/agent-artifact-text.v1",
+  "title": "Track Content Desktop artifact text page response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_id",
+    "artifact_id",
+    "sha256",
+    "content",
+    "offset_bytes",
+    "limit_bytes",
+    "total_bytes",
+    "next_offset_bytes"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "project_id": { "type": "string", "minLength": 1 },
+    "artifact_id": { "type": "string", "minLength": 1 },
+    "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+    "content": { "type": "string" },
+    "offset_bytes": { "type": "integer", "minimum": 0 },
+    "limit_bytes": { "type": "integer", "minimum": 4, "maximum": 8192 },
+    "total_bytes": { "type": "integer", "minimum": 0 },
+    "next_offset_bytes": { "type": ["integer", "null"], "minimum": 0 }
+  }
+}

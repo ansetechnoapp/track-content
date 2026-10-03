@@ -27,7 +27,7 @@ type AudioPipelineWorkspaceProps = {
     selectedTrackName: string;
     watcherEnabled: boolean;
   } | null;
-  onAudacityLinkChanged: (link: AudioPipelineWorkspaceProps["audacityLink"]) => void;
+  onAudacityLinkChanged: (link: AudioPipelineWorkspaceProps["audacityLink"]) => Promise<string | null>;
 };
 
 const POLL_FALLBACK_MS = 5000;
@@ -87,6 +87,13 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
 
   const currentRun = useMemo<AudioPipelineRun | null>(() => status?.runs?.[0] || null, [status]);
   const watcher = status?.watcher || null;
+  const watcherIsLinked = Boolean(
+    watcher?.watcherEnabled
+      && audacityLink?.watcherEnabled
+      && watcher.projectPath === audacityLink.projectPath
+      && watcher.title === audacityLink.title
+      && watcher.selectedTrackId === audacityLink.selectedTrackId,
+  );
 
   async function linkProject() {
     if (!selectedProjectPath) {
@@ -96,6 +103,7 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
     setLinkBusy(true);
     setLinkError(null);
     setMessage(null);
+    let configuredLink: NonNullable<AudioPipelineWorkspaceProps["audacityLink"]> | null = null;
     try {
       const preflightResult = await preflight({ projectPath: selectedProjectPath, title: studioProjectTitle }).unwrap();
       if (preflightResult.title !== studioProjectTitle) throw new Error("Le titre du projet Audacity doit être exactement identique au titre du projet Studio.");
@@ -111,7 +119,7 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
         selectedTrackName: tracks[0]?.name || "",
         watcherEnabled: true,
       }).unwrap();
-      onAudacityLinkChanged({
+      configuredLink = {
         projectPath: preflightResult.projectPath,
         title: preflightResult.title,
         fingerprint: preflightResult.fingerprint,
@@ -119,10 +127,24 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
         selectedTrackId: watcherResult.selectedTrackId,
         selectedTrackName: watcherResult.selectedTrackName,
         watcherEnabled: watcherResult.watcherEnabled,
-      });
+      };
+      const syncMessage = await onAudacityLinkChanged(configuredLink);
       setMessage(`Projet Audacity lié et surveillé (${preflightResult.appVersion}). Les nouvelles prises sont détectées automatiquement.`);
+      if (syncMessage) setLinkError(syncMessage);
     } catch (error) {
-      setLinkError(error instanceof Error ? error.message : "La liaison Audacity a échoué.");
+      let rollbackMessage = "";
+      if (configuredLink) {
+        const previousLink = audacityLink;
+        const rollback = previousLink || { ...configuredLink, watcherEnabled: false };
+        try {
+          await configureWatcher({ projectId, ...rollback }).unwrap();
+        } catch (rollbackError) {
+          const detail = rollbackError instanceof Error ? rollbackError.message : "erreur inconnue";
+          rollbackMessage = ` La surveillance n’a pas pu être restaurée ou désactivée automatiquement : ${detail}`;
+        }
+      }
+      const detail = error instanceof Error ? error.message : "La liaison Audacity a échoué.";
+      setLinkError(`${detail}${rollbackMessage}`);
     } finally {
       setLinkBusy(false);
     }
@@ -192,7 +214,7 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
 
     <section className="ccs-tts-card" aria-labelledby="audacity-link-title">
       <div className="ccs-tts-heading"><div><p className="ccs-eyebrow">LIAISON OBLIGATOIRE</p><h2 id="audacity-link-title">Projet Audacity lié</h2><p>Le titre du .aup3 doit être exactement celui du projet Studio. Un projet Audacity ne peut être lié qu’à un seul projet Studio.</p></div>
-        <span className={`ccs-inline-state ${watcher?.watcherEnabled ? "ready" : ""}`}>{watcher?.watcherEnabled ? "SURVEILLANCE ACTIVE" : "NON LIÉ"}</span></div>
+        <span className={`ccs-inline-state ${watcherIsLinked ? "ready" : ""}`}>{watcherIsLinked ? "SURVEILLANCE ACTIVE" : "NON LIÉ"}</span></div>
       <div className="ccs-tts-body">
         <div className="ccs-tts-text-column">
           {!projectsEmpty ? <>
@@ -259,6 +281,6 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
           {currentRun.transcription ? <button type="button" className="ccs-secondary-button" onClick={() => void download(currentRun.runId, "cues", "word-cues.json")}>JSON de cues <span>↓</span></button> : null}
         </span>
       </div>
-    </section> : watcher?.watcherEnabled ? <section className="ccs-tts-card"><p className="ccs-field-note">Surveillance active sur « {watcher.selectedTrackName || watcher.title} ». Enregistre une nouvelle prise dans Audacity, elle apparaîtra ici automatiquement.</p></section> : null}
+    </section> : watcherIsLinked ? <section className="ccs-tts-card"><p className="ccs-field-note">Surveillance active sur « {watcher?.selectedTrackName || watcher?.title} ». Enregistre une nouvelle prise dans Audacity, elle apparaîtra ici automatiquement.</p></section> : null}
   </section>;
 }

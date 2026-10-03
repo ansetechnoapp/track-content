@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "track-content://schemas/agent-history-pages.v1",
+  "title": "Track Content Desktop operation and artifact page response",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "project_id", "offset", "limit", "total", "next_offset", "operations"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "project_id": { "type": "string", "minLength": 1 },
+        "offset": { "type": "integer", "minimum": 0 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "total": { "type": "integer", "minimum": 0 },
+        "next_offset": { "type": ["integer", "null"], "minimum": 0 },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["operation_id", "draft_id", "tool_id", "status", "has_error", "created_at_ms", "duration_ms"],
+            "properties": {
+              "operation_id": { "type": "string" },
+              "draft_id": { "type": ["string", "null"] },
+              "tool_id": { "type": "string" },
+              "status": { "type": "string" },
+              "has_error": { "type": "boolean" },
+              "created_at_ms": { "type": "integer" },
+              "duration_ms": { "type": ["integer", "null"] }
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "project_id", "offset", "limit", "total", "next_offset", "artifacts"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "project_id": { "type": "string", "minLength": 1 },
+        "offset": { "type": "integer", "minimum": 0 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "total": { "type": "integer", "minimum": 0 },
+        "next_offset": { "type": ["integer", "null"], "minimum": 0 },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["artifact_id", "tool_id", "kind", "name", "mime_type", "sha256", "created_at_ms", "updated_at_ms"],
+            "properties": {
+              "artifact_id": { "type": "string" },
+              "tool_id": { "type": "string" },
+              "kind": { "type": "string" },
+              "name": { "type": "string" },
+              "mime_type": { "type": "string" },
+              "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+              "created_at_ms": { "type": "integer" },
+              "updated_at_ms": { "type": "integer" }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -125,6 +125,44 @@ test("le catalogue de run Desktop rend chaque variante et son rapport consultabl
   }
 });
 
+test("le snapshot public expose une approbation minimale et distingue les anciens runs", async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "track-audacity-approval-snapshot-"));
+  const previousDataDir = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR;
+  const projectId = "project-approval";
+  const approvedRunId = "run-approved";
+  const legacyRunId = "run-legacy";
+  const approvedDirectory = path.join(dataDir, "artifacts", "audacity-pipeline", projectId, "take-1", approvedRunId);
+  const legacyDirectory = path.join(dataDir, "artifacts", "audacity-pipeline", projectId, "take-2", legacyRunId);
+  try {
+    process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = dataDir;
+    await mkdir(approvedDirectory, { recursive: true });
+    await mkdir(legacyDirectory, { recursive: true });
+    await writeFile(path.join(approvedDirectory, "run.json"), JSON.stringify({
+      projectId, takeId: "take-1", runId: approvedRunId, state: "approved", variants: [],
+      approval: { variantProfile: "claire", audioApproved: true, transcriptionApproved: false, approvedAt: "2026-10-03T12:00:00.000Z" },
+    }));
+    await writeFile(path.join(legacyDirectory, "run.json"), JSON.stringify({
+      projectId, takeId: "take-2", runId: legacyRunId, state: "approved", variants: [],
+    }));
+    const pipeline = await import(`../tools/audacity-pipeline-service.mjs?approval-snapshot=${Date.now()}`);
+    await pipeline.hydrateAudacityPipeline({ startWatcher: false });
+
+    const approved = JSON.parse(JSON.stringify(await pipeline.getAudacityRun(approvedRunId)));
+    assert.deepEqual(approved.approval, {
+      variantProfile: "claire",
+      audioApproved: true,
+      transcriptionApproved: false,
+    });
+    const legacy = await pipeline.getAudacityRun(legacyRunId);
+    assert.ok(Object.hasOwn(legacy, "approval"), "le champ nullable distingue l'absence historique d'une réponse moderne explicite");
+    assert.equal(legacy.approval, null);
+  } finally {
+    if (previousDataDir === undefined) delete process.env.TRACK_CONTENT_DESKTOP_DATA_DIR;
+    else process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = previousDataDir;
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("l'écriture CapCut additive est sauvegardée, auditée, idempotente et restaurée en cas d'échec", async () => {
   const apply = await readFile(new URL("../tools/audacity-capcut-apply.mjs", import.meta.url), "utf8");
   assert.match(apply, /CapCut est ouvert\. Ferme-le avant toute écriture/);
@@ -180,7 +218,14 @@ test("les deux surfaces voix partagent le même état RTK Query et le cockpit au
   assert.match(shell, /key: "audio", label: "Pipeline audio Audacity"/);
   assert.match(shell, /case "audio":/);
   assert.match(shell, /<AudioPipelineWorkspace/);
-  assert.match(shell, /saveProject\(\{\s*\.\.\.targetProject,\s*\n\s*audacityLink:/);
+  assert.match(shell, /patchProject\(\{\s*projectId: targetProject\.projectId,\s*patch: \{\s*audacityLink:/);
+  assert.match(workspace, /onAudacityLinkChanged: \(link: AudioPipelineWorkspaceProps\["audacityLink"\]\) => Promise<string \| null>/);
+  assert.match(workspace, /await onAudacityLinkChanged\(configuredLink\)/, "la liaison n'est confirmée qu'après la persistance locale");
+  assert.match(workspace, /if \(syncMessage\) setLinkError\(syncMessage\)/, "une synchronisation distante différée n'est pas affichée comme un succès vert");
+  assert.match(workspace, /const watcherIsLinked = Boolean\([\s\S]*?audacityLink\?\.watcherEnabled[\s\S]*?watcher\.projectPath === audacityLink\.projectPath[\s\S]*?watcher\.selectedTrackId === audacityLink\.selectedTrackId/);
+  assert.match(workspace, /if \(configuredLink\) \{[\s\S]*?await configureWatcher\(\{ projectId, \.\.\.rollback \}\)\.unwrap\(\)/, "un échec d'enregistrement restaure l'ancien watcher ou désactive le nouveau");
+  assert.match(shell, /onAudacityLinkChanged=\{async \(link\) => \{[\s\S]*?await dispatch\(patchProject\([\s\S]*?\)\.unwrap\(\);[\s\S]*?return `Liaison enregistrée localement; synchronisation D1 en attente/);
+  assert.doesNotMatch(shell, /enregistrement de la liaison Audacity impossible/);
   assert.match(workspace, /cockpit audio|PIPELINE AUDIO · AUDACITY/);
   assert.match(workspace, /EventSource/);
   assert.match(workspace, /pollingInterval: sseConnected \? 0 : POLL_FALLBACK_MS/, "repli polling si SSE indisponible");

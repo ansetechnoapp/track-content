@@ -4,8 +4,25 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { resolveAgentScriptResources } from "../tools/resource-scheduler.mjs";
 
 const scheduler = new URL("../tools/resource-scheduler.mjs", import.meta.url).href;
+
+test("visual variation stop skips only the locks held by the append it must stop", () => {
+  const stop = resolveAgentScriptResources({
+    id: "capcut.visual-variation-watch-stop",
+    risk: "write",
+    resources: { profile: "write", memoryMiB: 256, cpuThreads: 1, locks: ["visual-variation-watcher-stop"] },
+  }, "project-1");
+  assert.deepEqual(stop.locks, ["visual-variation-watcher-stop"]);
+
+  const append = resolveAgentScriptResources({
+    id: "capcut.visual-variation-mirror",
+    risk: "write",
+    resources: { profile: "write", memoryMiB: 768, cpuThreads: 1, locks: ["visual-variation-watcher-append"] },
+  }, "project-1");
+  assert.deepEqual(append.locks, ["capcut-write", "project-write:project-1", "visual-variation-watcher-append"]);
+});
 
 async function fixture(t, body) {
   const root = await mkdtemp(path.join(tmpdir(), "track-resource-inheritance-"));

@@ -1,6 +1,71 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { requestSpeechAnalysis } from "../app/lib/speech-analysis-request.ts";
+
+test("une vidéo de session temporaire peut être analysée sans brouillon CapCut", async () => {
+  let request;
+  const response = new Response(JSON.stringify({ analysis: { segments: [] } }), { status: 200 });
+  const fetcher = async (url, init) => {
+    request = { url, init };
+    return response;
+  };
+
+  const result = await requestSpeechAnalysis({
+    serverUrl: "http://127.0.0.1:8789",
+    sessionId: "analysis session/1",
+    sensitivity: "normal",
+    keepAmbiguous: false,
+    mergeShortGaps: true,
+    assistants: { mediaInfo: true, sceneDetection: true, visualHuman: true, subtitleSync: false },
+  }, fetcher);
+
+  assert.equal(result, response);
+  assert.equal(request.url, "http://127.0.0.1:8789/api/capcut/control/analysis-sessions/analysis%20session%2F1/analyze");
+  assert.equal(request.init.method, "POST");
+  assert.equal(request.init.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(request.init.body), { sensitivity: "normal", keepAmbiguous: false, mergeShortGaps: true });
+});
+
+test("le composant autorise la session temporaire sans exiger un draftId", async () => {
+  const component = await readFile(new URL("../app/components/capcut-speech-studio.tsx", import.meta.url), "utf8");
+  const start = component.indexOf("async function analyzeSpeech() {");
+  const end = component.indexOf("async function copyCapCutCommand()", start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const handler = component.slice(start, end);
+
+  assert.match(handler, /if \(!studioProjectId\)/);
+  assert.match(handler, /if \(!projectId && !analysisSession\)/);
+  assert.doesNotMatch(handler, /if \(!studioProjectId \|\| !projectId\)/);
+  assert.match(handler, /requestSpeechAnalysis\(/);
+});
+
+test("une analyse CapCut exige le média source et conserve les assistants", async () => {
+  let request;
+  const fetcher = async (url, init) => {
+    request = { url, init };
+    return new Response(null, { status: 200 });
+  };
+  const options = {
+    serverUrl: "http://127.0.0.1:8789",
+    draftId: "draft-1",
+    sensitivity: "normal",
+    keepAmbiguous: false,
+    mergeShortGaps: true,
+    assistants: { mediaInfo: true, sceneDetection: true, visualHuman: true, subtitleSync: false },
+  };
+
+  await assert.rejects(requestSpeechAnalysis(options, fetcher), /Sélectionne explicitement la vidéo/);
+  assert.equal(request, undefined);
+
+  await requestSpeechAnalysis({ ...options, sourceMediaId: "media-1" }, fetcher);
+  assert.equal(request.url, "http://127.0.0.1:8789/api/speech/analyze");
+  assert.equal(request.init.method, "POST");
+  assert.equal(request.init.body.get("draftId"), "draft-1");
+  assert.equal(request.init.body.get("sourceMediaId"), "media-1");
+  assert.deepEqual(JSON.parse(request.init.body.get("assistants")), options.assistants);
+});
 
 test("le parcours V1 monte le même studio CapCut", async () => {
   const workspace = await readFile(new URL("../app/components/insight-workspace.tsx", import.meta.url), "utf8");

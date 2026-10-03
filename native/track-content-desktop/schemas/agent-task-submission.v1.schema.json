@@ -8,6 +8,7 @@
     "schema_version",
     "run_id",
     "task_id",
+    "project_id",
     "result"
   ],
   "properties": {
@@ -21,6 +22,18 @@
     "task_id": {
       "type": "string",
       "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 150,
+      "description": "Identifiant exact du projet Desktop du run_id; next-task le retourne et la soumission doit le reprendre sans modification."
+    },
+    "agent_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "Identifiant stable utilisé avec next-task --claim. Obligatoire si la tâche porte encore un bail actif."
     },
     "result": {
       "type": "object",

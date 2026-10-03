@@ -174,37 +174,50 @@ pub fn validate_result(
 ) -> Result<Value, String> {
     match contract {
         AgentOutputContract::ClassificationV1 => {
-            let parsed: ClassificationResult = serde_json::from_value(result.clone())
-                .map_err(|error| format!("Résultat incompatible avec classification_v1 : {error}"))?;
+            let parsed: ClassificationResult =
+                serde_json::from_value(result.clone()).map_err(|error| {
+                    format!("Résultat incompatible avec classification_v1 : {error}")
+                })?;
             validate_classification(&parsed, plan)?;
         }
         AgentOutputContract::ProductionPlanV1 => {
-            let parsed: ProductionPlan = serde_json::from_value(result.clone())
-                .map_err(|error| format!("Résultat incompatible avec production_plan_v1 : {error}"))?;
+            let parsed: ProductionPlan =
+                serde_json::from_value(result.clone()).map_err(|error| {
+                    format!("Résultat incompatible avec production_plan_v1 : {error}")
+                })?;
             validate_production_plan(&parsed, plan)?;
         }
         AgentOutputContract::ProductionPlanV2 => {
             let parsed: ProductionPlanWithSoundDesign = serde_json::from_value(result.clone())
-                .map_err(|error| format!("Résultat incompatible avec production_plan_v2 : {error}"))?;
+                .map_err(|error| {
+                    format!("Résultat incompatible avec production_plan_v2 : {error}")
+                })?;
             validate_production_plan_with_sound_design(&parsed, plan)?;
         }
     }
     Ok(result.clone())
 }
 
-fn validate_production_plan_with_sound_design(result: &ProductionPlanWithSoundDesign, plan: &RunPlan) -> Result<(), String> {
+fn validate_production_plan_with_sound_design(
+    result: &ProductionPlanWithSoundDesign,
+    plan: &RunPlan,
+) -> Result<(), String> {
     let base = ProductionPlan {
         objective: result.objective.clone(),
         duration_seconds: result.duration_seconds,
-        segments: result.segments.iter().map(|segment| ProductionSegment {
-            id: segment.id.clone(),
-            duration_seconds: segment.duration_seconds,
-            purpose: segment.purpose.clone(),
-            narration: segment.narration.clone(),
-            on_screen_text: segment.on_screen_text.clone(),
-            visuals: segment.visuals.clone(),
-            annotations: segment.annotations.clone(),
-        }).collect(),
+        segments: result
+            .segments
+            .iter()
+            .map(|segment| ProductionSegment {
+                id: segment.id.clone(),
+                duration_seconds: segment.duration_seconds,
+                purpose: segment.purpose.clone(),
+                narration: segment.narration.clone(),
+                on_screen_text: segment.on_screen_text.clone(),
+                visuals: segment.visuals.clone(),
+                annotations: segment.annotations.clone(),
+            })
+            .collect(),
     };
     validate_production_plan(&base, plan)?;
 
@@ -224,19 +237,32 @@ fn validate_production_plan_with_sound_design(result: &ProductionPlanWithSoundDe
             for term in &cue.search_terms {
                 validate_text("sound_effects.search_terms[]", term, 2, 80)?;
             }
-            if cue.duration_ms == 0 || cue.offset_ms >= segment_duration_ms
+            if cue.duration_ms == 0
+                || cue.offset_ms >= segment_duration_ms
                 || cue.offset_ms.saturating_add(cue.duration_ms) > segment_duration_ms
             {
-                return Err(format!("Le cue sonore {} doit tenir dans la durée de sa scène et commencer avant sa fin.", cue.id));
+                return Err(format!(
+                    "Le cue sonore {} doit tenir dans la durée de sa scène et commencer avant sa fin.",
+                    cue.id
+                ));
             }
             if cue.fade_in_ms.saturating_add(cue.fade_out_ms) > cue.duration_ms {
-                return Err(format!("Les fondus du cue sonore {} dépassent sa durée.", cue.id));
+                return Err(format!(
+                    "Les fondus du cue sonore {} dépassent sa durée.",
+                    cue.id
+                ));
             }
             match cue.source {
                 SoundEffectSource::ProjectAsset => {
-                    let input_id = cue.source_input_id.as_deref().filter(|id| available_inputs.contains(*id));
+                    let input_id = cue
+                        .source_input_id
+                        .as_deref()
+                        .filter(|id| available_inputs.contains(*id));
                     if input_id.is_none() {
-                        return Err(format!("Le cue sonore {} doit référencer une entrée audio déclarée du projet.", cue.id));
+                        return Err(format!(
+                            "Le cue sonore {} doit référencer une entrée audio déclarée du projet.",
+                            cue.id
+                        ));
                     }
                     let asset = cue.source_asset.as_deref().unwrap_or_default();
                     validate_text("sound_effects.source_asset", asset, 1, 260)?;
@@ -245,10 +271,16 @@ fn validate_production_plan_with_sound_design(result: &ProductionPlanWithSoundDe
                     let _ = cue.category;
                     let _ = cue.mix_level;
                     if cue.source_input_id.is_some() || cue.source_asset.is_some() {
-                        return Err(format!("Le cue {} utilise la bibliothèque CapCut et ne doit pas référencer un fichier fourni.", cue.id));
+                        return Err(format!(
+                            "Le cue {} utilise la bibliothèque CapCut et ne doit pas référencer un fichier fourni.",
+                            cue.id
+                        ));
                     }
                     if cue.search_terms.is_empty() {
-                        return Err(format!("Le cue {} doit fournir au moins un terme pour rechercher le son dans CapCut.", cue.id));
+                        return Err(format!(
+                            "Le cue {} doit fournir au moins un terme pour rechercher le son dans CapCut.",
+                            cue.id
+                        ));
                     }
                 }
             }
@@ -264,17 +296,27 @@ fn validate_classification(result: &ClassificationResult, plan: &RunPlan) -> Res
     validate_text("editorial_angle", &result.editorial_angle, 2, 500)?;
     validate_list_size("inputs_used", result.inputs_used.len(), 50)?;
     validate_list_size("source_gaps", result.source_gaps.len(), 50)?;
-    validate_list_size("agent_created_assets", result.agent_created_assets.len(), 50)?;
+    validate_list_size(
+        "agent_created_assets",
+        result.agent_created_assets.len(),
+        50,
+    )?;
     validate_list_size("open_questions", result.open_questions.len(), 50)?;
 
     let available_inputs: HashSet<&str> = plan.inputs.keys().map(String::as_str).collect();
     let mut seen_inputs = HashSet::new();
     for item in &result.inputs_used {
         if !available_inputs.contains(item.input_id.as_str()) {
-            return Err(format!("inputs_used référence une entrée absente du plan : {}.", item.input_id));
+            return Err(format!(
+                "inputs_used référence une entrée absente du plan : {}.",
+                item.input_id
+            ));
         }
         if !seen_inputs.insert(item.input_id.as_str()) {
-            return Err(format!("L’entrée {} apparaît plusieurs fois dans inputs_used.", item.input_id));
+            return Err(format!(
+                "L’entrée {} apparaît plusieurs fois dans inputs_used.",
+                item.input_id
+            ));
         }
         validate_text("inputs_used.purpose", &item.purpose, 2, 400)?;
     }
@@ -309,7 +351,10 @@ fn validate_production_plan(result: &ProductionPlan, plan: &RunPlan) -> Result<(
             return Err(format!("Identifiant de segment dupliqué : {}.", segment.id));
         }
         if !(1..=600).contains(&segment.duration_seconds) {
-            return Err(format!("La durée du segment {} doit être comprise entre 1 et 600 secondes.", segment.id));
+            return Err(format!(
+                "La durée du segment {} doit être comprise entre 1 et 600 secondes.",
+                segment.id
+            ));
         }
         total_seconds = total_seconds.saturating_add(segment.duration_seconds);
         validate_text("segments.purpose", &segment.purpose, 2, 500)?;
@@ -318,32 +363,65 @@ fn validate_production_plan(result: &ProductionPlan, plan: &RunPlan) -> Result<(
         validate_list_size("segments.visuals", segment.visuals.len(), 10)?;
         validate_list_size("segments.annotations", segment.annotations.len(), 30)?;
         if segment.visuals.is_empty() {
-            return Err(format!("Le segment {} doit déclarer au moins un visuel.", segment.id));
+            return Err(format!(
+                "Le segment {} doit déclarer au moins un visuel.",
+                segment.id
+            ));
         }
         for text in &segment.on_screen_text {
             validate_text("segments.on_screen_text[]", text, 1, 240)?;
         }
         for visual in &segment.visuals {
             validate_text("segments.visuals.description", &visual.description, 2, 1000)?;
-            validate_list_size("segments.visuals.source_input_ids", visual.source_input_ids.len(), 20)?;
+            validate_list_size(
+                "segments.visuals.source_input_ids",
+                visual.source_input_ids.len(),
+                20,
+            )?;
             let mut seen_sources = HashSet::new();
             for input_id in &visual.source_input_ids {
                 if !available_inputs.contains(input_id.as_str()) {
-                    return Err(format!("Le visuel du segment {} référence une entrée absente : {}.", segment.id, input_id));
+                    return Err(format!(
+                        "Le visuel du segment {} référence une entrée absente : {}.",
+                        segment.id, input_id
+                    ));
                 }
                 if !seen_sources.insert(input_id.as_str()) {
-                    return Err(format!("L’entrée {input_id} apparaît plusieurs fois dans un visuel."));
+                    return Err(format!(
+                        "L’entrée {input_id} apparaît plusieurs fois dans un visuel."
+                    ));
                 }
             }
-            let requires_source = matches!(visual.method, VisualMethod::UserCapture | VisualMethod::ExistingMedia | VisualMethod::SplitScreen);
+            let requires_source = matches!(
+                visual.method,
+                VisualMethod::UserCapture | VisualMethod::ExistingMedia | VisualMethod::SplitScreen
+            );
             if requires_source && visual.source_input_ids.is_empty() {
-                return Err(format!("Le visuel {:?} du segment {} doit référencer une source du plan.", visual.method, segment.id));
+                return Err(format!(
+                    "Le visuel {:?} du segment {} doit référencer une source du plan.",
+                    visual.method, segment.id
+                ));
             }
-            let requires_prompt = matches!(visual.method, VisualMethod::AgentGeneratedImage | VisualMethod::AgentGeneratedVideo);
+            let requires_prompt = matches!(
+                visual.method,
+                VisualMethod::AgentGeneratedImage | VisualMethod::AgentGeneratedVideo
+            );
             match (requires_prompt, visual.generation_prompt.trim().is_empty()) {
-                (true, false) => validate_text("generation_prompt", &visual.generation_prompt, 20, 4000)?,
-                (true, true) => return Err(format!("Le visuel généré du segment {} doit fournir son prompt détaillé.", segment.id)),
-                (false, false) => return Err(format!("generation_prompt n’est permis que pour un visuel généré (segment {}).", segment.id)),
+                (true, false) => {
+                    validate_text("generation_prompt", &visual.generation_prompt, 20, 4000)?
+                }
+                (true, true) => {
+                    return Err(format!(
+                        "Le visuel généré du segment {} doit fournir son prompt détaillé.",
+                        segment.id
+                    ));
+                }
+                (false, false) => {
+                    return Err(format!(
+                        "generation_prompt n’est permis que pour un visuel généré (segment {}).",
+                        segment.id
+                    ));
+                }
                 (false, true) => {}
             }
         }
@@ -353,13 +431,21 @@ fn validate_production_plan(result: &ProductionPlan, plan: &RunPlan) -> Result<(
         }
     }
     if total_seconds != result.duration_seconds {
-        return Err(format!("La durée totale déclarée ({} s) doit égaler la somme des segments ({} s).", result.duration_seconds, total_seconds));
+        return Err(format!(
+            "La durée totale déclarée ({} s) doit égaler la somme des segments ({} s).",
+            result.duration_seconds, total_seconds
+        ));
     }
     Ok(())
 }
 
 fn validate_identifier(value: &str) -> Result<(), String> {
-    if value.is_empty() || value.len() > 64 || !value.chars().all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_') {
+    if value.is_empty()
+        || value.len() > 64
+        || !value.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
+    {
         return Err(format!("Identifiant de segment invalide : {value:?}."));
     }
     Ok(())
@@ -368,7 +454,9 @@ fn validate_identifier(value: &str) -> Result<(), String> {
 fn validate_text(field: &str, value: &str, minimum: usize, maximum: usize) -> Result<(), String> {
     let length = value.trim().chars().count();
     if length < minimum || length > maximum {
-        return Err(format!("{field} doit contenir entre {minimum} et {maximum} caractères."));
+        return Err(format!(
+            "{field} doit contenir entre {minimum} et {maximum} caractères."
+        ));
     }
     Ok(())
 }
@@ -496,14 +584,18 @@ pub fn result_schema(contract: AgentOutputContract, available_input_ids: &[Strin
     };
     match contract {
         AgentOutputContract::ClassificationV1 => {
-            schema["properties"]["inputs_used"]["items"]["properties"]["input_id"]["enum"] = json!(available_input_ids);
+            schema["properties"]["inputs_used"]["items"]["properties"]["input_id"]["enum"] =
+                json!(available_input_ids);
         }
         AgentOutputContract::ProductionPlanV1 => {
-            schema["properties"]["segments"]["items"]["properties"]["visuals"]["items"]["properties"]["source_input_ids"]["items"]["enum"] = json!(available_input_ids);
+            schema["properties"]["segments"]["items"]["properties"]["visuals"]["items"]["properties"]
+                ["source_input_ids"]["items"]["enum"] = json!(available_input_ids);
         }
         AgentOutputContract::ProductionPlanV2 => {
-            schema["properties"]["segments"]["items"]["properties"]["visuals"]["items"]["properties"]["source_input_ids"]["items"]["enum"] = json!(available_input_ids);
-            schema["properties"]["segments"]["items"]["properties"]["sound_effects"]["items"]["properties"]["source_input_id"]["enum"] = json!(available_input_ids);
+            schema["properties"]["segments"]["items"]["properties"]["visuals"]["items"]["properties"]
+                ["source_input_ids"]["items"]["enum"] = json!(available_input_ids);
+            schema["properties"]["segments"]["items"]["properties"]["sound_effects"]["items"]["properties"]
+                ["source_input_id"]["enum"] = json!(available_input_ids);
         }
     }
     schema

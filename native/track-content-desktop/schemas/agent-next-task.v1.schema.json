@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "track-content://schemas/agent-next-task.v1",
+  "title": "Track Content Desktop next-task response",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "ready", "run_id", "project_id", "project_title", "recipe_id", "recipe_version", "content_family", "production_approach", "media_mode", "brief", "inputs", "task", "task_claim", "completed_dependencies", "result_schema"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "ready": { "const": true },
+        "run_id": { "type": "string", "format": "uuid" },
+        "project_id": { "type": "string", "minLength": 1 },
+        "project_title": { "type": "string" },
+        "recipe_id": { "type": "string" },
+        "recipe_version": { "type": "integer", "minimum": 1 },
+        "content_family": { "type": "string" },
+        "production_approach": { "type": "string" },
+        "media_mode": {},
+        "brief": { "type": "string" },
+        "inputs": { "type": "object" },
+        "task": {
+          "type": "object",
+          "required": ["id", "title", "depends_on", "output_contract"],
+          "properties": {
+            "id": { "type": "string" },
+            "title": { "type": "string" },
+            "depends_on": { "type": "array", "items": { "type": "string" } },
+            "output_contract": { "type": "string" }
+          }
+        },
+        "task_claim": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/claim" }
+          ]
+        },
+        "completed_dependencies": { "type": "array" },
+        "result_schema": { "type": "object" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "ready", "run_id", "project_id", "plan_status", "reason", "pending_agent_tasks", "pending_review_tasks"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "ready": { "const": false },
+        "run_id": { "type": "string", "format": "uuid" },
+        "project_id": { "type": ["string", "null"] },
+        "plan_status": { "type": "string" },
+        "reason": { "type": ["string", "null"] },
+        "pending_agent_tasks": { "type": "array" },
+        "pending_review_tasks": { "type": "array" }
+      }
+    }
+  ],
+  "$defs": {
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "task_id", "agent_id", "claimed_at_ms", "lease_expires_at_ms"],
+      "properties": {
+        "run_id": { "type": "string", "format": "uuid" },
+        "task_id": { "type": "string" },
+        "agent_id": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "claimed_at_ms": { "type": "integer" },
+        "lease_expires_at_ms": { "type": "integer" }
+      }
+    }
+  }
+}

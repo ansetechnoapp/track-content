@@ -5,10 +5,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn build_plan(
     recipe: &RecipeManifest,
+    project_id: &str,
     project_title: &str,
     brief: &str,
     input_values: &BTreeMap<String, String>,
 ) -> Result<RunPlan, String> {
+    if project_id.trim().is_empty() || project_id == "desktop-global" {
+        return Err("Un projectId Desktop actif est obligatoire pour préparer un plan.".to_owned());
+    }
     let project_title = project_title.trim();
     if project_title.is_empty() {
         return Err("Donne un titre au projet.".to_owned());
@@ -17,10 +21,16 @@ pub fn build_plan(
         return Err("Décris le résultat attendu dans le brief.".to_owned());
     }
 
-    let declared_inputs: HashSet<&str> = recipe.inputs.iter().map(|input| input.id.as_str()).collect();
+    let declared_inputs: HashSet<&str> = recipe
+        .inputs
+        .iter()
+        .map(|input| input.id.as_str())
+        .collect();
     for supplied_id in input_values.keys() {
         if !declared_inputs.contains(supplied_id.as_str()) {
-            return Err(format!("Entrée non déclarée dans la recette : {supplied_id}"));
+            return Err(format!(
+                "Entrée non déclarée dans la recette : {supplied_id}"
+            ));
         }
     }
 
@@ -41,15 +51,24 @@ pub fn build_plan(
 
         match input.kind {
             crate::domain::InputKind::File if !Path::new(value).is_file() => {
-                return Err(format!("Le fichier indiqué pour « {} » est introuvable.", input.label));
+                return Err(format!(
+                    "Le fichier indiqué pour « {} » est introuvable.",
+                    input.label
+                ));
             }
             crate::domain::InputKind::Directory if !Path::new(value).is_dir() => {
-                return Err(format!("Le dossier indiqué pour « {} » est introuvable.", input.label));
+                return Err(format!(
+                    "Le dossier indiqué pour « {} » est introuvable.",
+                    input.label
+                ));
             }
             crate::domain::InputKind::FileOrDirectory
                 if !Path::new(value).is_file() && !Path::new(value).is_dir() =>
             {
-                return Err(format!("Le fichier ou dossier indiqué pour « {} » est introuvable.", input.label));
+                return Err(format!(
+                    "Le fichier ou dossier indiqué pour « {} » est introuvable.",
+                    input.label
+                ));
             }
             _ => {}
         }
@@ -86,6 +105,7 @@ pub fn build_plan(
 
     Ok(RunPlan {
         run_id: uuid::Uuid::new_v4().to_string(),
+        project_id: Some(project_id.to_owned()),
         project_title: project_title.to_owned(),
         recipe_id: recipe.id.clone(),
         recipe_version: recipe.version,
@@ -101,7 +121,9 @@ pub fn build_plan(
     })
 }
 
-fn topological_order(recipe: &RecipeManifest) -> Result<Vec<&crate::domain::TaskDefinition>, String> {
+fn topological_order(
+    recipe: &RecipeManifest,
+) -> Result<Vec<&crate::domain::TaskDefinition>, String> {
     let mut indices = HashMap::new();
     for (index, task) in recipe.tasks.iter().enumerate() {
         if indices.insert(task.id.as_str(), index).is_some() {
@@ -123,13 +145,13 @@ fn topological_order(recipe: &RecipeManifest) -> Result<Vec<&crate::domain::Task
     let mut emitted = HashSet::new();
     let mut ordered = Vec::with_capacity(recipe.tasks.len());
     while ordered.len() < recipe.tasks.len() {
-        let next = recipe
-            .tasks
-            .iter()
-            .find(|task| {
-                !emitted.contains(task.id.as_str())
-                    && task.depends_on.iter().all(|dependency| emitted.contains(dependency.as_str()))
-            });
+        let next = recipe.tasks.iter().find(|task| {
+            !emitted.contains(task.id.as_str())
+                && task
+                    .depends_on
+                    .iter()
+                    .all(|dependency| emitted.contains(dependency.as_str()))
+        });
         let Some(task) = next else {
             return Err("Le graphe de tâches contient une dépendance circulaire.".to_owned());
         };

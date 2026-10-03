@@ -26,6 +26,7 @@ impl Request {
                 | "history"
                 | "production"
                 | "import"
+                | "sites"
                 | "stickman-mocap"
                 | "stickman-template"
         ) && crate::tool_catalog::find_module(surface).is_none()

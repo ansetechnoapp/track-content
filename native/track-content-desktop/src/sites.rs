@@ -183,6 +183,46 @@ pub fn provider(provider_id: &str) -> Result<&'static Provider, String> {
         .ok_or_else(|| format!("Fournisseur Sites inconnu : {provider_id}."))
 }
 
+fn provider_navigation_url(provider_id: &str, raw: &str) -> Result<url::Url, String> {
+    let provider = provider(provider_id)?;
+    let parsed = url::Url::parse(raw).map_err(|_| "Adresse de navigation invalide.".to_owned())?;
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    if parsed.scheme() != "https"
+        || parsed.port().is_some_and(|port| port != 443)
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(
+            "Sites n’accepte que les adresses HTTPS standard sans identifiants intégrés."
+                .to_owned(),
+        );
+    }
+    let allowed = match provider_id {
+        "meta-ai" => host == "www.meta.ai",
+        "google-flow" => host == "flow.google.com",
+        "google-vids" => {
+            host == "docs.google.com"
+                && (parsed.path() == "/videos" || parsed.path().starts_with("/videos/"))
+        }
+        "pexels" => host == "www.pexels.com",
+        "pixabay" => host == "pixabay.com",
+        _ => false,
+    };
+    if !allowed {
+        return Err(format!(
+            "Navigation bloquée : l’adresse doit rester dans le domaine du fournisseur {}.",
+            provider.title
+        ));
+    }
+    Ok(parsed)
+}
+
+fn blocked_navigation_message(url: &str) -> String {
+    format!(
+        "Navigation bloquée vers {url} : seuls les hôtes déclarés du fournisseur sélectionné sont autorisés. Les connexions externes non vérifiées restent indisponibles."
+    )
+}
+
 fn parse_request(path: &str) -> Result<SiteRequest, String> {
     let path = Path::new(path);
     let metadata = fs::metadata(path).map_err(|error| {
@@ -1714,6 +1754,8 @@ impl Workspace {
                 });
             if selected_provider != self.selected_provider {
                 self.selected_provider = selected_provider;
+                #[cfg(windows)]
+                self.browser.close_for_provider_change();
                 self.address = provider(&self.selected_provider)
                     .map(|value| value.url.to_owned())
                     .unwrap_or_default();
@@ -1741,7 +1783,7 @@ impl Workspace {
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Adresse HTTPS");
+            ui.label("Adresse du fournisseur");
             let address_width = (ui.available_width() - 68.0).max(80.0);
             let changed = ui
                 .add(egui::TextEdit::singleline(&mut self.address).desired_width(address_width))
@@ -1751,6 +1793,7 @@ impl Workspace {
                 self.pending_navigation = Some(self.address.clone());
             }
         });
+        ui.small("La navigation reste limitée au fournisseur sélectionné. Les redirections de connexion tierces non vérifiées sont bloquées.");
         if project_id.trim().is_empty() {
             ui.colored_label(
                 crate::ui_theme::warning(ui),
@@ -1969,7 +2012,7 @@ impl Workspace {
         }
         if let Some(url) = self.pending_navigation.take() {
             let result = if self.browser.view.is_some() {
-                self.browser.navigate(&url)
+                self.browser.navigate(&self.selected_provider, &url)
             } else if let Some(rect) = rect {
                 self.browser
                     .open(frame, &self.selected_provider, &url, rect)
@@ -1988,7 +2031,8 @@ impl Workspace {
             self.open_requested = false;
             if let Some(rect) = rect {
                 let result = if self.browser.view.is_some() {
-                    self.browser.navigate(&self.address)
+                    self.browser
+                        .navigate(&self.selected_provider, &self.address)
                 } else {
                     self.browser
                         .open(frame, &self.selected_provider, &self.address, rect)
@@ -2032,6 +2076,7 @@ pub struct EmbeddedBrowser {
 #[cfg(windows)]
 enum BrowserEvent {
     Navigated(String),
+    NavigationBlocked(String),
     Popup(String),
     DownloadStarted(String),
     DownloadBlocked(String),
@@ -2057,12 +2102,18 @@ impl Default for EmbeddedBrowser {
 
 #[cfg(windows)]
 impl EmbeddedBrowser {
-    pub fn navigate(&mut self, url: &str) -> Result<(), String> {
-        let parsed =
-            url::Url::parse(url).map_err(|_| "Adresse de navigation invalide.".to_owned())?;
-        if parsed.scheme() != "https" {
-            return Err("La navigation intégrée n’accepte que HTTPS.".to_owned());
-        }
+    pub fn close_for_provider_change(&mut self) {
+        self.view = None;
+        self.current_url.clear();
+        self.last_programmatic_url = None;
+        self.automation_suspended = true;
+        self.status =
+            "Fournisseur changé; la vue précédente est fermée. Ouvre le fournisseur sélectionné."
+                .to_owned();
+    }
+
+    pub fn navigate(&mut self, provider_id: &str, url: &str) -> Result<(), String> {
+        let parsed = provider_navigation_url(provider_id, url)?;
         let view = self
             .view
             .as_ref()
@@ -2086,11 +2137,9 @@ impl EmbeddedBrowser {
     ) -> Result<(), String> {
         let provider = provider(provider_id)?;
         let runtime_version = check_webview_runtime()?;
-        let initial_url = url::Url::parse(initial_url)
-            .map_err(|_| "Adresse de navigation invalide.".to_owned())?;
-        if initial_url.scheme() != "https" {
-            return Err("La navigation intégrée n’accepte que HTTPS.".to_owned());
-        }
+        let initial_url = provider_navigation_url(provider_id, initial_url)?;
+        let navigation_provider_id = provider.id.to_owned();
+        let popup_provider_id = navigation_provider_id.clone();
         let local_app_data = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .ok_or_else(|| {
@@ -2111,6 +2160,7 @@ impl EmbeddedBrowser {
             .take()
             .unwrap_or_else(|| wry::WebContext::new(Some(profile)));
         let nav_tx = self.event_tx.clone();
+        let blocked_tx = self.event_tx.clone();
         let popup_tx = self.event_tx.clone();
         let download_started_tx = self.event_tx.clone();
         let download_completed_tx = self.event_tx.clone();
@@ -2125,15 +2175,23 @@ impl EmbeddedBrowser {
             .with_url(initial_url.as_str())
             .with_bounds(browser_bounds(rect))
             .with_focused(true)
-            .with_navigation_handler(|target| {
-                url::Url::parse(&target).is_ok_and(|url| url.scheme() == "https")
+            .with_navigation_handler(move |target| {
+                if provider_navigation_url(&navigation_provider_id, &target).is_ok() {
+                    true
+                } else {
+                    let _ =
+                        blocked_tx.send(BrowserEvent::NavigationBlocked(safe_url_label(&target)));
+                    false
+                }
             })
             .with_on_page_load_handler(move |_event, target| {
                 let _ = nav_tx.send(BrowserEvent::Navigated(target));
             })
             .with_new_window_req_handler(move |target, _features| {
-                if url::Url::parse(&target).is_ok_and(|url| url.scheme() == "https") {
+                if provider_navigation_url(&popup_provider_id, &target).is_ok() {
                     let _ = popup_tx.send(BrowserEvent::Popup(safe_url_label(&target)));
+                } else {
+                    let _ = popup_tx.send(BrowserEvent::NavigationBlocked(safe_url_label(&target)));
                 }
                 wry::NewWindowResponse::Deny
             })
@@ -2210,6 +2268,9 @@ impl EmbeddedBrowser {
                         self.status = "Navigation de page détectée; les actions automatisées sont suspendues jusqu’à une nouvelle vérification du contexte.".to_owned();
                     }
                     self.current_url = url;
+                }
+                BrowserEvent::NavigationBlocked(url) => {
+                    self.status = blocked_navigation_message(&url);
                 }
                 BrowserEvent::Popup(url) => {
                     self.automation_suspended = true;
@@ -2290,9 +2351,10 @@ fn browser_bounds(rect: egui::Rect) -> wry::Rect {
 #[cfg(test)]
 mod tests {
     use super::{
-        SiteRequest, ValidatedAction, claim_next_job, cleanup_partial_downloads, enqueue_validated,
-        existing_request_response, get_job, hash_existing_download, host_allowed,
-        read_search_result, recover_interrupted, runtime_status, safe_media_url, safe_url_label,
+        SiteRequest, ValidatedAction, blocked_navigation_message, claim_next_job,
+        cleanup_partial_downloads, enqueue_validated, existing_request_response, get_job,
+        hash_existing_download, host_allowed, provider_navigation_url, read_search_result,
+        recover_interrupted, runtime_status, safe_media_url, safe_url_label,
         transition_job_in_database, validate_action, write_stream_to_staging,
     };
     use crate::storage::Database;
@@ -2395,6 +2457,39 @@ mod tests {
             safe_url_label("https://cdn.pixabay.com/get?token=secret"),
             "https://cdn.pixabay.com/…"
         );
+    }
+
+    #[test]
+    fn integrated_navigation_stays_within_the_five_declared_providers() {
+        for (provider_id, url) in [
+            ("meta-ai", "https://www.meta.ai/"),
+            ("google-flow", "https://flow.google.com/"),
+            ("google-vids", "https://docs.google.com/videos/"),
+            ("pexels", "https://www.pexels.com/videos/"),
+            ("pixabay", "https://pixabay.com/fr/"),
+        ] {
+            assert!(provider_navigation_url(provider_id, url).is_ok(), "{url}");
+        }
+        for (provider_id, url) in [
+            ("meta-ai", "https://example.com/"),
+            ("meta-ai", "https://login.meta.ai/"),
+            ("meta-ai", "https://meta.ai.example.com/"),
+            ("meta-ai", "https://www.pexels.com/videos/"),
+            ("pexels", "https://www.meta.ai/"),
+            ("google-flow", "https://google.com/"),
+            ("google-vids", "https://docs.google.com/document/d/example"),
+            ("pexels", "https://notpexels.com/"),
+            ("pexels", "https://auth.pexels.com/"),
+            ("pixabay", "https://pixabay.com:444/fr/"),
+            ("meta-ai", "http://www.meta.ai/"),
+            ("meta-ai", "https://user:secret@www.meta.ai/"),
+        ] {
+            assert!(provider_navigation_url(provider_id, url).is_err(), "{url}");
+        }
+        assert!(provider_navigation_url("google-flow", "https://accounts.google.com/").is_err());
+        let diagnostic = blocked_navigation_message("https://accounts.google.com/…");
+        assert!(diagnostic.contains("Navigation bloquée"));
+        assert!(diagnostic.contains("connexions externes non vérifiées"));
     }
 
     #[test]

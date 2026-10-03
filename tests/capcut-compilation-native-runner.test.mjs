@@ -43,8 +43,8 @@ test("la liaison Compilation exige le projectId, le draftId unique et les deux t
   const root = await mkdtemp(path.join(os.tmpdir(), "track-compilation-link-"));
   try {
     const database = new DatabaseSync(path.join(root, "track-content.db"));
-    database.exec("CREATE TABLE projects(project_id TEXT PRIMARY KEY,title TEXT NOT NULL); CREATE TABLE capcut_links(project_id TEXT PRIMARY KEY,draft_id TEXT NOT NULL,studio_title TEXT NOT NULL,capcut_title TEXT NOT NULL);");
-    database.prepare("INSERT INTO projects VALUES(?,?)").run("project-1", "Projet exact");
+    database.exec("CREATE TABLE projects(project_id TEXT PRIMARY KEY,title TEXT NOT NULL,archived_at_ms INTEGER); CREATE TABLE capcut_links(project_id TEXT PRIMARY KEY,draft_id TEXT NOT NULL,studio_title TEXT NOT NULL,capcut_title TEXT NOT NULL);");
+    database.prepare("INSERT INTO projects(project_id,title) VALUES(?,?)").run("project-1", "Projet exact");
     database.prepare("INSERT INTO capcut_links VALUES(?,?,?,?)").run("project-1", "draft-1", "Projet exact", "Projet exact");
     database.close();
     assert.deepEqual(verifyNativeProjectLink({ dataRoot: root, projectId: "project-1", draftId: "draft-1", projectTitle: "Projet exact" }), {
@@ -53,6 +53,10 @@ test("la liaison Compilation exige le projectId, le draftId unique et les deux t
     assert.throws(() => verifyNativeProjectLink({ dataRoot: root, projectId: "project-1", draftId: "other", projectTitle: "Projet exact" }), /draftId refusé/);
     assert.throws(() => verifyNativeProjectLink({ dataRoot: root, projectId: "project-1", draftId: "draft-1", projectTitle: "Projet proche" }), /strictement identiques/);
     assert.throws(() => verifyNativeProjectLink({ dataRoot: root, projectId: "project-1", draftId: "draft-1", projectTitle: "Projet exact", ownerProjectId: "other" }), /ne correspondent pas/);
+    const archive = new DatabaseSync(path.join(root, "track-content.db"));
+    archive.prepare("UPDATE projects SET archived_at_ms=? WHERE project_id=?").run(Date.now(), "project-1");
+    archive.close();
+    assert.throws(() => verifyNativeProjectLink({ dataRoot: root, projectId: "project-1", draftId: "draft-1", projectTitle: "Projet exact" }), /est archivé/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

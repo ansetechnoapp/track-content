@@ -1,4 +1,4 @@
-import { access, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, link, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import process from "node:process";
@@ -11,6 +11,14 @@ export const VOICE_PACES = new Set(["normal", "calm", "fast"]);
 export const VOICE_HUMS = new Set(["auto", "off", "50", "60"]);
 
 const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
+
+function sameResolvedPath(left, right) {
+  const resolvedLeft = path.resolve(left);
+  const resolvedRight = path.resolve(right);
+  return process.platform === "win32"
+    ? resolvedLeft.toLocaleLowerCase("en-US") === resolvedRight.toLocaleLowerCase("en-US")
+    : resolvedLeft === resolvedRight;
+}
 
 function canRun(command) {
   const probe = spawnSync(command, ["-version"], { stdio: "ignore", windowsHide: true, timeout: 5000 });
@@ -81,6 +89,28 @@ async function fileExists(filePath, label) {
   try { await access(filePath); } catch { throw new Error(`${label} est introuvable : ${filePath}`); }
 }
 
+async function pathExists(filePath) {
+  try {
+    await access(filePath);
+    return true;
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+export async function publishVoiceOutput(temporaryPath, destinationPath, { force = false } = {}) {
+  if (force) {
+    await rm(destinationPath, { force: true });
+    await rename(temporaryPath, destinationPath);
+    return;
+  }
+  // The temporary file is created beside its destination, so a hard link
+  // publishes it atomically and fails with EEXIST if a file appeared meanwhile.
+  await link(temporaryPath, destinationPath);
+  await rm(temporaryPath, { force: true }).catch(() => undefined);
+}
+
 async function runFfmpeg(command, args) {
   const result = await runLocalCommand(command, args, { timeoutMs: 15 * 60 * 1000, maxStderrBytes: 12_000 });
   if (result.code !== 0) throw new Error(`FFmpeg a échoué avec le code ${result.code ?? "inconnu"}. ${result.stderr.trim()}`);
@@ -146,7 +176,7 @@ export async function polishVoiceFile({
   pace = "normal",
   declip = false,
   hum = source === "recorded" ? "auto" : "off",
-  force = true,
+  force = false,
   reportPath = null,
 } = {}) {
   if (typeof inputPath !== "string" || !inputPath.trim()) throw new Error("--input est requis.");
@@ -157,15 +187,20 @@ export async function polishVoiceFile({
 
   const resolvedInput = path.resolve(inputPath);
   const resolvedOutput = path.resolve(outputPath);
-  if (resolvedInput === resolvedOutput) throw new Error("L’entrée et la sortie doivent être deux fichiers différents pour éviter une perte irréversible.");
+  const resolvedReport = reportPath ? path.resolve(reportPath) : null;
+  if (sameResolvedPath(resolvedInput, resolvedOutput)) throw new Error("L’entrée et la sortie doivent être deux fichiers différents pour éviter une perte irréversible.");
+  if (resolvedReport && (sameResolvedPath(resolvedReport, resolvedInput) || sameResolvedPath(resolvedReport, resolvedOutput))) {
+    throw new Error("Le rapport doit utiliser un chemin différent de l’entrée audio et de la sortie.");
+  }
   await fileExists(resolvedInput, "L’audio d’entrée");
   await mkdir(path.dirname(resolvedOutput), { recursive: true });
+  if (resolvedReport) await mkdir(path.dirname(resolvedReport), { recursive: true });
   if (!force) {
-    try {
-      await access(resolvedOutput);
+    if (await pathExists(resolvedOutput)) {
       throw new Error(`Le fichier de sortie existe déjà : ${resolvedOutput}. Utilisez --force pour le remplacer.`);
-    } catch (error) {
-      if (error?.code !== "ENOENT") throw error;
+    }
+    if (resolvedReport && await pathExists(resolvedReport)) {
+      throw new Error(`Le rapport existe déjà : ${resolvedReport}. Choisissez un nouveau chemin ou utilisez --force pour le remplacer.`);
     }
   }
 
@@ -174,6 +209,7 @@ export async function polishVoiceFile({
   const detectedHum = source === "recorded" && hum === "auto" ? await detectHum(command, resolvedInput) : hum;
   const filter = buildVoiceFilter({ source, pace, declip, hum: detectedHum });
   const temporaryOutput = `${resolvedOutput}.${randomUUID()}.tmp${path.extname(resolvedOutput)}`;
+  const temporaryReport = resolvedReport ? `${resolvedReport}.${randomUUID()}.tmp` : null;
   const notes = source === "recorded"
     ? ["Réduction de bruit adaptative modérée", "Suppression prudente des clics impulsifs", "Compression légère et normalisation à -16 LUFS"]
     : ["Filtrage passe-haut/passe-bas léger", "Compression légère pour stabiliser le niveau", "Normalisation à -16 LUFS"];
@@ -198,8 +234,7 @@ export async function polishVoiceFile({
     ]);
     await validateOutput(command, temporaryOutput);
     const after = await measureVolume(command, temporaryOutput);
-    await rm(resolvedOutput, { force: true });
-    await rename(temporaryOutput, resolvedOutput);
+    await publishVoiceOutput(temporaryOutput, resolvedOutput, { force });
 
     const report = {
       format: "track-content-voice-polish-report",
@@ -229,13 +264,13 @@ export async function polishVoiceFile({
         "La dés-réverbération avancée et l’isolement vocal IA ne sont pas activés par défaut pour éviter de dégrader la voix sur cette machine.",
       ],
     };
-    if (reportPath) {
-      const resolvedReport = path.resolve(reportPath);
-      await mkdir(path.dirname(resolvedReport), { recursive: true });
-      await writeFile(resolvedReport, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+    if (resolvedReport && temporaryReport) {
+      await writeFile(temporaryReport, `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+      await publishVoiceOutput(temporaryReport, resolvedReport, { force });
     }
     return report;
   } finally {
     await rm(temporaryOutput, { force: true }).catch(() => undefined);
+    if (temporaryReport) await rm(temporaryReport, { force: true }).catch(() => undefined);
   }
 }

@@ -51,6 +51,20 @@ test("the terminal manager exposes a registry plan without executing a command",
   assert.match(plan.commandPreview, /workflow/);
 });
 
+test("the terminal manager refuses write actions even when its owner environment is changed", async () => {
+  await assert.rejects(
+    execFileAsync(process.execPath, ["tools/agent-script-manager.mjs", "run", "capcut.split-apply"], {
+      windowsHide: true,
+      env: { ...process.env, TRACK_AGENT_SCRIPT_OWNER: "desktop" },
+    }),
+    (error) => {
+      assert.match(error.stderr, /exigent une approbation dans Track Content Desktop/);
+      assert.doesNotMatch(error.stderr, /Run agent-run-/);
+      return true;
+    },
+  );
+});
+
 test("the server rejects direct browser access to the agent script runtime", async () => {
   const runner = await source("tools/agent-script-runner.mjs");
   assert.match(runner, /x-track-internal.*agent-scripts-v1/);

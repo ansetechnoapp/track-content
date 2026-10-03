@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "track-content://schemas/agent-projects.v1",
+  "title": "Track Content Desktop project discovery response",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "projects", "offset", "limit", "total", "next_offset"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } },
+        "offset": { "type": "integer", "minimum": 0 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "total": { "type": "integer", "minimum": 0 },
+        "next_offset": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "project", "counts", "recent_runs"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "project": { "$ref": "#/$defs/project" },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["operations", "artifacts"],
+          "properties": {
+            "operations": { "type": "integer", "minimum": 0 },
+            "artifacts": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "recent_runs": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/run" } }
+      }
+    }
+  ],
+  "$defs": {
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_id", "title", "revision", "source", "capcut_link"],
+      "properties": {
+        "project_id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 1 },
+        "source": { "type": "string" },
+        "capcut_link": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["draft_id", "title", "exact_title_match"],
+              "properties": {
+                "draft_id": { "type": "string", "minLength": 1 },
+                "title": { "type": "string" },
+                "exact_title_match": { "type": "boolean" }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "recipe_id", "recipe_version", "status", "created_at_ms"],
+      "properties": {
+        "run_id": { "type": "string", "format": "uuid" },
+        "recipe_id": { "type": "string" },
+        "recipe_version": { "type": "integer", "minimum": 1 },
+        "status": { "type": "string" },
+        "created_at_ms": { "type": "integer" }
+      }
+    }
+  }
+}

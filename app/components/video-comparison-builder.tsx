@@ -31,7 +31,7 @@ import { downloadTextFile } from "../features/production/workspace-store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { useCreateToolsArtifactMutation } from "../store/api";
 import { toolRunUpserted } from "../store/tools-slice";
-import { flushWorkspaceDocument, upsertProject } from "../store/workspace-thunks";
+import { flushWorkspaceDocument, patchProject } from "../store/workspace-thunks";
 import { StudioContextBarSurface } from "./studio-context-bar";
 
 type SourceRole = "a" | "b";
@@ -106,7 +106,15 @@ function capcutFailureMessage(cause: unknown): string {
 }
 
 function workspaceFailureMessage(cause: unknown): string {
-  return failureMessage(cause, "La modification reste conservée localement, mais n’a pas encore été synchronisée avec le projet Studio.");
+  return failureMessage(cause, "La sauvegarde du projet Studio a échoué.");
+}
+
+function workspaceLocalFailureNotice(cause: unknown, subject: string): string {
+  return `${subject} non enregistré localement : ${workspaceFailureMessage(cause)}`;
+}
+
+function workspaceSyncPendingNotice(message: string, subject: string): string {
+  return `${subject} enregistré sur cet appareil; synchronisation D1 en attente : ${message}`;
 }
 
 function newCapcutRequestId(): string {
@@ -166,11 +174,15 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
   const activeProject = project as ContentProductionProject;
   const projectRef = useRef(project);
   const [draft, setDraft] = useState<VideoComparisonProject | null>(null);
+  const draftRef = useRef<VideoComparisonProject | null>(null);
   const [previewUrls, setPreviewUrls] = useState<{ a: string; b: string }>({ a: "", b: "" });
   const [registryQuery, setRegistryQuery] = useState("");
   const [notice, setNotice] = useState("");
   const [showComparativeData, setShowComparativeData] = useState(false);
   const [draftDirty, setDraftDirty] = useState(false);
+  const [autoSaveBlocked, setAutoSaveBlocked] = useState(false);
+  const [localPersistenceFailed, setLocalPersistenceFailed] = useState(false);
+  const [autoSaveEpoch, setAutoSaveEpoch] = useState(0);
   const [previewErrors, setPreviewErrors] = useState<{ a: boolean; b: boolean }>({ a: false, b: false });
   const [capcutAutomation, setCapcutAutomation] = useState<"idle" | "uploading" | "creating" | "saving" | "done" | "error">("idle");
   const [capcutError, setCapcutError] = useState("");
@@ -187,12 +199,41 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
   const newComparisonTitleInput = useRef<HTMLInputElement>(null);
   const capcutCreationInFlight = useRef(false);
   const capcutCreationRequestId = useRef<string | null>(null);
+  const autoSaveInFlight = useRef(false);
+  const draftEditVersion = useRef(0);
   const componentMounted = useRef(true);
-  const persistProjectDocument = useCallback(async (nextProject: ContentProductionProject) => {
+  const persistProjectDocument = useCallback(async (patch: Partial<Omit<ContentProductionProject, "projectId">>) => {
     if (!projectId) return;
-    await dispatch(upsertProject(nextProject)).unwrap();
-    await dispatch(flushWorkspaceDocument({ kind: "project", id: nextProject.projectId })).unwrap();
+    await dispatch(patchProject({ projectId, patch })).unwrap();
+    try {
+      await dispatch(flushWorkspaceDocument({ kind: "project", id: projectId })).unwrap();
+      return null;
+    } catch (cause) {
+      return workspaceFailureMessage(cause);
+    }
   }, [dispatch, projectId]);
+
+  function commitDraft(next: VideoComparisonProject | null) {
+    draftRef.current = next;
+    setDraft(next);
+  }
+
+  function updateDraftState(update: (current: VideoComparisonProject | null) => VideoComparisonProject | null) {
+    commitDraft(update(draftRef.current));
+  }
+
+  function markDraftDirty(): boolean {
+    if (["uploading", "creating", "saving"].includes(capcutAutomation)) {
+      setNotice("Le plan est verrouillé pendant la création ou la sauvegarde du projet CapCut. Réessaie après la fin de l’opération.");
+      return false;
+    }
+    draftEditVersion.current += 1;
+    setDraftDirty(true);
+    setAutoSaveBlocked(false);
+    setLocalPersistenceFailed(false);
+    setPersistenceError("");
+    return true;
+  }
 
   useEffect(() => () => {
     componentMounted.current = false;
@@ -218,7 +259,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     const hydratedDraft = alignedTimelineChanged && initialAlignedTimeline
       ? { ...initialDraft, timeline: initialAlignedTimeline, targetDurationSeconds: initialAlignedTimeline.at(-1)?.endSeconds || initialDraft.targetDurationSeconds, timelineMode: "full-sources-aligned-v1" as const }
       : initialDraft;
-    setDraft(hydratedDraft);
+    commitDraft(hydratedDraft);
     setDraftDirty(false);
     setPreviewErrors({ a: false, b: false });
     setCapcutError("");
@@ -237,12 +278,26 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
       return Boolean(source.fileName && !hasRealLocalPath(source.localPath));
     });
     if (alignedTimelineChanged && initialAlignedTimeline) {
-      void persistProjectDocument({ ...selectedProject, comparison: hydratedDraft, updatedAt: hydratedDraft.updatedAt })
+      const saveVersion = draftEditVersion.current;
+      void persistProjectDocument({ comparison: hydratedDraft, updatedAt: hydratedDraft.updatedAt })
+        .then((syncMessage) => {
+          if (!componentMounted.current) return;
+          if (draftEditVersion.current === saveVersion) setDraftDirty(false);
+          setAutoSaveBlocked(false);
+          setLocalPersistenceFailed(false);
+          setPersistenceError(syncMessage || "");
+          setNotice(syncMessage ? workspaceSyncPendingNotice(syncMessage, "Timeline réparée") : "Timeline réparée et enregistrée.");
+        })
         .catch((cause: unknown) => {
           if (componentMounted.current) {
             const message = workspaceFailureMessage(cause);
             setPersistenceError(message);
-            setNotice(`Timeline réparée localement, mais non synchronisée : ${message}`);
+            if (draftEditVersion.current === saveVersion) {
+              setLocalPersistenceFailed(true);
+              setDraftDirty(true);
+              setAutoSaveBlocked(true);
+            }
+            setNotice(workspaceLocalFailureNotice(cause, "Timeline réparée"));
           }
         });
     }
@@ -263,7 +318,17 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
       if (cancelled) return;
       const recovered = imports.filter((item): item is { role: SourceRole; imported: { fileName?: string; path: string; durationSeconds?: number; width?: number; height?: number } } => Boolean(item?.imported?.path));
       if (!recovered.length) return;
-      const recoveredDraft = recovered.reduce((current, item) => {
+      const latestDraft = draftRef.current || hydratedDraft;
+      const applicableRecoveries = recovered.filter(({ role, imported }) => {
+        const key = role === "a" ? "sourceA" : "sourceB";
+        const latestSource = latestDraft[key];
+        const initialSource = hydratedDraft[key];
+        return latestSource.fileName === initialSource.fileName
+          && !hasRealLocalPath(latestSource.localPath)
+          && (!imported.fileName || imported.fileName === latestSource.fileName);
+      });
+      if (!applicableRecoveries.length) return;
+      const recoveredDraft = applicableRecoveries.reduce((current, item) => {
         const key = item.role === "a" ? "sourceA" : "sourceB";
         const source = current[key];
         return {
@@ -277,7 +342,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
             height: Number(item.imported.height) || source.height,
           },
         };
-      }, hydratedDraft);
+      }, latestDraft);
       const recoveredTimeline = !recoveredDraft.capcutDraftId && !recoveredDraft.capcutProjectPath
         ? sourceAlignedTimeline(
           recoveredDraft.comparisonTemplateId || DEFAULT_COMPARISON_TEMPLATE_ID,
@@ -288,18 +353,31 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
       const recoveredWithTimeline = recoveredTimeline
         ? { ...recoveredDraft, timeline: recoveredTimeline, targetDurationSeconds: recoveredTimeline.at(-1)?.endSeconds || recoveredDraft.targetDurationSeconds, timelineMode: "full-sources-aligned-v1" as const }
         : recoveredDraft;
-      setDraft(recoveredWithTimeline);
-      setSourceUploadState((current) => ({ ...current, ...Object.fromEntries(recovered.map(({ role }) => [role, "ready"])) } as Record<SourceRole, "idle" | "uploading" | "ready" | "error">));
-      setDraftDirty(false);
-      void persistProjectDocument({ ...selectedProject, comparison: recoveredWithTimeline, updatedAt: recoveredWithTimeline.updatedAt })
-        .then(() => {
-          if (componentMounted.current) setNotice("Les fichiers déjà copiés ont été reconnectés automatiquement au montage.");
+      const saveVersion = draftEditVersion.current;
+      commitDraft(recoveredWithTimeline);
+      setSourceUploadState((current) => ({ ...current, ...Object.fromEntries(applicableRecoveries.map(({ role }) => [role, "ready"])) } as Record<SourceRole, "idle" | "uploading" | "ready" | "error">));
+      void persistProjectDocument({ comparison: recoveredWithTimeline, updatedAt: recoveredWithTimeline.updatedAt })
+        .then((syncMessage) => {
+          if (componentMounted.current) {
+            if (draftEditVersion.current === saveVersion) setDraftDirty(false);
+            setAutoSaveBlocked(false);
+            setLocalPersistenceFailed(false);
+            setPersistenceError(syncMessage || "");
+            setNotice(syncMessage
+              ? workspaceSyncPendingNotice(syncMessage, "Fichiers reconnectés")
+              : "Les fichiers déjà copiés ont été reconnectés automatiquement au montage.");
+          }
         })
         .catch((cause: unknown) => {
           if (componentMounted.current) {
             const message = workspaceFailureMessage(cause);
             setPersistenceError(message);
-            setNotice(`Fichiers reconnectés localement, mais non synchronisés : ${message}`);
+            if (draftEditVersion.current === saveVersion) {
+              setDraftDirty(true);
+              setAutoSaveBlocked(true);
+              setLocalPersistenceFailed(true);
+            }
+            setNotice(workspaceLocalFailureNotice(cause, "Fichiers reconnectés"));
           }
         });
     });
@@ -308,25 +386,43 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
 
   useEffect(() => {
     const selectedProject = projectRef.current;
-    if (!draftDirty || !draft || !selectedProject || !workspace.hydrated) return;
+    if (!draftDirty || autoSaveBlocked || autoSaveInFlight.current || !draft || !selectedProject || !workspace.hydrated) return;
+    const saveVersion = draftEditVersion.current;
     const timer = window.setTimeout(() => {
       const saved: VideoComparisonProject = { ...draft, updatedAt: new Date().toISOString() };
-      setDraft(saved);
-      setDraftDirty(false);
+      autoSaveInFlight.current = true;
+      commitDraft(saved);
       setPersistenceError("");
-      void persistProjectDocument({ ...selectedProject, comparison: saved, updatedAt: saved.updatedAt })
-        .then(() => {
-          if (componentMounted.current) setPersistenceError("");
+      setLocalPersistenceFailed(false);
+      void persistProjectDocument({ comparison: saved, updatedAt: saved.updatedAt })
+        .then((syncMessage) => {
+          if (componentMounted.current) {
+            if (draftEditVersion.current === saveVersion) setDraftDirty(false);
+            setAutoSaveBlocked(false);
+            setLocalPersistenceFailed(false);
+            setPersistenceError(syncMessage || "");
+            setNotice(syncMessage ? workspaceSyncPendingNotice(syncMessage, "Modification") : "");
+          }
         })
         .catch((cause: unknown) => {
           if (!componentMounted.current) return;
           const message = workspaceFailureMessage(cause);
+          const unchanged = draftEditVersion.current === saveVersion;
+          if (unchanged) {
+            setDraftDirty(true);
+            setAutoSaveBlocked(true);
+            setLocalPersistenceFailed(true);
+          }
           setPersistenceError(message);
-          setNotice(`Modification conservée localement, mais non synchronisée : ${message}`);
+          setNotice(workspaceLocalFailureNotice(cause, "Modification"));
+        })
+        .finally(() => {
+          autoSaveInFlight.current = false;
+          if (componentMounted.current) setAutoSaveEpoch((current) => current + 1);
         });
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [draft, draftDirty, persistProjectDocument, project?.projectId, workspace.hydrated]);
+  }, [autoSaveBlocked, autoSaveEpoch, draft, draftDirty, persistProjectDocument, project?.projectId, workspace.hydrated]);
 
   useEffect(() => () => {
     if (previewUrls.a) URL.revokeObjectURL(previewUrls.a);
@@ -399,8 +495,14 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
   ] : [];
   const readinessCompleted = readinessItems.filter((item) => item.ready).length;
   const readinessPercent = readinessItems.length ? Math.round((readinessCompleted / readinessItems.length) * 100) : 0;
-  const autosaveLabel = draftDirty
-    ? "Modifications en attente…"
+  const autosaveLabel = localPersistenceFailed
+    ? "Échec de sauvegarde locale · à réessayer"
+    : workspace.cacheError && (workspace.phase === "offline" || workspace.phase === "conflict")
+      ? "Échec D1 + copie locale · récupération requise"
+    : workspace.cacheError
+      ? "Copie locale indisponible · vérifie la sauvegarde"
+    : draftDirty
+      ? "Modifications en attente…"
     : workspace.phase === "conflict"
       ? "Conflit à vérifier"
       : workspace.phase === "offline"
@@ -410,7 +512,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
           : project?.comparison
             ? "Enregistré automatiquement"
             : "Brouillon local · à enregistrer";
-  const autosaveClassName = `comparison-save-state ${draftDirty ? "is-pending" : workspace.phase === "conflict" ? "is-conflict" : workspace.phase === "offline" ? "is-offline" : ""}`;
+  const autosaveClassName = `comparison-save-state ${localPersistenceFailed || workspace.phase === "conflict" ? "is-conflict" : draftDirty ? "is-pending" : workspace.cacheError || workspace.phase === "offline" ? "is-offline" : ""}`;
   const workflowStepCompletion: Record<number, boolean> = {
     1: sourcesReady,
     2: filesReady && introMotionReady,
@@ -457,7 +559,13 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     ? capcutPersistencePending
       ? "Le brouillon existe déjà dans CapCut ; réessaie uniquement l’enregistrement du lien Studio."
       : "Les 7 contrôles indiquent que le plan est prêt ; ils ne confirment pas que CapCut a accepté l’écriture."
-    : "La modification reste conservée localement ; la synchronisation sera retentée automatiquement par le workspace."
+    : localPersistenceFailed
+      ? "L’enregistrement local a échoué. Les modifications restent visibles dans ce formulaire seulement; corrige la cause et réessaie avant de quitter."
+      : workspace.cacheError && (workspace.phase === "offline" || workspace.phase === "conflict")
+        ? "D1 n’a pas confirmé la sauvegarde et IndexedDB n’a pas confirmé de copie locale. Les modifications restent visibles en mémoire; utilise l’export de récupération, puis réessaie avant de quitter."
+      : workspace.cacheError
+        ? "La copie locale IndexedDB a échoué. Consulte l’état de synchronisation; D1 peut avoir enregistré la modification, mais aucune copie hors ligne n’est confirmée."
+      : "La modification est enregistrée dans le workspace local; la synchronisation D1 sera retentée automatiquement."
   const capcutNotice = operationError ? (
     <div className="comparison-notice-error">
       <strong>{operationErrorTitle}</strong>
@@ -480,15 +588,16 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     return patch.comparisonTemplateId === "custom" ? { ...next, timelineMode: undefined } : next;
   }
 
-  function updateDraft(patch: Partial<VideoComparisonProject>) {
+  function updateDraft(patch: Partial<VideoComparisonProject>): boolean {
+    if (!markDraftDirty()) return false;
     capcutCreationRequestId.current = null;
     setCapcutResult(null);
     setCapcutError("");
     setPersistenceError("");
     setCapcutPersistencePending(false);
-    setDraftDirty(true);
-    setDraft((current) => current ? markDraftEdited(current, patch) : current);
+    updateDraftState((current) => current ? markDraftEdited(current, patch) : current);
     setNotice("");
+    return true;
   }
 
   async function applyComparisonTemplate(templateId: ComparisonTemplateId) {
@@ -505,26 +614,36 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
         : undefined,
     } satisfies Partial<VideoComparisonProject>;
     const nextDraft = markDraftEdited(currentDraft, patch);
-    updateDraft(patch);
+    if (!updateDraft(patch)) return;
     // A radio-card choice is a discrete navigation decision. Persist it now
     // so leaving the step before the debounce cannot lose the selected model.
-    setDraft(nextDraft);
-    setDraftDirty(false);
-    setPersistenceError("");
+    commitDraft(nextDraft);
+    const saveVersion = draftEditVersion.current;
     try {
-      await persistProjectDocument({ ...activeProject, comparison: nextDraft, updatedAt: nextDraft.updatedAt });
-      setNotice(`Modèle « ${comparisonTemplateLabel(templateId)} » appliqué. ${alignedTimeline ? "Les deux sources sont recalculées jusqu’à leur vraie fin, reste inclus." : "Ajoute les deux durées pour activer la couverture complète."} Le plan CapCut précédent doit être recréé.`);
+      const syncMessage = await persistProjectDocument({ comparison: nextDraft, updatedAt: nextDraft.updatedAt });
+      if (draftEditVersion.current === saveVersion) setDraftDirty(false);
+      setAutoSaveBlocked(false);
+      setLocalPersistenceFailed(false);
+      setPersistenceError(syncMessage || "");
+      setNotice(syncMessage
+        ? workspaceSyncPendingNotice(syncMessage, "Modèle appliqué")
+        : `Modèle « ${comparisonTemplateLabel(templateId)} » appliqué. ${alignedTimeline ? "Les deux sources sont recalculées jusqu’à leur vraie fin, reste inclus." : "Ajoute les deux durées pour activer la couverture complète."} Le plan CapCut précédent doit être recréé.`);
     } catch (cause) {
       const message = workspaceFailureMessage(cause);
+      if (draftEditVersion.current === saveVersion) {
+        setDraftDirty(true);
+        setAutoSaveBlocked(true);
+        setLocalPersistenceFailed(true);
+      }
       setPersistenceError(message);
-      setNotice(`Modèle appliqué localement, mais non synchronisé : ${message}`);
+      setNotice(workspaceLocalFailureNotice(cause, "Modèle appliqué"));
     }
   }
 
   function updateSource(role: SourceRole, patch: Partial<ComparisonSource>) {
     capcutCreationRequestId.current = null;
-    setDraftDirty(true);
-    setDraft((current) => {
+    if (!markDraftDirty()) return;
+    updateDraftState((current) => {
       if (!current) return current;
       const key = role === "a" ? "sourceA" : "sourceB";
       const otherKey = role === "a" ? "sourceB" : "sourceA";
@@ -547,8 +666,8 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
 
   function updatePrice(role: SourceRole, patch: Partial<ComparisonPrice>) {
     capcutCreationRequestId.current = null;
-    setDraftDirty(true);
-    setDraft((current) => {
+    if (!markDraftDirty()) return;
+    updateDraftState((current) => {
       if (!current) return current;
       const key = role === "a" ? "priceA" : "priceB";
       return markDraftEdited(current, { [key]: { ...current[key], ...patch } });
@@ -561,24 +680,24 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
   }
 
   function updateAudio(patch: Partial<ComparisonAudio>) {
+    if (!markDraftDirty()) return;
     capcutCreationRequestId.current = null;
     setCapcutResult(null);
     setCapcutError("");
     setPersistenceError("");
     setCapcutPersistencePending(false);
-    setDraftDirty(true);
-    setDraft((current) => current ? markDraftEdited(current, { audio: { ...current.audio, ...patch } }) : current);
+    updateDraftState((current) => current ? markDraftEdited(current, { audio: { ...current.audio, ...patch } }) : current);
     setNotice("");
   }
 
   function updateCapcutSettings(patch: Partial<ComparisonCapcutSettings>) {
+    if (!markDraftDirty()) return;
     capcutCreationRequestId.current = null;
     setCapcutResult(null);
     setCapcutError("");
     setPersistenceError("");
     setCapcutPersistencePending(false);
-    setDraftDirty(true);
-    setDraft((current) => current ? markDraftEdited(current, {
+    updateDraftState((current) => current ? markDraftEdited(current, {
       capcutSettings: { ...current.capcutSettings, ...patch },
       ...(patch.width !== undefined ? { width: patch.width } : {}),
       ...(patch.height !== undefined ? { height: patch.height } : {}),
@@ -711,8 +830,10 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
 
   async function save() {
     const saved: VideoComparisonProject = { ...currentDraft, updatedAt: new Date().toISOString() };
-    setDraft(saved);
-    setDraftDirty(false);
+    const saveVersion = draftEditVersion.current;
+    commitDraft(saved);
+    setAutoSaveBlocked(false);
+    setLocalPersistenceFailed(false);
     setPersistenceError("");
     const operation = createToolRun(
       "comparison",
@@ -722,7 +843,8 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     );
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
-      await persistProjectDocument({ ...activeProject, comparison: saved, updatedAt: saved.updatedAt });
+      const syncMessage = await persistProjectDocument({ comparison: saved, updatedAt: saved.updatedAt });
+      if (draftEditVersion.current === saveVersion) setDraftDirty(false);
       try {
         const artifact = await createToolsArtifact({
           projectId,
@@ -739,11 +861,19 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
       } catch {
         dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { persisted: false }, nextAction: "Télécharger le plan CapCut avant de fermer.", updatedAt: new Date().toISOString() }));
       }
-      setNotice("Montage enregistré dans le dossier vidéo actif et disponible pour les recherches futures.");
+      setPersistenceError(syncMessage || "");
+      setNotice(syncMessage
+        ? workspaceSyncPendingNotice(syncMessage, "Montage")
+        : "Montage enregistré dans le dossier vidéo actif et disponible pour les recherches futures.");
     } catch (cause) {
       const message = workspaceFailureMessage(cause);
+      if (draftEditVersion.current === saveVersion) {
+        setDraftDirty(true);
+        setAutoSaveBlocked(true);
+        setLocalPersistenceFailed(true);
+      }
       setPersistenceError(message);
-      setNotice(`Montage conservé localement, mais non synchronisé : ${message}`);
+      setNotice(workspaceLocalFailureNotice(cause, "Montage"));
       dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, updatedAt: new Date().toISOString() }));
     }
   }
@@ -795,20 +925,35 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     setCapcutError("");
     setPersistenceError("");
     setCapcutPersistencePending(false);
-    setDraft(prepared);
-    setDraftDirty(false);
+    commitDraft(prepared);
+    const saveVersion = draftEditVersion.current;
     try {
-      await persistProjectDocument({ ...activeProject, comparison: prepared, updatedAt: prepared.updatedAt });
-      setNotice("Plan enregistré. Les fichiers locaux seront utilisés automatiquement pour créer le brouillon CapCut.");
+      const syncMessage = await persistProjectDocument({ comparison: prepared, updatedAt: prepared.updatedAt });
+      if (draftEditVersion.current === saveVersion) setDraftDirty(false);
+      setAutoSaveBlocked(false);
+      setLocalPersistenceFailed(false);
+      setPersistenceError(syncMessage || "");
+      setNotice(syncMessage
+        ? workspaceSyncPendingNotice(syncMessage, "Plan préparé")
+        : "Plan enregistré. Les fichiers locaux seront utilisés automatiquement pour créer le brouillon CapCut.");
     } catch (cause) {
       const message = workspaceFailureMessage(cause);
+      if (draftEditVersion.current === saveVersion) {
+        setDraftDirty(true);
+        setAutoSaveBlocked(true);
+        setLocalPersistenceFailed(true);
+      }
       setPersistenceError(message);
-      setNotice(`Plan préparé localement, mais non synchronisé : ${message}`);
+      setNotice(workspaceLocalFailureNotice(cause, "Plan préparé"));
     }
   }
 
   async function persistCapcutLink(linkedProject: ContentProductionProject) {
-    await persistProjectDocument(linkedProject);
+    return persistProjectDocument({
+      comparison: linkedProject.comparison,
+      capcutDrafts: linkedProject.capcutDrafts,
+      updatedAt: linkedProject.updatedAt,
+    });
   }
 
   async function retryCapcutLink() {
@@ -831,13 +976,15 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     setCapcutAutomation("saving");
     setCapcutError("");
     setPersistenceError("");
-    setDraft(updated);
+    commitDraft(updated);
     try {
-      await persistCapcutLink({ ...activeProject, comparison: updated, capcutDrafts: [capcutLink], updatedAt: updated.updatedAt });
+      const syncMessage = await persistCapcutLink({ ...activeProject, comparison: updated, capcutDrafts: [capcutLink], updatedAt: updated.updatedAt });
       setCapcutPersistencePending(false);
-      setPersistenceError("");
+      setPersistenceError(syncMessage || "");
       setCapcutAutomation("done");
-      setNotice("La liaison du brouillon CapCut avec le projet Studio est enregistrée.");
+      setNotice(syncMessage
+        ? workspaceSyncPendingNotice(syncMessage, "Liaison CapCut/Studio")
+        : "La liaison du brouillon CapCut avec le projet Studio est enregistrée.");
     } catch (cause) {
       const message = workspaceFailureMessage(cause);
       setCapcutPersistencePending(true);
@@ -885,23 +1032,25 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
         capcutTimelineProfile: result.timelineProfile === COMPARISON_TIMELINE_PROFILE ? COMPARISON_TIMELINE_PROFILE : undefined,
         updatedAt: new Date().toISOString(),
       };
-      setDraft(updated);
+      commitDraft(updated);
       const capcutLink: CapCutDraftLink = {
         draftId: result.draftId,
         label: activeProject.title,
         linkedAt: updated.capcutCreatedAt || updated.updatedAt,
         relation: "created",
       };
-      await persistCapcutLink({ ...activeProject, comparison: updated, capcutDrafts: [capcutLink], updatedAt: updated.updatedAt });
+      const syncMessage = await persistCapcutLink({ ...activeProject, comparison: updated, capcutDrafts: [capcutLink], updatedAt: updated.updatedAt });
       capcutCreationRequestId.current = null;
       setCapcutPersistencePending(false);
-      setPersistenceError("");
+      setPersistenceError(syncMessage || "");
       setCapcutAutomation("done");
-      setNotice(result.launched ? "Projet CapCut créé et ouvert automatiquement dans l’éditeur." : "Projet CapCut créé et enregistré. Ouvre CapCut pour le retrouver dans les brouillons locaux.");
+      setNotice(syncMessage
+        ? workspaceSyncPendingNotice(syncMessage, "Liaison du projet CapCut")
+        : result.launched ? "Projet CapCut créé et ouvert automatiquement dans l’éditeur." : "Projet CapCut créé et enregistré. Ouvre CapCut pour le retrouver dans les brouillons locaux.");
     } catch (cause) {
       const message = createdResult ? workspaceFailureMessage(cause) : capcutFailureMessage(cause);
       const fullMessage = createdResult
-        ? `Le brouillon CapCut a été créé, mais la liaison Studio n’a pas été enregistrée : ${message}`
+        ? `Le brouillon CapCut a été créé, mais la liaison Studio n’a pas été enregistrée localement : ${message}`
         : message;
       setCapcutAutomation("error");
       setCapcutPersistencePending(Boolean(createdResult));

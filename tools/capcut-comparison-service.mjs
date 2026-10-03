@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -642,13 +642,24 @@ async function launchCapcut(projectPath = "") {
   const executable = CAPCUT_EXECUTABLE_CANDIDATES.slice(1).find((candidate) => candidate && existsSync(candidate))
     || CAPCUT_EXECUTABLE_CANDIDATES.find((candidate) => candidate && existsSync(candidate));
   if (!executable) return { launched: false, executable: "" };
-  const child = spawn(executable, projectPath ? [projectPath] : [], { detached: true, stdio: "ignore", windowsHide: false });
-  // A detached child can still emit an asynchronous spawn error. Consume it
-  // so an optional CapCut launch never becomes an unhandled process error after
-  // the draft itself has been created successfully.
-  child.once("error", () => undefined);
-  child.unref();
-  return { launched: true, executable };
+  return new Promise((resolve) => {
+    const child = spawn(executable, projectPath ? [projectPath] : [], { detached: true, stdio: "ignore", windowsHide: false });
+    child.once("error", (error) => resolve({ launched: false, executable, error: error.message }));
+    child.once("spawn", () => {
+      child.unref();
+      resolve({ launched: true, executable });
+    });
+  });
+}
+
+export async function openCapcutDraftExact({ draftId, projectTitle }) {
+  if (!String(draftId || "").trim() || !String(projectTitle || "").trim()) {
+    throw new Error("L’ouverture CapCut exige le draftId et le titre exacts du brouillon lié.");
+  }
+  const projects = await discoverCapcutProjects(defaultCapcutRoots());
+  const matches = projects.filter((project) => project.draftId === draftId && project.name === projectTitle);
+  if (matches.length !== 1) throw new Error("Le brouillon CapCut exact à ouvrir est introuvable ou ambigu.");
+  return launchCapcut(matches[0].projectPath);
 }
 
 function roundSeconds(value) {
@@ -837,6 +848,24 @@ function exactCapcutMaterial(materials, sourcePath, role) {
   return { ...material, id: String(material.id || material.material_id) };
 }
 
+async function verifiedSourceFingerprint(filePath, expectedSha256, role) {
+  if (!/^[a-f0-9]{64}$/iu.test(String(expectedSha256 || ""))) {
+    throw new Error(`La source ${role} doit être inspectée dans Desktop avant l’insertion; son SHA-256 est absent ou invalide.`);
+  }
+  const before = await stat(filePath, { bigint: true });
+  const hasher = createHash("sha256");
+  for await (const chunk of createReadStream(filePath)) hasher.update(chunk);
+  const after = await stat(filePath, { bigint: true });
+  if (before.size !== after.size || before.mtimeNs !== after.mtimeNs) {
+    throw new Error(`La source ${role} a changé pendant sa vérification SHA-256.`);
+  }
+  const actualSha256 = hasher.digest("hex");
+  if (actualSha256.toLowerCase() !== String(expectedSha256).toLowerCase()) {
+    throw new Error(`Le SHA-256 actuel de la source ${role} ne correspond plus à celui inspecté dans Desktop.`);
+  }
+  return { sha256: actualSha256, sizeBytes: Number(after.size) };
+}
+
 function maxTimelineEnd(data) {
   let end = Math.max(0, finiteNumber(data?.duration));
   for (const track of Array.isArray(data?.tracks) ? data.tracks : []) {
@@ -886,8 +915,9 @@ async function appendComparisonCompanionMetadata(projectPath, timelineId, tracks
  * track/material. `appendAuthorization` must re-check the native one-to-one
  * project link before and after the write.
  */
-export async function appendComparisonToCurrent({ comparison, draftId, projectTitle, dataRoot, trackTitle = "COMPARAISON", appendAuthorization, preflightOnly = false, capcutStatus = capcutRunning }) {
+export async function appendComparisonToCurrent({ comparison, projectId, draftId, projectTitle, dataRoot, trackTitle = "COMPARAISON", appendAuthorization, preflightOnly = false, capcutStatus = capcutRunning }) {
   if (typeof appendAuthorization !== "function") throw new Error("L’insertion Comparaison exige une autorisation qui revérifie la liaison native.");
+  if (!String(projectId || "").trim() || projectId === "desktop-global") throw new Error("L’insertion Comparaison exige le projectId natif exact.");
   const capcut = capcutStatus();
   if (capcut.detectable === false) throw new Error(`Impossible de confirmer que CapCut est fermé : ${capcut.detectionError || "détection du processus indisponible"}.`);
   if (capcut.open) throw new Error("Ferme CapCut avant d’ajouter la comparaison au brouillon lié.");
@@ -902,13 +932,36 @@ export async function appendComparisonToCurrent({ comparison, draftId, projectTi
   if (metadata?.draft_name && metadata.draft_name !== projectTitle) throw new Error("Le titre du dossier CapCut diffère du titre exact lié.");
 
   let normalized = normalizeComparison(comparison);
+  for (const [role, source] of [["A", normalized.sourceA], ["B", normalized.sourceB]]) {
+    if (!String(source.sourceId || "").trim()) throw new Error(`La source ${role} doit avoir un identifiant stable.`);
+    if (source.projectId !== projectId) throw new Error(`La source ${role} n’est pas liée au projectId natif actif.`);
+  }
+  if (normalized.sourceA.sourceId === normalized.sourceB.sourceId) throw new Error("Les sources A et B doivent avoir des identifiants distincts.");
   const sourceAPath = await requireVideoFile(normalized.sourceA);
   const sourceBPath = await requireVideoFile(normalized.sourceB);
   if (normalizePath(sourceAPath) === normalizePath(sourceBPath)) throw new Error("Les deux sources doivent être différentes.");
+  const sourceFingerprints = await Promise.all([
+    verifiedSourceFingerprint(sourceAPath, normalized.sourceA.sha256, "A"),
+    verifiedSourceFingerprint(sourceBPath, normalized.sourceB.sha256, "B"),
+  ]);
   const audioPath = normalized.audio?.enabled ? await requireAudioFile(normalized.audio) : "";
   const introMotionPath = normalized.introMotion?.enabled
     ? await requireVideoFile({ label: "l’intro motion", localPath: normalized.introMotion.localPath })
     : "";
+  const audioFingerprint = audioPath
+    ? await verifiedSourceFingerprint(audioPath, normalized.audio.sha256, "audio")
+    : null;
+  const introFingerprint = introMotionPath
+    ? await verifiedSourceFingerprint(introMotionPath, normalized.introMotion.sha256, "intro motion")
+    : null;
+  const verifyAllSourceFingerprints = async () => {
+    await Promise.all([
+      verifiedSourceFingerprint(sourceAPath, normalized.sourceA.sha256, "A"),
+      verifiedSourceFingerprint(sourceBPath, normalized.sourceB.sha256, "B"),
+      ...(audioPath ? [verifiedSourceFingerprint(audioPath, normalized.audio.sha256, "audio")] : []),
+      ...(introMotionPath ? [verifiedSourceFingerprint(introMotionPath, normalized.introMotion.sha256, "intro motion")] : []),
+    ]);
+  };
 
   const files = await timelineFiles(projectPath, appendTimelineNames);
   if (!files.length) throw new Error("Le brouillon lié ne contient aucune timeline CapCut exploitable.");
@@ -940,6 +993,7 @@ export async function appendComparisonToCurrent({ comparison, draftId, projectTi
   const introMaterial = introMotionPath
     ? exactCapcutMaterial(original.materials.videos, introMotionPath, "intro motion")
     : null;
+  const projectSettings = { fps: original.fps ?? null, canvasConfig: clone(original.canvas_config) };
   const mediaFromMaterial = (material, fallbackPath) => ({
     path: mediaMaterialPath(material) || fallbackPath,
     duration: finiteNumber(material.duration) / 1_000_000,
@@ -954,6 +1008,12 @@ export async function appendComparisonToCurrent({ comparison, draftId, projectTi
     normalized = { ...normalized, timeline, targetDurationSeconds: timeline.at(-1)?.endSeconds || normalized.targetDurationSeconds };
   }
   const settings = normalized.capcutSettings || {};
+  const formatIntent = {
+    planProfile: { width: normalized.width ?? null, height: normalized.height ?? null, frameRate: normalized.frameRate ?? null },
+    legacyCapCutProfile: { width: settings.width ?? null, height: settings.height ?? null, frameRate: settings.frameRate ?? null },
+    linkedDraft: projectSettings,
+    linkedDraftProfileApplied: false,
+  };
   const existingTracks = Array.isArray(original.tracks) ? original.tracks : [];
   const baseIndex = appendTrackIndex(existingTracks);
   const offsetUs = maxTimelineEnd(original);
@@ -1041,6 +1101,9 @@ export async function appendComparisonToCurrent({ comparison, draftId, projectTi
   next.update_time = Math.floor(Date.now() / 1000);
   next.materials.texts = [...(Array.isArray(next.materials.texts) ? next.materials.texts : []), ...textMaterials];
   next.materials.material_animations = [...(Array.isArray(next.materials.material_animations) ? next.materials.material_animations : []), ...textAnimations];
+  const projectSettingsPreserved = next.fps === projectSettings.fps
+    && JSON.stringify(next.canvas_config) === JSON.stringify(projectSettings.canvasConfig);
+  if (!projectSettingsPreserved) throw new Error("Le plan modifierait la cadence ou le canevas global du brouillon CapCut; l’ajout est bloqué.");
   const metadataPath = path.join(projectPath, "draft_meta_info.json");
   const bizPath = path.join(projectPath, "draft_biz_config.json");
   const settingsPath = path.join(projectPath, "draft_settings");
@@ -1054,7 +1117,16 @@ export async function appendComparisonToCurrent({ comparison, draftId, projectTi
       source: { draftId, name: projectTitle, projectPath },
       target: { draftId, name: projectTitle, projectPath },
       inserted: { tracks: appendedTracks.map((track) => track.name), startSeconds: offsetUs / 1_000_000, durationSeconds: planDurationUs / 1_000_000 },
-      audit: { sameDraft: true, exactTitle: true, existingTracksPreserved: true, existingVideoMaterialsPreserved: true, mirrorsInSync: true, importedMediaCount: 0 },
+      draftSettings: projectSettings,
+      formatIntent,
+      sourceBindings: {
+        a: { sourceId: normalized.sourceA.sourceId, projectId, sha256: sourceFingerprints[0].sha256, materialId: sourceAMaterial.id, path: sourceAPath },
+        b: { sourceId: normalized.sourceB.sourceId, projectId, sha256: sourceFingerprints[1].sha256, materialId: sourceBMaterial.id, path: sourceBPath },
+        audio: audioMaterialMatch ? { sha256: audioFingerprint.sha256, materialId: audioMaterialMatch.id, path: audioPath } : null,
+        intro: introMaterial ? { sha256: introFingerprint.sha256, materialId: introMaterial.id, path: introMotionPath } : null,
+      },
+      appliedSettings: { sourceAudioMuted: settings.sourceAudioMuted !== false, addTextOverlays: settings.addTextOverlays !== false, canvasAndFrameRate: "preserved" },
+      audit: { sameDraft: true, exactTitle: true, existingTracksPreserved: true, existingVideoMaterialsPreserved: true, mirrorsInSync: true, projectSettingsPreserved: true, importedMediaCount: 0 },
       sourceMaterials: { a: sourceAMaterial.id, b: sourceBMaterial.id, audio: audioMaterialMatch?.id || "", intro: introMaterial?.id || "" },
       timelineId: String(original.id || ""),
     };
@@ -1065,10 +1137,12 @@ export async function appendComparisonToCurrent({ comparison, draftId, projectTi
       const current = await readFile(item.file);
       if (createHash("sha256").update(current).digest("hex") !== item.sha256) throw new Error("La timeline CapCut a changé après la sauvegarde; l’insertion a été annulée.");
     }
+    await verifyAllSourceFingerprints();
     for (const item of timelineSnapshots) await writeJsonAtomic(item.file, next);
     const latestMetadata = await readJson(metadataPath);
     if (latestMetadata) await writeJsonAtomic(metadataPath, { ...latestMetadata, tm_duration: next.duration, tm_draft_modified: Date.now() * 1000 });
     await appendComparisonCompanionMetadata(projectPath, original.id, appendedTracks);
+    await verifyAllSourceFingerprints();
     const capcutAfter = capcutStatus();
     if (capcutAfter.detectable === false) throw new Error(`Impossible de reconfirmer que CapCut est fermé : ${capcutAfter.detectionError || "détection du processus indisponible"}.`);
     if (capcutAfter.open) throw new Error("CapCut a été ouvert pendant l’insertion.");
@@ -1081,8 +1155,10 @@ export async function appendComparisonToCurrent({ comparison, draftId, projectTi
     const writtenHashes = await Promise.all(timelineSnapshots.map(async ({ file }) => createHash("sha256").update(await readFile(file)).digest("hex")));
     const verified = await readJson(timelineSnapshots[0].file);
     const existingTracksPreserved = JSON.stringify(verified.tracks.slice(0, existingTracks.length)) === JSON.stringify(existingTracks);
+    const writtenProjectSettingsPreserved = verified.fps === projectSettings.fps
+      && JSON.stringify(verified.canvas_config) === JSON.stringify(projectSettings.canvasConfig);
     const appendedNames = appendedTracks.map((track) => track.name);
-    if (new Set(writtenHashes).size !== 1 || !existingTracksPreserved || JSON.stringify(verified.materials.videos) !== JSON.stringify(original.materials.videos)
+    if (new Set(writtenHashes).size !== 1 || !existingTracksPreserved || !writtenProjectSettingsPreserved || JSON.stringify(verified.materials.videos) !== JSON.stringify(original.materials.videos)
       || appendedNames.some((name) => !verified.tracks.some((track, index) => index >= existingTracks.length && track.name === name))) {
       throw new Error("Les pistes existantes, médias vidéo ou miroirs n’ont pas passé l’audit d’insertion.");
     }
@@ -1092,7 +1168,16 @@ export async function appendComparisonToCurrent({ comparison, draftId, projectTi
       target: { draftId, name: projectTitle, projectPath },
       transaction,
       inserted: { tracks: appendedNames, startSeconds: offsetUs / 1_000_000, durationSeconds: planDurationUs / 1_000_000 },
-      audit: { sameDraft: true, exactTitle: true, existingTracksPreserved, existingVideoMaterialsPreserved: true, mirrorsInSync: new Set(writtenHashes).size === 1, importedMediaCount: 0 },
+      draftSettings: projectSettings,
+      formatIntent,
+      sourceBindings: {
+        a: { sourceId: normalized.sourceA.sourceId, projectId, sha256: sourceFingerprints[0].sha256, materialId: sourceAMaterial.id, path: sourceAPath },
+        b: { sourceId: normalized.sourceB.sourceId, projectId, sha256: sourceFingerprints[1].sha256, materialId: sourceBMaterial.id, path: sourceBPath },
+        audio: audioMaterialMatch ? { sha256: audioFingerprint.sha256, materialId: audioMaterialMatch.id, path: audioPath } : null,
+        intro: introMaterial ? { sha256: introFingerprint.sha256, materialId: introMaterial.id, path: introMotionPath } : null,
+      },
+      appliedSettings: { sourceAudioMuted: settings.sourceAudioMuted !== false, addTextOverlays: settings.addTextOverlays !== false, canvasAndFrameRate: "preserved" },
+      audit: { sameDraft: true, exactTitle: true, existingTracksPreserved, existingVideoMaterialsPreserved: true, mirrorsInSync: new Set(writtenHashes).size === 1, projectSettingsPreserved: writtenProjectSettingsPreserved, importedMediaCount: 0 },
     };
   } catch (error) {
     try { await rollbackCapcutAppendTransaction(dataRoot, transaction); }

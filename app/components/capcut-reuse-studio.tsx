@@ -51,6 +51,10 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
   const [draftId, setDraftId] = useState(initialDraftId || linkedDraftId);
   const [conversionResult, setConversionResult] = useState<CapCutCaptionConversionResult | null>(null);
   const [copiedTrackId, setCopiedTrackId] = useState(false);
+  const [copiedReport, setCopiedReport] = useState(false);
+  const [downloadedReport, setDownloadedReport] = useState(false);
+  const [persistenceError, setPersistenceError] = useState("");
+  const [recoveryError, setRecoveryError] = useState("");
   const { data: inventory, isFetching: inventoryLoading, error: inventoryError, refetch: refreshInventory } = useCapcutProjectsQuery();
   const isDraftLocked = Boolean(lockedDraftId);
   // A CapCut tool must never silently target the first local draft. In the
@@ -79,6 +83,10 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
     setDraftId(nextDraftId);
     setConversionResult(null);
     setCopiedTrackId(false);
+    setCopiedReport(false);
+    setDownloadedReport(false);
+    setPersistenceError("");
+    setRecoveryError("");
     if (!isDraftLocked) onDraftChange?.(nextDraftId);
   }
 
@@ -86,6 +94,10 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
     if (!activeDraftId || (!automaticCaptions.length && !standardTrackNeedsRepair)) return;
     setConversionResult(null);
     setCopiedTrackId(false);
+    setCopiedReport(false);
+    setDownloadedReport(false);
+    setPersistenceError("");
+    setRecoveryError("");
     const operation = createToolRun(
       "reuse",
       { projectId, draftId: activeDraftId },
@@ -110,34 +122,85 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
           artifactId: operation.operationId + "-result",
         }).unwrap();
         dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { draftId: activeDraftId, persisted: true }, updatedAt: new Date().toISOString() }));
-      } catch {
-        dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { draftId: activeDraftId, persisted: false }, nextAction: "Télécharger ou noter le résultat avant de fermer.", updatedAt: new Date().toISOString() }));
+      } catch (error) {
+        const persistenceError = `La conversion CapCut a réussi, mais l’enregistrement du rapport a échoué : ${requestError(error, "le registre local des résultats est indisponible.")}`;
+        setPersistenceError(persistenceError);
+        dispatch(toolRunUpserted({ ...operation, status: "completed", proof: { draftId: activeDraftId, persisted: false }, error: persistenceError, nextAction: "Copie ou télécharge le rapport JSON affiché avant de quitter, puis conserve-le jusqu’au rétablissement du registre local.", updatedAt: new Date().toISOString() }));
       }
       await Promise.all([refreshReport(), refreshConversionPreflight()]);
-    } catch {
+    } catch (error) {
       // The mutation error is rendered below with the exact local-service message.
-      dispatch(toolRunUpserted({ ...operation, status: "failed", error: "La conversion des légendes CapCut a échoué.", updatedAt: new Date().toISOString() }));
+      const conversionFailure = requestError(error, "La conversion des légendes CapCut a échoué.");
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: conversionFailure, updatedAt: new Date().toISOString() }));
     }
   }
 
   async function copyCreatedTrackId() {
-    if (!conversionResult?.track.id || typeof navigator === "undefined" || !navigator.clipboard) return;
+    if (!conversionResult?.track.id) return;
+    if (typeof navigator === "undefined" || !navigator.clipboard) {
+      setRecoveryError("Le presse-papiers n’est pas accessible. Copie l’identifiant affiché dans le résultat ou télécharge le rapport JSON.");
+      return;
+    }
     try {
       await navigator.clipboard.writeText(conversionResult.track.id);
       setCopiedTrackId(true);
+      setRecoveryError("");
       window.setTimeout(() => setCopiedTrackId(false), 1800);
     } catch {
       setCopiedTrackId(false);
+      setRecoveryError("La copie de l’identifiant a échoué. Tu peux le sélectionner dans le résultat ou télécharger le rapport JSON.");
     }
   }
 
-  const visibleError = inventoryError
-    ? requestError(inventoryError, "La bibliothèque CapCut locale est indisponible.")
-    : reportError
-      ? requestError(reportError, "Le pré-contrôle des légendes a échoué.")
-      : conversionError
-        ? requestError(conversionError, "La conversion des légendes CapCut a échoué.")
-        : "";
+  async function copyConversionReport() {
+    if (!conversionResult) return;
+    if (typeof navigator === "undefined" || !navigator.clipboard) {
+      setRecoveryError("Le presse-papiers n’est pas accessible. Télécharge le rapport JSON depuis le bouton voisin.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(conversionResult, null, 2));
+      setCopiedReport(true);
+      setRecoveryError("");
+      window.setTimeout(() => setCopiedReport(false), 1800);
+    } catch {
+      setCopiedReport(false);
+      setRecoveryError("La copie du rapport JSON a échoué. Télécharge le rapport JSON depuis le bouton voisin.");
+    }
+  }
+
+  function downloadConversionReport() {
+    if (!conversionResult) return;
+    if (typeof document === "undefined" || typeof URL === "undefined" || typeof window === "undefined") {
+      setRecoveryError("Le téléchargement n’est pas disponible dans cet environnement.");
+      return;
+    }
+    let blobUrl = "";
+    try {
+      const contents = JSON.stringify(conversionResult, null, 2);
+      blobUrl = URL.createObjectURL(new Blob([contents], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = `conversion-legendes-${conversionResult.target.draftId}.json`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 0);
+      setDownloadedReport(true);
+      setRecoveryError("");
+      window.setTimeout(() => setDownloadedReport(false), 1800);
+    } catch {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      setDownloadedReport(false);
+      setRecoveryError("Le téléchargement du rapport JSON a échoué. Réessaie ou utilise la copie du rapport.");
+    }
+  }
+
+  const visibleErrors = [
+    inventoryError ? requestError(inventoryError, "La bibliothèque CapCut locale est indisponible.") : "",
+    reportError ? requestError(reportError, "Le pré-contrôle des légendes a échoué.") : "",
+    conversionError ? requestError(conversionError, "La conversion des légendes CapCut a échoué.") : "",
+    persistenceError,
+    recoveryError,
+  ].filter(Boolean);
   const content = (
     <div className="capcut-reuse-studio">
       <header className="capcut-reuse-hero">
@@ -221,12 +284,14 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
         </div>
         <div className="capcut-reuse-result-actions">
           <button type="button" onClick={() => void copyCreatedTrackId()}>{copiedTrackId ? "Identifiant copié ✓" : "Copier l’identifiant de la piste"}</button>
+          <button type="button" onClick={() => void copyConversionReport()}>{copiedReport ? "Rapport JSON copié ✓" : "Copier le rapport JSON"}</button>
+          <button type="button" onClick={downloadConversionReport}>{downloadedReport ? "Téléchargement lancé ✓" : "Télécharger le rapport JSON"}</button>
           <button type="button" onClick={() => void Promise.all([refreshReport(), refreshConversionPreflight()])}>{conversionPreflight?.existingTrackId === conversionResult.track.id ? "Piste vérifiée ✓" : "Vérifier la piste"}</button>
         </div>
         <p className="capcut-reuse-result-audit">Contrôle terminé · {conversionResult.conversion.timelineCount} miroir(s) contrôlé(s) · pistes existantes conservées · nouvelle piste : {conversionResult.track.segmentCount} segment(s) · vérification de piste : {conversionPreflight?.existingTrackId === conversionResult.track.id ? "confirmée" : "à relancer"} · champs ajoutés/modifiés : <code>{conversionResult.conversion.audit.changedFields.join(", ")}</code>.</p>
       </section> : null}
 
-      {visibleError ? <p className="capcut-reuse-error" role="alert">{visibleError}</p> : null}
+      {visibleErrors.map((error, index) => <p className="capcut-reuse-error" role="alert" key={`reuse-error-${index}`}>{error}</p>)}
     </div>
   );
   return embedded ? content : <main className="capcut-reuse-page">{content}</main>;

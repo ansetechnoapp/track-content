@@ -171,6 +171,11 @@ function publicRun(run) {
       engine: run.transcription.engine,
       warnings: run.transcription.warnings,
     } : null,
+    approval: run.approval ? {
+      variantProfile: run.approval.variantProfile || null,
+      audioApproved: Boolean(run.approval.audioApproved),
+      transcriptionApproved: Boolean(run.approval.transcriptionApproved),
+    } : null,
     capcut: run.capcut ? { ...run.capcut, rollbackFile: run.capcut.rollback ? "backup.json" : null } : null,
     error: run.error,
   };

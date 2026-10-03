@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
-import { appendComparisonToCurrent } from "./capcut-comparison-service.mjs";
+import { appendComparisonToCurrent, openCapcutDraftExact } from "./capcut-comparison-service.mjs";
 import { capcutRunning } from "./capcut-control-service.mjs";
 import { commitCapcutAppendTransaction, rollbackCapcutAppendTransaction } from "./capcut-append-transaction-service.mjs";
 import { getResourceSchedulerStatus } from "./resource-scheduler.mjs";
@@ -13,6 +13,35 @@ import { desktopDataRoot, verifyNativeProjectLink } from "./capcut-frame-animati
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const MAX_MANIFEST_BYTES = 8 * 1024 * 1024;
 const REQUIRED_WRITE_RESOURCES = { memoryMiB: 768, cpuThreads: 1, locks: ["capcut-write"] };
+
+function comparablePath(value) {
+  const raw = String(value || "").trim();
+  return raw ? path.resolve(raw).replaceAll("\\", "/").replace(/\/+$/u, "").toLowerCase() : "";
+}
+
+function verifySourceProjectBinding(database, projectId, revision, source, role) {
+  if (source?.projectId !== projectId) throw new Error(`La source ${role} n’est pas liée au projectId actif.`);
+  const registryId = String(source?.mediaRegistryId || "").trim();
+  if (!registryId) return;
+  const row = database.prepare("SELECT content_json FROM project_revisions WHERE project_id=? AND revision=?").get(projectId, revision);
+  if (!row) throw new Error("La révision active du projet ne permet pas de vérifier le registre média.");
+  let content;
+  try { content = JSON.parse(row.content_json); } catch { throw new Error("Le registre média de la révision active est illisible."); }
+  const catalogMatch = (Array.isArray(content?.media) ? content.media : [])
+    .find((item) => item?.mediaId === registryId);
+  let registeredKind = catalogMatch?.kind || "";
+  let registeredPath = catalogMatch?.sourceRef || "";
+  if (!catalogMatch && registryId.startsWith("desktop-asset:")) {
+    const assetId = registryId.slice("desktop-asset:".length);
+    const asset = database.prepare("SELECT kind,storage_ref FROM media_assets WHERE project_id=? AND asset_id=?").get(projectId, assetId);
+    if (asset) { registeredKind = asset.kind; registeredPath = asset.storage_ref; }
+  }
+  if (!registeredKind) throw new Error(`L’asset ${registryId} de la source ${role} n’existe pas dans le registre de ce projectId.`);
+  if (registeredKind !== "video") throw new Error(`L’asset du registre choisi pour la source ${role} n’est pas une vidéo.`);
+  if (!registeredPath || comparablePath(registeredPath) !== comparablePath(source.localPath)) {
+    throw new Error(`Le chemin de la source ${role} ne correspond plus à l’asset exact du registre média du projet.`);
+  }
+}
 
 export function parseArgs(argv) {
   const allowed = new Set(["action", "project-id", "draft-id", "project-title", "request-path", "track-title"]);
@@ -72,6 +101,8 @@ async function readSavedManifest(dataRoot, projectId, projectTitle, requestPath)
     if (!Number.isInteger(metadata.expectedRevision) || metadata.expectedRevision !== row.current_revision) {
       throw new Error("Le manifeste Comparaison ne correspond plus à la révision courante du projet; réexporte le plan.");
     }
+    verifySourceProjectBinding(database, projectId, row.current_revision, manifest.comparison.sourceA, "A");
+    verifySourceProjectBinding(database, projectId, row.current_revision, manifest.comparison.sourceB, "B");
   } finally { database.close(); }
   return { candidate, manifest, sha256: sha256(bytes), sizeBytes: bytes.length };
 }
@@ -143,8 +174,8 @@ export async function runComparisonAppend(argv = process.argv.slice(2), env = pr
     projectTitle: context.title,
     manifestPath: saved.candidate,
     manifestSha256: saved.sha256,
-    sourceA: { fileName: saved.manifest.comparison.sourceA?.fileName || "", path: saved.manifest.comparison.sourceA?.localPath || "" },
-    sourceB: { fileName: saved.manifest.comparison.sourceB?.fileName || "", path: saved.manifest.comparison.sourceB?.localPath || "" },
+    sourceA: { sourceId: saved.manifest.comparison.sourceA?.sourceId || "", projectId: saved.manifest.comparison.sourceA?.projectId || "", sha256: saved.manifest.comparison.sourceA?.sha256 || "", fileName: saved.manifest.comparison.sourceA?.fileName || "", desktopPath: saved.manifest.comparison.sourceA?.localPath || "", capcutMaterialId: null },
+    sourceB: { sourceId: saved.manifest.comparison.sourceB?.sourceId || "", projectId: saved.manifest.comparison.sourceB?.projectId || "", sha256: saved.manifest.comparison.sourceB?.sha256 || "", fileName: saved.manifest.comparison.sourceB?.fileName || "", desktopPath: saved.manifest.comparison.sourceB?.localPath || "", capcutMaterialId: null },
     policy: "Réutilise uniquement les médias vidéo déjà présents dans le brouillon CapCut lié; aucune piste existante ni aucun média vidéo ne sera remplacé.",
     resources,
     blockers,
@@ -154,6 +185,7 @@ export async function runComparisonAppend(argv = process.argv.slice(2), env = pr
       try {
         resultBase.append = await appendComparisonToCurrent({
           comparison: saved.manifest.comparison,
+          projectId: context.projectId,
           draftId: context.draftId,
           projectTitle: context.title,
           dataRoot,
@@ -162,6 +194,11 @@ export async function runComparisonAppend(argv = process.argv.slice(2), env = pr
           capcutStatus,
           appendAuthorization: () => verifyNativeProjectLink({ dataRoot, projectId: context.projectId, draftId: context.draftId, projectTitle: context.title }),
         });
+        resultBase.sourceA.capcutMaterialId = resultBase.append.sourceBindings.a.materialId;
+        resultBase.sourceB.capcutMaterialId = resultBase.append.sourceBindings.b.materialId;
+        resultBase.currentDraftSettings = resultBase.append.draftSettings;
+        resultBase.formatIntent = resultBase.append.formatIntent;
+        resultBase.appliedSettings = resultBase.append.appliedSettings;
       } catch (error) {
         blockers.push(error instanceof Error ? error.message : String(error));
         resultBase.status = "blocked";
@@ -177,6 +214,7 @@ export async function runComparisonAppend(argv = process.argv.slice(2), env = pr
   try {
     append = await appendComparisonToCurrent({
       comparison: saved.manifest.comparison,
+      projectId: context.projectId,
       draftId: context.draftId,
       projectTitle: context.title,
       dataRoot,
@@ -187,13 +225,13 @@ export async function runComparisonAppend(argv = process.argv.slice(2), env = pr
     const audit = append.audit || {};
     if (append.safeAppend !== true || append.target?.draftId !== context.draftId || append.target?.name !== context.title
       || audit.sameDraft !== true || audit.exactTitle !== true || audit.existingTracksPreserved !== true
-      || audit.existingVideoMaterialsPreserved !== true || audit.mirrorsInSync !== true || audit.importedMediaCount !== 0) {
+      || audit.existingVideoMaterialsPreserved !== true || audit.mirrorsInSync !== true || audit.projectSettingsPreserved !== true || audit.importedMediaCount !== 0) {
       throw new Error("L’ajout CapCut n’a pas passé les contrôles d’identité, de préservation des pistes et des miroirs.");
     }
     const receipt = {
       format: "track-content-comparison-capcut-insert",
       schemaVersion: 1,
-      status: "completed",
+      status: "pending-commit",
       projectId: context.projectId,
       draftId: context.draftId,
       projectTitle: context.title,
@@ -201,8 +239,29 @@ export async function runComparisonAppend(argv = process.argv.slice(2), env = pr
       manifestSha256: saved.sha256,
       result: { ...append, transaction: undefined },
     };
+    receipt.capcutLaunch = { requested: saved.manifest.comparison.capcutSettings?.openAfterCreate === true, status: saved.manifest.comparison.capcutSettings?.openAfterCreate === true ? "pending-commit" : "not-requested" };
     receipt.artifacts = [await writeArtifact(dataRoot, context.projectId, receipt, `Pistes Comparaison · ${context.title}`)];
     await commitCapcutAppendTransaction(dataRoot, append.transaction);
+    receipt.status = "completed";
+    if (receipt.capcutLaunch.requested) {
+      try {
+        verifyNativeProjectLink({ dataRoot, projectId: context.projectId, draftId: context.draftId, projectTitle: context.title });
+        const currentCapcut = capcutStatus();
+        if (currentCapcut.detectable === false || currentCapcut.open) {
+          receipt.capcutLaunch = { requested: true, launched: false, status: "skipped", reason: currentCapcut.open ? "CapCut est déjà ouvert." : "L’état de CapCut ne peut pas être confirmé." };
+        } else {
+          const launch = await (dependencies.openCapcutDraftExact || openCapcutDraftExact)({ draftId: context.draftId, projectTitle: context.title });
+          receipt.capcutLaunch = { requested: true, ...launch, status: launch.launched ? "launched" : "unavailable" };
+        }
+      } catch (launchError) {
+        receipt.capcutLaunch = { requested: true, launched: false, status: "failed", reason: launchError instanceof Error ? launchError.message : String(launchError) };
+      }
+    }
+    try {
+      receipt.artifacts.push(await writeArtifact(dataRoot, context.projectId, receipt, `Résultat Comparaison CapCut · ${context.title}`));
+    } catch (reportError) {
+      receipt.reportWarning = `L’ajout est terminé, mais le reçu final n’a pas pu être enregistré : ${reportError instanceof Error ? reportError.message : String(reportError)}`;
+    }
     return receipt;
   } catch (error) {
     if (append?.transaction) await rollbackCapcutAppendTransaction(dataRoot, append.transaction).catch((restoreError) => {

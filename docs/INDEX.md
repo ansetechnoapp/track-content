@@ -16,6 +16,7 @@ Track Content sert d’abord à préparer, produire et contrôler du contenu. Le
 | Vérifier les capacités et l’inventaire de la machine | [`../OUTILS_VIDEO_OPEN_SOURCE.md`](../OUTILS_VIDEO_OPEN_SOURCE.md) |
 | Comprendre les contrats de données de production | [`PRODUCTION_COMMUNE.md`](PRODUCTION_COMMUNE.md) |
 | Consulter la proposition du logiciel de production natif | [`../project/espace-editorial/00_PILOTAGE/Inbox/proposition-logiciel-production-natif.md`](../project/espace-editorial/00_PILOTAGE/Inbox/proposition-logiciel-production-natif.md) |
+| Analyser l’interface native et préparer les maquettes UI/UX | [`../native/track-content-desktop/docs/interface-ui-ux-reference.md`](../native/track-content-desktop/docs/interface-ui-ux-reference.md) |
 | Retrouver les anciens documents et captures | [`archive/README.md`](archive/README.md) |
 | Reprendre une note de travail non triée | [`backlog/README.md`](backlog/README.md) |
 | Retrouver les archives ou sondes techniques déplacées hors de la racine | [`../artifacts/README.md`](../artifacts/README.md) |

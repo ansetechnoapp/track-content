@@ -84,6 +84,25 @@ function publicRun(run) {
   };
 }
 
+export function scriptDesktopApprovalEnvironment(script, approval, projectId) {
+  const environment = {
+    TRACK_AGENT_DESKTOP_APPROVAL_ID: "",
+    TRACK_AGENT_DESKTOP_APPROVED_SCRIPT_ID: "",
+    TRACK_AGENT_DESKTOP_APPROVED_PROJECT_ID: "",
+    TRACK_AGENT_DESKTOP_APPROVED_AT: "",
+  };
+  const approvalId = typeof approval?.approvalId === "string" ? approval.approvalId.trim() : "";
+  if (script?.desktopApprovalOnly !== true || !approvalId
+    || approval.scriptId !== script.id || approval.projectId !== projectId) return environment;
+  environment.TRACK_AGENT_DESKTOP_APPROVAL_ID = approval.approvalId;
+  environment.TRACK_AGENT_DESKTOP_APPROVED_SCRIPT_ID = script.id;
+  environment.TRACK_AGENT_DESKTOP_APPROVED_PROJECT_ID = projectId;
+  if (["capcut.visual-variation-watch-start", "capcut.visual-variation-watch-stop"].includes(script.id)) {
+    environment.TRACK_AGENT_DESKTOP_APPROVED_AT = typeof approval.approvedAt === "string" ? approval.approvedAt : "";
+  }
+  return environment;
+}
+
 async function persistRun(run, owner) {
   const directory = scopeFolder(owner, run.projectId);
   await mkdir(directory, { recursive: true });
@@ -176,11 +195,7 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
       TRACK_AGENT_SCRIPT_RUN_ID: run.runId,
       TRACK_AGENT_SCRIPT_PROJECT_ID: run.projectId,
       TRACK_AGENT_SCRIPT_ID: run.scriptId,
-      ...(script.desktopApprovalOnly === true && run.humanApproval ? {
-        TRACK_AGENT_DESKTOP_APPROVAL_ID: run.humanApproval.approvalId,
-        TRACK_AGENT_DESKTOP_APPROVED_SCRIPT_ID: run.humanApproval.scriptId,
-        TRACK_AGENT_DESKTOP_APPROVED_PROJECT_ID: run.humanApproval.projectId,
-      } : {}),
+      ...scriptDesktopApprovalEnvironment(script, run.humanApproval, run.projectId),
       ...(script.registerProjectArtifacts ? {
         TRACK_AGENT_ARTIFACT_OWNER: owner,
         TRACK_AGENT_ARTIFACT_PROJECT_ID: run.projectId,

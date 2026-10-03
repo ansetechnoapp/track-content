@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "track-content://schemas/agent-task-accepted.v1",
+  "title": "Track Content Desktop accepted agent task response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "accepted", "run_id", "task_id", "project_id", "plan_status", "progress", "next_action"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "accepted": { "const": true },
+    "run_id": { "type": "string", "format": "uuid" },
+    "task_id": { "type": "string" },
+    "project_id": { "type": "string", "minLength": 1 },
+    "plan_status": { "type": "string" },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["completed", "total", "pending_agent_tasks", "pending_human_reviews"],
+      "properties": {
+        "completed": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "pending_agent_tasks": { "type": "integer", "minimum": 0 },
+        "pending_human_reviews": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "next_action": { "enum": ["complete", "human_review", "agent_or_local_checks"] }
+  }
+}

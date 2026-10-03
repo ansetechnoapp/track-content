@@ -7,6 +7,7 @@
   "required": [
     "schema_version",
     "recipe_id",
+    "project_id",
     "project_title",
     "brief"
   ],
@@ -21,6 +22,11 @@
     "project_title": {
       "type": "string",
       "minLength": 1
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Identifiant stable du projet Desktop. Obligatoire pour valider ou créer un plan; les anciennes requêtes sans ID doivent être mises à jour avant usage."
     },
     "brief": {
       "type": "string",

@@ -1,5 +1,91 @@
 use eframe::egui;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Density {
+    Compact,
+    #[default]
+    Standard,
+}
+
+impl Density {
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("compact") => Self::Compact,
+            _ => Self::Standard,
+        }
+    }
+
+    pub fn setting_value(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Standard => "standard",
+        }
+    }
+}
+
+pub fn configure(ctx: &egui::Context, density: Density) {
+    let accent = egui::Color32::from_rgb(37, 99, 235);
+    let text = egui::Color32::from_rgb(17, 24, 39);
+    let muted = egui::Color32::from_rgb(75, 85, 99);
+    let border = egui::Color32::from_rgb(226, 232, 240);
+    let surface = egui::Color32::WHITE;
+    let canvas = egui::Color32::from_rgb(245, 247, 250);
+    let mut visuals = egui::Visuals::light();
+    visuals.panel_fill = canvas;
+    visuals.window_fill = surface;
+    visuals.extreme_bg_color = surface;
+    visuals.faint_bg_color = egui::Color32::from_rgb(248, 250, 252);
+    visuals.hyperlink_color = accent;
+    visuals.selection.bg_fill = egui::Color32::from_rgb(219, 234, 254);
+    visuals.selection.stroke = egui::Stroke::new(1.0, accent);
+    visuals.widgets.noninteractive.bg_fill = surface;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, border);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, muted);
+    visuals.widgets.inactive.bg_fill = surface;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, border);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, text);
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(239, 246, 255);
+    visuals.widgets.hovered.bg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(191, 219, 254));
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, text);
+    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(219, 234, 254);
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, accent);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, text);
+    ctx.set_visuals(visuals);
+    ctx.style_mut(|style| {
+        let (item_spacing, button_padding, interact_size) = match density {
+            Density::Compact => (
+                egui::vec2(6.0, 5.0),
+                egui::vec2(8.0, 4.0),
+                egui::vec2(22.0, 24.0),
+            ),
+            Density::Standard => (
+                egui::vec2(9.0, 9.0),
+                egui::vec2(10.0, 6.0),
+                egui::vec2(24.0, 28.0),
+            ),
+        };
+        style.spacing.item_spacing = item_spacing;
+        style.spacing.button_padding = button_padding;
+        style.spacing.interact_size = interact_size;
+    });
+}
+
+pub fn surface_card<R>(
+    ui: &mut egui::Ui,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    egui::Frame::new()
+        .fill(egui::Color32::WHITE)
+        .stroke(egui::Stroke::new(
+            1.0,
+            egui::Color32::from_rgb(226, 232, 240),
+        ))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(16))
+        .show(ui, contents)
+}
+
 fn colors(dark: bool) -> [egui::Color32; 3] {
     if dark {
         [
@@ -41,6 +127,31 @@ pub fn media_preview<R>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn density_setting_accepts_known_values_and_defaults_safely() {
+        assert_eq!(Density::from_setting(Some("compact")), Density::Compact);
+        assert_eq!(Density::from_setting(Some("standard")), Density::Standard);
+        assert_eq!(
+            Density::from_setting(Some("future-value")),
+            Density::Standard
+        );
+        assert_eq!(Density::from_setting(None), Density::Standard);
+        assert_eq!(Density::Compact.setting_value(), "compact");
+    }
+
+    #[test]
+    fn density_configures_global_spacing() {
+        let context = egui::Context::default();
+        configure(&context, Density::Compact);
+        let compact = context.style();
+        assert_eq!(compact.spacing.item_spacing, egui::vec2(6.0, 5.0));
+        assert_eq!(compact.spacing.button_padding, egui::vec2(8.0, 4.0));
+
+        configure(&context, Density::Standard);
+        let standard = context.style();
+        assert_eq!(standard.spacing.item_spacing, egui::vec2(9.0, 9.0));
+    }
 
     fn luminance(color: egui::Color32) -> f64 {
         let linear = |byte: u8| {

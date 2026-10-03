@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "track-content://schemas/agent-cli-error.v1",
+  "title": "Track Content Desktop agent CLI error response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "ok", "command", "error"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "ok": { "const": false },
+    "command": { "type": ["string", "null"] },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "retryable"],
+      "properties": {
+        "code": { "enum": ["command_failed", "task_claimed", "invalid_task_claim"] },
+        "message": { "type": "string", "minLength": 1 },
+        "retryable": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "null", "description": "Null when the command cannot classify retryability reliably." }
+          ]
+        }
+      }
+    }
+  }
+}
