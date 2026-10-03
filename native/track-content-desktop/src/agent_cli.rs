@@ -178,6 +178,12 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, action, project_id] if command == "agent" && action == "context" => {
             print_agent_context(Some(project_id))
         }
+        [command, action] if command == "agent" && action == "capabilities" => {
+            print_agent_capabilities(None)
+        }
+        [command, action, module_id] if command == "agent" && action == "capabilities" => {
+            print_agent_capabilities(Some(module_id))
+        }
         [command, action] if command == "projects" && action == "list" => {
             list_native_projects(0, 25)
         }
@@ -1885,6 +1891,85 @@ fn print_agent_context(project_id: Option<&String>) -> Result<(), String> {
     }))
 }
 
+fn print_agent_capabilities(module_id: Option<&str>) -> Result<(), String> {
+    let capabilities = match module_id {
+        Some(module_id) => {
+            let module = crate::tool_catalog::find_module(module_id)
+                .ok_or_else(|| format!("Module inconnu dans le catalogue natif : {module_id}."))?;
+            json!({
+                "id": module.id,
+                "title": module.title,
+                "requires_project": module.requires_project,
+                "source_route": module.source_route,
+                "execution_status": crate::tool_catalog::execution_status(module.id),
+                "native_status": module.native_status,
+                "available_native_command_count": crate::tool_catalog::available_native_commands(module.id).len(),
+                "available_script_count": crate::tool_catalog::available_script_ids(module.id).len(),
+                "available_native_commands": crate::tool_catalog::available_native_commands(module.id),
+                "available_script_ids": crate::tool_catalog::available_script_ids(module.id),
+                "source_inventory": {
+                    "scope": "web_module_descriptions_not_native_execution_map",
+                    "preflight": module.preflight,
+                    "actions": module.actions,
+                    "outputs": module.outputs,
+                },
+            })
+        }
+        None => json!(crate::tool_catalog::MODULES.iter().map(|module| json!({
+            "id": module.id,
+            "title": module.title,
+            "requires_project": module.requires_project,
+            "execution_status": crate::tool_catalog::execution_status(module.id),
+            "available_native_command_count": crate::tool_catalog::available_native_commands(module.id).len(),
+            "available_script_count": crate::tool_catalog::available_script_ids(module.id).len(),
+        })).collect::<Vec<_>>()),
+    };
+
+    let scope = if module_id.is_some() {
+        "module"
+    } else {
+        "catalog"
+    };
+    let response = if module_id.is_some() {
+        json!({
+            "schema_version": 1,
+            "protocol": "track-content-agent-capabilities.v1",
+            "scope": scope,
+            "schema_path": "native/track-content-desktop/schemas/agent-capabilities.v1.schema.json",
+            "policies": agent_capabilities_policies(),
+            "detail_command": "tool <module-id>",
+            "script_plan_command": "scripts plan <request.json>",
+            "script_commands": crate::tool_catalog::SCRIPT_COMMANDS,
+            "module": capabilities,
+        })
+    } else {
+        json!({
+            "schema_version": 1,
+            "protocol": "track-content-agent-capabilities.v1",
+            "scope": scope,
+            "schema_path": "native/track-content-desktop/schemas/agent-capabilities.v1.schema.json",
+            "policies": agent_capabilities_policies(),
+            "detail_command": "tool <module-id>",
+            "script_plan_command": "scripts plan <request.json>",
+            "script_commands": crate::tool_catalog::SCRIPT_COMMANDS,
+            "modules": capabilities,
+        })
+    };
+    print_json(&response)
+}
+
+fn agent_capabilities_policies() -> serde_json::Value {
+    json!({
+        "access": "local_same_windows_profile",
+        "remote_relay": false,
+        "project_scope": "explicit_project_id_required",
+        "protected_writes_and_renders": "explicit_desktop_receipt_required",
+        "script_approval": "per_request_scripts_plan",
+        "catalog_entries_prove_full_parity": false,
+        "status_scope": "declared_module_integration",
+    })
+}
+
 fn load_media_catalog_request(
     path: &str,
 ) -> Result<
@@ -3323,6 +3408,7 @@ fn print_help() {
         "Track Content native agent commands:\n\
          --compact <command>  (emit compact JSON for the command)\n\
          agent context [project-id]\n\
+         agent capabilities [module-id]\n\
          projects list\n\
          projects list <offset> <limit>\n\
          projects show <project-id>\n\

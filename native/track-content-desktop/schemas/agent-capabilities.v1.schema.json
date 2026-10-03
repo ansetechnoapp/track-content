@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "track-content://schemas/agent-capabilities.v1",
+  "title": "Track Content Desktop agent capabilities response",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "protocol", "scope", "schema_path", "policies", "detail_command", "script_plan_command", "script_commands", "modules"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "protocol": { "const": "track-content-agent-capabilities.v1" },
+        "scope": { "const": "catalog" },
+        "schema_path": { "const": "native/track-content-desktop/schemas/agent-capabilities.v1.schema.json" },
+        "policies": { "$ref": "#/$defs/policies" },
+        "detail_command": { "const": "tool <module-id>" },
+        "script_plan_command": { "const": "scripts plan <request.json>" },
+        "script_commands": { "$ref": "#/$defs/scriptCommands" },
+        "modules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/moduleSummary" }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "protocol", "scope", "schema_path", "policies", "detail_command", "script_plan_command", "script_commands", "module"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "protocol": { "const": "track-content-agent-capabilities.v1" },
+        "scope": { "const": "module" },
+        "schema_path": { "const": "native/track-content-desktop/schemas/agent-capabilities.v1.schema.json" },
+        "policies": { "$ref": "#/$defs/policies" },
+        "detail_command": { "const": "tool <module-id>" },
+        "script_plan_command": { "const": "scripts plan <request.json>" },
+        "script_commands": { "$ref": "#/$defs/scriptCommands" },
+        "module": { "$ref": "#/$defs/moduleDetail" }
+      }
+    }
+  ],
+  "$defs": {
+    "policies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "access",
+        "remote_relay",
+        "project_scope",
+        "protected_writes_and_renders",
+        "script_approval",
+        "catalog_entries_prove_full_parity",
+        "status_scope"
+      ],
+      "properties": {
+        "access": { "const": "local_same_windows_profile" },
+        "remote_relay": { "const": false },
+        "project_scope": { "const": "explicit_project_id_required" },
+        "protected_writes_and_renders": { "const": "explicit_desktop_receipt_required" },
+        "script_approval": { "const": "per_request_scripts_plan" },
+        "catalog_entries_prove_full_parity": { "const": false },
+        "status_scope": { "const": "declared_module_integration" }
+      }
+    },
+    "scriptCommands": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "scripts list",
+          "scripts history <project-id>",
+          "scripts plan <request.json>",
+          "scripts run <request.json>",
+          "scripts show <project-id> <run-id>",
+          "scripts cancel <project-id> <run-id>"
+        ]
+      }
+    },
+    "moduleSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "requires_project",
+        "execution_status",
+        "available_native_command_count",
+        "available_script_count"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "requires_project": { "type": "boolean" },
+        "execution_status": { "type": "string", "minLength": 1 },
+        "available_native_command_count": { "type": "integer", "minimum": 0 },
+        "available_script_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "moduleDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "requires_project",
+        "source_route",
+        "execution_status",
+        "native_status",
+        "available_native_command_count",
+        "available_script_count",
+        "available_native_commands",
+        "available_script_ids",
+        "source_inventory"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "requires_project": { "type": "boolean" },
+        "source_route": { "type": "string", "minLength": 1 },
+        "execution_status": { "type": "string", "minLength": 1 },
+        "native_status": { "type": "string", "minLength": 1 },
+        "available_native_command_count": { "type": "integer", "minimum": 0 },
+        "available_script_count": { "type": "integer", "minimum": 0 },
+        "available_native_commands": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "available_script_ids": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "source_inventory": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scope", "preflight", "actions", "outputs"],
+          "properties": {
+            "scope": { "const": "web_module_descriptions_not_native_execution_map" },
+            "preflight": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "actions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "outputs": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        }
+      }
+    }
+  }
+}

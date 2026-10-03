@@ -41,6 +41,18 @@ Une petite incohérence d’ergonomie se trouve dans le bootstrap : `agent conte
 4. Définir une vérification par agent client, exécutée seulement quand ce sera demandé : même compte/profil, découverte du binaire, appel compact, parsing JSON stdout/stderr, conservation des IDs et refus correct d’une action non disponible.
 5. Pour les gains de contexte, mesurer d’abord les tailles des réponses représentatives. Ne publier des chiffres de tokens qu’avec un tokenizer et un modèle identifiés; ne pas déduire ces chiffres du seul `--compact`.
 
+## Suivi des recommandations et mesure du binaire installé
+
+Le prototype source ajoute maintenant `agent capabilities [module-id]` et un schéma dédié pour compter les commandes natives et scripts recensés sans élargir `agent context.v1`. La réponse publie aussi des politiques structurées d’accès local, d’identifiant de projet, d’approbation et de portée des statuts. Les commandes et scripts restent des entrées d’inventaire; l’état d’exécution détaillé, les préconditions et sorties se lisent par `tool <module-id>`, tandis que `scripts plan` décide l’approbation d’une demande. Le guide et l’index rappellent les limites locales et n’annoncent aucun gain en tokens.
+
+J’ai mesuré les réponses JSON du binaire installé sous le profil Windows courant avec capture UTF-8 de stdout, sans enregistrer ni afficher les projets ou le contenu complet. L’exécutable installé, modifié le 2 octobre 2026 à 23:23 (+01:00), répond à `tools` avec 55 947 octets et 18 modules, et à `tool motion` avec 2 689 octets. Ce binaire ne reconnaît ni `--compact`, ni `agent context`; ces appels sortent avec le code 2 et ne produisent pas de réponse JSON. Il ne peut donc pas servir à mesurer la taille des nouvelles réponses ni la réduction d’octets de `--compact`.
+
+Ces nombres sont des octets UTF-8 du binaire installé, pas des tokens et pas une mesure du code source modifié. Une comparaison compacte valide exige un paquet construit depuis le nouveau code et les mêmes commandes exécutées sur ce paquet. Le build et le smoke restent requis avant d’annoncer la disponibilité de ce parcours dans l’installation. Aucun tokenizer ni modèle n’a été choisi; aucun chiffre de tokens n’est avancé.
+
+Le script d’empaquetage appartient au Release en cours et n’a pas été modifié dans ce lot isolé. Après le gel du Release, inclure `schemas/agent-capabilities.v1.schema.json` dans la liste des fichiers livrés et vérifier qu’il est présent dans le ZIP installé avant d’annoncer le contrat comme disponible.
+
+L’inventaire actuel ne permet toujours pas de certifier séparément chaque client agent cité, ni de donner une preuve par commande au-delà des statuts de module et des fiches détaillées existantes. Les contrôles d’approbation restent ceux du protocole Desktop et du plan de script; une future évolution du catalogue pourra structurer des preuves par action sans les inférer des seuls noms de commandes.
+
 ## Sources inspectées
 
 - `src/agent_cli.rs` : parseur fermé, bootstrap, fiches module, pagination, résumé de run, réservation et soumission.

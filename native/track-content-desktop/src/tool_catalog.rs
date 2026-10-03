@@ -1122,6 +1122,7 @@ pub const OPERATION_COMMANDS: &[&str] = &[
 
 pub const AGENT_COMMANDS: &[&str] = &[
     "agent context [project-id]",
+    "agent capabilities [module-id]",
     "projects list [<offset> <limit>]",
     "projects show <project-id>",
     "--compact <command>",
@@ -1130,6 +1131,15 @@ pub const AGENT_COMMANDS: &[&str] = &[
     "submit-task <run-id> <task-id> <result.json>",
     "show <run-id> [--summary]",
     "help",
+];
+
+pub const SCRIPT_COMMANDS: &[&str] = &[
+    "scripts list",
+    "scripts history <project-id>",
+    "scripts plan <request.json>",
+    "scripts run <request.json>",
+    "scripts show <project-id> <run-id>",
+    "scripts cancel <project-id> <run-id>",
 ];
 
 pub fn available_native_commands(module_id: &str) -> &'static [&'static str] {

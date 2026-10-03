@@ -6,14 +6,14 @@ Ce dossier est le point d’entrée documentaire du parcours agent-first de Trac
 
 1. Lire les règles du dépôt dans [`AGENTS.md`](../../../../AGENTS.md), notamment « Parcours commun des agents ».
 2. Suivre le [guide CLI agent-first](../agent-first-cli.md) pour trouver le binaire installé et lancer le bootstrap compact.
-3. Utiliser `--compact agent context`, choisir explicitement un `project_id`, puis appeler `tool <module-id>` pour connaître les capacités réellement exposées.
+3. Utiliser `--compact agent context`, choisir explicitement un `project_id`, puis appeler `agent capabilities` pour filtrer les modules avant `tool <module-id>` pour leurs préconditions, actions, sorties et chemins réellement exposés.
 
 ## Trouver le contrat adapté
 
 | Besoin de l’agent | Commandes et contrat de référence |
 |---|---|
-| Découvrir le protocole, les projets et les capacités | `agent context [project-id]`, `projects list`, `projects show`; schémas [context](../../schemas/agent-context.v1.schema.json) et [projets](../../schemas/agent-projects.v1.schema.json) |
-| Comprendre les commandes d’un module | `tool <module-id>`; lire `execution_status`, `available_script_ids` et `available_native_commands` avant d’agir |
+| Découvrir le protocole, les projets et les capacités | `agent context [project-id]`, `agent capabilities [module-id]`, `projects list`, `projects show`; schémas [context](../../schemas/agent-context.v1.schema.json), [capacités](../../schemas/agent-capabilities.v1.schema.json) et [projets](../../schemas/agent-projects.v1.schema.json) |
+| Comprendre les commandes d’un module | `agent capabilities <module-id>` pour l’inventaire court, puis `tool <module-id>` pour `preflight`, `actions`, `outputs`, `native_status`, `available_script_ids` et `available_native_commands` |
 | Créer et exécuter un plan | `validate`, `create`, `run-checks`, `next-task`, `submit-task`; schémas [demande](../../schemas/agent-request.v1.schema.json), [tâche suivante](../../schemas/agent-next-task.v1.schema.json) et [soumission](../../schemas/agent-task-submission.v1.schema.json) |
 | Répartir le travail entre agents | `next-task <run-id> --claim <agent-id>`, puis `task-claim release` si le travail est abandonné; le bail est documenté dans le [guide CLI](../agent-first-cli.md) |
 | Vérifier l’état sans charger les résultats complets | `show <run-id> --summary`, `operations page/show`, `artifacts page`; schémas [résumé de plan](../../schemas/agent-run-summary.v1.schema.json) et [pages d’historique](../../schemas/agent-history-pages.v1.schema.json) |
@@ -28,6 +28,7 @@ Ce dossier est le point d’entrée documentaire du parcours agent-first de Trac
 - Les noms d’agents listés désignent des clients visés, pas des environnements testés individuellement. La compatibilité locale exige l’accès au binaire, aux fichiers et à la base du même profil Windows; WSL, un conteneur ou un hôte distant n’obtient pas cet accès par le seul protocole CLI.
 - Toujours fournir le `project_id` exact. Ne jamais déduire le projet depuis la sélection graphique ou depuis un titre similaire.
 - Un module présent dans le catalogue n’est pas nécessairement exécutable. Les agents respectent `execution_status`, `native_status` et les commandes natives réellement listées.
+- `agent capabilities` résume les statuts et comptes, et retourne les limites d’accès et d’approbation; il n’effectue pas de précontrôle local. `tool <module-id>` donne les détails du module, puis `scripts plan <request.json>` décide des préconditions et de l’approbation propres à une demande de script.
 - Une commande recensée ne prouve pas la parité complète d’un module. Les écritures et rendus protégés qui exigent un reçu restent soumis à l’approbation Desktop; consulter l’état et les preuves dans [l’audit de parité](../tool-parity.md).
 - Ne transmettre aucun shell libre ni JavaScript à l’application. Les écritures, rendus et imports qui exigent une approbation restent soumis au reçu Desktop.
 - Les erreurs CLI ont `code`, `message` et `retryable`; ne pas analyser du texte libre comme un contrat machine.

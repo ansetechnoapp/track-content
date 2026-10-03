@@ -1,6 +1,6 @@
 # Contrat d’utilisation agent-first
 
-Track Content Desktop expose une CLI locale fermée comme interface commune aux agents de code. Le binaire appelle les mêmes domaines, garde-fous et ordonnanceur que l’application graphique. Les agents n’envoient ni commande shell libre ni JavaScript à l’application.
+Track Content Desktop expose une CLI locale fermée comme interface commune aux agents de code. Le binaire appelle les mêmes domaines, garde-fous et ordonnanceur que l’application graphique. Les agents n’envoient ni commande shell libre ni JavaScript à l’application. Ce contrat n’expose pas de relais distant; un agent hébergé ailleurs doit d’abord obtenir un accès approuvé au poste et au profil Windows concernés.
 
 ## Démarrage avec peu de contexte
 
@@ -10,16 +10,24 @@ Tous les agents locaux peuvent utiliser le même protocole en lançant le binair
 $TrackContentCli = Join-Path $env:LOCALAPPDATA 'Programs\Track Content Desktop\native\track-content-desktop\track-content-desktop.exe'
 $ProjectId = 'project-id-returned-by-context'
 & $TrackContentCli --compact agent context
+& $TrackContentCli --compact agent capabilities
+& $TrackContentCli --compact agent capabilities motion
 & $TrackContentCli --compact projects list 0 25
 & $TrackContentCli --compact agent context $ProjectId
 & $TrackContentCli --compact tool motion
 ```
 
-Depuis une compilation de développement, remplacer la première ligne par `$TrackContentCli = '.\native\track-content-desktop\target\debug\track-content-desktop.exe'` après compilation locale. Les appels réels passent par le même binaire installé; aucun agent n’a besoin d’une intégration propriétaire pour Codex, Claude Code, Aider, Cline, Roo Code, OpenHands, SWE-agent, Goose, Cursor Agent ou Gemini CLI.
+Après installation ou mise à jour, vérifier avec `help` que le binaire annonce `agent context`, `agent capabilities` et `--compact`. Si ces entrées manquent, l’installation précède ce contrat agent-first; elle ne fournit pas les mêmes capacités que la source courante.
+
+Depuis une compilation de développement, remplacer la première ligne par `$TrackContentCli = '.\native\track-content-desktop\target\debug\track-content-desktop.exe'` après compilation locale. Le contrat vise les agents qui peuvent lancer un exécutable local et lire/écrire des fichiers JSON. Les noms Codex, Claude Code, Aider, Cline, Roo Code, OpenHands, SWE-agent, Goose, Cursor Agent et Gemini CLI désignent des clients visés, pas une certification de chacun. L’agent doit voir le binaire, les fichiers du projet et la base du même profil Windows; WSL, un conteneur ou un hôte distant ne partagent pas automatiquement cet accès.
 
 `agent context` donne la version de protocole, les identifiants et titres des projets (25 au plus par réponse), la liaison CapCut exacte, les statuts synthétiques des modules et les limites d’approbation. Sa forme est définie dans [`../schemas/agent-context.v1.schema.json`](../schemas/agent-context.v1.schema.json). Si `projects_next_offset` n’est pas nul, appeler `projects list <offset> <limit>`; la limite maximale est 100. `agent context <project-id>` sélectionne explicitement un projet et donne ses cinq derniers plans ainsi que le nombre d’opérations et d’artefacts. La CLI ne lit jamais implicitement le projet sélectionné dans la GUI.
 
-Charger ensuite seulement la fiche du module concerné avec `tool <module-id>`. Elle expose ses commandes natives et leur statut. Le catalogue décrit aussi des actions qui restent à porter : la présence d’un module ne garantit pas sa disponibilité complète.
+Pour une vue courte du catalogue, appeler `agent capabilities`; chaque module renvoie son statut, son besoin de `project_id` et le nombre de commandes natives et de scripts qui lui sont associés. Puis appeler `agent capabilities <module-id>` pour les identifiants de scripts et les commandes natives de ce module. Le contrat JSON dédié est [`../schemas/agent-capabilities.v1.schema.json`](../schemas/agent-capabilities.v1.schema.json). La réponse porte aussi les règles d’accès local, de projet explicite et d’approbation. Les six `script_commands` sont les commandes du gestionnaire partagé.
+
+Utiliser `tool <module-id>` lorsque l’action demande le détail métier : réglages, précontrôles, sorties et historique recensés. `available_script_ids` et `available_native_commands` décrivent les chemins catalogués; ils ne prouvent pas un parcours complet ni l’autorisation d’exécuter une écriture. Le statut `execution_status` décrit l’intégration déclarée, pas un précontrôle dynamique de l’état local. Pour les scripts, lire la décision de `scripts plan <request.json>` pour cette demande précise; les écritures et rendus protégés gardent leur reçu d’approbation Desktop.
+
+Pour un script précis, consulter `scripts list` et `scripts plan <request.json>` afin d’obtenir son entrée, ses préconditions et la décision d’approbation. Le fait qu’un `script_id` soit listé ne rend pas un rendu ou une écriture exécutable par `scripts run`.
 
 ## Parcours d’un plan agent
 
@@ -36,11 +44,13 @@ Le contrat de sortie `next-task` est défini dans [`../schemas/agent-next-task.v
 ## Format machine et coût de contexte
 
 - Les réussites écrivent un objet JSON sur stdout. Les erreurs CLI écrivent un objet conforme à [`../schemas/agent-cli-error.v1.schema.json`](../schemas/agent-cli-error.v1.schema.json) sur stderr et sortent avec le code 2.
-- Préfixer une commande par `--compact` retire les espaces de présentation. Cela réduit la taille du transport; les filtres ou résumés réduisent aussi les données renvoyées.
+- Préfixer une commande par `--compact` retire les espaces de présentation JSON; cela réduit les octets transportés sans résumer les valeurs et ne garantit pas un gain notable en tokens. Les commandes `agent capabilities`, `show --summary`, les pages et les blocs d’artefacts économisent le contexte en renvoyant moins de champs ou d’éléments.
+- `agent capabilities` renvoie un inventaire court; utiliser le mode par module avant de charger `tool <module-id>` ou le catalogue complet `tools`.
 - Appeler une fiche `tool <module-id>` uniquement après le bootstrap; `agent context` ne renvoie pas les longues descriptions métier.
 - Utiliser `projects list` par pages et `show --summary` quand les résultats détaillés ne sont pas requis.
 - Parcourir les opérations et artefacts avec `operations page <project-id> <offset> <limit>` et `artifacts page <project-id> <offset> <limit>`; les pages sont des résumés SQL bornés à 100 éléments. Lire le détail d’une opération avec `operations show <project-id> <operation-id>`.
 - `artifacts text <project-id> <artifact-id>` renvoie au plus 8192 octets à la fois pour les textes jusqu’à 4 Mio; reprendre avec `next_offset_bytes` et la même limite pour lire le reste. Les limites doivent rester entre 4 et 8192 octets et les offsets pointer au début d’un caractère UTF-8. Le schéma est [`../schemas/agent-artifact-text.v1.schema.json`](../schemas/agent-artifact-text.v1.schema.json). Pour les fichiers plus volumineux ou une copie intégrale, `artifacts export <project-id> <artifact-id> <absolute-destination>` copie sans écraser une destination existante.
+- Les réponses sont bornées, mais la CLI ne calcule ni ne fixe un budget de tokens par fournisseur. Ne publier un chiffre de tokens qu’avec un tokenizer et un modèle déterminés.
 
 Les erreurs ordinaires gardent le code stable `command_failed` et le message détaillé. Les conflits de réservation sont codés `task_claimed` avec `retryable: true`; une réservation invalide est codée `invalid_task_claim`. L’application ne prétend pas classer comme réessayables les autres erreurs tant qu’elle ne peut pas le décider avec certitude.
 
