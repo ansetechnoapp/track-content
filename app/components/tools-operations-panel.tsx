@@ -21,6 +21,9 @@ const LABELS: Record<ToolRun["toolId"], string> = {
   "visual-variation": "Variations visuelles",
   hyperframes: "HyperFrames",
   vectorize: "Vectoriser",
+  scripts: "Scripts agents",
+  dossiers: "Dossiers et prompts",
+  media: "Classification des médias",
 };
 
 function statusLabel(status: ToolRun["status"]): string {

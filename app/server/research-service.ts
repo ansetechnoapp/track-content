@@ -1,5 +1,6 @@
 import type { KeywordResearch, KeywordResult } from "../domain/insights";
 import type { Platform } from "../domain/platform";
+import { ClientRequestError } from "../domain/errors";
 import { listTrackedChannels } from "../lib/tracked-channels";
 import { trackPublicProfile } from "../lib/platform-adapters";
 import { tokenize } from "./public-analysis-service";
@@ -33,10 +34,10 @@ export async function listResearchHistory(ownerUserId: string, platform?: Platfo
 
 async function research(ownerUserId: string, rawQuery: string, selectedChannelIds: string[], options: ResearchOptions): Promise<KeywordResearch> {
   const query = rawQuery.trim();
-  if (!query) throw new Error("Saisissez un sujet ou un mot-clé.");
+  if (!query) throw new ClientRequestError("Saisissez un sujet ou un mot-clé.");
   const platform = options.platform || "youtube";
   const tracked = (await listTrackedChannels(ownerUserId)).filter((channel) => channel.platform === platform && (!selectedChannelIds.length || selectedChannelIds.includes(channel.channelId)));
-  if (!tracked.length) throw new Error("Ajoutez au moins un profil de la plateforme sélectionnée à votre watchlist.");
+  if (!tracked.length) throw new ClientRequestError("Ajoutez au moins un profil de la plateforme sélectionnée à votre watchlist.", 422);
   const profiles = await Promise.all(tracked.slice(0, 10).map(async (trackedChannel) => {
     try { return await trackPublicProfile(trackedChannel.channelUrl, platform); } catch { return null; }
   }));

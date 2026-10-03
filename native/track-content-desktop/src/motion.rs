@@ -1,6 +1,6 @@
 use crate::storage::{ArtifactRecord, Database, NativeProjectSummary, OperationRecord};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::Digest;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -203,10 +203,125 @@ pub struct MotionExportRequest {
     pub snapshot: MotionSnapshot,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionSequenceRenderRequest {
+    pub format: String,
+    pub schema_version: u32,
+    pub request_id: String,
+    pub project_id: String,
+    pub expected_revision: i64,
+    pub snapshot: MotionSnapshot,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionWebmOutput {
+    pub format: String,
+    pub schema_version: u32,
+    pub request_id: String,
+    pub project_id: String,
+    pub expected_revision: i64,
+    pub scene_keys: Vec<String>,
+    pub file_name: String,
+    pub file_path: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub snapshot_sha256: String,
+    pub width: u64,
+    pub height: u64,
+    pub fps: u64,
+    pub frame_count: u64,
+    pub duration_seconds: f64,
+    pub started_at: String,
+    pub completed_at: String,
+    pub output_directory: String,
+    pub resources: Value,
+    pub estimated_disk: Value,
+}
+
 pub struct SavedOutputs {
     pub operation: OperationRecord,
     pub artifact: ArtifactRecord,
     pub result_dir: PathBuf,
+}
+
+pub fn read_sequence_render_request(
+    path: &str,
+) -> Result<(MotionSequenceRenderRequest, String), String> {
+    let path = Path::new(path);
+    let file_metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("Impossible de contrôler la demande Motion WebM : {error}"))?;
+    if file_metadata.file_type().is_symlink()
+        || !file_metadata.is_file()
+        || file_metadata.len() > 4 * 1024 * 1024
+    {
+        return Err("La demande Motion WebM doit être un fichier ordinaire de 4 Mio maximum.".to_owned());
+    }
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| "LOCALAPPDATA est absent; la demande Motion WebM est refusée.".to_owned())?;
+    let request_root = local_app_data
+        .join("TrackContent")
+        .join("Desktop")
+        .join("agent-inputs");
+    let root_metadata = std::fs::symlink_metadata(&request_root)
+        .map_err(|error| format!("Dossier agent-inputs Motion inaccessible : {error}"))?;
+    if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
+        return Err("agent-inputs Motion doit être un dossier local ordinaire.".to_owned());
+    }
+    let canonical_root = request_root
+        .canonicalize()
+        .map_err(|error| format!("Impossible de contrôler agent-inputs Motion : {error}"))?;
+    let canonical_path = path
+        .canonicalize()
+        .map_err(|error| format!("Impossible de résoudre la demande Motion WebM : {error}"))?;
+    if canonical_path.parent() != Some(canonical_root.as_path())
+        || path.file_name().and_then(|name| name.to_str()).is_none_or(|name| {
+            !name.starts_with("motion-sequence-") || !name.ends_with(".json")
+        })
+    {
+        return Err("La demande Motion WebM doit être un JSON direct de agent-inputs.".to_owned());
+    }
+    let raw = std::fs::read(path)
+        .map_err(|error| format!("Impossible de lire la demande Motion WebM : {error}"))?;
+    let request_sha256 = format!("{:x}", sha2::Sha256::digest(&raw));
+    let request: MotionSequenceRenderRequest = serde_json::from_slice(&raw)
+        .map_err(|error| format!("Demande Motion WebM invalide : {error}"))?;
+    validate_sequence_render_request(&request)?;
+    Ok((request, request_sha256))
+}
+
+pub fn validate_sequence_render_request(
+    request: &MotionSequenceRenderRequest,
+) -> Result<NativeProjectSummary, String> {
+    if request.format != "track-content-motion-sequence-render-v1" || request.schema_version != 1 {
+        return Err("Format ou version de demande Motion WebM inconnus.".to_owned());
+    }
+    let parsed_id = uuid::Uuid::parse_str(&request.request_id)
+        .map_err(|_| "request_id Motion doit être un UUID v4.".to_owned())?;
+    if parsed_id.get_version_num() != 4
+        || request.project_id.trim().is_empty()
+        || request.project_id == "desktop-global"
+        || request.expected_revision < 0
+    {
+        return Err("Identité ou révision de demande Motion WebM invalide.".to_owned());
+    }
+    let project = Database::open()?
+        .list_projects()?
+        .into_iter()
+        .find(|project| project.project_id == request.project_id)
+        .ok_or_else(|| format!("Le projet natif {} n’existe pas ou est archivé.", request.project_id))?;
+    if project.current_revision != request.expected_revision {
+        return Err(format!(
+            "Révision Motion WebM périmée : attendue {}, actuelle {}.",
+            request.expected_revision, project.current_revision
+        ));
+    }
+    request.snapshot.validate(&request.project_id)?;
+    verify_snapshot_assets(&request.snapshot)?;
+    Ok(project)
 }
 
 pub fn read_export_request(path: &str) -> Result<MotionExportRequest, String> {
@@ -333,6 +448,372 @@ pub fn save_outputs(request: &MotionExportRequest) -> Result<SavedOutputs, Strin
         artifact,
         result_dir,
     })
+}
+
+pub fn save_sequence_render_receipt(
+    request: &MotionSequenceRenderRequest,
+    request_sha256: &str,
+    preflight: &Value,
+    output_value: &Value,
+    run_id: &str,
+    started_at_ms: Option<i64>,
+    completed_at_ms: Option<i64>,
+) -> Result<SavedOutputs, String> {
+    if run_id.is_empty()
+        || run_id.len() > 150
+        || !run_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return Err("Identifiant d’exécution Motion WebM invalide.".to_owned());
+    }
+    let project = validate_sequence_render_request(request)?;
+    let output: MotionWebmOutput = serde_json::from_value(output_value.clone())
+        .map_err(|error| format!("Reçu Motion WebM invalide : {error}"))?;
+    let file_path = validate_webm_file(&output, request, request_sha256, preflight)?;
+    let created_at = started_at_ms
+        .or(completed_at_ms)
+        .unwrap_or_else(unix_time_ms);
+    let operation_id = format!("motion-sequence-render-{run_id}");
+    let artifact_id = format!("{operation_id}-webm");
+    let path_text = file_path.display().to_string();
+    let artifact = ArtifactRecord {
+        artifact_id: artifact_id.clone(),
+        project_id: request.project_id.clone(),
+        tool_id: "motion".to_owned(),
+        kind: "render".to_owned(),
+        name: output.file_name.clone(),
+        mime_type: "video/webm".to_owned(),
+        storage_ref: path_text.clone(),
+        sha256: output.sha256.to_ascii_lowercase(),
+        prompt: None,
+        metadata: json!({
+            "requestId": request.request_id,
+            "expectedRevision": request.expected_revision,
+            "sceneKeys": output.scene_keys,
+            "snapshotSha256": output.snapshot_sha256.to_ascii_lowercase(),
+            "width": output.width,
+            "height": output.height,
+            "fps": output.fps,
+            "frameCount": output.frame_count,
+            "durationSeconds": output.duration_seconds,
+        }),
+        created_at_ms: created_at,
+        updated_at_ms: completed_at_ms.unwrap_or(created_at),
+    };
+    let operation = OperationRecord {
+        operation_id,
+        project_id: request.project_id.clone(),
+        draft_id: project.draft_id.clone(),
+        tool_id: "motion".to_owned(),
+        status: "completed".to_owned(),
+        settings: json!({
+            "action": "render-sequences-webm",
+            "format": request.snapshot.format,
+            "sceneKeys": output.scene_keys,
+            "width": output.width,
+            "height": output.height,
+            "fps": output.fps,
+            "frameCount": output.frame_count,
+            "durationSeconds": output.duration_seconds,
+        }),
+        inputs: json!({
+            "requestId": request.request_id,
+            "expectedRevision": request.expected_revision,
+            "requestSha256": request_sha256.to_ascii_lowercase(),
+            "snapshotSha256": output.snapshot_sha256.to_ascii_lowercase(),
+        }),
+        outputs: json!({
+            "artifactId": artifact_id,
+            "storageRef": path_text,
+            "sha256": output.sha256.to_ascii_lowercase(),
+            "mimeType": "video/webm",
+            "sizeBytes": output.size_bytes,
+        }),
+        error: None,
+        created_at_ms: created_at,
+        started_at_ms,
+        completed_at_ms,
+        duration_ms: started_at_ms
+            .zip(completed_at_ms)
+            .map(|(start, end)| end.saturating_sub(start).max(0)),
+    };
+    let mut database = Database::open()?;
+    database
+        .save_operation_and_artifact_at_revision(&operation, &artifact, request.expected_revision)
+        .map_err(|error| {
+            format!(
+                "Le WebM validé est conservé dans {}, mais son enregistrement SQLite a échoué : {error}",
+                file_path.display()
+            )
+        })?;
+    let result_dir = file_path
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "Le WebM Motion n’a pas de dossier parent.".to_owned())?;
+    Ok(SavedOutputs {
+        operation,
+        artifact,
+        result_dir,
+    })
+}
+
+fn validate_webm_file(
+    output: &MotionWebmOutput,
+    request: &MotionSequenceRenderRequest,
+    request_sha256: &str,
+    preflight: &Value,
+) -> Result<PathBuf, String> {
+    if output.format != "track-content-motion-sequence-render-v1"
+        || output.schema_version != 1
+        || output.request_id != request.request_id
+        || output.project_id != request.project_id
+        || output.expected_revision != request.expected_revision
+        || output.mime_type != "video/webm"
+        || output.size_bytes == 0
+        || output.fps != 30
+        || output.width == 0
+        || output.height == 0
+        || output.frame_count == 0
+        || !output.duration_seconds.is_finite()
+        || output.duration_seconds <= 0.0
+        || output.started_at.is_empty()
+        || output.completed_at.is_empty()
+    {
+        return Err("Le reçu WebM ne correspond pas à la demande Motion active.".to_owned());
+    }
+    let approved_snapshot_sha = preflight
+        .get("snapshot_sha256")
+        .and_then(Value::as_str)
+        .filter(|value| valid_sha256(value))
+        .ok_or_else(|| "Le précontrôle Motion ne contient pas l’empreinte du brouillon.".to_owned())?;
+    validate_sequence_preflight(request, request_sha256, preflight)?;
+    if !output.snapshot_sha256.eq_ignore_ascii_case(approved_snapshot_sha)
+        || !valid_sha256(&output.sha256)
+    {
+        return Err("Le reçu Motion ne correspond pas aux empreintes du précontrôle approuvé.".to_owned());
+    }
+    let expected_scenes = if request.snapshot.active_view == "montage" {
+        request.snapshot.montage.clone()
+    } else {
+        vec![request.snapshot.selected_key.clone()]
+    };
+    if output.scene_keys != expected_scenes {
+        return Err("Les séquences rendues ne correspondent pas au brouillon Motion précontrôlé.".to_owned());
+    }
+    for key in ["width", "height", "fps", "frame_count"] {
+        let expected = preflight
+            .get(key)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("Le précontrôle Motion ne contient pas {key}."))?;
+        let actual = match key {
+            "width" => output.width,
+            "height" => output.height,
+            "fps" => output.fps,
+            _ => output.frame_count,
+        };
+        if actual != expected {
+            return Err(format!("La propriété {key} du WebM diffère du précontrôle."));
+        }
+    }
+    let expected_duration = preflight
+        .get("duration_seconds")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| "Le précontrôle Motion ne contient pas la durée.".to_owned())?;
+    if !expected_duration.is_finite()
+        || (output.duration_seconds - expected_duration).abs() > 1.0 / output.fps as f64
+    {
+        return Err("La durée du WebM diffère du précontrôle Motion.".to_owned());
+    }
+    let expected_name = format!(
+        "motion-studio-{}.webm",
+        if request.snapshot.active_view == "montage" {
+            "montage"
+        } else {
+            request.snapshot.selected_key.as_str()
+        }
+    );
+    if output.file_name != expected_name
+        || output.file_path.is_empty()
+        || output.output_directory.is_empty()
+    {
+        return Err("Nom ou destination du WebM Motion non autorisé.".to_owned());
+    }
+
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
+    let desktop_root = local_app_data.join("TrackContent").join("Desktop");
+    let canonical_desktop = desktop_root
+        .canonicalize()
+        .map_err(|error| format!("Bibliothèque Desktop inaccessible : {error}"))?;
+    let project_hash = format!("{:x}", sha2::Sha256::digest(request.project_id.as_bytes()));
+    let expected_directory = desktop_root
+        .join("artifacts")
+        .join("motion-sequence-renders")
+        .join(&project_hash[..24])
+        .join(format!("render-{}", request.request_id));
+    let directory_metadata = std::fs::symlink_metadata(&expected_directory)
+        .map_err(|error| format!("Dossier du WebM Motion introuvable : {error}"))?;
+    if directory_metadata.file_type().is_symlink() || !directory_metadata.is_dir() {
+        return Err("Le dossier du WebM Motion doit être un dossier ordinaire.".to_owned());
+    }
+    let canonical_directory = expected_directory
+        .canonicalize()
+        .map_err(|error| format!("Impossible de contrôler le dossier du WebM : {error}"))?;
+    if !canonical_directory.starts_with(&canonical_desktop) {
+        return Err("Le dossier du WebM Motion sort de la bibliothèque Desktop.".to_owned());
+    }
+    let received_directory = Path::new(&output.output_directory)
+        .canonicalize()
+        .map_err(|error| format!("Dossier déclaré du WebM invalide : {error}"))?;
+    if received_directory != canonical_directory {
+        return Err("La destination du WebM diffère du dossier dérivé de la demande.".to_owned());
+    }
+    let received_path = Path::new(&output.file_path);
+    if !received_path.is_absolute()
+        || received_path.file_name().and_then(|name| name.to_str()) != Some(expected_name.as_str())
+    {
+        return Err("Le chemin déclaré du WebM ne correspond pas à son nom.".to_owned());
+    }
+    let file_metadata = std::fs::symlink_metadata(received_path)
+        .map_err(|error| format!("WebM Motion absent : {error}"))?;
+    if file_metadata.file_type().is_symlink()
+        || !file_metadata.is_file()
+        || file_metadata.len() != output.size_bytes
+    {
+        return Err("Le fichier WebM Motion est un lien, a changé de taille ou n’est pas ordinaire.".to_owned());
+    }
+    let canonical_file = received_path
+        .canonicalize()
+        .map_err(|error| format!("Impossible de vérifier le chemin du WebM : {error}"))?;
+    if canonical_file.parent() != Some(canonical_directory.as_path())
+        || !canonical_file.starts_with(&canonical_desktop)
+    {
+        return Err("Le fichier WebM Motion se trouve hors de sa destination Desktop.".to_owned());
+    }
+    let mut file = std::fs::File::open(&canonical_file)
+        .map_err(|error| format!("Impossible de vérifier le WebM Motion : {error}"))?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buffer = [0u8; 1024 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|error| format!("Lecture du WebM Motion échouée : {error}"))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    let actual_sha = format!("{:x}", hasher.finalize());
+    if !actual_sha.eq_ignore_ascii_case(&output.sha256) {
+        return Err("Le SHA-256 du WebM Motion ne correspond pas au reçu.".to_owned());
+    }
+    Ok(canonical_file)
+}
+
+pub fn validate_sequence_preflight(
+    request: &MotionSequenceRenderRequest,
+    request_sha256: &str,
+    preflight: &Value,
+) -> Result<(), String> {
+    if preflight.get("format").and_then(Value::as_str)
+        != Some("track-content-motion-sequence-preflight-v1")
+        || preflight.get("schema_version").and_then(Value::as_u64) != Some(1)
+        || preflight.get("ready").and_then(Value::as_bool) != Some(true)
+        || preflight.get("request_id").and_then(Value::as_str) != Some(request.request_id.as_str())
+        || preflight.get("project_id").and_then(Value::as_str) != Some(request.project_id.as_str())
+        || preflight.get("expected_revision").and_then(Value::as_i64)
+            != Some(request.expected_revision)
+    {
+        return Err("Le précontrôle Motion ne correspond pas à la demande, au projet ou à la révision.".to_owned());
+    }
+    let approved_request_sha = preflight
+        .get("request_sha256")
+        .and_then(Value::as_str)
+        .filter(|value| valid_sha256(value))
+        .ok_or_else(|| "Le précontrôle Motion ne contient pas l’empreinte de la demande.".to_owned())?;
+    let snapshot_sha = preflight
+        .get("snapshot_sha256")
+        .and_then(Value::as_str)
+        .filter(|value| valid_sha256(value))
+        .ok_or_else(|| "Le précontrôle Motion ne contient pas l’empreinte du brouillon.".to_owned())?;
+    if !valid_sha256(request_sha256) || !approved_request_sha.eq_ignore_ascii_case(request_sha256) {
+        return Err("Le fichier de demande Motion a changé depuis son précontrôle.".to_owned());
+    }
+    let expected_scenes = if request.snapshot.active_view == "montage" {
+        request.snapshot.montage.clone()
+    } else {
+        vec![request.snapshot.selected_key.clone()]
+    };
+    let scenes: Vec<String> = serde_json::from_value(
+        preflight
+            .get("scene_keys")
+            .cloned()
+            .ok_or_else(|| "Le précontrôle Motion ne liste aucune séquence.".to_owned())?,
+    )
+    .map_err(|error| format!("Liste de séquences du précontrôle Motion invalide : {error}"))?;
+    if scenes != expected_scenes {
+        return Err("Les séquences du précontrôle ne correspondent pas au brouillon Motion.".to_owned());
+    }
+    let width = preflight.get("width").and_then(Value::as_u64).unwrap_or(0);
+    let height = preflight.get("height").and_then(Value::as_u64).unwrap_or(0);
+    let fps = preflight.get("fps").and_then(Value::as_u64).unwrap_or(0);
+    let frame_count = preflight
+        .get("frame_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let duration = preflight
+        .get("duration_seconds")
+        .and_then(Value::as_f64)
+        .unwrap_or(f64::NAN);
+    let expected_dimensions = match request.snapshot.format.as_str() {
+        "16:9" => (1280, 720),
+        "1:1" => (720, 720),
+        "9:16" => (720, 1280),
+        _ => return Err("Format du précontrôle Motion inconnu.".to_owned()),
+    };
+    if (width, height) != expected_dimensions
+        || fps != 30
+        || frame_count == 0
+        || !duration.is_finite()
+        || duration <= 0.0
+        || duration > 800.0
+        || (duration * fps as f64 - frame_count as f64).abs() > 1.0
+    {
+        return Err("Dimensions, cadence, durée ou nombre d’images du précontrôle Motion incohérents.".to_owned());
+    }
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
+    let project_hash = format!("{:x}", sha2::Sha256::digest(request.project_id.as_bytes()));
+    let expected_directory = local_app_data
+        .join("TrackContent")
+        .join("Desktop")
+        .join("artifacts")
+        .join("motion-sequence-renders")
+        .join(&project_hash[..24])
+        .join(format!("render-{}", request.request_id));
+    let declared_directory = preflight
+        .get("output_directory")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Destination absente du précontrôle Motion.".to_owned())?;
+    if Path::new(declared_directory) != expected_directory {
+        return Err("La destination du précontrôle ne correspond pas au projet et à la demande.".to_owned());
+    }
+    let _ = snapshot_sha;
+    Ok(())
+}
+
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn unix_time_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or_default()
 }
 
 fn verify_snapshot_assets(snapshot: &MotionSnapshot) -> Result<(), String> {
@@ -787,6 +1268,11 @@ pub struct Workspace {
     pub loaded_project_id: String,
     pub expected_revision: i64,
     pub snapshot: Option<MotionSnapshot>,
+    pub request_path: Option<PathBuf>,
+    pub request_id: String,
+    pub request_sha256: String,
+    pub preflight: Option<Value>,
+    pub registered_run_id: String,
     pub search: String,
     pub playing_since: Option<std::time::Instant>,
     pub preview_progress: f32,

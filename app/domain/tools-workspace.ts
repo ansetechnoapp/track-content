@@ -13,7 +13,10 @@ export type ToolId =
   | "visual-variation"
   | "compilation"
   | "hyperframes"
-  | "vectorize";
+  | "vectorize"
+  | "scripts"
+  | "dossiers"
+  | "media";
 
 export type ToolContext = {
   projectId: string;

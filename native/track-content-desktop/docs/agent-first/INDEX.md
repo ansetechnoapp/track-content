@@ -1,0 +1,47 @@
+# Index spécialisé · utilisation par les agents
+
+Ce dossier est le point d’entrée documentaire du parcours agent-first de Track Content Desktop. Il relie les agents locaux — Codex, Claude Code, Aider, Cline, Roo Code, OpenHands, SWE-agent, Goose, Cursor Agent, Gemini CLI et autres — au même contrat CLI/JSON, sans dépendre d’une intégration propre à un fournisseur.
+
+## Démarrer
+
+1. Lire les règles du dépôt dans [`AGENTS.md`](../../../../AGENTS.md), notamment « Parcours commun des agents ».
+2. Suivre le [guide CLI agent-first](../agent-first-cli.md) pour trouver le binaire installé et lancer le bootstrap compact.
+3. Utiliser `--compact agent context`, choisir explicitement un `project_id`, puis appeler `tool <module-id>` pour connaître les capacités réellement exposées.
+
+## Trouver le contrat adapté
+
+| Besoin de l’agent | Commandes et contrat de référence |
+|---|---|
+| Découvrir le protocole, les projets et les capacités | `agent context [project-id]`, `projects list`, `projects show`; schémas [context](../../schemas/agent-context.v1.schema.json) et [projets](../../schemas/agent-projects.v1.schema.json) |
+| Comprendre les commandes d’un module | `tool <module-id>`; lire `execution_status`, `available_script_ids` et `available_native_commands` avant d’agir |
+| Créer et exécuter un plan | `validate`, `create`, `run-checks`, `next-task`, `submit-task`; schémas [demande](../../schemas/agent-request.v1.schema.json), [tâche suivante](../../schemas/agent-next-task.v1.schema.json) et [soumission](../../schemas/agent-task-submission.v1.schema.json) |
+| Répartir le travail entre agents | `next-task <run-id> --claim <agent-id>`, puis `task-claim release` si le travail est abandonné; le bail est documenté dans le [guide CLI](../agent-first-cli.md) |
+| Vérifier l’état sans charger les résultats complets | `show <run-id> --summary`, `operations page/show`, `artifacts page`; schémas [résumé de plan](../../schemas/agent-run-summary.v1.schema.json) et [pages d’historique](../../schemas/agent-history-pages.v1.schema.json) |
+| Lire ou copier un artefact | `artifacts text` par tranches UTF‑8 ou `artifacts export`; schéma [page de texte](../../schemas/agent-artifact-text.v1.schema.json) |
+| Traiter une erreur ou une acceptation | JSON structuré sur stderr ou stdout; schémas [erreur CLI](../../schemas/agent-cli-error.v1.schema.json) et [tâche acceptée](../../schemas/agent-task-accepted.v1.schema.json) |
+| Vérifier la parité et les validations réelles | [Matrice des 18 modules](../tool-parity.md) et [intégration Sites](../sites-integration.md) |
+
+## Règles d’usage
+
+- Utiliser la même CLI JSON depuis le terminal de l’agent; `--compact` réduit les espaces, tandis que les pages et résumés réduisent le contenu transmis.
+- `--compact` ne résume pas les données et ne garantit pas une baisse notable des tokens. Pour limiter réellement le contexte, charger `tool <module-id>` à la demande, choisir `show --summary`, parcourir les pages, puis lire les artefacts par blocs.
+- Les noms d’agents listés désignent des clients visés, pas des environnements testés individuellement. La compatibilité locale exige l’accès au binaire, aux fichiers et à la base du même profil Windows; WSL, un conteneur ou un hôte distant n’obtient pas cet accès par le seul protocole CLI.
+- Toujours fournir le `project_id` exact. Ne jamais déduire le projet depuis la sélection graphique ou depuis un titre similaire.
+- Un module présent dans le catalogue n’est pas nécessairement exécutable. Les agents respectent `execution_status`, `native_status` et les commandes natives réellement listées.
+- Une commande recensée ne prouve pas la parité complète d’un module. Les écritures et rendus protégés qui exigent un reçu restent soumis à l’approbation Desktop; consulter l’état et les preuves dans [l’audit de parité](../tool-parity.md).
+- Ne transmettre aucun shell libre ni JavaScript à l’application. Les écritures, rendus et imports qui exigent une approbation restent soumis au reçu Desktop.
+- Les erreurs CLI ont `code`, `message` et `retryable`; ne pas analyser du texte libre comme un contrat machine.
+- Pour les textes d’artefacts, suivre `next_offset_bytes`; le détail du plafond de taille, de la limite par réponse et de l’alignement UTF‑8 figure dans le guide CLI.
+
+## Sources de vérité
+
+| Sujet | Source canonique |
+|---|---|
+| Parcours, bootstrap, exemples PowerShell et reprises | [`../agent-first-cli.md`](../agent-first-cli.md) |
+| Commandes, capacités et statuts des modules | [`../../src/tool_catalog.rs`](../../src/tool_catalog.rs), consultable dans l’application par `tools` et `tool <module-id>` |
+| Contrats JSON v1 | [`../../schemas/`](../../schemas/) |
+| Parité, limites et portes de validation | [`../tool-parity.md`](../tool-parity.md) |
+| Paquet natif et installation | [`../../packaging/README.md`](../../packaging/README.md) |
+| Audit de la base agent-first et améliorations recommandées | [`../agent-first-cli-audit-2026-10-03.md`](../agent-first-cli-audit-2026-10-03.md) |
+
+Quand une commande ou un schéma change, mettre à jour sa source, le guide CLI et cet index dans le même lot. Ne pas recopier ici un contrat complet : les schémas et la CLI restent les sources de vérité.

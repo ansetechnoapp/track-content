@@ -6,6 +6,7 @@ import { createDynamicTextDraft, DYNAMIC_TEXT_DEFAULT_DURATION_SECONDS, DYNAMIC_
 import { DynamicTextComposition, type DynamicTextCompositionProps } from "./DynamicTextComposition";
 import { createQuizVideoDraft, getQuizVideoTemplate, QUIZ_VIDEO_DEFAULT_DURATION_SECONDS, QUIZ_VIDEO_FPS } from "../app/domain/quiz-video";
 import { QuizVideoComposition, type QuizVideoCompositionProps } from "./QuizVideoComposition";
+import { MotionSequenceComposition, type MotionSequenceCompositionProps } from "./MotionSequenceComposition";
 
 const defaultDraft = createTemplateVideoDraft();
 const defaultTemplate = getMotionTemplate(defaultDraft.templateId);
@@ -13,6 +14,26 @@ const defaultDynamicTextDraft = createDynamicTextDraft();
 const defaultDynamicTextTemplate = getDynamicTextTemplate(defaultDynamicTextDraft.templateId);
 const defaultQuizDraft = createQuizVideoDraft();
 const defaultQuizTemplate = getQuizVideoTemplate(defaultQuizDraft.templateId);
+const defaultMotionSequenceProps: MotionSequenceCompositionProps = {
+  format: "9:16",
+  entries: [{ sequence: { key: "intro", title: "Intro titre", family: "Intros", description: "Faire apparaître un titre fort." }, values: { eyebrow: "HOOK D'OUVERTURE", headline: "ATTENDS.", support: "Ce que tu vas voir change tout" }, durationSeconds: 3.2 }],
+  palette: { background: "#080a12" },
+  accent: "#ff385c",
+  secondary: "#00d4ff",
+  font: "Space Grotesk",
+  backgroundMode: "gradient",
+  backgroundColor: "#080a12",
+  animationMode: "smooth",
+  intensity: 72,
+  transparent: false,
+};
+
+function calculateMotionSequenceMetadata(props: MotionSequenceCompositionProps) {
+  const width = props.format === "16:9" ? 1280 : 720;
+  const height = props.format === "16:9" ? 720 : props.format === "1:1" ? 720 : 1280;
+  const durationInFrames = Math.max(1, props.entries.reduce((sum, entry) => sum + Math.max(1, Math.round(Math.max(1.5, Math.min(8, entry.durationSeconds)) * 30)), 0));
+  return { durationInFrames, width, height };
+}
 
 export const RemotionRoot: React.FC = () => (
   <>
@@ -59,6 +80,16 @@ export const RemotionRoot: React.FC = () => (
         // eslint-disable-next-line react/prop-types
         durationInFrames: Math.max(1, Math.round(props.draft.durationSeconds * QUIZ_VIDEO_FPS)),
       })}
+    />
+    <Composition<AnyZodObject, MotionSequenceCompositionProps>
+      id="MotionSequences"
+      component={MotionSequenceComposition}
+      durationInFrames={96}
+      fps={30}
+      width={720}
+      height={1280}
+      defaultProps={defaultMotionSequenceProps}
+      calculateMetadata={({ props }) => calculateMotionSequenceMetadata(props)}
     />
   </>
 );

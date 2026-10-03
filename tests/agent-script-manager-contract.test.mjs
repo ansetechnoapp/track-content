@@ -121,6 +121,32 @@ test("HyperFrames has a closed preflight and a Desktop-approved bundled render",
   assert.match(runner, /agent-progress/u);
 });
 
+test("Motion WebM render forwards Desktop cancellation into the leased runner", async () => {
+  const preflight = getAgentScript("video.motion-sequence-preflight");
+  const render = getAgentScript("video.motion-sequence-render");
+  assert.ok(preflight && render);
+  assert.equal(preflight.risk, "read");
+  assert.equal(agentScriptNeedsHumanApproval(preflight.id), false);
+  assert.equal(render.risk, "render");
+  assert.equal(render.desktopApprovalOnly, true);
+  assert.equal(render.gracefulCancellation, true);
+  assert.equal(render.registerProjectArtifacts, true);
+  assert.equal(render.inputs.find((input) => input.id === "preflightRequestSha256").hidden, true);
+  assert.equal(agentScriptNeedsHumanApproval(render.id), true);
+  assert.deepEqual(render.resources, { profile: "render", memoryMiB: 4096, cpuThreads: 3, locks: ["heavy-render"] });
+  const requestPath = "C:\\Users\\test\\AppData\\Local\\TrackContent\\Desktop\\agent-inputs\\motion.json";
+  const preflightRequestSha256 = "a".repeat(64);
+  assert.deepEqual(resolveAgentCommand(render, { requestPath, preflightRequestSha256 }).args, [
+    "tools/motion-sequence-desktop-runner.mjs", "--request", requestPath,
+    "--preflight-request-sha256", preflightRequestSha256,
+  ]);
+  const runner = await source("tools/motion-sequence-desktop-runner.mjs");
+  const manager = await source("tools/agent-script-runner.mjs");
+  assert.match(runner, /TRACK_AGENT_CANCEL_FILE/u);
+  assert.match(runner, /cancelSignal:\s*cancellation\.registerRenderCancellation/u);
+  assert.match(manager, /TRACK_AGENT_CANCEL_FILE:\s*childCancelMarker/u);
+});
+
 test("speech analysis requires a fresh Desktop approval and shared resource lease", () => {
   const sources = getAgentScript("speech.sources");
   const preflight = getAgentScript("speech.preflight");

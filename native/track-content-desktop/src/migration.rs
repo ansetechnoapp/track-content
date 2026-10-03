@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -168,6 +169,74 @@ struct BrowserBinaryFile {
     mime_type: String,
     size_bytes: u64,
     storage_ref: String,
+}
+
+#[derive(Default)]
+struct BrowserBinaryCleanup {
+    created_files: Vec<PathBuf>,
+    committed: bool,
+}
+
+impl BrowserBinaryCleanup {
+    fn track_created_file(&mut self, path: PathBuf) {
+        self.created_files.push(path);
+    }
+
+    fn commit(&mut self) {
+        self.committed = true;
+    }
+
+    fn rollback_with<F>(&mut self, mut remove_file: F) -> Result<(), String>
+    where
+        F: FnMut(&Path) -> std::io::Result<()>,
+    {
+        let mut failures = Vec::new();
+        for path in self.created_files.drain(..).rev() {
+            if let Err(error) = remove_file(&path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    failures.push(format!("{}: {error}", path.display()));
+                }
+            }
+        }
+        // The explicit rollback path reports failures to the caller. Do not retry
+        // them silently from Drop after that diagnostic has been constructed.
+        self.committed = true;
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Le nettoyage des blobs créés a échoué : {}",
+                failures.join("; ")
+            ))
+        }
+    }
+
+    fn preserve_primary_error(&mut self, primary_error: String) -> String {
+        self.preserve_primary_error_with(primary_error, |path| fs::remove_file(path))
+    }
+
+    fn preserve_primary_error_with<F>(&mut self, primary_error: String, remove_file: F) -> String
+    where
+        F: FnMut(&Path) -> std::io::Result<()>,
+    {
+        match self.rollback_with(remove_file) {
+            Ok(()) => primary_error,
+            Err(cleanup_error) => format!("{primary_error}; {cleanup_error}"),
+        }
+    }
+}
+
+impl Drop for BrowserBinaryCleanup {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        // Best-effort panic unwinding fallback. Ordinary Result errors use the
+        // explicit rollback path above so cleanup failures reach the caller.
+        for path in self.created_files.drain(..).rev() {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -914,11 +983,12 @@ fn persist_binary(
     root: &Path,
     source_fingerprint: &str,
     files: &mut HashMap<String, BrowserBinaryFile>,
+    cleanup: &mut BrowserBinaryCleanup,
 ) -> Result<(), String> {
     match value {
         Value::Array(items) => {
             for item in items {
-                persist_binary(item, root, source_fingerprint, files)?;
+                persist_binary(item, root, source_fingerprint, files, cleanup)?;
             }
         }
         Value::Object(object) => {
@@ -950,17 +1020,38 @@ fn persist_binary(
                     "resources/browser-import/{}/{file_name}",
                     &source_fingerprint[..16]
                 );
-                if full_path.exists() {
-                    let existing = fs::read(&full_path).map_err(|error| {
-                        format!("Impossible de vérifier un fichier déjà importé : {error}")
-                    })?;
-                    if sha256(&existing) != digest {
-                        return Err("L'empreinte d'un fichier binaire existant ne correspond pas à son chemin.".to_owned());
+                match OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&full_path)
+                {
+                    Ok(mut output) => {
+                        // The immediate SQLite transaction is already held, so another
+                        // import for this profile cannot register this file before the
+                        // current transaction either commits or rolls back.
+                        cleanup.track_created_file(full_path.clone());
+                        output
+                            .write_all(&bytes)
+                            .and_then(|_| output.sync_all())
+                            .map_err(|error| {
+                                format!("Impossible d'enregistrer un média importé : {error}")
+                            })?;
                     }
-                } else {
-                    fs::write(&full_path, &bytes).map_err(|error| {
-                        format!("Impossible d'enregistrer un média importé : {error}")
-                    })?;
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        // A previous import or another source may already own this
+                        // content-addressed blob. Verify it, but never track it for cleanup.
+                        let existing = fs::read(&full_path).map_err(|error| {
+                            format!("Impossible de vérifier un fichier déjà importé : {error}")
+                        })?;
+                        if sha256(&existing) != digest {
+                            return Err("L'empreinte d'un fichier binaire existant ne correspond pas à son chemin.".to_owned());
+                        }
+                    }
+                    Err(error) => {
+                        return Err(format!(
+                            "Impossible d'enregistrer un média importé : {error}"
+                        ));
+                    }
                 }
                 let mime_type = object
                     .get("mimeType")
@@ -978,7 +1069,7 @@ fn persist_binary(
                 });
             }
             for nested in object.values_mut() {
-                persist_binary(nested, root, source_fingerprint, files)?;
+                persist_binary(nested, root, source_fingerprint, files, cleanup)?;
             }
         }
         _ => {}
@@ -1839,25 +1930,6 @@ impl Database {
         }
         let preview = self.preview_browser_import(path)?;
         let now = current_time_ms();
-        let mut report = BrowserImportReport {
-            schema_version: 1,
-            source_fingerprint: snapshot.fingerprint.clone(),
-            storage_entries_imported: 0,
-            indexed_databases_imported: 0,
-            indexed_stores_imported: 0,
-            tool_runs_imported: 0,
-            tool_runs_replayed: 0,
-            tool_run_conflicts_preserved: 0,
-            blocked_tool_runs: 0,
-            projects_imported: 0,
-            project_revisions_added: 0,
-            conflicts_preserved: preview.local_conflicts,
-            links_added: 0,
-            blocked_links: preview.blocked_links,
-            binary_files_imported: 0,
-            binary_bytes_imported: 0,
-            idempotent_replay: false,
-        };
         let database_path: String = self
             .connection
             .query_row("PRAGMA database_list", [], |row| row.get(2))
@@ -1866,251 +1938,291 @@ impl Database {
             .parent()
             .map(Path::to_path_buf)
             .ok_or_else(|| "Le fichier SQLite Desktop n'a pas de dossier parent.".to_owned())?;
-        let mut binary_files = HashMap::new();
-        let mut entries: Vec<(String, String, String, String, Value, Value)> = Vec::new();
-        for (key, raw) in &snapshot.local_storage {
-            entries.push((
-                "localStorage".to_owned(),
-                String::new(),
-                String::new(),
-                key.clone(),
-                Value::String(key.clone()),
-                Value::String(raw.clone()),
-            ));
-        }
-        for database in &snapshot.indexed_databases {
-            let database_name = database
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let stores = database
-                .get("stores")
-                .and_then(Value::as_array)
-                .ok_or_else(|| {
-                    "Une base IndexedDB ne contient plus sa liste de stores.".to_owned()
-                })?;
-            for store in stores {
-                let store_name = store
+        let mut binary_cleanup = BrowserBinaryCleanup::default();
+        let apply_result = (|| -> Result<BrowserImportReport, String> {
+            // Serialize file materialization with the SQLite writes. Otherwise another
+            // import could adopt a blob while this run is still able to roll it back.
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| format!("Impossible de réserver l'import navigateur : {error}"))?;
+            let mut report = BrowserImportReport {
+                schema_version: 1,
+                source_fingerprint: snapshot.fingerprint.clone(),
+                storage_entries_imported: 0,
+                indexed_databases_imported: 0,
+                indexed_stores_imported: 0,
+                tool_runs_imported: 0,
+                tool_runs_replayed: 0,
+                tool_run_conflicts_preserved: 0,
+                blocked_tool_runs: 0,
+                projects_imported: 0,
+                project_revisions_added: 0,
+                conflicts_preserved: preview.local_conflicts,
+                links_added: 0,
+                blocked_links: preview.blocked_links,
+                binary_files_imported: 0,
+                binary_bytes_imported: 0,
+                idempotent_replay: false,
+            };
+            let mut binary_files = HashMap::new();
+            let mut entries: Vec<(String, String, String, String, Value, Value)> = Vec::new();
+            for (key, raw) in &snapshot.local_storage {
+                entries.push((
+                    "localStorage".to_owned(),
+                    String::new(),
+                    String::new(),
+                    key.clone(),
+                    Value::String(key.clone()),
+                    Value::String(raw.clone()),
+                ));
+            }
+            for database in &snapshot.indexed_databases {
+                let database_name = database
                     .get("name")
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
-                let records = store
-                    .get("entries")
+                let stores = database
+                    .get("stores")
                     .and_then(Value::as_array)
                     .ok_or_else(|| {
-                        "Un store IndexedDB ne contient plus ses enregistrements.".to_owned()
+                        "Une base IndexedDB ne contient plus sa liste de stores.".to_owned()
                     })?;
-                for record in records {
-                    let key = record.get("key").cloned().ok_or_else(|| {
-                        format!("Une entrée {database_name}/{store_name} n'a pas de clé.")
-                    })?;
-                    let original = record.get("value").cloned().ok_or_else(|| {
-                        format!("Une entrée {database_name}/{store_name} n'a pas de valeur.")
-                    })?;
-                    let mut stored_value = original.clone();
-                    persist_binary(
-                        &mut stored_value,
-                        &desktop_root,
-                        &snapshot.fingerprint,
-                        &mut binary_files,
-                    )?;
-                    entries.push((
-                        "indexedDB".to_owned(),
-                        database_name.clone(),
-                        store_name.clone(),
-                        String::new(),
-                        key,
-                        stored_value,
-                    ));
+                for store in stores {
+                    let store_name = store
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let records =
+                        store
+                            .get("entries")
+                            .and_then(Value::as_array)
+                            .ok_or_else(|| {
+                                "Un store IndexedDB ne contient plus ses enregistrements."
+                                    .to_owned()
+                            })?;
+                    for record in records {
+                        let key = record.get("key").cloned().ok_or_else(|| {
+                            format!("Une entrée {database_name}/{store_name} n'a pas de clé.")
+                        })?;
+                        let original = record.get("value").cloned().ok_or_else(|| {
+                            format!("Une entrée {database_name}/{store_name} n'a pas de valeur.")
+                        })?;
+                        let mut stored_value = original.clone();
+                        persist_binary(
+                            &mut stored_value,
+                            &desktop_root,
+                            &snapshot.fingerprint,
+                            &mut binary_files,
+                            &mut binary_cleanup,
+                        )?;
+                        entries.push((
+                            "indexedDB".to_owned(),
+                            database_name.clone(),
+                            store_name.clone(),
+                            String::new(),
+                            key,
+                            stored_value,
+                        ));
+                    }
                 }
             }
-        }
-        report.binary_files_imported = binary_files.len();
-        report.binary_bytes_imported = binary_files.values().map(|file| file.size_bytes).sum();
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| format!("Impossible de réserver l'import navigateur : {error}"))?;
-        let (indexed_databases_imported, indexed_stores_imported) =
-            persist_browser_indexed_schema(&transaction, &snapshot, now)?;
-        report.indexed_databases_imported = indexed_databases_imported;
-        report.indexed_stores_imported = indexed_stores_imported;
-        for (storage_kind, database_name, store_name, local_key, key, value) in entries {
-            let key_json = if storage_kind == "localStorage" {
-                serde_json::to_string(&Value::String(local_key)).unwrap_or_default()
-            } else {
-                serde_json::to_string(&key)
-                    .map_err(|error| format!("Clé IndexedDB invalide : {error}"))?
-            };
-            let key_fingerprint = sha256(key_json.as_bytes());
-            let value_json = serde_json::to_string(&value)
-                .map_err(|error| format!("Valeur de stockage impossible à sérialiser : {error}"))?;
-            let entry_id = sha256(
-                format!(
-                    "{}|{}|{}|{}|{}",
-                    snapshot.fingerprint, storage_kind, database_name, store_name, key_fingerprint
-                )
-                .as_bytes(),
-            );
-            let inserted = transaction.execute(
+            report.binary_files_imported = binary_files.len();
+            report.binary_bytes_imported = binary_files.values().map(|file| file.size_bytes).sum();
+            let (indexed_databases_imported, indexed_stores_imported) =
+                persist_browser_indexed_schema(&transaction, &snapshot, now)?;
+            report.indexed_databases_imported = indexed_databases_imported;
+            report.indexed_stores_imported = indexed_stores_imported;
+            for (storage_kind, database_name, store_name, local_key, key, value) in entries {
+                let key_json = if storage_kind == "localStorage" {
+                    serde_json::to_string(&Value::String(local_key)).unwrap_or_default()
+                } else {
+                    serde_json::to_string(&key)
+                        .map_err(|error| format!("Clé IndexedDB invalide : {error}"))?
+                };
+                let key_fingerprint = sha256(key_json.as_bytes());
+                let value_json = serde_json::to_string(&value).map_err(|error| {
+                    format!("Valeur de stockage impossible à sérialiser : {error}")
+                })?;
+                let entry_id = sha256(
+                    format!(
+                        "{}|{}|{}|{}|{}",
+                        snapshot.fingerprint,
+                        storage_kind,
+                        database_name,
+                        store_name,
+                        key_fingerprint
+                    )
+                    .as_bytes(),
+                );
+                let inserted = transaction.execute(
                 "INSERT OR IGNORE INTO browser_storage_entries(entry_id,source_fingerprint,storage_kind,database_name,store_name,key_fingerprint,key_json,value_json,imported_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
                 params![entry_id, snapshot.fingerprint, storage_kind, database_name, store_name, key_fingerprint, key_json, value_json, now],
             ).map_err(|error| format!("Impossible de conserver une entrée du stockage navigateur : {error}"))?;
-            report.storage_entries_imported += inserted;
-        }
-        for file in binary_files.values() {
-            transaction.execute(
+                report.storage_entries_imported += inserted;
+            }
+            for file in binary_files.values() {
+                transaction.execute(
                 "INSERT OR IGNORE INTO browser_import_files(source_fingerprint,sha256,mime_type,size_bytes,storage_ref,created_at_ms) VALUES(?1,?2,?3,?4,?5,?6)",
                 params![snapshot.fingerprint, file.sha256, file.mime_type, file.size_bytes as i64, file.storage_ref, now],
             ).map_err(|error| format!("Impossible d'enregistrer la référence d'un média importé : {error}"))?;
-        }
-        let mut seen_drafts = HashSet::new();
-        for project in &snapshot.projects {
-            let project_id = project
-                .get("projectId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let title = project
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let project_json = serde_json::to_string_pretty(project).map_err(|error| {
-                format!("Projet navigateur {project_id} impossible à conserver : {error}")
-            })?;
-            let fingerprint = sha256(project_json.as_bytes());
-            let current: Option<(i64, String)> = transaction
-                .query_row(
-                    "SELECT current_revision,source FROM projects WHERE project_id=?1",
-                    [project_id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()
-                .map_err(|error| {
-                    format!("Impossible de relire le projet Desktop {project_id} : {error}")
+            }
+            let mut seen_drafts = HashSet::new();
+            for project in &snapshot.projects {
+                let project_id = project
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let title = project
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let project_json = serde_json::to_string_pretty(project).map_err(|error| {
+                    format!("Projet navigateur {project_id} impossible à conserver : {error}")
                 })?;
-            match current {
-                None => {
-                    transaction.execute(
+                let fingerprint = sha256(project_json.as_bytes());
+                let current: Option<(i64, String)> = transaction
+                    .query_row(
+                        "SELECT current_revision,source FROM projects WHERE project_id=?1",
+                        [project_id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(|error| {
+                        format!("Impossible de relire le projet Desktop {project_id} : {error}")
+                    })?;
+                match current {
+                    None => {
+                        transaction.execute(
                         "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?1,?2,1,'browser',?3,?3)",
                         params![project_id, title, now],
                     ).map_err(|error| format!("Impossible d'importer le projet navigateur {project_id} : {error}"))?;
-                    transaction.execute(
+                        transaction.execute(
                         "INSERT INTO project_revisions(project_id,revision,title,content_json,source,source_fingerprint,created_at_ms) VALUES(?1,1,?2,?3,'browser',?4,?5)",
                         params![project_id, title, project_json, fingerprint, now],
                     ).map_err(|error| format!("Impossible de conserver la révision navigateur {project_id} : {error}"))?;
-                    report.projects_imported += 1;
-                }
-                Some((current_revision, source)) => {
-                    let current_fingerprint: Option<String> = transaction.query_row(
+                        report.projects_imported += 1;
+                    }
+                    Some((current_revision, source)) => {
+                        let current_fingerprint: Option<String> = transaction.query_row(
                         "SELECT source_fingerprint FROM project_revisions WHERE project_id=?1 AND revision=?2",
                         params![project_id, current_revision],
                         |row| row.get(0),
                     ).optional().map_err(|error| format!("Impossible de vérifier la révision de {project_id} : {error}"))?.flatten();
-                    if current_fingerprint.as_deref() != Some(fingerprint.as_str()) {
-                        let revision: i64 = transaction.query_row(
+                        if current_fingerprint.as_deref() != Some(fingerprint.as_str()) {
+                            let revision: i64 = transaction.query_row(
                             "SELECT COALESCE(MAX(revision),0)+1 FROM project_revisions WHERE project_id=?1", [project_id], |row| row.get(0),
                         ).map_err(|error| format!("Impossible d'attribuer une révision navigateur : {error}"))?;
-                        transaction.execute(
+                            transaction.execute(
                             "INSERT INTO project_revisions(project_id,revision,title,content_json,source,source_fingerprint,created_at_ms) VALUES(?1,?2,?3,?4,'browser',?5,?6)",
                             params![project_id, revision, title, project_json, fingerprint, now],
                         ).map_err(|error| format!("Impossible de garder la version navigateur divergente de {project_id} : {error}"))?;
-                        if source == "browser" {
-                            // A second browser snapshot remains a comparison version; the first active version stays selected.
+                            if source == "browser" {
+                                // A second browser snapshot remains a comparison version; the first active version stays selected.
+                            }
+                            report.project_revisions_added += 1;
                         }
-                        report.project_revisions_added += 1;
                     }
                 }
-            }
-            let links = project
-                .get("capcutDrafts")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if let [link] = links.as_slice() {
-                let draft_id = link
-                    .get("draftId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .trim();
-                let capcut_title = link
-                    .get("label")
-                    .and_then(Value::as_str)
+                let links = project
+                    .get("capcutDrafts")
+                    .and_then(Value::as_array)
+                    .cloned()
                     .unwrap_or_default();
-                if draft_id.is_empty()
-                    || capcut_title != title
-                    || !seen_drafts.insert(draft_id.to_owned())
-                {
-                    continue;
-                }
-                let project_link: Option<String> = transaction
-                    .query_row(
-                        "SELECT draft_id FROM capcut_links WHERE project_id=?1",
-                        [project_id],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(|error| {
-                        format!(
-                            "Impossible de vérifier la liaison du projet {project_id} : {error}"
+                if let [link] = links.as_slice() {
+                    let draft_id = link
+                        .get("draftId")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .trim();
+                    let capcut_title = link
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if draft_id.is_empty()
+                        || capcut_title != title
+                        || !seen_drafts.insert(draft_id.to_owned())
+                    {
+                        continue;
+                    }
+                    let project_link: Option<String> = transaction
+                        .query_row(
+                            "SELECT draft_id FROM capcut_links WHERE project_id=?1",
+                            [project_id],
+                            |row| row.get(0),
                         )
-                    })?;
-                let draft_owner: Option<String> = transaction
-                    .query_row(
-                        "SELECT project_id FROM capcut_links WHERE draft_id=?1",
-                        [draft_id],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(|error| {
-                        format!(
-                            "Impossible de vérifier l'unicité du brouillon {draft_id} : {error}"
+                        .optional()
+                        .map_err(|error| {
+                            format!(
+                                "Impossible de vérifier la liaison du projet {project_id} : {error}"
+                            )
+                        })?;
+                    let draft_owner: Option<String> = transaction
+                        .query_row(
+                            "SELECT project_id FROM capcut_links WHERE draft_id=?1",
+                            [draft_id],
+                            |row| row.get(0),
                         )
-                    })?;
-                if project_link.as_deref() == Some(draft_id) {
-                    continue;
-                }
-                if project_link.is_some() || draft_owner.is_some() {
-                    continue;
-                }
-                transaction.execute(
+                        .optional()
+                        .map_err(|error| {
+                            format!(
+                                "Impossible de vérifier l'unicité du brouillon {draft_id} : {error}"
+                            )
+                        })?;
+                    if project_link.as_deref() == Some(draft_id) {
+                        continue;
+                    }
+                    if project_link.is_some() || draft_owner.is_some() {
+                        continue;
+                    }
+                    transaction.execute(
                     "INSERT INTO capcut_links(project_id,draft_id,studio_title,capcut_title,linked_at_ms) VALUES(?1,?2,?3,?3,?4)",
                     params![project_id, draft_id, title, now],
                 ).map_err(|error| format!("Impossible de lier exactement le projet navigateur {project_id} : {error}"))?;
-                report.links_added += 1;
-            }
-        }
-        for run in browser_tool_runs(&snapshot.local_storage)? {
-            match insert_browser_tool_run(&transaction, &run, &snapshot.fingerprint) {
-                Ok(BrowserToolRunImport::Imported) => report.tool_runs_imported += 1,
-                Ok(BrowserToolRunImport::Replayed) => report.tool_runs_replayed += 1,
-                Ok(BrowserToolRunImport::UpdatedWithPreviousVersion) => {
-                    report.tool_runs_imported += 1;
-                    report.tool_run_conflicts_preserved += 1;
-                }
-                Ok(BrowserToolRunImport::ConflictPreservedOlderVersion) => {
-                    report.tool_runs_imported += 1;
-                    report.tool_run_conflicts_preserved += 1;
-                }
-                Ok(BrowserToolRunImport::Blocked) => report.blocked_tool_runs += 1,
-                Err(error) => {
-                    return Err(format!(
-                        "Import de l’exécution navigateur impossible : {error}"
-                    ));
+                    report.links_added += 1;
                 }
             }
-        }
-        let report_json = serde_json::to_string_pretty(&report)
-            .map_err(|error| format!("Impossible de sérialiser le reçu navigateur : {error}"))?;
-        transaction.execute(
+            for run in browser_tool_runs(&snapshot.local_storage)? {
+                match insert_browser_tool_run(&transaction, &run, &snapshot.fingerprint) {
+                    Ok(BrowserToolRunImport::Imported) => report.tool_runs_imported += 1,
+                    Ok(BrowserToolRunImport::Replayed) => report.tool_runs_replayed += 1,
+                    Ok(BrowserToolRunImport::UpdatedWithPreviousVersion) => {
+                        report.tool_runs_imported += 1;
+                        report.tool_run_conflicts_preserved += 1;
+                    }
+                    Ok(BrowserToolRunImport::ConflictPreservedOlderVersion) => {
+                        report.tool_runs_imported += 1;
+                        report.tool_run_conflicts_preserved += 1;
+                    }
+                    Ok(BrowserToolRunImport::Blocked) => report.blocked_tool_runs += 1,
+                    Err(error) => {
+                        return Err(format!(
+                            "Import de l’exécution navigateur impossible : {error}"
+                        ));
+                    }
+                }
+            }
+            let report_json = serde_json::to_string_pretty(&report).map_err(|error| {
+                format!("Impossible de sérialiser le reçu navigateur : {error}")
+            })?;
+            transaction.execute(
             "INSERT INTO import_receipts(import_id,source_kind,source_fingerprint,source_ref,report_json,imported_at_ms) VALUES(?1,'browser',?2,?3,?4,?5)",
             params![format!("browser-{}", snapshot.fingerprint), snapshot.fingerprint, snapshot.source.display().to_string(), report_json, now],
         ).map_err(|error| format!("Impossible d'enregistrer le reçu de l'export navigateur : {error}"))?;
-        transaction
-            .commit()
-            .map_err(|error| format!("Impossible de valider l'import navigateur : {error}"))?;
-        Ok(report)
+            transaction
+                .commit()
+                .map_err(|error| format!("Impossible de valider l'import navigateur : {error}"))?;
+            Ok(report)
+        })();
+        match apply_result {
+            Ok(report) => {
+                binary_cleanup.commit();
+                Ok(report)
+            }
+            Err(primary_error) => Err(binary_cleanup.preserve_primary_error(primary_error)),
+        }
     }
 }
 
@@ -2148,6 +2260,47 @@ mod tests {
         assert!(parse_iso_timestamp_ms("2026-02-28T10:00:00.000Z").is_some());
         assert!(parse_iso_timestamp_ms("2024-02-29T10:00:00.000Z").is_some());
         assert!(parse_iso_timestamp_ms("2024-04-30T10:00:00.000Z").is_some());
+    }
+
+    #[test]
+    fn failed_blob_cleanup_is_reported_without_masking_import_error() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-browser-cleanup-error-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let created_blob = root.join("created-by-run.bin");
+        let preexisting_blob = root.join("preexisting.bin");
+        fs::write(&created_blob, b"created").unwrap();
+        fs::write(&preexisting_blob, b"preexisting").unwrap();
+
+        let mut cleanup = BrowserBinaryCleanup::default();
+        cleanup.track_created_file(created_blob.clone());
+        let mut removal_attempts = Vec::new();
+        let diagnostic =
+            cleanup.preserve_primary_error_with("SQLite insert failed".to_owned(), |path| {
+                removal_attempts.push(path.to_path_buf());
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "injected Windows sharing violation",
+                ))
+            });
+
+        assert!(diagnostic.contains("SQLite insert failed"), "{diagnostic}");
+        assert!(
+            diagnostic.contains("Le nettoyage des blobs créés a échoué"),
+            "{diagnostic}"
+        );
+        assert!(
+            diagnostic.contains(&created_blob.display().to_string()),
+            "{diagnostic}"
+        );
+        assert_eq!(removal_attempts, vec![created_blob.clone()]);
+        assert_eq!(fs::read(&created_blob).unwrap(), b"created");
+        assert_eq!(fs::read(&preexisting_blob).unwrap(), b"preexisting");
+
+        drop(cleanup);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

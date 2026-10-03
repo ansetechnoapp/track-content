@@ -13,7 +13,7 @@ import type { QuizVideoProjectSnapshot } from "./quiz-slice";
 import { capcutTemplatesChanged, compilationTemplatesChanged, frameAnimationTemplatesChanged, preferencesHydrateRequested, preferencesHydrated, preferencesReducer, productionLibrariesChanged } from "./preferences-slice";
 import type { FrameAnimationTemplate } from "../domain/frame-animation";
 import type { CompilationTemplate } from "../domain/compilation";
-import { mediaAssetUpserted, toolRunRemoved, toolRunUpserted, toolsHydrateRequested, toolsHydrated, toolsReducer, toolsReset } from "./tools-slice";
+import { mediaAssetRemoved, mediaAssetUpserted, toolRunRemoved, toolRunUpserted, toolsHydrateRequested, toolsHydrated, toolsReducer, toolsReset, toolsSnapshotRemoveRequested, toolsSnapshotWriteRequested } from "./tools-slice";
 import type { MediaAsset, ToolRun } from "../domain/tools-workspace";
 import { localPersistenceReducer } from "./local-persistence-slice";
 import {
@@ -222,17 +222,29 @@ persistenceMiddleware.startListening({
   },
 });
 
-for (const actionCreator of [toolRunUpserted, toolRunRemoved, mediaAssetUpserted] as const) {
+function writeToolsSnapshot(listenerApi: PersistenceListenerApi) {
+  const state = listenerApi.getState() as { tools: { assets: MediaAsset[]; runs: ToolRun[] } };
+  writeLocalStorageValue(TOOLS_STATE_KEY, { assets: state.tools.assets.slice(0, 200), runs: state.tools.runs.slice(0, 100) }, listenerApi);
+}
+
+for (const actionCreator of [toolRunUpserted, toolRunRemoved, mediaAssetUpserted, mediaAssetRemoved] as const) {
   persistenceMiddleware.startListening({
     actionCreator,
-    effect: async (_action, listenerApi) => {
-      const state = listenerApi.getState() as { tools: { assets: MediaAsset[]; runs: ToolRun[] } };
-      writeLocalStorageValue(TOOLS_STATE_KEY, { assets: state.tools.assets.slice(0, 200), runs: state.tools.runs.slice(0, 100) }, listenerApi);
-    },
+    effect: async (_action, listenerApi) => writeToolsSnapshot(listenerApi),
   });
 }
 persistenceMiddleware.startListening({
+  actionCreator: toolsSnapshotWriteRequested,
+  effect: async (_action, listenerApi) => writeToolsSnapshot(listenerApi),
+});
+persistenceMiddleware.startListening({
   actionCreator: toolsReset,
+  effect: async (_action, listenerApi) => {
+    removeLocalStorageValue(TOOLS_STATE_KEY, listenerApi);
+  },
+});
+persistenceMiddleware.startListening({
+  actionCreator: toolsSnapshotRemoveRequested,
   effect: async (_action, listenerApi) => {
     removeLocalStorageValue(TOOLS_STATE_KEY, listenerApi);
   },

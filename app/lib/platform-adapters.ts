@@ -1,5 +1,6 @@
 import type { Platform, PlatformAdapter, PublicContent, PublicProfile } from "../domain/platform";
 import type { ChannelData, Video } from "../domain/channel";
+import { ClientRequestError } from "../domain/errors";
 import { isYouTubeUrl, normalizeChannelUrl, normalizeVideoUrl } from "../domain/youtube-url";
 import { tiktokAdapter } from "./tiktok";
 import { fetchPublicVideo } from "./youtube-video";
@@ -27,7 +28,7 @@ export function detectPlatform(rawUrl: string): Platform {
     const hostname = new URL(/^https?:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : `https://${rawUrl.trim()}`).hostname.toLowerCase();
     if (hostname === "tiktok.com" || hostname.endsWith(".tiktok.com")) return "tiktok";
   } catch { /* validation happens in the adapter */ }
-  throw new Error("Utilisez une URL publique YouTube ou TikTok.");
+  throw new ClientRequestError("Utilisez une URL publique YouTube ou TikTok.");
 }
 
 export async function trackPublicProfile(rawUrl: string, platform?: Platform): Promise<PublicProfile> {

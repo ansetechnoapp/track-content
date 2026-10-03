@@ -1,5 +1,6 @@
 import type { ContentIdea, IdeaStatus } from "../domain/ideas";
 import type { Platform } from "../domain/platform";
+import { ClientRequestError } from "../domain/errors";
 import { getLibraryChannel, getLibrarySeeds } from "../features/ideas/content-library";
 import { listTrackedChannels } from "../lib/tracked-channels";
 import { trackPublicProfile } from "../lib/platform-adapters";
@@ -18,7 +19,7 @@ async function database(): Promise<D1Database | undefined> {
 export async function generateIdeas(ownerUserId: string, input: { query?: string; channelIds?: string[]; platform?: Platform; audience?: string; channelKey?: string }): Promise<ContentIdea[]> {
   const platform = input.platform || "youtube";
   const tracked = (await listTrackedChannels(ownerUserId)).filter((channel) => channel.platform === platform && (!input.channelIds?.length || input.channelIds.includes(channel.channelId)));
-  if (!tracked.length) throw new Error("Ajoutez au moins un profil de la plateforme sélectionnée à votre watchlist.");
+  if (!tracked.length) throw new ClientRequestError("Ajoutez au moins un profil de la plateforme sélectionnée à votre watchlist.", 422);
   const profiles = await Promise.all(tracked.slice(0, 10).map(async (channel) => {
     try { return await trackPublicProfile(channel.channelUrl, platform); } catch { return null; }
   }));

@@ -1588,10 +1588,36 @@ impl Database {
         self.save_operation_and_artifacts(operation, std::slice::from_ref(artifact))
     }
 
+    /// Persist a completed project operation and its artifact only while the
+    /// project is still at the revision used to prepare the result. The
+    /// revision check and both writes share one IMMEDIATE transaction so a
+    /// concurrent project update cannot make a stale artifact look current.
+    pub fn save_operation_and_artifact_at_revision(
+        &mut self,
+        operation: &OperationRecord,
+        artifact: &ArtifactRecord,
+        expected_revision: i64,
+    ) -> Result<(), String> {
+        self.save_operation_and_artifacts_with_revision(
+            operation,
+            std::slice::from_ref(artifact),
+            Some(expected_revision),
+        )
+    }
+
     pub fn save_operation_and_artifacts(
         &mut self,
         operation: &OperationRecord,
         artifacts: &[ArtifactRecord],
+    ) -> Result<(), String> {
+        self.save_operation_and_artifacts_with_revision(operation, artifacts, None)
+    }
+
+    fn save_operation_and_artifacts_with_revision(
+        &mut self,
+        operation: &OperationRecord,
+        artifacts: &[ArtifactRecord],
+        expected_revision: Option<i64>,
     ) -> Result<(), String> {
         if artifacts.is_empty() {
             return Err(
@@ -1616,6 +1642,25 @@ impl Database {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| format!("Impossible de réserver le résultat du module : {error}"))?;
+        if let Some(expected_revision) = expected_revision {
+            let actual_revision = transaction
+                .query_row(
+                    "SELECT current_revision FROM projects WHERE project_id = ?1 AND archived_at_ms IS NULL",
+                    [&operation.project_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()
+                .map_err(|error| format!("Impossible de vérifier la révision du projet avant d’enregistrer l’opération : {error}"))?;
+            if actual_revision != Some(expected_revision) {
+                return Err(format!(
+                    "Révision du projet périmée : attendue {}, actuelle {}.",
+                    expected_revision,
+                    actual_revision
+                        .map(|revision| revision.to_string())
+                        .unwrap_or_else(|| "projet absent ou archivé".to_owned())
+                ));
+            }
+        }
         let operation_changed = transaction.execute(
             "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
@@ -2807,6 +2852,66 @@ mod tests {
             database.list_artifacts("project-a").unwrap()[0].sha256,
             "sha-report"
         );
+
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn revision_guard_rejects_stale_result_before_writing_any_rows() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-operation-revision-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut database = Database::open_at(&root).unwrap();
+        database.connection.execute(
+            "INSERT INTO projects(project_id,title,created_at_ms,updated_at_ms) VALUES('project-a','Projet A',1,1)", [],
+        ).unwrap();
+        let operation = OperationRecord {
+            operation_id: "motion-render-revision-1".to_owned(),
+            project_id: "project-a".to_owned(),
+            draft_id: None,
+            tool_id: "motion".to_owned(),
+            status: "completed".to_owned(),
+            settings: serde_json::json!({"action":"render-webm"}),
+            inputs: serde_json::json!({"expectedRevision":2}),
+            outputs: serde_json::json!({"artifactId":"motion-render-revision-1-webm"}),
+            error: None,
+            created_at_ms: 10,
+            started_at_ms: Some(10),
+            completed_at_ms: Some(20),
+            duration_ms: Some(10),
+        };
+        let artifact = ArtifactRecord {
+            artifact_id: "motion-render-revision-1-webm".to_owned(),
+            project_id: "project-a".to_owned(),
+            tool_id: "motion".to_owned(),
+            kind: "render".to_owned(),
+            name: "motion-studio-intro.webm".to_owned(),
+            mime_type: "video/webm".to_owned(),
+            storage_ref: "C:/TrackContent/artifacts/motion-studio-intro.webm".to_owned(),
+            sha256: "a".repeat(64),
+            prompt: None,
+            metadata: serde_json::json!({"expectedRevision":2}),
+            created_at_ms: 20,
+            updated_at_ms: 20,
+        };
+
+        let error = database
+            .save_operation_and_artifact_at_revision(&operation, &artifact, 2)
+            .unwrap_err();
+        assert!(error.contains("Révision du projet périmée"));
+        assert!(database.list_operations("project-a").unwrap().is_empty());
+        assert!(database.list_artifacts("project-a").unwrap().is_empty());
+
+        database.connection.execute(
+            "UPDATE projects SET current_revision=2 WHERE project_id='project-a'", [],
+        ).unwrap();
+        database
+            .save_operation_and_artifact_at_revision(&operation, &artifact, 2)
+            .unwrap();
+        assert_eq!(database.list_operations("project-a").unwrap().len(), 1);
+        assert_eq!(database.list_artifacts("project-a").unwrap().len(), 1);
 
         drop(database);
         fs::remove_dir_all(root).unwrap();

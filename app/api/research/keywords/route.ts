@@ -1,21 +1,18 @@
 import { researchKeywords } from "../../../server/research-service";
-import type { Platform } from "../../../domain/platform";
-import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
-import { assertProductionOrigin } from "../../../server/production-http";
+import { requireRequestUser } from "../../../server/request-user";
+import { optionalStringArray, productionFailure, readPlatform, readProductionJsonObject } from "../../../server/production-http";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
-    assertProductionOrigin(request);
     const user = await requireRequestUser();
-    const body = await request.json() as { query?: unknown; channelIds?: unknown; platform?: unknown; region?: unknown; language?: unknown };
+    const body = await readProductionJsonObject(request);
     const query = typeof body.query === "string" ? body.query : "";
-    const channelIds = Array.isArray(body.channelIds) ? body.channelIds.filter((value): value is string => typeof value === "string") : [];
-    const platform: Platform = body.platform === "tiktok" ? "tiktok" : "youtube";
+    const channelIds = optionalStringArray(body.channelIds, "channelIds", 10);
+    const platform = readPlatform(body.platform);
     return Response.json(await researchKeywords(user.userId, query, channelIds, { platform, region: typeof body.region === "string" ? body.region : undefined, language: typeof body.language === "string" ? body.language : undefined }));
   } catch (error) {
-    if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
-    return Response.json({ error: error instanceof Error ? error.message : "La recherche est indisponible." }, { status: 400 });
+    return productionFailure(error, { unavailableMessage: "Le service de recherche de mots-clés est indisponible. Réessaie dans quelques instants." });
   }
 }

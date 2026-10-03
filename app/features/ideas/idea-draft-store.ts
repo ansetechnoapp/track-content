@@ -6,7 +6,7 @@ import {
   DRAFT_FILE_LIMIT,
   parseIdeaDraft,
   type IdeaDraft,
-} from "../../domain/idea-draft";
+} from "../../domain/idea-draft.ts";
 import {
   deleteDraftFile,
   readDraftFile,
@@ -14,11 +14,12 @@ import {
   resetDraftStorageConnection,
   writeDraftFile,
   writeDraftRecord,
-} from "../production/browser-drafts";
+} from "../production/browser-drafts.ts";
 
 type DraftPending = { base: IdeaDraft | null; document: IdeaDraft; requestId: string };
 type DraftConflict = { local: IdeaDraft; remote: IdeaDraft };
 type CachedDrafts = { owner: string; drafts: IdeaDraft[]; pending: DraftPending[] };
+export type ParsedCachedDrafts = { owner: string; drafts: IdeaDraft[]; pending: DraftPending[]; errors: string[] };
 export type DraftStoreState = {
   drafts: IdeaDraft[];
   owner: string;
@@ -111,7 +112,7 @@ function scheduleCacheRepair() {
 
 function markCacheFailure(error: unknown) {
   emit({ cacheError: cacheFailureMessage(error), cacheRepairing: false });
-  scheduleCacheRepair();
+  if (typeof window !== "undefined") scheduleCacheRepair();
 }
 
 async function cache() {
@@ -147,6 +148,64 @@ function persistLastOwner(owner: string, generation: number) {
       await writeDraftRecord("idea-drafts:last-owner", owner);
     });
   return lastOwnerQueue;
+}
+
+function parseCachedDraftEntry(value: unknown): IdeaDraft {
+  if (!value || typeof value !== "object" || Array.isArray(value) || typeof (value as { draftId?: unknown }).draftId !== "string") {
+    throw new Error("Une carte de la copie locale est illisible.");
+  }
+  return parseIdeaDraft(value);
+}
+
+export function parseCachedDraftRecord(value: unknown, expectedOwner?: string): ParsedCachedDrafts | null {
+  if (value === undefined || value === null) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { owner: "", drafts: [], pending: [], errors: ["La copie locale des brouillons a un format illisible."] };
+  }
+  const source = value as { owner?: unknown; drafts?: unknown; pending?: unknown };
+  const owner = typeof source.owner === "string" ? source.owner : "";
+  if (expectedOwner && owner && owner !== expectedOwner) return null;
+  const errors: string[] = [];
+  const drafts: IdeaDraft[] = [];
+  const pendingDrafts: DraftPending[] = [];
+  const draftIds = new Set<string>();
+
+  if (!owner) errors.push("La copie locale des brouillons n’a pas de propriétaire valide.");
+  if (!Array.isArray(source.drafts)) errors.push("La liste de cartes de la copie locale est illisible.");
+  else {
+    for (const item of source.drafts) {
+      try {
+        const draft = parseCachedDraftEntry(item);
+        if (draftIds.has(draft.draftId)) throw new Error("La copie locale contient une carte en double.");
+        draftIds.add(draft.draftId);
+        drafts.push(draft);
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : "Une carte de la copie locale est illisible.");
+      }
+    }
+  }
+
+  if (!Array.isArray(source.pending)) errors.push("La file de sauvegarde locale est illisible.");
+  else {
+    const pendingIds = new Set<string>();
+    for (const item of source.pending) {
+      try {
+        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Une sauvegarde locale en attente est illisible.");
+        const pending = item as { base?: unknown; document?: unknown; requestId?: unknown };
+        if (typeof pending.requestId !== "string" || !pending.requestId) throw new Error("Une sauvegarde locale n’a pas d’identifiant de requête valide.");
+        const document = parseCachedDraftEntry(pending.document);
+        const base = pending.base === null ? null : parseCachedDraftEntry(pending.base);
+        if (base && base.draftId !== document.draftId) throw new Error("La sauvegarde locale associe deux cartes différentes.");
+        if (pendingIds.has(document.draftId)) throw new Error("La file locale contient deux sauvegardes de la même carte.");
+        pendingIds.add(document.draftId);
+        pendingDrafts.push({ base, document, requestId: pending.requestId });
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : "Une sauvegarde locale en attente est illisible.");
+      }
+    }
+  }
+
+  return { owner, drafts, pending: pendingDrafts, errors };
 }
 
 async function saveSnapshot(draft: IdeaDraft) {
@@ -210,7 +269,9 @@ async function flushOne(item: DraftPending) {
 }
 
 async function flush() {
-  if (flushing || !state.owner || !pending.size) return flushing;
+  if (flushing || !state.owner || !pending.size || state.phase === "conflict") return flushing;
+  clearTimeout(timer);
+  timer = undefined;
   flushing = (async () => {
     try {
       const attempted = new Set<string>();
@@ -264,21 +325,18 @@ function startInitialization(force: boolean) {
         if (isCurrentInitialization(generation, owner)) markCacheFailure(error);
       });
       if (!isCurrentInitialization(generation, owner)) return;
-      const cached = await readDraftRecord<CachedDrafts>(`idea-drafts:${owner}`).catch((error) => {
+      const cached = await readDraftRecord<unknown>(`idea-drafts:${owner}`).catch((error) => {
         if (isCurrentInitialization(generation, owner)) markCacheFailure(error);
         return undefined;
       });
       if (!isCurrentInitialization(generation, owner)) return;
-      const saved = cached?.owner === owner ? cached : undefined;
-      const cachedPending = (saved?.pending || []).map((item) => ({
-        base: item.base ? parseIdeaDraft(item.base) : null,
-        document: parseIdeaDraft(item.document),
-        requestId: item.requestId,
-      }));
+      const saved = parseCachedDraftRecord(cached, owner);
+      if (saved?.errors.length) markCacheFailure(new Error(saved.errors.join(" ")));
+      const cachedPending = saved?.owner === owner ? saved.pending : [];
       const cachedPendingIds = new Set(cachedPending.map((item) => item.document.draftId));
       const conflicts = { ...state.conflicts };
       let orphanedCacheDraft = false;
-      for (const draft of saved?.drafts || []) {
+      for (const draft of saved?.owner === owner ? saved.drafts : []) {
         if (!isCurrentInitialization(generation, owner)) return;
         const local = parseIdeaDraft(draft);
         const id = key(local.draftId);
@@ -336,38 +394,50 @@ function startInitialization(force: boolean) {
       let cacheReadError: unknown;
       let lastOwner: string | undefined;
       try {
-        lastOwner = await readDraftRecord<string>("idea-drafts:last-owner");
+        const cachedOwner = await readDraftRecord<unknown>("idea-drafts:last-owner");
+        if (cachedOwner !== undefined && cachedOwner !== null && typeof cachedOwner !== "string") {
+          cacheReadError = new Error("Le propriétaire de la copie locale est illisible.");
+        } else if (typeof cachedOwner === "string" && cachedOwner) {
+          lastOwner = cachedOwner;
+        }
       } catch (cacheError) {
         cacheReadError = cacheError;
       }
       if (cacheReadError !== undefined && isCurrentInitialization(generation)) markCacheFailure(cacheReadError);
       if (!isCurrentInitialization(generation)) return;
-      let cached: CachedDrafts | undefined;
+      let cached: unknown;
       if (lastOwner) {
         try {
-          cached = await readDraftRecord<CachedDrafts>(`idea-drafts:${lastOwner}`);
+          cached = await readDraftRecord<unknown>(`idea-drafts:${lastOwner}`);
         } catch (error) {
           cacheReadError = error;
         }
       }
       if (cacheReadError !== undefined && isCurrentInitialization(generation)) markCacheFailure(cacheReadError);
       if (!isCurrentInitialization(generation)) return;
-      if (cached && cached.owner === lastOwner) {
-        if (state.owner && state.owner !== cached.owner) {
+      const saved = parseCachedDraftRecord(cached, lastOwner);
+      if (saved?.errors.length) markCacheFailure(new Error(saved.errors.join(" ")));
+      const needsCacheRepair = Boolean(lastOwner && (cacheReadError !== undefined || saved?.errors.length));
+      if (saved && saved.owner === lastOwner) {
+        if (state.owner && state.owner !== saved.owner) {
           if (typeof window !== "undefined") window.location.reload();
           return;
         }
-        const local = cached.drafts.map(parseIdeaDraft);
+        const local = saved.drafts;
         const localById = new Map(local.map((draft) => [draft.draftId, draft]));
-        cached.pending.forEach((item) => {
-          const parsed = { base: item.base ? parseIdeaDraft(item.base) : null, document: parseIdeaDraft(item.document), requestId: item.requestId };
-          pending.set(key(parsed.document.draftId), parsed);
-          localById.set(parsed.document.draftId, parsed.document);
+        saved.pending.forEach((item) => {
+          pending.set(key(item.document.draftId), item);
+          localById.set(item.document.draftId, item.document);
         });
-        emit({ owner: cached.owner, drafts: sortDrafts([...localById.values()]), phase: "offline", hydrated: true, error: message });
+        emit({ owner: saved.owner, drafts: sortDrafts([...localById.values()]), phase: "offline", hydrated: true, error: message });
       } else {
-        emit({ phase: "offline", error: message, hydrated: true });
+        if (lastOwner && state.owner && state.owner !== lastOwner) {
+          if (typeof window !== "undefined") window.location.reload();
+          return;
+        }
+        emit({ ...(lastOwner ? { owner: lastOwner } : {}), phase: "offline", error: message, hydrated: true });
       }
+      if (needsCacheRepair && typeof window !== "undefined") scheduleCacheRepair();
       bindNetworkRecovery();
     }
   })();

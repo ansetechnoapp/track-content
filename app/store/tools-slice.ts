@@ -18,6 +18,8 @@ const toolsSlice = createSlice({
   initialState,
   reducers: {
     toolsHydrateRequested() {},
+    toolsSnapshotWriteRequested() {},
+    toolsSnapshotRemoveRequested() {},
     toolsHydrated(state, action: PayloadAction<Pick<ToolsState, "assets" | "runs">>) {
       state.assets = action.payload.assets.slice(0, 200);
       state.runs = action.payload.runs.slice(0, 100);
@@ -49,6 +51,8 @@ const toolsSlice = createSlice({
 
 export const {
   toolsHydrateRequested,
+  toolsSnapshotWriteRequested,
+  toolsSnapshotRemoveRequested,
   toolsHydrated,
   toolRunUpserted,
   toolRunRemoved,

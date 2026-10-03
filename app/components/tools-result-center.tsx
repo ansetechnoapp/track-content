@@ -8,24 +8,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+const ARTIFACT_LABELS: Record<ToolArtifact["toolId"], string> = {
+  speech: "Paroles",
+  captures: "Captures",
+  voice: "Voix",
+  audio: "Pipeline audio",
+  capcut: "CapCut",
+  reuse: "Réutilisation",
+  comparison: "Comparaison",
+  motion: "Motion",
+  "dynamic-text": "Texte dynamique",
+  "quiz-video": "Quiz vidéo",
+  compilation: "Compilation",
+  "frame-animation": "Animation captures",
+  "visual-variation": "Variations visuelles",
+  hyperframes: "HyperFrames",
+  vectorize: "Vectoriser",
+  scripts: "Scripts agents",
+  dossiers: "Dossiers et prompts",
+  media: "Classification des médias",
+};
+
 function artifactLabel(toolId: ToolArtifact["toolId"]): string {
-  return {
-    speech: "Paroles",
-    captures: "Captures",
-    voice: "Voix",
-    audio: "Pipeline audio",
-    capcut: "CapCut",
-    reuse: "Réutilisation",
-    comparison: "Comparaison",
-    motion: "Motion",
-    "dynamic-text": "Texte dynamique",
-    "quiz-video": "Quiz vidéo",
-    compilation: "Compilation",
-    "frame-animation": "Animation captures",
-    "visual-variation": "Variations visuelles",
-    hyperframes: "HyperFrames",
-    vectorize: "Vectoriser",
-  }[toolId];
+  return ARTIFACT_LABELS[toolId];
 }
 
 function artifactDownloadUrl(artifact: ToolArtifact): string {

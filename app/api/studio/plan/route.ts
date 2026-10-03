@@ -1,8 +1,8 @@
 import type { RightsStatus } from "../../../domain/studio";
 import { createStudioPlan } from "../../../server/studio-service";
 import { saveStudioProject } from "../../../server/studio-project-service";
-import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
-import { assertProductionOrigin } from "../../../server/production-http";
+import { requireRequestUser } from "../../../server/request-user";
+import { productionFailure, readProductionJsonObject } from "../../../server/production-http";
 
 const RIGHTS: RightsStatus[] = ["owned", "licensed", "public-domain", "permission-pending", "unknown"];
 
@@ -10,9 +10,8 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
-    assertProductionOrigin(request);
     const user = await requireRequestUser();
-    const body = await request.json() as { url?: unknown; rightsStatus?: unknown; rightsNote?: unknown; niche?: unknown; audience?: unknown; ideaContext?: unknown };
+    const body = await readProductionJsonObject(request);
     if (typeof body.url !== "string" || !body.url.trim()) return Response.json({ error: "url requis" }, { status: 400 });
     if (typeof body.rightsStatus !== "string" || !RIGHTS.includes(body.rightsStatus as RightsStatus)) return Response.json({ error: "statut des droits requis" }, { status: 400 });
     const ideaContext = isIdeaContext(body.ideaContext) ? body.ideaContext : undefined;
@@ -27,8 +26,7 @@ export async function POST(request: Request) {
     await saveStudioProject(user.userId, plan);
     return Response.json({ plan });
   } catch (error) {
-    if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
-    return Response.json({ error: error instanceof Error ? error.message : "La préparation du projet a échoué." }, { status: 400 });
+    return productionFailure(error, { unavailableMessage: "La préparation du plan est indisponible. Réessaie dans quelques instants." });
   }
 }
 

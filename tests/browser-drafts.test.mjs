@@ -60,7 +60,7 @@ test("les réponses d'initialisation remplacées par refresh/focus/online ne pub
   assert.match(store, /function isCurrentInitialization\(generation: number, owner\?: string\)/);
   assert.match(loader, /const generation = \+\+initializationGeneration/);
   assert.match(loader, /await fetch\([\s\S]*?if \(!isCurrentInitialization\(generation\)\) return;\s*const body = \(await response\.json\(\)\)/);
-  assert.match(loader, /await readDraftRecord<CachedDrafts>[\s\S]*?if \(!isCurrentInitialization\(generation, owner\)\) return;/);
+  assert.match(loader, /await readDraftRecord<unknown>\(`idea-drafts:\$\{owner\}`\)[\s\S]*?if \(!isCurrentInitialization\(generation, owner\)\) return;/);
   assert.match(loader, /catch \(error\) \{\s*if \(!isCurrentInitialization\(generation\)\) return;/);
   assert.ok((store.match(/startInitialization\(true\)/g) || []).length >= 2);
 });

@@ -44,6 +44,7 @@ import ToolsHealthPanel from "./tools-health-panel";
 import ToolsOperationsPanel from "./tools-operations-panel";
 import ToolsResultCenter from "./tools-result-center";
 import ToolsBrowserStorageExport from "./tools-browser-storage-export";
+import LocalPersistenceStatus from "./local-persistence-status";
 
 function StudioModuleLoading() {
   return <div className="studio-module-loading" role="status">Ouverture de cet environnement…</div>;
@@ -371,16 +372,25 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
   const completedStages = activeProject?.stages.filter((stage) => stage.done).length || 0;
   const totalStages = activeProject?.stages.length || 0;
   const assetCount = activeProject?.assets.length || 0;
+  const [toolCatalogSyncFailure, setToolCatalogSyncFailure] = useState<{ projectId: string; error: string } | null>(null);
+  const [toolCatalogSyncRetry, setToolCatalogSyncRetry] = useState(0);
   const activeSurface = route.environment === "tools" ? (toolsDashboard ? "tools-dashboard" : `tool:${route.tool}`) : route.environment;
   const activeSurfaceClass = `studio-contextbar-active-${activeSurface.replace(":", "-")}`;
 
   useEffect(() => {
     if (!hydrated || !toolsHydrated || !activeProject) return;
-    void dispatch(syncToolMediaCatalog({ projectId: activeProject.projectId, assets: toolAssets, updatedAt: new Date().toISOString() })).unwrap().catch(() => {
-      // Le catalogue local des outils reste disponible ; il sera resynchronisé
-      // au prochain passage lorsque la sauvegarde serveur redevient possible.
+    let cancelled = false;
+    void dispatch(syncToolMediaCatalog({ projectId: activeProject.projectId, assets: toolAssets, updatedAt: new Date().toISOString() })).unwrap().then(() => {
+      if (!cancelled) setToolCatalogSyncFailure(null);
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      setToolCatalogSyncFailure({
+        projectId: activeProject.projectId,
+        error: error instanceof Error ? error.message : "Le catalogue local des outils n’a pas pu être synchronisé.",
+      });
     });
-  }, [activeProject, dispatch, hydrated, toolAssets, toolsHydrated]);
+    return () => { cancelled = true; };
+  }, [activeProject, dispatch, hydrated, toolAssets, toolsHydrated, toolCatalogSyncRetry]);
 
   useEffect(() => {
     if (!hydrated || !capcutInventory?.inventoryReady || !capcutInventory.projects.length && !projects.some((project) => linkedCapCutDraftIds(project).length)) return;
@@ -1234,6 +1244,16 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
             <span className="studio-avatar">K</span>
           </div>
         </header>
+        <LocalPersistenceStatus />
+        {toolCatalogSyncFailure && toolCatalogSyncFailure.projectId === activeProject?.projectId ? (
+          <div className="workspace-error" role="alert" aria-live="assertive">
+            <strong>Le catalogue média du projet « {activeProject.title} » n’a pas pu être synchronisé.</strong>
+            <p>{toolCatalogSyncFailure.error}</p>
+            <button type="button" onClick={() => setToolCatalogSyncRetry((attempt) => attempt + 1)}>
+              Réessayer la synchronisation
+            </button>
+          </div>
+        ) : null}
         <nav id="studio-context-nav" className={`studio-contextbar ${activeSurfaceClass}`} aria-label={`Actions de ${meta.label}`}>
         {route.environment === "tools" && !toolsDashboard ? renderToolContextNavigation() : route.environment === "inbox" ? <div className="studio-contextbar-surface studio-contextbar-inbox-fallback" data-context-source="fallback" data-surface="inbox"><span className="studio-contextbar-label"><small>CAPTURE LIBRE</small><strong>Boîte de brouillons</strong></span><span className="studio-contextbar-spacer" /><button type="button" className="studio-contextbar-action studio-contextbar-primary" onClick={() => navigate({ environment: "inbox", draftId: "" })}>+ Nouvelle carte</button><span className="studio-contextbar-note">Écris sans choisir l’angle</span></div> : toolsDashboard ? <div className="studio-contextbar-surface studio-contextbar-tools-dashboard" data-context-source="fallback" data-surface="tools-dashboard"><span className="studio-contextbar-label"><small>ESPACE OUTILS</small><strong>Vue d’ensemble</strong></span><span className="studio-contextbar-spacer" /><span className="studio-contextbar-note">Modules locaux · aucun abonnement</span></div> : null}
         </nav>

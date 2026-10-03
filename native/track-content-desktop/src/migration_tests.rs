@@ -312,6 +312,114 @@ fn browser_import_preserves_source_media_and_exact_links_and_is_idempotent() {
 }
 
 #[test]
+fn browser_import_rollback_removes_only_blobs_created_by_the_failed_run() {
+    let root = temporary_root("browser-binary-rollback");
+    fs::create_dir_all(&root).unwrap();
+    let source = archive_fixture(&root);
+    let existing_bytes = [7_u8, 8, 9];
+    let new_bytes = [1_u8, 2, 3, 4];
+    let mut payload: Value = serde_json::from_slice(&fs::read(&source).unwrap()).unwrap();
+    payload["indexed_db"][0]["stores"][0]["entries"] = serde_json::json!([
+        {
+            "key":"already-present",
+            "value":{"data":{"$type":"blob","mimeType":"image/png","size":3,"base64":"BwgJ"}}
+        },
+        {
+            "key":"created-by-this-run",
+            "value":{"data":{"$type":"blob","mimeType":"image/png","size":4,"base64":"AQIDBA=="}}
+        },
+        {
+            "key":"duplicate-of-created-blob",
+            "value":{"data":{"$type":"blob","mimeType":"image/png","size":4,"base64":"AQIDBA=="}}
+        }
+    ]);
+    fs::write(&source, serde_json::to_vec(&payload).unwrap()).unwrap();
+    let source_hash = Sha256::digest(fs::read(&source).unwrap())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+
+    let mut database = Database::open_at(&root).unwrap();
+    let preview = database.preview_browser_import(&source).unwrap();
+    let blob_directory = root
+        .join("TrackContent/Desktop/resources/browser-import")
+        .join(&preview.source_fingerprint[..16]);
+    fs::create_dir_all(&blob_directory).unwrap();
+    let existing_sha = Sha256::digest(existing_bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let new_sha = Sha256::digest(new_bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let existing_blob = blob_directory.join(format!("{existing_sha}.bin"));
+    let new_blob = blob_directory.join(format!("{new_sha}.bin"));
+    fs::write(&existing_blob, existing_bytes).unwrap();
+    database
+        .connection
+        .execute_batch(
+            "CREATE TRIGGER fail_browser_blob_reference
+             BEFORE INSERT ON browser_import_files
+             BEGIN SELECT RAISE(ABORT, 'forced failure after blob writes'); END;",
+        )
+        .unwrap();
+
+    let error = database
+        .apply_browser_import(&source, &preview.source_fingerprint)
+        .unwrap_err();
+    assert!(
+        error.contains("forced failure after blob writes"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&existing_blob).unwrap(), existing_bytes);
+    assert!(
+        !new_blob.exists(),
+        "the non-preexisting content-addressed file must be removed after rollback"
+    );
+    assert_eq!(
+        database
+            .connection
+            .query_row::<i64, _, _>("SELECT COUNT(*) FROM browser_storage_entries", [], |row| {
+                row.get(0)
+            })
+            .unwrap(),
+        0,
+        "SQLite entries must roll back with the media references"
+    );
+    assert_eq!(
+        database
+            .connection
+            .query_row::<i64, _, _>("SELECT COUNT(*) FROM browser_import_files", [], |row| row
+                .get(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        database
+            .connection
+            .query_row::<i64, _, _>(
+                "SELECT COUNT(*) FROM import_receipts WHERE source_kind='browser'",
+                [],
+                |row| row.get(0)
+            )
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        Sha256::digest(fs::read(&source).unwrap())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+        source_hash,
+        "the browser archive remains unchanged"
+    );
+
+    drop(database);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn browser_import_backfills_indexed_schema_for_legacy_receipts_without_replaying_data() {
     let root = temporary_root("browser-schema-backfill");
     fs::create_dir_all(&root).unwrap();

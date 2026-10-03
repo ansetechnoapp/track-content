@@ -5152,6 +5152,68 @@ impl TrackContentApp {
             self.dynamic_text_error = Some("Choisis un projet natif existant avant de précontrôler ou rendre un texte dynamique.".to_owned());
             return;
         }
+        if matches!(command, "plan" | "approve" | "run")
+            && matches!(
+                payload.get("script_id").and_then(Value::as_str),
+                Some("video.motion-sequence-preflight" | "video.motion-sequence-render")
+            )
+        {
+            let script_id = payload
+                .get("script_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let requested_project = payload
+                .get("project_id")
+                .and_then(Value::as_str)
+                .unwrap_or(self.project_id.as_str());
+            let requested_path = payload
+                .pointer("/inputs/requestPath")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let active_path = self
+                .motion_workspace
+                .request_path
+                .as_ref()
+                .map(|path| path.to_string_lossy().to_string());
+            let request_matches = crate::motion::read_sequence_render_request(requested_path)
+                .ok()
+                .is_some_and(|(request, request_sha256)| {
+                    let current_snapshot = self
+                        .motion_workspace
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snapshot| serde_json::to_value(snapshot).ok());
+                    let request_snapshot = serde_json::to_value(&request.snapshot).ok();
+                    request.project_id == requested_project
+                        && request.project_id == self.project_id
+                        && request.request_id == self.motion_workspace.request_id
+                        && request_sha256 == self.motion_workspace.request_sha256
+                        && request.expected_revision == self.motion_workspace.expected_revision
+                        && Some(requested_path.to_owned()) == active_path
+                        && current_snapshot == request_snapshot
+                });
+            let preflight_matches = script_id == "video.motion-sequence-preflight"
+                || self
+                    .motion_workspace
+                    .preflight
+                    .as_ref()
+                    .is_some_and(|preflight| {
+                        crate::motion::read_sequence_render_request(requested_path)
+                            .ok()
+                            .is_some_and(|(request, request_sha256)| {
+                                crate::motion::validate_sequence_preflight(
+                                    &request,
+                                    &request_sha256,
+                                    preflight,
+                                )
+                                .is_ok()
+                            })
+                    });
+            if !request_matches || !preflight_matches {
+                self.motion_workspace.error = Some("Action bloquée : la demande Motion, le projet actif ou le précontrôle ne correspond plus au brouillon soumis. Préparez une nouvelle demande.".to_owned());
+                return;
+            }
+        }
         let object = payload.as_object_mut().expect("objet JSON créé ci-dessus");
         object.insert("id".to_owned(), json!(id));
         object.insert("command".to_owned(), json!(command));
@@ -5430,6 +5492,15 @@ impl TrackContentApp {
                 }
                 "scripts.history" => {
                     self.script_history = result.as_array().cloned().unwrap_or_default();
+                    let mut motion_sequence_runs = self.script_history.clone();
+                    motion_sequence_runs.sort_by_key(|run| {
+                        run.get("createdAt")
+                            .and_then(parse_run_timestamp_ms)
+                            .unwrap_or_default()
+                    });
+                    for run in motion_sequence_runs {
+                        self.process_motion_sequence_script_result(&run);
+                    }
                     for run in self.script_history.clone() {
                         self.process_motion_template_script_result(&run);
                         self.process_audacity_script_result(&run);
@@ -5464,6 +5535,7 @@ impl TrackContentApp {
                     self.error = None;
                     self.script_next_status_poll = Instant::now();
                     self.process_motion_template_script_result(result);
+                    self.process_motion_sequence_script_result(result);
                     self.process_dynamic_text_script_result(result);
                     self.process_visual_variation_script_result(result);
                     self.process_compilation_script_result(result);
@@ -5490,6 +5562,7 @@ impl TrackContentApp {
                             .is_some_and(|status| !matches!(status, "queued" | "running"))
                     {
                         self.process_motion_template_script_result(result);
+                        self.process_motion_sequence_script_result(result);
                         self.process_dynamic_text_script_result(result);
                         self.process_visual_variation_script_result(result);
                         self.process_compilation_script_result(result);
@@ -24244,6 +24317,11 @@ impl TrackContentApp {
         self.motion_workspace.error = None;
         self.motion_workspace.notice = None;
         self.motion_workspace.last_export_path = None;
+        self.motion_workspace.request_path = None;
+        self.motion_workspace.request_id.clear();
+        self.motion_workspace.request_sha256.clear();
+        self.motion_workspace.preflight = None;
+        self.motion_workspace.registered_run_id.clear();
         self.motion_workspace.playing_since = None;
         self.motion_workspace.preview_progress = 0.0;
         if self.project_id.is_empty() {
@@ -24295,6 +24373,7 @@ impl TrackContentApp {
                 self.motion_workspace.error = Some(error);
             }
         }
+        self.restore_motion_sequence_request();
     }
 
     fn persist_motion_snapshot(&mut self) {
@@ -24314,11 +24393,113 @@ impl TrackContentApp {
                 return;
             }
         };
+        self.invalidate_stale_motion_sequence_request(&serialized);
         let key = format!("motion-snapshot:{}", self.project_id);
         match Database::open().and_then(|mut database| database.set_setting_text(&key, &serialized))
         {
             Ok(()) => self.motion_workspace.error = None,
             Err(error) => self.motion_workspace.error = Some(error),
+        }
+    }
+
+    fn restore_motion_sequence_request(&mut self) {
+        let active_key = format!("motion-sequence-active-request:{}", self.project_id);
+        let saved = Database::open().and_then(|database| database.setting_text(&active_key));
+        let Ok(Some(raw)) = saved else {
+            return;
+        };
+        let saved: Value = match serde_json::from_str(&raw) {
+            Ok(saved) => saved,
+            Err(_) => return,
+        };
+        let Some(path) = saved.get("requestPath").and_then(Value::as_str) else {
+            return;
+        };
+        let (request, request_sha256) = match crate::motion::read_sequence_render_request(path) {
+            Ok(request) => request,
+            Err(_) => return,
+        };
+        let current_snapshot = self
+            .motion_workspace
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| serde_json::to_value(snapshot).ok());
+        let request_snapshot = serde_json::to_value(&request.snapshot).ok();
+        if request.project_id != self.project_id
+            || request.expected_revision != self.motion_workspace.expected_revision
+            || saved.get("requestId").and_then(Value::as_str) != Some(request.request_id.as_str())
+            || saved.get("requestSha256").and_then(Value::as_str)
+                != Some(request_sha256.as_str())
+            || current_snapshot != request_snapshot
+        {
+            return;
+        }
+        self.motion_workspace.request_path = Some(path.into());
+        self.motion_workspace.request_id = request.request_id.clone();
+        self.motion_workspace.request_sha256 = request_sha256.clone();
+        let preflight_key = format!(
+            "motion-sequence-preflight:{}:{}",
+            request.project_id, request.request_id
+        );
+        let saved_preflight = Database::open()
+            .and_then(|database| database.setting_text(&preflight_key))
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        self.motion_workspace.preflight = saved_preflight.filter(|preflight| {
+            crate::motion::validate_sequence_preflight(&request, &request_sha256, preflight)
+                .is_ok()
+        });
+    }
+
+    fn invalidate_stale_motion_sequence_request(&mut self, serialized_snapshot: &str) {
+        let Some(path) = self.motion_workspace.request_path.clone() else {
+            return;
+        };
+        let current_snapshot: Value = match serde_json::from_str(serialized_snapshot) {
+            Ok(snapshot) => snapshot,
+            Err(_) => return,
+        };
+        let still_matches = crate::motion::read_sequence_render_request(&path.display().to_string())
+            .ok()
+            .and_then(|(request, request_sha256)| {
+                let request_snapshot = serde_json::to_value(request.snapshot).ok()?;
+                Some(
+                    request.project_id == self.project_id
+                        && request.request_id == self.motion_workspace.request_id
+                        && request_sha256 == self.motion_workspace.request_sha256
+                        && request.expected_revision == self.motion_workspace.expected_revision
+                        && request_snapshot == current_snapshot,
+                )
+            })
+            .unwrap_or(false);
+        if still_matches {
+            return;
+        }
+        self.motion_workspace.request_path = None;
+        self.motion_workspace.request_id.clear();
+        self.motion_workspace.request_sha256.clear();
+        self.motion_workspace.preflight = None;
+        self.motion_workspace.registered_run_id.clear();
+        if matches!(
+            self.module_action_id.as_str(),
+            "video.motion-sequence-preflight" | "video.motion-sequence-render"
+        ) {
+            self.script_plan = None;
+            self.script_pending_approval = None;
+            self.script_write_confirmed = false;
+        }
+        let active_key = format!("motion-sequence-active-request:{}", self.project_id);
+        if let Err(error) = Database::open()
+            .and_then(|mut database| database.set_setting_text(&active_key, ""))
+        {
+            self.motion_workspace.error = Some(format!(
+                "Le brouillon Motion a changé; l’ancien précontrôle est invalidé. Le marqueur de reprise n’a pas pu être effacé : {error}"
+            ));
+        } else {
+            self.motion_workspace.notice = Some(
+                "Le brouillon Motion a changé; créez une nouvelle demande et relancez le précontrôle avant de rendre.".to_owned(),
+            );
         }
     }
 
@@ -24378,6 +24559,410 @@ impl TrackContentApp {
             }
             Err(error) => {
                 self.motion_workspace.error = Some(format!("L’export Motion a échoué : {error}"))
+            }
+        }
+    }
+
+    fn prepare_motion_sequence_request(&mut self) {
+        self.motion_workspace.error = None;
+        let Some(snapshot) = self.motion_workspace.snapshot.clone() else {
+            self.motion_workspace.error = Some("Le brouillon Motion n’est pas chargé.".to_owned());
+            return;
+        };
+        if self.project_id.trim().is_empty() {
+            self.motion_workspace.error = Some("Sélectionnez un projet natif avant de préparer un rendu Motion.".to_owned());
+            return;
+        }
+        self.persist_motion_snapshot();
+        if self.motion_workspace.error.is_some() {
+            return;
+        }
+        let request = crate::motion::MotionSequenceRenderRequest {
+            format: "track-content-motion-sequence-render-v1".to_owned(),
+            schema_version: 1,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            project_id: self.project_id.clone(),
+            expected_revision: self.motion_workspace.expected_revision,
+            snapshot,
+        };
+        if let Err(error) = crate::motion::validate_sequence_render_request(&request) {
+            self.motion_workspace.error = Some(error);
+            return;
+        }
+        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+            self.motion_workspace.error = Some("LOCALAPPDATA est absent; impossible de préparer le rendu Motion.".to_owned());
+            return;
+        };
+        let request_dir = local_app_data
+            .join("TrackContent")
+            .join("Desktop")
+            .join("agent-inputs");
+        let request_path = request_dir.join(format!("motion-sequence-{}.json", request.request_id));
+        let result = (|| -> Result<String, String> {
+            std::fs::create_dir_all(&request_dir)
+                .map_err(|error| format!("Impossible de créer agent-inputs : {error}"))?;
+            let metadata = std::fs::symlink_metadata(&request_dir)
+                .map_err(|error| format!("Impossible de contrôler agent-inputs : {error}"))?;
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err("agent-inputs doit être un dossier local ordinaire.".to_owned());
+            }
+            let serialized = serde_json::to_vec_pretty(&request)
+                .map_err(|error| format!("Impossible de sérialiser la demande Motion : {error}"))?;
+            if serialized.len() > 4 * 1024 * 1024 {
+                return Err("La demande Motion dépasse 4 Mio.".to_owned());
+            }
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&request_path)
+                .map_err(|error| format!("Impossible de créer le fichier de demande Motion : {error}"))?;
+            if let Err(error) = file.write_all(&serialized).and_then(|_| file.sync_all()) {
+                drop(file);
+                let cleanup = std::fs::remove_file(&request_path).err();
+                return Err(match cleanup {
+                    Some(cleanup) => format!("Écriture de la demande Motion incomplète : {error}; le fichier partiel n’a pas pu être supprimé : {cleanup}"),
+                    None => format!("Écriture de la demande Motion incomplète : {error}"),
+                });
+            }
+            Ok(format!("{:x}", Sha256::digest(&serialized)))
+        })();
+        let request_sha256 = match result {
+            Ok(hash) => hash,
+            Err(error) => {
+                self.motion_workspace.error = Some(error);
+                return;
+            }
+        };
+        let active_request_key = format!("motion-sequence-active-request:{}", self.project_id);
+        let active_request = json!({
+            "requestPath": request_path.display().to_string(),
+            "requestId": request.request_id,
+            "requestSha256": request_sha256,
+        });
+        let saved_active_request = serde_json::to_string(&active_request)
+            .map_err(|error| error.to_string())
+            .and_then(|serialized| {
+                Database::open()?.set_setting_text(&active_request_key, &serialized)
+            });
+        if let Err(error) = saved_active_request {
+            let cleanup = std::fs::remove_file(&request_path).err();
+            self.motion_workspace.error = Some(match cleanup {
+                Some(cleanup) => format!("La demande Motion n’a pas pu être reprise : {error}; fichier partiel conservé à {} ({cleanup})", request_path.display()),
+                None => format!("La demande Motion n’a pas pu être reprise : {error}"),
+            });
+            return;
+        }
+        self.motion_workspace.request_path = Some(request_path.clone());
+        self.motion_workspace.request_id = request.request_id;
+        self.motion_workspace.request_sha256 = request_sha256;
+        self.motion_workspace.preflight = None;
+        self.motion_workspace.registered_run_id.clear();
+        let script_id = "video.motion-sequence-preflight";
+        let request_path_text = request_path.display().to_string();
+        self.module_action_id = script_id.to_owned();
+        self.script_selected_id = script_id.to_owned();
+        self.script_inputs.clear();
+        self.script_inputs
+            .insert("requestPath".to_owned(), request_path_text.clone());
+        self.script_plan = None;
+        self.script_write_confirmed = false;
+        self.motion_workspace.notice = Some("Demande Motion v1 créée et enregistrée dans agent-inputs. Vérifiez maintenant le précontrôle local.".to_owned());
+        self.send_script_request(
+            "module-action.plan",
+            "plan",
+            json!({
+                "script_id": script_id,
+                "inputs": {"requestPath": request_path_text},
+            }),
+        );
+    }
+
+    fn prepare_motion_sequence_render_action(&mut self) {
+        let Some(request_path) = self.motion_workspace.request_path.clone() else {
+            self.motion_workspace.error = Some("Créez une nouvelle demande Motion et terminez son précontrôle avant le rendu.".to_owned());
+            return;
+        };
+        let (request, request_sha256) = match crate::motion::read_sequence_render_request(&request_path.display().to_string()) {
+            Ok(request) => request,
+            Err(error) => {
+                self.motion_workspace.error = Some(error);
+                return;
+            }
+        };
+        let current_snapshot = self
+            .motion_workspace
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| serde_json::to_value(snapshot).ok());
+        let request_snapshot = serde_json::to_value(&request.snapshot).ok();
+        let Some(preflight) = self.motion_workspace.preflight.as_ref() else {
+            self.motion_workspace.error = Some("Le précontrôle Motion doit réussir avant de préparer le rendu.".to_owned());
+            return;
+        };
+        if request.request_id != self.motion_workspace.request_id
+            || request_sha256 != self.motion_workspace.request_sha256
+            || request.project_id != self.project_id
+            || request.expected_revision != self.motion_workspace.expected_revision
+            || current_snapshot != request_snapshot
+        {
+            self.motion_workspace.error = Some("Le projet, le brouillon ou la demande a changé depuis le précontrôle; préparez une nouvelle demande.".to_owned());
+            return;
+        }
+        if let Err(error) = crate::motion::validate_sequence_preflight(&request, &request_sha256, preflight) {
+            self.motion_workspace.error = Some(error);
+            return;
+        }
+        let script_id = "video.motion-sequence-render";
+        let request_path_text = request_path.display().to_string();
+        self.module_action_id = script_id.to_owned();
+        self.script_selected_id = script_id.to_owned();
+        self.script_inputs.clear();
+        self.script_inputs
+            .insert("requestPath".to_owned(), request_path_text.clone());
+        self.script_plan = None;
+        self.script_write_confirmed = false;
+        self.send_script_request(
+            "module-action.plan",
+            "plan",
+            json!({
+                "script_id": script_id,
+                "inputs": {"requestPath": request_path_text},
+            }),
+        );
+    }
+
+    fn process_motion_sequence_script_result(&mut self, run: &Value) {
+        let script_id = run.get("scriptId").and_then(Value::as_str).unwrap_or_default();
+        if !matches!(script_id, "video.motion-sequence-preflight" | "video.motion-sequence-render") {
+            return;
+        }
+        let status = run.get("status").and_then(Value::as_str).unwrap_or_default();
+        if matches!(status, "queued" | "running") {
+            return;
+        }
+        let run_project_id = run.get("projectId").and_then(Value::as_str).unwrap_or_default();
+        let request_path = run.pointer("/inputs/requestPath").and_then(Value::as_str).unwrap_or_default();
+        if script_id == "video.motion-sequence-preflight" {
+            if status != "completed" {
+                if self.project_id == run_project_id {
+                    self.motion_workspace.preflight = None;
+                    self.motion_workspace.error = Some(run.get("error").and_then(Value::as_str).unwrap_or("Le précontrôle Motion a échoué.").to_owned());
+                }
+                return;
+            }
+            let Some(preflight) = run
+                .get("logs")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .rev()
+                .filter(|entry| entry.get("stream").and_then(Value::as_str) == Some("stdout"))
+                .find_map(|entry| {
+                    entry.get("message").and_then(Value::as_str).and_then(|line| serde_json::from_str::<Value>(line).ok())
+                })
+            else {
+                if self.project_id == run_project_id {
+                    self.motion_workspace.error = Some("Le précontrôle Motion s’est terminé sans reçu JSON.".to_owned());
+                }
+                return;
+            };
+            let Ok((request, request_sha256)) = crate::motion::read_sequence_render_request(request_path) else {
+                if self.project_id == run_project_id {
+                    self.motion_workspace.error = Some("La demande Motion du précontrôle est illisible ou périmée.".to_owned());
+                }
+                return;
+            };
+            let valid_run_identity = !run_project_id.is_empty()
+                && request.project_id == run_project_id
+                && run.get("runId").and_then(Value::as_str).is_some_and(|id| !id.is_empty());
+            if !valid_run_identity {
+                if self.project_id == run_project_id {
+                    self.motion_workspace.error = Some("Le précontrôle Motion appartient à un autre projet ou run.".to_owned());
+                }
+                return;
+            }
+            if let Err(error) = crate::motion::validate_sequence_preflight(&request, &request_sha256, &preflight) {
+                if self.project_id == run_project_id {
+                    self.motion_workspace.preflight = None;
+                    self.motion_workspace.error = Some(error);
+                }
+                return;
+            }
+            let serialized = match serde_json::to_string(&preflight) {
+                Ok(serialized) => serialized,
+                Err(error) => {
+                    if self.project_id == run_project_id {
+                        self.motion_workspace.error = Some(format!("Impossible d’enregistrer le précontrôle Motion : {error}"));
+                    }
+                    return;
+                }
+            };
+            let preflight_key = format!("motion-sequence-preflight:{}:{}", request.project_id, request.request_id);
+            if let Err(error) = Database::open().and_then(|mut database| database.set_setting_text(&preflight_key, &serialized)) {
+                if self.project_id == run_project_id {
+                    self.motion_workspace.error = Some(format!("Le précontrôle Motion a réussi mais n’a pas pu être conservé : {error}"));
+                }
+                return;
+            }
+            if self.project_id == run_project_id
+                && self.motion_workspace.request_id == request.request_id
+                && self.motion_workspace.request_sha256 == request_sha256
+            {
+                self.motion_workspace.preflight = Some(preflight);
+                self.motion_workspace.error = None;
+                self.motion_workspace.notice = Some("Précontrôle Motion réussi : demande, médias, runtime, destination et ressources vérifiés.".to_owned());
+            }
+            return;
+        }
+
+        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
+        if run_id.is_empty() || self.motion_workspace.registered_run_id == run_id {
+            return;
+        }
+        let run_project_id = run.get("projectId").and_then(Value::as_str).unwrap_or_default();
+        let operation_id = format!("motion-sequence-render-{run_id}");
+        if !run_project_id.is_empty()
+            && Database::open()
+                .and_then(|database| database.has_operation(&operation_id, run_project_id, "motion"))
+                .unwrap_or(false)
+        {
+            if self.project_id == run_project_id {
+                self.motion_workspace.registered_run_id = run_id.to_owned();
+            }
+            return;
+        }
+        let request_result = crate::motion::read_sequence_render_request(request_path);
+        let request_for_failure = request_result
+            .as_ref()
+            .ok()
+            .map(|(request, _)| request.clone());
+        let result = if status == "completed" {
+            request_result
+                .clone()
+                .and_then(|(request, request_sha256)| {
+                    if request.project_id != run_project_id {
+                        return Err("Le reçu Motion appartient à un autre projet que l’exécution Desktop.".to_owned());
+                    }
+                    let preflight_key = format!("motion-sequence-preflight:{}:{}", request.project_id, request.request_id);
+                    let preflight = Database::open()
+                        .and_then(|database| database.setting_text(&preflight_key))?
+                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                        .ok_or_else(|| "Le précontrôle approuvé Motion est absent; relancez le précontrôle.".to_owned())?;
+                    let receipt = run
+                        .get("logs")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .rev()
+                        .filter(|entry| entry.get("stream").and_then(Value::as_str) == Some("stdout"))
+                        .find_map(|entry| {
+                            entry.get("message").and_then(Value::as_str).and_then(|line| serde_json::from_str::<Value>(line).ok())
+                        })
+                        .ok_or_else(|| "Le renderer Motion s’est terminé sans reçu WebM JSON.".to_owned())?;
+                    crate::motion::save_sequence_render_receipt(
+                        &request,
+                        &request_sha256,
+                        &preflight,
+                        &receipt,
+                        run_id,
+                        run.get("startedAt").and_then(parse_run_timestamp_ms),
+                        run.get("completedAt").and_then(parse_run_timestamp_ms),
+                    )
+                })
+        } else {
+            Err(run.get("error").and_then(Value::as_str).unwrap_or("Le rendu Motion a échoué ou a été annulé.").to_owned())
+        };
+        match result {
+            Ok(saved) => {
+                self.motion_workspace.registered_run_id = run_id.to_owned();
+                if self.project_id == saved.operation.project_id {
+                    self.motion_workspace.error = None;
+                    self.motion_workspace.notice = Some(format!(
+                        "WebM vérifié et inscrit dans l’opération {} · SHA-256 {}.",
+                        saved.operation.operation_id,
+                        &saved.artifact.sha256[..12]
+                    ));
+                    if let Ok(artifacts) = Database::open().and_then(|database| database.list_artifacts(&self.project_id)) {
+                        self.artifacts = artifacts;
+                    }
+                    self.refresh_operations();
+                }
+            }
+            Err(error) => {
+                let saved_failure = self.record_motion_sequence_failed_operation(run, &error, request_for_failure);
+                if saved_failure {
+                    self.motion_workspace.registered_run_id = run_id.to_owned();
+                }
+                if self.project_id == run_project_id {
+                    self.motion_workspace.error = Some(if saved_failure {
+                        error
+                    } else {
+                        format!("{error} · l’état terminal n’a pas pu être inscrit dans SQLite.")
+                    });
+                    self.refresh_operations();
+                }
+            }
+        }
+        if matches!(
+            self.module_action_id.as_str(),
+            "video.motion-sequence-preflight" | "video.motion-sequence-render"
+        ) {
+            self.module_action_id.clear();
+            self.script_inputs.clear();
+            self.script_plan = None;
+            self.script_write_confirmed = false;
+        }
+    }
+
+    fn record_motion_sequence_failed_operation(
+        &mut self,
+        run: &Value,
+        reason: &str,
+        request: Option<crate::motion::MotionSequenceRenderRequest>,
+    ) -> bool {
+        let project_id = run.get("projectId").and_then(Value::as_str).unwrap_or_default();
+        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
+        if project_id.is_empty()
+            || project_id == "desktop-global"
+            || run_id.is_empty()
+            || run_id.len() > 150
+            || !run_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return false;
+        }
+        let created_at = run.get("createdAt").and_then(parse_run_timestamp_ms).unwrap_or_default();
+        let started_at = run.get("startedAt").and_then(parse_run_timestamp_ms);
+        let completed_at = run.get("completedAt").and_then(parse_run_timestamp_ms);
+        let operation = OperationRecord {
+            operation_id: format!("motion-sequence-render-{run_id}"),
+            project_id: project_id.to_owned(),
+            draft_id: self.draft_id_if_project(project_id).map(str::to_owned),
+            tool_id: "motion".to_owned(),
+            status: if run.get("status").and_then(Value::as_str) == Some("cancelled") { "cancelled" } else { "failed" }.to_owned(),
+            settings: json!({
+                "action": "render-sequences-webm",
+                "format": request.as_ref().map(|request| request.snapshot.format.as_str()),
+                "sceneKeys": request.as_ref().map(|request| if request.snapshot.active_view == "montage" { request.snapshot.montage.clone() } else { vec![request.snapshot.selected_key.clone()] }),
+            }),
+            inputs: json!({
+                "requestId": request.as_ref().map(|request| request.request_id.as_str()),
+                "expectedRevision": request.as_ref().map(|request| request.expected_revision),
+                "requestPath": run.pointer("/inputs/requestPath"),
+            }),
+            outputs: json!({}),
+            error: Some(reason.to_owned()),
+            created_at_ms: created_at,
+            started_at_ms: started_at,
+            completed_at_ms: completed_at,
+            duration_ms: started_at.zip(completed_at).map(|(start, end)| end.saturating_sub(start).max(0)),
+        };
+        match Database::open().and_then(|mut database| database.save_operation_record(&operation)) {
+            Ok(()) => true,
+            Err(error) => {
+                if self.project_id == project_id {
+                    self.motion_workspace.error = Some(format!("{reason} · l’échec SQLite : {error}"));
+                }
+                false
             }
         }
     }
@@ -24451,6 +25036,8 @@ impl TrackContentApp {
         let mut persist = false;
         let mut do_export = false;
         let mut do_import = false;
+        let mut do_prepare_sequence_request = false;
+        let mut do_prepare_sequence_render = false;
         let mut confirm_import = false;
         let mut cancel_import = false;
         let mut pick_media: Option<&'static str> = None;
@@ -24558,7 +25145,44 @@ impl TrackContentApp {
             if ui.button("Exporter la configuration").clicked() {
                 do_export = true;
             }
+            if ui
+                .add_enabled(
+                    snapshot.validate(&project_id).is_ok(),
+                    egui::Button::new("Préparer un rendu WebM…"),
+                )
+                .clicked()
+            {
+                do_prepare_sequence_request = true;
+            }
         });
+        if let Some(preflight) = workspace.preflight.as_ref() {
+            ui.group(|ui| {
+                ui.heading("Précontrôle du rendu WebM");
+                let scenes = preflight
+                    .get("scene_keys")
+                    .and_then(Value::as_array)
+                    .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" · "))
+                    .unwrap_or_else(|| "Séquences inconnues".to_owned());
+                ui.label(format!(
+                    "{} · {} × {} · {} fps · {:.2} s",
+                    scenes,
+                    preflight.get("width").and_then(Value::as_u64).unwrap_or(0),
+                    preflight.get("height").and_then(Value::as_u64).unwrap_or(0),
+                    preflight.get("fps").and_then(Value::as_u64).unwrap_or(0),
+                    preflight.get("duration_seconds").and_then(Value::as_f64).unwrap_or(0.0),
+                ));
+                if let Some(disk) = preflight.get("disk") {
+                    ui.small(format!(
+                        "Disque : {} Mio libres · estimation {} Mio",
+                        disk.get("available_mib").and_then(Value::as_u64).unwrap_or(0),
+                        disk.get("required_free_mib").and_then(Value::as_u64).unwrap_or(0),
+                    ));
+                }
+                if ui.button("Préparer le plan de rendu WebM…").clicked() {
+                    do_prepare_sequence_render = true;
+                }
+            });
+        }
         ui.separator();
         ui.horizontal(|ui| {
             ui.label("Rechercher une animation");
@@ -24999,6 +25623,12 @@ impl TrackContentApp {
         if do_export {
             self.export_motion_configuration();
         }
+        if do_prepare_sequence_request {
+            self.prepare_motion_sequence_request();
+        }
+        if do_prepare_sequence_render {
+            self.prepare_motion_sequence_render_action();
+        }
         if let Some(imported) = imported_snapshot {
             self.motion_workspace.snapshot = Some(imported);
             self.persist_motion_snapshot();
@@ -25010,7 +25640,7 @@ impl TrackContentApp {
             self.import_motion_media(kind);
         }
         ui.separator();
-        ui.label("Les 123 templates Remotion disposent de leur écran natif, du rendu MP4 approuvé et du lecteur de résultats. Le rendu WebM des 53 séquences reste à porter; les commandes d’overlay sont disponibles ci-dessous.");
+        ui.label("Les 53 séquences Motion disposent d’un précontrôle et d’un rendu WebM approuvé, avec validation du reçu et historique SQLite. Les 123 templates Remotion sont disponibles dans leur écran dédié; les commandes d’overlay restent accessibles ci-dessous.");
         self.render_module_action_shortcuts(ui, "motion");
     }
 

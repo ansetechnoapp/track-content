@@ -306,6 +306,14 @@ Cette section définit la direction du nouveau produit de bureau. Elle ne suppri
 - L’exception Sites expose une CLI JSON fermée (`sites catalog/open/preflight/submit/task/pause/resume/cancel`) adossée à SQLite. L’agent ne fournit jamais de JavaScript ni de shell à la page. Une navigation utilisateur suspend l’automatisation; toute reprise doit revérifier le contexte. Pexels et Pixabay peuvent utiliser leurs API officielles avec clés dans le Gestionnaire d’informations d’identification Windows. Meta AI, Flow et Vids restent indisponibles tant qu’un adaptateur connecté n’a pas été observé et validé. Aucun achat ou crédit payant ne doit être déclenché.
 - L’agent produit un plan structuré validé par le catalogue avant exécution; il ne reçoit pas un shell libre. Le fournisseur de modèle est interchangeable, sans dépendance par défaut à une API payante. Mesurer séparément le temps du modèle et celui des outils locaux.
 
+### Parcours commun des agents
+
+- La CLI locale fermée est l’interface commune aux agents de code; commencer par l’index spécialisé `native/track-content-desktop/docs/agent-first/INDEX.md`, puis consulter `native/track-content-desktop/docs/agent-first-cli.md` pour le protocole JSON v1 et le chemin du binaire installé.
+- Commencer par `--compact agent context`, choisir un `project_id` de façon explicite, puis lire `tool <module-id>` avant d’agir. N’inférer ni le projet sélectionné dans la GUI ni la parité d’un module depuis sa seule présence au catalogue; utiliser uniquement les commandes affichées et leur `execution_status`.
+- Préférer `--compact`, les pages et `show --summary` aux historiques complets. Lire les textes d’artefacts par tranches avec `next_offset_bytes`; exporter un fichier complet seulement si nécessaire.
+- Pour répartir un plan entre agents, réserver chaque tâche avec `next-task <run-id> --claim <agent-id>` et transmettre ce même `agent_id` à `submit-task`. La réservation évite le travail en double; libérer une tâche abandonnée ou la laisser expirer.
+- Respecter les reçus d’approbation Desktop et les états explicitement bloqués. Une action absente de `available_native_commands` n’est pas pilotable par la CLI; signaler l’écart au lieu de simuler une commande ou de contourner la confirmation.
+
 ### Mesure avant promesse
 
 - Ne pas annoncer de gain de vitesse ou de qualité sans mesures comparables par étape sur la machine cible.
