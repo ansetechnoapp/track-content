@@ -205,7 +205,7 @@ Les commandes natives et leurs opérations permises doivent rester décrites dan
 
 ## Sites et médias
 
-L’écran natif ouvre Meta AI, Google Flow, Google Vids, Pexels et Pixabay dans une seule WebView2 Wry. La CLI JSON `sites catalog/runtime/open/preflight/submit/task/pause/resume/cancel` et les états actuellement vérifiés sont décrits dans [`docs/sites-integration.md`](docs/sites-integration.md). Les APIs Pexels/Pixabay prennent en charge recherche et téléchargement; les parcours Meta/Flow/Vids restent bloqués tant que leur fonctionnement connecté n’a pas été validé. Le binaire de cette source n’est pas encore empaqueté avec cette fonctionnalité.
+L’écran natif ouvre Meta AI, Google Flow, Google Vids, Pexels et Pixabay dans une seule WebView2 Wry. La CLI JSON `sites catalog/runtime/open/preflight/submit/task/pause/resume/cancel` et les états actuellement vérifiés sont décrits dans [`docs/sites-integration.md`](docs/sites-integration.md). Les APIs Pexels/Pixabay prennent en charge recherche et téléchargement; les parcours Meta/Flow/Vids restent bloqués tant que leur fonctionnement connecté n’a pas été validé. Le snapshot r40 du 3 octobre 2026 inclut cette fonctionnalité : [`TrackContentDesktop-0.1.0.zip`](dist-native-20261003-sites-r40/TrackContentDesktop-0.1.0.zip). Son smoke temporaire passe; il n’a pas remplacé l’installation utilisateur r39.
 
 ## Comparaison A/B
 

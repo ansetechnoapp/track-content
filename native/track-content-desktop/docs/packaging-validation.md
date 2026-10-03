@@ -1,6 +1,16 @@
 # Validation du paquet Windows Desktop 0.1.0
 
-Validations Release réalisées les 1, 2 et 3 octobre 2026. r39 est le snapshot installé le plus récent; `/tools` reste la surface active pendant que la parité métier se complète.
+Validations Release réalisées les 1, 2 et 3 octobre 2026. r40 est le snapshot assemblé le plus récent; r39 reste installé dans le profil utilisateur. `/tools` reste la surface active pendant que la parité métier se complète.
+
+## Snapshot r40 — Sites et médias intégrés
+
+- ZIP : `dist-native-20261003-sites-r40/TrackContentDesktop-0.1.0.zip`, 1 260 679 614 octets, SHA-256 `F2AC72A5C296BBA994F41E794D010B743C9790F5C7522808846BB95CB27A0613`.
+- 7-Zip : code 0, `Everything is Ok`, 50 065 fichiers, 4 715 dossiers, 3 778 481 182 octets décompressés. Les 106 empreintes critiques du manifeste correspondent au paquet.
+- La suite Rust passe : 132 réussis, 0 échec, 1 test D1 local ignoré. `rustfmt`, `node --check` du superviseur et `git diff --check` passent.
+- `test-runtime-package.ps1` passe avec code 0 depuis le ZIP extrait, installé dans un profil temporaire puis désinstallé en conservant les données : démarrage GUI/SQLite, CLI 18 modules/2 pages/84 scripts/32 entrées vérifiées, APIs médias et précontrôle texte dynamique, services HyperFrames, Paroles, Compilation, légendes, projets Dossier, Comparaison, CapCut synthétique, stickman, FFmpeg et chargement Whisper/VAD hors dépôt.
+- La CLI empaquetée confirme le catalogue ordonné Meta AI → Google Flow → Google Vids → Pexels → Pixabay, les 18 modules historiques, l’absence d’extension requise et `sites open` en attente de la GUI. `sites runtime` détecte WebView2 154.0.4258.53 sans téléchargement automatique. Une instance r40 isolée a démarré la vue avec un profil vide sur la page publique Meta AI; WebView2 a créé ses processus et son profil sans connexion ni génération. La page n’a pas été inspectée visuellement.
+- Les adaptateurs médias Pexels/Pixabay sont disponibles avec une clé API enregistrée; aucune clé utilisateur ni requête réelle aux APIs n’a été utilisée dans ce smoke. Les actions Meta AI/Flow/Vids restent désactivées : aucun compte connecté ni génération réelle n’a été testé. Le smoke n’ouvre pas visuellement l’écran Sites et aucune fixture locale de page WebView n’a été utilisée.
+- r40 est conservé comme paquet de validation séparé; l’installation utilisateur et sa base r39 n’ont pas été remplacées.
 
 ## Snapshot r39
 
