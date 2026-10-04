@@ -1,0 +1,7 @@
+# État indisponible dans la source Audacity du panneau voix
+
+- **Faits observés** : la source Audacity intégrée au panneau voix utilisait `data` et `isLoading` du statut pipeline sans consommer l’erreur ni proposer de nouvel essai. Une panne initiale ressemblait à « aucune surveillance active » ou « aucune prise traitée », et le CTA pour lier un projet pouvait apparaître sans état confirmé.
+- **Cause confirmée** : le composant assimilait les données absentes à un état métier vide, sans différencier query en cours, query échouée et statut retourné par le service.
+- **Résolution appliquée** : le panneau utilise `currentData`, l’erreur et le statut de chargement/fetching RTK Query. Une panne donne une alerte avec le message disponible et un nouvel essai; une valeur précédente reste distinguée de l’absence d’état. Le CTA de liaison ne s’affiche qu’après une lecture réussie confirmant qu’aucune surveillance n’est active.
+- **Prévention à conserver** : pour un statut d’automatisation, ne pas déduire « rien n’existe » d’une query vide; séparer panne, chargement initial, actualisation avec valeur connue et vrai état métier, et n’afficher une action fondée sur l’absence qu’après une lecture réussie.
+- **Validation** : ESLint ciblé sans erreur ni avertissement, `pnpm typecheck` et `git diff --check` réussissent. Aucun pipeline Audacity lancé; aucune lecture ou écriture CapCut réalisée; l’interface n’a pas été vérifiée visuellement.

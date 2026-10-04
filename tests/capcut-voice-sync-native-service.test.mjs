@@ -53,7 +53,6 @@ async function makeFixture(t, operationId = "voice-sync-test-12345678") {
   const duration = Number(audioOutput.match(/time=(\d{2}:\d{2}:\d{2}\.\d+)/)?.[1]?.split(":").reduce((total, part) => total * 60 + Number(part), 0)) || 1;
   const audioBytes = await readFile(audioPath);
   const durationSeconds = Math.max(0.95, duration);
-  const durationUs = Math.round(durationSeconds * 1_000_000);
   const report = {
     format: "track-content-voice-tts-report-v1",
     schemaVersion: 1,

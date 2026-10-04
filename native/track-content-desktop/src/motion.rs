@@ -228,6 +228,7 @@ pub struct MotionWebmOutput {
     pub mime_type: String,
     pub size_bytes: u64,
     pub sha256: String,
+    pub request_sha256: String,
     pub snapshot_sha256: String,
     pub width: u64,
     pub height: u64,
@@ -237,8 +238,26 @@ pub struct MotionWebmOutput {
     pub started_at: String,
     pub completed_at: String,
     pub output_directory: String,
-    pub resources: Value,
-    pub estimated_disk: Value,
+    pub resources: MotionResourceLease,
+    pub estimated_disk: MotionDiskEstimate,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct MotionResourceLease {
+    pub profile: String,
+    #[serde(rename = "memoryMiB")]
+    pub memory_mib: u64,
+    pub cpu_threads: u64,
+    pub locks: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MotionDiskEstimate {
+    pub available_mib: u64,
+    pub required_free_mib: u64,
+    pub estimate: bool,
 }
 
 pub struct SavedOutputs {
@@ -257,7 +276,9 @@ pub fn read_sequence_render_request(
         || !file_metadata.is_file()
         || file_metadata.len() > 4 * 1024 * 1024
     {
-        return Err("La demande Motion WebM doit être un fichier ordinaire de 4 Mio maximum.".to_owned());
+        return Err(
+            "La demande Motion WebM doit être un fichier ordinaire de 4 Mio maximum.".to_owned(),
+        );
     }
     let local_app_data = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -278,9 +299,10 @@ pub fn read_sequence_render_request(
         .canonicalize()
         .map_err(|error| format!("Impossible de résoudre la demande Motion WebM : {error}"))?;
     if canonical_path.parent() != Some(canonical_root.as_path())
-        || path.file_name().and_then(|name| name.to_str()).is_none_or(|name| {
-            !name.starts_with("motion-sequence-") || !name.ends_with(".json")
-        })
+        || path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_none_or(|name| !name.starts_with("motion-sequence-") || !name.ends_with(".json"))
     {
         return Err("La demande Motion WebM doit être un JSON direct de agent-inputs.".to_owned());
     }
@@ -312,7 +334,12 @@ pub fn validate_sequence_render_request(
         .list_projects()?
         .into_iter()
         .find(|project| project.project_id == request.project_id)
-        .ok_or_else(|| format!("Le projet natif {} n’existe pas ou est archivé.", request.project_id))?;
+        .ok_or_else(|| {
+            format!(
+                "Le projet natif {} n’existe pas ou est archivé.",
+                request.project_id
+            )
+        })?;
     if project.current_revision != request.expected_revision {
         return Err(format!(
             "Révision Motion WebM périmée : attendue {}, actuelle {}.",
@@ -455,6 +482,7 @@ pub fn save_sequence_render_receipt(
     request_sha256: &str,
     preflight: &Value,
     output_value: &Value,
+    expected_resources: &Value,
     run_id: &str,
     started_at_ms: Option<i64>,
     completed_at_ms: Option<i64>,
@@ -470,7 +498,13 @@ pub fn save_sequence_render_receipt(
     let project = validate_sequence_render_request(request)?;
     let output: MotionWebmOutput = serde_json::from_value(output_value.clone())
         .map_err(|error| format!("Reçu Motion WebM invalide : {error}"))?;
-    let file_path = validate_webm_file(&output, request, request_sha256, preflight)?;
+    let file_path = validate_webm_file(
+        &output,
+        request,
+        request_sha256,
+        preflight,
+        expected_resources,
+    )?;
     let created_at = started_at_ms
         .or(completed_at_ms)
         .unwrap_or_else(unix_time_ms);
@@ -497,6 +531,8 @@ pub fn save_sequence_render_receipt(
             "fps": output.fps,
             "frameCount": output.frame_count,
             "durationSeconds": output.duration_seconds,
+            "resources": output.resources.clone(),
+            "estimatedDisk": output.estimated_disk.clone(),
         }),
         created_at_ms: created_at,
         updated_at_ms: completed_at_ms.unwrap_or(created_at),
@@ -516,6 +552,8 @@ pub fn save_sequence_render_receipt(
             "fps": output.fps,
             "frameCount": output.frame_count,
             "durationSeconds": output.duration_seconds,
+            "resources": output.resources.clone(),
+            "estimatedDisk": output.estimated_disk.clone(),
         }),
         inputs: json!({
             "requestId": request.request_id,
@@ -563,6 +601,7 @@ fn validate_webm_file(
     request: &MotionSequenceRenderRequest,
     request_sha256: &str,
     preflight: &Value,
+    expected_resources: &Value,
 ) -> Result<PathBuf, String> {
     if output.format != "track-content-motion-sequence-render-v1"
         || output.schema_version != 1
@@ -586,20 +625,37 @@ fn validate_webm_file(
         .get("snapshot_sha256")
         .and_then(Value::as_str)
         .filter(|value| valid_sha256(value))
-        .ok_or_else(|| "Le précontrôle Motion ne contient pas l’empreinte du brouillon.".to_owned())?;
+        .ok_or_else(|| {
+            "Le précontrôle Motion ne contient pas l’empreinte du brouillon.".to_owned()
+        })?;
     validate_sequence_preflight(request, request_sha256, preflight)?;
-    if !output.snapshot_sha256.eq_ignore_ascii_case(approved_snapshot_sha)
+    if !output.request_sha256.eq_ignore_ascii_case(request_sha256)
+        || !output
+            .snapshot_sha256
+            .eq_ignore_ascii_case(approved_snapshot_sha)
         || !valid_sha256(&output.sha256)
     {
-        return Err("Le reçu Motion ne correspond pas aux empreintes du précontrôle approuvé.".to_owned());
+        return Err(
+            "Le reçu Motion ne correspond pas aux empreintes du précontrôle approuvé.".to_owned(),
+        );
     }
+    validate_motion_resource_lease(&output.resources, expected_resources)?;
+    let approved_disk: MotionDiskEstimate =
+        serde_json::from_value(preflight.get("disk").cloned().ok_or_else(|| {
+            "Le précontrôle Motion ne contient pas l’estimation disque.".to_owned()
+        })?)
+        .map_err(|error| format!("Estimation disque du précontrôle Motion invalide : {error}"))?;
+    validate_motion_disk_receipt(&output.estimated_disk, &approved_disk)?;
     let expected_scenes = if request.snapshot.active_view == "montage" {
         request.snapshot.montage.clone()
     } else {
         vec![request.snapshot.selected_key.clone()]
     };
     if output.scene_keys != expected_scenes {
-        return Err("Les séquences rendues ne correspondent pas au brouillon Motion précontrôlé.".to_owned());
+        return Err(
+            "Les séquences rendues ne correspondent pas au brouillon Motion précontrôlé."
+                .to_owned(),
+        );
     }
     for key in ["width", "height", "fps", "frame_count"] {
         let expected = preflight
@@ -613,7 +669,9 @@ fn validate_webm_file(
             _ => output.frame_count,
         };
         if actual != expected {
-            return Err(format!("La propriété {key} du WebM diffère du précontrôle."));
+            return Err(format!(
+                "La propriété {key} du WebM diffère du précontrôle."
+            ));
         }
     }
     let expected_duration = preflight
@@ -682,7 +740,10 @@ fn validate_webm_file(
         || !file_metadata.is_file()
         || file_metadata.len() != output.size_bytes
     {
-        return Err("Le fichier WebM Motion est un lien, a changé de taille ou n’est pas ordinaire.".to_owned());
+        return Err(
+            "Le fichier WebM Motion est un lien, a changé de taille ou n’est pas ordinaire."
+                .to_owned(),
+        );
     }
     let canonical_file = received_path
         .canonicalize()
@@ -726,18 +787,31 @@ pub fn validate_sequence_preflight(
         || preflight.get("expected_revision").and_then(Value::as_i64)
             != Some(request.expected_revision)
     {
-        return Err("Le précontrôle Motion ne correspond pas à la demande, au projet ou à la révision.".to_owned());
+        return Err(
+            "Le précontrôle Motion ne correspond pas à la demande, au projet ou à la révision."
+                .to_owned(),
+        );
     }
+    let disk: MotionDiskEstimate =
+        serde_json::from_value(preflight.get("disk").cloned().ok_or_else(|| {
+            "Le précontrôle Motion ne contient pas l’estimation disque.".to_owned()
+        })?)
+        .map_err(|error| format!("Estimation disque du précontrôle Motion invalide : {error}"))?;
+    validate_motion_disk_estimate(&disk, "précontrôle Motion")?;
     let approved_request_sha = preflight
         .get("request_sha256")
         .and_then(Value::as_str)
         .filter(|value| valid_sha256(value))
-        .ok_or_else(|| "Le précontrôle Motion ne contient pas l’empreinte de la demande.".to_owned())?;
+        .ok_or_else(|| {
+            "Le précontrôle Motion ne contient pas l’empreinte de la demande.".to_owned()
+        })?;
     let snapshot_sha = preflight
         .get("snapshot_sha256")
         .and_then(Value::as_str)
         .filter(|value| valid_sha256(value))
-        .ok_or_else(|| "Le précontrôle Motion ne contient pas l’empreinte du brouillon.".to_owned())?;
+        .ok_or_else(|| {
+            "Le précontrôle Motion ne contient pas l’empreinte du brouillon.".to_owned()
+        })?;
     if !valid_sha256(request_sha256) || !approved_request_sha.eq_ignore_ascii_case(request_sha256) {
         return Err("Le fichier de demande Motion a changé depuis son précontrôle.".to_owned());
     }
@@ -754,7 +828,9 @@ pub fn validate_sequence_preflight(
     )
     .map_err(|error| format!("Liste de séquences du précontrôle Motion invalide : {error}"))?;
     if scenes != expected_scenes {
-        return Err("Les séquences du précontrôle ne correspondent pas au brouillon Motion.".to_owned());
+        return Err(
+            "Les séquences du précontrôle ne correspondent pas au brouillon Motion.".to_owned(),
+        );
     }
     let width = preflight.get("width").and_then(Value::as_u64).unwrap_or(0);
     let height = preflight.get("height").and_then(Value::as_u64).unwrap_or(0);
@@ -781,7 +857,10 @@ pub fn validate_sequence_preflight(
         || duration > 800.0
         || (duration * fps as f64 - frame_count as f64).abs() > 1.0
     {
-        return Err("Dimensions, cadence, durée ou nombre d’images du précontrôle Motion incohérents.".to_owned());
+        return Err(
+            "Dimensions, cadence, durée ou nombre d’images du précontrôle Motion incohérents."
+                .to_owned(),
+        );
     }
     let local_app_data = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -799,9 +878,78 @@ pub fn validate_sequence_preflight(
         .and_then(Value::as_str)
         .ok_or_else(|| "Destination absente du précontrôle Motion.".to_owned())?;
     if Path::new(declared_directory) != expected_directory {
-        return Err("La destination du précontrôle ne correspond pas au projet et à la demande.".to_owned());
+        return Err(
+            "La destination du précontrôle ne correspond pas au projet et à la demande.".to_owned(),
+        );
     }
     let _ = snapshot_sha;
+    Ok(())
+}
+
+fn validate_motion_resource_lease(
+    received: &MotionResourceLease,
+    expected_value: &Value,
+) -> Result<(), String> {
+    let expected: MotionResourceLease = serde_json::from_value(expected_value.clone())
+        .map_err(|error| format!("Plan de ressources Desktop invalide : {error}"))?;
+    validate_motion_resource_shape(received, "reçu du renderer")?;
+    validate_motion_resource_shape(&expected, "plan Desktop")?;
+    if received != &expected {
+        return Err(
+            "Le bail de ressources du reçu Motion diffère du plan enregistré par Desktop."
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
+fn validate_motion_resource_shape(
+    resources: &MotionResourceLease,
+    label: &str,
+) -> Result<(), String> {
+    let has_duplicate_locks = resources
+        .locks
+        .iter()
+        .enumerate()
+        .any(|(index, lock)| resources.locks[..index].contains(lock));
+    if resources.profile != "render"
+        || resources.memory_mib == 0
+        || resources.cpu_threads == 0
+        || !resources.locks.iter().any(|lock| lock == "heavy-render")
+        || resources
+            .locks
+            .iter()
+            .any(|lock| lock.trim().is_empty() || lock.contains('\r') || lock.contains('\n'))
+        || has_duplicate_locks
+    {
+        return Err(format!(
+            "Le {label} doit déclarer un profil render, des budgets positifs et le verrou heavy-render."
+        ));
+    }
+    Ok(())
+}
+
+fn validate_motion_disk_estimate(disk: &MotionDiskEstimate, label: &str) -> Result<(), String> {
+    if !disk.estimate || disk.required_free_mib == 0 || disk.available_mib < disk.required_free_mib
+    {
+        return Err(format!(
+            "L’estimation disque du {label} est absente, non valide ou insuffisante."
+        ));
+    }
+    Ok(())
+}
+
+fn validate_motion_disk_receipt(
+    received: &MotionDiskEstimate,
+    approved: &MotionDiskEstimate,
+) -> Result<(), String> {
+    validate_motion_disk_estimate(approved, "précontrôle Motion")?;
+    validate_motion_disk_estimate(received, "reçu WebM")?;
+    if received.required_free_mib != approved.required_free_mib {
+        return Err(
+            "L’espace disque requis par le reçu diffère du précontrôle Motion approuvé.".to_owned(),
+        );
+    }
     Ok(())
 }
 
@@ -1355,5 +1503,101 @@ mod tests {
                 .unwrap_err()
                 .contains("sort du dossier")
         );
+    }
+
+    #[test]
+    fn motion_webm_receipt_matches_the_runner_contract() {
+        let hash = "a".repeat(64);
+        let receipt: MotionWebmOutput = serde_json::from_value(json!({
+            "format": "track-content-motion-sequence-render-v1",
+            "schema_version": 1,
+            "request_id": "request-a",
+            "project_id": "project-a",
+            "expected_revision": 2,
+            "scene_keys": ["intro"],
+            "file_name": "motion-studio-intro.webm",
+            "file_path": "C:/TrackContent/intro.webm",
+            "mime_type": "video/webm",
+            "size_bytes": 1024,
+            "sha256": hash,
+            "request_sha256": "b".repeat(64),
+            "snapshot_sha256": "c".repeat(64),
+            "width": 720,
+            "height": 1280,
+            "fps": 30,
+            "frame_count": 120,
+            "duration_seconds": 4.0,
+            "started_at": "2026-10-04T00:00:00.000Z",
+            "completed_at": "2026-10-04T00:00:04.000Z",
+            "output_directory": "C:/TrackContent",
+            "resources": {
+                "profile": "render",
+                "memoryMiB": 4096,
+                "cpuThreads": 3,
+                "locks": ["heavy-render"]
+            },
+            "estimated_disk": {
+                "available_mib": 8192,
+                "required_free_mib": 1024,
+                "estimate": true
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(receipt.request_sha256, "b".repeat(64));
+        assert_eq!(receipt.resources.memory_mib, 4096);
+        assert_eq!(receipt.estimated_disk.required_free_mib, 1024);
+    }
+
+    #[test]
+    fn motion_receipt_resources_must_match_the_registered_render_plan() {
+        let expected = json!({
+            "profile": "render",
+            "memoryMiB": 4096,
+            "cpuThreads": 3,
+            "locks": ["heavy-render"]
+        });
+        let received: MotionResourceLease = serde_json::from_value(expected.clone()).unwrap();
+        assert!(validate_motion_resource_lease(&received, &expected).is_ok());
+
+        let insufficient = MotionResourceLease {
+            memory_mib: 2048,
+            ..received.clone()
+        };
+        assert!(validate_motion_resource_lease(&insufficient, &expected).is_err());
+
+        let missing_lock = json!({
+            "profile": "render",
+            "memoryMiB": 4096,
+            "cpuThreads": 3,
+            "locks": []
+        });
+        assert!(validate_motion_resource_lease(&received, &missing_lock).is_err());
+    }
+
+    #[test]
+    fn motion_disk_receipt_must_preserve_the_approved_estimate() {
+        let approved = MotionDiskEstimate {
+            available_mib: 4096,
+            required_free_mib: 1024,
+            estimate: true,
+        };
+        let sufficient_at_render = MotionDiskEstimate {
+            available_mib: 2048,
+            ..approved.clone()
+        };
+        assert!(validate_motion_disk_receipt(&sufficient_at_render, &approved).is_ok());
+
+        let insufficient = MotionDiskEstimate {
+            available_mib: 512,
+            ..sufficient_at_render.clone()
+        };
+        assert!(validate_motion_disk_receipt(&insufficient, &approved).is_err());
+
+        let changed_requirement = MotionDiskEstimate {
+            required_free_mib: 2048,
+            ..sufficient_at_render
+        };
+        assert!(validate_motion_disk_receipt(&changed_requirement, &approved).is_err());
     }
 }

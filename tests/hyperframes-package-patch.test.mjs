@@ -44,7 +44,7 @@ test("le correctif des polices HyperFrames cible la version empaquetée et reste
   assert.equal(first.status, 0, first.stderr);
   const cliPath = path.join(packageRoot, "dist", "cli.js");
   const patched = await readFile(cliPath, "utf8");
-  assert.match(patched, /TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1\n  return \[\];\n  const slug/u);
+  assert.match(patched, /TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1\n {2}return \[\];\n {2}const slug/u);
   assert.match(patched, /TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1/u);
   assert.doesNotMatch(patched, /mod\.checkForUpdate\(\)\.catch\(\(\) => null\)/u);
   assert.doesNotMatch(patched, /mod\.checkSkillsForUpdate\(\)\.catch\(\(\) => null\)/u);

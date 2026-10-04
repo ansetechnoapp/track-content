@@ -117,7 +117,7 @@ function existingCapcutForResume(inventory, draftId, title) {
   return matches[0];
 }
 
-async function createOrReuseCapcut(title, projectId, preview) {
+async function createOrReuseCapcut(title, projectId) {
   const roots = defaultCapcutRoots();
   const root = roots[0];
   if (!root) throw new Error("LOCALAPPDATA ne fournit aucun dossier CapCut géré sur cet ordinateur.");
@@ -184,7 +184,7 @@ export async function createNativeProjectDossier({ title, metadata = {} }) {
   }
   const { draft, relation } = preview.mode === "resume-dossier"
     ? { draft: existingCapcutForResume(await readCapcutInventory(defaultCapcutRoots()[0]), preview.project.draft_id, title), relation: "resumed" }
-    : await createOrReuseCapcut(title, projectId, preview);
+    : await createOrReuseCapcut(title, projectId);
   if (draft.name !== title) throw new Error("Le titre CapCut ne correspond pas exactement au projet demandé.");
   const result = await persistProjectAndDossier(title, projectId, draft, relation, approvalId, metadata);
   console.log(JSON.stringify({ ...result, capcut_relation: relation, capcut_created_in_this_run: preview.mode !== "resume-dossier" && relation === "created" }, null, 2));

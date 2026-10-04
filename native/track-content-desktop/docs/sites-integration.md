@@ -2,6 +2,8 @@
 
 ## État de la fonctionnalité
 
+**Première tranche intégrée dans les sources, fenêtre non encore qualifiée :** Sites et `/tools` utilisent maintenant le même propriétaire natif d’une WebView active. Leurs destinations, profils persistants, règles de navigation et traitements de téléchargements restent distincts; Tools n’est pas un sixième fournisseur Sites. Sites conserve le profil `sites-profile` et sa liste de cinq fournisseurs. Voir le [plan hybride](desktop-hybrid-plan.md) et le [rapport de validation](desktop-hybrid-validation.md) pour les limites et les contrôles réellement exécutés.
+
 L’écran natif **Sites et médias** ouvre une seule vue WebView2 dans la fenêtre egui avec [Wry](https://github.com/tauri-apps/wry) 0.57.0. Il propose Meta AI, Google Flow, Google Vids, Pexels et Pixabay dans cet ordre. Le profil de connexion est propre à Track Content Desktop (`%LOCALAPPDATA%\TrackContent\Desktop\sites-profile`) : aucune session Chrome n’est copiée ou présumée.
 
 | Fournisseur | Ouvrir et naviguer dans l’application | Commandes d’agent vérifiées |

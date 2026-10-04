@@ -29,18 +29,22 @@ mod sites;
 mod speech;
 mod stickman;
 mod storage;
+mod terminal;
 mod tool_catalog;
+mod tools_web_workspace;
 mod ui_theme;
+mod webview_host;
 mod worker;
 
 fn report_agent_cli_error(command: Option<&str>, message: &str) {
-    let (code, message, retryable) = if let Some(message) = message.strip_prefix("AGENT_TASK_ALREADY_CLAIMED:") {
-        ("task_claimed", message.trim(), Some(true))
-    } else if let Some(message) = message.strip_prefix("AGENT_TASK_CLAIM_INVALID:") {
-        ("invalid_task_claim", message.trim(), Some(false))
-    } else {
-        ("command_failed", message, None)
-    };
+    let (code, message, retryable) =
+        if let Some(message) = message.strip_prefix("AGENT_TASK_ALREADY_CLAIMED:") {
+            ("task_claimed", message.trim(), Some(true))
+        } else if let Some(message) = message.strip_prefix("AGENT_TASK_CLAIM_INVALID:") {
+            ("invalid_task_claim", message.trim(), Some(false))
+        } else {
+            ("command_failed", message, None)
+        };
     let error = serde_json::json!({
         "schema_version": 1,
         "ok": false,

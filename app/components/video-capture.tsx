@@ -3,10 +3,12 @@
 import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { createToolRun, type ToolRun } from "../domain/tools-workspace";
+import { readableErrorMessage } from "../domain/errors";
 import { useAppDispatch } from "../store/hooks";
 import { mediaAssetUpserted, toolRunUpserted } from "../store/tools-slice";
 import { useCreateToolsArtifactMutation, useToolsArtifactsQuery } from "../store/api";
 import { StudioContextBarSurface } from "./studio-context-bar";
+import ToolsQueryError from "./tools-query-error";
 
 type CaptureMode = "interval" | "scene";
 type CapturesPerSheet = 4 | 6 | 9;
@@ -87,7 +89,15 @@ const AI_BATCH_LIMIT = 9;
 export default function VideoCapture({ sourceFile = null, sourceUrl = null, sourceName = null, projectId = "", linkedDraftId = "", initialCapcutMediaId = "", embedded = false, onNavigateCapcutMedia }: VideoCaptureProps = {}) {
   const dispatch = useAppDispatch();
   const [createToolsArtifact] = useCreateToolsArtifactMutation();
-  const { data: storedArtifacts = [] } = useToolsArtifactsQuery({ projectId });
+  const {
+    currentData: storedArtifactsForProject,
+    error: storedArtifactsError,
+    isError: storedArtifactsIsError,
+    isFetching: storedArtifactsFetching,
+    refetch: refetchStoredArtifacts,
+  } = useToolsArtifactsQuery({ projectId }, { skip: !projectId });
+  const [cacheBypassProjectId, setCacheBypassProjectId] = useState("");
+  const storedArtifacts = storedArtifactsForProject ?? [];
   const [mode, setMode] = useState<CaptureMode>("interval");
   const [intervalSeconds, setIntervalSeconds] = useState("2");
   const [capturesPerSheet, setCapturesPerSheet] = useState<CapturesPerSheet>(6);
@@ -162,6 +172,11 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
 
   async function createCaptures(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
+    if (cacheLookupPending || (cacheLookupFailed && cacheBypassProjectId !== projectId)) {
+      setError("Les résultats enregistrés de ce projet doivent être vérifiés avant le traitement. Réessaie la lecture ou choisis explicitement de continuer sans cache.");
+      return;
+    }
+    if (cacheLookupFailed) setCacheBypassProjectId("");
     setProcessing(true);
     setError(null);
     setArtifactSaveError(null);
@@ -263,8 +278,9 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
           proof: { captureCount: payload.captureCount, sheetCount: payload.sheetCount, persisted: true },
           updatedAt: new Date().toISOString(),
         }));
-      } catch {
-        setArtifactSaveError("Les planches sont prêtes, mais leur enregistrement local a échoué. Télécharge-les avant de fermer cette page.");
+      } catch (cause) {
+        const saveError = readableErrorMessage(cause, "la cause du refus n’a pas été fournie");
+        setArtifactSaveError(`Les planches sont prêtes, mais leur enregistrement local a échoué (${saveError}). Télécharge-les avant de fermer cette page.`);
         dispatch(toolRunUpserted({
           ...operation,
           status: "completed",
@@ -274,7 +290,7 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
         }));
       }
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : "La création des captures a échoué.";
+      const message = readableErrorMessage(reason, "La création des captures a échoué.");
       setError(message);
       if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, updatedAt: new Date().toISOString() }));
     } finally {
@@ -293,7 +309,12 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
     }
   }
 
-  const canSubmit = !processing && (Boolean(linkedDraftId && selectedMediaId) || Boolean(sourceUrl));
+  const cacheLookupPending = Boolean(projectId) && !storedArtifactsForProject && storedArtifactsFetching;
+  const cacheLookupFailed = Boolean(projectId) && !storedArtifactsForProject && storedArtifactsIsError;
+  const canSubmit = !processing
+    && !cacheLookupPending
+    && (!cacheLookupFailed || cacheBypassProjectId === projectId)
+    && (Boolean(linkedDraftId && selectedMediaId) || Boolean(sourceUrl));
 
   useEffect(() => {
     if (!linkedDraftId) {
@@ -333,6 +354,20 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
 
     <div className="video-capture-layout">
       <form className="video-capture-controls" onSubmit={createCaptures}>
+        {cacheLookupPending ? <p className="workspace-hint" role="status">Vérification des résultats déjà enregistrés pour ce projet…</p> : null}
+        {storedArtifactsIsError ? <ToolsQueryError
+          title={storedArtifactsForProject ? "Actualisation des résultats impossible" : "Résultats enregistrés indisponibles"}
+          message={storedArtifactsForProject
+            ? `Les résultats précédemment chargés pour ce projet restent utilisables. ${readableErrorMessage(storedArtifactsError, "Le registre local n’a pas répondu.")}`
+            : `${readableErrorMessage(storedArtifactsError, "Le registre local n’a pas répondu.")} Réessaie la lecture avant le traitement, ou continue explicitement sans vérifier si un résultat réutilisable existe déjà.`}
+          isRetrying={storedArtifactsFetching}
+          onRetry={() => void refetchStoredArtifacts()}
+          secondaryAction={!storedArtifactsForProject && cacheBypassProjectId !== projectId ? {
+            label: "Continuer sans vérifier le cache",
+            onClick: () => setCacheBypassProjectId(projectId),
+          } : undefined}
+        /> : null}
+        {cacheLookupFailed && cacheBypassProjectId === projectId ? <p className="workspace-hint" role="status">Le prochain traitement ignorera le cache de résultats pour ce projet.</p> : null}
         {capcutMode ? <>
           <div className="composer-step"><span>01</span><div><strong>Choisir la vidéo du projet CapCut</strong><p>Les vidéos du projet CapCut lié au Studio actif sont traitées localement, sans import externe.</p></div></div>
           {capcutMedia.length ? <>

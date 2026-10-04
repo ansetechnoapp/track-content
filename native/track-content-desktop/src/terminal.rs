@@ -1,0 +1,949 @@
+use eframe::egui;
+use portable_pty::{Child, CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const INITIAL_ROWS: u16 = 24;
+const INITIAL_COLUMNS: u16 = 80;
+const SCROLLBACK_LINES: usize = 8_000;
+const MAX_OUTPUT_CHUNKS_PER_FRAME: usize = 24;
+const MAX_PASTE_BYTES: usize = 1_000_000;
+const DEFAULT_FOREGROUND: egui::Color32 = egui::Color32::from_rgb(226, 232, 240);
+const DEFAULT_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(2, 6, 23);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DockPosition {
+    #[default]
+    Bottom,
+    Right,
+}
+
+enum Input {
+    Write(Vec<u8>),
+    Resize { rows: u16, columns: u16 },
+    Stop,
+}
+
+enum Output {
+    Bytes(Vec<u8>),
+    Exited(u32),
+    Failure(String),
+}
+
+struct KillOnDrop(Box<dyn Child + Send + Sync>);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            kill_child_tree(self.0.as_mut());
+            let _ = self.0.wait();
+        }
+    }
+}
+
+fn kill_child_tree(child: &mut dyn Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let tree_terminated = child.process_id().is_some_and(|pid| {
+            Command::new("taskkill.exe")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        });
+        if !tree_terminated {
+            let _ = child.kill();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = child.kill();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CellStyle {
+    foreground: egui::Color32,
+    background: egui::Color32,
+    underline: bool,
+}
+
+#[derive(Default)]
+struct TerminalCallbacks {
+    input_tx: Option<Sender<Input>>,
+}
+
+impl vt100::Callbacks for TerminalCallbacks {
+    fn unhandled_csi(
+        &mut self,
+        screen: &mut vt100::Screen,
+        intermediate: Option<u8>,
+        _second_intermediate: Option<u8>,
+        parameters: &[&[u16]],
+        final_byte: char,
+    ) {
+        let parameter = parameters
+            .first()
+            .and_then(|values| values.first())
+            .copied();
+        let response = match (intermediate, final_byte, parameter) {
+            (None, 'n', Some(5)) => Some("\u{1b}[0n".to_owned()),
+            (None, 'n', Some(6)) => {
+                let (row, column) = screen.cursor_position();
+                Some(format!("\u{1b}[{};{}R", row + 1, column + 1))
+            }
+            (Some(b'?'), 'n', Some(6)) => {
+                let (row, column) = screen.cursor_position();
+                Some(format!("\u{1b}[?{};{}R", row + 1, column + 1))
+            }
+            (None, 'c', None | Some(0)) => Some("\u{1b}[?1;2c".to_owned()),
+            (Some(b'>'), 'c', None | Some(0)) => Some("\u{1b}[>0;0;0c".to_owned()),
+            (None, 't', Some(18)) => {
+                let (rows, columns) = screen.size();
+                Some(format!("\u{1b}[8;{rows};{columns}t"))
+            }
+            _ => None,
+        };
+        if let (Some(sender), Some(response)) = (&self.input_tx, response) {
+            let _ = sender.send(Input::Write(response.into_bytes()));
+        }
+    }
+}
+
+fn new_terminal(
+    rows: u16,
+    columns: u16,
+    input_tx: Option<Sender<Input>>,
+) -> vt100::Parser<TerminalCallbacks> {
+    vt100::Parser::new_with_callbacks(
+        rows,
+        columns,
+        SCROLLBACK_LINES,
+        TerminalCallbacks { input_tx },
+    )
+}
+
+pub struct Workspace {
+    open: bool,
+    focused: bool,
+    position: DockPosition,
+    terminal: vt100::Parser<TerminalCallbacks>,
+    rows: u16,
+    columns: u16,
+    command_tx: Option<Sender<Input>>,
+    output_rx: Option<Receiver<Output>>,
+    running: bool,
+    stopping: bool,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            open: false,
+            focused: false,
+            position: DockPosition::Bottom,
+            terminal: new_terminal(INITIAL_ROWS, INITIAL_COLUMNS, None),
+            rows: INITIAL_ROWS,
+            columns: INITIAL_COLUMNS,
+            command_tx: None,
+            output_rx: None,
+            running: false,
+            stopping: false,
+        }
+    }
+}
+
+impl Workspace {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn has_focus(&self) -> bool {
+        self.focused
+    }
+
+    pub fn toggle(&mut self, ctx: &egui::Context) {
+        self.open = !self.open;
+        if self.open {
+            self.start_if_needed(ctx);
+        } else {
+            self.focused = false;
+        }
+    }
+
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.output_rx.take() else {
+            return;
+        };
+        let mut disconnected = false;
+        let mut processed = 0;
+        loop {
+            if processed >= MAX_OUTPUT_CHUNKS_PER_FRAME {
+                ctx.request_repaint();
+                break;
+            }
+            match receiver.try_recv() {
+                Ok(Output::Bytes(bytes)) => {
+                    self.terminal.process(&bytes);
+                    processed += 1;
+                }
+                Ok(Output::Exited(code)) => {
+                    self.running = false;
+                    self.stopping = false;
+                    self.command_tx = None;
+                    self.terminal
+                        .process(format!("\r\n[Session terminée — code {code}]\r\n").as_bytes());
+                    processed += 1;
+                }
+                Ok(Output::Failure(error)) => {
+                    self.terminal
+                        .process(format!("\r\n[Terminal : {error}]\r\n").as_bytes());
+                    processed += 1;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.running = false;
+                    self.stopping = false;
+                    self.command_tx = None;
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+        if !disconnected {
+            self.output_rx = Some(receiver);
+        }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) {
+        if !self.open {
+            self.focused = false;
+            return;
+        }
+        match self.position {
+            DockPosition::Bottom => {
+                egui::TopBottomPanel::bottom("integrated-terminal-bottom")
+                    .default_height(300.0)
+                    .min_height(170.0)
+                    .max_height(660.0)
+                    .resizable(true)
+                    .frame(egui::Frame::new().fill(egui::Color32::from_rgb(15, 23, 42)))
+                    .show(ctx, |ui| self.show_contents(ui, ctx));
+            }
+            DockPosition::Right => {
+                egui::SidePanel::right("integrated-terminal-right")
+                    .default_width(500.0)
+                    .min_width(330.0)
+                    .max_width(840.0)
+                    .resizable(true)
+                    .frame(egui::Frame::new().fill(egui::Color32::from_rgb(15, 23, 42)))
+                    .show(ctx, |ui| self.show_contents(ui, ctx));
+            }
+        }
+    }
+
+    fn start_if_needed(&mut self, ctx: &egui::Context) {
+        self.poll(ctx);
+        if self.running || self.stopping {
+            return;
+        }
+        match start_shell(ctx.clone(), self.rows, self.columns) {
+            Ok((command_tx, output_rx)) => {
+                self.terminal = new_terminal(self.rows, self.columns, Some(command_tx.clone()));
+                self.command_tx = Some(command_tx);
+                self.output_rx = Some(output_rx);
+                self.running = true;
+                self.stopping = false;
+            }
+            Err(error) => {
+                self.running = false;
+                self.terminal.process(
+                    format!("\r\n[Impossible de démarrer le terminal : {error}]\r\n").as_bytes(),
+                );
+            }
+        }
+    }
+
+    fn show_contents(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.add_space(5.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("TERMINAL")
+                    .strong()
+                    .color(egui::Color32::from_rgb(226, 232, 240)),
+            );
+            let status = if self.stopping {
+                "PowerShell · arrêt en cours…"
+            } else if self.running {
+                "PowerShell · ConPTY actif"
+            } else {
+                "PowerShell · session arrêtée"
+            };
+            ui.label(
+                egui::RichText::new(status)
+                    .small()
+                    .color(egui::Color32::from_rgb(148, 163, 184)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("Masquer")
+                    .on_hover_text("Masquer le panneau sans arrêter la session")
+                    .clicked()
+                {
+                    self.open = false;
+                    self.focused = false;
+                }
+                if self.running
+                    && !self.stopping
+                    && ui
+                        .small_button("Arrêter")
+                        .on_hover_text("Arrêter la session PowerShell")
+                        .clicked()
+                {
+                    self.stop();
+                }
+                if !self.running
+                    && !self.stopping
+                    && ui
+                        .small_button("Démarrer")
+                        .on_hover_text("Démarrer ou redémarrer la session PowerShell")
+                        .clicked()
+                {
+                    self.start_if_needed(ctx);
+                }
+                if ui.small_button("Effacer").clicked() {
+                    self.terminal = new_terminal(self.rows, self.columns, self.command_tx.clone());
+                }
+                if ui
+                    .selectable_label(self.position == DockPosition::Right, "À droite")
+                    .clicked()
+                {
+                    self.position = DockPosition::Right;
+                }
+                if ui
+                    .selectable_label(self.position == DockPosition::Bottom, "En bas")
+                    .clicked()
+                {
+                    self.position = DockPosition::Bottom;
+                }
+            });
+        });
+        ui.add_space(5.0);
+        ui.separator();
+        egui::Frame::new()
+            .fill(DEFAULT_BACKGROUND)
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                let font = egui::FontId::monospace(13.0);
+                let (cell_width, line_height) = ui.fonts_mut(|fonts| {
+                    (
+                        fonts.glyph_width(&font, 'M').max(1.0),
+                        fonts.row_height(&font).max(1.0),
+                    )
+                });
+                let available = ui.available_size().max(egui::Vec2::ZERO);
+                let (rect, response) = ui.allocate_exact_size(available, egui::Sense::click());
+                self.resize_to(rect, cell_width, line_height);
+                self.forward_input(ui, &response, line_height);
+                self.paint_terminal(ui.painter(), rect, &font, cell_width, line_height);
+            });
+        ui.add_space(5.0);
+        if self.running {
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+    }
+
+    fn resize_to(&mut self, rect: egui::Rect, cell_width: f32, line_height: f32) {
+        let columns = ((rect.width() / cell_width).floor() as u16).clamp(20, 400);
+        let rows = ((rect.height() / line_height).floor() as u16).clamp(5, 160);
+        if rows == self.rows && columns == self.columns {
+            return;
+        }
+        self.rows = rows;
+        self.columns = columns;
+        self.terminal.screen_mut().set_size(rows, columns);
+        if let Some(sender) = &self.command_tx {
+            let _ = sender.send(Input::Resize { rows, columns });
+        }
+    }
+
+    fn forward_input(&mut self, ui: &egui::Ui, response: &egui::Response, line_height: f32) {
+        if response.clicked() {
+            response.request_focus();
+        }
+        self.focused = response.has_focus() || response.clicked();
+
+        if response.hovered() {
+            let scroll_delta = ui.input(|input| input.raw_scroll_delta.y);
+            if scroll_delta.abs() > 0.0 && !self.terminal.screen().alternate_screen() {
+                let current = self.terminal.screen().scrollback();
+                let lines = ((scroll_delta.abs() / line_height).round() as usize)
+                    .saturating_mul(3)
+                    .max(1);
+                let next = if scroll_delta > 0.0 {
+                    current.saturating_add(lines)
+                } else {
+                    current.saturating_sub(lines)
+                };
+                self.terminal.screen_mut().set_scrollback(next);
+            }
+        }
+
+        if !self.focused || !self.running || self.stopping {
+            return;
+        }
+        let events = ui.input(|input| input.raw.events.clone());
+        let application_cursor = self.terminal.screen().application_cursor();
+        let bracketed_paste = self.terminal.screen().bracketed_paste();
+        let mut bytes = Vec::new();
+        for event in events {
+            match event {
+                egui::Event::Text(text) => bytes.extend_from_slice(text.as_bytes()),
+                egui::Event::Paste(text) => {
+                    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                    let mut text_end = text.len().min(MAX_PASTE_BYTES);
+                    while !text.is_char_boundary(text_end) {
+                        text_end -= 1;
+                    }
+                    let text = &text.as_bytes()[..text_end];
+                    if bracketed_paste {
+                        bytes.extend_from_slice(b"\x1b[200~");
+                    }
+                    bytes.extend_from_slice(text);
+                    if bracketed_paste {
+                        bytes.extend_from_slice(b"\x1b[201~");
+                    }
+                }
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
+                    if let Some(encoded) = key_to_terminal_bytes(key, modifiers, application_cursor)
+                    {
+                        bytes.extend_from_slice(&encoded);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !bytes.is_empty() {
+            self.send(bytes);
+        }
+    }
+
+    fn send(&mut self, bytes: Vec<u8>) {
+        let Some(sender) = self.command_tx.as_ref() else {
+            return;
+        };
+        if sender.send(Input::Write(bytes)).is_err() {
+            self.running = false;
+            self.command_tx = None;
+            self.terminal
+                .process("\r\n[La session terminal n’accepte plus de données.]\r\n".as_bytes());
+        }
+    }
+
+    fn paint_terminal(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        font: &egui::FontId,
+        cell_width: f32,
+        line_height: f32,
+    ) {
+        painter.rect_filled(rect, 0.0, DEFAULT_BACKGROUND);
+        let screen = self.terminal.screen();
+        let normal_style = CellStyle {
+            foreground: DEFAULT_FOREGROUND,
+            background: DEFAULT_BACKGROUND,
+            underline: false,
+        };
+
+        for row in 0..self.rows {
+            let mut start_column = 0;
+            let mut run_style = normal_style;
+            let mut run_text = String::new();
+            for column in 0..self.columns {
+                let cell = screen.cell(row, column);
+                let style = cell.map(cell_style).unwrap_or(normal_style);
+                if column > start_column && style != run_style {
+                    paint_run(
+                        painter,
+                        rect,
+                        row,
+                        start_column,
+                        column,
+                        &run_text,
+                        run_style,
+                        font,
+                        cell_width,
+                        line_height,
+                    );
+                    run_text.clear();
+                    start_column = column;
+                }
+                run_style = style;
+                if !cell.is_some_and(vt100::Cell::is_wide_continuation) {
+                    let contents = cell
+                        .map(vt100::Cell::contents)
+                        .filter(|contents| !contents.is_empty())
+                        .unwrap_or(" ");
+                    run_text.push_str(contents);
+                }
+            }
+            if start_column < self.columns {
+                paint_run(
+                    painter,
+                    rect,
+                    row,
+                    start_column,
+                    self.columns,
+                    &run_text,
+                    run_style,
+                    font,
+                    cell_width,
+                    line_height,
+                );
+            }
+        }
+
+        if screen.scrollback() == 0 && !screen.hide_cursor() {
+            let (row, column) = screen.cursor_position();
+            if row < self.rows && column < self.columns {
+                let cursor = egui::Rect::from_min_size(
+                    egui::pos2(
+                        rect.left() + column as f32 * cell_width,
+                        rect.top() + row as f32 * line_height,
+                    ),
+                    egui::vec2(cell_width, line_height),
+                );
+                painter.rect_filled(
+                    egui::Rect::from_min_size(cursor.min, egui::vec2(1.5, line_height)),
+                    0.0,
+                    egui::Color32::from_rgb(134, 239, 172),
+                );
+            }
+        }
+
+        if screen.scrollback() > 0 {
+            painter.text(
+                rect.right_top() + egui::vec2(-12.0, 4.0),
+                egui::Align2::RIGHT_TOP,
+                format!("Historique · {} lignes", screen.scrollback()),
+                egui::FontId::proportional(11.0),
+                egui::Color32::from_rgb(148, 163, 184),
+            );
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(sender) = self.command_tx.as_ref() {
+            if sender.send(Input::Stop).is_ok() {
+                self.stopping = true;
+            }
+        }
+    }
+}
+
+fn paint_run(
+    painter: &egui::Painter,
+    terminal_rect: egui::Rect,
+    row: u16,
+    start_column: u16,
+    end_column: u16,
+    text: &str,
+    style: CellStyle,
+    font: &egui::FontId,
+    cell_width: f32,
+    line_height: f32,
+) {
+    let left = terminal_rect.left() + start_column as f32 * cell_width;
+    let top = terminal_rect.top() + row as f32 * line_height;
+    let width = (end_column - start_column) as f32 * cell_width;
+    let run_rect = egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, line_height));
+    if style.background != DEFAULT_BACKGROUND {
+        painter.rect_filled(run_rect, 0.0, style.background);
+    }
+    if !text.is_empty() {
+        painter.text(
+            run_rect.left_top(),
+            egui::Align2::LEFT_TOP,
+            text,
+            font.clone(),
+            style.foreground,
+        );
+    }
+    if style.underline {
+        let y = run_rect.bottom() - 1.0;
+        painter.line_segment(
+            [
+                egui::pos2(run_rect.left(), y),
+                egui::pos2(run_rect.right(), y),
+            ],
+            egui::Stroke::new(1.0, style.foreground),
+        );
+    }
+}
+
+fn cell_style(cell: &vt100::Cell) -> CellStyle {
+    let mut foreground = terminal_color(cell.fgcolor(), DEFAULT_FOREGROUND);
+    let mut background = terminal_color(cell.bgcolor(), DEFAULT_BACKGROUND);
+    if cell.inverse() {
+        std::mem::swap(&mut foreground, &mut background);
+    }
+    if cell.dim() {
+        foreground = mix_color(foreground, background, 0.5);
+    } else if cell.bold() {
+        foreground = brighten(foreground);
+    }
+    CellStyle {
+        foreground,
+        background,
+        underline: cell.underline(),
+    }
+}
+
+fn terminal_color(color: vt100::Color, default: egui::Color32) -> egui::Color32 {
+    match color {
+        vt100::Color::Default => default,
+        vt100::Color::Rgb(red, green, blue) => egui::Color32::from_rgb(red, green, blue),
+        vt100::Color::Idx(index) => indexed_color(index),
+    }
+}
+
+fn indexed_color(index: u8) -> egui::Color32 {
+    const BASIC: [[u8; 3]; 16] = [
+        [0, 0, 0],
+        [205, 49, 49],
+        [13, 188, 121],
+        [229, 229, 16],
+        [36, 114, 200],
+        [188, 63, 188],
+        [17, 168, 205],
+        [229, 229, 229],
+        [102, 102, 102],
+        [241, 76, 76],
+        [35, 209, 139],
+        [245, 245, 67],
+        [59, 142, 234],
+        [214, 112, 214],
+        [41, 184, 219],
+        [255, 255, 255],
+    ];
+    if index < 16 {
+        let [red, green, blue] = BASIC[index as usize];
+        return egui::Color32::from_rgb(red, green, blue);
+    }
+    if index >= 232 {
+        let value = 8 + (index - 232) * 10;
+        return egui::Color32::from_gray(value);
+    }
+    let cube = index - 16;
+    let channel = |value: u8| if value == 0 { 0 } else { 55 + value * 40 };
+    egui::Color32::from_rgb(
+        channel(cube / 36),
+        channel((cube / 6) % 6),
+        channel(cube % 6),
+    )
+}
+
+fn mix_color(first: egui::Color32, second: egui::Color32, amount: f32) -> egui::Color32 {
+    let blend =
+        |a: u8, b: u8| (f32::from(a) * (1.0 - amount) + f32::from(b) * amount).round() as u8;
+    egui::Color32::from_rgb(
+        blend(first.r(), second.r()),
+        blend(first.g(), second.g()),
+        blend(first.b(), second.b()),
+    )
+}
+
+fn brighten(color: egui::Color32) -> egui::Color32 {
+    let bright = |value: u8| value.saturating_add(24);
+    egui::Color32::from_rgb(bright(color.r()), bright(color.g()), bright(color.b()))
+}
+
+fn key_to_terminal_bytes(
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+    application_cursor: bool,
+) -> Option<Vec<u8>> {
+    if modifiers.ctrl {
+        if key == egui::Key::V {
+            return None;
+        }
+        return control_character(key).map(|byte| vec![byte]);
+    }
+
+    let sequence: &[u8] = match key {
+        egui::Key::Enter => b"\r",
+        egui::Key::Tab => b"\t",
+        egui::Key::Backspace => b"\x7f",
+        egui::Key::Escape => b"\x1b",
+        egui::Key::ArrowUp if application_cursor => b"\x1bOA",
+        egui::Key::ArrowDown if application_cursor => b"\x1bOB",
+        egui::Key::ArrowRight if application_cursor => b"\x1bOC",
+        egui::Key::ArrowLeft if application_cursor => b"\x1bOD",
+        egui::Key::ArrowUp => b"\x1b[A",
+        egui::Key::ArrowDown => b"\x1b[B",
+        egui::Key::ArrowRight => b"\x1b[C",
+        egui::Key::ArrowLeft => b"\x1b[D",
+        egui::Key::Home => b"\x1b[H",
+        egui::Key::End => b"\x1b[F",
+        egui::Key::Insert => b"\x1b[2~",
+        egui::Key::Delete => b"\x1b[3~",
+        egui::Key::PageUp => b"\x1b[5~",
+        egui::Key::PageDown => b"\x1b[6~",
+        egui::Key::F1 => b"\x1bOP",
+        egui::Key::F2 => b"\x1bOQ",
+        egui::Key::F3 => b"\x1bOR",
+        egui::Key::F4 => b"\x1bOS",
+        egui::Key::F5 => b"\x1b[15~",
+        egui::Key::F6 => b"\x1b[17~",
+        egui::Key::F7 => b"\x1b[18~",
+        egui::Key::F8 => b"\x1b[19~",
+        egui::Key::F9 => b"\x1b[20~",
+        egui::Key::F10 => b"\x1b[21~",
+        egui::Key::F11 => b"\x1b[23~",
+        egui::Key::F12 => b"\x1b[24~",
+        _ => return None,
+    };
+    Some(sequence.to_vec())
+}
+
+fn control_character(key: egui::Key) -> Option<u8> {
+    Some(match key {
+        egui::Key::A => 0x01,
+        egui::Key::B => 0x02,
+        egui::Key::C => 0x03,
+        egui::Key::D => 0x04,
+        egui::Key::E => 0x05,
+        egui::Key::F => 0x06,
+        egui::Key::G => 0x07,
+        egui::Key::H | egui::Key::Backspace => 0x08,
+        egui::Key::I | egui::Key::Tab => 0x09,
+        egui::Key::J | egui::Key::Enter => 0x0a,
+        egui::Key::K => 0x0b,
+        egui::Key::L => 0x0c,
+        egui::Key::M => 0x0d,
+        egui::Key::N => 0x0e,
+        egui::Key::O => 0x0f,
+        egui::Key::P => 0x10,
+        egui::Key::Q => 0x11,
+        egui::Key::R => 0x12,
+        egui::Key::S => 0x13,
+        egui::Key::T => 0x14,
+        egui::Key::U => 0x15,
+        egui::Key::W => 0x17,
+        egui::Key::X => 0x18,
+        egui::Key::Y => 0x19,
+        egui::Key::Z => 0x1a,
+        egui::Key::OpenBracket => 0x1b,
+        egui::Key::Backslash => 0x1c,
+        egui::Key::CloseBracket => 0x1d,
+        egui::Key::Space => 0x00,
+        _ => return None,
+    })
+}
+
+fn start_shell(
+    ctx: egui::Context,
+    rows: u16,
+    columns: u16,
+) -> Result<(Sender<Input>, Receiver<Output>), String> {
+    let system = NativePtySystem::default();
+    let pair = system
+        .openpty(PtySize {
+            rows,
+            cols: columns,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|error| error.to_string())?;
+
+    let mut command = shell_command();
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    if let Some(directory) = default_working_directory() {
+        command.cwd(directory);
+    }
+    let child = pair
+        .slave
+        .spawn_command(command)
+        .map_err(|error| error.to_string())?;
+    let child = KillOnDrop(child);
+    drop(pair.slave);
+
+    let reader = match pair.master.try_clone_reader() {
+        Ok(reader) => reader,
+        Err(error) => return Err(error.to_string()),
+    };
+    let writer = match pair.master.take_writer() {
+        Ok(writer) => writer,
+        Err(error) => return Err(error.to_string()),
+    };
+    let (input_tx, input_rx) = mpsc::channel();
+    let (output_tx, output_rx) = mpsc::sync_channel(64);
+    let reader_thread = spawn_output_reader(reader, output_tx.clone(), ctx.clone())
+        .map_err(|error| error.to_string())?;
+    let master = pair.master;
+
+    thread::Builder::new()
+        .name("track-content-terminal-session".to_owned())
+        .spawn(move || supervise_shell(child, master, writer, input_rx, output_tx, reader_thread))
+        .map_err(|error| error.to_string())?;
+    Ok((input_tx, output_rx))
+}
+
+fn default_working_directory() -> Option<PathBuf> {
+    if let Some(directory) = std::env::var_os("TRACK_CONTENT_WORKSPACE")
+        .map(PathBuf::from)
+        .filter(|directory| directory.is_dir())
+    {
+        return Some(directory);
+    }
+
+    let current_directory = std::env::current_dir().ok()?;
+    current_directory
+        .ancestors()
+        .find(|directory| {
+            directory.join("AGENTS.md").is_file() && directory.join("package.json").is_file()
+        })
+        .map(PathBuf::from)
+        .or(Some(current_directory))
+}
+
+fn spawn_output_reader<R: Read + Send + 'static>(
+    mut reader: R,
+    sender: SyncSender<Output>,
+    ctx: egui::Context,
+) -> std::io::Result<thread::JoinHandle<()>> {
+    thread::Builder::new()
+        .name("track-content-terminal-output".to_owned())
+        .spawn(move || {
+            let mut buffer = [0_u8; 4096];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(count) => {
+                        if sender
+                            .send(Output::Bytes(buffer[..count].to_vec()))
+                            .is_err()
+                        {
+                            break;
+                        }
+                        ctx.request_repaint();
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) => {
+                        let _ = sender.send(Output::Failure(format!(
+                            "lecture du flux interrompue : {error}"
+                        )));
+                        break;
+                    }
+                }
+            }
+        })
+}
+
+fn supervise_shell(
+    mut child: KillOnDrop,
+    master: Box<dyn MasterPty + Send>,
+    mut writer: Box<dyn Write + Send>,
+    input_rx: Receiver<Input>,
+    output_tx: SyncSender<Output>,
+    reader_thread: thread::JoinHandle<()>,
+) {
+    let mut reader_stopped_at = None;
+    let exit_status = loop {
+        match input_rx.recv_timeout(Duration::from_millis(80)) {
+            Ok(Input::Write(bytes)) => {
+                if let Err(error) = writer.write_all(&bytes).and_then(|()| writer.flush()) {
+                    let _ = output_tx.send(Output::Failure(format!(
+                        "écriture dans le terminal interrompue : {error}"
+                    )));
+                    if child.0.try_wait().ok().flatten().is_none() {
+                        kill_child_tree(child.0.as_mut());
+                    }
+                    break child.0.wait().ok();
+                }
+            }
+            Ok(Input::Resize { rows, columns }) => {
+                if let Err(error) = master.resize(PtySize {
+                    rows,
+                    cols: columns,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                }) {
+                    let _ = output_tx.send(Output::Failure(format!(
+                        "redimensionnement du terminal impossible : {error}"
+                    )));
+                }
+            }
+            Ok(Input::Stop) | Err(RecvTimeoutError::Disconnected) => {
+                kill_child_tree(child.0.as_mut());
+                break child.0.wait().ok();
+            }
+            Err(RecvTimeoutError::Timeout) => match child.0.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = output_tx.send(Output::Failure(format!(
+                        "surveillance du processus interrompue : {error}"
+                    )));
+                    kill_child_tree(child.0.as_mut());
+                    break child.0.wait().ok();
+                }
+            },
+        }
+        if reader_thread.is_finished() {
+            let stopped_at = reader_stopped_at.get_or_insert_with(Instant::now);
+            if stopped_at.elapsed() >= Duration::from_millis(400) {
+                if child.0.try_wait().ok().flatten().is_none() {
+                    kill_child_tree(child.0.as_mut());
+                }
+                break child.0.wait().ok();
+            }
+        } else {
+            reader_stopped_at = None;
+        }
+    };
+
+    drop(writer);
+    drop(master);
+    let _ = reader_thread.join();
+    let code = exit_status.map_or(1, |status| status.exit_code());
+    let _ = output_tx.send(Output::Exited(code));
+}
+
+fn shell_command() -> CommandBuilder {
+    #[cfg(windows)]
+    {
+        let mut command = CommandBuilder::new("powershell.exe");
+        command.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NoExit",
+            "-Command",
+            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); $OutputEncoding = [Console]::OutputEncoding",
+        ]);
+        command
+    }
+    #[cfg(not(windows))]
+    {
+        let shell = std::env::var_os("SHELL").unwrap_or_else(|| "sh".into());
+        let mut command = CommandBuilder::new(shell);
+        command.arg("-i");
+        command
+    }
+}

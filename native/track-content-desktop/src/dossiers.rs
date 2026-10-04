@@ -681,6 +681,7 @@ impl DossierStore {
         result
     }
 
+    #[cfg(test)]
     pub fn preview_import(&self, source_root: &Path) -> Result<DossierImportPreview, String> {
         self.preview_import_with_control(source_root, None)
     }
@@ -796,6 +797,7 @@ impl DossierStore {
         Ok(preview)
     }
 
+    #[cfg(test)]
     pub fn apply_import(
         &self,
         source_root: &Path,

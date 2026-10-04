@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import type { AgentScriptRun, AgentScriptType } from "../domain/agent-scripts";
 import type { ContentMediaRecord } from "../domain/content-media";
+import { readableErrorMessage } from "../domain/errors";
 import { createProductionPlan, type ProductionIntent } from "../domain/production-intent";
 import { useAgentScriptsQuery, useCancelAgentScriptMutation, useStartAgentScriptMutation } from "../store/api";
 import ProductionPlanPreview from "./production-plan-preview";
@@ -30,14 +31,6 @@ function typeIcon(type: AgentScriptType): string {
   return { task: "↗", workflow: "◎", template: "◇", utility: "⌘" }[type];
 }
 
-function errorMessage(error: unknown): string {
-  if (error && typeof error === "object" && "data" in error) {
-    const data = (error as { data?: { error?: string } }).data;
-    if (data?.error) return data.error;
-  }
-  return error instanceof Error ? error.message : "Le script n’a pas pu être lancé.";
-}
-
 type AgentScriptManagerProps = {
   projectId: string;
   productionIntent?: ProductionIntent | null;
@@ -47,18 +40,30 @@ type AgentScriptManagerProps = {
   media?: ContentMediaRecord[];
 };
 
+type ManagerMessage = { kind: "status" | "error"; text: string };
+
 export default function AgentScriptManager({ projectId, productionIntent = null, format = "", channel = "", referenceUrl = "", media = [] }: AgentScriptManagerProps) {
-  const { data, isFetching, refetch } = useAgentScriptsQuery({ projectId }, { pollingInterval: 2000, refetchOnFocus: true });
+  const {
+    currentData: data,
+    isError: catalogHasError,
+    error: catalogQueryError,
+    isFetching,
+    isLoading,
+    refetch,
+  } = useAgentScriptsQuery({ projectId }, { pollingInterval: 2000, refetchOnFocus: true });
   const [startScript, startState] = useStartAgentScriptMutation();
   const [cancelScript, cancelState] = useCancelAgentScriptMutation();
   const [selectedId, setSelectedId] = useState("video.preflight");
   const [filter, setFilter] = useState<AgentScriptType | "all">("all");
   const [inputsByScript, setInputsByScript] = useState<Record<string, Record<string, string>>>({});
   const [dryRun, setDryRun] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<ManagerMessage | null>(null);
 
   const scripts = useMemo(() => data?.scripts || [], [data?.scripts]);
   const runs = useMemo(() => data?.runs || [], [data?.runs]);
+  const catalogError = catalogHasError
+    ? readableErrorMessage(catalogQueryError, "Le registre des scripts est indisponible.")
+    : null;
   const filteredScripts = useMemo(
     () => scripts.filter((script) => filter === "all" || script.type === filter),
     [filter, scripts],
@@ -83,13 +88,15 @@ export default function AgentScriptManager({ projectId, productionIntent = null,
 
   async function launch(planOnly = false) {
     if (!selected) return;
-    setMessage("");
+    setMessage(null);
     try {
       await startScript({ projectId, scriptId: selected.id, inputs, dryRun: planOnly || dryRun || selected.type === "template" }).unwrap();
-      setMessage(planOnly || dryRun || selected.type === "template" ? "Plan enregistré dans le journal." : "Script lancé. Le journal se met à jour automatiquement.");
-      await refetch();
+      setMessage({
+        kind: "status",
+        text: planOnly || dryRun || selected.type === "template" ? "Plan enregistré dans le journal." : "Script lancé. Le journal se met à jour automatiquement.",
+      });
     } catch (error) {
-      setMessage(errorMessage(error));
+      setMessage({ kind: "error", text: readableErrorMessage(error, "Le script n’a pas pu être lancé.") });
     }
   }
 
@@ -97,10 +104,9 @@ export default function AgentScriptManager({ projectId, productionIntent = null,
     if (!activeSelectedRun) return;
     try {
       await cancelScript({ projectId, runId: activeSelectedRun.runId }).unwrap();
-      setMessage("Annulation demandée.");
-      await refetch();
+      setMessage({ kind: "status", text: "Annulation demandée." });
     } catch (error) {
-      setMessage(errorMessage(error));
+      setMessage({ kind: "error", text: readableErrorMessage(error, "L’annulation du script a échoué.") });
     }
   }
 
@@ -113,10 +119,10 @@ export default function AgentScriptManager({ projectId, productionIntent = null,
           <p>Les agents choisissent une tâche déclarée et l’exécutent dans le terminal local. Les tâches légères peuvent se chevaucher; les rendus lourds attendent le budget RAM/CPU partagé. Chaque workflow garde ses étapes ordonnées.</p>
         </div>
           <div className="agent-script-manager-stats" aria-label="Statistiques du registre">
-            <strong>{scripts.length}<small>scripts</small></strong>
-            <strong>{scripts.filter((script) => script.type === "workflow").length}<small>workflows</small></strong>
-            <strong>{runs.length}<small>runs</small></strong>
-            <strong>{runs.filter((run) => run.status === "queued" || run.status === "running").length}<small>actifs</small></strong>
+            <strong>{data ? scripts.length : "—"}<small>scripts</small></strong>
+            <strong>{data ? scripts.filter((script) => script.type === "workflow").length : "—"}<small>workflows</small></strong>
+            <strong>{data ? runs.length : "—"}<small>runs</small></strong>
+            <strong>{data ? runs.filter((run) => run.status === "queued" || run.status === "running").length : "—"}<small>actifs</small></strong>
         </div>
       </header>
 
@@ -137,13 +143,25 @@ export default function AgentScriptManager({ projectId, productionIntent = null,
             </div>
             <button type="button" className="agent-script-refresh" onClick={() => void refetch()} disabled={isFetching}>{isFetching ? "Lecture…" : "Actualiser"}</button>
           </div>
-          <div className="agent-script-list" role="listbox" aria-label="Scripts disponibles">
+          <section className="agent-script-list" aria-label="Scripts disponibles">
+            {!data && !catalogError && (isLoading || isFetching) ? <div className="agent-script-empty" role="status">Chargement du registre des scripts…</div> : null}
+            {!data && catalogError ? <div className="agent-script-query-error" role="alert">
+              <strong>Registre indisponible</strong>
+              <p>{catalogError}</p>
+              <button type="button" onClick={() => void refetch()} disabled={isFetching}>{isFetching ? "Nouvel essai…" : "Réessayer"}</button>
+            </div> : null}
+            {data && catalogError ? <div className="agent-script-query-error" role="alert">
+              <strong>Actualisation impossible</strong>
+              <p>Les données du projet restent affichées. {catalogError}</p>
+              <button type="button" onClick={() => void refetch()} disabled={isFetching}>{isFetching ? "Nouvel essai…" : "Réessayer"}</button>
+            </div> : null}
+            {data && scripts.length === 0 ? <div className="agent-script-empty" role="status">Le registre ne contient aucun script.</div> : null}
+            {data && scripts.length > 0 && filteredScripts.length === 0 ? <div className="agent-script-empty" role="status">Aucun script dans ce filtre.</div> : null}
             {filteredScripts.map((script) => {
               const run = runs.find((candidate) => candidate.scriptId === script.id);
               return <button
                 type="button"
-                role="option"
-                aria-selected={selected?.id === script.id}
+                aria-pressed={selected?.id === script.id}
                 className={`agent-script-card ${selected?.id === script.id ? "is-selected" : ""}`}
                 key={script.id}
                 onClick={() => setSelectedId(script.id)}
@@ -153,7 +171,7 @@ export default function AgentScriptManager({ projectId, productionIntent = null,
                 <span className={`agent-script-card-status ${run ? "is-" + run.status : ""}`}>{run ? STATUS_LABELS[run.status] : "Prêt"}</span>
               </button>;
             })}
-          </div>
+          </section>
         </div>
 
         {selected ? <aside className="agent-script-inspector" aria-labelledby="agent-script-inspector-title">
@@ -200,10 +218,10 @@ export default function AgentScriptManager({ projectId, productionIntent = null,
 
           <div className="agent-script-outputs"><span className="agent-script-block-label">SORTIES ATTENDUES</span><div>{selected.outputs.map((output) => <span key={output}>✓ {output}</span>)}</div></div>
           <div className="agent-script-actions"><label className="agent-script-dry-run"><input type="checkbox" checked={dryRun} onChange={(event) => setDryRun(event.target.checked)} /> Prévisualiser sans exécuter</label><div><button type="button" className="agent-script-plan" onClick={() => void launch(true)} disabled={startState.isLoading}>{startState.isLoading ? "Préparation…" : "Préparer le plan"}</button><button type="button" className="agent-script-run-button" onClick={() => void launch(false)} disabled={startState.isLoading || selected.type === "template"}>{startState.isLoading ? "Lancement…" : "Lancer le script"}</button>{activeSelectedRun ? <button type="button" className="agent-script-cancel" onClick={() => void cancel()} disabled={cancelState.isLoading}>{cancelState.isLoading ? "Annulation…" : "Arrêter cette exécution"}</button> : null}</div></div>
-          {message ? <p className="agent-script-message" role="status">{message}</p> : null}
+          {message ? <p className={`agent-script-message ${message.kind === "error" ? "is-error" : ""}`} role={message.kind === "error" ? "alert" : "status"}>{message.text}</p> : null}
 
           <div className="agent-script-log-panel"><div><span className="agent-script-block-label">DERNIÈRE EXÉCUTION</span><strong>{runStatus(latestRun)}</strong></div>{latestRun ? <><div className="agent-script-progress">{latestRun.steps.map((step) => <span className={`is-${step.status}`} key={step.stepId} title={step.label} />)}</div><pre>{latestRun.logs.slice(-12).map((line) => `[${line.stream}] ${line.message}`).join("\n") || "En attente du premier journal…"}</pre></> : <p>Aucune exécution pour ce script. Le plan et les logs restent séparés par projet.</p>}</div>
-        </aside> : <div className="agent-script-empty">Aucun script dans ce filtre.</div>}
+        </aside> : null}
       </div>
     </section>
   );

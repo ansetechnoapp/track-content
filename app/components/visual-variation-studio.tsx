@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CapCutDraftLink } from "../domain/content-production";
 import type { MediaOriginSummary } from "../domain/content-media";
+import { readableErrorMessage } from "../domain/errors";
 import { createToolRun } from "../domain/tools-workspace";
 import { failureMessage } from "../features/production/failure-message";
 import { useAppDispatch } from "../store/hooks";
@@ -19,6 +20,7 @@ import {
   type VisualVariationMedia,
   type VisualVariationRenderJob,
 } from "../store/api";
+import ToolsQueryError from "./tools-query-error";
 
 /* The inputs use generated ids because CapCut media ids are dynamic. */
 /* eslint-disable jsx-a11y/label-has-associated-control */
@@ -82,20 +84,43 @@ export default function VisualVariationStudio({
   const [autoOverride, setAutoOverride] = useState<boolean | null>(null);
   const [recipeId, setRecipeId] = useState<(typeof RECIPE_OPTIONS)[number]["id"]>("reframe-soft");
   const [renderId, setRenderId] = useState("");
+  const [renderContextKey, setRenderContextKey] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [watcherConfigurationError, setWatcherConfigurationError] = useState("");
   const configuredKey = useRef("");
+  const failedConfigurationKey = useRef("");
+  const configurationInFlightKey = useRef("");
   const handledWatcherOperation = useRef("");
   const artifactedRenderId = useRef("");
   const renderOperation = useRef<ReturnType<typeof createToolRun> | null>(null);
-  const { data: report, isFetching: reportLoading, refetch: refetchReport } = useCapcutVisualVariationProjectQuery({ projectId: studioProjectId, draftId: activeDraftId }, { skip: !activeDraftId || !studioProjectId });
-  const { data: watcher, isLoading: watcherLoading } = useVisualVariationWatcherQuery(studioProjectId, { skip: !studioProjectId || !mirrorEligible, pollingInterval: studioProjectId && mirrorEligible ? 3000 : 0 });
-  const { data: render } = useVisualVariationRenderQuery(renderId, { skip: !renderId, pollingInterval: renderId ? 1800 : 0 });
-  const [configureWatcher] = useConfigureVisualVariationWatcherMutation();
+  const {
+    currentData: report,
+    error: reportQueryError,
+    isError: reportQueryIsError,
+    isFetching: reportLoading,
+    refetch: refetchReport,
+  } = useCapcutVisualVariationProjectQuery({ projectId: studioProjectId, draftId: activeDraftId }, { skip: !activeDraftId || !studioProjectId });
+  const {
+    currentData: watcher,
+    error: watcherQueryError,
+    isError: watcherQueryIsError,
+    isFetching: watcherFetching,
+    isLoading: watcherLoading,
+    refetch: refetchWatcher,
+  } = useVisualVariationWatcherQuery(studioProjectId, { skip: !studioProjectId || !mirrorEligible, pollingInterval: studioProjectId && mirrorEligible ? 3000 : 0 });
+  const {
+    currentData: render,
+    error: renderQueryError,
+    isError: renderQueryIsError,
+    isFetching: renderLoading,
+    refetch: refetchRender,
+  } = useVisualVariationRenderQuery(renderId, { skip: !renderId, pollingInterval: renderId ? 1800 : 0 });
+  const [configureWatcher, configureWatcherState] = useConfigureVisualVariationWatcherMutation();
   const [acknowledgeWatcher] = useAcknowledgeVisualVariationWatcherMutation();
   const [applyMirror, mirrorState] = useApplyVisualVariationMirrorMutation();
   const [createRender, renderState] = useCreateVisualVariationRenderMutation();
-  const [createArtifact] = useCreateToolsArtifactMutation();
+  const [createArtifact, createArtifactState] = useCreateToolsArtifactMutation();
 
   const autoEnabled = autoOverride ?? watcher?.enabled ?? mirrorEligible;
   const selectedMixedMediaIds = hasCustomMediaSelection ? selectedMediaIds : (reusedMediaIds.length ? reusedMediaIds : EMPTY_MEDIA_IDS);
@@ -103,14 +128,38 @@ export default function VisualVariationStudio({
   const selectedMedia = useMemo(() => report?.media.filter((media) => mediaIsSelected(media, selectedIds)) || [], [report?.media, selectedIds]);
   const effectiveMediaIds = useMemo(() => selectedMedia.map((media) => media.mediaId), [selectedMedia]);
   const effectiveMediaKey = effectiveMediaIds.join(",");
+  const currentRenderContextKey = `${studioProjectId}:${activeDraftId}`;
+  const renderMatchesCurrentContext = Boolean(renderId && renderContextKey === currentRenderContextKey);
+
+  const configureWatcherNow = useCallback(async (forceRetry = false) => {
+    if (!studioProjectId || !activeDraftId || !mirrorEligible || !report || reportLoading || reportQueryIsError
+      || watcher === undefined || watcherLoading || watcherFetching || watcherQueryIsError || watcher?.pendingLink
+      || configureWatcherState.isLoading || configurationInFlightKey.current) return;
+    const key = `${studioProjectId}:${activeDraftId}:${classification}:${effectiveMediaKey}:${autoEnabled}`;
+    if (!forceRetry && (configuredKey.current === key || failedConfigurationKey.current === key)) return;
+    if (forceRetry) failedConfigurationKey.current = "";
+    configurationInFlightKey.current = key;
+    configuredKey.current = key;
+    try {
+      await configureWatcher({ projectId: studioProjectId, draftId: activeDraftId, title: studioProjectTitle, contentOrigin: classification, reusedMediaIds: effectiveMediaIds, enabled: autoEnabled }).unwrap();
+      failedConfigurationKey.current = "";
+      setWatcherConfigurationError("");
+    } catch (cause) {
+      configuredKey.current = "";
+      failedConfigurationKey.current = key;
+      setWatcherConfigurationError(failureMessage(cause, "La configuration de la surveillance automatique a échoué."));
+    } finally {
+      if (configurationInFlightKey.current === key) configurationInFlightKey.current = "";
+    }
+  }, [activeDraftId, autoEnabled, classification, configureWatcher, configureWatcherState.isLoading, effectiveMediaIds, effectiveMediaKey, mirrorEligible, report, reportLoading, reportQueryIsError, studioProjectId, studioProjectTitle, watcher, watcherFetching, watcherLoading, watcherQueryIsError]);
 
   useEffect(() => {
-    if (!studioProjectId || !activeDraftId || !mirrorEligible || reportLoading || watcherLoading || watcher?.pendingLink) return;
-    const key = `${studioProjectId}:${activeDraftId}:${classification}:${effectiveMediaKey}:${autoEnabled}`;
-    if (configuredKey.current === key) return;
-    configuredKey.current = key;
-    void configureWatcher({ projectId: studioProjectId, draftId: activeDraftId, title: studioProjectTitle, contentOrigin: classification, reusedMediaIds: effectiveMediaIds, enabled: autoEnabled }).unwrap().catch(() => { configuredKey.current = ""; });
-  }, [activeDraftId, autoEnabled, classification, configureWatcher, effectiveMediaIds, effectiveMediaKey, mirrorEligible, reportLoading, studioProjectId, studioProjectTitle, watcher?.pendingLink, watcherLoading]);
+    let isCurrent = true;
+    queueMicrotask(() => {
+      if (isCurrent) void configureWatcherNow();
+    });
+    return () => { isCurrent = false; };
+  }, [configureWatcherNow]);
 
   useEffect(() => {
     const pending = watcher?.pendingLink;
@@ -132,29 +181,27 @@ export default function VisualVariationStudio({
   useEffect(() => {
     if (!render || (render.status !== "completed" && render.status !== "failed")) return;
     const operation = renderOperation.current;
+    const operationMatchesContext = operation?.projectId === studioProjectId && operation?.draftId === activeDraftId;
     if (render.status === "failed") {
       const failureKey = `failed:${render.jobId}`;
       if (artifactedRenderId.current === failureKey) return;
       artifactedRenderId.current = failureKey;
       const message = render.error || "Le rendu de la variante a échoué.";
-      setError(message);
-      setNotice("");
+      if (operationMatchesContext) { setError(message); setNotice(""); }
       if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, updatedAt: new Date().toISOString() }));
       return;
     }
     if (artifactedRenderId.current === render.jobId) return;
     artifactedRenderId.current = render.jobId;
-    void createArtifact({ projectId: studioProjectId, toolId: "visual-variation", name: `${render.name} · ${recipeId}`, kind: "video", mimeType: "video/mp4", data: { previewUrl: render.outputs[0]?.previewUrl || "", downloadUrl: render.outputs[0]?.downloadUrl || "", outputs: render.outputs, renderId: render.jobId }, metadata: { recipe: render.recipeId, outputCount: render.outputs.length } }).unwrap().then((artifact) => {
+    void createArtifact({ projectId: operation?.projectId || studioProjectId, toolId: "visual-variation", name: `${render.name} · ${render.recipeId}`, kind: "video", mimeType: "video/mp4", data: { previewUrl: render.outputs[0]?.previewUrl || "", downloadUrl: render.outputs[0]?.downloadUrl || "", outputs: render.outputs, renderId: render.jobId }, metadata: { recipe: render.recipeId, outputCount: render.outputs.length } }).unwrap().then((artifact) => {
       if (operation) dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true, renderId: render.jobId }, updatedAt: new Date().toISOString() }));
-      setError("");
-      setNotice("Variante terminée et enregistrée dans les résultats.");
+      if (operationMatchesContext) { setError(""); setNotice("Variante terminée et enregistrée dans les résultats."); }
     }).catch((cause) => {
       const message = `Rendu terminé, mais le résultat n’a pas été enregistré : ${failureMessage(cause, "échec de persistance")}`;
-      setError(message);
-      setNotice("");
+      if (operationMatchesContext) { setError(message); setNotice(""); }
       if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { persisted: false, renderId: render.jobId }, updatedAt: new Date().toISOString() }));
     });
-  }, [createArtifact, dispatch, recipeId, render, studioProjectId]);
+  }, [activeDraftId, createArtifact, dispatch, render, studioProjectId]);
 
   function toggleMedia(media: VisualVariationMedia) {
     const current = hasCustomMediaSelection ? selectedMediaIds : selectedMixedMediaIds;
@@ -189,8 +236,11 @@ export default function VisualVariationStudio({
   }
 
   async function startRender() {
+    if (renderBusy) return;
     if (!activeDraftId || !effectiveMediaIds.length) { setError("Sélectionne au moins une vidéo avant de créer une variante."); return; }
-    setError(""); setNotice("Rendu de la variante MP4 en cours…"); artifactedRenderId.current = "";
+    setError(""); setNotice("Rendu de la variante MP4 en cours…");
+    setRenderId("");
+    setRenderContextKey(currentRenderContextKey);
     const operation = createToolRun("visual-variation", { projectId: studioProjectId, draftId: activeDraftId }, effectiveMediaIds, { action: "render-video-variation", recipeId, classification });
     renderOperation.current = operation;
     dispatch(toolRunUpserted(runPatch(operation, "running", { phase: "preflight", mediaCount: effectiveMediaIds.length })));
@@ -205,22 +255,30 @@ export default function VisualVariationStudio({
     }
   }
 
+  const renderStatusUnknown = renderMatchesCurrentContext && Boolean(renderId) && (renderQueryIsError || !render);
+  const currentRender = renderMatchesCurrentContext ? render : undefined;
+  const renderBusy = renderState.isLoading || createArtifactState.isLoading || renderStatusUnknown
+    || currentRender?.status === "queued" || currentRender?.status === "running";
+
   const originLabel = classification === "reused" ? "Contenu réutilisé" : classification === "hybrid" ? "Projet hybride" : classification === "original" ? "Contenu original" : "Origine à classer";
   const originDetail = classification === "unclassified"
     ? "Classe au moins un média dans l'outil « Classification des médias » pour activer la surveillance."
     : "La cible du miroir est la liste des médias classés réutilisés ou hybrides dans le catalogue.";
-  const watcherLabel = classification === "unclassified" ? "Indisponible · origine à classer" : !reusedMediaIds.length ? "Désactivée · aucun média réutilisé classé" : !autoEnabled ? "Désactivée manuellement" : watcher?.status === "awaiting-link" ? "Copie prête · liaison en attente" : watcher?.status === "waiting-capcut-close" ? "En attente de fermeture de CapCut" : watcher?.status === "waiting-stability" ? "Vérification de stabilité" : watcher?.status === "error" ? "Erreur" : watcher?.status === "up-to-date" ? "À jour" : "Active · vérification continue";
+  const watcherLabel = classification === "unclassified" ? "Indisponible · origine à classer" : !reusedMediaIds.length ? "Désactivée · aucun média réutilisé classé" : watcherQueryIsError && !watcher ? "État indisponible" : !watcher && (watcherLoading || watcherFetching) ? "Lecture de l’état…" : !autoEnabled ? "Désactivée manuellement" : watcher?.status === "awaiting-link" ? "Copie prête · liaison en attente" : watcher?.status === "waiting-capcut-close" ? "En attente de fermeture de CapCut" : watcher?.status === "waiting-stability" ? "Vérification de stabilité" : watcher?.status === "error" ? "Erreur" : watcher?.status === "up-to-date" ? "À jour" : "Active · vérification continue";
 
   return <section className="visual-variation-studio" aria-label="Variations visuelles CapCut">
     <header className="visual-variation-header"><div><span className="studio-eyebrow">CAPCUT · VARIATIONS VISUELLES · LOCAL · 0 €</span><h2>Différencier les contenus réutilisés</h2><p>Le miroir horizontal est appliqué de façon déterministe aux médias vidéo marqués. Les filtres produisent des MP4 séparés à contrôler puis importer manuellement dans CapCut.</p></div><button type="button" className="tools-dashboard-quiet-button" onClick={() => void refetchReport()} disabled={!activeDraftId || reportLoading}>Actualiser</button></header>
     <div className="visual-variation-origin-banner"><span>CLASSIFICATION CALCULÉE · V4</span><strong>{originLabel}</strong><small>{originDetail}</small></div>
     {error ? <p className="visual-variation-message is-error" role="alert">{error}</p> : null}{notice ? <p className="visual-variation-message" role="status">{notice}</p> : null}
+    {reportQueryIsError ? <ToolsQueryError title="Lecture du projet CapCut impossible" message={readableErrorMessage(reportQueryError, "Le rapport du projet n’a pas pu être chargé.")} isRetrying={reportLoading} onRetry={() => void refetchReport()} /> : null}
+    {watcherQueryIsError ? <ToolsQueryError title="Lecture de la surveillance impossible" message={readableErrorMessage(watcherQueryError, watcher ? "La dernière valeur connue reste affichée." : "L’état de la surveillance n’a pas pu être chargé.")} isRetrying={watcherFetching} onRetry={() => void refetchWatcher()} /> : null}
+    {watcherConfigurationError ? <ToolsQueryError title="Configuration automatique échouée" message={watcherConfigurationError} isRetrying={configureWatcherState.isLoading} onRetry={() => { setWatcherConfigurationError(""); failedConfigurationKey.current = ""; if (reportQueryIsError) void refetchReport(); if (watcherQueryIsError) void refetchWatcher(); else void configureWatcherNow(true); }} /> : null}
     <div className="visual-variation-grid">
       <section className="visual-variation-panel"><div className="visual-variation-panel-title"><span>01 · MÉDIAS VISIBLES</span><strong>{report ? `${report.media.length} vidéo(s) détectée(s)` : "Lecture du projet CapCut"}</strong></div>
-        {report ? <div className="visual-variation-media-list">{report.media.map((media) => <article className={`visual-variation-media-card ${mediaIsSelected(media, selectedIds) ? "is-selected" : ""}`} key={media.mediaId}><label htmlFor={`visual-media-${media.mediaId}`}><input id={`visual-media-${media.mediaId}`} type="checkbox" checked={mediaIsSelected(media, selectedIds)} onChange={() => toggleMedia(media)} disabled={!mirrorEligible} /><span><strong>{media.name}</strong><small>{media.occurrenceCount} occurrence(s) · {displayDuration(media.duration)}</small></span></label><div><span>{media.width || "?"}×{media.height || "?"}</span><span className={media.mirrored ? "is-mirrored" : ""}>{media.mirrored ? "Miroir déjà appliqué" : "Miroir absent ou partiel"}</span></div></article>)}</div> : <div className="visual-variation-empty">{activeDraftId ? "Aucune lecture disponible pour le moment." : "Aucun projet CapCut lié au projet Studio actif."}</div>}
+        {report ? report.media.length ? <div className="visual-variation-media-list">{report.media.map((media) => <article className={`visual-variation-media-card ${mediaIsSelected(media, selectedIds) ? "is-selected" : ""}`} key={media.mediaId}><label htmlFor={`visual-media-${media.mediaId}`}><input id={`visual-media-${media.mediaId}`} type="checkbox" checked={mediaIsSelected(media, selectedIds)} onChange={() => toggleMedia(media)} disabled={!mirrorEligible} /><span><strong>{media.name}</strong><small>{media.occurrenceCount} occurrence(s) · {displayDuration(media.duration)}</small></span></label><div><span>{media.width || "?"}×{media.height || "?"}</span><span className={media.mirrored ? "is-mirrored" : ""}>{media.mirrored ? "Miroir déjà appliqué" : "Miroir absent ou partiel"}</span></div></article>)}</div> : <div className="visual-variation-empty">Aucune vidéo détectée dans le projet CapCut sélectionné.</div> : <div className="visual-variation-empty">{!activeDraftId ? "Aucun projet CapCut lié au projet Studio actif." : reportQueryIsError ? "La lecture a échoué; consulte le message de reprise ci-dessus." : reportLoading ? "Lecture du projet CapCut…" : "Aucun rapport disponible pour ce projet."}</div>}
       </section>
-      <section className="visual-variation-panel"><div className="visual-variation-panel-title"><span>02 · SURVEILLANCE CONTINUE</span><strong>État du miroir horizontal</strong></div><div className={`visual-variation-watcher-status ${autoEnabled && mirrorEligible ? "is-on" : "is-off"}`}><i aria-hidden="true" /><strong>{watcherLabel}</strong><small>{watcher?.error || "Deux lectures identiques sont exigées avant toute copie. CapCut doit être fermé pour écrire."}</small></div><label className="visual-variation-toggle"><input type="checkbox" checked={autoEnabled && mirrorEligible} disabled={!mirrorEligible} onChange={(event) => setAutoOverride(event.target.checked)} /><span>Surveiller et appliquer automatiquement</span></label><div className="visual-variation-actions"><button type="button" className="studio-project-primary-button" onClick={() => void mirror(true)} disabled={!mirrorEligible || mirrorState.isLoading || !effectiveMediaIds.length}>Appliquer le miroir maintenant</button><button type="button" className="studio-project-secondary-button" onClick={() => void mirror(false)} disabled={!mirrorEligible || mirrorState.isLoading || !effectiveMediaIds.length}>Retirer sur une copie</button></div>{watcher?.lastResult?.copy ? <div className="visual-variation-proof"><strong>Dernière copie vérifiée</strong><span>{watcher.lastResult.copy.name} · {watcher.lastResult.mirror.changedSegmentCount} plan(s) modifié(s)</span><small>Original inchangé : {watcher.lastResult.audit.originalUnchanged ? "oui" : "non"} · Timelines synchronisées : {watcher.lastResult.audit.timelinesInSync ? "oui" : "non"}</small></div> : null}</section>
-      <section className="visual-variation-panel"><div className="visual-variation-panel-title"><span>03 · VARIANTES MP4</span><strong>Filtres image-only</strong></div><div className="visual-variation-recipe-list">{RECIPE_OPTIONS.map((recipe) => <label key={recipe.id} htmlFor={`visual-recipe-${recipe.id}`} className={recipeId === recipe.id ? "is-selected" : ""}><input id={`visual-recipe-${recipe.id}`} type="radio" name="visual-variation-recipe" checked={recipeId === recipe.id} onChange={() => setRecipeId(recipe.id)} disabled={!mirrorEligible} /><span><strong>{recipe.label}</strong><small>{recipe.detail}</small></span></label>)}</div><button type="button" className="studio-project-primary-button" onClick={() => void startRender()} disabled={!mirrorEligible || renderState.isLoading || !effectiveMediaIds.length}>Créer la variante MP4</button>{render ? <div className="visual-variation-render-status"><strong>{renderStatusLabel(render)}</strong><small>{render.outputs.length} fichier(s) · {render.recipeId}</small>{render.error ? <span className="is-error">{render.error}</span> : null}{render.outputs.map((output) => <div className="visual-variation-output" key={output.fileName}><video controls preload="metadata" src={output.previewUrl}><track kind="captions" label="Pas de transcription" srcLang="fr" src="data:text/vtt,WEBVTT" /></video><a href={output.downloadUrl} download>Télécharger {output.fileName}</a></div>)}</div> : null}</section>
+      <section className="visual-variation-panel"><div className="visual-variation-panel-title"><span>02 · SURVEILLANCE CONTINUE</span><strong>État du miroir horizontal</strong></div><div className={`visual-variation-watcher-status ${autoEnabled && mirrorEligible ? "is-on" : "is-off"}`}><i aria-hidden="true" /><strong>{watcherLabel}</strong><small>{watcher?.error || (watcherQueryIsError ? "La valeur affichée peut être périmée. Réessaie la lecture avant de te fier à cet état." : "Deux lectures identiques sont exigées avant toute copie. CapCut doit être fermé pour écrire.")}</small></div><label className="visual-variation-toggle"><input type="checkbox" checked={autoEnabled && mirrorEligible} disabled={!mirrorEligible} onChange={(event) => setAutoOverride(event.target.checked)} /><span>Surveiller et appliquer automatiquement</span></label><div className="visual-variation-actions"><button type="button" className="studio-project-primary-button" onClick={() => void mirror(true)} disabled={!mirrorEligible || mirrorState.isLoading || !effectiveMediaIds.length}>Appliquer le miroir maintenant</button><button type="button" className="studio-project-secondary-button" onClick={() => void mirror(false)} disabled={!mirrorEligible || mirrorState.isLoading || !effectiveMediaIds.length}>Retirer sur une copie</button></div>{watcher?.lastResult?.copy ? <div className="visual-variation-proof"><strong>Dernière copie vérifiée</strong><span>{watcher.lastResult.copy.name} · {watcher.lastResult.mirror.changedSegmentCount} plan(s) modifié(s)</span><small>Original inchangé : {watcher.lastResult.audit.originalUnchanged ? "oui" : "non"} · Timelines synchronisées : {watcher.lastResult.audit.timelinesInSync ? "oui" : "non"}</small></div> : null}</section>
+      <section className="visual-variation-panel"><div className="visual-variation-panel-title"><span>03 · VARIANTES MP4</span><strong>Filtres image-only</strong></div><div className="visual-variation-recipe-list">{RECIPE_OPTIONS.map((recipe) => <label key={recipe.id} htmlFor={`visual-recipe-${recipe.id}`} className={recipeId === recipe.id ? "is-selected" : ""}><input id={`visual-recipe-${recipe.id}`} type="radio" name="visual-variation-recipe" checked={recipeId === recipe.id} onChange={() => setRecipeId(recipe.id)} disabled={!mirrorEligible || renderBusy} /><span><strong>{recipe.label}</strong><small>{recipe.detail}</small></span></label>)}</div><button type="button" className="studio-project-primary-button" onClick={() => void startRender()} disabled={!mirrorEligible || renderBusy || !effectiveMediaIds.length}>Créer la variante MP4</button>{renderMatchesCurrentContext && renderQueryIsError ? <ToolsQueryError title="Lecture du rendu impossible" message={readableErrorMessage(renderQueryError, "Le statut du rendu n’a pas pu être chargé. Réessaie avant de lancer une autre variante.")} isRetrying={renderLoading} onRetry={() => void refetchRender()} /> : null}{renderMatchesCurrentContext && renderLoading && !render ? <p className="visual-variation-message" role="status">Lecture du statut du rendu…</p> : null}{renderMatchesCurrentContext && !render && !renderLoading && !renderQueryIsError && renderId ? <p className="visual-variation-message" role="status">Le statut du rendu n’est pas encore disponible.</p> : null}{currentRender ? <div className="visual-variation-render-status"><strong>{renderStatusLabel(currentRender)}</strong><small>{currentRender.outputs.length} fichier(s) · {currentRender.recipeId}</small>{currentRender.error ? <span className="is-error">{currentRender.error}</span> : null}{currentRender.outputs.map((output) => <div className="visual-variation-output" key={output.fileName}><video controls preload="metadata" src={output.previewUrl}><track kind="captions" label="Pas de transcription" srcLang="fr" src="data:text/vtt,WEBVTT" /></video><a href={output.downloadUrl} download>Télécharger {output.fileName}</a></div>)}</div> : null}</section>
     </div>
   </section>;
 }

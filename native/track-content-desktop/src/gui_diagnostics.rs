@@ -13,24 +13,30 @@ pub struct Request {
     output: PathBuf,
 }
 
+fn is_known_surface(surface: &str) -> bool {
+    matches!(
+        surface,
+        "home"
+            | "projects"
+            | "history"
+            | "production"
+            | "import"
+            | "sites"
+            | "settings"
+            | "tools"
+            | "tools-recovery"
+            | "stickman-mocap"
+            | "stickman-template"
+    ) || crate::tool_catalog::find_module(surface).is_some()
+}
+
 impl Request {
     pub fn parse(args: &[String]) -> Result<Self, String> {
         if args.len() != 3 || args[0] != "--gui-snapshot" {
             return Err("Usage fermé : --gui-snapshot <surface> <fichier.png absolu>.".into());
         }
         let surface = &args[1];
-        if !matches!(
-            surface.as_str(),
-            "home"
-                | "projects"
-                | "history"
-                | "production"
-                | "import"
-                | "sites"
-                | "stickman-mocap"
-                | "stickman-template"
-        ) && crate::tool_catalog::find_module(surface).is_none()
-        {
+        if !is_known_surface(surface) {
             return Err("Surface de diagnostic inconnue.".into());
         }
         let output = PathBuf::from(&args[2]);
@@ -162,6 +168,10 @@ mod tests {
 
     #[test]
     fn diagnostic_rejects_unknown_surface_and_additional_arguments() {
+        assert!(is_known_surface("settings"));
+        assert!(is_known_surface("tools"));
+        assert!(is_known_surface("tools-recovery"));
+        assert!(!is_known_surface("shell"));
         assert!(
             Request::parse(&[
                 "--gui-snapshot".into(),

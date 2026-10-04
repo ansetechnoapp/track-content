@@ -4,6 +4,8 @@ Track Content Desktop expose une CLI locale fermée comme interface commune aux 
 
 ## Démarrage avec peu de contexte
 
+La direction du produit, la première tranche intégrée au shell et les portes encore ouvertes sont décrites dans le [plan Desktop à deux interfaces](desktop-hybrid-plan.md) et son [rapport de validation](desktop-hybrid-validation.md). Le démarrage du serveur `/tools` depuis l’écran natif est disponible dans les sources, mais son parcours quotidien en fenêtre reste à qualifier. Les commandes ci-dessous décrivent le contrat CLI existant; l’intégration WebView n’ajoute ni commande d’agent ni approbation implicite. Ne pas créer de worktree ou de copie des sources pour exécuter ce parcours.
+
 Tous les agents locaux peuvent utiliser le même protocole en lançant le binaire avec un outil de terminal. Après installation, son chemin est stable; les commandes sont des arguments CLI fermés et renvoient du JSON. Le chemin relatif sert uniquement au développement depuis le dépôt.
 
 ```powershell

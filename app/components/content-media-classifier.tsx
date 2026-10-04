@@ -22,6 +22,7 @@ import {
   type MediaTreatment,
   type MediaTreatmentStep,
 } from "../domain/content-media";
+import { readableErrorMessage } from "../domain/errors";
 import {
   unionWorkflowRequirements,
   WORKFLOW_RULES_VERSION,
@@ -30,7 +31,11 @@ import { PRODUCTION_STAGE_DEFINITIONS } from "../domain/content-production";
 import { failureMessage } from "../features/production/failure-message";
 import { useAppDispatch } from "../store/hooks";
 import { flushWorkspaceDocument } from "../store/workspace-thunks";
-import { useToolsArtifactsQuery } from "../store/api";
+import {
+  useLazyCapcutVisualVariationProjectQuery,
+  useToolsArtifactsQuery,
+} from "../store/api";
+import ToolsQueryError from "./tools-query-error";
 
 type Props = {
   projectId: string;
@@ -79,7 +84,14 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
   const [detailFilter, setDetailFilter] = useState<ExistingSourceDetail | AiSourceDetail | "all">("all");
   const [surfaceFilter, setSurfaceFilter] = useState<MediaSurface | "all">("all");
   const [treatmentFilter, setTreatmentFilter] = useState<MediaTreatment | "all">("all");
-  const { data: toolArtifacts, isFetching: toolArtifactsFetching } = useToolsArtifactsQuery({ projectId }, { skip: !projectId });
+  const [loadCapcutVisualVariationProject] = useLazyCapcutVisualVariationProjectQuery();
+  const {
+    currentData: toolArtifacts,
+    error: toolArtifactsError,
+    isError: toolArtifactsIsError,
+    isFetching: toolArtifactsFetching,
+    refetch: refetchToolArtifacts,
+  } = useToolsArtifactsQuery({ projectId }, { skip: !projectId });
   const persistQueue = useRef(Promise.resolve());
   const persistGeneration = useRef(0);
   const persist = useCallback(async (nextMedia: ContentMediaRecord[]): Promise<boolean> => {
@@ -156,10 +168,9 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
     if (!linkedDraftId || !projectId) return;
     setImporting(true);
     try {
-      const response = await fetch(`http://127.0.0.1:8789/api/capcut/visual-variation/projects/${encodeURIComponent(linkedDraftId)}?projectId=${encodeURIComponent(projectId)}`, { cache: "no-store" });
-      const payload = await response.json().catch(() => null) as { report?: unknown } | null;
-      if (!response.ok || !payload?.report) throw new Error("Le projet CapCut lié est illisible pour l'inventaire média.");
-      const visible = capcutReportToMediaRecords(payload.report, new Date().toISOString());
+      const report = await loadCapcutVisualVariationProject({ projectId, draftId: linkedDraftId }).unwrap();
+      if (!report || typeof report !== "object") throw new Error("Le projet CapCut lié est illisible pour l'inventaire média.");
+      const visible = capcutReportToMediaRecords(report, new Date().toISOString());
       if (!visible.length) throw new Error("Aucun média visible dans le projet CapCut lié.");
       await persist(mergeCapcutMedia(visibleMedia, visible));
     } catch (cause) {
@@ -249,6 +260,16 @@ export default function ContentMediaClassifier({ projectId, projectTitle, linked
           </button>
         </div>
       </header>
+
+      {toolArtifactsFetching && !toolArtifacts ? <p className="workspace-hint" role="status">Lecture des résultats des outils pour ce projet…</p> : null}
+      {toolArtifactsIsError ? <ToolsQueryError
+        title={toolArtifacts ? "Actualisation des résultats impossible" : "Import automatique des résultats indisponible"}
+        message={toolArtifacts
+          ? `Les derniers résultats chargés pour ce projet restent conservés. ${readableErrorMessage(toolArtifactsError, "Le registre local n’a pas répondu.")}`
+          : `Les médias déjà présents restent consultables, mais les résultats récents des outils n’ont pas été importés. ${readableErrorMessage(toolArtifactsError, "Le registre local n’a pas répondu.")}`}
+        isRetrying={toolArtifactsFetching}
+        onRetry={() => void refetchToolArtifacts()}
+      /> : null}
 
       <div className="media-classifier-summary">
         <div className="media-classifier-origin">

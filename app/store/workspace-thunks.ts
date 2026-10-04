@@ -10,6 +10,16 @@ import { mergeCapcutMedia, mergeToolMediaCatalog, type ContentMediaRecord } from
 import type { MediaAsset } from "../domain/tools-workspace";
 import type { ThoughtTree } from "../domain/thought-tree";
 import { productionWorkspace } from "../features/production/workspace-store";
+import { workspaceSnapshotReceived } from "./workspace-slice";
+
+export const readWorkspaceSnapshot = createAsyncThunk(
+  "workspace/readSnapshot",
+  async (_, { dispatch }) => {
+    const snapshot = productionWorkspace.get();
+    dispatch(workspaceSnapshotReceived(snapshot));
+    return snapshot;
+  },
+);
 
 export const initializeWorkspace = createAsyncThunk(
   "workspace/initialize",

@@ -13,9 +13,9 @@ import type { QuizVideoProjectSnapshot } from "./quiz-slice";
 import { capcutTemplatesChanged, compilationTemplatesChanged, frameAnimationTemplatesChanged, preferencesHydrateRequested, preferencesHydrated, preferencesReducer, productionLibrariesChanged } from "./preferences-slice";
 import type { FrameAnimationTemplate } from "../domain/frame-animation";
 import type { CompilationTemplate } from "../domain/compilation";
-import { mediaAssetRemoved, mediaAssetUpserted, toolRunRemoved, toolRunUpserted, toolsHydrateRequested, toolsHydrated, toolsReducer, toolsReset, toolsSnapshotRemoveRequested, toolsSnapshotWriteRequested } from "./tools-slice";
+import { mediaAssetRemoved, mediaAssetUpserted, toolRunRemoved, toolRunUpserted, toolsHydrateRequested, toolsHydrated, toolsReducer, toolsReset, toolsSnapshotRemoveRequested, toolsSnapshotWriteRequested, TOOLS_STATE_STORAGE_KEY, toolsStorageReadConfirmed } from "./tools-slice";
 import type { MediaAsset, ToolRun } from "../domain/tools-workspace";
-import { localPersistenceReducer } from "./local-persistence-slice";
+import { localPersistenceReducer, type LocalPersistenceRecord } from "./local-persistence-slice";
 import {
   readLocalStorageValue,
   removeLocalStorageValue,
@@ -30,7 +30,6 @@ const CUSTOM_TYPES_KEY = "track-content-production-types-v1";
 const CUSTOM_TEMPLATES_KEY = "track-content-capcut-transition-templates";
 const FRAME_ANIMATION_TEMPLATES_KEY = "track-content-frame-animation-templates-v1";
 const COMPILATION_TEMPLATES_KEY = "track-content-compilation-templates-v1";
-const TOOLS_STATE_KEY = "track-content:tools-state:v1";
 
 persistenceMiddleware.startListening({
   actionCreator: themeHydrateRequested,
@@ -206,7 +205,10 @@ persistenceMiddleware.startListening({
 persistenceMiddleware.startListening({
   actionCreator: toolsHydrateRequested,
   effect: async (_action, listenerApi) => {
-    const saved = readLocalStorageValue<unknown>(TOOLS_STATE_KEY, listenerApi);
+    const saved = readLocalStorageValue<unknown>(TOOLS_STATE_STORAGE_KEY, listenerApi);
+    const persistence = listenerApi.getState() as { localPersistence: { byKey: Record<string, LocalPersistenceRecord> } };
+    const read = persistence.localPersistence.byKey[TOOLS_STATE_STORAGE_KEY];
+    if (!toolsStorageReadConfirmed(read)) return;
     if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
       listenerApi.dispatch(toolsHydrated({ assets: [], runs: [] }));
       return;
@@ -224,7 +226,7 @@ persistenceMiddleware.startListening({
 
 function writeToolsSnapshot(listenerApi: PersistenceListenerApi) {
   const state = listenerApi.getState() as { tools: { assets: MediaAsset[]; runs: ToolRun[] } };
-  writeLocalStorageValue(TOOLS_STATE_KEY, { assets: state.tools.assets.slice(0, 200), runs: state.tools.runs.slice(0, 100) }, listenerApi);
+  writeLocalStorageValue(TOOLS_STATE_STORAGE_KEY, { assets: state.tools.assets.slice(0, 200), runs: state.tools.runs.slice(0, 100) }, listenerApi);
 }
 
 for (const actionCreator of [toolRunUpserted, toolRunRemoved, mediaAssetUpserted, mediaAssetRemoved] as const) {
@@ -240,13 +242,13 @@ persistenceMiddleware.startListening({
 persistenceMiddleware.startListening({
   actionCreator: toolsReset,
   effect: async (_action, listenerApi) => {
-    removeLocalStorageValue(TOOLS_STATE_KEY, listenerApi);
+    removeLocalStorageValue(TOOLS_STATE_STORAGE_KEY, listenerApi);
   },
 });
 persistenceMiddleware.startListening({
   actionCreator: toolsSnapshotRemoveRequested,
   effect: async (_action, listenerApi) => {
-    removeLocalStorageValue(TOOLS_STATE_KEY, listenerApi);
+    removeLocalStorageValue(TOOLS_STATE_STORAGE_KEY, listenerApi);
   },
 });
 
@@ -269,3 +271,4 @@ export const store = configureStore({
 
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;
+export type AppStore = typeof store;

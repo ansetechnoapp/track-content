@@ -1,4 +1,5 @@
 use crate::storage::{ArtifactRecord, Database, OperationRecord};
+use crate::webview_host::{EmbeddedWebViewHost, Surface};
 use eframe::egui;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -1628,8 +1629,10 @@ pub struct Workspace {
     worker: Option<(String, std::sync::mpsc::Receiver<Result<(), String>>)>,
     last_poll: std::time::Instant,
     last_job_refresh: std::time::Instant,
+    last_database_error: Option<(String, String, std::time::Instant)>,
     last_notice: Option<String>,
     last_error: Option<String>,
+    database_error_message: Option<String>,
     #[cfg(windows)]
     browser: EmbeddedBrowser,
 }
@@ -1650,8 +1653,10 @@ impl Default for Workspace {
             worker: None,
             last_poll: std::time::Instant::now(),
             last_job_refresh: std::time::Instant::now(),
+            last_database_error: None,
             last_notice: None,
             last_error: None,
+            database_error_message: None,
             #[cfg(windows)]
             browser: EmbeddedBrowser::default(),
         }
@@ -1659,17 +1664,62 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    fn report_database_error(&mut self, category: &str, error: impl std::fmt::Display) {
+        let detail = error.to_string();
+        let message = format!("Base Sites · {category} : {detail}");
+        self.database_error_message = Some(message.clone());
+        let should_report = self.last_database_error.as_ref().is_none_or(
+            |(last_category, last_detail, last_reported)| {
+                last_category != category
+                    || last_detail != &detail
+                    || last_reported.elapsed() >= Duration::from_secs(15)
+            },
+        );
+        if should_report {
+            self.last_error = Some(message);
+            self.last_database_error =
+                Some((category.to_owned(), detail, std::time::Instant::now()));
+        }
+    }
+
+    fn clear_database_error(&mut self, category: &str) {
+        if self
+            .last_database_error
+            .as_ref()
+            .is_some_and(|(last_category, _, _)| last_category == category)
+        {
+            self.database_error_message = None;
+            if let Some((last_category, last_detail, _)) = self.last_database_error.take() {
+                let message = format!("Base Sites · {last_category} : {last_detail}");
+                if self.last_error.as_deref() == Some(message.as_str()) {
+                    self.last_error = None;
+                }
+            }
+        }
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context, project_id: &str) -> Option<String> {
         if let Some((job_id, receiver)) = &self.worker {
             match receiver.try_recv() {
                 Ok(Ok(())) => {
                     self.last_notice = Some(format!("Tâche Sites {job_id} terminée."));
-                    self.last_error = None;
+                    let task_error_prefix = format!("Tâche Sites {job_id} ·");
+                    if self
+                        .last_error
+                        .as_deref()
+                        .is_some_and(|message| message.starts_with(&task_error_prefix))
+                    {
+                        self.last_error = None;
+                    }
                     self.worker = None;
                 }
                 Ok(Err(error)) => {
-                    let _ = fail_supervisor_job(job_id, &error);
-                    self.last_error = Some(error);
+                    self.last_error = Some(match fail_supervisor_job(job_id, &error) {
+                        Ok(()) => format!("Tâche Sites {job_id} · {error}"),
+                        Err(persist_error) => format!(
+                            "Tâche Sites {job_id} · {error} · statut durable incertain : l’échec du job n’a pas pu être enregistré dans SQLite ({persist_error})."
+                        ),
+                    });
                     self.worker = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -1683,35 +1733,41 @@ impl Workspace {
         let mut opened_provider = None;
         if self.last_poll.elapsed() >= Duration::from_millis(800) {
             self.last_poll = std::time::Instant::now();
-            if let Ok(mut database) = Database::open() {
-                match take_open_request(&mut database) {
-                    Ok(Some(provider_id)) => {
-                        self.selected_provider = provider_id.clone();
-                        self.address = provider(&provider_id)
-                            .map(|entry| entry.url.to_owned())
-                            .unwrap_or_default();
-                        self.address_edited = false;
-                        self.open_requested = true;
-                        opened_provider = Some(provider_id);
-                    }
-                    Ok(None) => {}
-                    Err(error) => self.last_error = Some(error),
-                }
-                if self.worker.is_none() {
-                    match claim_next_job(&mut database) {
-                        Ok(Some(job)) => {
-                            let job_id = job.job_id.clone();
-                            let worker_job_id = job_id.clone();
-                            let (tx, rx) = std::sync::mpsc::channel();
-                            std::thread::spawn(move || {
-                                let _ = tx.send(run_job_under_shared_scheduler(&worker_job_id));
-                            });
-                            self.worker = Some((job_id, rx));
+            match Database::open() {
+                Ok(mut database) => {
+                    self.clear_database_error("open");
+                    match take_open_request(&mut database) {
+                        Ok(Some(provider_id)) => {
+                            self.clear_database_error("open-request");
+                            self.selected_provider = provider_id.clone();
+                            self.address = provider(&provider_id)
+                                .map(|entry| entry.url.to_owned())
+                                .unwrap_or_default();
+                            self.address_edited = false;
+                            self.open_requested = true;
+                            opened_provider = Some(provider_id);
                         }
-                        Ok(None) => {}
-                        Err(error) => self.last_error = Some(error),
+                        Ok(None) => self.clear_database_error("open-request"),
+                        Err(error) => self.report_database_error("open-request", error),
+                    }
+                    if self.worker.is_none() {
+                        match claim_next_job(&mut database) {
+                            Ok(Some(job)) => {
+                                self.clear_database_error("claim-job");
+                                let job_id = job.job_id.clone();
+                                let worker_job_id = job_id.clone();
+                                let (tx, rx) = std::sync::mpsc::channel();
+                                std::thread::spawn(move || {
+                                    let _ = tx.send(run_job_under_shared_scheduler(&worker_job_id));
+                                });
+                                self.worker = Some((job_id, rx));
+                            }
+                            Ok(None) => self.clear_database_error("claim-job"),
+                            Err(error) => self.report_database_error("claim-job", error),
+                        }
                     }
                 }
+                Err(error) => self.report_database_error("open", error),
             }
         }
         if self.jobs_project_id != project_id
@@ -1719,22 +1775,38 @@ impl Workspace {
         {
             self.last_job_refresh = std::time::Instant::now();
             self.jobs_project_id = project_id.to_owned();
-            self.jobs = if project_id.trim().is_empty() {
-                Vec::new()
+            if project_id.trim().is_empty() {
+                self.jobs = Vec::new();
             } else {
-                Database::open()
-                    .and_then(|database| list_jobs(&database, project_id))
-                    .unwrap_or_else(|error| {
-                        self.last_error = Some(error);
-                        Vec::new()
-                    })
-            };
+                let result = match Database::open() {
+                    Ok(database) => {
+                        self.clear_database_error("open");
+                        match list_jobs(&database, project_id) {
+                            Ok(jobs) => {
+                                self.clear_database_error("list-jobs");
+                                Ok(jobs)
+                            }
+                            Err(error) => Err(("list-jobs", error)),
+                        }
+                    }
+                    Err(error) => Err(("open", error)),
+                };
+                match result {
+                    Ok(jobs) => self.jobs = jobs,
+                    Err((category, error)) => self.report_database_error(category, error),
+                }
+            }
         }
         ctx.request_repaint_after(Duration::from_millis(350));
         opened_provider
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, project_id: &str) -> Option<egui::Rect> {
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        project_id: &str,
+        host: &mut EmbeddedWebViewHost,
+    ) -> Option<egui::Rect> {
         ui.heading("Sites et médias");
         ui.label("Accès intégré à Meta AI, Flow, Vids, Pexels et Pixabay; les tâches d’agent utilisent uniquement le catalogue fermé.");
         ui.add_space(8.0);
@@ -1755,7 +1827,7 @@ impl Workspace {
             if selected_provider != self.selected_provider {
                 self.selected_provider = selected_provider;
                 #[cfg(windows)]
-                self.browser.close_for_provider_change();
+                self.browser.close_for_provider_change(host);
                 self.address = provider(&self.selected_provider)
                     .map(|value| value.url.to_owned())
                     .unwrap_or_default();
@@ -1772,13 +1844,19 @@ impl Workspace {
             #[cfg(windows)]
             {
                 if ui.button("←").on_hover_text("Retour").clicked() {
-                    self.browser.back();
+                    if let Err(error) = self.browser.back(host) {
+                        self.last_error = Some(error);
+                    }
                 }
                 if ui.button("→").on_hover_text("Avancer").clicked() {
-                    self.browser.forward();
+                    if let Err(error) = self.browser.forward(host) {
+                        self.last_error = Some(error);
+                    }
                 }
                 if ui.button("↻").on_hover_text("Recharger").clicked() {
-                    self.browser.reload();
+                    if let Err(error) = self.browser.reload(host) {
+                        self.last_error = Some(error);
+                    }
                 }
             }
         });
@@ -1816,7 +1894,7 @@ impl Workspace {
                     browser_rect = Some(response.rect);
                     #[cfg(windows)]
                     {
-                        if self.browser.view.is_none() {
+                        if !host.has_view(Surface::Sites) {
                             let painter = browser_ui.painter_at(response.rect);
                             painter.rect_filled(response.rect, 5.0, browser_ui.visuals().faint_bg_color);
                             painter.rect_stroke(response.rect, 5.0, browser_ui.visuals().widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
@@ -1951,6 +2029,11 @@ impl Workspace {
         if let Some(error) = &self.last_error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
+        if let Some(error) = &self.database_error_message {
+            if self.last_error.as_deref() != Some(error.as_str()) {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+        }
         if let Some(notice) = &self.last_notice {
             ui.small(notice);
         }
@@ -1970,7 +2053,14 @@ impl Workspace {
                     ui.small(&job.status_message);
                     ui.horizontal_wrapped(|ui| {
                         match job.status.as_str() {
-                            "queued" | "running" => { if ui.small_button("Pause").clicked() { let _ = transition_job(&job.request_id, "pause").map(|_| ()); } }
+                            "queued" | "running" => {
+                                if ui.small_button("Pause").clicked() {
+                                    match transition_job(&job.request_id, "pause") {
+                                        Ok(_) => self.last_notice = Some("Pause demandée.".to_owned()),
+                                        Err(error) => self.last_error = Some(error),
+                                    }
+                                }
+                            }
                             "paused" | "interrupted" => { if ui.small_button("Reprendre").clicked() { match transition_job(&job.request_id, "resume") { Ok(_) => self.last_notice = Some("Reprise demandée.".to_owned()), Err(error) => self.last_error = Some(error) } } }
                             _ => {}
                         }
@@ -2005,17 +2095,38 @@ impl Workspace {
     }
 
     #[cfg(windows)]
-    pub fn sync_browser(&mut self, frame: &eframe::Frame, visible: bool, rect: Option<egui::Rect>) {
+    pub fn sync_browser(
+        &mut self,
+        frame: &eframe::Frame,
+        visible: bool,
+        rect: Option<egui::Rect>,
+        host: &mut EmbeddedWebViewHost,
+    ) {
         if !visible {
-            self.browser.sync(false, None);
+            self.browser.sync(false, None, host);
             return;
         }
+        if self.browser.was_opened
+            && !host.has_view(Surface::Sites)
+            && !self.open_requested
+            && self.pending_navigation.is_none()
+        {
+            self.address = if self.browser.current_url.is_empty() {
+                provider(&self.selected_provider)
+                    .map(|entry| entry.url.to_owned())
+                    .unwrap_or_default()
+            } else {
+                self.browser.current_url.clone()
+            };
+            self.address_edited = false;
+            self.open_requested = true;
+        }
         if let Some(url) = self.pending_navigation.take() {
-            let result = if self.browser.view.is_some() {
-                self.browser.navigate(&self.selected_provider, &url)
+            let result = if host.has_view(Surface::Sites) {
+                self.browser.navigate(&self.selected_provider, &url, host)
             } else if let Some(rect) = rect {
                 self.browser
-                    .open(frame, &self.selected_provider, &url, rect)
+                    .open(frame, &self.selected_provider, &url, rect, host)
             } else {
                 Err("La zone de la vue intégrée n’a pas pu être calculée.".to_owned())
             };
@@ -2030,12 +2141,12 @@ impl Workspace {
         if self.open_requested {
             self.open_requested = false;
             if let Some(rect) = rect {
-                let result = if self.browser.view.is_some() {
+                let result = if host.has_view(Surface::Sites) {
                     self.browser
-                        .navigate(&self.selected_provider, &self.address)
+                        .navigate(&self.selected_provider, &self.address, host)
                 } else {
                     self.browser
-                        .open(frame, &self.selected_provider, &self.address, rect)
+                        .open(frame, &self.selected_provider, &self.address, rect, host)
                 };
                 if let Err(error) = result {
                     self.last_error = Some(error);
@@ -2045,7 +2156,7 @@ impl Workspace {
                     Some("La zone de la vue intégrée n’a pas pu être calculée.".to_owned());
             }
         }
-        self.browser.sync(true, rect);
+        self.browser.sync(true, rect, host);
         if !self.address_edited && !self.browser.current_url.is_empty() {
             self.address = self.browser.current_url.clone();
         }
@@ -2057,6 +2168,7 @@ impl Workspace {
         _frame: &eframe::Frame,
         _visible: bool,
         _rect: Option<egui::Rect>,
+        _host: &mut EmbeddedWebViewHost,
     ) {
     }
 }
@@ -2064,13 +2176,13 @@ impl Workspace {
 #[cfg(windows)]
 pub struct EmbeddedBrowser {
     context: Option<wry::WebContext>,
-    view: Option<wry::WebView>,
     event_tx: std::sync::mpsc::Sender<BrowserEvent>,
     event_rx: std::sync::mpsc::Receiver<BrowserEvent>,
     pub current_url: String,
     pub status: String,
     pub automation_suspended: bool,
     last_programmatic_url: Option<String>,
+    was_opened: bool,
 }
 
 #[cfg(windows)]
@@ -2089,34 +2201,39 @@ impl Default for EmbeddedBrowser {
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         Self {
             context: None,
-            view: None,
             event_tx,
             event_rx,
             current_url: String::new(),
             status: "WebView2 n’est pas encore initialisé.".to_owned(),
             automation_suspended: false,
             last_programmatic_url: None,
+            was_opened: false,
         }
     }
 }
 
 #[cfg(windows)]
 impl EmbeddedBrowser {
-    pub fn close_for_provider_change(&mut self) {
-        self.view = None;
+    pub fn close_for_provider_change(&mut self, host: &mut EmbeddedWebViewHost) {
+        host.suspend(Surface::Sites);
         self.current_url.clear();
         self.last_programmatic_url = None;
         self.automation_suspended = true;
+        self.was_opened = false;
         self.status =
             "Fournisseur changé; la vue précédente est fermée. Ouvre le fournisseur sélectionné."
                 .to_owned();
     }
 
-    pub fn navigate(&mut self, provider_id: &str, url: &str) -> Result<(), String> {
+    pub fn navigate(
+        &mut self,
+        provider_id: &str,
+        url: &str,
+        host: &EmbeddedWebViewHost,
+    ) -> Result<(), String> {
         let parsed = provider_navigation_url(provider_id, url)?;
-        let view = self
-            .view
-            .as_ref()
+        let view = host
+            .view(Surface::Sites)
             .ok_or_else(|| "Ouvre d’abord un site dans la vue intégrée.".to_owned())?;
         view.load_url(parsed.as_str())
             .map_err(|error| format!("Navigation intégrée refusée par WebView2 : {error}"))?;
@@ -2134,6 +2251,7 @@ impl EmbeddedBrowser {
         provider_id: &str,
         initial_url: &str,
         rect: egui::Rect,
+        host: &mut EmbeddedWebViewHost,
     ) -> Result<(), String> {
         let provider = provider(provider_id)?;
         let runtime_version = check_webview_runtime()?;
@@ -2149,6 +2267,7 @@ impl EmbeddedBrowser {
             .join("TrackContent")
             .join("Desktop")
             .join("sites-profile");
+        let profile_label = profile.display().to_string();
         fs::create_dir_all(&profile).map_err(|error| {
             format!(
                 "Impossible de créer le profil WebView2 {} : {error}",
@@ -2234,10 +2353,11 @@ impl EmbeddedBrowser {
             });
         let built = builder.build_as_child(frame);
         self.context = Some(context);
-        let view = built.map_err(|error| format!("WebView2 ne peut pas ouvrir le site intégré. Vérifie que le runtime Microsoft Edge WebView2 est installé; aucun téléchargement ne sera lancé automatiquement. Détail : {error}"))?;
-        self.view = Some(view);
+        let view = built.map_err(|error| format!("WebView2 ne peut pas ouvrir {} dans le profil Sites {}. Vérifie le runtime Microsoft Edge WebView2. Détail : {error}", provider.title, profile_label))?;
+        host.install(Surface::Sites, view);
         self.current_url = initial_url.to_string();
         self.last_programmatic_url = Some(initial_url.to_string());
+        self.was_opened = true;
         self.status = format!(
             "{} ouvert dans le profil privé du logiciel (WebView2 {runtime_version}). La connexion Chrome n’est pas réutilisée.",
             provider.title,
@@ -2246,15 +2366,42 @@ impl EmbeddedBrowser {
         Ok(())
     }
 
-    pub fn sync(&mut self, visible: bool, rect: Option<egui::Rect>) {
-        if let Some(view) = &self.view {
-            if let Some(rect) = rect {
-                let _ = view.set_bounds(browser_bounds(rect));
+    pub fn sync(
+        &mut self,
+        visible: bool,
+        rect: Option<egui::Rect>,
+        host: &mut EmbeddedWebViewHost,
+    ) {
+        if !visible {
+            if let Some(view) = host.view(Surface::Sites) {
+                match view.url() {
+                    Ok(url) => self.current_url = url,
+                    Err(error) => {
+                        self.status = format!(
+                            "Impossible de conserver l’adresse Sites avant le changement d’écran : {error}"
+                        )
+                    }
+                }
+                host.suspend(Surface::Sites);
+                self.automation_suspended = true;
             }
-            let _ = view.set_visible(visible);
-            if visible {
-                if let Ok(url) = view.url() {
-                    self.current_url = url;
+        } else if let Some(view) = host.view(Surface::Sites) {
+            if let Some(rect) = rect {
+                if let Err(error) = view.set_bounds(browser_bounds(rect)) {
+                    self.status =
+                        format!("Impossible d’ajuster la taille de la WebView Sites : {error}");
+                }
+            } else {
+                self.status = "La géométrie de la vue Sites est indisponible; la WebView conserve ses dernières dimensions.".to_owned();
+            }
+            if let Err(error) = view.set_visible(true) {
+                self.status = format!("Impossible d’afficher la WebView Sites : {error}");
+            }
+            match view.url() {
+                Ok(url) => self.current_url = url,
+                Err(error) => {
+                    self.status =
+                        format!("Impossible de lire l’URL courante de la WebView Sites : {error}")
                 }
             }
         }
@@ -2305,23 +2452,35 @@ impl EmbeddedBrowser {
         }
     }
 
-    pub fn back(&mut self) {
-        if let Some(view) = &self.view {
-            let _ = view.go_back();
-            self.automation_suspended = true;
-        }
+    pub fn back(&mut self, host: &EmbeddedWebViewHost) -> Result<(), String> {
+        let view = host
+            .view(Surface::Sites)
+            .ok_or_else(|| "Aucune WebView Sites active pour revenir en arrière.".to_owned())?;
+        view.go_back().map_err(|error| {
+            format!("WebView2 n’a pas pu revenir à la page Sites précédente : {error}")
+        })?;
+        self.automation_suspended = true;
+        Ok(())
     }
-    pub fn forward(&mut self) {
-        if let Some(view) = &self.view {
-            let _ = view.go_forward();
-            self.automation_suspended = true;
-        }
+    pub fn forward(&mut self, host: &EmbeddedWebViewHost) -> Result<(), String> {
+        let view = host
+            .view(Surface::Sites)
+            .ok_or_else(|| "Aucune WebView Sites active pour avancer.".to_owned())?;
+        view.go_forward().map_err(|error| {
+            format!("WebView2 n’a pas pu avancer dans l’historique Sites : {error}")
+        })?;
+        self.automation_suspended = true;
+        Ok(())
     }
-    pub fn reload(&mut self) {
-        if let Some(view) = &self.view {
-            let _ = view.reload();
-            self.automation_suspended = true;
-        }
+    pub fn reload(&mut self, host: &EmbeddedWebViewHost) -> Result<(), String> {
+        let view = host
+            .view(Surface::Sites)
+            .ok_or_else(|| "Aucune WebView Sites active à recharger.".to_owned())?;
+        view.reload().map_err(|error| {
+            format!("WebView2 n’a pas pu recharger le fournisseur Sites : {error}")
+        })?;
+        self.automation_suspended = true;
+        Ok(())
     }
 }
 

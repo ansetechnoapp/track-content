@@ -12,6 +12,11 @@ import {
   useConfigureAudacityWatcherMutation,
 } from "../store/api";
 import { AUDIO_PIPELINE_STATE_LABELS, AUDIO_PIPELINE_VARIANTS, type AudioPipelineRun } from "../domain/audacity-pipeline";
+import {
+  audacitySelectionIdentity,
+  resolveAudacitySelection,
+  type AudacitySelectionOverride,
+} from "../domain/audacity-selection";
 import { StudioContextBarSurface } from "./studio-context-bar";
 
 type AudioPipelineWorkspaceProps = {
@@ -38,39 +43,78 @@ function formatDb(value: number | null | undefined): string {
   return typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(1)} dB` : "—";
 }
 
+function requestErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  if (error && typeof error === "object") {
+    const value = error as { data?: unknown; error?: unknown; message?: unknown };
+    if (value.data && typeof value.data === "object") {
+      const data = value.data as { error?: unknown; message?: unknown };
+      if (typeof data.error === "string" && data.error) return data.error;
+      if (typeof data.message === "string" && data.message) return data.message;
+    }
+    if (typeof value.error === "string" && value.error) return value.error;
+    if (typeof value.message === "string" && value.message) return value.message;
+  }
+  return fallback;
+}
+
 export default function AudioPipelineWorkspace({ studioProjectId, studioProjectTitle, linkedCapcutDraftId, audacityLink, onAudacityLinkChanged }: AudioPipelineWorkspaceProps) {
-  const { data: health } = useAudacityHealthQuery();
-  const { data: projects = [], error: projectsError, isFetching: projectsFetching, refetch: refetchProjects } = useAudacityProjectsQuery();
+  const { currentData: health, error: healthError, isFetching: healthFetching, refetch: refetchHealth } = useAudacityHealthQuery();
+  const { currentData: projectList, error: projectsError, isFetching: projectsFetching, refetch: refetchProjects } = useAudacityProjectsQuery();
+  const projects = projectList || [];
   const [preflight] = useAudacityLinkPreflightMutation();
   const [configureWatcher] = useConfigureAudacityWatcherMutation();
   const [approveRun] = useApproveAudioPipelineRunMutation();
   const [applyToCapcut] = useApplyAudioPipelineRunToCapcutMutation();
-  const [selectedProjectPath, setSelectedProjectPath] = useState(audacityLink?.projectPath || "");
-  const [selectedTrackId, setSelectedTrackId] = useState(audacityLink?.selectedTrackId || "");
-  const [selectedTrackName, setSelectedTrackName] = useState(audacityLink?.selectedTrackName || "");
+  const [selectionOverride, setSelectionOverride] = useState<AudacitySelectionOverride | null>(null);
+  const linkedSelection = {
+    projectPath: audacityLink?.projectPath || "",
+    trackId: audacityLink?.selectedTrackId || "",
+  };
+  const selectionIdentity = audacitySelectionIdentity(studioProjectId, linkedSelection);
+  const { projectPath: selectedProjectPath, trackId: selectedTrackId } = resolveAudacitySelection(
+    selectionIdentity,
+    linkedSelection,
+    selectionOverride,
+  );
   const [message, setMessage] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [linkBusy, setLinkBusy] = useState(false);
+  const [approvalBusy, setApprovalBusy] = useState(false);
   const [applyBusy, setApplyBusy] = useState(false);
+  const approvalInFlightRef = useRef(false);
   const eventSourceRef = useRef<EventSource | null>(null);
   const [sseConnected, setSseConnected] = useState(false);
 
   const projectId = studioProjectId;
-  const { data: status, refetch: refetchStatus } = useAudioPipelineStatusQuery(
+  const { currentData: status, error: statusError, isFetching: statusFetching, isLoading: statusLoading, refetch: refetchStatus } = useAudioPipelineStatusQuery(
     { projectId },
     { skip: !projectId, pollingInterval: sseConnected ? 0 : POLL_FALLBACK_MS },
   );
-  const { data: linkedProjectInfo, error: projectInfoError } = useAudacityProjectInfoQuery(
+  const { currentData: linkedProjectInfo, error: projectInfoError, isFetching: projectInfoFetching, refetch: refetchProjectInfo } = useAudacityProjectInfoQuery(
     { projectPath: selectedProjectPath, appVersion: health?.detectedVersion },
     { skip: !selectedProjectPath },
   );
   const tracks = useMemo(() => linkedProjectInfo?.tracks || [], [linkedProjectInfo]);
+  const selectedTrack = tracks.find((track) => track.trackId === selectedTrackId);
   const projectsEmpty = !projectsError && !projectsFetching && projects.length === 0;
-  const gatewayError = projectsError
-    ? "La passerelle Audacity est indisponible. Vérifie que le serveur local est démarré."
-    : projectInfoError
-      ? "La lecture du projet Audacity a échoué. Vérifie qu’Audacity est ouvert avec mod-script-pipe actif."
-      : null;
+  const healthErrorMessage = healthError
+    ? requestErrorMessage(healthError, "Le diagnostic Audacity est indisponible.")
+    : null;
+  const statusErrorMessage = statusError
+    ? requestErrorMessage(statusError, "Le statut du pipeline audio est indisponible.")
+    : null;
+  const projectsErrorMessage = projectsError
+    ? `${requestErrorMessage(projectsError, "La passerelle Audacity est indisponible.")} Vérifie que le serveur local est démarré.`
+    : null;
+  const projectInfoErrorMessage = projectInfoError
+    ? `${requestErrorMessage(projectInfoError, "La lecture du projet Audacity a échoué.")} Vérifie qu’Audacity est ouvert avec mod-script-pipe actif.`
+    : null;
+  const audacityVersion = health?.detectedVersion
+    || (health?.installations?.length ? health.installations.map((install) => install.label).join(", ") : null)
+    || (healthFetching ? "vérification en cours" : healthError ? "état indisponible" : "aucune installation détectée");
+  const audacityRunning = health ? (health.running ? "Audacity ouvert" : "Audacity fermé") : healthFetching ? "état en cours de lecture" : "état indisponible";
+  const audacityPipe = health ? (health.scriptPipeAvailable ? "disponible" : "indisponible (active mod-script-pipe)") : healthFetching ? "vérification en cours" : "état indisponible";
 
   useEffect(() => {
     if (!projectId) return;
@@ -86,6 +130,18 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
   }, [projectId, refetchStatus]);
 
   const currentRun = useMemo<AudioPipelineRun | null>(() => status?.runs?.[0] || null, [status]);
+  const pipelineStateLabel = currentRun
+    ? AUDIO_PIPELINE_STATE_LABELS[currentRun.state] || currentRun.state
+    : statusError && !status
+      ? "Statut indisponible"
+      : statusLoading && !status
+        ? "Chargement…"
+        : "En veille";
+  const pipelineStateTone = statusError && !status
+    ? "error"
+    : currentRun
+      ? currentRun.state === "failed" ? "error" : currentRun.state === "verified" ? "ready" : "creating"
+      : "";
   const watcher = status?.watcher || null;
   const watcherIsLinked = Boolean(
     watcher?.watcherEnabled
@@ -100,6 +156,10 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
       setLinkError("Sélectionne un projet Audacity (.aup3) dans la liste.");
       return;
     }
+    if (!selectedTrack) {
+      setLinkError("Sélectionne une piste valide dans le projet Audacity courant avant de créer la liaison.");
+      return;
+    }
     setLinkBusy(true);
     setLinkError(null);
     setMessage(null);
@@ -107,16 +167,14 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
     try {
       const preflightResult = await preflight({ projectPath: selectedProjectPath, title: studioProjectTitle }).unwrap();
       if (preflightResult.title !== studioProjectTitle) throw new Error("Le titre du projet Audacity doit être exactement identique au titre du projet Studio.");
-      setSelectedTrackId(tracks[0]?.trackId || "");
-      setSelectedTrackName(tracks[0]?.name || "");
       const watcherResult = await configureWatcher({
         projectId,
         projectPath: preflightResult.projectPath,
         title: studioProjectTitle,
         fingerprint: preflightResult.fingerprint,
         appVersion: preflightResult.appVersion,
-        selectedTrackId: tracks[0]?.trackId || "",
-        selectedTrackName: tracks[0]?.name || "",
+        selectedTrackId: selectedTrack.trackId,
+        selectedTrackName: selectedTrack.name,
         watcherEnabled: true,
       }).unwrap();
       configuredLink = {
@@ -139,11 +197,11 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
         try {
           await configureWatcher({ projectId, ...rollback }).unwrap();
         } catch (rollbackError) {
-          const detail = rollbackError instanceof Error ? rollbackError.message : "erreur inconnue";
+          const detail = requestErrorMessage(rollbackError, "erreur inconnue");
           rollbackMessage = ` La surveillance n’a pas pu être restaurée ou désactivée automatiquement : ${detail}`;
         }
       }
-      const detail = error instanceof Error ? error.message : "La liaison Audacity a échoué.";
+      const detail = requestErrorMessage(error, "La liaison Audacity a échoué.");
       setLinkError(`${detail}${rollbackMessage}`);
     } finally {
       setLinkBusy(false);
@@ -151,13 +209,21 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
   }
 
   async function approve(runId: string, variantProfile: string | null, audioApproved: boolean, transcriptionApproved: boolean) {
+    if (approvalInFlightRef.current) return;
+    approvalInFlightRef.current = true;
+    setApprovalBusy(true);
+    setLinkError(null);
+    setMessage(null);
     try {
-      await approveRun({ runId, variantProfile, audioApproved, transcriptionApproved }).unwrap();
-      await refetchStatus();
-      setMessage("Validation enregistrée : l’écriture CapCut reste une action séparée.");
+      await approveRun({ projectId, runId, variantProfile, audioApproved, transcriptionApproved }).unwrap();
     } catch (error) {
-      setLinkError(error instanceof Error ? error.message : "La validation a échoué.");
+      setLinkError(requestErrorMessage(error, "La validation a échoué."));
+      return;
+    } finally {
+      approvalInFlightRef.current = false;
+      setApprovalBusy(false);
     }
+    setMessage("Validation enregistrée : l’écriture CapCut reste une action séparée.");
   }
 
   async function writeCapcut(run: AudioPipelineRun, variantProfile: string) {
@@ -170,9 +236,8 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
     try {
       const result = await applyToCapcut({ runId: run.runId, projectId, title: studioProjectTitle, draftId: linkedCapcutDraftId, variantProfile }).unwrap();
       setMessage(`Écriture CapCut vérifiée : ${result.result.timelineCount} miroir(s), piste « ${result.result.trackName} » ajoutée${result.result.textTrackName ? ` + piste texte « ${result.result.textTrackName} »` : ""}.`);
-      await refetchStatus();
     } catch (error) {
-      setLinkError(error instanceof Error ? error.message : "L’écriture CapCut a échoué.");
+      setLinkError(requestErrorMessage(error, "L’écriture CapCut a échoué."));
     } finally {
       setApplyBusy(false);
     }
@@ -199,7 +264,7 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
 
   return <section className="ccs-voice-panel ccs-voice-embedded" aria-labelledby="audio-pipeline-title">
     <StudioContextBarSurface surface="tool:audio">
-      <span className="studio-contextbar-label"><small>PIPELINE AUDIO · AUDACITY → CAPCUT</small><strong>{currentRun ? AUDIO_PIPELINE_STATE_LABELS[currentRun.state] || currentRun.state : "En veille"}</strong></span>
+      <span className="studio-contextbar-label"><small>PIPELINE AUDIO · AUDACITY → CAPCUT</small><strong>{pipelineStateLabel}</strong></span>
       <span className="studio-contextbar-spacer" />
       <span className="studio-contextbar-note">{sseConnected ? "Flux direct actif" : "Surveillance par actualisation"}</span>
     </StudioContextBarSurface>
@@ -209,8 +274,17 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
         <h1 id="audio-pipeline-title">Transformer les prises Audacity en voix prêtes pour CapCut.</h1>
         <p>Lie le projet .aup3 du même titre, la surveillance détecte chaque nouvelle prise, produit trois variantes et une transcription, puis écrit dans CapCut après ta validation.</p>
       </div>
-      <span className={`ccs-inline-state ${currentRun ? (currentRun.state === "failed" ? "error" : currentRun.state === "verified" ? "ready" : "creating") : ""}`}>{currentRun ? (AUDIO_PIPELINE_STATE_LABELS[currentRun.state] || currentRun.state).toUpperCase() : "VEILLE"}</span>
+      <span className={`ccs-inline-state ${pipelineStateTone}`}>{pipelineStateLabel.toUpperCase()}</span>
     </div>
+
+    {healthErrorMessage ? <div className="ccs-error" role="alert">
+      <strong>Diagnostic Audacity indisponible.</strong> {health ? "La dernière réponse reste affichée. " : "Aucun état de santé n’a été chargé. "}{healthErrorMessage}
+      <button className="ccs-secondary-button" type="button" onClick={() => void refetchHealth()} disabled={healthFetching}>{healthFetching ? "Vérification…" : "Réessayer"}</button>
+    </div> : null}
+    {statusErrorMessage ? <div className="ccs-error" role="alert">
+      <strong>Statut du pipeline indisponible.</strong> {status ? "Le dernier état connu reste affiché. " : "Aucun statut n’a été chargé. "}{statusErrorMessage}
+      <button className="ccs-secondary-button" type="button" onClick={() => void refetchStatus()} disabled={statusFetching}>{statusFetching ? "Actualisation…" : "Réessayer"}</button>
+    </div> : null}
 
     <section className="ccs-tts-card" aria-labelledby="audacity-link-title">
       <div className="ccs-tts-heading"><div><p className="ccs-eyebrow">LIAISON OBLIGATOIRE</p><h2 id="audacity-link-title">Projet Audacity lié</h2><p>Le titre du .aup3 doit être exactement celui du projet Studio. Un projet Audacity ne peut être lié qu’à un seul projet Studio.</p></div>
@@ -219,25 +293,44 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
         <div className="ccs-tts-text-column">
           {!projectsEmpty ? <>
             <label className="ccs-field-label" htmlFor="audacity-project-select">Projet Audacity (.aup3)</label>
-            <select id="audacity-project-select" className="ccs-text-input" value={selectedProjectPath} onChange={(event) => setSelectedProjectPath(event.target.value)}>
+            <select id="audacity-project-select" className="ccs-text-input" value={selectedProjectPath} onChange={(event) => {
+              const nextPath = event.target.value;
+              const isCurrentLink = nextPath === audacityLink?.projectPath;
+              setSelectionOverride({
+                identity: selectionIdentity,
+                projectPath: nextPath,
+                trackId: isCurrentLink ? audacityLink?.selectedTrackId || "" : "",
+              });
+              setLinkError(null);
+            }}>
               <option value="">Sélectionner un projet détecté…</option>
               {projects.map((project) => <option key={project.projectPath} value={project.projectPath}>{project.title} · {new Date(project.modifiedAt).toLocaleString("fr-FR")}</option>)}
             </select>
           </> : null}
-          {gatewayError ? <small className="ccs-field-note">{gatewayError}</small> : null}
+          {projectsErrorMessage ? <p className="ccs-error" role="alert">{projectsErrorMessage} <button className="ccs-secondary-button" type="button" onClick={() => void refetchProjects()} disabled={projectsFetching}>{projectsFetching ? "Détection…" : "Réessayer"}</button></p> : null}
+          {projectInfoErrorMessage ? <p className="ccs-error" role="alert">{projectInfoErrorMessage} <button className="ccs-secondary-button" type="button" onClick={() => void refetchProjectInfo()} disabled={projectInfoFetching}>{projectInfoFetching ? "Lecture…" : "Réessayer"}</button></p> : null}
           {projectsEmpty ? <p className="ccs-audacity-empty" role="status"><strong>Aucun projet .aup3 détecté</strong> La détection n’a rien trouvé sous Documents. Dans Audacity, ouvre (ou crée) ton projet puis enregistre-le une fois avec <em>Fichier → Enregistrer le projet</em> en le nommant exactement « {studioProjectTitle} » : il apparaîtra ici. <button type="button" onClick={() => void refetchProjects()}>Relancer la détection</button></p> : null}
           {audacityLink ? <small className="ccs-field-note">Lié : {audacityLink.title} · {audacityLink.appVersion} · piste « {audacityLink.selectedTrackName || "?"} »</small> : null}
         </div>
         <div className="ccs-tts-options">
           <label className="ccs-field-label" htmlFor="audacity-track-select">Piste de prise sélectionnée</label>
-          <select id="audacity-track-select" className="ccs-text-input" value={selectedTrackId} onChange={(event) => { const track = tracks.find((item) => item.trackId === event.target.value); setSelectedTrackId(track?.trackId || ""); setSelectedTrackName(track?.name || ""); }}>
+          <select id="audacity-track-select" className="ccs-text-input" value={selectedTrackId} disabled={!selectedProjectPath || tracks.length === 0} onChange={(event) => { const track = tracks.find((item) => item.trackId === event.target.value); setSelectionOverride({ identity: selectionIdentity, projectPath: selectedProjectPath, trackId: track?.trackId || "" }); }}>
             <option value="">Sélectionner une piste…</option>
             {tracks.map((track) => <option key={track.trackId} value={track.trackId}>{track.name} ({track.endSeconds.toFixed(1)} s)</option>)}
           </select>
-          <small className="ccs-field-note">Piste sélectionnée : « {selectedTrackName || "aucune"} » · Version : {health?.detectedVersion || (health?.installations?.length ? health.installations.map((install) => install.label).join(", ") : "aucune installation détectée")} · {health?.running ? "Audacity ouvert" : "Audacity fermé"} · pipe {health?.scriptPipeAvailable ? "disponible" : "indisponible (active mod-script-pipe)"}</small>
+          <small className="ccs-field-note">
+            {projectInfoFetching && !linkedProjectInfo
+              ? "Lecture des pistes Audacity…"
+              : selectedProjectPath && linkedProjectInfo && tracks.length === 0
+                ? "Ce projet ne contient aucune piste sélectionnable."
+                : selectedProjectPath && tracks.length > 0 && !selectedTrack
+                  ? "Sélectionne une piste pour activer la liaison."
+                  : `Piste sélectionnée : « ${selectedTrack?.name || "aucune"} »`}
+            {" · "}Version : {audacityVersion} · {audacityRunning} · pipe {audacityPipe}
+          </small>
         </div>
         <div className="ccs-tts-generate-row">
-          <button className="ccs-primary-button ccs-tts-full-button" type="button" onClick={() => void linkProject()} disabled={linkBusy || !studioProjectTitle}>{linkBusy ? "Liaison en cours…" : "Lier et surveiller ce projet"}<span>→</span></button>
+          <button className="ccs-primary-button ccs-tts-full-button" type="button" onClick={() => void linkProject()} disabled={linkBusy || !studioProjectTitle || !selectedProjectPath || !selectedTrack || projectInfoFetching}>{linkBusy ? "Liaison en cours…" : "Lier et surveiller ce projet"}<span>→</span></button>
         </div>
       </div>
     </section>
@@ -259,7 +352,7 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
               {variantState.warnings.length ? <small className="ccs-profile-card-sync-note">{variantState.warnings.join(" ")}</small> : null}
               <div className="ccs-profile-card-actions">
                 <button className="ccs-voice-download" type="button" onClick={() => void download(currentRun.runId, `audio-${variant.key}`, variantState.fileName)}>Télécharger <span>↓</span></button>
-                {currentRun.state === "awaiting-validation" ? <button className="ccs-profile-card-step" type="button" onClick={() => void approve(currentRun.runId, variant.key, true, false)}>Valider cette variante<span>→</span></button> : null}
+                {currentRun.state === "awaiting-validation" ? <button className="ccs-profile-card-step" type="button" disabled={approvalBusy} onClick={() => void approve(currentRun.runId, variant.key, true, false)}>{approvalBusy ? "Validation…" : "Valider cette variante"}<span>→</span></button> : null}
                 {approved && (currentRun.capcut?.variantProfile || null) === variant.key ? <small>Validée pour CapCut</small> : null}
                 {currentRun.state === "approved" ? <button className="ccs-primary-button" type="button" disabled={applyBusy} onClick={() => void writeCapcut(currentRun, variant.key)}>Écrire dans CapCut</button> : null}
               </div>
@@ -270,7 +363,7 @@ export default function AudioPipelineWorkspace({ studioProjectId, studioProjectT
       {currentRun.transcription ? <div className="ccs-tts-text-audit">
         <strong>✓ Transcription : {currentRun.transcription.cueCount} mots horodatés · {currentRun.transcription.engine}</strong>
         <small>{currentRun.transcription.wordTimecodesComplete ? "Timecodes complets et monotones : la piste texte CapCut est autorisée après validation." : currentRun.transcription.warnings.join(" ")}</small>
-        {currentRun.state === "awaiting-validation" && currentRun.transcription.wordTimecodesComplete ? <button className="ccs-secondary-button" type="button" onClick={() => void approve(currentRun.runId, currentRun.variants.find((variant) => variant.state === "ready")?.profile || null, true, true)}>Valider l’audio et la transcription</button> : null}
+        {currentRun.state === "awaiting-validation" && currentRun.transcription.wordTimecodesComplete ? <button className="ccs-secondary-button" type="button" disabled={approvalBusy} onClick={() => void approve(currentRun.runId, currentRun.variants.find((variant) => variant.state === "ready")?.profile || null, true, true)}>{approvalBusy ? "Validation…" : "Valider l’audio et la transcription"}</button> : null}
       </div> : null}
       <div className="ccs-tts-batch-bar">
         <span>Rapports et sorties récupérables ici : prise source, manifeste, transcription.</span>

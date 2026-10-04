@@ -1,11 +1,18 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import type { MediaAsset, ToolRun } from "../domain/tools-workspace";
+import type { LocalPersistenceRecord } from "./local-persistence-slice";
 
 export type ToolsState = {
   assets: MediaAsset[];
   runs: ToolRun[];
   hydrated: boolean;
 };
+
+export const TOOLS_STATE_STORAGE_KEY = "track-content:tools-state:v1";
+
+export function toolsStorageReadConfirmed(record: LocalPersistenceRecord | undefined): boolean {
+  return record?.operation === "read" && record.status === "succeeded";
+}
 
 const initialState: ToolsState = {
   assets: [],
@@ -17,7 +24,9 @@ const toolsSlice = createSlice({
   name: "tools",
   initialState,
   reducers: {
-    toolsHydrateRequested() {},
+    toolsHydrateRequested(state) {
+      state.hydrated = false;
+    },
     toolsSnapshotWriteRequested() {},
     toolsSnapshotRemoveRequested() {},
     toolsHydrated(state, action: PayloadAction<Pick<ToolsState, "assets" | "runs">>) {

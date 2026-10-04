@@ -42,6 +42,23 @@ test("the agent script registry declares tasks, workflows, templates and utiliti
   assert.match(packageJson, /"video:quiz-preflight": "node tools\/quiz-video-desktop-render-runner\.mjs --preflight-only"/);
 });
 
+test("the script catalog distinguishes loading, request failures and genuine empty results", async () => {
+  const [component, api] = await Promise.all([
+    source("app/components/agent-script-manager.tsx"),
+    source("app/store/api.ts"),
+  ]);
+  assert.match(component, /currentData: data/);
+  assert.match(component, /Chargement du registre des scripts/);
+  assert.match(component, /Registre indisponible/);
+  assert.match(component, /Actualisation impossible/);
+  assert.match(component, /Le registre ne contient aucun script/);
+  assert.match(component, /Aucun script dans ce filtre/);
+  assert.match(component, /onClick=\{\(\) => void refetch\(\)\}/);
+  assert.match(component, /role=\{message\.kind === "error" \? "alert" : "status"\}/);
+  assert.match(api, /invalidatesTags: \(_result, _error, arg\) => \[\{ type: "AgentScripts", id: "LIST:" \+ arg\.projectId \}\]/);
+  assert.doesNotMatch(component, /await refetch\(\)/);
+});
+
 test("the terminal manager exposes a registry plan without executing a command", async () => {
   const result = await execFileAsync(process.execPath, ["tools/agent-script-manager.mjs", "plan", "video.preflight"], { windowsHide: true });
   const plan = JSON.parse(result.stdout);

@@ -208,11 +208,12 @@ test("le modèle Studio porte la liaison Audacity avec unicité et titre exact",
 });
 
 test("les deux surfaces voix partagent le même état RTK Query et le cockpit audio est câblé dans /tools", async () => {
-  const [shell, workspace, panel, session] = await Promise.all([
+  const [shell, workspace, panel, session, api] = await Promise.all([
     readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/audio-pipeline-workspace.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
   ]);
   assert.match(session, /\| "audio"/);
   assert.match(shell, /key: "audio", label: "Pipeline audio Audacity"/);
@@ -232,6 +233,16 @@ test("les deux surfaces voix partagent le même état RTK Query et le cockpit au
   assert.match(workspace, /Télécharger/);
   assert.match(workspace, /Valider cette variante/);
   assert.match(workspace, /Écrire dans CapCut/);
+  assert.match(workspace, /currentData: health, error: healthError/);
+  assert.match(workspace, /currentData: status, error: statusError/);
+  assert.match(workspace, /currentData: linkedProjectInfo, error: projectInfoError/);
+  assert.match(workspace, /healthErrorMessage/);
+  assert.match(workspace, /statusErrorMessage/);
+  assert.match(workspace, /selectedTrackId: selectedTrack\.trackId/);
+  assert.doesNotMatch(workspace, /selectedTrackId:\s*tracks\[0\]/);
+  assert.match(workspace, /if \(approvalInFlightRef\.current\) return/);
+  assert.match(workspace, /disabled=\{approvalBusy\}/);
+  assert.match(api, /invalidatesTags: \(_result, _error, arg\) => \[\{ type: "ToolsHealth" as const, id: `audio-pipeline-\$\{arg\.projectId\}` \}\]/);
   assert.match(panel, /type VoiceFlow = "choose" \| "generate" \| "polish" \| "audacity"/);
   assert.match(panel, /Utiliser un projet Audacity/);
   assert.match(panel, /useAudioPipelineStatusQuery/);

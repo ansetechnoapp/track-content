@@ -1,0 +1,8 @@
+# Erreurs de lecture de l’inventaire CapCut dans le shell
+
+- **Faits observés** : le shell partagé lisait l’inventaire CapCut via `data` et ne rendait pas l’échec des lectures de fond visibles dans `/tools`. L’effet de réconciliation utilise l’inventaire pour archiver les liaisons qui semblent manquer; il devait donc explicitement distinguer une valeur lue d’une query en erreur.
+- **Cause confirmée** : le hook exposait seulement `data` et `refetch`; le composant ne consommait ni `isError`, ni le diagnostic, ni un état de reprise. La réconciliation n’avait pas de garde liée à cet indicateur d’erreur.
+- **Résolution appliquée** : le shell consomme `currentData`; l’alerte `/tools` présente la cause et indique si la dernière liste peut être périmée, avec action de reprise. Les fonctions de liaison et de remplacement continuent d’exiger une lecture réussie par `refetch().unwrap()`. L’effet d’archivage automatique retourne tant que la lecture du polling est en erreur.
+- **Prévention à conserver** : ne jamais interpréter une liste CapCut qui peut être périmée comme une confirmation d’absence; les écritures demandent une vérification fraîche, et toute réconciliation automatique qui dépend d’un inventaire doit être gardée contre les erreurs RTK Query.
+- **Incidents de travail** : un premier patch a manqué les imports exacts et a été refusé sans modification; le contexte réel a été relu et les hunks ont été appliqués séparément.
+- **Validation** : ESLint ciblé sans erreur ni avertissement, `pnpm typecheck` et `git diff --check` réussissent. Aucun service CapCut lancé ni liaison archivée; interface non vérifiée visuellement.

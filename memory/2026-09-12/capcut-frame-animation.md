@@ -63,3 +63,7 @@ Le rendu local est CPU-only et peut prendre plusieurs dizaines de secondes pour 
 ### Prévention
 
 Les invariants d’interface doivent être répétés dans le service local : une sélection utilisateur ne suffit jamais comme garde métier. Toute option de template exposée doit modifier le rendu ou être retirée de l’éditeur. Les opérations FFmpeg longues doivent rester asynchrones et leurs fichiers ne doivent être servis qu’une fois le job terminé ; un redémarrage ne doit jamais transformer une opération interrompue en succès.
+
+## Précision de l’audit du 4 octobre 2026
+
+La phrase de l’audit senior selon laquelle les erreurs RTK/API conservaient leur message utile couvrait les erreurs des mutations et les jobs terminés en échec, mais pas les erreurs de lecture/polling RTK Query. Ces dernières sont maintenant visibles avec reprise; voir [Requêtes et reprise d’erreur de l’animation des captures](../2026-10-04/frame-animation-query-error-states.md).

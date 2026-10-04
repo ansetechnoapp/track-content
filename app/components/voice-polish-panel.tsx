@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { createToolRun } from "../domain/tools-workspace";
+import { readableErrorMessage } from "../domain/errors";
 import { AUDIO_PIPELINE_STATE_LABELS } from "../domain/audacity-pipeline";
 import { useAudioPipelineStatusQuery, useCreateToolsArtifactMutation } from "../store/api";
 import { useAppDispatch } from "../store/hooks";
 import { toolRunUpserted } from "../store/tools-slice";
 import { StudioContextBarSurface } from "./studio-context-bar";
+import ToolsQueryError from "./tools-query-error";
 
 type VoiceSource = "generated" | "recorded";
 type VoicePace = "normal" | "calm" | "fast";
@@ -838,10 +840,12 @@ function AudacitySourcePanel({ studioProjectId, studioProjectTitle, linkedCapcut
   onFileReady: (file: File) => void;
   onOpenAudioCockpit?: () => void;
 }) {
-  const { data: status, isLoading: statusLoading } = useAudioPipelineStatusQuery(
+  const statusQuery = useAudioPipelineStatusQuery(
     { projectId: studioProjectId },
     { skip: !studioProjectId, pollingInterval: 5000 },
   );
+  const status = statusQuery.currentData;
+  const statusIsUnavailable = statusQuery.isError || (!status && !statusQuery.isFetching && !studioProjectId);
   const [busy, setBusy] = useState(false);
   const [panelMessage, setPanelMessage] = useState<string | null>(null);
   const latestRun = status?.runs?.[0] || null;
@@ -883,13 +887,14 @@ function AudacitySourcePanel({ studioProjectId, studioProjectTitle, linkedCapcut
         {watcher?.watcherEnabled ? <>
           <p className="ccs-audacity-source-strong">{watcher.title}</p>
           <small className="ccs-field-note">{watcher.appVersion} · piste « {watcher.selectedTrackName || "?"} » · {watcher.projectPath}</small>
-        </> : <p className="ccs-audacity-source-strong">Aucune surveillance active</p>}
-        {!watcher?.watcherEnabled ? <>{onOpenAudioCockpit ? <button type="button" className="ccs-audacity-source-cockpit" onClick={onOpenAudioCockpit}>Lier le projet .aup3 dans le cockpit audio<span aria-hidden="true">→</span></button> : <small className="ccs-field-note">Lie le projet .aup3 depuis le cockpit audio (/tools?tool=audio).</small>}</> : null}
+        </> : <p className="ccs-audacity-source-strong">{statusQuery.isFetching && !status ? "Lecture de la surveillance…" : statusIsUnavailable ? "État de la surveillance indisponible" : !studioProjectId ? "Projet Studio non sélectionné" : "Aucune surveillance active"}</p>}
+        {!watcher?.watcherEnabled && status && !statusQuery.isError ? <>{onOpenAudioCockpit ? <button type="button" className="ccs-audacity-source-cockpit" onClick={onOpenAudioCockpit}>Lier le projet .aup3 dans le cockpit audio<span aria-hidden="true">→</span></button> : <small className="ccs-field-note">Lie le projet .aup3 depuis le cockpit audio (/tools?tool=audio).</small>}</> : null}
         <small className="ccs-field-note">Projet Studio : {studioProjectTitle || "aucun"} · liaison CapCut : {linkedCapcutDraftId || "aucune"}</small>
       </div>
       <div className="ccs-audacity-source-take">
         <span className="ccs-field-label">Dernière prise traitée</span>
-        {statusLoading ? <p className="ccs-audacity-source-strong">Lecture de l’état du pipeline…</p>
+        {statusQuery.isFetching && !status ? <p className="ccs-audacity-source-strong" role="status">Lecture de l’état du pipeline…</p>
+          : statusIsUnavailable ? <p className="ccs-audacity-source-strong">Statut du pipeline indisponible</p>
           : latestRun ? <>
             <p className="ccs-audacity-source-strong">{latestRun.take.durationSeconds.toFixed(1)} s · piste « {latestRun.selectedTrackName} »</p>
             <small className="ccs-field-note">État du pipeline : {pipelineStateLabel} · prise {latestRun.takeId.slice(0, 13)}</small>
@@ -900,9 +905,10 @@ function AudacitySourcePanel({ studioProjectId, studioProjectTitle, linkedCapcut
             {capcutWritten && latestRun.capcut?.draftId ? <small className="ccs-field-note ccs-audacity-source-written">✓ Écrite dans CapCut ({latestRun.capcut.variantProfile || "variante validée"}) · {latestRun.capcut.appliedAt ? new Date(latestRun.capcut.appliedAt).toLocaleString("fr-FR") : "date inconnue"}</small> : null}
           </>
           : <p className="ccs-audacity-source-strong">Aucune prise traitée pour ce projet</p>}
-        {!latestRun && !statusLoading ? <small className="ccs-field-note">Enregistre une prise dans Audacity : la surveillance déclenche automatiquement le pipeline (3 variantes + transcription). Ce panneau se mettra à jour tout seul.</small> : null}
+        {!latestRun && !statusIsUnavailable && !statusQuery.isFetching && studioProjectId ? <small className="ccs-field-note">Enregistre une prise dans Audacity : la surveillance déclenche automatiquement le pipeline (3 variantes + transcription). Ce panneau se mettra à jour tout seul.</small> : null}
       </div>
     </div>
+    {statusQuery.isError ? <ToolsQueryError title="Lecture du pipeline audio impossible" message={readableErrorMessage(statusQuery.error, status ? "La dernière valeur connue reste affichée." : "Le statut du pipeline n’a pas pu être chargé.")} isRetrying={statusQuery.isFetching} onRetry={() => void statusQuery.refetch()} /> : null}
     {panelMessage ? <p className="ccs-tts-message is-error" role="alert">{panelMessage}</p> : null}
   </section>;
 }

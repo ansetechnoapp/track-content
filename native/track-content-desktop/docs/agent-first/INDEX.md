@@ -20,6 +20,7 @@ Ce dossier est le point d’entrée documentaire du parcours agent-first de Trac
 | Lire ou copier un artefact | `artifacts text` par tranches UTF‑8 ou `artifacts export`; schéma [page de texte](../../schemas/agent-artifact-text.v1.schema.json) |
 | Traiter une erreur ou une acceptation | JSON structuré sur stderr ou stdout; schémas [erreur CLI](../../schemas/agent-cli-error.v1.schema.json) et [tâche acceptée](../../schemas/agent-task-accepted.v1.schema.json) |
 | Vérifier la parité et les validations réelles | [Matrice des 18 modules](../tool-parity.md) et [intégration Sites](../sites-integration.md) |
+| Comprendre l’intégration `/tools` et le mode quotidien | [Plan Desktop à deux interfaces](../desktop-hybrid-plan.md) et [rapport de validation](../desktop-hybrid-validation.md) : première tranche de code, contrôles et essais encore requis; aucune nouvelle commande agent n’est ajoutée par la WebView |
 
 ## Règles d’usage
 
@@ -42,6 +43,7 @@ Ce dossier est le point d’entrée documentaire du parcours agent-first de Trac
 | Commandes, capacités et statuts des modules | [`../../src/tool_catalog.rs`](../../src/tool_catalog.rs), consultable dans l’application par `tools` et `tool <module-id>` |
 | Contrats JSON v1 | [`../../schemas/`](../../schemas/) |
 | Parité, limites et portes de validation | [`../tool-parity.md`](../tool-parity.md) |
+| Architecture hybride et développement dans le dossier unique | [`../desktop-hybrid-plan.md`](../desktop-hybrid-plan.md) |
 | Paquet natif et installation | [`../../packaging/README.md`](../../packaging/README.md) |
 | Audit de la base agent-first et améliorations recommandées | [`../agent-first-cli-audit-2026-10-03.md`](../agent-first-cli-audit-2026-10-03.md) |
 

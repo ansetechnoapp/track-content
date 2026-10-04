@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createTtsBatchReceipt, createVoiceTtsReport, generateTtsBatch, normalizeTtsBatchRequest, normalizeTtsPayload, normalizeTtsRequest } from "../tools/native-tts-runner.mjs";
+import { createTtsBatchReceipt, createVoiceTtsReport, createVoiceTtsResult, generateTtsBatch, normalizeTtsBatchRequest, normalizeTtsPayload, normalizeTtsRequest } from "../tools/native-tts-runner.mjs";
 import { getAgentScript, resolveAgentCommand, validateAgentScriptInputs } from "../tools/agent-script-registry.mjs";
 import { startAgentScript } from "../tools/agent-script-runner.mjs";
 
@@ -264,6 +264,16 @@ test("Edge TTS report preserves validated word cues beside the audio fingerprint
   assert.equal(report.projectId, "desktop-project-1");
   assert.equal(report.audioAudit.sha256.length, 64);
   assert.equal(report.wordTimingAudit.cueCount, 1);
+  const result = createVoiceTtsResult({
+    request,
+    requestHash: "a".repeat(64),
+    outputDir: "C:\\Desktop\\artifacts\\voice\\test",
+    durationSeconds: 1,
+    report,
+    artifacts: [],
+  });
+  assert.deepEqual(result.wordTimingAudit, report.wordTimingAudit);
+  assert.deepEqual(result.textAudit, report.textAudit);
   assert.throws(() => createVoiceTtsReport({
     request, requestHash: "a".repeat(64), audioBytes: Buffer.from("verified-mp3"), cues: [],
     durationSeconds: 1, startedAt: "start", completedAt: "end",

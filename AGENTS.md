@@ -31,15 +31,22 @@ Ce projet existe avant tout comme un support de formation personnelle pour les a
 - Ne jamais ajouter de carte bancaire à un service.
 - Si un service demande un paiement, arrêter l’opération et choisir une solution gratuite vérifiée.
 
+### Dossier de travail unique
+
+- L’utilisation et la création de worktrees Git locaux sont interdites sur ce projet.
+- Toutes les interventions des agents, y compris les modifications et les validations, doivent se faire dans le dossier existant `C:\Users\kevin\Allproject\track_content`.
+- Ne pas dupliquer un dossier du projet pour créer un second espace de travail, de développement ou de test. Cette interdiction couvre aussi les clones locaux, copies du dépôt, miroirs et snapshots complets utilisés comme espaces de travail temporaires; ils ne doivent pas servir à contourner l’interdiction des worktrees.
+- Une contrainte d’isolation doit être résolue dans le dossier courant, avec les verrous et l’ordonnanceur partagés lorsque nécessaire. Si elle ne peut pas être satisfaite sans duplication, signaler précisément le blocage au lieu de créer un autre dossier de travail.
+
 ### Périmètre de l’application
 
-- Dans l’application web existante, la route `/tools` reste la surface de maintenance prioritaire pour les outils, l’automatisation vidéo et CapCut. Cette règle ne définit pas l’architecture des nouvelles fonctionnalités du logiciel natif décrit au §11.
+- Dans l’application web existante, la route `/tools` reste la surface de maintenance prioritaire pour les outils, l’automatisation vidéo et CapCut. Elle devient aussi l’interface web à intégrer au logiciel de bureau selon le §11; conserver ses parcours et ses autorités de persistance pendant la progression native.
 - La route `/studio` est déclarée en échec pour la suite du projet. Ne plus y investir de temps et ne pas y ajouter de fonctionnalités.
 - Cette décision ne supprime pas `/studio` et ne modifie pas rétroactivement les données ou les projets CapCut existants.
 
 ### Automatisation
 
-- Ne jamais utiliser le navigateur ni une automatisation de navigateur pour consulter ou piloter une interface, sauf le module Sites du logiciel natif décrit au §11. Cette exception est limitée aux cinq fournisseurs déclarés et aux parcours internes vérifiés; elle n’autorise ni navigateur externe, ni extension, ni JavaScript libre, ni shell libre. Lire le code et privilégier les scripts, CLI et API pour le reste. Si un chemin manque, diagnostiquer le code et créer ou corriger un script adapté; signaler précisément le blocage si aucun chemin sûr n’existe.
+- Ne jamais utiliser le navigateur ni une automatisation de navigateur pour consulter ou piloter une interface, sauf les surfaces WebView2 du logiciel décrites au §11 : Sites avec ses cinq fournisseurs déclarés, et la consultation manuelle de `/tools` local intégré. Ces exceptions n’autorisent ni navigateur externe, ni extension, ni JavaScript libre, ni shell libre. Les agents continuent de lire le code et d’utiliser les scripts, CLI et API contrôlés; ouvrir `/tools` ne crée pas une permission d’automatiser son interface. Si un chemin manque, diagnostiquer le code et créer ou corriger un script adapté; signaler précisément le blocage si aucun chemin sûr n’existe.
 - Toujours rechercher une possibilité d’automatisation avant d’effectuer une tâche répétitive.
 - Utiliser des scripts, macros, outils de montage ou autres outils appropriés pour automatiser les processus.
 - Pour chaque nouvelle production vidéo, réutiliser d’abord les scripts et modèles disponibles. Concevoir les nouveaux scripts en fonction d’un manifeste et de paramètres projet; ne pas figer le titre, l’identifiant, le nombre de scènes ou la durée d’un seul projet dans un outil générique.
@@ -288,13 +295,14 @@ Après toute migration du store Redux du client web, ajouter ou maintenir des te
 - l’invalidation RTK Query ;
 - l’isolation par `projectId`.
 
-## 11. Cible du nouveau logiciel de production natif
+## 11. Cible du logiciel de production de bureau à deux interfaces
 
-Cette section définit la direction du nouveau produit de bureau. Elle ne supprime ni ne migre l’application web, les données D1/IndexedDB, les dossiers de production ou les projets CapCut existants.
+Cette section définit la direction du produit de bureau : conserver l’interface Rust/eframe/egui et intégrer l’interface web `/tools` dans la même fenêtre. La première tranche de code est livrée le 4 octobre 2026; cela ne signifie pas que le parcours quotidien en fenêtre est déjà accepté. Le [plan détaillé](native/track-content-desktop/docs/desktop-hybrid-plan.md) décrit les décisions, lots et portes restantes; le [rapport de validation](native/track-content-desktop/docs/desktop-hybrid-validation.md) distingue code, tests automatisés et essais de fenêtre. Cette direction ne supprime ni ne migre automatiquement l’application web, les données D1/IndexedDB, les dossiers de production ou les projets CapCut existants.
 
 ### Cible et pile de prototype
 
-- La première cible est une application de bureau Windows native, sans navigateur externe ni navigateur comme interface principale. Exception explicitement autorisée pour **Sites et médias** : une seule WebView2 dans la fenêtre native peut ouvrir Meta AI, Google Flow, Google Vids, Pexels et Pixabay, sans créer d’extension. Le profil de session est local au logiciel; aucune connexion Chrome n’est transférée. Le runtime WebView2 doit déjà être présent et n’est jamais téléchargé automatiquement.
+- La première cible est une application Windows avec une fenêtre native et deux destinations distinctes : l’atelier Rust/eframe/egui et les outils web `/tools` locaux intégrés. Une seule WebView2 active peut héberger `/tools` ou **Sites et médias** avec Meta AI, Google Flow, Google Vids, Pexels et Pixabay, sans navigateur externe ni extension. Les profils Tools et Sites sont persistants et distincts; aucune connexion Chrome/Edge n’est transférée. Le runtime WebView2 doit déjà être présent et n’est jamais téléchargé automatiquement.
+- La politique Tools limite la navigation principale à l’origine loopback vérifiée et aux parcours locaux autorisés; ses API, assets et téléchargements sont recensés séparément. Elle ne donne aucun hôte supplémentaire à Sites. Aucun JavaScript ni shell libre n’est accepté; les messages internes éventuels sont du code applicatif fixe, versionné, lié à la session et sans commande de mutation libre.
 - Les seuls parcours métier Sites exposés aux agents sont actuellement `media.search` et `media.download` de Pexels/Pixabay par API officielle, avec clés dans le Gestionnaire d’informations d’identification Windows, file SQLite idempotente et bail du scheduler partagé. Les autres commandes `sites` ouvrent un fournisseur ou gèrent une tâche. Les demandes JSON sont strictement versionnées et liées à un projet; aucun JavaScript ni shell libre n’est accepté. Les actions Meta AI, Flow et Google Vids restent indisponibles tant que leur parcours gratuit connecté n’a pas été observé et vérifié.
 - Pile de prototype recommandée : **Rust + eframe/egui natif** pour le premier binaire de bureau et son ordonnanceur. Le poste a Rust/Cargo 1.90, Visual Studio Build Tools/MSVC et Windows SDK; aucun SDK .NET n’est actuellement installé. Ce constat rend Rust plus directement essayable ici, mais ne prouve pas qu’il accélère FFmpeg ou les autres outils externes. La proposition reste à éprouver sur l’interface, le lancement des outils enfants, la distribution et un flux complet.
 - Le worker organise les tâches et appelle les outils spécialisés. FFmpeg sert aux conversions et contrôles; CapCut reste l’éditeur final; Audacity et HyperFrames sont pilotés par des adaptateurs adaptés à leurs capacités réelles.
@@ -305,6 +313,14 @@ Cette section définit la direction du nouveau produit de bureau. Elle ne suppri
 - Les nouvelles commandes destinées aux agents doivent être déclarées dans un registre contrôlé. Le référencement dans `package.json` et `tools/video-production/README.md` s’applique aux scripts JS/Python de l’écosystème existant; les commandes natives Rust doivent être décrites dans le catalogue et la documentation du logiciel natif, sans ajouter artificiellement une commande pnpm.
 - L’exception Sites expose une CLI JSON fermée (`sites catalog/open/preflight/submit/task/pause/resume/cancel`) adossée à SQLite. L’agent ne fournit jamais de JavaScript ni de shell à la page. Une navigation utilisateur suspend l’automatisation; toute reprise doit revérifier le contexte. Pexels et Pixabay peuvent utiliser leurs API officielles avec clés dans le Gestionnaire d’informations d’identification Windows. Meta AI, Flow et Vids restent indisponibles tant qu’un adaptateur connecté n’a pas été observé et validé. Aucun achat ou crédit payant ne doit être déclenché.
 - L’agent produit un plan structuré validé par le catalogue avant exécution; il ne reçoit pas un shell libre. Le fournisseur de modèle est interchangeable, sans dépendance par défaut à une API payante. Mesurer séparément le temps du modèle et celui des outils locaux.
+
+### Développement et usage quotidiens
+
+- Travailler et valider depuis le dossier unique du §2; réutiliser les runtimes, dépendances et caches présents. Le lancement quotidien ne doit créer ni copie des sources, ni staging de compilation à partir d’un second arbre source, ni ZIP, ni réinstallation systématique.
+- Qualifier d’abord le mode web local de développement, son propriétaire et son stockage D1 durable. Le bypass local existant n’autorise pas un mode production; tout mode production ultérieur exige son propre contrat de session validé.
+- Attacher un service compatible déjà actif avant de démarrer une instance. Vérifier identité, versions/capacités, chemins de données et jobs; un port ouvert ou HTTP 200 seul ne suffit pas. Ne pas arrêter un service étranger ou attaché pour libérer un port; ne fermer que les processus possédés, après sauvegarde et traitement des jobs.
+- Conserver les autorités web D1/IndexedDB et native SQLite. La navigation peut transmettre des IDs vérifiés, mais ne crée ni liaison, ni import, ni synchronisation bidirectionnelle. Toute action liée revalide le projet, son titre exact, son propriétaire pertinent et son `draftId`; sérialiser les écritures sur un même brouillon via le scheduler partagé.
+- La parité native complète des 18 modules et la distribution autonome ne sont plus des conditions préalables à l’usage hybride. Le premier parcours quotidien doit être validé de bout en bout; poursuivre ensuite les améliorations natives par besoin réel. Conserver les anciens paquets et leurs preuves historiques sans les présenter comme validation de l’intégration.
 
 ### Parcours commun des agents
 
@@ -323,6 +339,6 @@ Cette section définit la direction du nouveau produit de bureau. Elle ne suppri
 
 ### Transition
 
-- Préserver le produit web actuel et ses données pendant la construction du prototype natif.
-- Ne pas ajouter de nouvelles fonctionnalités produit à `/tools` lorsque la demande concerne le nouveau logiciel; y faire uniquement la maintenance nécessaire aux productions encore gérées par le produit existant.
+- Préserver le produit web actuel et ses données pendant l’intégration et la progression natives.
+- Pour une demande de logiciel de bureau, limiter les changements `/tools` à la maintenance et à l’interopérabilité requise par le plan hybride : contexte explicite, session, diagnostics, sauvegardes, copie/téléchargement et messages internes contrôlés. Les nouvelles fonctionnalités métier restent prioritairement dans le logiciel natif; ne pas relancer un portage global comme préalable à l’usage quotidien.
 - Ne supprimer ou convertir aucun projet CapCut, dossier Studio, base ou média dans le cadre de cette transition sans demande explicite.

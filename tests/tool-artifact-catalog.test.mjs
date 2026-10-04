@@ -43,13 +43,13 @@ test("artifact API accepts all 18 native tool module IDs", async () => {
   ];
   assert.equal(new Set(toolIds).size, 18, "the API parity list must contain 18 unique modules");
   const nativeCatalog = await readFile(new URL("../native/track-content-desktop/src/tool_catalog.rs", import.meta.url), "utf8");
-  const catalogIds = [...nativeCatalog.matchAll(/module!\(\s*"([^\"]+)"/g)].map((match) => match[1]);
+  const catalogIds = [...nativeCatalog.matchAll(/module!\(\s*"([^"]+)"/g)].map((match) => match[1]);
   assert.equal(catalogIds.length, 18, "the native catalog must expose 18 modules through module! invocations");
   assert.deepEqual(new Set(toolIds), new Set(catalogIds), "artifact persistence and the native catalog must cover the same modules");
 
   const domainSource = await readFile(new URL("../app/domain/tools-workspace.ts", import.meta.url), "utf8");
   const domainToolIdBlock = domainSource.match(/export type ToolId =([\s\S]*?);/)?.[1] || "";
-  const domainIds = [...domainToolIdBlock.matchAll(/"([^\"]+)"/g)].map((match) => match[1]);
+  const domainIds = [...domainToolIdBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(new Set(toolIds), new Set(domainIds), "the shared web domain must type every registered result module");
 
   for (const [fileName, declaration] of [
@@ -58,7 +58,7 @@ test("artifact API accepts all 18 native tool module IDs", async () => {
   ]) {
     const source = await readFile(new URL(`../app/components/${fileName}`, import.meta.url), "utf8");
     const block = source.match(new RegExp(`const ${declaration}:[\\s\\S]*?= \\{([\\s\\S]*?)\\n\\};`))?.[1] || "";
-    const labelIds = [...block.matchAll(/^\s*(?:"([^\"]+)"|([a-z][a-z-]*))\s*:/gm)]
+    const labelIds = [...block.matchAll(/^\s*(?:"([^"]+)"|([a-z][a-z-]*))\s*:/gm)]
       .map((match) => match[1] || match[2]);
     assert.deepEqual(new Set(toolIds), new Set(labelIds), `${fileName} must label every registered result module`);
   }

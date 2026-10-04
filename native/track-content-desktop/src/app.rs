@@ -1,3 +1,12 @@
+#[path = "app/dossier_ui.rs"]
+mod dossier_ui;
+#[path = "app/dynamic_text_ui.rs"]
+mod dynamic_text_ui;
+#[path = "app/motion_ui.rs"]
+mod motion_ui;
+#[path = "app/quiz_video_ui.rs"]
+mod quiz_video_ui;
+
 #[cfg(test)]
 use crate::artifact_access::decode_image_bytes as decode_desktop_image_bytes;
 use crate::artifact_jobs::{
@@ -100,6 +109,7 @@ const STICKMAN_PREVIEW_WIDTH: u32 = 270;
 const STICKMAN_PREVIEW_HEIGHT: u32 = 480;
 const STICKMAN_PREVIEW_FPS: u64 = 15;
 const STICKMAN_PREVIEW_DURATION_MS: u64 = 5_000;
+#[cfg(test)]
 const STICKMAN_PREVIEW_LAST_FRAME_MS: u64 =
     STICKMAN_PREVIEW_DURATION_MS - (1_000 + STICKMAN_PREVIEW_FPS - 1) / STICKMAN_PREVIEW_FPS;
 
@@ -473,6 +483,7 @@ mod comparison_registry_selection_tests {
 enum Screen {
     Home,
     Settings,
+    Tools,
     Sites,
     Production,
     History,
@@ -558,6 +569,7 @@ pub struct TrackContentApp {
     recipes: Vec<RecipeManifest>,
     selected_recipe: usize,
     screen: Screen,
+    last_native_screen: Screen,
     ui_density: crate::ui_theme::Density,
     settings_feedback: Option<String>,
     open_tabs: Vec<Screen>,
@@ -885,6 +897,10 @@ pub struct TrackContentApp {
     motion_workspace: crate::motion::Workspace,
     motion_template_workspace: crate::motion_templates::Workspace,
     sites_workspace: crate::sites::Workspace,
+    webview_host: crate::webview_host::EmbeddedWebViewHost,
+    tools_web_workspace: crate::tools_web_workspace::Workspace,
+    pending_screen_after_tools: Option<Screen>,
+    terminal_workspace: crate::terminal::Workspace,
 }
 
 fn parse_run_timestamp_ms(value: &Value) -> Option<i64> {
@@ -3102,6 +3118,7 @@ impl TrackContentApp {
                     recipes,
                     selected_recipe: 0,
                     screen: Screen::Home,
+                    last_native_screen: Screen::Home,
                     ui_density: crate::ui_theme::Density::Standard,
                     settings_feedback: None,
                     open_tabs: vec![Screen::Home, Screen::Projects, Screen::Production],
@@ -3431,11 +3448,16 @@ impl TrackContentApp {
                     motion_workspace: crate::motion::Workspace::default(),
                     motion_template_workspace: crate::motion_templates::Workspace::default(),
                     sites_workspace: crate::sites::Workspace::default(),
+                    webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
+                    tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
+                    pending_screen_after_tools: None,
+                    terminal_workspace: crate::terminal::Workspace::default(),
                 },
                 Err(error) => Self {
                     recipes: Vec::new(),
                     selected_recipe: 0,
                     screen: Screen::Home,
+                    last_native_screen: Screen::Home,
                     ui_density: crate::ui_theme::Density::Standard,
                     settings_feedback: None,
                     open_tabs: vec![Screen::Home, Screen::Projects, Screen::Production],
@@ -3765,6 +3787,10 @@ impl TrackContentApp {
                     motion_workspace: crate::motion::Workspace::default(),
                     motion_template_workspace: crate::motion_templates::Workspace::default(),
                     sites_workspace: crate::sites::Workspace::default(),
+                    webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
+                    tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
+                    pending_screen_after_tools: None,
+                    terminal_workspace: crate::terminal::Workspace::default(),
                 },
             };
         match Database::open().and_then(|mut database| database.recover_interrupted()) {
@@ -3848,6 +3874,7 @@ impl TrackContentApp {
             "production" => Screen::Production,
             "import" => Screen::Import,
             "sites" => Screen::Sites,
+            "tools" | "tools-recovery" => Screen::Tools,
             "settings" => Screen::Settings,
             "stickman-mocap" | "stickman-template" => {
                 app.selected_reference_id = surface.to_owned();
@@ -3859,6 +3886,10 @@ impl TrackContentApp {
             }
             _ => return Err("Surface de diagnostic inconnue.".to_owned()),
         };
+        if surface == "tools" || surface == "tools-recovery" {
+            app.tools_web_workspace
+                .prepare_diagnostic_log(surface == "tools-recovery")?;
+        }
         Ok(app)
     }
 
@@ -4334,7 +4365,144 @@ impl TrackContentApp {
         }
     }
 
-    fn menu_bar(&mut self, ctx: &egui::Context) {
+    fn is_native_mode_screen(screen: Screen) -> bool {
+        !matches!(screen, Screen::Tools | Screen::Sites)
+    }
+
+    fn native_mode_destination(last_native_screen: Screen) -> Screen {
+        if Self::is_native_mode_screen(last_native_screen) {
+            last_native_screen
+        } else {
+            Screen::Home
+        }
+    }
+
+    fn switch_to_tools_mode(&mut self) {
+        if Self::is_native_mode_screen(self.screen) {
+            self.last_native_screen = self.screen;
+        }
+        self.pending_screen_after_tools = None;
+        self.screen = Screen::Tools;
+    }
+
+    fn switch_to_native_mode(&mut self) -> bool {
+        let destination = Self::native_mode_destination(self.last_native_screen);
+        if self.screen == Screen::Tools {
+            if self.pending_screen_after_tools.is_some() {
+                return false;
+            }
+            if self
+                .tools_web_workspace
+                .request_prepare_hide(&mut self.webview_host)
+            {
+                self.ensure_primary_tab_open(destination);
+                self.screen = destination;
+                if destination == Screen::Projects {
+                    self.refresh_projects();
+                }
+                return true;
+            }
+            self.pending_screen_after_tools = Some(destination);
+            return false;
+        }
+        self.ensure_primary_tab_open(destination);
+        self.screen = destination;
+        if destination == Screen::Projects {
+            self.refresh_projects();
+        }
+        false
+    }
+
+    fn tools_mode_bar(&mut self, ctx: &egui::Context) -> bool {
+        let mut return_to_native = false;
+        let mut toggle_terminal = false;
+        let terminal_open = self.terminal_workspace.is_open();
+        egui::TopBottomPanel::top("application-menu")
+            .frame(
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgb(15, 23, 42))
+                    .inner_margin(egui::Margin::symmetric(18, 8)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    egui::Frame::new()
+                        .fill(egui::Color32::from_rgb(37, 99, 235))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(9, 5))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new("TC")
+                                    .size(14.0)
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            );
+                        });
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("TRACK CONTENT")
+                                .size(13.0)
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        );
+                        ui.label(
+                            egui::RichText::new("ESPACE OUTILS WEB")
+                                .size(10.0)
+                                .strong()
+                                .color(egui::Color32::from_rgb(147, 197, 253)),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .selectable_label(terminal_open, ">_ Terminal")
+                            .on_hover_text(
+                                "Ouvre ou masque la session PowerShell intégrée (Ctrl+J).",
+                            )
+                            .clicked()
+                        {
+                            toggle_terminal = true;
+                        }
+                        if ui
+                            .add_sized(
+                                [142.0, 34.0],
+                                egui::Button::new(
+                                    egui::RichText::new("←  Atelier natif")
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(egui::Color32::from_rgb(30, 41, 59))
+                                .stroke(egui::Stroke::new(
+                                    1.0,
+                                    egui::Color32::from_rgb(71, 85, 105),
+                                )),
+                            )
+                            .on_hover_text(
+                                "Enregistre /tools avant de revenir au dernier écran natif.",
+                            )
+                            .clicked()
+                        {
+                            return_to_native = true;
+                        }
+                    });
+                });
+            });
+        if toggle_terminal {
+            self.terminal_workspace.toggle(ctx);
+        }
+        if return_to_native {
+            self.switch_to_native_mode()
+        } else {
+            false
+        }
+    }
+
+    fn menu_bar(&mut self, ctx: &egui::Context) -> bool {
+        if self.screen == Screen::Tools {
+            return self.tools_mode_bar(ctx);
+        }
+        let mut requested_mode = None;
+        let mut toggle_terminal = false;
+        let terminal_open = self.terminal_workspace.is_open();
         egui::TopBottomPanel::top("application-menu")
             .frame(
                 egui::Frame::new()
@@ -4398,6 +4566,11 @@ impl TrackContentApp {
                         }
                     });
                     ui.menu_button("Affichage", |ui| {
+                        if ui.button(if terminal_open { "Masquer le terminal  Ctrl+J" } else { "Afficher le terminal  Ctrl+J" }).clicked() {
+                            toggle_terminal = true;
+                            ui.close();
+                        }
+                        ui.separator();
                         if ui.button("Accueil agents").clicked() {
                             self.navigate_to_primary(Screen::Home);
                             ui.close();
@@ -4427,8 +4600,52 @@ impl TrackContentApp {
                             ui.close();
                         }
                     });
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if ui
+                                .selectable_label(terminal_open, ">_ Terminal")
+                                .on_hover_text("Ouvre ou masque la session PowerShell intégrée (Ctrl+J).")
+                                .clicked()
+                            {
+                                toggle_terminal = true;
+                            }
+                            if ui
+                                .selectable_label(self.screen == Screen::Tools, "Outils web")
+                                .on_hover_text(
+                                    "Ouvre /tools dans cette fenêtre et conserve sa session. Sites et médias reste une destination séparée.",
+                                )
+                                .clicked()
+                            {
+                                requested_mode = Some(false);
+                            }
+                            if ui
+                                .selectable_label(
+                                    Self::is_native_mode_screen(self.screen),
+                                    "Atelier natif",
+                                )
+                                .on_hover_text(
+                                    "Revient au dernier écran natif consulté.",
+                                )
+                                .clicked()
+                            {
+                                requested_mode = Some(true);
+                            }
+                        },
+                    );
                 });
             });
+        if toggle_terminal {
+            self.terminal_workspace.toggle(ctx);
+        }
+        match requested_mode {
+            Some(true) => self.switch_to_native_mode(),
+            Some(false) => {
+                self.switch_to_tools_mode();
+                false
+            }
+            None => false,
+        }
     }
 
     fn tab_bar(&mut self, ctx: &egui::Context) {
@@ -4598,6 +4815,7 @@ impl TrackContentApp {
                     (Screen::Import, "⇧   Importer les projets"),
                     (Screen::Production, "＋   Nouvelle production"),
                     (Screen::History, "◷   Opérations et résultats"),
+                    (Screen::Tools, "▣   Outils web /tools"),
                     (Screen::Sites, "◇   Sites et médias"),
                 ];
                 for (screen, title) in links {
@@ -6003,879 +6221,6 @@ impl TrackContentApp {
         }
     }
 
-    fn refresh_dossier_list(&mut self) {
-        self.dossier_error = None;
-        if self.dossier_store.is_none() {
-            match crate::dossiers::DossierStore::discover() {
-                Ok(store) => self.dossier_store = Some(store),
-                Err(error) => {
-                    self.dossier_error = Some(error);
-                    self.dossier_initialized = true;
-                    return;
-                }
-            }
-        }
-        if self.dossier_import_path.is_empty() {
-            if let Ok(current) = std::env::current_dir() {
-                let candidate = current.join("project");
-                if candidate.is_dir() {
-                    self.dossier_import_path = candidate.to_string_lossy().into_owned();
-                }
-            }
-        }
-        self.dossier_initialized = true;
-        let result = self
-            .dossier_store
-            .as_ref()
-            .expect("store initialized")
-            .list();
-        match result {
-            Ok(entries) => {
-                self.dossier_entries = entries;
-                self.dossier_error = None;
-                if !self.dossier_selected_id.is_empty()
-                    && !self
-                        .dossier_entries
-                        .iter()
-                        .any(|entry| entry.folder_id == self.dossier_selected_id)
-                {
-                    self.dossier_selected_id.clear();
-                    self.dossier_view = None;
-                }
-            }
-            Err(error) => self.dossier_error = Some(error),
-        }
-    }
-
-    fn preview_dossier_import(&mut self) {
-        if self.dossier_import_busy {
-            return;
-        }
-        self.dossier_error = None;
-        self.dossier_notice = None;
-        self.dossier_import_report = None;
-        self.dossier_import_preview = None;
-        let source = std::path::PathBuf::from(self.dossier_import_path.trim());
-        let Some(store) = self.dossier_store.clone() else {
-            self.dossier_error =
-                Some("Le stockage local des dossiers n'est pas initialisé.".to_owned());
-            return;
-        };
-        let (sender, receiver) = mpsc::channel();
-        self.dossier_import_rx = Some(receiver);
-        let control = Arc::new(crate::dossiers::DossierImportControl::new());
-        self.dossier_import_control = Some(control.clone());
-        self.dossier_import_busy = true;
-        self.dossier_import_status =
-            Some("Analyse des dossiers, empreintes et historiques en arrière-plan…".to_owned());
-        std::thread::spawn(move || {
-            let result = store.preview_import_controlled(&source, &control);
-            let _ = sender.send(DossierImportMessage::Preview(result));
-        });
-    }
-
-    fn apply_dossier_import(&mut self) {
-        if self.dossier_import_busy {
-            return;
-        }
-        let Some(preview) = self.dossier_import_preview.clone() else {
-            return;
-        };
-        self.dossier_error = None;
-        self.dossier_notice = None;
-        let source = std::path::PathBuf::from(self.dossier_import_path.trim());
-        let Some(store) = self.dossier_store.clone() else {
-            self.dossier_error =
-                Some("Le stockage local des dossiers n'est pas initialisé.".to_owned());
-            return;
-        };
-        let (sender, receiver) = mpsc::channel();
-        self.dossier_import_rx = Some(receiver);
-        let control = Arc::new(crate::dossiers::DossierImportControl::new());
-        self.dossier_import_control = Some(control.clone());
-        self.dossier_import_busy = true;
-        self.dossier_import_status = Some(
-            "Vérification de l’aperçu, puis copie et contrôle des fichiers en arrière-plan…"
-                .to_owned(),
-        );
-        std::thread::spawn(move || {
-            let result =
-                store.apply_import_controlled(&source, &preview.source_fingerprint, &control);
-            let _ = sender.send(DossierImportMessage::Applied(result));
-        });
-    }
-
-    fn poll_dossier_import(&mut self) {
-        if self.dossier_import_busy {
-            if let Some(control) = &self.dossier_import_control {
-                let progress = control.progress();
-                let byte_status = if progress.total_bytes > 0 {
-                    format!(
-                        "{:.1} / {:.1} Mio",
-                        progress.completed_bytes as f64 / 1_048_576.0,
-                        progress.total_bytes as f64 / 1_048_576.0
-                    )
-                } else {
-                    format!(
-                        "{:.1} Mio vérifiés",
-                        progress.completed_bytes as f64 / 1_048_576.0
-                    )
-                };
-                let file_status = if progress.total_files > 0 {
-                    format!(
-                        " · fichiers {}/{}",
-                        progress.files_completed, progress.total_files
-                    )
-                } else {
-                    String::new()
-                };
-                let cancel_status = if control.cancellation_requested() {
-                    " · annulation demandée"
-                } else {
-                    ""
-                };
-                self.dossier_import_status = Some(format!(
-                    "{} · {}{}{}",
-                    progress.phase, byte_status, file_status, cancel_status
-                ));
-            }
-        }
-        let received = self
-            .dossier_import_rx
-            .as_ref()
-            .map(|receiver| receiver.try_recv());
-        match received {
-            Some(Ok(DossierImportMessage::Preview(Ok(preview)))) => {
-                self.dossier_import_rx = None;
-                self.dossier_import_control = None;
-                self.dossier_import_busy = false;
-                self.dossier_import_status = None;
-                self.dossier_notice = Some(format!(
-                    "Aperçu : {} projets, {} fichiers dont {} artefacts de production, {} nouveaux projets et {} projets divergents.",
-                    preview.project_count,
-                    preview.file_count,
-                    preview.artifact_count,
-                    preview.new_projects,
-                    preview.divergent_projects,
-                ));
-                self.dossier_import_preview = Some(preview);
-            }
-            Some(Ok(DossierImportMessage::Preview(Err(error)))) => {
-                self.dossier_import_rx = None;
-                let cancelled = self
-                    .dossier_import_control
-                    .as_ref()
-                    .is_some_and(|control| control.cancellation_requested())
-                    && error.contains("Import annulé par l’utilisateur");
-                self.dossier_import_control = None;
-                self.dossier_import_busy = false;
-                self.dossier_import_status = None;
-                self.dossier_import_preview = None;
-                if cancelled {
-                    self.dossier_notice = Some("Aperçu interrompu à la demande. La source n’a pas été modifiée; tu peux relancer l’aperçu.".to_owned());
-                } else {
-                    self.dossier_error = Some(error);
-                }
-            }
-            Some(Ok(DossierImportMessage::Applied(Ok(report)))) => {
-                self.dossier_import_rx = None;
-                self.dossier_import_control = None;
-                self.dossier_import_busy = false;
-                self.dossier_import_status = None;
-                self.dossier_import_preview = None;
-                self.dossier_create_preview = None;
-                self.dossier_notice = Some(format!(
-                    "Import confirmé : {} projets ajoutés, {} fichiers copiés, {} artefacts inscrits dans les résultats, {} versions divergentes conservées.",
-                    report.projects_added,
-                    report.files_added,
-                    report.artifact_count,
-                    report.divergent_projects_preserved,
-                ));
-                self.dossier_import_report = Some(report);
-                self.refresh_dossier_list();
-                self.refresh_operations();
-            }
-            Some(Ok(DossierImportMessage::Applied(Err(error)))) => {
-                self.dossier_import_rx = None;
-                let cancelled = self
-                    .dossier_import_control
-                    .as_ref()
-                    .is_some_and(|control| control.cancellation_requested())
-                    && error.contains("Import annulé par l’utilisateur");
-                self.dossier_import_control = None;
-                self.dossier_import_busy = false;
-                self.dossier_import_status = None;
-                if cancelled {
-                    self.dossier_notice = Some("Import interrompu à la demande. Les fichiers déjà vérifiés sont conservés; confirme à nouveau l’import pour le reprendre.".to_owned());
-                } else {
-                    self.dossier_import_preview = None;
-                    self.dossier_error = Some(error);
-                }
-            }
-            Some(Err(TryRecvError::Empty)) | None => {}
-            Some(Err(TryRecvError::Disconnected)) => {
-                self.dossier_import_rx = None;
-                self.dossier_import_control = None;
-                self.dossier_import_busy = false;
-                self.dossier_import_status = None;
-                self.dossier_import_preview = None;
-                self.dossier_error = Some(
-                    "L’import des dossiers s’est arrêté avant de transmettre son résultat."
-                        .to_owned(),
-                );
-            }
-        }
-    }
-
-    fn preview_project_dossier_creation(&mut self) {
-        self.dossier_error = None;
-        self.dossier_notice = None;
-        self.dossier_create_preview = None;
-        let Some(project) = self
-            .projects
-            .iter()
-            .find(|project| project.project_id == self.project_id)
-            .cloned()
-        else {
-            self.dossier_error =
-                Some("Choisis un projet Desktop actif avant de préparer son dossier.".to_owned());
-            return;
-        };
-        let result = self
-            .dossier_store
-            .as_ref()
-            .ok_or_else(|| "Le stockage local des dossiers n'est pas initialisé.".to_owned())
-            .and_then(|store| store.preview_project_dossier(&project));
-        match result {
-            Ok(preview) => {
-                self.dossier_notice = Some(format!(
-                    "Aperçu prêt : dossier {} pour « {} », lié à {}. Aucun fichier n’a encore été écrit.",
-                    preview.folder_id, preview.title, preview.draft_id,
-                ));
-                self.dossier_create_preview = Some(preview);
-            }
-            Err(error) => self.dossier_error = Some(error),
-        }
-    }
-
-    fn create_project_dossier(&mut self) {
-        let Some(preview) = self.dossier_create_preview.clone() else {
-            return;
-        };
-        let Some(project) = self
-            .projects
-            .iter()
-            .find(|project| project.project_id == preview.project_id)
-            .cloned()
-        else {
-            self.dossier_error = Some(
-                "Le projet n’est plus dans la bibliothèque. Actualise-la puis refais l’aperçu."
-                    .to_owned(),
-            );
-            self.dossier_create_preview = None;
-            return;
-        };
-        let result = self
-            .dossier_store
-            .as_ref()
-            .ok_or_else(|| "Le stockage local des dossiers n'est pas initialisé.".to_owned())
-            .and_then(|store| {
-                store.create_project_dossier(
-                    &project,
-                    &preview.folder_id,
-                    &preview.registry_fingerprint,
-                )
-            });
-        match result {
-            Ok(report) => {
-                self.dossier_create_preview = None;
-                self.dossier_notice = Some(format!(
-                    "Dossier {} créé. La confirmation est enregistrée sous l’opération {}.",
-                    report.folder_id, report.operation_id,
-                ));
-                self.refresh_dossier_list();
-                self.open_dossier(&report.folder_id);
-            }
-            Err(error) => {
-                self.dossier_create_preview = None;
-                self.refresh_dossier_list();
-                self.dossier_error = Some(error);
-            }
-        }
-    }
-
-    fn open_dossier_reference(&mut self, name: &str) {
-        self.dossier_error = None;
-        let result = self
-            .dossier_store
-            .as_ref()
-            .ok_or_else(|| "Le stockage local des dossiers n'est pas initialisé.".to_owned())
-            .and_then(|store| store.load_registry_document(name));
-        match result {
-            Ok(content) => {
-                self.dossier_reference_name = name.to_owned();
-                self.dossier_reference_content = content;
-            }
-            Err(error) => self.dossier_error = Some(error),
-        }
-    }
-
-    fn open_dossier(&mut self, folder_id: &str) {
-        self.load_dossier(folder_id, false);
-    }
-
-    fn transition_dossier_user_draft(
-        drafts: &mut std::collections::HashMap<String, String>,
-        current_folder_id: &str,
-        current_draft: &str,
-        target_folder_id: &str,
-        saved_content: &str,
-        discard_target_draft: bool,
-    ) -> String {
-        if !current_folder_id.is_empty() && current_folder_id != target_folder_id {
-            drafts.insert(current_folder_id.to_owned(), current_draft.to_owned());
-        } else if !current_folder_id.is_empty() && !discard_target_draft {
-            drafts.insert(current_folder_id.to_owned(), current_draft.to_owned());
-        }
-        if discard_target_draft {
-            drafts.remove(target_folder_id);
-        }
-        let draft = drafts
-            .get(target_folder_id)
-            .cloned()
-            .unwrap_or_else(|| saved_content.to_owned());
-        drafts.insert(target_folder_id.to_owned(), draft.clone());
-        draft
-    }
-
-    fn dossier_user_draft_is_dirty(draft: &str, saved_content: &str) -> bool {
-        draft != saved_content
-    }
-
-    fn request_dossier_notes_reload(&mut self) {
-        let Some(view) = self.dossier_view.as_ref() else {
-            return;
-        };
-        let folder_id = view.summary.folder_id.clone();
-        let saved_content = view
-            .documents
-            .get("users.md")
-            .map(String::as_str)
-            .unwrap_or("");
-        if Self::dossier_user_draft_is_dirty(&self.dossier_users_draft, saved_content) {
-            self.dossier_reload_confirmation = true;
-        } else {
-            self.load_dossier(&folder_id, true);
-        }
-    }
-
-    fn confirm_dossier_notes_reload(&mut self) {
-        let folder_id = self.dossier_selected_id.clone();
-        if !folder_id.is_empty() {
-            self.load_dossier(&folder_id, true);
-        }
-    }
-
-    fn load_dossier(&mut self, folder_id: &str, discard_target_draft: bool) {
-        self.dossier_error = None;
-        let current_folder_id = self.dossier_selected_id.clone();
-        let current_draft = self.dossier_users_draft.clone();
-        let result = self
-            .dossier_store
-            .as_ref()
-            .ok_or_else(|| "Le registre des dossiers n'est pas initialisé.".to_owned())
-            .and_then(|store| store.load(folder_id));
-        match result {
-            Ok(view) => {
-                let loaded_folder_id = view.summary.folder_id.clone();
-                let same_dossier = current_folder_id == loaded_folder_id;
-                let saved_content = view
-                    .documents
-                    .get("users.md")
-                    .map(String::as_str)
-                    .unwrap_or("");
-                self.dossier_users_draft = Self::transition_dossier_user_draft(
-                    &mut self.dossier_users_drafts,
-                    &current_folder_id,
-                    &current_draft,
-                    &loaded_folder_id,
-                    saved_content,
-                    discard_target_draft,
-                );
-                self.dossier_selected_id = loaded_folder_id;
-                if !same_dossier {
-                    self.dossier_active_document = "Info.md".to_owned();
-                }
-                self.dossier_conflict = None;
-                self.dossier_reload_confirmation = false;
-                self.dossier_view = Some(std::sync::Arc::new(view));
-            }
-            Err(error) => self.dossier_error = Some(error),
-        }
-    }
-
-    fn save_dossier_notes(&mut self) {
-        let Some(view) = self.dossier_view.as_ref() else {
-            return;
-        };
-        self.dossier_error = None;
-        self.dossier_notice = None;
-        let folder_id = view.summary.folder_id.clone();
-        let expected = view.users_sha256.clone();
-        let result = self
-            .dossier_store
-            .as_ref()
-            .ok_or_else(|| "Le registre des dossiers n'est pas initialisé.".to_owned())
-            .and_then(|store| {
-                store.save_user_notes(&folder_id, &self.dossier_users_draft, &expected)
-            });
-        match result {
-            Ok(crate::dossiers::SaveUserNotesResult::Saved { .. }) => {
-                self.dossier_notice =
-                    Some("users.md enregistré sans reformuler tes remarques.".to_owned());
-                self.open_dossier(&folder_id);
-                self.dossier_active_document = "users.md".to_owned();
-            }
-            Ok(crate::dossiers::SaveUserNotesResult::Conflict {
-                current_content,
-                current_sha256,
-            }) => {
-                self.dossier_conflict = Some((current_content, current_sha256));
-                self.dossier_error = Some("users.md a changé depuis son ouverture. Le texte local est conservé; compare les deux versions avant de recharger.".to_owned());
-            }
-            Err(error) => self.dossier_error = Some(error),
-        }
-    }
-
-    fn export_dossier_copy(&mut self, file_name: &str, content: &str) {
-        let destination = self.dossier_export_path.trim();
-        if destination.is_empty() {
-            self.dossier_error =
-                Some("Indique un nouveau chemin de fichier pour enregistrer une copie.".to_owned());
-            return;
-        }
-        let result = self
-            .dossier_store
-            .as_ref()
-            .ok_or_else(|| "Le registre des dossiers n'est pas initialisé.".to_owned())
-            .and_then(|store| store.export_copy(std::path::Path::new(destination), content));
-        match result {
-            Ok(()) => {
-                self.dossier_error = None;
-                self.dossier_notice =
-                    Some(format!("Copie de {file_name} enregistrée : {destination}"));
-            }
-            Err(error) => self.dossier_error = Some(error),
-        }
-    }
-
-    fn dossiers_module_screen(&mut self, ui: &mut egui::Ui) {
-        if !self.dossier_initialized {
-            self.refresh_dossier_list();
-        }
-        ui.heading("Dossiers et prompts");
-        ui.label("Consulte les documents importés; la création prépare un dossier local pour un projet Desktop déjà lié.");
-        ui.group(|ui| {
-            ui.heading("Dossier du projet actif");
-            let active_project = self.projects.iter().find(|project| project.project_id == self.project_id).cloned();
-            let link_is_exact = active_project.as_ref().is_some_and(|project| {
-                project.draft_id.as_ref().is_some_and(|draft_id| !draft_id.trim().is_empty())
-                    && project.capcut_title.as_deref() == Some(project.title.as_str())
-            });
-            if let Some(project) = &active_project {
-                ui.label(format!("{} · projectId {}", project.title, project.project_id));
-                ui.label(format!("draftId {} · titre CapCut {}",
-                    project.draft_id.as_deref().unwrap_or("non lié"),
-                    project.capcut_title.as_deref().unwrap_or("—")));
-            } else {
-                ui.label("Aucun projet Desktop actif. Choisis-en un dans Projets.");
-            }
-            if !link_is_exact {
-                ui.colored_label(crate::ui_theme::warning(ui), "Il faut une liaison CapCut persistante et des titres strictement identiques.");
-            }
-            if ui.add_enabled(link_is_exact, egui::Button::new("Prévisualiser le prochain dossier")).clicked() {
-                self.preview_project_dossier_creation();
-            }
-            if let Some(preview) = self.dossier_create_preview.clone() {
-                ui.separator();
-                ui.strong(format!("Dossier proposé : {}", preview.folder_id));
-                ui.label(format!("Titre exact : {}", preview.title));
-                ui.label(format!("Liaison persistante : {} ↔ {}", preview.project_id, preview.draft_id));
-                ui.label("Fichiers préparés : Info.md, plan.md, Prompts.md, users.md, Prompts/Scenes/ et Index.md.");
-                ui.small("La confirmation écrit les fichiers locaux et journalise ton approbation dans Opérations. Elle ne crée ni ne modifie un projet Studio ou CapCut.");
-                ui.horizontal(|ui| {
-                    if ui.button("Confirmer la création locale").clicked() { self.create_project_dossier(); }
-                    if ui.button("Annuler l’aperçu").clicked() { self.dossier_create_preview = None; }
-                });
-            }
-        });
-        ui.group(|ui| {
-            ui.label(egui::RichText::new("Importer les dossiers et productions de project/").strong());
-            ui.label("La source reste en lecture seule. Les artefacts de production sont copiés en flux continu et ajoutés aux résultats du projet après contrôle de son identifiant et de son titre exact.");
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.dossier_import_path)
-                    .hint_text("C:\\Users\\...\\track_content\\project").desired_width(540.0).interactive(!self.dossier_import_busy));
-                if ui.add_enabled(!self.dossier_import_busy, egui::Button::new("Prévisualiser l’import")).clicked() { self.preview_dossier_import(); }
-            });
-            if let Some(status) = &self.dossier_import_status {
-                ui.horizontal(|ui| { ui.spinner(); ui.label(status); });
-            }
-            if let Some(preview) = self.dossier_import_preview.clone() {
-                let same_source = preview.source_path == self.dossier_import_path.trim();
-                ui.small(format!("Source en lecture seule : {}", preview.source_path));
-                ui.small(format!(
-                    "Empreinte {} · {} projets · {} fichiers · {} productions · {} résultats historiques · {} exécutions · {} historiques non liés · {} octets · {} nouveaux · {} divergents{}",
-                    &preview.source_fingerprint[..16], preview.project_count, preview.file_count, preview.artifact_count,
-                    preview.legacy_artifact_count, preview.legacy_execution_count, preview.unlinked_history_count, preview.bytes,
-                    preview.new_projects, preview.divergent_projects,
-                    if preview.already_imported { " · source déjà importée" } else { "" },
-                ));
-                if !same_source { ui.colored_label(crate::ui_theme::warning(ui), "Le chemin a changé. Recrée l’aperçu avant de confirmer."); }
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(!self.dossier_import_busy && !preview.already_imported && same_source, egui::Button::new("Confirmer l’import")).clicked() {
-                        self.apply_dossier_import();
-                    }
-                    if ui.add_enabled(!self.dossier_import_busy, egui::Button::new("Effacer l’aperçu")).clicked() { self.dossier_import_preview = None; }
-                });
-            }
-            if let Some(report) = self.dossier_import_report.clone() {
-                ui.small(format!("Dernier reçu {} · {} projets · {} fichiers copiés · {} productions · {} résultats historiques · {} exécutions · {} historiques non liés · {} versions à comparer{}",
-                    &report.source_fingerprint[..16], report.projects_added, report.files_added, report.artifact_count,
-                    report.legacy_artifact_count, report.legacy_execution_count, report.unlinked_history_count, report.divergent_projects_preserved,
-                    if report.already_imported { " · déjà enregistré" } else { "" }));
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label("Références de travail :");
-            for (name, label) in [
-                ("Index.md", "Index des projets"),
-                ("AGENTS.md", "Règles de project/"),
-                ("memory-index.md", "Mémoire opérationnelle"),
-            ] {
-                if ui.button(label).clicked() {
-                    self.open_dossier_reference(name);
-                }
-            }
-        });
-        if !self.dossier_reference_name.is_empty() {
-            let name = self.dossier_reference_name.clone();
-            let content = self.dossier_reference_content.clone();
-            ui.group(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&name).strong());
-                    if ui.button("Copier").clicked() {
-                        ui.ctx().copy_text(content.clone());
-                    }
-                    if ui.button("Enregistrer une copie").clicked() {
-                        self.export_dossier_copy(&name, &content);
-                    }
-                    if ui.button("Fermer").clicked() {
-                        self.dossier_reference_name.clear();
-                    }
-                });
-                egui::ScrollArea::vertical()
-                    .max_height(260.0)
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut content.as_str())
-                                .interactive(false)
-                                .code_editor()
-                                .desired_width(f32::INFINITY),
-                        );
-                    });
-            });
-        }
-        ui.horizontal(|ui| {
-            ui.label("Rechercher");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.dossier_search)
-                    .hint_text("identifiant, titre, type")
-                    .desired_width(300.0),
-            );
-            ui.checkbox(&mut self.dossier_group_by_type, "Trier par type");
-            if ui.button("Actualiser les dossiers").clicked() {
-                self.refresh_dossier_list();
-            }
-        });
-        let query = self.dossier_search.trim().to_lowercase();
-        let mut entries: Vec<_> = self
-            .dossier_entries
-            .iter()
-            .filter(|entry| {
-                query.is_empty()
-                    || entry.folder_id.to_lowercase().contains(&query)
-                    || entry.title.to_lowercase().contains(&query)
-                    || entry.content_type.to_lowercase().contains(&query)
-            })
-            .cloned()
-            .collect();
-        if self.dossier_group_by_type {
-            entries.sort_by(|left, right| {
-                left.content_type
-                    .to_lowercase()
-                    .cmp(&right.content_type.to_lowercase())
-                    .then_with(|| left.folder_id.len().cmp(&right.folder_id.len()))
-                    .then_with(|| left.folder_id.cmp(&right.folder_id))
-            });
-        }
-        ui.group(|ui| {
-            ui.label(format!("Dossiers locaux · {} résultat(s)", entries.len()));
-            egui::ScrollArea::vertical()
-                .max_height(180.0)
-                .show(ui, |ui| {
-                    for entry in &entries {
-                        let kind = if entry.content_type.is_empty() {
-                            "type à confirmer"
-                        } else {
-                            entry.content_type.as_str()
-                        };
-                        if ui
-                            .selectable_label(
-                                self.dossier_selected_id == entry.folder_id,
-                                format!(
-                                    "{} · {} · {} · {}",
-                                    entry.folder_id,
-                                    entry.title,
-                                    kind,
-                                    if self.dossier_group_by_type {
-                                        "type"
-                                    } else {
-                                        "identifiant"
-                                    }
-                                ),
-                            )
-                            .clicked()
-                        {
-                            self.open_dossier(&entry.folder_id);
-                        }
-                    }
-                });
-        });
-
-        if let Some(error) = &self.dossier_error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = &self.dossier_notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
-        let Some(view) = self.dossier_view.clone() else {
-            if entries.is_empty() && self.dossier_error.is_none() {
-                ui.label("Aucun dossier numérique n'est disponible dans project/.");
-            } else {
-                ui.label("Sélectionne un dossier pour consulter ses documents.");
-            }
-            return;
-        };
-        ui.add_space(8.0);
-        ui.heading(format!(
-            "{} · {}",
-            view.summary.folder_id, view.summary.title
-        ));
-        ui.small(format!(
-            "Type : {}",
-            if view.summary.content_type.is_empty() {
-                "à confirmer"
-            } else {
-                view.summary.content_type.as_str()
-            }
-        ));
-        ui.horizontal_wrapped(|ui| {
-            for name in ["Info.md", "plan.md", "Prompts.md", "users.md"] {
-                if ui
-                    .selectable_label(self.dossier_active_document == name, name)
-                    .clicked()
-                {
-                    self.dossier_active_document = name.to_owned();
-                    self.dossier_conflict = None;
-                    self.dossier_reload_confirmation = false;
-                }
-            }
-            for prompt in &view.prompt_files {
-                let id = format!("prompt:{}", prompt.file_name);
-                if ui
-                    .selectable_label(
-                        self.dossier_active_document == id,
-                        format!(
-                            "{} · {}",
-                            if prompt.is_scene { "Scène" } else { "Prompt" },
-                            prompt.title
-                        ),
-                    )
-                    .clicked()
-                {
-                    self.dossier_active_document = id;
-                    self.dossier_conflict = None;
-                    self.dossier_reload_confirmation = false;
-                }
-            }
-        });
-
-        let prompt = self
-            .dossier_active_document
-            .strip_prefix("prompt:")
-            .and_then(|name| view.prompt_files.iter().find(|file| file.file_name == name));
-        let file_name = prompt
-            .map(|file| file.file_name.clone())
-            .unwrap_or_else(|| self.dossier_active_document.clone());
-        let mut content = if self.dossier_active_document == "users.md" {
-            self.dossier_users_draft.clone()
-        } else if let Some(prompt) = prompt {
-            prompt.content.clone()
-        } else {
-            view.documents
-                .get(&self.dossier_active_document)
-                .cloned()
-                .unwrap_or_default()
-        };
-        ui.horizontal(|ui| {
-            if ui.button("Copier le document").clicked() {
-                ui.ctx().copy_text(content.clone());
-            }
-            ui.label("Copie locale");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.dossier_export_path)
-                    .hint_text("C:\\Users\\...\\Desktop\\nom-du-fichier.md")
-                    .desired_width(390.0),
-            );
-            if ui.button("Enregistrer une copie").clicked() {
-                self.export_dossier_copy(&file_name, &content);
-            }
-        });
-        if self.dossier_active_document == "users.md" {
-            ui.label("Écris tes remarques avec tes mots. L'application les conserve telles quelles et vérifie l'empreinte avant la sauvegarde.");
-            ui.add(
-                egui::TextEdit::multiline(&mut self.dossier_users_draft)
-                    .desired_rows(16)
-                    .desired_width(f32::INFINITY),
-            );
-            ui.horizontal(|ui| {
-                if ui.button("Enregistrer users.md").clicked() {
-                    self.save_dossier_notes();
-                }
-                if ui.button("Recharger la version enregistrée").clicked() {
-                    self.request_dossier_notes_reload();
-                }
-                ui.label(format!(
-                    "{} / 100 000 octets",
-                    self.dossier_users_draft.len()
-                ));
-            });
-            if self.dossier_reload_confirmation {
-                let mut confirm_reload = false;
-                let mut keep_editing = false;
-                ui.group(|ui| {
-                    ui.colored_label(
-                        crate::ui_theme::warning(ui),
-                        "Cette saisie diffère de users.md enregistré. La recharger effacera ce brouillon.",
-                    );
-                    ui.horizontal(|ui| {
-                        confirm_reload = ui
-                            .button("Abandonner ma saisie et recharger")
-                            .clicked();
-                        keep_editing = ui.button("Garder ma saisie").clicked();
-                    });
-                });
-                if keep_editing {
-                    self.dossier_reload_confirmation = false;
-                } else if confirm_reload {
-                    self.confirm_dossier_notes_reload();
-                }
-            }
-            if let Some((remote, _)) = &self.dossier_conflict {
-                ui.group(|ui| {
-                    ui.colored_label(
-                        crate::ui_theme::warning(ui),
-                        "Version actuellement enregistrée (lecture seule)",
-                    );
-                    egui::ScrollArea::vertical()
-                        .max_height(150.0)
-                        .show(ui, |ui| {
-                            ui.monospace(remote);
-                        });
-                    if ui.button("Copier ma saisie locale").clicked() {
-                        ui.ctx().copy_text(self.dossier_users_draft.clone());
-                    }
-                });
-            }
-        } else {
-            if self.dossier_active_document == "plan.md" {
-                let steps = content
-                    .lines()
-                    .filter(|line| line.trim_start().starts_with("- ["))
-                    .count();
-                let done = content
-                    .lines()
-                    .filter(|line| {
-                        line.trim_start().starts_with("- [x]")
-                            || line.trim_start().starts_with("- [X]")
-                    })
-                    .count();
-                ui.label(format!(
-                    "Progression consignée dans le plan : {done} / {steps} cases cochées"
-                ));
-            }
-            egui::ScrollArea::vertical()
-                .max_height(390.0)
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut content)
-                            .interactive(false)
-                            .code_editor()
-                            .desired_width(f32::INFINITY),
-                    );
-                });
-        }
-        for revision in &view.revisions {
-            let alternate = self
-                .dossier_active_document
-                .strip_prefix("prompt:")
-                .and_then(|name| {
-                    revision
-                        .prompt_files
-                        .iter()
-                        .find(|file| file.file_name == name)
-                        .map(|file| file.content.clone())
-                })
-                .or_else(|| {
-                    revision
-                        .documents
-                        .get(&self.dossier_active_document)
-                        .cloned()
-                });
-            let Some(alternate) = alternate else {
-                continue;
-            };
-            ui.group(|ui| {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Version importée à comparer · {}",
-                        revision.source_fingerprint
-                    ))
-                    .strong(),
-                );
-                ui.small(format!(
-                    "Document : {file_name} · la version active reste inchangée."
-                ));
-                egui::ScrollArea::vertical()
-                    .max_height(220.0)
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut alternate.as_str())
-                                .interactive(false)
-                                .code_editor()
-                                .desired_width(f32::INFINITY),
-                        );
-                    });
-                if ui.button("Copier cette version").clicked() {
-                    ui.ctx().copy_text(alternate.clone());
-                }
-                if ui.button("Exporter cette version").clicked() {
-                    self.export_dossier_copy(&format!("{file_name} · revision"), &alternate);
-                }
-            });
-        }
-    }
-
     fn render_module_action_form(&mut self, ui: &mut egui::Ui, module_id: &str) {
         let mut available = crate::tool_catalog::available_script_ids(module_id).to_vec();
         if module_id == "voice" && !self.voice_tts_generation_allowed() {
@@ -7697,1215 +7042,11 @@ impl TrackContentApp {
         }
     }
 
-    fn ensure_dynamic_text_draft_loaded(&mut self) {
-        let project_id = if self.project_id.trim().is_empty() {
-            "desktop-global"
-        } else {
-            self.project_id.as_str()
-        }
-        .to_owned();
-        if self.dynamic_text_loaded_project_id == project_id {
-            return;
-        }
-        self.dynamic_text_error = None;
-        self.dynamic_text_notice = None;
-        self.dynamic_text_request_path = None;
-        self.dynamic_text_request_id.clear();
-        self.dynamic_text_preflight = None;
-        if matches!(
-            self.module_action_id.as_str(),
-            "video.dynamic-text-preflight" | "video.dynamic-text-render"
-        ) {
-            self.module_action_id.clear();
-            self.script_inputs.clear();
-            self.script_plan = None;
-        }
-        self.dynamic_text_draft = match Database::open()
-            .and_then(|database| database.setting_text(&format!("dynamic-text-draft:{project_id}")))
-        {
-            Ok(Some(serialized)) => {
-                match serde_json::from_str::<crate::dynamic_text::Draft>(&serialized) {
-                    Ok(mut draft) => {
-                        draft.refresh_cues();
-                        draft
-                    }
-                    Err(error) => {
-                        self.dynamic_text_error = Some(format!(
-                            "Le brouillon dynamique du projet ne peut pas être lu : {error}"
-                        ));
-                        crate::dynamic_text::Draft::default()
-                    }
-                }
-            }
-            Ok(None) => crate::dynamic_text::Draft::default(),
-            Err(error) => {
-                self.dynamic_text_error = Some(error);
-                crate::dynamic_text::Draft::default()
-            }
-        };
-        self.dynamic_text_loaded_project_id = project_id.clone();
-        self.dynamic_text_artifacts = if project_id == "desktop-global" {
-            Vec::new()
-        } else {
-            match Database::open().and_then(|database| database.list_artifacts(&project_id)) {
-                Ok(artifacts) => artifacts
-                    .into_iter()
-                    .filter(|artifact| artifact.tool_id == "dynamic-text")
-                    .collect(),
-                Err(error) => {
-                    self.dynamic_text_error = Some(error);
-                    Vec::new()
-                }
-            }
-        };
-    }
-
-    fn prepare_dynamic_text_render_request(&mut self) {
-        self.dynamic_text_error = None;
-        self.dynamic_text_notice = None;
-        let request = match self
-            .dynamic_text_draft
-            .render_request(&self.project_id, &self.dynamic_text_quality)
-        {
-            Ok(request) => request,
-            Err(error) => {
-                self.dynamic_text_error = Some(error);
-                return;
-            }
-        };
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
-            self.dynamic_text_error = Some(
-                "LOCALAPPDATA est absent; la demande de rendu Desktop ne peut pas être créée."
-                    .to_owned(),
-            );
-            return;
-        };
-        let request_dir = local_app_data
-            .join("TrackContent")
-            .join("Desktop")
-            .join("agent-inputs");
-        let request_id = request
-            .get("request_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let result = (|| -> Result<PathBuf, String> {
-            std::fs::create_dir_all(&request_dir)
-                .map_err(|error| format!("Impossible de créer agent-inputs : {error}"))?;
-            let request_path =
-                request_dir.join(format!("dynamic-text-{}.json", uuid::Uuid::new_v4()));
-            let serialized = serde_json::to_vec_pretty(&request).map_err(|error| {
-                format!("Impossible de sérialiser la demande de rendu : {error}")
-            })?;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&request_path)
-                .map_err(|error| format!("Impossible d’écrire la demande de rendu : {error}"))?;
-            std::io::Write::write_all(&mut file, &serialized)
-                .and_then(|_| file.sync_all())
-                .map_err(|error| format!("Écriture de la demande de rendu incomplète : {error}"))?;
-            Ok(request_path)
-        })();
-        match result {
-            Ok(request_path) => {
-                let script_id = "video.dynamic-text-preflight";
-                self.dynamic_text_request_path = Some(request_path.clone());
-                self.dynamic_text_request_id = request_id;
-                self.dynamic_text_preflight = None;
-                self.module_action_id = script_id.to_owned();
-                self.script_selected_id = script_id.to_owned();
-                self.script_inputs.clear();
-                self.script_inputs
-                    .insert("requestPath".to_owned(), request_path.display().to_string());
-                self.script_plan = None;
-                self.script_write_confirmed = false;
-                self.dynamic_text_notice = Some("Demande versionnée créée pour le projet actif. Le précontrôle du moteur est maintenant disponible dans les actions allowlistées ci-dessous.".to_owned());
-            }
-            Err(error) => self.dynamic_text_error = Some(error),
-        }
-    }
-
-    fn prepare_dynamic_text_render_action(&mut self) {
-        let Some(request_path) = self.dynamic_text_request_path.clone() else {
-            self.dynamic_text_error = Some(
-                "Crée une demande de rendu et termine son précontrôle avant de préparer le MP4."
-                    .to_owned(),
-            );
-            return;
-        };
-        let ready = self
-            .dynamic_text_preflight
-            .as_ref()
-            .is_some_and(|preflight| {
-                preflight.get("ready").and_then(Value::as_bool) == Some(true)
-                    && preflight.get("projectId").and_then(Value::as_str)
-                        == Some(self.project_id.as_str())
-                    && preflight.get("quality").and_then(Value::as_str)
-                        == Some(self.dynamic_text_quality.as_str())
-                    && preflight.get("requestId").and_then(Value::as_str)
-                        == Some(self.dynamic_text_request_id.as_str())
-            });
-        if !ready {
-            self.dynamic_text_error = Some(
-                "Le précontrôle exécuté ne correspond pas au projet et à la qualité sélectionnés."
-                    .to_owned(),
-            );
-            return;
-        }
-        let script_id = "video.dynamic-text-render";
-        self.module_action_id = script_id.to_owned();
-        self.script_selected_id = script_id.to_owned();
-        self.script_inputs.clear();
-        self.script_inputs
-            .insert("requestPath".to_owned(), request_path.display().to_string());
-        self.script_plan = None;
-        self.script_write_confirmed = false;
-        let inputs = json!({ "requestPath": request_path.display().to_string() });
-        self.send_script_request(
-            "module-action.plan",
-            "plan",
-            json!({ "script_id": script_id, "inputs": inputs }),
-        );
-    }
-
-    fn process_dynamic_text_script_result(&mut self, run: &Value) {
-        let script_id = run
-            .get("scriptId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let status = run
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if matches!(status, "queued" | "running") {
-            return;
-        }
-        let receipt = run
-            .get("logs")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .rev()
-            .filter(|entry| entry.get("stream").and_then(Value::as_str) == Some("stdout"))
-            .find_map(|entry| {
-                entry
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .and_then(|line| serde_json::from_str::<Value>(line).ok())
-            });
-        if script_id == "video.dynamic-text-preflight" {
-            if status != "completed" {
-                self.dynamic_text_preflight = None;
-                self.dynamic_text_error = Some(
-                    run.get("error")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Le précontrôle du rendu a échoué.")
-                        .to_owned(),
-                );
-                return;
-            }
-            let Some(preflight) = receipt else {
-                self.dynamic_text_preflight = None;
-                self.dynamic_text_error =
-                    Some("Le précontrôle s’est terminé sans reçu JSON vérifiable.".to_owned());
-                return;
-            };
-            let request_path_matches = run.pointer("/inputs/requestPath").and_then(Value::as_str)
-                == self
-                    .dynamic_text_request_path
-                    .as_ref()
-                    .map(|path| path.to_string_lossy().to_string())
-                    .as_deref();
-            let valid = preflight.get("format").and_then(Value::as_str)
-                == Some("track-content-dynamic-text-preflight-v1")
-                && preflight.get("schemaVersion").and_then(Value::as_u64) == Some(1)
-                && preflight.get("ready").and_then(Value::as_bool) == Some(true)
-                && preflight.get("projectId").and_then(Value::as_str)
-                    == Some(self.project_id.as_str())
-                && preflight.get("quality").and_then(Value::as_str)
-                    == Some(self.dynamic_text_quality.as_str())
-                && preflight.get("requestId").and_then(Value::as_str)
-                    == Some(self.dynamic_text_request_id.as_str())
-                && request_path_matches;
-            if valid {
-                self.dynamic_text_preflight = Some(preflight);
-                self.dynamic_text_error = None;
-                self.dynamic_text_notice = Some("Précontrôle moteur réussi. Les versions et la destination sont vérifiées; la taille disque est une estimation d’admission.".to_owned());
-            } else {
-                self.dynamic_text_preflight = None;
-                self.dynamic_text_error = Some("Le reçu du précontrôle ne correspond pas à la demande, au projet ou à la qualité active.".to_owned());
-            }
-            return;
-        }
-        if script_id != "video.dynamic-text-render" {
-            return;
-        }
-        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
-        if run_id.is_empty() || self.dynamic_text_registered_run_id == run_id {
-            return;
-        }
-        self.dynamic_text_registered_run_id = run_id.to_owned();
-        let expected_project_id = run
-            .get("projectId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let registration = if status == "completed" {
-            receipt
-                .as_ref()
-                .ok_or_else(|| "Le moteur s’est terminé sans reçu JSON de rendu.".to_owned())
-                .and_then(|receipt| {
-                    crate::dynamic_text::save_render_receipt(
-                        expected_project_id,
-                        self.draft_id_if_project(expected_project_id),
-                        receipt,
-                    )
-                    .map(|saved| saved.operation.operation_id)
-                })
-        } else {
-            Err(run
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("Le rendu a été interrompu avant la création du MP4.")
-                .to_owned())
-        };
-        match registration {
-            Ok(operation_id) => {
-                self.dynamic_text_error = None;
-                self.dynamic_text_notice = Some(format!(
-                    "MP4 vérifié et inscrit dans l’opération {operation_id}."
-                ));
-                if let Ok(database) = Database::open() {
-                    if let Ok(artifacts) = database.list_artifacts(expected_project_id) {
-                        self.dynamic_text_artifacts = artifacts
-                            .iter()
-                            .filter(|artifact| artifact.tool_id == "dynamic-text")
-                            .cloned()
-                            .collect();
-                        self.artifacts = artifacts;
-                    }
-                    self.refresh_operations();
-                }
-            }
-            Err(error) => {
-                self.dynamic_text_error = Some(format!("Enregistrement du rendu : {error}"));
-                self.record_dynamic_text_failed_operation(run, &error);
-            }
-        }
-        self.dynamic_text_request_path = None;
-        self.dynamic_text_request_id.clear();
-        self.dynamic_text_preflight = None;
-        if self.module_action_id == "video.dynamic-text-render" {
-            self.module_action_id.clear();
-            self.script_inputs.clear();
-            self.script_plan = None;
-            self.script_write_confirmed = false;
-        }
-    }
-
     fn draft_id_if_project(&self, project_id: &str) -> Option<&str> {
         self.projects
             .iter()
             .find(|project| project.project_id == project_id)
             .and_then(|project| project.draft_id.as_deref())
-    }
-
-    fn record_dynamic_text_failed_operation(&mut self, run: &Value, reason: &str) {
-        let project_id = run
-            .get("projectId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if project_id.is_empty() || project_id == "desktop-global" {
-            return;
-        }
-        let created_at = run
-            .get("createdAt")
-            .and_then(parse_run_timestamp_ms)
-            .unwrap_or_default();
-        let started_at = run.get("startedAt").and_then(parse_run_timestamp_ms);
-        let completed_at = run.get("completedAt").and_then(parse_run_timestamp_ms);
-        let run_id = run
-            .get("runId")
-            .and_then(Value::as_str)
-            .unwrap_or("run-inconnu");
-        let quality = self.dynamic_text_quality.clone();
-        let operation = OperationRecord {
-            operation_id: format!("dynamic-text-agent-{run_id}"),
-            project_id: project_id.to_owned(),
-            draft_id: self.draft_id_if_project(project_id).map(str::to_owned),
-            tool_id: "dynamic-text".to_owned(),
-            status: if run.get("status").and_then(Value::as_str) == Some("cancelled") {
-                "cancelled"
-            } else {
-                "failed"
-            }
-            .to_owned(),
-            settings: json!({ "quality": quality }),
-            inputs: json!({ "agentRunId": run_id, "requestPath": run.pointer("/inputs/requestPath") }),
-            outputs: json!({}),
-            error: Some(reason.to_owned()),
-            created_at_ms: created_at,
-            started_at_ms: started_at,
-            completed_at_ms: completed_at,
-            duration_ms: started_at
-                .zip(completed_at)
-                .map(|(start, end)| (end - start).max(0)),
-        };
-        match Database::open().and_then(|mut database| database.save_operation_record(&operation)) {
-            Ok(()) => {
-                self.refresh_operations();
-            }
-            Err(error) => {
-                self.dynamic_text_error = Some(format!(
-                    "{reason} · et la consignation de cet échec a aussi échoué : {error}"
-                ))
-            }
-        }
-    }
-
-    fn persist_dynamic_text_draft(&mut self) {
-        let project_id = if self.project_id.trim().is_empty() {
-            "desktop-global"
-        } else {
-            self.project_id.as_str()
-        }
-        .to_owned();
-        match serde_json::to_string(&self.dynamic_text_draft)
-            .map_err(|error| format!("Impossible de préparer le brouillon dynamique : {error}"))
-            .and_then(|serialized| {
-                Database::open()?
-                    .set_setting_text(&format!("dynamic-text-draft:{project_id}"), &serialized)
-            }) {
-            Ok(()) => {
-                self.dynamic_text_error = None;
-            }
-            Err(error) => self.dynamic_text_error = Some(error),
-        }
-    }
-
-    fn save_dynamic_text_outputs(&mut self) {
-        self.dynamic_text_error = None;
-        self.dynamic_text_notice = None;
-        if self.project_id.trim().is_empty() {
-            self.dynamic_text_error = Some("Sélectionne un projet natif avant d’enregistrer les résultats dans son historique.".to_owned());
-            return;
-        }
-        match crate::dynamic_text::save_outputs(&self.project_id, None, &self.dynamic_text_draft)
-            .and_then(|saved| {
-                Database::open().and_then(|database| {
-                    Ok((
-                        saved,
-                        database.list_operations(&self.project_id)?,
-                        database.list_artifacts(&self.project_id)?,
-                    ))
-                })
-            }) {
-            Ok((saved, operations, all_artifacts)) => {
-                self.operations = operations;
-                self.artifacts = all_artifacts;
-                self.dynamic_text_artifacts = self
-                    .artifacts
-                    .iter()
-                    .filter(|artifact| artifact.tool_id == "dynamic-text")
-                    .cloned()
-                    .collect();
-                self.dynamic_text_notice = Some(format!(
-                    "{} opération enregistrée avec le SRT et le manifeste dans le centre de résultats.",
-                    saved.operation.operation_id
-                ));
-                self.error = None;
-            }
-            Err(error) => self.dynamic_text_error = Some(error),
-        }
-    }
-
-    fn dynamic_text_module_screen(&mut self, ui: &mut egui::Ui) {
-        self.ensure_dynamic_text_draft_loaded();
-        ui.heading("Texte dynamique");
-        ui.label(
-            "Cues synchronisés, vérification de la zone sûre, sous-titres SRT et manifeste JSON.",
-        );
-        let active_project = self
-            .projects
-            .iter()
-            .find(|project| project.project_id == self.project_id)
-            .cloned();
-        ui.group(|ui| {
-            ui.label(egui::RichText::new("Contexte du projet").strong());
-            ui.label(format!(
-                "projectId : {}",
-                if self.project_id.is_empty() {
-                    "aucun"
-                } else {
-                    self.project_id.as_str()
-                }
-            ));
-            ui.label(format!(
-                "draftId CapCut : {}",
-                if self.draft_id.is_empty() {
-                    "aucune liaison"
-                } else {
-                    self.draft_id.as_str()
-                }
-            ));
-            if let Some(project) = &active_project {
-                ui.small(format!(
-                    "{} · révision {} · source {}",
-                    project.title, project.current_revision, project.source
-                ));
-            }
-            if ui.button("Changer le projet actif…").clicked() {
-                self.screen = Screen::Projects;
-            }
-        });
-
-        let render_active = self.script_run.as_ref().is_some_and(|run| {
-            run.get("scriptId").and_then(Value::as_str) == Some("video.dynamic-text-render")
-                && run
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .is_some_and(|status| matches!(status, "queued" | "running"))
-        });
-        let mut quality_changed = false;
-        ui.horizontal(|ui| {
-            ui.label("Qualité du MP4");
-            egui::ComboBox::from_id_salt("native-dynamic-text-quality")
-                .selected_text(if self.dynamic_text_quality == "final" {
-                    "Rendu final · 1080 × 1920"
-                } else {
-                    "Aperçu · 540 × 960"
-                })
-                .show_ui(ui, |ui| {
-                    quality_changed |= ui
-                        .selectable_value(
-                            &mut self.dynamic_text_quality,
-                            "preview".to_owned(),
-                            "Aperçu · 540 × 960",
-                        )
-                        .changed();
-                    quality_changed |= ui
-                        .selectable_value(
-                            &mut self.dynamic_text_quality,
-                            "final".to_owned(),
-                            "Rendu final · 1080 × 1920",
-                        )
-                        .changed();
-                });
-            ui.label("30 fps · 9:16");
-        });
-        if quality_changed {
-            self.dynamic_text_request_path = None;
-            self.dynamic_text_request_id.clear();
-            self.dynamic_text_preflight = None;
-            self.dynamic_text_error = None;
-            if matches!(
-                self.module_action_id.as_str(),
-                "video.dynamic-text-preflight" | "video.dynamic-text-render"
-            ) {
-                self.module_action_id.clear();
-                self.script_inputs.clear();
-                self.script_plan = None;
-            }
-        }
-
-        let mut changed = false;
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label("Template");
-            egui::ComboBox::from_id_salt("native-dynamic-text-template")
-                .selected_text(self.dynamic_text_draft.template().name)
-                .show_ui(ui, |ui| {
-                    for template in crate::dynamic_text::TEMPLATES {
-                        if ui
-                            .selectable_label(
-                                self.dynamic_text_draft.template_id == template.id,
-                                template.name,
-                            )
-                            .clicked()
-                        {
-                            self.dynamic_text_draft.set_template(template.id);
-                            changed = true;
-                        }
-                    }
-                });
-            ui.small(self.dynamic_text_draft.template().description);
-        });
-        ui.horizontal(|ui| {
-            ui.label("Titre du résultat");
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.dynamic_text_draft.title)
-                        .desired_width(400.0),
-                )
-                .changed();
-        });
-        ui.label("Texte à animer (maximum 5 000 caractères; jusqu’à 400 cues)");
-        changed |= ui
-            .add(
-                egui::TextEdit::multiline(&mut self.dynamic_text_draft.text)
-                    .desired_rows(5)
-                    .desired_width(f32::INFINITY),
-            )
-            .changed();
-        ui.small(format!(
-            "{} / 5 000 caractères",
-            self.dynamic_text_draft.text.chars().count()
-        ));
-        ui.horizontal(|ui| {
-            changed |= ui
-                .add(
-                    egui::Slider::new(
-                        &mut self.dynamic_text_draft.duration_seconds,
-                        crate::dynamic_text::MIN_DURATION_SECONDS
-                            ..=crate::dynamic_text::MAX_DURATION_SECONDS,
-                    )
-                    .text("Durée (secondes)"),
-                )
-                .changed();
-            changed |= ui
-                .checkbox(
-                    &mut self.dynamic_text_draft.show_progress,
-                    "Afficher la barre de progression",
-                )
-                .changed();
-        });
-        ui.horizontal(|ui| {
-            ui.label("Couleur accent");
-            let mut accent = parse_hex_color(&self.dynamic_text_draft.accent_color)
-                .unwrap_or(egui::Color32::WHITE);
-            if ui.color_edit_button_srgba(&mut accent).changed() {
-                self.dynamic_text_draft.accent_color =
-                    format!("#{:02x}{:02x}{:02x}", accent.r(), accent.g(), accent.b());
-                changed = true;
-            }
-            ui.monospace(&self.dynamic_text_draft.accent_color);
-            ui.label(format!(
-                "Zone sûre : {} · maximum {} ligne(s)",
-                self.dynamic_text_draft.template().safe_zone,
-                self.dynamic_text_draft.template().max_lines
-            ));
-        });
-        if changed {
-            self.dynamic_text_draft.title =
-                self.dynamic_text_draft.title.chars().take(160).collect();
-            self.dynamic_text_draft.refresh_cues();
-            self.persist_dynamic_text_draft();
-            self.dynamic_text_request_path = None;
-            self.dynamic_text_request_id.clear();
-            self.dynamic_text_preflight = None;
-            self.dynamic_text_error = None;
-            if matches!(
-                self.module_action_id.as_str(),
-                "video.dynamic-text-preflight" | "video.dynamic-text-render"
-            ) {
-                self.module_action_id.clear();
-                self.script_inputs.clear();
-                self.script_plan = None;
-            }
-        }
-
-        let preflight = self.dynamic_text_draft.preflight();
-        ui.add_space(8.0);
-        ui.columns(2, |columns| {
-            crate::ui_theme::media_preview(&mut columns[0], |ui| {
-                ui.label(egui::RichText::new("Aperçu natif").strong());
-                let template = self.dynamic_text_draft.template();
-                let foreground = parse_hex_color(template.primary_color).unwrap_or(egui::Color32::WHITE);
-                let accent = parse_hex_color(&self.dynamic_text_draft.accent_color).unwrap_or(crate::ui_theme::success(ui));
-                ui.colored_label(accent, format!("{} · 1080 × 1920 · 30 fps · {}", template.name, if template.capcut_editable { "CapCut éditable" } else { "effet MP4" }));
-                ui.colored_label(foreground, self.dynamic_text_draft.cues.first().map(|cue| cue.text.as_str()).unwrap_or("Le texte apparaîtra ici."));
-                if self.dynamic_text_draft.show_progress { ui.add(egui::ProgressBar::new(0.35).desired_width(230.0).text("Progression")); }
-                ui.small("Aperçu des réglages; après le rendu Remotion confirmé, le MP4 enregistré apparaît dans le lecteur des résultats ci-dessous.");
-            });
-            columns[1].group(|ui| {
-                ui.label(egui::RichText::new(if preflight.ready { "Précontrôle prêt" } else { "Précontrôle bloquant" }).strong());
-                ui.label(format!("{} mot(s) · environ {} ligne(s) · {} seconde(s)", preflight.word_count, preflight.estimated_lines, self.dynamic_text_draft.duration_seconds));
-                for blocker in &preflight.blockers { ui.colored_label(crate::ui_theme::error(ui), blocker); }
-                for warning in &preflight.warnings { ui.colored_label(crate::ui_theme::warning(ui), warning); }
-                ui.small("Le domaine garde la limite de durée et la distribution des mots du module web.");
-            });
-        });
-        ui.collapsing(
-            format!(
-                "Cues synchronisés · {} mot(s)",
-                self.dynamic_text_draft.cues.len()
-            ),
-            |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(190.0)
-                    .show(ui, |ui| {
-                        egui::Grid::new("native-dynamic-text-cues")
-                            .striped(true)
-                            .show(ui, |ui| {
-                                ui.strong("Début");
-                                ui.strong("Durée");
-                                ui.strong("Rôle");
-                                ui.strong("Texte");
-                                ui.end_row();
-                                for cue in &self.dynamic_text_draft.cues {
-                                    ui.monospace(format!(
-                                        "{:.2} s",
-                                        cue.start_us as f64 / 1_000_000.0
-                                    ));
-                                    ui.monospace(format!(
-                                        "{:.2} s",
-                                        cue.duration_us as f64 / 1_000_000.0
-                                    ));
-                                    ui.label(&cue.role);
-                                    ui.label(&cue.text);
-                                    ui.end_row();
-                                }
-                            });
-                    });
-            },
-        );
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Copier le SRT").clicked() {
-                ui.ctx().copy_text(self.dynamic_text_draft.srt());
-            }
-            if ui.button("Copier le manifeste JSON").clicked() {
-                ui.ctx().copy_text(
-                    serde_json::to_string_pretty(&self.dynamic_text_draft.manifest())
-                        .unwrap_or_default(),
-                );
-            }
-            if ui
-                .add_enabled(
-                    preflight.ready && !self.project_id.is_empty(),
-                    egui::Button::new("Enregistrer SRT + manifeste dans les résultats"),
-                )
-                .clicked()
-            {
-                self.save_dynamic_text_outputs();
-            }
-            if ui
-                .add_enabled(
-                    preflight.ready && !self.project_id.is_empty() && !render_active,
-                    egui::Button::new("Créer la demande et préparer le précontrôle du MP4"),
-                )
-                .clicked()
-            {
-                self.prepare_dynamic_text_render_request();
-            }
-        });
-        ui.group(|ui| {
-            ui.label(egui::RichText::new("Rendu MP4").strong());
-            if let Some(path) = &self.dynamic_text_request_path {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Demande liée au draft affiché :");
-                    ui.monospace(path.display().to_string());
-                    if ui.small_button("Copier le chemin").clicked() { ui.ctx().copy_text(path.display().to_string()); }
-                });
-            } else {
-                ui.label("La demande de rendu sera créée depuis le draft courant et son projectId natif.");
-            }
-            if let Some(preflight) = &self.dynamic_text_preflight {
-                ui.horizontal(|ui| {
-                    ui.colored_label(crate::ui_theme::success(ui), "Précontrôle moteur réussi");
-                    if let Some(disk) = preflight.get("disk") {
-                        ui.label(format!("Disque : {} Mio libres; estimation d’admission {} Mio.",
-                            disk.get("availableMiB").and_then(Value::as_u64).unwrap_or(0),
-                            disk.get("requiredFreeMiB").and_then(Value::as_u64).unwrap_or(0)));
-                    }
-                });
-                if ui.button("Préparer le plan de rendu allowlisté…").clicked() { self.prepare_dynamic_text_render_action(); }
-            } else if self.dynamic_text_request_path.is_some() {
-                ui.colored_label(crate::ui_theme::warning(ui), "Termine le précontrôle de l’action ci-dessous avant de préparer le rendu.");
-            }
-            ui.small("Le rendu final demande une confirmation Desktop et le bail partagé heavy-render. Les seuils de disque et de ressources sont des estimations; aucun pic matériel n’est encore mesuré.");
-        });
-        if !self.dynamic_text_artifacts.is_empty() {
-            ui.add_space(8.0);
-            ui.group(|ui| {
-                ui.label(egui::RichText::new("Résultats enregistrés").strong());
-                for artifact in self.dynamic_text_artifacts.clone() {
-                    self.module_artifact_actions(ui, &artifact);
-                }
-            });
-        }
-        self.artifact_video_preview_screen(ui);
-        if let Some(error) = &self.dynamic_text_error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = &self.dynamic_text_notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
-        self.render_module_action_form(ui, "dynamic-text");
-    }
-
-    fn ensure_quiz_video_draft_loaded(&mut self) {
-        let project_id = if self.project_id.trim().is_empty() {
-            "desktop-global"
-        } else {
-            self.project_id.as_str()
-        }
-        .to_owned();
-        if self.quiz_video_loaded_project_id == project_id {
-            return;
-        }
-        self.quiz_video_error = None;
-        self.quiz_video_notice = None;
-        self.quiz_video_draft = match Database::open()
-            .and_then(|database| database.setting_text(&format!("quiz-video-draft:{project_id}")))
-        {
-            Ok(Some(serialized)) => serde_json::from_str::<crate::quiz_video::Draft>(&serialized)
-                .unwrap_or_else(|error| {
-                    self.quiz_video_error =
-                        Some(format!("Le brouillon Quiz vidéo est illisible : {error}"));
-                    crate::quiz_video::Draft::default()
-                }),
-            Ok(None) => crate::quiz_video::Draft::default(),
-            Err(error) => {
-                self.quiz_video_error = Some(error);
-                crate::quiz_video::Draft::default()
-            }
-        };
-        self.quiz_video_loaded_project_id = project_id.clone();
-        self.quiz_video_artifacts = if project_id == "desktop-global" {
-            Vec::new()
-        } else {
-            match Database::open().and_then(|database| database.list_artifacts(&project_id)) {
-                Ok(artifacts) => artifacts
-                    .into_iter()
-                    .filter(|artifact| artifact.tool_id == "quiz-video")
-                    .collect(),
-                Err(error) => {
-                    self.quiz_video_error = Some(error);
-                    Vec::new()
-                }
-            }
-        };
-        self.quiz_video_render_loaded_run_id.clear();
-    }
-
-    fn persist_quiz_video_draft(&mut self) {
-        if self.project_id.trim().is_empty() {
-            return;
-        }
-        match serde_json::to_string(&self.quiz_video_draft)
-            .map_err(|error| format!("Sérialisation du brouillon Quiz vidéo impossible : {error}"))
-            .and_then(|serialized| {
-                Database::open()?.set_setting_text(
-                    &format!("quiz-video-draft:{}", self.project_id),
-                    &serialized,
-                )
-            }) {
-            Ok(()) => self.quiz_video_error = None,
-            Err(error) => self.quiz_video_error = Some(error),
-        }
-    }
-
-    fn sync_quiz_video_render_inputs(&mut self) {
-        let project_id = self.project_id.clone();
-        let request = crate::quiz_video::renderer_request(&project_id, &self.quiz_video_draft);
-        self.script_inputs
-            .insert("projectId".to_owned(), project_id);
-        self.script_inputs
-            .insert("draftJson".to_owned(), request.to_string());
-    }
-
-    fn ensure_quiz_video_render_result_loaded(&mut self) {
-        let Some(run) = self.script_run.clone() else {
-            return;
-        };
-        if run.get("scriptId").and_then(Value::as_str) != Some("quiz-video.render") {
-            return;
-        }
-        let run_id = run
-            .get("runId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        if run_id.is_empty()
-            || self.quiz_video_render_loaded_run_id == run_id
-            || run
-                .get("status")
-                .and_then(Value::as_str)
-                .is_some_and(|status| matches!(status, "queued" | "running"))
-        {
-            return;
-        }
-        self.quiz_video_render_loaded_run_id = run_id.clone();
-        if run.get("status").and_then(Value::as_str) != Some("completed") {
-            let reason = run
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("Le rendu Quiz vidéo ne s’est pas terminé.")
-                .to_owned();
-            if run.get("projectId").and_then(Value::as_str) == Some(self.project_id.as_str()) {
-                self.quiz_video_error = Some(reason.clone());
-            } else if let Some(project_id) = run.get("projectId").and_then(Value::as_str) {
-                self.quiz_video_notice = Some(format!(
-                    "Rendu interrompu pour le projet {project_id} : {reason}"
-                ));
-            }
-            self.record_quiz_video_render_failure(&run, &reason);
-            return;
-        }
-        let receipt = run
-            .get("logs")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .find_map(|entry| {
-                if entry.get("stream").and_then(Value::as_str) != Some("stdout") {
-                    return None;
-                }
-                let parsed: Value =
-                    serde_json::from_str(entry.get("message").and_then(Value::as_str)?).ok()?;
-                (parsed.get("format").and_then(Value::as_str)
-                    == Some("track-content-quiz-video-render"))
-                .then_some(parsed)
-            });
-        let Some(receipt) = receipt else {
-            let reason =
-                "Le rendu est terminé, mais le moteur n’a pas fourni de reçu MP4 vérifiable.";
-            if run.get("projectId").and_then(Value::as_str) == Some(self.project_id.as_str()) {
-                self.quiz_video_error = Some(reason.to_owned());
-            } else if let Some(project_id) = run.get("projectId").and_then(Value::as_str) {
-                self.quiz_video_notice = Some(format!(
-                    "Rendu incomplet pour le projet {project_id} : {reason}"
-                ));
-            }
-            self.record_quiz_video_render_failure(&run, reason);
-            return;
-        };
-        let project_id = run
-            .get("projectId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let started_at_ms = run.get("startedAt").and_then(parse_run_timestamp_ms);
-        let completed_at_ms = run.get("completedAt").and_then(parse_run_timestamp_ms);
-        match crate::quiz_video::save_rendered_artifact(
-            project_id,
-            &run_id,
-            &receipt,
-            started_at_ms,
-            completed_at_ms,
-        )
-        .and_then(|_| {
-            Database::open().and_then(|database| {
-                Ok((
-                    database.list_operations(project_id)?,
-                    database.list_artifacts(project_id)?,
-                ))
-            })
-        }) {
-            Ok((operations, artifacts)) => {
-                if self.project_id == project_id {
-                    self.operations = operations;
-                    self.artifacts = artifacts;
-                    self.quiz_video_artifacts = self
-                        .artifacts
-                        .iter()
-                        .filter(|artifact| artifact.tool_id == "quiz-video")
-                        .cloned()
-                        .collect();
-                    self.quiz_video_notice =
-                        Some("MP4 vérifié et ajouté au centre des résultats du projet.".to_owned());
-                    self.error = None;
-                } else {
-                    self.quiz_video_notice = Some(format!(
-                        "MP4 vérifié et ajouté aux résultats du projet {project_id}. Reviens sur ce projet pour consulter son fichier."
-                    ));
-                }
-            }
-            Err(error) => {
-                self.quiz_video_error = Some(format!(
-                    "Le MP4 existe, mais son enregistrement natif a échoué : {error}"
-                ));
-                self.record_quiz_video_render_failure(&run, &error);
-            }
-        }
-    }
-
-    fn record_quiz_video_render_failure(&mut self, run: &Value, reason: &str) {
-        let project_id = run
-            .get("projectId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if project_id.is_empty() || project_id == "desktop-global" {
-            return;
-        }
-        let created_at = run
-            .get("createdAt")
-            .and_then(parse_run_timestamp_ms)
-            .unwrap_or_default();
-        let started_at = run.get("startedAt").and_then(parse_run_timestamp_ms);
-        let completed_at = run.get("completedAt").and_then(parse_run_timestamp_ms);
-        let run_id = run
-            .get("runId")
-            .and_then(Value::as_str)
-            .unwrap_or("run-inconnu");
-        let quality = run
-            .pointer("/inputs/quality")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown");
-        let operation = OperationRecord {
-            operation_id: format!("quiz-video-agent-{run_id}"),
-            project_id: project_id.to_owned(),
-            draft_id: self.draft_id_if_project(project_id).map(str::to_owned),
-            tool_id: "quiz-video".to_owned(),
-            status: if run.get("status").and_then(Value::as_str) == Some("cancelled") {
-                "cancelled"
-            } else {
-                "failed"
-            }
-            .to_owned(),
-            settings: json!({ "quality": quality }),
-            inputs: json!({ "agentRunId": run_id, "draft": run.pointer("/inputs/draftJson") }),
-            outputs: json!({}),
-            error: Some(reason.to_owned()),
-            created_at_ms: created_at,
-            started_at_ms: started_at,
-            completed_at_ms: completed_at,
-            duration_ms: started_at
-                .zip(completed_at)
-                .map(|(start, end)| (end - start).max(0)),
-        };
-        match Database::open().and_then(|mut database| database.save_operation_record(&operation)) {
-            Ok(()) => {
-                if self.project_id == project_id {
-                    if let Ok(operations) =
-                        Database::open().and_then(|database| database.list_operations(project_id))
-                    {
-                        self.operations = operations;
-                    }
-                } else {
-                    self.quiz_video_notice = Some(format!(
-                        "L’échec du rendu a été enregistré dans les opérations du projet {project_id}."
-                    ));
-                }
-            }
-            Err(error) => {
-                if self.project_id == project_id {
-                    self.quiz_video_error = Some(format!(
-                        "{reason} · l’échec n’a pas pu être inscrit dans SQLite : {error}"
-                    ));
-                } else {
-                    self.quiz_video_notice = Some(format!(
-                        "{reason} · l’échec n’a pas pu être inscrit pour le projet {project_id} : {error}"
-                    ));
-                }
-            }
-        }
-    }
-
-    fn save_quiz_video_outputs(&mut self) {
-        self.quiz_video_error = None;
-        self.quiz_video_notice = None;
-        let project_id = self.project_id.clone();
-        let draft = self.quiz_video_draft.clone();
-        match crate::quiz_video::save_outputs(&project_id, &draft) {
-            Ok(saved) => {
-                match Database::open().and_then(|database| database.list_artifacts(&project_id)) {
-                    Ok(artifacts) => {
-                        self.quiz_video_artifacts = artifacts
-                            .into_iter()
-                            .filter(|artifact| artifact.tool_id == "quiz-video")
-                            .collect();
-                        self.operations = Database::open()
-                            .and_then(|database| database.list_operations(&project_id))
-                            .unwrap_or_default();
-                        self.artifacts = self.quiz_video_artifacts.clone();
-                        self.quiz_video_notice = Some(format!(
-                            "{} fichiers enregistrés dans le centre de résultats · {}",
-                            saved.artifacts.len(),
-                            saved.result_dir.display()
-                        ));
-                    }
-                    Err(error) => {
-                        self.quiz_video_error = Some(format!(
-                            "Les fichiers sont enregistrés mais l’actualisation des artefacts a échoué : {error}"
-                        ))
-                    }
-                }
-            }
-            Err(error) => self.quiz_video_error = Some(error),
-        }
-    }
-
-    fn quiz_video_module_screen(&mut self, ui: &mut egui::Ui) {
-        if self.project_id.trim().is_empty() {
-            ui.heading("Quiz vidéo");
-            ui.colored_label(crate::ui_theme::warning(ui), "Sélectionne un projet natif avant de créer un quiz et d’enregistrer ses résultats.");
-            if ui.button("Choisir un projet…").clicked() {
-                self.screen = Screen::Projects;
-            }
-            return;
-        }
-        self.ensure_quiz_video_draft_loaded();
-        self.ensure_quiz_video_render_result_loaded();
-        ui.heading("Quiz vidéo · drapeaux d’Afrique");
-        ui.small(format!(
-            "projectId : {} · draftId CapCut : {}",
-            self.project_id,
-            if self.draft_id.is_empty() {
-                "aucune liaison"
-            } else {
-                &self.draft_id
-            }
-        ));
-        ui.label("Un indice visuel, trois choix neutres, puis une révélation différée et une explication.");
-        let mut changed = false;
-        ui.group(|ui| {
-            ui.strong("Pays cible");
-            ui.horizontal_wrapped(|ui| {
-                for country in crate::quiz_video::COUNTRIES {
-                    if ui
-                        .selectable_label(
-                            self.quiz_video_draft.country_id == country.id,
-                            country.name,
-                        )
-                        .clicked()
-                        && self.quiz_video_draft.country_id != country.id
-                    {
-                        self.quiz_video_draft.set_country(country.id);
-                        changed = true;
-                    }
-                }
-            });
-            ui.add_space(6.0);
-            ui.strong("Template d’animation");
-            ui.horizontal_wrapped(|ui| {
-                for template in crate::quiz_video::TEMPLATES {
-                    if ui
-                        .selectable_label(
-                            self.quiz_video_draft.template_id == template.id,
-                            template.name,
-                        )
-                        .clicked()
-                        && self.quiz_video_draft.template_id != template.id
-                    {
-                        self.quiz_video_draft.set_template(template.id);
-                        changed = true;
-                    }
-                }
-            });
-            ui.small(self.quiz_video_draft.template().description);
-        });
-        ui.columns(2, |columns| {
-            columns[0].group(|ui| {
-                ui.label(egui::RichText::new("Contenu").strong());
-                ui.label("Titre du résultat");
-                changed |= ui.add(egui::TextEdit::singleline(&mut self.quiz_video_draft.title).char_limit(160).desired_width(f32::INFINITY)).changed();
-                ui.label("Accroche éditoriale · ne doit pas répéter la question");
-                changed |= ui.add(egui::TextEdit::singleline(&mut self.quiz_video_draft.hook).char_limit(120).desired_width(f32::INFINITY)).changed();
-                ui.label("Question");
-                changed |= ui.add(egui::TextEdit::multiline(&mut self.quiz_video_draft.question).char_limit(220).desired_rows(2).desired_width(f32::INFINITY)).changed();
-                ui.add_space(5.0);
-                ui.label("Réponses · sélectionne la bonne réponse");
-                for index in 0..3 {
-                    ui.horizontal(|ui| {
-                        let letter = char::from(b'A' + index as u8);
-                        if ui.selectable_label(self.quiz_video_draft.correct_index == index, letter.to_string()).clicked() {
-                            self.quiz_video_draft.correct_index = index;
-                            changed = true;
-                        }
-                        if let Some(option) = self.quiz_video_draft.options.get_mut(index) {
-                            changed |= ui.add(egui::TextEdit::singleline(option).char_limit(80).desired_width(ui.available_width())).changed();
-                        }
-                    });
-                }
-                ui.label("Explication de la réponse");
-                changed |= ui.add(egui::TextEdit::multiline(&mut self.quiz_video_draft.explanation).char_limit(320).desired_rows(3).desired_width(f32::INFINITY)).changed();
-                changed |= ui.add(egui::Slider::new(&mut self.quiz_video_draft.duration_seconds, crate::quiz_video::MIN_DURATION_SECONDS..=crate::quiz_video::MAX_DURATION_SECONDS).text("Durée (secondes)")).changed();
-            });
-            crate::ui_theme::media_preview(&mut columns[1], |ui| {
-                ui.label(egui::RichText::new("Aperçu structurel · 9 étapes").strong());
-                ui.colored_label(egui::Color32::WHITE, &self.quiz_video_draft.question);
-                for (index, option) in self.quiz_video_draft.options.iter().enumerate() {
-                    ui.label(format!("{} · {}{}", char::from(b'A' + index as u8), option, if index == self.quiz_video_draft.correct_index { " — réponse cible, révélée à la fin" } else { "" }));
-                }
-                ui.small(format!("{} · {} s · 9:16 · {} fps", self.quiz_video_draft.template().name, self.quiz_video_draft.duration_seconds, crate::quiz_video::FPS));
-                ui.small("Cet aperçu présente la hiérarchie du quiz; il ne simule pas le rendu vidéo animé.");
-            });
-        });
-        if changed {
-            self.persist_quiz_video_draft();
-        }
-        let preflight = self.quiz_video_draft.preflight();
-        ui.group(|ui| {
-            ui.label(
-                egui::RichText::new(if preflight.ready {
-                    "Précontrôle prêt"
-                } else {
-                    "Précontrôle bloqué"
-                })
-                .strong(),
-            );
-            for blocker in &preflight.blockers {
-                ui.colored_label(crate::ui_theme::error(ui), blocker);
-            }
-            for warning in &preflight.warnings {
-                ui.colored_label(crate::ui_theme::warning(ui), warning);
-            }
-            ui.label("9 visuels clés");
-            egui::Grid::new("quiz-video-keyframes")
-                .striped(true)
-                .num_columns(3)
-                .show(ui, |ui| {
-                    ui.strong("Étape");
-                    ui.strong("Repère");
-                    ui.strong("Objectif");
-                    ui.end_row();
-                    for item in crate::quiz_video::KEYFRAMES {
-                        ui.label(format!("{:02} · {}", item.index, item.label));
-                        ui.label(item.timing);
-                        ui.label(item.purpose);
-                        ui.end_row();
-                    }
-                });
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Copier le prompt").clicked() {
-                ui.ctx().copy_text(self.quiz_video_draft.prompt());
-            }
-            if ui.button("Copier le manifeste JSON").clicked() {
-                ui.ctx().copy_text(
-                    serde_json::to_string_pretty(&self.quiz_video_draft.manifest())
-                        .unwrap_or_default(),
-                );
-            }
-            if ui.button("Copier le JSON de rendu v1").clicked() {
-                let request =
-                    crate::quiz_video::renderer_request(&self.project_id, &self.quiz_video_draft);
-                ui.ctx()
-                    .copy_text(serde_json::to_string_pretty(&request).unwrap_or_default());
-            }
-            if ui
-                .add_enabled(
-                    preflight.ready,
-                    egui::Button::new("Enregistrer le manifeste et le prompt"),
-                )
-                .clicked()
-            {
-                self.save_quiz_video_outputs();
-            }
-        });
-        ui.label("Le moteur Remotion local partage les ressources déclarées et ne modifie aucun projet CapCut.");
-        if let Some(error) = &self.quiz_video_error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = &self.quiz_video_notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
-        if !self.quiz_video_artifacts.is_empty() {
-            ui.add_space(10.0);
-            ui.heading(format!(
-                "Résultats enregistrés · {}",
-                self.quiz_video_artifacts.len()
-            ));
-            for artifact in self.quiz_video_artifacts.clone() {
-                ui.group(|ui| {
-                    self.module_artifact_actions(ui, &artifact);
-                });
-            }
-        }
-        self.artifact_video_preview_screen(ui);
-        self.sync_quiz_video_render_inputs();
-        self.render_module_action_shortcuts(ui, "quiz-video");
     }
 
     fn render_module_action_shortcuts(&mut self, ui: &mut egui::Ui, module_id: &str) {
@@ -24308,1342 +22449,6 @@ impl TrackContentApp {
         self.render_module_action_form(ui, "motion");
     }
 
-    fn ensure_motion_workspace_loaded(&mut self) {
-        if self.motion_workspace.loaded_project_id == self.project_id {
-            return;
-        }
-        self.motion_workspace.loaded_project_id = self.project_id.clone();
-        self.motion_workspace.pending_import = None;
-        self.motion_workspace.error = None;
-        self.motion_workspace.notice = None;
-        self.motion_workspace.last_export_path = None;
-        self.motion_workspace.request_path = None;
-        self.motion_workspace.request_id.clear();
-        self.motion_workspace.request_sha256.clear();
-        self.motion_workspace.preflight = None;
-        self.motion_workspace.registered_run_id.clear();
-        self.motion_workspace.playing_since = None;
-        self.motion_workspace.preview_progress = 0.0;
-        if self.project_id.is_empty() {
-            self.motion_workspace.expected_revision = 0;
-            self.motion_workspace.snapshot = Some(crate::motion::MotionSnapshot::empty(""));
-            return;
-        }
-        let Some(project) = self
-            .projects
-            .iter()
-            .find(|project| project.project_id == self.project_id)
-        else {
-            self.motion_workspace.expected_revision = 0;
-            self.motion_workspace.snapshot =
-                Some(crate::motion::MotionSnapshot::empty(&self.project_id));
-            self.motion_workspace.error = Some(
-                "Le projet natif actif n’est pas chargé dans la bibliothèque Desktop.".to_owned(),
-            );
-            return;
-        };
-        self.motion_workspace.expected_revision = project.current_revision;
-        let key = format!("motion-snapshot:{}", self.project_id);
-        match Database::open().and_then(|database| database.setting_text(&key)) {
-            Ok(Some(raw)) => match serde_json::from_str::<crate::motion::MotionSnapshot>(&raw)
-                .and_then(|snapshot| {
-                    snapshot.validate(&self.project_id).map_err(|error| {
-                        serde_json::Error::io(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            error,
-                        ))
-                    })?;
-                    Ok(snapshot)
-                }) {
-                Ok(snapshot) => self.motion_workspace.snapshot = Some(snapshot),
-                Err(error) => {
-                    self.motion_workspace.snapshot =
-                        Some(crate::motion::MotionSnapshot::empty(&self.project_id));
-                    self.motion_workspace.error =
-                        Some(format!("Brouillon Motion enregistré illisible : {error}"));
-                }
-            },
-            Ok(None) => {
-                self.motion_workspace.snapshot =
-                    Some(crate::motion::MotionSnapshot::empty(&self.project_id))
-            }
-            Err(error) => {
-                self.motion_workspace.snapshot =
-                    Some(crate::motion::MotionSnapshot::empty(&self.project_id));
-                self.motion_workspace.error = Some(error);
-            }
-        }
-        self.restore_motion_sequence_request();
-    }
-
-    fn persist_motion_snapshot(&mut self) {
-        let Some(snapshot) = self.motion_workspace.snapshot.as_ref() else {
-            return;
-        };
-        if let Err(error) = snapshot.validate(&self.project_id) {
-            self.motion_workspace.error = Some(error);
-            return;
-        }
-        let serialized = match serde_json::to_string(snapshot) {
-            Ok(serialized) => serialized,
-            Err(error) => {
-                self.motion_workspace.error = Some(format!(
-                    "Impossible de sérialiser le brouillon Motion : {error}"
-                ));
-                return;
-            }
-        };
-        self.invalidate_stale_motion_sequence_request(&serialized);
-        let key = format!("motion-snapshot:{}", self.project_id);
-        match Database::open().and_then(|mut database| database.set_setting_text(&key, &serialized))
-        {
-            Ok(()) => self.motion_workspace.error = None,
-            Err(error) => self.motion_workspace.error = Some(error),
-        }
-    }
-
-    fn restore_motion_sequence_request(&mut self) {
-        let active_key = format!("motion-sequence-active-request:{}", self.project_id);
-        let saved = Database::open().and_then(|database| database.setting_text(&active_key));
-        let Ok(Some(raw)) = saved else {
-            return;
-        };
-        let saved: Value = match serde_json::from_str(&raw) {
-            Ok(saved) => saved,
-            Err(_) => return,
-        };
-        let Some(path) = saved.get("requestPath").and_then(Value::as_str) else {
-            return;
-        };
-        let (request, request_sha256) = match crate::motion::read_sequence_render_request(path) {
-            Ok(request) => request,
-            Err(_) => return,
-        };
-        let current_snapshot = self
-            .motion_workspace
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| serde_json::to_value(snapshot).ok());
-        let request_snapshot = serde_json::to_value(&request.snapshot).ok();
-        if request.project_id != self.project_id
-            || request.expected_revision != self.motion_workspace.expected_revision
-            || saved.get("requestId").and_then(Value::as_str) != Some(request.request_id.as_str())
-            || saved.get("requestSha256").and_then(Value::as_str)
-                != Some(request_sha256.as_str())
-            || current_snapshot != request_snapshot
-        {
-            return;
-        }
-        self.motion_workspace.request_path = Some(path.into());
-        self.motion_workspace.request_id = request.request_id.clone();
-        self.motion_workspace.request_sha256 = request_sha256.clone();
-        let preflight_key = format!(
-            "motion-sequence-preflight:{}:{}",
-            request.project_id, request.request_id
-        );
-        let saved_preflight = Database::open()
-            .and_then(|database| database.setting_text(&preflight_key))
-            .ok()
-            .flatten()
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
-        self.motion_workspace.preflight = saved_preflight.filter(|preflight| {
-            crate::motion::validate_sequence_preflight(&request, &request_sha256, preflight)
-                .is_ok()
-        });
-    }
-
-    fn invalidate_stale_motion_sequence_request(&mut self, serialized_snapshot: &str) {
-        let Some(path) = self.motion_workspace.request_path.clone() else {
-            return;
-        };
-        let current_snapshot: Value = match serde_json::from_str(serialized_snapshot) {
-            Ok(snapshot) => snapshot,
-            Err(_) => return,
-        };
-        let still_matches = crate::motion::read_sequence_render_request(&path.display().to_string())
-            .ok()
-            .and_then(|(request, request_sha256)| {
-                let request_snapshot = serde_json::to_value(request.snapshot).ok()?;
-                Some(
-                    request.project_id == self.project_id
-                        && request.request_id == self.motion_workspace.request_id
-                        && request_sha256 == self.motion_workspace.request_sha256
-                        && request.expected_revision == self.motion_workspace.expected_revision
-                        && request_snapshot == current_snapshot,
-                )
-            })
-            .unwrap_or(false);
-        if still_matches {
-            return;
-        }
-        self.motion_workspace.request_path = None;
-        self.motion_workspace.request_id.clear();
-        self.motion_workspace.request_sha256.clear();
-        self.motion_workspace.preflight = None;
-        self.motion_workspace.registered_run_id.clear();
-        if matches!(
-            self.module_action_id.as_str(),
-            "video.motion-sequence-preflight" | "video.motion-sequence-render"
-        ) {
-            self.script_plan = None;
-            self.script_pending_approval = None;
-            self.script_write_confirmed = false;
-        }
-        let active_key = format!("motion-sequence-active-request:{}", self.project_id);
-        if let Err(error) = Database::open()
-            .and_then(|mut database| database.set_setting_text(&active_key, ""))
-        {
-            self.motion_workspace.error = Some(format!(
-                "Le brouillon Motion a changé; l’ancien précontrôle est invalidé. Le marqueur de reprise n’a pas pu être effacé : {error}"
-            ));
-        } else {
-            self.motion_workspace.notice = Some(
-                "Le brouillon Motion a changé; créez une nouvelle demande et relancez le précontrôle avant de rendre.".to_owned(),
-            );
-        }
-    }
-
-    fn import_motion_configuration(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Importer une configuration Motion")
-            .add_filter("JSON", &["json"])
-            .pick_file()
-        else {
-            return;
-        };
-        let result = std::fs::metadata(&path)
-            .map_err(|error| format!("Impossible de lire la configuration : {error}"))
-            .and_then(|metadata| {
-                if metadata.len() > 2 * 1024 * 1024 {
-                    return Err("La configuration Motion dépasse la limite de 2 Mio.".to_owned());
-                }
-                std::fs::read(&path)
-                    .map_err(|error| format!("Impossible de lire la configuration : {error}"))
-            })
-            .and_then(|bytes| crate::motion::import_configuration(&bytes, &self.project_id));
-        match result {
-            Ok((snapshot, needs_media_relink)) => {
-                self.motion_workspace.pending_import = Some(snapshot);
-                self.motion_workspace.error = None;
-                self.motion_workspace.notice = Some(if needs_media_relink {
-                    "Aperçu prêt. Les noms de médias de l’ancien export web sont conservés; resélectionnez les fichiers locaux avant le rendu.".to_owned()
-                } else {
-                    "Aperçu de configuration prêt; confirmez pour remplacer le brouillon Motion de ce projet.".to_owned()
-                });
-            }
-            Err(error) => self.motion_workspace.error = Some(error),
-        }
-    }
-
-    fn export_motion_configuration(&mut self) {
-        let Some(snapshot) = self.motion_workspace.snapshot.clone() else {
-            return;
-        };
-        let request = crate::motion::MotionExportRequest {
-            schema_version: 1,
-            project_id: self.project_id.clone(),
-            expected_revision: self.motion_workspace.expected_revision,
-            snapshot,
-        };
-        match crate::motion::save_outputs(&request) {
-            Ok(saved) => {
-                let path = saved.result_dir.join(&saved.artifact.name);
-                self.motion_workspace.last_export_path = Some(path.clone());
-                self.motion_workspace.error = None;
-                self.motion_workspace.notice = Some(format!(
-                    "Configuration sauvegardée comme artefact {} · SHA-256 {}.",
-                    saved.artifact.artifact_id,
-                    &saved.artifact.sha256[..12]
-                ));
-                self.refresh_operations();
-            }
-            Err(error) => {
-                self.motion_workspace.error = Some(format!("L’export Motion a échoué : {error}"))
-            }
-        }
-    }
-
-    fn prepare_motion_sequence_request(&mut self) {
-        self.motion_workspace.error = None;
-        let Some(snapshot) = self.motion_workspace.snapshot.clone() else {
-            self.motion_workspace.error = Some("Le brouillon Motion n’est pas chargé.".to_owned());
-            return;
-        };
-        if self.project_id.trim().is_empty() {
-            self.motion_workspace.error = Some("Sélectionnez un projet natif avant de préparer un rendu Motion.".to_owned());
-            return;
-        }
-        self.persist_motion_snapshot();
-        if self.motion_workspace.error.is_some() {
-            return;
-        }
-        let request = crate::motion::MotionSequenceRenderRequest {
-            format: "track-content-motion-sequence-render-v1".to_owned(),
-            schema_version: 1,
-            request_id: uuid::Uuid::new_v4().to_string(),
-            project_id: self.project_id.clone(),
-            expected_revision: self.motion_workspace.expected_revision,
-            snapshot,
-        };
-        if let Err(error) = crate::motion::validate_sequence_render_request(&request) {
-            self.motion_workspace.error = Some(error);
-            return;
-        }
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
-            self.motion_workspace.error = Some("LOCALAPPDATA est absent; impossible de préparer le rendu Motion.".to_owned());
-            return;
-        };
-        let request_dir = local_app_data
-            .join("TrackContent")
-            .join("Desktop")
-            .join("agent-inputs");
-        let request_path = request_dir.join(format!("motion-sequence-{}.json", request.request_id));
-        let result = (|| -> Result<String, String> {
-            std::fs::create_dir_all(&request_dir)
-                .map_err(|error| format!("Impossible de créer agent-inputs : {error}"))?;
-            let metadata = std::fs::symlink_metadata(&request_dir)
-                .map_err(|error| format!("Impossible de contrôler agent-inputs : {error}"))?;
-            if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                return Err("agent-inputs doit être un dossier local ordinaire.".to_owned());
-            }
-            let serialized = serde_json::to_vec_pretty(&request)
-                .map_err(|error| format!("Impossible de sérialiser la demande Motion : {error}"))?;
-            if serialized.len() > 4 * 1024 * 1024 {
-                return Err("La demande Motion dépasse 4 Mio.".to_owned());
-            }
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&request_path)
-                .map_err(|error| format!("Impossible de créer le fichier de demande Motion : {error}"))?;
-            if let Err(error) = file.write_all(&serialized).and_then(|_| file.sync_all()) {
-                drop(file);
-                let cleanup = std::fs::remove_file(&request_path).err();
-                return Err(match cleanup {
-                    Some(cleanup) => format!("Écriture de la demande Motion incomplète : {error}; le fichier partiel n’a pas pu être supprimé : {cleanup}"),
-                    None => format!("Écriture de la demande Motion incomplète : {error}"),
-                });
-            }
-            Ok(format!("{:x}", Sha256::digest(&serialized)))
-        })();
-        let request_sha256 = match result {
-            Ok(hash) => hash,
-            Err(error) => {
-                self.motion_workspace.error = Some(error);
-                return;
-            }
-        };
-        let active_request_key = format!("motion-sequence-active-request:{}", self.project_id);
-        let active_request = json!({
-            "requestPath": request_path.display().to_string(),
-            "requestId": request.request_id,
-            "requestSha256": request_sha256,
-        });
-        let saved_active_request = serde_json::to_string(&active_request)
-            .map_err(|error| error.to_string())
-            .and_then(|serialized| {
-                Database::open()?.set_setting_text(&active_request_key, &serialized)
-            });
-        if let Err(error) = saved_active_request {
-            let cleanup = std::fs::remove_file(&request_path).err();
-            self.motion_workspace.error = Some(match cleanup {
-                Some(cleanup) => format!("La demande Motion n’a pas pu être reprise : {error}; fichier partiel conservé à {} ({cleanup})", request_path.display()),
-                None => format!("La demande Motion n’a pas pu être reprise : {error}"),
-            });
-            return;
-        }
-        self.motion_workspace.request_path = Some(request_path.clone());
-        self.motion_workspace.request_id = request.request_id;
-        self.motion_workspace.request_sha256 = request_sha256;
-        self.motion_workspace.preflight = None;
-        self.motion_workspace.registered_run_id.clear();
-        let script_id = "video.motion-sequence-preflight";
-        let request_path_text = request_path.display().to_string();
-        self.module_action_id = script_id.to_owned();
-        self.script_selected_id = script_id.to_owned();
-        self.script_inputs.clear();
-        self.script_inputs
-            .insert("requestPath".to_owned(), request_path_text.clone());
-        self.script_plan = None;
-        self.script_write_confirmed = false;
-        self.motion_workspace.notice = Some("Demande Motion v1 créée et enregistrée dans agent-inputs. Vérifiez maintenant le précontrôle local.".to_owned());
-        self.send_script_request(
-            "module-action.plan",
-            "plan",
-            json!({
-                "script_id": script_id,
-                "inputs": {"requestPath": request_path_text},
-            }),
-        );
-    }
-
-    fn prepare_motion_sequence_render_action(&mut self) {
-        let Some(request_path) = self.motion_workspace.request_path.clone() else {
-            self.motion_workspace.error = Some("Créez une nouvelle demande Motion et terminez son précontrôle avant le rendu.".to_owned());
-            return;
-        };
-        let (request, request_sha256) = match crate::motion::read_sequence_render_request(&request_path.display().to_string()) {
-            Ok(request) => request,
-            Err(error) => {
-                self.motion_workspace.error = Some(error);
-                return;
-            }
-        };
-        let current_snapshot = self
-            .motion_workspace
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| serde_json::to_value(snapshot).ok());
-        let request_snapshot = serde_json::to_value(&request.snapshot).ok();
-        let Some(preflight) = self.motion_workspace.preflight.as_ref() else {
-            self.motion_workspace.error = Some("Le précontrôle Motion doit réussir avant de préparer le rendu.".to_owned());
-            return;
-        };
-        if request.request_id != self.motion_workspace.request_id
-            || request_sha256 != self.motion_workspace.request_sha256
-            || request.project_id != self.project_id
-            || request.expected_revision != self.motion_workspace.expected_revision
-            || current_snapshot != request_snapshot
-        {
-            self.motion_workspace.error = Some("Le projet, le brouillon ou la demande a changé depuis le précontrôle; préparez une nouvelle demande.".to_owned());
-            return;
-        }
-        if let Err(error) = crate::motion::validate_sequence_preflight(&request, &request_sha256, preflight) {
-            self.motion_workspace.error = Some(error);
-            return;
-        }
-        let script_id = "video.motion-sequence-render";
-        let request_path_text = request_path.display().to_string();
-        self.module_action_id = script_id.to_owned();
-        self.script_selected_id = script_id.to_owned();
-        self.script_inputs.clear();
-        self.script_inputs
-            .insert("requestPath".to_owned(), request_path_text.clone());
-        self.script_plan = None;
-        self.script_write_confirmed = false;
-        self.send_script_request(
-            "module-action.plan",
-            "plan",
-            json!({
-                "script_id": script_id,
-                "inputs": {"requestPath": request_path_text},
-            }),
-        );
-    }
-
-    fn process_motion_sequence_script_result(&mut self, run: &Value) {
-        let script_id = run.get("scriptId").and_then(Value::as_str).unwrap_or_default();
-        if !matches!(script_id, "video.motion-sequence-preflight" | "video.motion-sequence-render") {
-            return;
-        }
-        let status = run.get("status").and_then(Value::as_str).unwrap_or_default();
-        if matches!(status, "queued" | "running") {
-            return;
-        }
-        let run_project_id = run.get("projectId").and_then(Value::as_str).unwrap_or_default();
-        let request_path = run.pointer("/inputs/requestPath").and_then(Value::as_str).unwrap_or_default();
-        if script_id == "video.motion-sequence-preflight" {
-            if status != "completed" {
-                if self.project_id == run_project_id {
-                    self.motion_workspace.preflight = None;
-                    self.motion_workspace.error = Some(run.get("error").and_then(Value::as_str).unwrap_or("Le précontrôle Motion a échoué.").to_owned());
-                }
-                return;
-            }
-            let Some(preflight) = run
-                .get("logs")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .rev()
-                .filter(|entry| entry.get("stream").and_then(Value::as_str) == Some("stdout"))
-                .find_map(|entry| {
-                    entry.get("message").and_then(Value::as_str).and_then(|line| serde_json::from_str::<Value>(line).ok())
-                })
-            else {
-                if self.project_id == run_project_id {
-                    self.motion_workspace.error = Some("Le précontrôle Motion s’est terminé sans reçu JSON.".to_owned());
-                }
-                return;
-            };
-            let Ok((request, request_sha256)) = crate::motion::read_sequence_render_request(request_path) else {
-                if self.project_id == run_project_id {
-                    self.motion_workspace.error = Some("La demande Motion du précontrôle est illisible ou périmée.".to_owned());
-                }
-                return;
-            };
-            let valid_run_identity = !run_project_id.is_empty()
-                && request.project_id == run_project_id
-                && run.get("runId").and_then(Value::as_str).is_some_and(|id| !id.is_empty());
-            if !valid_run_identity {
-                if self.project_id == run_project_id {
-                    self.motion_workspace.error = Some("Le précontrôle Motion appartient à un autre projet ou run.".to_owned());
-                }
-                return;
-            }
-            if let Err(error) = crate::motion::validate_sequence_preflight(&request, &request_sha256, &preflight) {
-                if self.project_id == run_project_id {
-                    self.motion_workspace.preflight = None;
-                    self.motion_workspace.error = Some(error);
-                }
-                return;
-            }
-            let serialized = match serde_json::to_string(&preflight) {
-                Ok(serialized) => serialized,
-                Err(error) => {
-                    if self.project_id == run_project_id {
-                        self.motion_workspace.error = Some(format!("Impossible d’enregistrer le précontrôle Motion : {error}"));
-                    }
-                    return;
-                }
-            };
-            let preflight_key = format!("motion-sequence-preflight:{}:{}", request.project_id, request.request_id);
-            if let Err(error) = Database::open().and_then(|mut database| database.set_setting_text(&preflight_key, &serialized)) {
-                if self.project_id == run_project_id {
-                    self.motion_workspace.error = Some(format!("Le précontrôle Motion a réussi mais n’a pas pu être conservé : {error}"));
-                }
-                return;
-            }
-            if self.project_id == run_project_id
-                && self.motion_workspace.request_id == request.request_id
-                && self.motion_workspace.request_sha256 == request_sha256
-            {
-                self.motion_workspace.preflight = Some(preflight);
-                self.motion_workspace.error = None;
-                self.motion_workspace.notice = Some("Précontrôle Motion réussi : demande, médias, runtime, destination et ressources vérifiés.".to_owned());
-            }
-            return;
-        }
-
-        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
-        if run_id.is_empty() || self.motion_workspace.registered_run_id == run_id {
-            return;
-        }
-        let run_project_id = run.get("projectId").and_then(Value::as_str).unwrap_or_default();
-        let operation_id = format!("motion-sequence-render-{run_id}");
-        if !run_project_id.is_empty()
-            && Database::open()
-                .and_then(|database| database.has_operation(&operation_id, run_project_id, "motion"))
-                .unwrap_or(false)
-        {
-            if self.project_id == run_project_id {
-                self.motion_workspace.registered_run_id = run_id.to_owned();
-            }
-            return;
-        }
-        let request_result = crate::motion::read_sequence_render_request(request_path);
-        let request_for_failure = request_result
-            .as_ref()
-            .ok()
-            .map(|(request, _)| request.clone());
-        let result = if status == "completed" {
-            request_result
-                .clone()
-                .and_then(|(request, request_sha256)| {
-                    if request.project_id != run_project_id {
-                        return Err("Le reçu Motion appartient à un autre projet que l’exécution Desktop.".to_owned());
-                    }
-                    let preflight_key = format!("motion-sequence-preflight:{}:{}", request.project_id, request.request_id);
-                    let preflight = Database::open()
-                        .and_then(|database| database.setting_text(&preflight_key))?
-                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                        .ok_or_else(|| "Le précontrôle approuvé Motion est absent; relancez le précontrôle.".to_owned())?;
-                    let receipt = run
-                        .get("logs")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .rev()
-                        .filter(|entry| entry.get("stream").and_then(Value::as_str) == Some("stdout"))
-                        .find_map(|entry| {
-                            entry.get("message").and_then(Value::as_str).and_then(|line| serde_json::from_str::<Value>(line).ok())
-                        })
-                        .ok_or_else(|| "Le renderer Motion s’est terminé sans reçu WebM JSON.".to_owned())?;
-                    crate::motion::save_sequence_render_receipt(
-                        &request,
-                        &request_sha256,
-                        &preflight,
-                        &receipt,
-                        run_id,
-                        run.get("startedAt").and_then(parse_run_timestamp_ms),
-                        run.get("completedAt").and_then(parse_run_timestamp_ms),
-                    )
-                })
-        } else {
-            Err(run.get("error").and_then(Value::as_str).unwrap_or("Le rendu Motion a échoué ou a été annulé.").to_owned())
-        };
-        match result {
-            Ok(saved) => {
-                self.motion_workspace.registered_run_id = run_id.to_owned();
-                if self.project_id == saved.operation.project_id {
-                    self.motion_workspace.error = None;
-                    self.motion_workspace.notice = Some(format!(
-                        "WebM vérifié et inscrit dans l’opération {} · SHA-256 {}.",
-                        saved.operation.operation_id,
-                        &saved.artifact.sha256[..12]
-                    ));
-                    if let Ok(artifacts) = Database::open().and_then(|database| database.list_artifacts(&self.project_id)) {
-                        self.artifacts = artifacts;
-                    }
-                    self.refresh_operations();
-                }
-            }
-            Err(error) => {
-                let saved_failure = self.record_motion_sequence_failed_operation(run, &error, request_for_failure);
-                if saved_failure {
-                    self.motion_workspace.registered_run_id = run_id.to_owned();
-                }
-                if self.project_id == run_project_id {
-                    self.motion_workspace.error = Some(if saved_failure {
-                        error
-                    } else {
-                        format!("{error} · l’état terminal n’a pas pu être inscrit dans SQLite.")
-                    });
-                    self.refresh_operations();
-                }
-            }
-        }
-        if matches!(
-            self.module_action_id.as_str(),
-            "video.motion-sequence-preflight" | "video.motion-sequence-render"
-        ) {
-            self.module_action_id.clear();
-            self.script_inputs.clear();
-            self.script_plan = None;
-            self.script_write_confirmed = false;
-        }
-    }
-
-    fn record_motion_sequence_failed_operation(
-        &mut self,
-        run: &Value,
-        reason: &str,
-        request: Option<crate::motion::MotionSequenceRenderRequest>,
-    ) -> bool {
-        let project_id = run.get("projectId").and_then(Value::as_str).unwrap_or_default();
-        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
-        if project_id.is_empty()
-            || project_id == "desktop-global"
-            || run_id.is_empty()
-            || run_id.len() > 150
-            || !run_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        {
-            return false;
-        }
-        let created_at = run.get("createdAt").and_then(parse_run_timestamp_ms).unwrap_or_default();
-        let started_at = run.get("startedAt").and_then(parse_run_timestamp_ms);
-        let completed_at = run.get("completedAt").and_then(parse_run_timestamp_ms);
-        let operation = OperationRecord {
-            operation_id: format!("motion-sequence-render-{run_id}"),
-            project_id: project_id.to_owned(),
-            draft_id: self.draft_id_if_project(project_id).map(str::to_owned),
-            tool_id: "motion".to_owned(),
-            status: if run.get("status").and_then(Value::as_str) == Some("cancelled") { "cancelled" } else { "failed" }.to_owned(),
-            settings: json!({
-                "action": "render-sequences-webm",
-                "format": request.as_ref().map(|request| request.snapshot.format.as_str()),
-                "sceneKeys": request.as_ref().map(|request| if request.snapshot.active_view == "montage" { request.snapshot.montage.clone() } else { vec![request.snapshot.selected_key.clone()] }),
-            }),
-            inputs: json!({
-                "requestId": request.as_ref().map(|request| request.request_id.as_str()),
-                "expectedRevision": request.as_ref().map(|request| request.expected_revision),
-                "requestPath": run.pointer("/inputs/requestPath"),
-            }),
-            outputs: json!({}),
-            error: Some(reason.to_owned()),
-            created_at_ms: created_at,
-            started_at_ms: started_at,
-            completed_at_ms: completed_at,
-            duration_ms: started_at.zip(completed_at).map(|(start, end)| end.saturating_sub(start).max(0)),
-        };
-        match Database::open().and_then(|mut database| database.save_operation_record(&operation)) {
-            Ok(()) => true,
-            Err(error) => {
-                if self.project_id == project_id {
-                    self.motion_workspace.error = Some(format!("{reason} · l’échec SQLite : {error}"));
-                }
-                false
-            }
-        }
-    }
-
-    fn import_motion_media(&mut self, kind: &str) {
-        let filter = match kind {
-            "image" => ("Images", vec!["png", "jpg", "jpeg", "webp"]),
-            "video" => ("Vidéos", vec!["mp4", "mov", "webm"]),
-            _ => ("Audio", vec!["mp3", "wav", "m4a", "flac"]),
-        };
-        let Some(path) = rfd::FileDialog::new()
-            .set_title(format!("Ajouter un média Motion · {kind}"))
-            .add_filter(filter.0, &filter.1)
-            .pick_file()
-        else {
-            return;
-        };
-        let result = copy_motion_asset(&path, &self.project_id, kind);
-        match result {
-            Ok(asset) => {
-                if let Some(snapshot) = self.motion_workspace.snapshot.as_mut() {
-                    if let Some(draft) = snapshot.selected_draft_mut() {
-                        match kind {
-                            "image" => draft.image = Some(asset.clone()),
-                            "video" => draft.video = Some(asset.clone()),
-                            _ => draft.audio = Some(asset.clone()),
-                        }
-                    }
-                }
-                self.motion_workspace.notice = Some(format!(
-                    "Média copié dans Desktop · {} · SHA-256 {}.",
-                    asset.name,
-                    &asset.sha256[..12]
-                ));
-                self.motion_workspace.error = None;
-                self.persist_motion_snapshot();
-            }
-            Err(error) => self.motion_workspace.error = Some(error),
-        }
-    }
-
-    fn tick_motion_preview(&mut self, ctx: &egui::Context) {
-        let Some(started) = self.motion_workspace.playing_since else {
-            return;
-        };
-        let duration = self
-            .motion_workspace
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.selected_draft())
-            .map(|draft| draft.duration as f64)
-            .unwrap_or(1.0)
-            .max(0.1);
-        let elapsed = started.elapsed().as_secs_f64();
-        self.motion_workspace.preview_progress = (elapsed / duration).clamp(0.0, 1.0) as f32;
-        if elapsed >= duration {
-            self.motion_workspace.playing_since = None;
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(16));
-        }
-    }
-
-    fn motion_module_screen(&mut self, ui: &mut egui::Ui) {
-        if self.motion_template_workspace.active {
-            self.motion_templates_screen(ui);
-            return;
-        }
-        self.ensure_motion_workspace_loaded();
-        let project_id = self.project_id.clone();
-        let draft_id = self.draft_id.clone();
-        let mut persist = false;
-        let mut do_export = false;
-        let mut do_import = false;
-        let mut do_prepare_sequence_request = false;
-        let mut do_prepare_sequence_render = false;
-        let mut confirm_import = false;
-        let mut cancel_import = false;
-        let mut pick_media: Option<&'static str> = None;
-        let workspace = &mut self.motion_workspace;
-        ui.heading("Motion Studio");
-        ui.label("Éditeur natif · brouillon isolé par projectId · 53 séquences · médias conservés dans Desktop");
-        if ui
-            .button("Ouvrir les 123 templates vidéo Remotion >")
-            .clicked()
-        {
-            self.motion_template_workspace.active = true;
-            self.ensure_motion_template_draft_loaded();
-            return;
-        }
-        ui.label(format!(
-            "projectId : {} · draftId CapCut : {}",
-            if project_id.is_empty() {
-                "aucun"
-            } else {
-                project_id.as_str()
-            },
-            if draft_id.is_empty() {
-                "aucun"
-            } else {
-                draft_id.as_str()
-            }
-        ));
-        if project_id.is_empty() {
-            ui.colored_label(
-                crate::ui_theme::warning(ui),
-                "Sélectionnez un projet natif pour créer ou reprendre un brouillon Motion.",
-            );
-            return;
-        }
-        if let Some(error) = &workspace.error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = &workspace.notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
-        if let Some(path) = workspace.last_export_path.clone() {
-            ui.horizontal_wrapped(|ui| {
-                ui.small(format!("Dernier résultat : {}", path.display()));
-                if ui.button("Copier le JSON").clicked() {
-                    match std::fs::read_to_string(&path) {
-                        Ok(raw) if raw.len() <= 4 * 1024 * 1024 => { ui.ctx().copy_text(raw); workspace.notice = Some("JSON Motion copié dans le presse-papiers.".to_owned()); }
-                        Ok(_) => workspace.error = Some("Le JSON dépasse la limite de copie de 4 Mio; utilisez le fichier d’artefact.".to_owned()),
-                        Err(error) => workspace.error = Some(format!("Impossible de lire l’artefact Motion : {error}")),
-                    }
-                }
-                if ui.button("Ouvrir le dossier du résultat").clicked() {
-                    if let Some(parent) = path.parent() {
-                        if let Err(error) = Command::new("explorer.exe").arg(parent).spawn() { workspace.error = Some(format!("Impossible d’ouvrir le dossier du résultat : {error}")); }
-                    }
-                }
-            });
-        }
-        let Some(snapshot) = workspace.snapshot.as_mut() else {
-            ui.colored_label(
-                crate::ui_theme::error(ui),
-                "Le brouillon Motion n’a pas pu être chargé.",
-            );
-            return;
-        };
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Preset pro · Maison 5 s").clicked() {
-                let _ = snapshot.select("house-5s-pro");
-                snapshot.format = "9:16".to_owned();
-                snapshot.montage = vec!["house-5s-pro".to_owned()];
-                snapshot.active_view = "editor".to_owned();
-                persist = true;
-            }
-            if ui
-                .selectable_label(snapshot.active_view == "editor", "Éditeur de séquence")
-                .clicked()
-            {
-                snapshot.active_view = "editor".to_owned();
-                persist = true;
-            }
-            if ui
-                .selectable_label(
-                    snapshot.active_view == "montage",
-                    format!("Montage · {}", snapshot.montage.len()),
-                )
-                .clicked()
-            {
-                snapshot.active_view = "montage".to_owned();
-                persist = true;
-            }
-            egui::ComboBox::from_id_salt("motion-format")
-                .selected_text(&snapshot.format)
-                .show_ui(ui, |ui| {
-                    for format in &crate::motion::catalog().formats {
-                        if ui
-                            .selectable_value(&mut snapshot.format, format.clone(), format)
-                            .changed()
-                        {
-                            persist = true;
-                        }
-                    }
-                });
-            if ui.button("Importer une configuration").clicked() {
-                do_import = true;
-            }
-            if ui.button("Exporter la configuration").clicked() {
-                do_export = true;
-            }
-            if ui
-                .add_enabled(
-                    snapshot.validate(&project_id).is_ok(),
-                    egui::Button::new("Préparer un rendu WebM…"),
-                )
-                .clicked()
-            {
-                do_prepare_sequence_request = true;
-            }
-        });
-        if let Some(preflight) = workspace.preflight.as_ref() {
-            ui.group(|ui| {
-                ui.heading("Précontrôle du rendu WebM");
-                let scenes = preflight
-                    .get("scene_keys")
-                    .and_then(Value::as_array)
-                    .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" · "))
-                    .unwrap_or_else(|| "Séquences inconnues".to_owned());
-                ui.label(format!(
-                    "{} · {} × {} · {} fps · {:.2} s",
-                    scenes,
-                    preflight.get("width").and_then(Value::as_u64).unwrap_or(0),
-                    preflight.get("height").and_then(Value::as_u64).unwrap_or(0),
-                    preflight.get("fps").and_then(Value::as_u64).unwrap_or(0),
-                    preflight.get("duration_seconds").and_then(Value::as_f64).unwrap_or(0.0),
-                ));
-                if let Some(disk) = preflight.get("disk") {
-                    ui.small(format!(
-                        "Disque : {} Mio libres · estimation {} Mio",
-                        disk.get("available_mib").and_then(Value::as_u64).unwrap_or(0),
-                        disk.get("required_free_mib").and_then(Value::as_u64).unwrap_or(0),
-                    ));
-                }
-                if ui.button("Préparer le plan de rendu WebM…").clicked() {
-                    do_prepare_sequence_render = true;
-                }
-            });
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label("Rechercher une animation");
-            persist |= ui.text_edit_singleline(&mut workspace.search).changed();
-        });
-        let query = workspace.search.trim().to_lowercase();
-        let families: Vec<String> = crate::motion::catalog()
-            .sequences
-            .iter()
-            .map(|item| item.family.clone())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        egui::ScrollArea::horizontal()
-            .max_height(92.0)
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for family in &families {
-                        let mut header = false;
-                        for sequence in crate::motion::catalog()
-                            .sequences
-                            .iter()
-                            .filter(|item| item.family == *family)
-                        {
-                            if !query.is_empty()
-                                && !format!(
-                                    "{} {} {}",
-                                    sequence.title, sequence.family, sequence.description
-                                )
-                                .to_lowercase()
-                                .contains(&query)
-                            {
-                                continue;
-                            }
-                            if !header {
-                                ui.separator();
-                                ui.strong(family);
-                                header = true;
-                            }
-                            if ui
-                                .selectable_label(
-                                    snapshot.selected_key == sequence.key,
-                                    &sequence.title,
-                                )
-                                .clicked()
-                            {
-                                let _ = snapshot.select(&sequence.key);
-                                persist = true;
-                            }
-                        }
-                    }
-                });
-            });
-
-        if snapshot.active_view == "montage" {
-            ui.heading("Montage de séquences");
-            let montage_items = snapshot.montage.clone();
-            ui.horizontal_wrapped(|ui| {
-                for (index, key) in montage_items.iter().enumerate() {
-                    if let Some(sequence) = crate::motion::sequence(key) {
-                        let title = sequence.title.clone();
-                        let duration = snapshot
-                            .drafts
-                            .get(key)
-                            .map(|draft| draft.duration)
-                            .unwrap_or(sequence.duration);
-                        let item_label =
-                            format!("{:02} · {} · {:.1} s", index + 1, title, duration);
-                        let item_key = key.clone();
-                        ui.group(|ui| {
-                            if ui.button(item_label).clicked() {
-                                let _ = snapshot.select(&item_key);
-                                snapshot.active_view = "editor".to_owned();
-                                persist = true;
-                            }
-                            ui.horizontal(|ui| {
-                                if ui.add_enabled(index > 0, egui::Button::new("↑")).clicked() {
-                                    snapshot.montage.swap(index, index - 1);
-                                    persist = true;
-                                }
-                                if ui
-                                    .add_enabled(
-                                        index + 1 < snapshot.montage.len(),
-                                        egui::Button::new("↓"),
-                                    )
-                                    .clicked()
-                                {
-                                    snapshot.montage.swap(index, index + 1);
-                                    persist = true;
-                                }
-                                if ui
-                                    .add_enabled(
-                                        snapshot.montage.len() > 1,
-                                        egui::Button::new("Retirer"),
-                                    )
-                                    .clicked()
-                                {
-                                    snapshot.montage.remove(index);
-                                    persist = true;
-                                }
-                            });
-                        });
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button("Ajouter la séquence sélectionnée au montage")
-                    .clicked()
-                    && !snapshot.selected_key.is_empty()
-                    && snapshot.montage.len() < 100
-                {
-                    snapshot.montage.push(snapshot.selected_key.clone());
-                    persist = true;
-                }
-                ui.label(format!(
-                    "Durée totale : {:.1} s",
-                    snapshot
-                        .montage
-                        .iter()
-                        .map(|key| snapshot
-                            .drafts
-                            .get(key)
-                            .map(|draft| draft.duration)
-                            .or_else(|| crate::motion::sequence(key).map(|item| item.duration))
-                            .unwrap_or_default())
-                        .sum::<f32>()
-                ));
-            });
-        } else if let Some(sequence) = snapshot.selected_sequence().cloned() {
-            let selected_key = snapshot.selected_key.clone();
-            let snapshot_format = snapshot.format.clone();
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("+ Ajouter au montage").clicked() && snapshot.montage.len() < 100 {
-                    snapshot.montage.push(selected_key.clone());
-                    persist = true;
-                }
-                if ui.button("Lire / rejouer").clicked() {
-                    workspace.preview_progress = 0.0;
-                    workspace.playing_since = Some(Instant::now());
-                }
-                if workspace.playing_since.is_some() {
-                    if ui.button("Pause").clicked() {
-                        workspace.playing_since = None;
-                    }
-                } else if workspace.preview_progress < 1.0
-                    && workspace.preview_progress > 0.0
-                    && ui.button("Reprendre").clicked()
-                {
-                    let duration = snapshot
-                        .selected_draft()
-                        .map(|draft| draft.duration as f64)
-                        .unwrap_or(3.0)
-                        .max(0.1);
-                    workspace.playing_since = Instant::now().checked_sub(Duration::from_secs_f64(
-                        duration * workspace.preview_progress as f64,
-                    ));
-                }
-                ui.label(format!(
-                    "Scène : {} · {:.1} s",
-                    sequence.title,
-                    snapshot
-                        .selected_draft()
-                        .map(|draft| draft.duration)
-                        .unwrap_or(sequence.duration)
-                ));
-            });
-            if let Some(draft) = snapshot.selected_draft_mut() {
-                ui.group(|ui| {
-                    ui.heading("Aperçu animé natif");
-                    paint_motion_preview(ui, &sequence, draft, workspace.preview_progress);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(format!("Format {} · style {}/6 · mouvement {} · intensité {}%", snapshot_format, draft.style_variant, draft.animation_mode, draft.intensity));
-                        ui.label("Aperçu egui des textes, couleurs, format et timing; la composition spécialisée de chaque WebM reste à porter.");
-                    });
-                });
-                ui.columns(2, |columns| {
-                    columns[0].group(|ui| {
-                        ui.heading("Contenu et médias");
-                        for (key, label, multiline) in crate::motion::sequence_fields(&sequence.key)
-                        {
-                            let value = draft.values.entry(key.to_owned()).or_default();
-                            ui.label(label);
-                            if multiline {
-                                persist |= ui
-                                    .add_sized(
-                                        [ui.available_width(), 64.0],
-                                        egui::TextEdit::multiline(value),
-                                    )
-                                    .changed();
-                            } else {
-                                persist |= ui.text_edit_singleline(value).changed();
-                            }
-                        }
-                        if sequence.key == "house-5s-pro"
-                            && ui
-                                .button(format!(
-                                    "{} vidéo réelle (5 s)",
-                                    draft
-                                        .video
-                                        .as_ref()
-                                        .map(|asset| asset.name.as_str())
-                                        .unwrap_or("Choisir vidéo")
-                                ))
-                                .clicked()
-                        {
-                            pick_media = Some("video");
-                        }
-                        if matches!(
-                            sequence.key.as_str(),
-                            "house-5s-pro"
-                                | "image-markers"
-                                | "before-after"
-                                | "split-image-text"
-                                | "card-neon"
-                                | "card-soft"
-                        ) && ui
-                            .button(format!(
-                                "{}",
-                                draft
-                                    .image
-                                    .as_ref()
-                                    .map(|asset| format!("Image · {}", asset.name))
-                                    .unwrap_or_else(|| "Ajouter une image".to_owned())
-                            ))
-                            .clicked()
-                        {
-                            pick_media = Some("image");
-                        }
-                        if ui
-                            .button(format!(
-                                "{}",
-                                draft
-                                    .audio
-                                    .as_ref()
-                                    .map(|asset| format!("Audio · {}", asset.name))
-                                    .unwrap_or_else(|| "Ajouter une piste audio".to_owned())
-                            ))
-                            .clicked()
-                        {
-                            pick_media = Some("audio");
-                        }
-                    });
-                    columns[1].group(|ui| {
-                        ui.heading("Style et timing");
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label("Variante");
-                            for variant in 1..=6 {
-                                if ui
-                                    .selectable_value(
-                                        &mut draft.style_variant,
-                                        variant,
-                                        variant.to_string(),
-                                    )
-                                    .changed()
-                                {
-                                    persist = true;
-                                }
-                            }
-                        });
-                        egui::ComboBox::from_id_salt("motion-palette")
-                            .selected_text(
-                                &crate::motion::catalog().palettes[draft.palette_index].name,
-                            )
-                            .show_ui(ui, |ui| {
-                                for (index, palette) in
-                                    crate::motion::catalog().palettes.iter().enumerate()
-                                {
-                                    if ui
-                                        .selectable_value(
-                                            &mut draft.palette_index,
-                                            index,
-                                            &palette.name,
-                                        )
-                                        .changed()
-                                    {
-                                        draft.background_color = palette.background.clone();
-                                        draft.accent_color = palette.colors[0].clone();
-                                        draft.secondary_color = palette.colors[3].clone();
-                                        persist = true;
-                                    }
-                                }
-                            });
-                        egui::ComboBox::from_id_salt("motion-font")
-                            .selected_text(&draft.font)
-                            .show_ui(ui, |ui| {
-                                for font in &crate::motion::catalog().fonts {
-                                    if ui
-                                        .selectable_value(&mut draft.font, font.clone(), font)
-                                        .changed()
-                                    {
-                                        persist = true;
-                                    }
-                                }
-                            });
-                        egui::ComboBox::from_id_salt("motion-background-mode")
-                            .selected_text(&draft.background_mode)
-                            .show_ui(ui, |ui| {
-                                for mode in &crate::motion::catalog().background_modes {
-                                    if ui
-                                        .selectable_value(
-                                            &mut draft.background_mode,
-                                            mode.clone(),
-                                            mode,
-                                        )
-                                        .changed()
-                                    {
-                                        draft.transparent = mode == "transparent";
-                                        persist = true;
-                                    }
-                                }
-                            });
-                        egui::ComboBox::from_id_salt("motion-animation-mode")
-                            .selected_text(&draft.animation_mode)
-                            .show_ui(ui, |ui| {
-                                for mode in &crate::motion::catalog().animation_modes {
-                                    if ui
-                                        .selectable_value(
-                                            &mut draft.animation_mode,
-                                            mode.clone(),
-                                            mode,
-                                        )
-                                        .changed()
-                                    {
-                                        persist = true;
-                                    }
-                                }
-                            });
-                        ui.horizontal(|ui| {
-                            ui.label("Fond");
-                            let mut color = parse_hex_color(&draft.background_color)
-                                .unwrap_or(egui::Color32::BLACK);
-                            if ui.color_edit_button_srgba(&mut color).changed() {
-                                draft.background_color =
-                                    format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
-                                persist = true;
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Accent");
-                            let mut color = parse_hex_color(&draft.accent_color)
-                                .unwrap_or(egui::Color32::WHITE);
-                            if ui.color_edit_button_srgba(&mut color).changed() {
-                                draft.accent_color =
-                                    format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
-                                persist = true;
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Secondaire");
-                            let mut color = parse_hex_color(&draft.secondary_color)
-                                .unwrap_or(egui::Color32::WHITE);
-                            if ui.color_edit_button_srgba(&mut color).changed() {
-                                draft.secondary_color =
-                                    format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
-                                persist = true;
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Durée");
-                            persist |= ui
-                                .add(egui::Slider::new(&mut draft.duration, 1.0..=8.0).suffix(" s"))
-                                .changed();
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Intensité");
-                            persist |= ui
-                                .add(egui::Slider::new(&mut draft.intensity, 10..=100).suffix("%"))
-                                .changed();
-                        });
-                        persist |= ui
-                            .checkbox(&mut draft.transparent, "Exporter avec fond transparent")
-                            .changed();
-                        if draft.transparent {
-                            draft.background_mode = "transparent".to_owned();
-                        }
-                        if ui
-                            .button("Réinitialiser les réglages de cette scène")
-                            .clicked()
-                        {
-                            *draft = crate::motion::MotionSceneDraft::for_sequence(&sequence);
-                            persist = true;
-                        }
-                    });
-                });
-            }
-        } else {
-            ui.group(|ui| {
-                ui.heading("Aucune séquence active");
-                ui.label(
-                    "Recherchez dans la bibliothèque puis choisissez l’une des 53 animations.",
-                );
-            });
-        }
-        let pending_import_preview = workspace.pending_import.clone();
-        if let Some(snapshot) = pending_import_preview.as_ref() {
-            ui.separator();
-            ui.group(|ui| {
-                ui.heading("Aperçu de l’import");
-                ui.label(format!(
-                    "Projet {} · séquence {} · format {} · {} entrée(s) de montage",
-                    snapshot.project_id,
-                    snapshot
-                        .selected_sequence()
-                        .map(|item| item.title.as_str())
-                        .unwrap_or("aucune"),
-                    snapshot.format,
-                    snapshot.montage.len()
-                ));
-                ui.horizontal(|ui| {
-                    if ui
-                        .button("Confirmer et remplacer le brouillon courant")
-                        .clicked()
-                    {
-                        confirm_import = true;
-                    }
-                    if ui.button("Annuler").clicked() {
-                        cancel_import = true;
-                    }
-                });
-            });
-        }
-        if cancel_import {
-            workspace.pending_import = None;
-        }
-        let imported_snapshot = if confirm_import {
-            workspace.pending_import.take()
-        } else {
-            None
-        };
-        let _ = workspace;
-        if persist {
-            self.persist_motion_snapshot();
-        }
-        if do_import {
-            self.import_motion_configuration();
-        }
-        if do_export {
-            self.export_motion_configuration();
-        }
-        if do_prepare_sequence_request {
-            self.prepare_motion_sequence_request();
-        }
-        if do_prepare_sequence_render {
-            self.prepare_motion_sequence_render_action();
-        }
-        if let Some(imported) = imported_snapshot {
-            self.motion_workspace.snapshot = Some(imported);
-            self.persist_motion_snapshot();
-            self.motion_workspace.notice = Some(
-                "Configuration importée et sauvegardée dans SQLite pour ce projet.".to_owned(),
-            );
-        }
-        if let Some(kind) = pick_media {
-            self.import_motion_media(kind);
-        }
-        ui.separator();
-        ui.label("Les 53 séquences Motion disposent d’un précontrôle et d’un rendu WebM approuvé, avec validation du reçu et historique SQLite. Les 123 templates Remotion sont disponibles dans leur écran dédié; les commandes d’overlay restent accessibles ci-dessous.");
-        self.render_module_action_shortcuts(ui, "motion");
-    }
-
     fn capcut_module_screen(&mut self, ui: &mut egui::Ui) {
         self.load_capcut_preview_textures(ui.ctx());
         self.ensure_capcut_workspace_loaded();
@@ -31229,6 +28034,21 @@ impl TrackContentApp {
     }
 }
 
+#[cfg(test)]
+mod desktop_mode_tests {
+    use super::{Screen, TrackContentApp};
+
+    #[test]
+    fn native_mode_returns_to_the_last_native_screen_and_rejects_other_surfaces() {
+        assert!(TrackContentApp::is_native_mode_screen(Screen::Projects));
+        assert!(!TrackContentApp::is_native_mode_screen(Screen::Tools));
+        assert!(!TrackContentApp::is_native_mode_screen(Screen::Sites));
+        assert!(TrackContentApp::native_mode_destination(Screen::Projects) == Screen::Projects);
+        assert!(TrackContentApp::native_mode_destination(Screen::Tools) == Screen::Home);
+        assert!(TrackContentApp::native_mode_destination(Screen::Sites) == Screen::Home);
+    }
+}
+
 fn format_timestamp(timestamp_ms: i64) -> String {
     if timestamp_ms <= 0 {
         return "date inconnue".to_owned();
@@ -31864,6 +28684,34 @@ impl Drop for TrackContentApp {
 impl eframe::App for TrackContentApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         crate::ui_theme::configure(ctx, self.ui_density);
+        let screen_at_update_start = self.screen;
+        let mut tools_departure_authorized = false;
+        if let Some(ready) = self.tools_web_workspace.take_surface_change_result() {
+            if let Some(destination) = self.pending_screen_after_tools.take() {
+                if ready {
+                    self.screen = destination;
+                    tools_departure_authorized = true;
+                } else {
+                    self.screen = Screen::Tools;
+                }
+            }
+        }
+        if Self::is_native_mode_screen(self.screen) {
+            self.last_native_screen = self.screen;
+        }
+        if ctx.input(|input| input.viewport().close_requested())
+            && !self
+                .tools_web_workspace
+                .request_safe_close(&mut self.webview_host)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        if self.tools_web_workspace.take_close_ready() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if self.tools_web_workspace.needs_polling() || self.pending_screen_after_tools.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
         if self.artifact_video_preview_name.is_some()
             && self.artifact_video_preview_project_id != self.project_id
         {
@@ -31880,6 +28728,7 @@ impl eframe::App for TrackContentApp {
             self.artifact_image_preview_tool_id.clear();
         }
         self.poll_artifact_jobs(ctx);
+        self.terminal_workspace.poll(ctx);
         self.poll_worker();
         self.poll_script_bridge();
         self.poll_voice_comparison(ctx);
@@ -31917,10 +28766,20 @@ impl eframe::App for TrackContentApp {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
         self.ensure_primary_tab_open(self.screen);
-        self.menu_bar(ctx);
-        self.tab_bar(ctx);
-        self.navigation_rail(ctx);
-        self.sidebar(ctx);
+        if !self.terminal_workspace.has_focus()
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::J))
+        {
+            self.terminal_workspace.toggle(ctx);
+        }
+        tools_departure_authorized |= self.menu_bar(ctx);
+        if self.tools_web_workspace.needs_polling() || self.pending_screen_after_tools.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        if self.screen != Screen::Tools {
+            self.tab_bar(ctx);
+            self.navigation_rail(ctx);
+            self.sidebar(ctx);
+        }
         if self.artifact_jobs.busy() || self.artifact_job_status.is_some() {
             egui::TopBottomPanel::top("artifact-access-status").show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -31994,46 +28853,97 @@ impl eframe::App for TrackContentApp {
                 }
             });
         }
+        self.terminal_workspace.show(ctx);
         let mut sites_browser_rect = None;
-        egui::CentralPanel::default().show(ctx, |ui| match self.screen {
-            Screen::Home => {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.home_screen(ui));
+        let mut tools_browser_rect = None;
+        let workspace_frame = if self.screen == Screen::Tools {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(241, 245, 249))
+                .inner_margin(egui::Margin::symmetric(16, 13))
+        } else {
+            egui::Frame::central_panel(&ctx.style())
+        };
+        egui::CentralPanel::default()
+            .frame(workspace_frame)
+            .show(ctx, |ui| match self.screen {
+                Screen::Home => {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.home_screen(ui));
+                }
+                Screen::Settings => self.settings_screen(ui),
+                Screen::Tools => {
+                    tools_browser_rect = self.tools_web_workspace.ui(ui, &mut self.webview_host);
+                }
+                Screen::Sites => {
+                    sites_browser_rect =
+                        self.sites_workspace
+                            .ui(ui, &self.project_id, &mut self.webview_host);
+                }
+                Screen::Projects => {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.projects_screen(ui));
+                }
+                Screen::Production => {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.production_screen(ui));
+                }
+                Screen::History => self.history_screen(ui),
+                Screen::Module => {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.module_screen(ui));
+                }
+                Screen::Reference => {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.reference_screen(ui));
+                }
+                Screen::Import => {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.import_screen(ui));
+                }
+            });
+        if screen_at_update_start == Screen::Tools && self.screen != Screen::Tools {
+            if tools_departure_authorized {
+                // The pending destination was applied only after a positive Tools lifecycle receipt.
+            } else if self.pending_screen_after_tools.is_some() {
+                self.screen = Screen::Tools;
+            } else if self
+                .tools_web_workspace
+                .request_prepare_hide(&mut self.webview_host)
+            {
+                // The departure is safe immediately when no Tools view exists.
+            } else {
+                self.pending_screen_after_tools = Some(self.screen);
+                self.screen = Screen::Tools;
             }
-            Screen::Settings => self.settings_screen(ui),
-            Screen::Sites => {
-                sites_browser_rect = self.sites_workspace.ui(ui, &self.project_id);
-            }
-            Screen::Projects => {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.projects_screen(ui));
-            }
-            Screen::Production => {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.production_screen(ui));
-            }
-            Screen::History => self.history_screen(ui),
-            Screen::Module => {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.module_screen(ui));
-            }
-            Screen::Reference => {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.reference_screen(ui));
-            }
-            Screen::Import => {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.import_screen(ui));
-            }
-        });
-        self.sites_workspace
-            .sync_browser(frame, self.screen == Screen::Sites, sites_browser_rect);
+        }
+        if self.tools_web_workspace.needs_polling() || self.pending_screen_after_tools.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        if self.screen == Screen::Sites {
+            self.tools_web_workspace
+                .sync_browser(frame, false, None, &mut self.webview_host);
+            self.sites_workspace.sync_browser(
+                frame,
+                true,
+                sites_browser_rect,
+                &mut self.webview_host,
+            );
+        } else {
+            self.sites_workspace
+                .sync_browser(frame, false, None, &mut self.webview_host);
+            self.tools_web_workspace.sync_browser(
+                frame,
+                self.screen == Screen::Tools,
+                tools_browser_rect,
+                &mut self.webview_host,
+            );
+        }
         let audio_workspace_open = self.screen == Screen::Module
             && self.selected_tool_id == "audio"
             && self.module_action_id == "audacity.run-files"
@@ -32065,74 +28975,6 @@ impl eframe::App for TrackContentApp {
         {
             self.close_voice_comparison();
         }
-    }
-}
-
-#[cfg(test)]
-mod dossier_user_draft_transition_tests {
-    use super::TrackContentApp;
-    use std::collections::HashMap;
-
-    #[test]
-    fn switching_dossiers_keeps_each_users_draft() {
-        let mut drafts = HashMap::new();
-        let second = TrackContentApp::transition_dossier_user_draft(
-            &mut drafts,
-            "00000001",
-            "remarque locale du premier dossier",
-            "00000002",
-            "texte enregistré du second dossier",
-            false,
-        );
-        assert_eq!(second, "texte enregistré du second dossier");
-
-        let first = TrackContentApp::transition_dossier_user_draft(
-            &mut drafts,
-            "00000002",
-            "brouillon du second dossier",
-            "00000001",
-            "texte enregistré du premier dossier",
-            false,
-        );
-        assert_eq!(first, "remarque locale du premier dossier");
-        assert_eq!(
-            drafts.get("00000002").unwrap(),
-            "brouillon du second dossier"
-        );
-    }
-
-    #[test]
-    fn reloading_requires_confirmation_only_for_changed_text() {
-        assert!(!TrackContentApp::dossier_user_draft_is_dirty(
-            "même texte",
-            "même texte"
-        ));
-        assert!(TrackContentApp::dossier_user_draft_is_dirty(
-            "saisie locale",
-            "version enregistrée"
-        ));
-    }
-
-    #[test]
-    fn confirmed_reload_replaces_only_the_target_dossier_draft() {
-        let mut drafts = HashMap::from([
-            ("00000001".to_owned(), "brouillon à abandonner".to_owned()),
-            ("00000002".to_owned(), "autre brouillon conservé".to_owned()),
-        ]);
-        let reloaded = TrackContentApp::transition_dossier_user_draft(
-            &mut drafts,
-            "00000001",
-            "brouillon à abandonner",
-            "00000001",
-            "version enregistrée fraîche",
-            true,
-        );
-        assert_eq!(reloaded, "version enregistrée fraîche");
-        assert_eq!(
-            drafts.get("00000001").unwrap(),
-            "version enregistrée fraîche"
-        );
-        assert_eq!(drafts.get("00000002").unwrap(), "autre brouillon conservé");
     }
 }
 

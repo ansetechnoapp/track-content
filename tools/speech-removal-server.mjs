@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 
 import { existsSync } from "node:fs";
-import { appendFile, copyFile, cp, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
-import { Readable, Transform, Writable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import ffmpegStatic from "ffmpeg-static";
 import { runLocalCommand } from "./local-process.mjs";
@@ -2087,9 +2087,11 @@ async function serveCapcutAnalysisSessionSource(sessionId, request) {
 async function capcutCapturesMediaList(draftId) {
   const project = await capcutProjectByDraftId(draftId);
   const materials = Array.isArray(project.materials) ? project.materials : [];
-  const media = materials
-    .filter((material) => String(material?.path || "") && VIDEO_FILE_EXTENSIONS.test(String(material?.path || "")))
-    .map((material) => ({
+  const media = await Promise.all(materials
+    .filter((material) => String(material?.mediaId || "")
+      && String(material?.path || "")
+      && VIDEO_FILE_EXTENSIONS.test(String(material.path || "")))
+    .map(async (material) => ({
       mediaId: String(material.mediaId || ""),
       path: String(material.path || ""),
       fileName: String(material.fileName || material.name || "Média sans nom"),
@@ -2101,9 +2103,8 @@ async function capcutCapturesMediaList(draftId) {
       occurrenceCount: Number(material.occurrenceCount) || 0,
       trackIndexes: Array.isArray(material.trackIndexes) ? material.trackIndexes.map(Number) : [],
       occurrences: Array.isArray(material.occurrences) ? material.occurrences : [],
-      sourceEncoding: capcutSourceEncoding(String(material.path || "")),
-    }))
-    .filter((material) => material.mediaId);
+      sourceEncoding: await capcutSourceEncodingChecked(String(material.path || "")),
+    })));
   return Response.json({ draftId: project.draftId, name: project.name, media, checkedAt: new Date().toISOString() });
 }
 

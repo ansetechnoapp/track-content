@@ -5,6 +5,7 @@ import type { CapCutDraftLink } from "../domain/content-production";
 import { COMPILATION_TEMPLATES, clampCompilationTemplate, type CompilationTemplate } from "../domain/compilation";
 import type { StudioRoute } from "../features/studio/studio-session";
 import { failureMessage } from "../features/production/failure-message";
+import { readableErrorMessage } from "../domain/errors";
 import { createToolRun } from "../domain/tools-workspace";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { compilationTemplatesChanged } from "../store/preferences-slice";
@@ -16,6 +17,7 @@ import {
   useCreateToolsArtifactMutation,
   type FrameAnimationMedia,
 } from "../store/api";
+import ToolsQueryError from "./tools-query-error";
 
 type Props = {
   embedded?: boolean;
@@ -52,23 +54,39 @@ export default function CapCutCompilationBuilder({
   const [duration, setDuration] = useState(30);
   const [outputTitle, setOutputTitle] = useState(studioProjectTitle || "Compilation rapide");
   const [jobId, setJobId] = useState("");
+  const [jobContextKey, setJobContextKey] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const runRef = useRef<ReturnType<typeof createToolRun> | null>(null);
   const artifactedJobId = useRef("");
 
   const activeDraftId = lockedDraftId || linkedDraftId;
-  const { data: report, error: reportError, isFetching: reportLoading, refetch: refetchReport } = useCapcutFrameAnimationProjectQuery(activeDraftId, { skip: !activeDraftId });
-  const { data: job } = useCompilationJobQuery(jobId, { skip: !jobId, pollingInterval: jobId ? 1600 : 0 });
+  const {
+    currentData: report,
+    error: reportError,
+    isError: reportIsError,
+    isFetching: reportLoading,
+    refetch: refetchReport,
+  } = useCapcutFrameAnimationProjectQuery(activeDraftId, { skip: !activeDraftId });
+  const {
+    currentData: job,
+    error: jobError,
+    isError: jobIsError,
+    isFetching: jobFetching,
+    refetch: refetchJob,
+  } = useCompilationJobQuery(jobId, { skip: !jobId, pollingInterval: jobId ? 1600 : 0 });
   const [createCompilation, createCompilationState] = useCreateCompilationJobMutation();
-  const [createArtifact] = useCreateToolsArtifactMutation();
+  const [createArtifact, createArtifactState] = useCreateToolsArtifactMutation();
 
   const templates = useMemo(() => [...COMPILATION_TEMPLATES, ...storedTemplates], [storedTemplates]);
   const template = customTemplate || templates.find((item) => item.id === templateId) || COMPILATION_TEMPLATES[0];
   const availableMedia = useMemo(() => (report?.media || []).filter(usableMedia), [report?.media]);
   const selectedMedia = useMemo(() => availableMedia.filter((media) => mediaIds.includes(media.mediaId)), [availableMedia, mediaIds]);
-  const reportFailure = reportError ? failureMessage(reportError, "La lecture du projet CapCut a échoué.") : "";
-  const jobBusy = createCompilationState.isLoading || Boolean(jobId && (!job || job.status === "queued" || job.status === "running"));
+  const reportFailure = reportIsError ? readableErrorMessage(reportError, "La lecture du projet CapCut a échoué.") : "";
+  const jobMatchesCurrentContext = jobContextKey === `${studioProjectId}:${activeDraftId}`;
+  const jobStatusUnknown = Boolean(jobId && (jobIsError || !job));
+  const jobBusy = createCompilationState.isLoading || createArtifactState.isLoading || jobStatusUnknown
+    || job?.status === "queued" || job?.status === "running";
 
   useEffect(() => {
     if (!report) return;
@@ -89,21 +107,24 @@ export default function CapCutCompilationBuilder({
     if (job.status === "completed") {
       return;
     } else if (job.status === "failed") {
-      dispatch(toolRunUpserted({ ...runRef.current, status: "failed", error: job.error || "La compilation a échoué.", updatedAt: new Date().toISOString() }));
+      const operation = runRef.current;
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: job.error || "La compilation a échoué.", updatedAt: new Date().toISOString() }));
       runRef.current = null;
-      // Do not leave the previous preparation message beside the failure.
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- This mirrors the external RTK Query job failure.
-      setNotice("");
-      setError(job.error || "La compilation a échoué.");
+      if (operation.projectId === studioProjectId && operation.draftId === activeDraftId) {
+        // Replace the preparation notice with the terminal job failure.
+        setNotice("");
+        setError(job.error || "La compilation a échoué.");
+      }
     }
-  }, [dispatch, job]);
+  }, [activeDraftId, dispatch, job, studioProjectId]);
 
   useEffect(() => {
     if (job?.status !== "completed" || artifactedJobId.current === job.jobId || !studioProjectId) return;
     artifactedJobId.current = job.jobId;
     const operation = runRef.current;
+    const operationMatchesContext = operation?.projectId === studioProjectId && operation?.draftId === activeDraftId;
     void createArtifact({
-      projectId: studioProjectId,
+      projectId: operation?.projectId || studioProjectId,
       toolId: "compilation",
       name: job.fileName,
       kind: "json",
@@ -113,16 +134,20 @@ export default function CapCutCompilationBuilder({
     }).unwrap().then((artifact) => {
       if (operation) dispatch(toolRunUpserted(updateRun(operation, "completed", { phase: job.phase, progress: 1, jobId: job.jobId, duration: job.duration, segments: job.segments.length, persisted: true, artifactId: artifact.artifactId })));
       if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
-      setError("");
-      setNotice("Compilation prête et enregistrée. Ouvre la copie CapCut pour vérifier le montage.");
+      if (operationMatchesContext) {
+        setError("");
+        setNotice("Compilation prête et enregistrée. Ouvre la copie CapCut pour vérifier le montage.");
+      }
     }).catch((cause) => {
       const message = `Copie CapCut prête, mais résultat non enregistré : ${failureMessage(cause, "échec de persistance")}`;
       if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { ...(operation.proof || {}), phase: job.phase, progress: 1, jobId: job.jobId, persisted: false }, updatedAt: new Date().toISOString() }));
       if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
-      setError(message);
-      setNotice("");
+      if (operationMatchesContext) {
+        setError(message);
+        setNotice("");
+      }
     });
-  }, [createArtifact, dispatch, job, report?.name, studioProjectId]);
+  }, [activeDraftId, createArtifact, dispatch, job, report?.name, studioProjectId]);
 
   function chooseTemplate(next: CompilationTemplate) {
     setTemplateId(next.id);
@@ -152,8 +177,16 @@ export default function CapCutCompilationBuilder({
       setError(reportFailure || "Attends la fin de la lecture du projet CapCut.");
       return;
     }
+    if (!report) {
+      setError("Le rapport du projet CapCut n’est pas disponible. Actualise la lecture avant de compiler.");
+      return;
+    }
     if (!activeDraftId || !selectedMedia.length) {
       setError("Sélectionne au moins une vidéo.");
+      return;
+    }
+    if (!studioProjectId.trim()) {
+      setError("Sélectionne un projet Studio actif avant de créer une compilation.");
       return;
     }
     const run = createToolRun("compilation", { projectId: studioProjectId, draftId: activeDraftId }, selectedMedia.map((media) => media.mediaId), { template: template.id, duration, mediaCount: selectedMedia.length });
@@ -162,6 +195,7 @@ export default function CapCutCompilationBuilder({
     setError("");
     setNotice("La compilation se prépare automatiquement…");
     setJobId("");
+    setJobContextKey(`${studioProjectId}:${activeDraftId}`);
     try {
       const created = await createCompilation({ projectId: studioProjectId, draftId: activeDraftId, mediaIds: selectedMedia.map((media) => media.mediaId), duration, outputTitle, template }).unwrap();
       setJobId(created.jobId);
@@ -207,9 +241,10 @@ export default function CapCutCompilationBuilder({
             <button type="button" className="tools-dashboard-quiet-button" onClick={() => setMediaIds(availableMedia.map((media) => media.mediaId))} disabled={jobBusy}>Tout sélectionner</button>
             <button type="button" className="tools-dashboard-quiet-button" onClick={() => setMediaIds([])} disabled={jobBusy}>Vider</button>
           </div>
-          {reportLoading ? <p className="frame-animation-progress">Lecture automatique du projet CapCut…</p> : null}
-          {reportFailure ? <p className="frame-animation-error" role="alert">{reportFailure} Utilise « Actualiser » pour réessayer.</p> : null}
-          {!reportLoading && !reportFailure && !availableMedia.length ? <p className="frame-animation-warning">Aucune vidéo exploitable n’a été trouvée dans ce projet.</p> : null}
+          {reportIsError ? <ToolsQueryError title="Lecture du projet CapCut impossible" message={reportFailure} isRetrying={reportLoading} onRetry={() => void refetchReport()} /> : null}
+          {reportLoading && !report ? <p className="frame-animation-progress" role="status">Lecture automatique du projet CapCut…</p> : null}
+          {!reportLoading && !reportIsError && !report ? <p className="frame-animation-warning" role="status">Aucun rapport disponible pour ce projet. Actualise la lecture avant de compiler.</p> : null}
+          {report && !availableMedia.length ? <p className="frame-animation-warning">Aucune vidéo exploitable n’a été trouvée dans ce projet.</p> : null}
           <div className="frame-animation-media-list compilation-media-list">
             {availableMedia.map((media) => <article className={`frame-animation-media-card ${mediaIds.includes(media.mediaId) ? "is-selected" : ""}`} key={media.mediaId}>
               <div className="frame-animation-media-label"><input id={`compilation-media-${media.mediaId}`} type="checkbox" aria-label={`Sélectionner ${media.name}`} checked={mediaIds.includes(media.mediaId)} onChange={() => toggleMedia(media)} disabled={jobBusy} /><span><strong>{media.name}</strong><small>{displayDuration(media.duration)} · {media.width}×{media.height} · {media.occurrenceCount} portion(s)</small></span></div>
@@ -224,10 +259,12 @@ export default function CapCutCompilationBuilder({
             <label><span>Nom de la copie CapCut</span><input value={outputTitle} onChange={(event) => setOutputTitle(event.target.value)} disabled={jobBusy} /></label>
           </div>
           <div className="frame-animation-summary"><strong>{selectedMedia.length} sources · {duration} s demandées</strong><span>Timeline CapCut · rythme automatique · copie protégée</span></div>
-          <div className="frame-animation-actions"><button type="button" className="studio-primary-button" onClick={() => void compile()} disabled={jobBusy || reportLoading || Boolean(reportFailure) || !selectedMedia.length}>{jobBusy ? "Compilation…" : "Créer la compilation"}</button>{notice ? <span className="frame-animation-notice">{notice}</span> : null}</div>
+          <div className="frame-animation-actions"><button type="button" className="studio-primary-button" onClick={() => void compile()} disabled={jobBusy || reportLoading || reportIsError || !report || !selectedMedia.length}>{jobBusy ? "Compilation…" : "Créer la compilation"}</button>{notice ? <span className="frame-animation-notice">{notice}</span> : null}</div>
           {error ? <p className="frame-animation-error" role="alert">{error}</p> : null}
-          {job?.status === "queued" || job?.status === "running" ? <p className="frame-animation-progress">{job.phase} · {Math.round(job.progress * 100)} %</p> : null}
-          {job?.status === "completed" ? <div className="frame-animation-video-review"><div><strong>Copie CapCut prête · {displayDuration(job.duration)}</strong><span>{job.segments.length} plans assemblés avec « {job.template.name} ».</span><span>{job.copy?.name || "Copie CapCut"} · {job.copy?.draftId || "identifiant indisponible"}</span><small>Le plan détaillé est disponible dans « Derniers résultats ».</small></div></div> : null}
+          {jobId && jobIsError ? <ToolsQueryError title="Lecture de la compilation impossible" message={readableErrorMessage(jobError, "Le statut du job n’a pas pu être chargé. Réessaie avant de démarrer une autre compilation.")} isRetrying={jobFetching} onRetry={() => void refetchJob()} /> : null}
+          {jobId && !jobMatchesCurrentContext && jobBusy ? <p className="frame-animation-progress" role="status">Une compilation liée à un autre contexte est toujours en cours de suivi.</p> : null}
+          {jobMatchesCurrentContext && (job?.status === "queued" || job?.status === "running") ? <p className="frame-animation-progress" role="status">{job.phase} · {Math.round(job.progress * 100)} %</p> : null}
+          {jobMatchesCurrentContext && job?.status === "completed" ? <div className="frame-animation-video-review"><div><strong>Copie CapCut prête · {displayDuration(job.duration)}</strong><span>{job.segments.length} plans assemblés avec « {job.template.name} ».</span><span>{job.copy?.name || "Copie CapCut"} · {job.copy?.draftId || "identifiant indisponible"}</span><small>Le plan détaillé est disponible dans « Derniers résultats ».</small></div></div> : null}
         </section>
       </>}
     </section>

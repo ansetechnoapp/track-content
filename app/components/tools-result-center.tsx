@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { readableErrorMessage } from "../domain/errors";
 import type { ToolArtifact } from "../domain/tools-workspace";
 import { useToolsArtifactsQuery } from "../store/api";
+import ToolsQueryError from "./tools-query-error";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -58,10 +60,17 @@ function previewData(artifact: ToolArtifact): { image?: string; text?: string; v
   return dataUrl.startsWith("data:image/") ? { image: dataUrl } : {};
 }
 
-export default function ToolsResultCenter({ projectId = "" }: { projectId?: string }) {
-  const { data: artifacts = [], isFetching, refetch } = useToolsArtifactsQuery({ projectId });
+export default function ToolsResultCenter({ projectId }: { projectId: string }) {
+  const {
+    currentData: artifacts,
+    error,
+    isError,
+    isFetching,
+    isLoading,
+    refetch,
+  } = useToolsArtifactsQuery({ projectId });
   const [copiedId, setCopiedId] = useState("");
-  const visibleArtifacts = useMemo(() => artifacts.slice(0, 8), [artifacts]);
+  const visibleArtifacts = useMemo(() => (artifacts || []).slice(0, 8), [artifacts]);
 
   async function copyPrompt(artifact: ToolArtifact) {
     if (!artifact.prompt) return;
@@ -83,6 +92,14 @@ export default function ToolsResultCenter({ projectId = "" }: { projectId?: stri
         </div>
         <button type="button" className="tools-dashboard-quiet-button" onClick={() => void refetch()} disabled={isFetching}>Actualiser</button>
       </div>
+      {isError ? <ToolsQueryError
+        title={artifacts ? "Actualisation impossible" : "Registre des résultats indisponible"}
+        message={artifacts
+          ? `Les résultats précédemment chargés restent affichés. ${readableErrorMessage(error, "Le registre local n’a pas répondu.")}`
+          : readableErrorMessage(error, "Le registre local des résultats est indisponible.")}
+        isRetrying={isFetching}
+        onRetry={() => void refetch()}
+      /> : null}
       {visibleArtifacts.length ? (
         <div className="tools-result-list">
           {visibleArtifacts.map((artifact) => {
@@ -112,12 +129,19 @@ export default function ToolsResultCenter({ projectId = "" }: { projectId?: stri
           })}
         </div>
       ) : (
-        <div className="tools-result-empty">
-          <strong>Aucun résultat enregistré</strong>
-          <span>Chaque outil peut être utilisé seul. Ses résultats apparaîtront ici après la première opération.</span>
-        </div>
+        artifacts !== undefined ? (
+          <div className="tools-result-empty" role="status">
+            <strong>Aucun résultat enregistré</strong>
+            <span>Chaque outil peut être utilisé seul. Ses résultats apparaîtront ici après la première opération.</span>
+          </div>
+        ) : isError ? null : (
+          <div className="tools-result-empty" role="status">
+            <strong>{isLoading || isFetching ? "Chargement des résultats" : "Résultats en attente"}</strong>
+            <span>Les résultats du projet actif apparaîtront ici après la lecture du registre local.</span>
+          </div>
+        )
       )}
-      {artifacts.length > visibleArtifacts.length ? <p className="tools-result-more">+ {artifacts.length - visibleArtifacts.length} autres résultats dans ce dossier.</p> : null}
+      {(artifacts?.length || 0) > visibleArtifacts.length ? <p className="tools-result-more">+ {(artifacts?.length || 0) - visibleArtifacts.length} autres résultats dans ce dossier.</p> : null}
     </section>
   );
 }

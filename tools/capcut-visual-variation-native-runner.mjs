@@ -409,13 +409,6 @@ function watcherReceipt(action, context, watcher, service, extra = {}) {
   };
 }
 
-function ensureWatcherContextMatches(context, watcher) {
-  if (!watcher) return;
-  if (watcher.draftId !== context.draftId || watcher.projectTitle !== context.title) {
-    throw new Error("Le watcher visuel enregistré ne correspond plus au draftId et au titre exacts liés au projet Desktop.");
-  }
-}
-
 function listEnabledWatchersAt(dataRoot) {
   const database = new DatabaseSync(path.join(dataRoot, "track-content.db"), { readOnly: true });
   try {
@@ -693,13 +686,6 @@ function sanitizedMirrorResult(result) {
     mirror: result.mirror,
     audit: result.audit,
   };
-}
-
-function requireWatcherRow(dataRoot, context) {
-  const watcher = readVisualVariationWatcherAt(dataRoot, context.projectId);
-  if (!watcher) throw new Error("Aucun watcher visuel n’est configuré pour le projet Desktop actif.");
-  ensureWatcherContextMatches(context, watcher);
-  return watcher;
 }
 
 function recordWatcherOperationStartAt(dataRoot, watcher, expectedFingerprint) {
@@ -1111,7 +1097,6 @@ export async function runVisualVariation(argv, env = process.env) {
       });
     }
 
-    const approval = desktopApproval(env, "capcut.visual-variation-watch-start", context.projectId);
     if (!mediaIds.length) throw new Error("Sélectionne explicitement au moins une vidéo visible avant de démarrer la surveillance.");
     const report = await inspectVisualVariationProject(context.draftId);
     if (report.draftId !== context.draftId || report.name !== context.title) {

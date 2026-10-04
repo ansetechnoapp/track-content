@@ -168,7 +168,7 @@ export const appApi = createApi({
     }),
     capcutProjects: builder.query<CapCutInventory, void>({
       query: () => ({
-        url: "http://127.0.0.1:8789/api/capcut/control/projects",
+        url: "api/capcut/control/projects",
         cache: "no-store",
       }),
       transformResponse: (payload: CapCutInventoryResponse): CapCutInventory => ({
@@ -267,7 +267,7 @@ export const appApi = createApi({
     }),
     capcutReuseReport: builder.query<CapCutReuseReport, string>({
       query: (draftId) => ({
-        url: `http://127.0.0.1:8789/api/capcut/reuse/projects/${encodeURIComponent(draftId)}/report`,
+        url: `api/capcut/reuse/projects/${encodeURIComponent(draftId)}/report`,
         cache: "no-store",
       }),
       transformResponse: (payload: { report: CapCutReuseReport }) => payload.report,
@@ -278,7 +278,12 @@ export const appApi = createApi({
         url: "api/tools/artifacts?projectId=" + encodeURIComponent(projectId),
         cache: "no-store",
       }),
-      transformResponse: (payload: { artifacts?: ToolArtifact[] }) => Array.isArray(payload.artifacts) ? payload.artifacts : [],
+      transformResponse: (payload: { artifacts?: unknown }) => {
+        if (!Array.isArray(payload?.artifacts)) {
+          throw new Error("Le registre local des résultats a renvoyé un format inattendu.");
+        }
+        return payload.artifacts as ToolArtifact[];
+      },
       providesTags: (result, _error, arg) => result
         ? [
             ...result.map((artifact) => ({ type: "ToolsArtifacts" as const, id: artifact.artifactId })),
@@ -464,7 +469,7 @@ export const appApi = createApi({
     }),
     capcutCaptionConversionPreflight: builder.query<CapCutCaptionConversionPreflight, string>({
       query: (draftId) => ({
-        url: `http://127.0.0.1:8789/api/capcut/caption-conversion/projects/${encodeURIComponent(draftId)}/preflight`,
+        url: `api/capcut/caption-conversion/projects/${encodeURIComponent(draftId)}/preflight`,
         cache: "no-store",
       }),
       transformResponse: (payload: { preflight: CapCutCaptionConversionPreflight }) => payload.preflight,
@@ -472,7 +477,7 @@ export const appApi = createApi({
     }),
     convertCapcutCaptions: builder.mutation<CapCutCaptionConversionResult, { draftId: string; operationId?: string }>({
       query: ({ draftId, ...body }) => ({
-        url: `http://127.0.0.1:8789/api/capcut/caption-conversion/projects/${encodeURIComponent(draftId)}/apply`,
+        url: `api/capcut/caption-conversion/projects/${encodeURIComponent(draftId)}/apply`,
         method: "POST",
         body,
         headers: { "Content-Type": "application/json" },
@@ -556,14 +561,14 @@ export const appApi = createApi({
       query: ({ projectId }) => ({ url: `api/audio-pipeline/status?projectId=${encodeURIComponent(projectId)}`, cache: "no-store" }),
       providesTags: (_result, _error, arg) => [{ type: "ToolsHealth" as const, id: `audio-pipeline-${arg.projectId}` }],
     }),
-    approveAudioPipelineRun: builder.mutation<{ run: AudioPipelineRun }, { runId: string; variantProfile: string | null; audioApproved: boolean; transcriptionApproved: boolean }>({
-      query: ({ runId, ...body }) => ({
+    approveAudioPipelineRun: builder.mutation<{ run: AudioPipelineRun }, { projectId: string; runId: string; variantProfile: string | null; audioApproved: boolean; transcriptionApproved: boolean }>({
+      query: ({ runId, variantProfile, audioApproved, transcriptionApproved }) => ({
         url: `api/audio-pipeline/runs/${encodeURIComponent(runId)}/approve`,
         method: "POST",
-        body,
+        body: { variantProfile, audioApproved, transcriptionApproved },
         headers: { "Content-Type": "application/json" },
       }),
-      invalidatesTags: () => [{ type: "ToolsHealth" as const, id: "audio-pipeline-pending" }],
+      invalidatesTags: (_result, _error, arg) => [{ type: "ToolsHealth" as const, id: `audio-pipeline-${arg.projectId}` }],
     }),
     applyAudioPipelineRunToCapcut: builder.mutation<{ result: AudacityCapcutApplyResult }, { runId: string; projectId: string; title: string; draftId: string; variantProfile: string }>({
       query: ({ runId, ...body }) => ({
@@ -572,6 +577,7 @@ export const appApi = createApi({
         body,
         headers: { "Content-Type": "application/json" },
       }),
+      invalidatesTags: (_result, _error, arg) => [{ type: "ToolsHealth" as const, id: `audio-pipeline-${arg.projectId}` }],
     }),
   }),
 });
@@ -619,6 +625,7 @@ export const {
   useCreateHyperFramesRenderMutation,
   useHyperFramesRenderQuery,
   useCapcutVisualVariationProjectQuery,
+  useLazyCapcutVisualVariationProjectQuery,
   useVisualVariationWatcherQuery,
   useConfigureVisualVariationWatcherMutation,
   useAcknowledgeVisualVariationWatcherMutation,

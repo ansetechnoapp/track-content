@@ -884,8 +884,8 @@ export default function CapCutSpeechStudio({
     }
   }
 
-  async function persistProjectState(changes: Record<string, unknown>) {
-    if (!projectId) return;
+  async function persistProjectState(changes: Record<string, unknown>): Promise<boolean> {
+    if (!projectId) return false;
     const targetProjectId = projectId;
     const revision = stateRevisionRef.current + 1;
     stateRevisionRef.current = revision;
@@ -897,11 +897,14 @@ export default function CapCutSpeechStudio({
       });
       const payload = await response.json().catch(() => null) as { project?: CapCutLibraryProject; state?: CapCutSpeechStateResponse["state"]; error?: string } | null;
       if (!response.ok || !payload?.project || !payload.state) throw new Error(payload?.error || "Les réglages du projet n’ont pas été sauvegardés.");
-      if (targetProjectId !== projectId || revision !== stateRevisionRef.current) return;
+      if (targetProjectId !== projectId || revision !== stateRevisionRef.current) return false;
       setActiveProject(hydrateProject(payload.project, payload.state));
       await refreshCapcutProjects();
+      return true;
     } catch (reason) {
+      if (targetProjectId !== projectId || revision !== stateRevisionRef.current) return false;
       setError(reason instanceof Error ? reason.message : "Les réglages du projet n’ont pas été sauvegardés.");
+      return false;
     }
   }
 
@@ -911,6 +914,8 @@ export default function CapCutSpeechStudio({
       setError("Cette vidéo n’appartient pas au projet CapCut sélectionné.");
       return;
     }
+    setError(null);
+    setMessage(null);
     setSelectedMediaId(mediaId);
     setExpandedMediaId(mediaId);
     setAnalysis(null);
@@ -920,8 +925,8 @@ export default function CapCutSpeechStudio({
     setCapcutAutomationResult(null);
     setSourceVideoError(false);
     onNavigate?.({ capcutDraftId: projectId, capcutMediaId: mediaId }, true);
-    await persistProjectState({ sourceMediaId: mediaId, analysis: null, editableSegments: [], reviewApproved: false, reviewFingerprint: null, capcutLastPreflight: null, capcutLastRun: null });
-    setMessage(`Média sélectionné : ${selected.fileName || selected.name}. L’analyse précédente a été invalidée.`);
+    const persisted = await persistProjectState({ sourceMediaId: mediaId, analysis: null, editableSegments: [], reviewApproved: false, reviewFingerprint: null, capcutLastPreflight: null, capcutLastRun: null });
+    if (persisted) setMessage(`Média sélectionné : ${selected.fileName || selected.name}. L’analyse précédente a été invalidée.`);
   }
 
   async function linkCurrentDraft(draftId = projectId || "", relation: CapCutDraftLink["relation"] = "linked", explicitLabel = "") {

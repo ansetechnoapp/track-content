@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, lstat, mkdir, readFile, realpath, rename, rm, stat, statfs } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
@@ -195,10 +195,10 @@ async function startMediaServer(dataRoot) {
 
 async function stopMediaServer() {
   if (!localVideoServer) return;
-  const module = localVideoServer;
+  const serverModule = localVideoServer;
   localVideoServer = null;
   localVideoOrigin = "";
-  await module.closeVideoRenderServer().catch(() => undefined);
+  await serverModule.closeVideoRenderServer().catch(() => undefined);
 }
 
 export async function makePreflight(request, dataRoot) {
@@ -250,7 +250,7 @@ async function safeDirectory(dataRoot, segments, create) {
 }
 
 async function render(request, preflight, dataRoot) {
-  const mediaServer = await startMediaServer(dataRoot);
+  await startMediaServer(dataRoot);
   try {
     const outputDir = await safeDirectory(dataRoot, ["artifacts", "motion-template-renders", createHash("sha256").update(request.project_id).digest("hex").slice(0, 24), `render-${request.request_id}`], true);
     if (outputDir !== preflight.outputDir) throw new Error("La destination a changé depuis le précontrôle.");

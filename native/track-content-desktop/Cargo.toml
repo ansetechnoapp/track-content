@@ -26,6 +26,8 @@ keyring = { version = "=3.6.3", default-features = false, features = ["windows-n
 url = "=2.5.8"
 uuid = { version = "1", features = ["v4"] }
 wry = { version = "=0.57.0", default-features = false, features = ["os-webview"] }
+portable-pty = "=0.9.0"
+vt100 = "=0.16.2"
 
 [profile.release]
 lto = "thin"

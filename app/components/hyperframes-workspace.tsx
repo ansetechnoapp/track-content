@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { failureMessage } from "../features/production/failure-message";
 import { createToolRun } from "../domain/tools-workspace";
+import { readableErrorMessage } from "../domain/errors";
 import { useAppDispatch } from "../store/hooks";
 import { toolRunUpserted } from "../store/tools-slice";
 import { useCreateHyperFramesRenderMutation, useCreateToolsArtifactMutation, useHyperFramesRenderQuery } from "../store/api";
+import ToolsQueryError from "./tools-query-error";
 
 type HyperFramesWorkspaceProps = {
   projectId: string;
@@ -47,8 +49,17 @@ export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDr
   const artifactedRenderId = useRef("");
   const [createRender, createRenderState] = useCreateHyperFramesRenderMutation();
   const [createArtifact] = useCreateToolsArtifactMutation();
-  const { data: render } = useHyperFramesRenderQuery(renderId, { skip: !renderId, pollingInterval: renderId ? 2000 : 0 });
-  const renderBusy = createRenderState.isLoading || Boolean(renderId && render && (render.status === "queued" || render.status === "running"));
+  const {
+    currentData: render,
+    error: renderQueryError,
+    isError: renderQueryIsError,
+    isFetching: renderQueryLoading,
+    refetch: refetchRender,
+  } = useHyperFramesRenderQuery(renderId, { skip: !renderId, pollingInterval: renderId ? 2000 : 0 });
+  const renderStatusUnknown = Boolean(renderId && !render && (renderQueryLoading || renderQueryIsError));
+  const renderBusy = createRenderState.isLoading
+    || renderStatusUnknown
+    || Boolean(renderId && render && (render.status === "queued" || render.status === "running"));
 
   useEffect(() => {
     if (!render || !runRef.current) return;
@@ -165,6 +176,15 @@ export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDr
           </select>
           <button type="button" className="studio-primary-button" onClick={() => void startRender()} disabled={renderBusy || !projectId}>{renderBusy ? `${render?.phase || "Rendu"} · ${Math.round((render?.progress || 0) * 100)} %` : "Lancer le rendu local"}</button>
         </div>
+        {renderQueryLoading && !render ? <p className="workspace-hint" role="status">Lecture de l’état du rendu local…</p> : null}
+        {renderQueryIsError ? <ToolsQueryError
+          title={render ? "Actualisation du rendu impossible" : "État du rendu local indisponible"}
+          message={render
+            ? `Le dernier état connu de ce rendu reste affiché. ${readableErrorMessage(renderQueryError, "Le service local n’a pas répondu.")}`
+            : `Le rendu peut être encore actif. Relis son état avant de lancer un autre traitement. ${readableErrorMessage(renderQueryError, "Le service local n’a pas répondu.")}`}
+          isRetrying={renderQueryLoading}
+          onRetry={() => void refetchRender()}
+        /> : null}
         {notice ? <p className="hyperframes-render-notice" role="status">{notice}</p> : null}
         {error ? <p className="hyperframes-render-error" role="alert">{error}</p> : null}
       </section>

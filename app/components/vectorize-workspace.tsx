@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { failureMessage } from "../features/production/failure-message";
+import { readableErrorMessage } from "../domain/errors";
 import { createToolRun } from "../domain/tools-workspace";
 import { useAppDispatch } from "../store/hooks";
 import { toolRunUpserted } from "../store/tools-slice";
@@ -13,6 +14,7 @@ import {
   useVectorizeDraftImagesQuery,
   useVectorizeJobQuery,
 } from "../store/api";
+import ToolsQueryError from "./tools-query-error";
 
 const PROFILES = [
   { id: "illustration-couleur", label: "Illustration couleur", detail: "Décor + personnage, couleurs plates" },
@@ -39,26 +41,34 @@ type VectorizeWorkspaceProps = {
 
 export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraftId = "" }: VectorizeWorkspaceProps) {
   const dispatch = useAppDispatch();
-  const [createSourceFromCapcut] = useCreateVectorizeSourceFromCapcutMutation();
+  const [createSourceFromCapcut, createSourceState] = useCreateVectorizeSourceFromCapcutMutation();
   const [createJob, { isLoading: creating }] = useCreateVectorizeJobMutation();
-  const [createArtifact] = useCreateToolsArtifactMutation();
+  const [createArtifact, createArtifactState] = useCreateToolsArtifactMutation();
   const [exportTrack] = useExportVectorizeTrackMutation();
 
-  const [sourceInfo, setSourceInfo] = useState<{ sourceId: string; fileName: string; bytes: number } | null>(null);
+  const [sourceInfo, setSourceInfo] = useState<{ sourceId: string; fileName: string; bytes: number; projectId: string; draftId: string } | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [profile, setProfile] = useState<string>("illustration-couleur");
   const [prompt, setPrompt] = useState("");
   const [copied, setCopied] = useState(false);
   const [jobId, setJobId] = useState("");
+  const [jobContextKey, setJobContextKey] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [exportState, setExportState] = useState<{ status: "idle" | "busy" | "done" | "error"; message: string }>({ status: "idle", message: "" });
   const runRef = useRef<ReturnType<typeof createToolRun> | null>(null);
   const artifactedRef = useRef("");
+  const jobStartInFlight = useRef(false);
 
   const jobQuery = useVectorizeJobQuery(jobId, { skip: !jobId, pollingInterval: 1_500 });
-  const job = jobQuery.data;
-  const busy = Boolean(jobId) && job?.status !== "completed" && job?.status !== "failed";
+  const job = jobQuery.currentData;
+  const currentContextKey = `${projectId}:${linkedDraftId}`;
+  const jobMatchesCurrentContext = jobContextKey === currentContextKey && job?.projectId === projectId;
+  const currentJob = jobMatchesCurrentContext ? job : undefined;
+  const sourceMatchesContext = sourceInfo?.projectId === projectId && sourceInfo.draftId === linkedDraftId;
+  const jobStatusUnknown = Boolean(jobId && (jobQuery.isError || !job));
+  const busy = createSourceState.isLoading || creating || createArtifactState.isLoading || jobStatusUnknown
+    || Boolean(job && job.status !== "completed" && job.status !== "failed");
   const draftImages = useVectorizeDraftImagesQuery(
     { draftId: linkedDraftId },
     {
@@ -68,49 +78,63 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
       refetchOnReconnect: true,
     },
   );
-  const draftPhotoImages = (draftImages.data?.images || []).filter((image) => image.kind === "photo");
-  const lastCapcutCheck = draftImages.data?.checkedAt
-    ? new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(draftImages.data.checkedAt))
+  const currentDraftImages = draftImages.currentData;
+  const draftPhotoImages = (currentDraftImages?.images || []).filter((image) => image.kind === "photo");
+  const lastCapcutCheck = currentDraftImages?.checkedAt
+    ? new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(currentDraftImages.checkedAt))
     : "";
 
   const importFromCapcut = useCallback(async (mediaId: string) => {
-    if (!projectId || !mediaId) return;
+    if (!projectId || !linkedDraftId || !mediaId || busy || createSourceState.isLoading) return;
     setError("");
     setNotice("");
     setJobId("");
     setSourceInfo(null);
     try {
       const created = await createSourceFromCapcut({ projectId, mediaId }).unwrap();
-      setSourceInfo({ sourceId: created.source.sourceId, fileName: created.source.fileName, bytes: created.source.bytes });
+      setSourceInfo({ sourceId: created.source.sourceId, fileName: created.source.fileName, bytes: created.source.bytes, projectId: created.source.projectId, draftId: linkedDraftId });
       setPreviewUrl("");
+      setExportState({ status: "idle", message: "" });
       setNotice(`Image « ${created.source.fileName} » chargée depuis le projet CapCut. Choisis un profil puis lance la vectorisation.`);
     } catch (cause) {
       setError(failureMessage(cause, "L'import depuis le projet CapCut a échoué."));
     }
-  }, [createSourceFromCapcut, projectId]);
+  }, [busy, createSourceFromCapcut, createSourceState.isLoading, linkedDraftId, projectId]);
 
   const startJob = useCallback(async () => {
-    if (!sourceInfo || busy) return;
-    const run = createToolRun("vectorize", { projectId, draftId: "" }, [], { profile });
-    runRef.current = run;
-    dispatch(toolRunUpserted({ ...run, status: "running", proof: { phase: "Démarrage", progress: 0 }, updatedAt: new Date().toISOString() }));
+    if (!sourceInfo || !sourceMatchesContext || busy || jobStartInFlight.current) return;
+    if (!projectId.trim()) {
+      setError("Sélectionne un projet Studio actif avant de lancer la vectorisation.");
+      return;
+    }
+    jobStartInFlight.current = true;
+    setJobId("");
+    setJobContextKey(currentContextKey);
     setError("");
     setNotice("Vectorisation lancée. Sur cette machine, compte 30 à 60 s avec animation.");
+    let operation: ReturnType<typeof createToolRun> | null = null;
     try {
+      operation = createToolRun("vectorize", { projectId, draftId: linkedDraftId }, [], { profile });
+      runRef.current = operation;
+      dispatch(toolRunUpserted({ ...operation, status: "running", proof: { phase: "Démarrage", progress: 0 }, updatedAt: new Date().toISOString() }));
       const created = await createJob({ projectId, sourceId: sourceInfo.sourceId, profile, animate: true, prompt: prompt.trim().slice(0, 600) }).unwrap();
       setJobId(created.jobId);
     } catch (cause) {
       runRef.current = null;
-      setError(failureMessage(cause, "La vectorisation n’a pas pu démarrer."));
+      const message = failureMessage(cause, "La vectorisation n’a pas pu démarrer.");
+      setError(message);
       setNotice("");
+      if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, updatedAt: new Date().toISOString() }));
+    } finally {
+      jobStartInFlight.current = false;
     }
-  }, [busy, createJob, dispatch, profile, projectId, prompt, sourceInfo]);
+  }, [busy, createJob, currentContextKey, dispatch, linkedDraftId, profile, projectId, prompt, sourceInfo, sourceMatchesContext]);
 
   const exportToCapcut = useCallback(async () => {
-    if (!job || !linkedDraftId || job.status !== "completed" || exportState.status === "busy") return;
+    if (!currentJob || !linkedDraftId || currentJob.status !== "completed" || exportState.status === "busy") return;
     setExportState({ status: "busy", message: "" });
     try {
-      const result = await exportTrack({ draftId: linkedDraftId, jobId: job.jobId, projectId }).unwrap();
+      const result = await exportTrack({ draftId: linkedDraftId, jobId: currentJob.jobId, projectId }).unwrap();
       setExportState({
         status: "done",
         message: result.created
@@ -120,35 +144,38 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
     } catch (cause) {
       setExportState({ status: "error", message: failureMessage(cause, "L'export vers le projet CapCut a échoué.") });
     }
-  }, [exportTrack, exportState.status, job, linkedDraftId, projectId]);
+  }, [currentJob, exportTrack, exportState.status, linkedDraftId, projectId]);
 
 
   const copyPrompt = useCallback(async () => {
-    if (!job?.prompt) return;
+    if (!currentJob?.prompt) return;
     try {
-      await navigator.clipboard.writeText(job.prompt);
+      await navigator.clipboard.writeText(currentJob.prompt);
       setCopied(true);
+      setError("");
       window.setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } catch (cause) {
       setCopied(false);
+      setError(failureMessage(cause, "La copie du prompt a échoué. Sélectionne le texte affiché pour le copier manuellement."));
     }
-  }, [job]);
+  }, [currentJob]);
 
   // enregistrement de l'artefact dans le centre de résultats du projet
   useEffect(() => {
     if (job?.status === "failed" && runRef.current) {
       const message = job.error || "La vectorisation a échoué.";
-      dispatch(toolRunUpserted({ ...runRef.current, status: "failed", error: message, updatedAt: new Date().toISOString() }));
+      const operation = runRef.current;
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, updatedAt: new Date().toISOString() }));
       runRef.current = null;
-      setError(message);
-      setNotice("");
+      if (operation.projectId === projectId && operation.draftId === linkedDraftId) { setError(message); setNotice(""); }
       return;
     }
     if (job?.status !== "completed" || artifactedRef.current === job.jobId || !job.downloadUrls) return;
     artifactedRef.current = job.jobId;
     const operation = runRef.current;
+    const operationMatchesCurrentContext = operation?.projectId === projectId && operation?.draftId === linkedDraftId;
     void createArtifact({
-      projectId,
+      projectId: operation?.projectId || job.projectId,
       toolId: "vectorize",
       name: `vectorize-${job.jobId.slice(0, 8)}.mp4`,
       kind: "video",
@@ -158,20 +185,18 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
     }).unwrap().then((artifact) => {
       if (operation) dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { phase: "Terminé", progress: 1, jobId: job.jobId, persisted: true }, updatedAt: new Date().toISOString() }));
       if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
-      setError("");
-      setNotice("Vectorisation terminée et résultat enregistré.");
+      if (operationMatchesCurrentContext) { setError(""); setNotice("Vectorisation terminée et résultat enregistré."); }
     }).catch((cause) => {
       const message = `Vectorisation terminée, mais résultat non enregistré : ${failureMessage(cause, "échec de persistance")}`;
       if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { phase: "Terminé", progress: 1, jobId: job.jobId, persisted: false }, updatedAt: new Date().toISOString() }));
       if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
-      setError(message);
-      setNotice("");
+      if (operationMatchesCurrentContext) { setError(message); setNotice(""); }
     });
-  }, [createArtifact, dispatch, job, projectId]);
+  }, [createArtifact, dispatch, job, linkedDraftId, projectId]);
 
-  const statusLabel = job ? STATUS_LABELS[job.status] || job.phase : "";
-  const colors = job?.colors;
-  const optimized = job?.optimized;
+  const statusLabel = currentJob ? STATUS_LABELS[currentJob.status] || currentJob.phase : "";
+  const colors = currentJob?.colors;
+  const optimized = currentJob?.optimized;
 
   return (
     <section className="vectorize-workspace" aria-labelledby="vectorize-title">
@@ -210,7 +235,7 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
               {draftImages.isLoading ? (
                 <small>Lecture du brouillon CapCut…</small>
               ) : draftImages.isError ? (
-                <small className="vectorize-warning">Brouillon CapCut illisible : relance le service local (pnpm run dev) ou vérifie la liaison.</small>
+                <ToolsQueryError title="Lecture du brouillon CapCut impossible" message={readableErrorMessage(draftImages.error, "Relance le service local ou vérifie la liaison du projet.")} isRetrying={draftImages.isFetching} onRetry={() => void draftImages.refetch()} />
               ) : draftPhotoImages.length ? (
                 <div className="vectorize-capcut-list" role="listbox" aria-label="Images du brouillon CapCut">
                   {draftPhotoImages.map((image) => (
@@ -235,7 +260,7 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
           ) : (
             <div className="vectorize-warning" role="alert">Aucun brouillon CapCut lié. La vectorisation est désactivée tant qu’un projet CapCut courant n’est pas lié.</div>
           )}
-          {previewUrl ? (
+          {previewUrl && sourceMatchesContext ? (
             <div className="vectorize-preview">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={previewUrl} alt="Illustration importée" />
@@ -267,21 +292,25 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
             />
             <small>{prompt.length} / 600</small>
           </label>
-          <button type="button" className="studio-primary-button" onClick={() => void startJob()} disabled={!sourceInfo || busy || creating}>
-            {busy ? `${statusLabel} · ${Math.round((job?.progress || 0) * 100)} %` : "Vectoriser"}
+          {!sourceMatchesContext && sourceInfo ? <p className="vectorize-warning" role="status">Cette image vient d’un autre projet ou brouillon CapCut. Sélectionne à nouveau une image du projet courant.</p> : null}
+          <button type="button" className="studio-primary-button" onClick={() => void startJob()} disabled={!sourceMatchesContext || busy || creating}>
+            {jobQuery.isError ? "Statut indisponible…" : createArtifactState.isLoading ? "Enregistrement du résultat…" : creating ? "Démarrage…" : busy ? `${statusLabel || "Traitement"} · ${Math.round((currentJob?.progress || 0) * 100)} %` : "Vectoriser"}
           </button>
+          {jobId && jobQuery.isError ? <ToolsQueryError title="Lecture du job Vectorize impossible" message={readableErrorMessage(jobQuery.error, "Le statut du job n’a pas pu être chargé. Réessaie avant de démarrer une autre vectorisation.")} isRetrying={jobQuery.isFetching} onRetry={() => void jobQuery.refetch()} /> : null}
+          {jobId && jobQuery.isFetching && !job ? <p className="vectorize-notice" role="status">Lecture du statut de la vectorisation…</p> : null}
+          {job && !jobMatchesCurrentContext && busy ? <p className="vectorize-warning" role="status">Un job lancé pour un autre projet est toujours suivi; attends sa fin avant d’en démarrer un autre.</p> : null}
           {notice ? <p className="vectorize-notice" role="status">{notice}</p> : null}
           {error ? <p className="vectorize-error" role="alert">{error}</p> : null}
-          {job?.error ? <p className="vectorize-error" role="alert">{job.error}</p> : null}
-          {job?.warning ? <p className="vectorize-warning" role="status">{job.warning}</p> : null}
-          {job?.downloadUrls?.mp4Url ? (
+          {currentJob?.error ? <p className="vectorize-error" role="alert">{currentJob.error}</p> : null}
+          {currentJob?.warning ? <p className="vectorize-warning" role="status">{currentJob.warning}</p> : null}
+          {currentJob?.downloadUrls?.mp4Url ? (
             <div className="vectorize-capcut-export">
               {linkedDraftId ? (
                 <>
                   <button type="button" className="studio-primary-button" onClick={() => void exportToCapcut()} disabled={exportState.status === "busy"}>
                     {exportState.status === "busy" ? "Ajout dans CapCut…" : "Exporter dans une nouvelle piste CapCut"}
                   </button>
-                  {exportState.message ? <p className={exportState.status === "error" ? "vectorize-error" : "vectorize-notice"} role="status">{exportState.message}</p> : null}
+                  {exportState.message ? <p className={exportState.status === "error" ? "vectorize-error" : "vectorize-notice"} role={exportState.status === "error" ? "alert" : "status"}>{exportState.message}</p> : null}
                   <small>Le MP4 est copié dans le dossier du brouillon CapCut et ajouté en fin de timeline sur une piste dédiée « Track Content · Vectorisation ». Ferme CapCut avant l’export ; les pistes existantes ne sont jamais modifiées.</small>
                 </>
               ) : (
@@ -292,16 +321,16 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
         </section>
       </div>
 
-      {job?.downloadUrls ? (
+      {currentJob?.downloadUrls ? (
         <section className="vectorize-card vectorize-compare" aria-labelledby="vectorize-compare-title">
           <div className="vectorize-card-heading">
             <div><span>COMPARAISON</span><h3 id="vectorize-compare-title">Original et SVG vectorisé</h3></div>
-            <small>{sourceInfo?.fileName || "Illustration importée"}</small>
+            <small>{sourceMatchesContext ? sourceInfo?.fileName || "Illustration importée" : "Illustration du projet précédent"}</small>
           </div>
-          {job.prompt ? (
+          {currentJob.prompt ? (
             <div className="vectorize-prompt-view">
               <span>PROMPT</span>
-              <p>{job.prompt}</p>
+              <p>{currentJob.prompt}</p>
               <button type="button" onClick={() => void copyPrompt()}>{copied ? "Copié ✓" : "Copier le prompt"}</button>
             </div>
           ) : null}
@@ -309,18 +338,18 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
             <figure>
               <figcaption>Original (PNG source)</figcaption>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={previewUrl || job.downloadUrls.sourceUrl} alt="Illustration originale" />
+              <img src={previewUrl || currentJob.downloadUrls.sourceUrl} alt="Illustration originale" />
             </figure>
             <figure>
               <figcaption>SVG vectorisé ({optimized ? optimized.paths : "—"} chemins)</figcaption>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={job.downloadUrls.svgUrl} alt="SVG vectorisé" />
+              <img src={currentJob.downloadUrls.svgUrl} alt="SVG vectorisé" />
             </figure>
           </div>
         </section>
       ) : null}
 
-      {job ? (
+      {currentJob ? (
         <div className="vectorize-grid">
           <section className="vectorize-card" aria-labelledby="vectorize-metrics-title">
             <div className="vectorize-card-heading">
@@ -330,12 +359,12 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
             <dl className="vectorize-metrics">
               <div><dt>Étape</dt><dd>{statusLabel}</dd></div>
               <div><dt>Couleurs distinctes</dt><dd>{colors ? colors.distinctColors : "—"}</dd></div>
-              <div><dt>Chemins (tracé)</dt><dd>{job.traced ? job.traced.paths : "—"}</dd></div>
+              <div><dt>Chemins (tracé)</dt><dd>{currentJob.traced ? currentJob.traced.paths : "—"}</dd></div>
               <div><dt>Chemins (optimisé)</dt><dd>{optimized ? optimized.paths : "—"}</dd></div>
               <div><dt>Points</dt><dd>{optimized ? optimized.points : "—"}</dd></div>
               <div><dt>Taille du SVG</dt><dd>{optimized ? `${Math.round(optimized.bytes / 102.4) / 10} Ko` : "—"}</dd></div>
               <div><dt>Groupes animables</dt><dd>{optimized ? optimized.groups.length : "—"}</dd></div>
-              <div><dt>MP4</dt><dd>{job.mp4 ? `${job.mp4.width}×${job.mp4.height} · ${job.mp4.durationSeconds.toFixed(2)} s · ${Math.round(job.mp4.bytes / 102.4) / 10} Ko` : job.downloadUrls ? "non produit" : "—"}</dd></div>
+              <div><dt>MP4</dt><dd>{currentJob.mp4 ? `${currentJob.mp4.width}×${currentJob.mp4.height} · ${currentJob.mp4.durationSeconds.toFixed(2)} s · ${Math.round(currentJob.mp4.bytes / 102.4) / 10} Ko` : currentJob.downloadUrls ? "non produit" : "—"}</dd></div>
             </dl>
           </section>
 
@@ -343,18 +372,18 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
             <div className="vectorize-card-heading">
               <div><span>ÉTAPE 3 · RÉCUPÉRER</span><h3 id="vectorize-downloads-title">Téléchargements</h3></div>
             </div>
-            {job.downloadUrls ? (
+            {currentJob.downloadUrls ? (
               <div className="vectorize-downloads">
-                <a href={job.downloadUrls.svgUrl} download="illustration-vectorisee.svg">Télécharger le SVG optimisé</a>
-                <a href={job.downloadUrls.cleanedSvgUrl} download="illustration-groupes.svg">SVG groupes (nettoyé)</a>
-                <a href={job.downloadUrls.tracedSvgUrl} download="illustration-brute.svg">SVG brut (tracé)</a>
-                {job.downloadUrls.mp4Url ? <a href={job.downloadUrls.mp4Url} download="animation-5s-1080x1920.mp4">Télécharger le MP4 1080×1920</a> : null}
-                <a href={job.downloadUrls.reportUrl} download="rapport-vectorisation.json">Rapport JSON</a>
-                {job.downloadUrls.poseUrlTemplate ? (
+                <a href={currentJob.downloadUrls.svgUrl} download="illustration-vectorisee.svg">Télécharger le SVG optimisé</a>
+                <a href={currentJob.downloadUrls.cleanedSvgUrl} download="illustration-groupes.svg">SVG groupes (nettoyé)</a>
+                <a href={currentJob.downloadUrls.tracedSvgUrl} download="illustration-brute.svg">SVG brut (tracé)</a>
+                {currentJob.downloadUrls.mp4Url ? <a href={currentJob.downloadUrls.mp4Url} download="animation-5s-1080x1920.mp4">Télécharger le MP4 1080×1920</a> : null}
+                <a href={currentJob.downloadUrls.reportUrl} download="rapport-vectorisation.json">Rapport JSON</a>
+                {currentJob.downloadUrls.poseUrlTemplate ? (
                   <div className="vectorize-poses">
                     <span>9 images de référence :</span>
                     {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((index) => (
-                      <a key={index} href={job.downloadUrls?.poseUrlTemplate.replace("{n}", String(index))} download={`pose-${index}-1080x1920.png`}>{index}</a>
+                      <a key={index} href={currentJob.downloadUrls?.poseUrlTemplate.replace("{n}", String(index))} download={`pose-${index}-1080x1920.png`}>{index}</a>
                     ))}
                   </div>
                 ) : null}
@@ -366,13 +395,13 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
         </div>
       ) : null}
 
-      {job?.downloadUrls?.mp4Url ? (
+      {currentJob?.downloadUrls?.mp4Url ? (
         <section className="vectorize-card vectorize-video" aria-labelledby="vectorize-video-title">
           <div className="vectorize-card-heading">
             <div><span>ANIMATION 5 S</span><h3 id="vectorize-video-title">Aperçu de la vidéo produite</h3></div>
             <small>1080×1920 · 30 fps · h264 local</small>
           </div>
-          <video controls playsInline preload="metadata" className="vectorize-video-player" src={job.downloadUrls.mp4Url}>
+          <video controls playsInline preload="metadata" className="vectorize-video-player" src={currentJob.downloadUrls.mp4Url}>
             <track kind="captions" srcLang="fr" label="Aucune légende" />
           </video>
         </section>

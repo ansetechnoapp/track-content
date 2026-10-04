@@ -361,6 +361,34 @@ export function createVoiceTtsReport({ request, requestHash, audioBytes, cues, d
   };
 }
 
+export function createVoiceTtsResult({ request, requestHash, outputDir, durationSeconds, report, artifacts }) {
+  return {
+    format: "track-content-voice-tts-result-v1",
+    schemaVersion: 1,
+    status: "completed",
+    projectId: request.project_id,
+    requestId: request.request_id,
+    requestSha256: requestHash,
+    engine: "edge-tts",
+    language: request.selectedVoice.language,
+    requestedLanguage: request.language,
+    voice: request.voice,
+    voiceId: request.selectedVoice.id,
+    voiceLabel: request.selectedVoice.label,
+    profile: request.profile,
+    purpose: request.purpose,
+    approvedAuditionRequestId: request.approved_audition_request_id,
+    settings: request.settings,
+    outputDir,
+    durationSeconds: Number(durationSeconds.toFixed(3)),
+    wordTimingAudit: report.wordTimingAudit,
+    textAudit: report.textAudit,
+    startedAt: report.startedAt,
+    completedAt: report.completedAt,
+    artifacts,
+  };
+}
+
 async function generate(request, preflight, root, requestHash) {
   if (preflight.requestSha256 !== requestHash.toLowerCase()) throw new Error("La demande a changé entre le précontrôle et la génération.");
   const startedAt = new Date().toISOString();
@@ -419,35 +447,18 @@ async function generate(request, preflight, root, requestHash) {
     const report = createVoiceTtsReport({ request, requestHash, audioBytes, cues, durationSeconds, startedAt, completedAt: new Date().toISOString() });
     await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
     const reportBytes = await readFile(reportPath);
-    return {
-      format: "track-content-voice-tts-result-v1",
-      schemaVersion: 1,
-      status: "completed",
-      projectId: request.project_id,
-      requestId: request.request_id,
-      requestSha256: requestHash,
-      engine: "edge-tts",
-      language: request.selectedVoice.language,
-      requestedLanguage: request.language,
-      voice: request.voice,
-      voiceId: request.selectedVoice.id,
-      voiceLabel: request.selectedVoice.label,
-      profile: request.profile,
-      purpose: request.purpose,
-      approvedAuditionRequestId: request.approved_audition_request_id,
-      settings: request.settings,
+    return createVoiceTtsResult({
+      request,
+      requestHash,
       outputDir,
-      durationSeconds: Number(durationSeconds.toFixed(3)),
-      wordTimingAudit: timing,
-      textAudit: audit,
-      startedAt,
-      completedAt: report.completedAt,
+      durationSeconds,
+      report,
       artifacts: [
         artifactReceipt(finalAudioPath, "Narration Edge TTS", "audio", "audio/mpeg", audioBytes, { profile: request.profile, language: request.selectedVoice.language }),
         artifactReceipt(subtitlePath, "Sous-titres mot par mot", "subtitle", "application/x-subrip", subtitleBytes, { profile: request.profile }),
         artifactReceipt(reportPath, "Rapport de narration", "report", "application/json", reportBytes, { profile: request.profile, textHash: audit.textHash }),
       ],
-    };
+    });
   } catch (error) {
     await rm(outputDir, { recursive: true, force: true }).catch(() => undefined);
     throw error;

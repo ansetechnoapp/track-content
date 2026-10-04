@@ -489,6 +489,7 @@ export async function createCompilationJob(request = {}) {
   const outputTitle = request.outputTitle === undefined ? report.name : String(request.outputTitle);
   if (!outputTitle.trim()) throw new Error(targetMode === "append-current" ? "Le nom de la piste de compilation est obligatoire." : "Le nom de la copie CapCut est obligatoire.");
   if (outputTitle !== outputTitle.trim()) throw new Error("Le nom de sortie ne doit pas contenir d’espace au début ou à la fin.");
+  // eslint-disable-next-line no-control-regex -- Reject control characters in the CapCut track/project name.
   if (outputTitle.length > 120 || /[\u0000-\u001f]/u.test(outputTitle)) throw new Error("Le nom de sortie ne peut pas dépasser 120 caractères ni contenir de caractères de contrôle.");
   const jobId = `compilation-${randomUUID()}`;
   const directory = path.join(ROOT, jobId);

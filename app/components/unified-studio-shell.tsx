@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { readableErrorMessage } from "../domain/errors";
 import { activeCapCutLinkRequirementError, linkedCapCutDraftIds, type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
 import { capcutReportToMediaRecords, mediaOriginSummary } from "../domain/content-media";
 import type { ToolContext } from "../domain/tools-workspace";
@@ -18,7 +19,7 @@ import {
   type StudioTool,
   writeStudioSession,
 } from "../features/studio/studio-session";
-import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { useAppDispatch, useAppSelector, useAppStore } from "../store/hooks";
 import {
   routeChanged,
   routeHydrated,
@@ -26,17 +27,22 @@ import {
   themeHydrateRequested,
 } from "../store/studio-slice";
 import { selectProjects, selectThoughtTrees, selectWorkspaceHydrated, selectWorkspacePhase } from "../store/workspace-slice";
-import { selectToolsAssets, selectToolsHydrated } from "../store/tools-slice";
+import { selectToolsAssets, selectToolsHydrated, selectToolsRuns, TOOLS_STATE_STORAGE_KEY } from "../store/tools-slice";
+import { selectLocalPersistenceRecord } from "../store/local-persistence-slice";
+import { desktopLifecycleToolsBlock } from "../store/desktop-lifecycle";
 import {
   archiveCapcutDraftIfStillMissing,
   flushWorkspaceDocument,
   linkCapcutDraftAtomically,
+  readWorkspaceSnapshot,
   patchProject,
   replaceCapcutDraftAtomically,
   saveProjectMediaEdits,
   syncToolMediaCatalog,
 } from "../store/workspace-thunks";
-import { useCapcutProjectsQuery } from "../store/api";
+import { flushIdeaDrafts } from "../store/idea-drafts-thunks";
+import { useCapcutProjectsQuery, useLazyCapcutVisualVariationProjectQuery } from "../store/api";
+import ToolsQueryError from "./tools-query-error";
 import ProductionSyncStatus from "./production-sync-status";
 import StudioProjectManager from "./studio-project-manager";
 import StudioProjectSelector from "./studio-project-selector";
@@ -53,7 +59,6 @@ function StudioModuleLoading() {
 const loadContentThoughtTreeV3 = () => import("./content-thought-tree-v3");
 const loadIdeaDraftsInbox = () => import("./idea-drafts-inbox");
 const loadContentProductionStudio = () => import("./content-production-studio");
-const CAPCUT_CONTROL_SERVER = "http://127.0.0.1:8789";
 const loadDolaOperationsDeck = () => import("./dola-operations-deck");
 const loadMotionStudio = () => import("./motion-studio");
 const loadDynamicTextWorkspace = () => import("./dynamic-text-workspace");
@@ -310,12 +315,15 @@ type UnifiedStudioShellProps = {
 export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStudioShellProps) {
   const search = useSearchParams();
   const dispatch = useAppDispatch();
+  const appStore = useAppStore();
   const projects = useAppSelector(selectProjects);
   const trees = useAppSelector(selectThoughtTrees);
   const hydrated = useAppSelector(selectWorkspaceHydrated);
   const phase = useAppSelector(selectWorkspacePhase);
   const toolAssets = useAppSelector(selectToolsAssets);
   const toolsHydrated = useAppSelector(selectToolsHydrated);
+  const toolRuns = useAppSelector(selectToolsRuns);
+  const toolsPersistence = useAppSelector((state) => selectLocalPersistenceRecord(state, TOOLS_STATE_STORAGE_KEY));
   const route = useAppSelector((state) => state.studio.route);
   const theme = useAppSelector((state) => state.studio.theme);
   const initialRoute = useMemo(() => {
@@ -334,14 +342,19 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
   const [projectManagerCreateMode, setProjectManagerCreateMode] = useState(false);
   const [projectManagerInitialTitle, setProjectManagerInitialTitle] = useState("");
   const [capcutDeletionNotice, setCapcutDeletionNotice] = useState("");
+  const [capcutLinkNotice, setCapcutLinkNotice] = useState("");
+  const [desktopLifecycleBusy, setDesktopLifecycleBusy] = useState(false);
+  const [desktopLifecycleNotice, setDesktopLifecycleNotice] = useState("");
   const mobileMenuToggleRef = useRef<HTMLButtonElement | null>(null);
   const mobileMenuWasOpenRef = useRef(false);
   const capcutDeletionInFlightRef = useRef(new Set<string>());
-  const { data: capcutInventory } = useCapcutProjectsQuery(undefined, {
+  const capcutInventoryQuery = useCapcutProjectsQuery(undefined, {
     skip: !hydrated,
     pollingInterval: hydrated ? 30000 : 0,
     refetchOnFocus: true,
   });
+  const capcutInventory = capcutInventoryQuery.currentData;
+  const [loadCapcutVisualVariationProject] = useLazyCapcutVisualVariationProjectQuery();
 
   function capcutLinkIsNewerThanInventory(project: ContentProductionProject, draftId: string, checkedAt: string): boolean {
     const inventoryTime = Date.parse(checkedAt);
@@ -393,7 +406,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
   }, [activeProject, dispatch, hydrated, toolAssets, toolsHydrated, toolCatalogSyncRetry]);
 
   useEffect(() => {
-    if (!hydrated || !capcutInventory?.inventoryReady || !capcutInventory.projects.length && !projects.some((project) => linkedCapCutDraftIds(project).length)) return;
+    if (!hydrated || capcutInventoryQuery.isError || !capcutInventory?.inventoryReady || !capcutInventory.projects.length && !projects.some((project) => linkedCapCutDraftIds(project).length)) return;
     const availableDraftIds = new Set(capcutInventory.projects.map((project) => project.draftId));
     const candidates = projects.filter((project) => {
       if (project.archivedAt) return false;
@@ -455,7 +468,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     return () => {
       cancelled = true;
     };
-  }, [capcutInventory, dispatch, hydrated, projects, route, toolsDashboard, workspace]);
+  }, [capcutInventory, capcutInventoryQuery.isError, dispatch, hydrated, projects, route, toolsDashboard, workspace]);
 
   useEffect(() => {
     dispatch(routeHydrated(initialRoute));
@@ -591,6 +604,186 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     };
   }, [mobileNavigationOpen]);
 
+  useEffect(() => {
+    if (workspace !== "tools") return;
+    function handleDesktopLifecycle(event: Event) {
+      const detail = (event as CustomEvent<{
+        schema_version?: number;
+        session_id?: string;
+        request_id?: string;
+        operation?: string;
+      }>).detail;
+      if (detail?.schema_version !== 1
+        || typeof detail.session_id !== "string"
+        || typeof detail.request_id !== "string"
+        || !["close", "reload", "surface-change"].includes(detail.operation || "")) return;
+
+      const bridge = (window as Window & { ipc?: { postMessage: (message: string) => void } }).ipc;
+      if (!bridge) return;
+      const operation = detail.operation as "close" | "reload" | "surface-change";
+      const postResult = (status: "saved" | "cached" | "failed", pendingCount: number) => {
+        try {
+          bridge.postMessage(JSON.stringify({
+            schema_version: 1,
+            session_id: detail.session_id,
+            request_id: detail.request_id,
+            operation,
+            status,
+            pending_count: Math.max(0, Math.min(1_000_000, Math.trunc(pendingCount))),
+          }));
+          return true;
+        } catch (error) {
+          setDesktopLifecycleBusy(false);
+          setDesktopLifecycleNotice(`Le logiciel n’a pas reçu la confirmation de sauvegarde : ${error instanceof Error ? error.message : String(error)}`);
+          return false;
+        }
+      };
+
+      const activeRuns = toolRuns.filter((run) => run.status === "queued" || run.status === "running");
+      const lifecycleBlock = desktopLifecycleToolsBlock({
+        toolsHydrated,
+        toolsPersistence,
+        activeRunCount: activeRuns.length,
+        toolRunStatuses: toolRuns.map((run) => run.status),
+      });
+      if (lifecycleBlock) {
+        setDesktopLifecycleNotice(lifecycleBlock.notice);
+        postResult("failed", lifecycleBlock.pendingCount);
+        window.setTimeout(() => setDesktopLifecycleNotice(""), 10000);
+        return;
+      }
+
+      setDesktopLifecycleBusy(true);
+      setDesktopLifecycleNotice("Synchronisation du travail web avant l’action du logiciel de bureau…");
+      let responseSent = false;
+      const flushDeadline = window.setTimeout(() => {
+        if (responseSent) return;
+        responseSent = true;
+        try {
+          postResult("failed", 1);
+        } finally {
+          setDesktopLifecycleBusy(false);
+          setDesktopLifecycleNotice("La vérification de sauvegarde dépasse le délai prévu. La page reste disponible; vérifie l’état de synchronisation puis réessaie.");
+        }
+      }, 22000);
+      const respond = (status: "saved" | "cached" | "failed", pendingCount: number) => {
+        if (responseSent) return false;
+        responseSent = true;
+        window.clearTimeout(flushDeadline);
+        return postResult(status, pendingCount);
+      };
+      const describeError = (error: unknown) => error instanceof Error ? error.message : String(error);
+      void (async () => {
+        let flushFailed = false;
+        const failures: string[] = [];
+        for (const project of projects) {
+          try {
+            await dispatch(flushWorkspaceDocument({ kind: "project", id: project.projectId })).unwrap();
+          } catch (error) {
+            flushFailed = true;
+            failures.push(`projet ${project.projectId}: ${describeError(error)}`);
+          }
+        }
+        for (const tree of trees) {
+          try {
+            await dispatch(flushWorkspaceDocument({ kind: "idea", id: tree.ideaId })).unwrap();
+          } catch (error) {
+            flushFailed = true;
+            failures.push(`arbre ${tree.ideaId}: ${describeError(error)}`);
+          }
+        }
+
+        let ideaState;
+        try {
+          ideaState = await dispatch(flushIdeaDrafts()).unwrap();
+        } catch (error) {
+          flushFailed = true;
+          failures.push(`brouillons d’idées: ${describeError(error)}`);
+          ideaState = undefined;
+        }
+
+        let workspaceState;
+        try {
+          workspaceState = await dispatch(readWorkspaceSnapshot()).unwrap();
+        } catch (error) {
+          flushFailed = true;
+          failures.push(`état des projets: ${describeError(error)}`);
+          workspaceState = undefined;
+        }
+        if (responseSent) return;
+        if (!workspaceState || !ideaState) {
+          respond("failed", 1);
+          setDesktopLifecycleBusy(false);
+          setDesktopLifecycleNotice(`Impossible de confirmer l’état des sauvegardes. ${failures.slice(0, 2).join(" · ") || "La page reste ouverte."}`);
+          return;
+        }
+        const workspacePending = workspaceState.pending + Object.keys(workspaceState.conflicts).length;
+        const ideaPending = ideaState ? ideaState.pending + Object.keys(ideaState.conflicts).length : 0;
+        const pendingCount = workspacePending + ideaPending;
+        const cacheFailure = Boolean(workspaceState.cacheError || workspaceState.cacheRepairing
+          || ideaState?.cacheError || ideaState?.cacheRepairing);
+        if (cacheFailure) {
+          respond("failed", Math.max(1, pendingCount));
+          setDesktopLifecycleBusy(false);
+          setDesktopLifecycleNotice("Une copie locale de récupération n’a pas pu être confirmée. Consulte l’état de sauvegarde et conserve les documents avant de réessayer.");
+          return;
+        }
+        if (flushFailed) {
+          respond("failed", Math.max(1, pendingCount));
+          setDesktopLifecycleBusy(false);
+          setDesktopLifecycleNotice(`La sauvegarde n’a pas été confirmée. ${failures.slice(0, 2).join(" · ") || "Réessaie depuis /tools."}`);
+          return;
+        }
+        const d1Confirmed = pendingCount === 0
+          && workspaceState.phase === "synced"
+          && ideaState.phase === "synced";
+        if (!d1Confirmed) {
+          respond("cached", pendingCount);
+          setDesktopLifecycleBusy(false);
+          const offline = workspaceState.phase === "offline" || ideaState.phase === "offline";
+          setDesktopLifecycleNotice(offline
+            ? "Le stockage D1 est hors ligne. Le logiciel garde /tools ouverte; rétablis la connexion et synchronise avant de changer d’interface."
+            : pendingCount > 0
+              ? `${pendingCount} élément(s) restent en attente ou en conflit. D1 n’a pas confirmé toutes les sauvegardes; /tools reste ouverte.`
+              : `La synchronisation est encore en état ${workspaceState.phase}/${ideaState.phase}. D1 n’a pas confirmé toutes les sauvegardes; /tools reste ouverte.`);
+          return;
+        }
+
+        const latestState = appStore.getState();
+        const latestActiveRuns = selectToolsRuns(latestState)
+          .filter((run) => run.status === "queued" || run.status === "running");
+        const latestToolsBlock = desktopLifecycleToolsBlock({
+          toolsHydrated: selectToolsHydrated(latestState),
+          toolsPersistence: selectLocalPersistenceRecord(latestState, TOOLS_STATE_STORAGE_KEY),
+          activeRunCount: latestActiveRuns.length,
+          toolRunStatuses: selectToolsRuns(latestState).map((run) => run.status),
+        });
+        if (latestToolsBlock) {
+          respond("failed", latestToolsBlock.pendingCount);
+          setDesktopLifecycleBusy(false);
+          setDesktopLifecycleNotice(latestToolsBlock.notice);
+          return;
+        }
+
+        setDesktopLifecycleNotice("Les documents sont synchronisés dans D1.");
+        if (respond("saved", 0)) {
+          window.setTimeout(() => {
+            setDesktopLifecycleBusy(false);
+            setDesktopLifecycleNotice("Le changement d’interface n’a pas été confirmé par le logiciel. La page reste accessible.");
+          }, 8000);
+        }
+      })().catch((error: unknown) => {
+        if (responseSent) return;
+        respond("failed", 1);
+        setDesktopLifecycleBusy(false);
+        setDesktopLifecycleNotice(`Le contrôle de sauvegarde a échoué; la page reste disponible. ${describeError(error)}`);
+      });
+    }
+
+    window.addEventListener("track-content:desktop-lifecycle", handleDesktopLifecycle);
+    return () => window.removeEventListener("track-content:desktop-lifecycle", handleDesktopLifecycle);
+  }, [appStore, dispatch, projects, toolRuns, toolsHydrated, toolsPersistence, trees, workspace]);
+
   function navigate(patch: Partial<StudioRoute>, replace = false) {
     const next = { ...route, ...patch };
     if (workspace === "content" && next.environment === "tools") {
@@ -656,16 +849,20 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
   }
 
   async function linkCapcutDraft(draftId: string, label: string, relation: CapCutDraftLink["relation"], explicitProjectId = "", explicitStudioTitle = "") {
+    setCapcutLinkNotice("");
+    if (!hydrated) throw new Error("Le workspace doit être chargé avant de vérifier la bibliothèque CapCut.");
     const targetProjectId = explicitProjectId || route.projectId;
     if (!targetProjectId) throw new Error("Sélectionnez ou créez un projet studio avant de lier ce brouillon CapCut.");
     const target = projects.find((project) => project.projectId === targetProjectId);
     if (!target) throw new Error("Le projet studio cible est introuvable.");
     const targetTitle = explicitStudioTitle || target.title;
     if (targetTitle !== target.title) throw new Error("Le titre Studio fourni ne correspond plus au projet sélectionné. Aucun renommage automatique n’est appliqué.");
-    const capcutResponse = await fetch(`${CAPCUT_CONTROL_SERVER}/api/capcut/control/projects`, { cache: "no-store" });
-    const capcutPayload = await capcutResponse.json().catch(() => null) as { projects?: Array<{ draftId?: string; name?: string }> } | null;
-    const capcutProject = capcutPayload?.projects?.find((project) => project.draftId === draftId);
-    if (!capcutResponse.ok || !capcutProject?.draftId || typeof capcutProject.name !== "string") {
+    const inventory = await capcutInventoryQuery.refetch().unwrap();
+    if (!inventory.inventoryReady) {
+      throw new Error("La bibliothèque CapCut locale n’est pas disponible ; la liaison a été annulée.");
+    }
+    const capcutProject = inventory.projects.find((project) => project.draftId === draftId);
+    if (!capcutProject || typeof capcutProject.name !== "string") {
       throw new Error("Le projet CapCut sélectionné n’est plus disponible dans la bibliothèque locale.");
     }
     if (label && capcutProject.name !== label) {
@@ -677,15 +874,14 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     // Sélection du draft : enregistrer les médias CapCut visibles dans le
     // catalogue du projet (les classifications déjà éditées sont conservées).
     let visibleMedia: ReturnType<typeof capcutReportToMediaRecords> | undefined;
+    let mediaImportFailed = false;
     try {
-      const mediaResponse = await fetch(`http://127.0.0.1:8789/api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}?projectId=${encodeURIComponent(targetProjectId)}`, { cache: "no-store" });
-      const mediaPayload = await mediaResponse.json().catch(() => null) as { report?: unknown } | null;
-      if (mediaResponse.ok && mediaPayload?.report) {
-        visibleMedia = capcutReportToMediaRecords(mediaPayload.report, new Date().toISOString());
-      }
+      const report = await loadCapcutVisualVariationProject({ projectId: targetProjectId, draftId }).unwrap();
+      visibleMedia = capcutReportToMediaRecords(report, new Date().toISOString());
     } catch {
-      // L'inventaire média est facultatif à la liaison : le catalogue reste
-      // éditable depuis l'outil de classification.
+      // La liaison reste possible; l'outil de classification peut relancer
+      // l'import et le shell signale que ce catalogue média reste à récupérer.
+      mediaImportFailed = true;
     }
     await dispatch(linkCapcutDraftAtomically({
       projectId: targetProjectId,
@@ -694,9 +890,14 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
       visibleMedia,
     })).unwrap();
     await dispatch(flushWorkspaceDocument({ kind: "project", id: targetProjectId })).unwrap();
+    if (mediaImportFailed) {
+      setCapcutLinkNotice("Projet CapCut lié. L’inventaire de ses médias n’a pas pu être importé ; relance l’import depuis l’outil de classification.");
+    }
   }
 
   async function replaceCapcutDraft(previousDraftId: string, nextDraftId: string, label: string, projectPath = "") {
+    setCapcutLinkNotice("");
+    if (!hydrated) throw new Error("Le workspace doit être chargé avant de vérifier la bibliothèque CapCut.");
     const targetProjectId = route.projectId;
     if (!targetProjectId) throw new Error("Aucun projet Studio actif à mettre à jour.");
     const target = projects.find((project) => project.projectId === targetProjectId);
@@ -714,10 +915,12 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     if (target.capcutDrafts.some((draft) => draft.draftId !== previousDraftId) || (target.comparison?.capcutDraftId && target.comparison.capcutDraftId !== previousDraftId)) {
       throw new Error("Le projet Studio contient déjà une liaison CapCut contradictoire ; corrige-la explicitement avant de remplacer la copie.");
     }
-    const response = await fetch(`${CAPCUT_CONTROL_SERVER}/api/capcut/control/projects`, { cache: "no-store" });
-    const payload = await response.json().catch(() => null) as { projects?: Array<{ draftId?: string; name?: string }> } | null;
-    const next = payload?.projects?.find((item) => item.draftId === nextDraftId);
-    if (!response.ok || !next?.draftId || next.name !== target.title || next.name !== label) throw new Error("La nouvelle copie CapCut ne respecte pas le titre exact du projet Studio.");
+    const inventory = await capcutInventoryQuery.refetch().unwrap();
+    if (!inventory.inventoryReady) {
+      throw new Error("La bibliothèque CapCut locale n’est pas disponible ; le remplacement de liaison a été annulé.");
+    }
+    const next = inventory.projects.find((item) => item.draftId === nextDraftId);
+    if (!next || next.name !== target.title || next.name !== label) throw new Error("La nouvelle copie CapCut ne respecte pas le titre exact du projet Studio.");
     const otherOwner = projects.find((project) => project.projectId !== targetProjectId && (project.capcutDrafts.some((draft) => draft.draftId === nextDraftId) || project.comparison?.capcutDraftId === nextDraftId));
     if (otherOwner) throw new Error(`La copie CapCut est déjà liée au projet Studio « ${otherOwner.title} ».`);
     await dispatch(replaceCapcutDraftAtomically({
@@ -1166,6 +1369,8 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
 
   return (
     <main className={`studio-shell ${workspace === "tools" ? "studio-shell-tools" : ""} ${capcutToolActive ? "studio-shell-capcut" : ""}`} data-studio-theme={theme}>
+      {desktopLifecycleNotice ? <div className="desktop-lifecycle-notice" role="status" aria-live="polite">{desktopLifecycleNotice}</div> : null}
+      {desktopLifecycleBusy ? <div className="desktop-lifecycle-shield" role="status" aria-live="assertive"><span className="studio-inline-spinner" aria-hidden="true" />{desktopLifecycleNotice || "Synchronisation des documents…"}</div> : null}
       {renderMobileNavigation()}
       <aside className="studio-sidebar" aria-label={workspace === "tools" ? "Navigation de l’espace outils" : "Navigation du studio"}>
         <div className="studio-brand">
@@ -1245,6 +1450,13 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
           </div>
         </header>
         <LocalPersistenceStatus />
+        {workspace === "tools" && capcutInventoryQuery.isError ? <ToolsQueryError
+          title="Lecture de la bibliothèque CapCut impossible"
+          message={`${readableErrorMessage(capcutInventoryQuery.error, "Les projets CapCut locaux n’ont pas pu être chargés.")} ${capcutInventory ? "La dernière liste connue peut être périmée; les opérations de liaison vérifient la bibliothèque avant d’écrire." : "Les opérations de liaison resteront indisponibles jusqu’à une lecture réussie."}`}
+          isRetrying={capcutInventoryQuery.isFetching}
+          onRetry={() => void capcutInventoryQuery.refetch()}
+        /> : null}
+        {capcutLinkNotice ? <div className="workspace-hint" role="status">{capcutLinkNotice}</div> : null}
         {toolCatalogSyncFailure && toolCatalogSyncFailure.projectId === activeProject?.projectId ? (
           <div className="workspace-error" role="alert" aria-live="assertive">
             <strong>Le catalogue média du projet « {activeProject.title} » n’a pas pu être synchronisé.</strong>

@@ -152,8 +152,14 @@ function timelinePaths(projectPath) {
 }
 
 async function readProjectSnapshot(projectPath, draftRoot) {
+  const resolvedDraftRoot = await realpath(draftRoot);
+  const resolvedProjectPath = await realpath(projectPath);
+  const relativeProjectPath = path.relative(resolvedDraftRoot, resolvedProjectPath);
+  if (!relativeProjectPath || relativeProjectPath === ".." || relativeProjectPath.startsWith(`..${path.sep}`) || path.isAbsolute(relativeProjectPath)) {
+    throw new Error("Le brouillon CapCut n’est plus dans sa racine locale reconnue.");
+  }
   const timelineFiles = [];
-  for (const filePath of timelinePaths(projectPath)) {
+  for (const filePath of timelinePaths(resolvedProjectPath)) {
     const info = await lstat(filePath).catch(() => null);
     if (!info) continue;
     if (!info.isFile() || info.isSymbolicLink()) throw new Error(`Le miroir CapCut ${path.basename(filePath)} n’est pas un fichier ordinaire.`);
@@ -167,14 +173,14 @@ async function readProjectSnapshot(projectPath, draftRoot) {
   const timelineCanonical = stableStringify(timelineFiles[0].data);
   if (timelineFiles.some((file) => stableStringify(file.data) !== timelineCanonical)) throw new Error("Les miroirs de timeline CapCut divergent; aucune écriture n’a commencé.");
 
-  const draftMetaPath = path.join(projectPath, "draft_meta_info.json");
-  const rootMetaPath = path.join(path.dirname(projectPath), "root_meta_info.json");
+  const draftMetaPath = path.join(resolvedProjectPath, "draft_meta_info.json");
+  const rootMetaPath = path.join(resolvedDraftRoot, "root_meta_info.json");
   const [draftMetaBytes, rootMetaBytes] = await Promise.all([readFile(draftMetaPath), readFile(rootMetaPath)]);
   let draftMeta; let rootMeta;
   try { draftMeta = JSON.parse(draftMetaBytes.toString("utf8")); rootMeta = JSON.parse(rootMetaBytes.toString("utf8")); }
   catch { throw new Error("Les métadonnées draft/root de CapCut ne sont pas lisibles."); }
   if (!draftMeta || !Array.isArray(draftMeta.draft_materials) || !Array.isArray(rootMeta?.all_draft_store)) throw new Error("Les métadonnées CapCut ne possèdent pas le schéma attendu.");
-  const projectKey = normalizePath(projectPath);
+  const projectKey = normalizePath(resolvedProjectPath);
   if (!rootMeta.all_draft_store.some((entry) => normalizePath(entry?.draft_fold_path) === projectKey)) throw new Error("L’index racine CapCut ne contient pas ce brouillon; aucune écriture n’a commencé.");
   const files = [
     ...timelineFiles,
@@ -253,7 +259,8 @@ export async function buildDesktopVoiceSyncPlan(rawRequest, dependencies = {}) {
   // The admission check is rerun during apply, but free-byte counters are
   // volatile between preflight and confirmation; keep them out of the stable
   // plan identity while retaining the measured values in the visible plan.
-  const { disk: _diskAdmission, ...fingerprintInput } = input;
+  const fingerprintInput = { ...input };
+  delete fingerprintInput.disk;
   const fingerprint = sha256(Buffer.from(stableStringify(fingerprintInput), "utf8"));
   const requestFingerprint = sha256(Buffer.from(stableStringify({
     request,

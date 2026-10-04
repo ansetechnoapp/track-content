@@ -1362,6 +1362,7 @@ impl Database {
     }
 
     /// Replace a CapCut link only after an explicit desktop decision, and persist that decision atomically.
+    #[cfg(test)]
     pub fn replace_capcut_link_with_decision(
         &mut self,
         project_id: &str,
@@ -2058,6 +2059,7 @@ impl Database {
     /// Save an edited project document as a new immutable revision. Optimistic
     /// revision checking prevents a stale desktop screen from overwriting a
     /// newer import or edit.
+    #[cfg(test)]
     pub fn save_project_revision(
         &mut self,
         project_id: &str,
@@ -2904,9 +2906,13 @@ mod tests {
         assert!(database.list_operations("project-a").unwrap().is_empty());
         assert!(database.list_artifacts("project-a").unwrap().is_empty());
 
-        database.connection.execute(
-            "UPDATE projects SET current_revision=2 WHERE project_id='project-a'", [],
-        ).unwrap();
+        database
+            .connection
+            .execute(
+                "UPDATE projects SET current_revision=2 WHERE project_id='project-a'",
+                [],
+            )
+            .unwrap();
         database
             .save_operation_and_artifact_at_revision(&operation, &artifact, 2)
             .unwrap();

@@ -6,6 +6,7 @@ import { FRAME_ANIMATION_TEMPLATES, clampFrameAnimationTemplate, type FrameAnima
 import type { CapCutDraftLink } from "../domain/content-production";
 import type { StudioRoute } from "../features/studio/studio-session";
 import { failureMessage } from "../features/production/failure-message";
+import { readableErrorMessage } from "../domain/errors";
 import { createToolRun } from "../domain/tools-workspace";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { frameAnimationTemplatesChanged } from "../store/preferences-slice";
@@ -21,6 +22,7 @@ import {
   useRenderFrameAnimationMutation,
   type FrameAnimationMedia,
 } from "../store/api";
+import ToolsQueryError from "./tools-query-error";
 
 type Mode = "single" | "multi" | "batch";
 
@@ -53,7 +55,13 @@ export default function CapCutFrameAnimationStudio({
 }: Props) {
   const dispatch = useAppDispatch();
   const storedTemplates = useAppSelector((state) => state.preferences.frameAnimationTemplates);
-  const { data: inventory, isFetching: inventoryLoading } = useCapcutProjectsQuery();
+  const {
+    currentData: inventory,
+    error: inventoryError,
+    isError: inventoryIsError,
+    isFetching: inventoryLoading,
+    refetch: refetchInventory,
+  } = useCapcutProjectsQuery();
   const linkedDraftId = linkedDrafts[0]?.draftId || studioComparisonDraftId;
   const isDraftLocked = Boolean(lockedDraftId);
   const [draftId, setDraftId] = useState(lockedDraftId || initialCapcutDraftId || linkedDraftId || "");
@@ -98,9 +106,27 @@ export default function CapCutFrameAnimationStudio({
   // prop is the persisted Studio link; standalone usage still requires an
   // explicit route selection or user choice.
   const activeDraftId = lockedDraftId || draftId || linkedDraftId;
-  const { data: report, isFetching: reportLoading, refetch: refetchReport } = useCapcutFrameAnimationProjectQuery(activeDraftId, { skip: !activeDraftId });
-  const { data: session } = useFrameAnimationSessionQuery(sessionId, { skip: !sessionId, pollingInterval: sessionId ? 1500 : 0 });
-  const { data: render } = useFrameAnimationRenderQuery(renderId, { skip: !renderId, pollingInterval: renderId ? 1800 : 0 });
+  const {
+    currentData: report,
+    error: reportError,
+    isError: reportIsError,
+    isFetching: reportLoading,
+    refetch: refetchReport,
+  } = useCapcutFrameAnimationProjectQuery(activeDraftId, { skip: !activeDraftId });
+  const {
+    currentData: session,
+    error: sessionQueryError,
+    isError: sessionQueryIsError,
+    isFetching: sessionQueryLoading,
+    refetch: refetchSession,
+  } = useFrameAnimationSessionQuery(sessionId, { skip: !sessionId, pollingInterval: sessionId ? 1500 : 0 });
+  const {
+    currentData: render,
+    error: renderQueryError,
+    isError: renderQueryIsError,
+    isFetching: renderQueryLoading,
+    refetch: refetchRender,
+  } = useFrameAnimationRenderQuery(renderId, { skip: !renderId, pollingInterval: renderId ? 1800 : 0 });
   const [createSession, createSessionState] = useCreateFrameAnimationSessionMutation();
   const [renderAnimation, renderState] = useRenderFrameAnimationMutation();
   const [insertAnimation, insertState] = useInsertFrameAnimationMutation();
@@ -214,6 +240,7 @@ export default function CapCutFrameAnimationStudio({
 
   async function capture() {
     if (!activeDraftId || !mediaIds.length) { setError("Sélectionnez un projet CapCut et au moins une vidéo."); return; }
+    if (!report) { setError("Le rapport du projet CapCut n’est pas encore disponible. Réessayez sa lecture avant de lancer la capture."); return; }
     if (session?.status === "capturing") { setError("Une capture est déjà en cours. Attendez sa fin avant de relancer."); return; }
     setError(""); setNotice("Capture automatique en cours…");
     if (customTemplate) dispatch(frameAnimationTemplatesChanged([...storedTemplates.filter((item) => item.id !== customTemplate.id), customTemplate]));
@@ -274,6 +301,24 @@ export default function CapCutFrameAnimationStudio({
 
   return <section className="frame-animation-studio" aria-label="Animation des captures CapCut">
     <header className="frame-animation-header"><div><span className="studio-eyebrow">CAPCUT · FRAME ANIMATION · LOCAL · 0 €</span><h2>Transformer les plans de la timeline en animation</h2><p>Les portions visibles, la vitesse, le cadrage et les positions sont lus depuis le projet CapCut lié au Studio actif. Le MP4 est relu avant toute copie.</p></div><button type="button" className="tools-dashboard-quiet-button" onClick={() => void refetchReport()} disabled={!activeDraftId || reportLoading}>Actualiser</button></header>
+    {inventoryLoading && !inventory ? <p className="workspace-hint" role="status">Lecture de la bibliothèque CapCut…</p> : null}
+    {inventoryIsError ? <ToolsQueryError
+      title={inventory ? "Actualisation de la bibliothèque CapCut impossible" : "Bibliothèque CapCut indisponible"}
+      message={inventory
+        ? `La dernière bibliothèque chargée reste affichée. ${readableErrorMessage(inventoryError, "Le service CapCut local n’a pas répondu.")}`
+        : readableErrorMessage(inventoryError, "Le service CapCut local n’a pas répondu.")}
+      isRetrying={inventoryLoading}
+      onRetry={() => void refetchInventory()}
+    /> : null}
+    {reportLoading && !report ? <p className="workspace-hint" role="status">Lecture du projet CapCut lié…</p> : null}
+    {reportIsError ? <ToolsQueryError
+      title={report ? "Actualisation du rapport CapCut impossible" : "Rapport du projet CapCut indisponible"}
+      message={report
+        ? `Le dernier rapport de ce même projet reste affiché. ${readableErrorMessage(reportError, "Le service CapCut local n’a pas répondu.")}`
+        : readableErrorMessage(reportError, "Le service CapCut local n’a pas répondu.")}
+      isRetrying={reportLoading}
+      onRetry={() => void refetchReport()}
+    /> : null}
     <div className="frame-animation-grid">
       <section className="frame-animation-panel"><div className="frame-animation-panel-title"><span>01 · PROJET ET PLANS</span><strong>{isDraftLocked ? "Projet CapCut lié au Studio actif" : "Choisir le projet CapCut réel"}</strong></div>
         {isDraftLocked ? <div className="frame-animation-field" aria-label="Projet CapCut lié au Studio actif"><span>Projet CapCut lié au Studio actif</span><output>{inventory?.projects.find((project) => project.draftId === activeDraftId)?.name || studioProjectTitle || activeDraftId || "Liaison CapCut indisponible"}</output><small>{activeDraftId}</small></div> : <label className="frame-animation-field"><span>Projet CapCut</span><select value={activeDraftId} onChange={(event) => selectDraft(event.target.value)} disabled={inventoryLoading}><option value="">Sélectionner…</option>{inventory?.projects.map((project) => <option key={project.draftId} value={project.draftId}>{project.name} · {project.draftId.slice(0, 8)}</option>)}</select></label>}
@@ -286,13 +331,32 @@ export default function CapCutFrameAnimationStudio({
         <div className="frame-animation-choice-row"><label><span>Densité</span><select value={captureDensity} onChange={(event) => { if (sessionId) invalidateSession(); setCaptureDensity(event.target.value as "auto" | "manual"); }}><option value="auto">Automatique · 2 images/s</option><option value="manual">Manuelle · 30 à 150</option></select></label>{captureDensity === "manual" ? <label><span>Nombre d’images</span><input type="number" min={30} max={150} step={1} value={captureCount} onChange={(event) => { if (sessionId) invalidateSession(); setCaptureCount(Math.min(150, Math.max(30, Number(event.target.value) || 30))); }} /></label> : null}</div>
         <div className="frame-animation-summary"><strong>{estimatedCaptures} captures prévues</strong><span>{displayDuration(estimatedDuration)} de portions timeline · {selectedMedia.length} source(s)</span></div>
         <label className="frame-animation-check"><input type="checkbox" checked={audio} onChange={(event) => { if (sessionId) invalidateSession(); setAudio(event.target.checked); }} /><span>Ajouter des extraits audio centrés sur les temps capturés</span></label>
-        <div className="frame-animation-actions"><button type="button" className="studio-primary-button" onClick={() => void capture()} disabled={createSessionState.isLoading || session?.status === "capturing" || !mediaIds.length}>{createSessionState.isLoading || session?.status === "capturing" ? "Capture…" : "Capturer automatiquement"}</button>{session ? <span className="frame-animation-status">{session.status === "capturing" ? `Capture… ${Math.round(session.progress * 100)}% (${session.captures.length}/${session.captureCount})` : session.status === "ready" ? `${session.captures.length} images prêtes` : session.status === "failed" ? "Capture échouée" : "Préparation…"}</span> : null}</div>
+        <div className="frame-animation-actions"><button type="button" className="studio-primary-button" onClick={() => void capture()} disabled={createSessionState.isLoading || session?.status === "capturing" || !mediaIds.length || !report}>{createSessionState.isLoading || session?.status === "capturing" ? "Capture…" : "Capturer automatiquement"}</button>{session ? <span className="frame-animation-status">{session.status === "capturing" ? `Capture… ${Math.round(session.progress * 100)}% (${session.captures.length}/${session.captureCount})` : session.status === "ready" ? `${session.captures.length} images prêtes` : session.status === "failed" ? "Capture échouée" : "Préparation…"}</span> : null}</div>
+        {sessionQueryLoading && !session ? <p className="workspace-hint" role="status">Lecture de l’état de la capture…</p> : null}
+        {sessionQueryIsError ? <ToolsQueryError
+          title={session ? "Actualisation de l’état de capture impossible" : "État de capture indisponible"}
+          message={session
+            ? `Le dernier état connu de cette capture reste affiché. ${readableErrorMessage(sessionQueryError, "Le service CapCut local n’a pas répondu.")}`
+            : readableErrorMessage(sessionQueryError, "Le service CapCut local n’a pas répondu.")}
+          isRetrying={sessionQueryLoading}
+          onRetry={() => void refetchSession()}
+        /> : null}
         {session?.status === "failed" && session.error ? <p className="frame-animation-error" role="alert">{session.error}</p> : null}
         {session?.captures.length ? <div className="frame-animation-gallery" aria-label="Aperçu des captures">{session.captures.slice(0, 24).map((capture) => <figure key={capture.frameId}><a href={capture.url} download={capture.fileName}><Image src={capture.url} alt={`Capture ${capture.index + 1} · ${capture.sourceTimestamp.toFixed(2)} s`} width={160} height={284} loading="lazy" unoptimized /></a><figcaption>{capture.index + 1} · {capture.sourceTimestamp.toFixed(1)} s</figcaption></figure>)}{session.captures.length > 24 ? <small>+ {session.captures.length - 24} captures dans la séquence.</small> : null}</div> : null}
       </section>
     </div>
         <section className="frame-animation-panel frame-animation-template-panel"><div className="frame-animation-panel-title"><span>03 · TEMPLATE D’ANIMATION</span><strong>Choisir, personnaliser ou importer</strong></div><div className="frame-animation-template-list">{templates.map((item) => <button type="button" key={item.id} className={`frame-animation-template-card ${template.id === item.id ? "is-selected" : ""}`} onClick={() => chooseTemplate(item)}><span className={`frame-animation-template-thumb layout-${item.layout}`} aria-hidden="true"><i /><i /><i /></span><strong>{item.name}</strong><small>{item.layout} · {item.transition}</small></button>)}</div><div className="frame-animation-custom-editor"><label><span>Nom</span><input value={template.name} onChange={(event) => setCustomTemplate(clampFrameAnimationTemplate({ ...template, id: template.id.startsWith("custom-") ? template.id : `custom-${crypto.randomUUID()}`, name: event.target.value }))} /></label><label><span>Mise en page</span><select value={template.layout} onChange={(event) => setCustomTemplate(clampFrameAnimationTemplate({ ...template, id: template.id.startsWith("custom-") ? template.id : `custom-${crypto.randomUUID()}`, layout: event.target.value as FrameAnimationTemplate["layout"] }))}><option value="flipbook">Plein écran</option><option value="grid">Grille</option><option value="filmstrip">Pellicule</option><option value="collage">Collage</option><option value="photo-montage">Montage photo</option><option value="cards">Cartes</option></select></label><label><span>Intensité</span><input type="range" min={0} max={1} step={0.05} value={template.intensity} onChange={(event) => setCustomTemplate(clampFrameAnimationTemplate({ ...template, id: template.id.startsWith("custom-") ? template.id : `custom-${crypto.randomUUID()}`, intensity: Number(event.target.value) }))} /></label><label><span>Mouvement</span><select value={template.motion} onChange={(event) => setCustomTemplate(clampFrameAnimationTemplate({ ...template, id: template.id.startsWith("custom-") ? template.id : `custom-${crypto.randomUUID()}`, motion: event.target.value as FrameAnimationTemplate["motion"] }))}><option value="none">Aucun</option><option value="zoom-in">Zoom avant</option><option value="zoom-out">Zoom arrière</option><option value="pan">Panoramique</option></select></label><label><span>Transition</span><select value={template.transition} onChange={(event) => setCustomTemplate(clampFrameAnimationTemplate({ ...template, id: template.id.startsWith("custom-") ? template.id : `custom-${crypto.randomUUID()}`, transition: event.target.value as FrameAnimationTemplate["transition"] }))}><option value="cut">Cut</option><option value="crossfade">Fondu</option><option value="flash">Flash</option><option value="slide">Glissement</option></select></label><label><span>Fond</span><input type="color" value={template.background} aria-label="Couleur de fond" onChange={(event) => setCustomTemplate(clampFrameAnimationTemplate({ ...template, id: template.id.startsWith("custom-") ? template.id : `custom-${crypto.randomUUID()}`, background: event.target.value }))} /></label><label><span>Accent</span><input type="color" value={template.accent} aria-label="Couleur d’accent" onChange={(event) => setCustomTemplate(clampFrameAnimationTemplate({ ...template, id: template.id.startsWith("custom-") ? template.id : `custom-${crypto.randomUUID()}`, accent: event.target.value }))} /></label><label><span>Espacement</span><input type="range" min={0} max={80} step={1} value={template.gap} aria-label="Espacement du template" onChange={(event) => setCustomTemplate(clampFrameAnimationTemplate({ ...template, id: template.id.startsWith("custom-") ? template.id : "custom-" + crypto.randomUUID(), gap: Number(event.target.value) }))} /></label><label><span>Images fortes</span><input type="number" min={4} max={30} step={1} value={template.heroCount} aria-label="Nombre d’images fortes" onChange={(event) => setCustomTemplate(clampFrameAnimationTemplate({ ...template, id: template.id.startsWith("custom-") ? template.id : "custom-" + crypto.randomUUID(), heroCount: Number(event.target.value) }))} /></label><button type="button" className="tools-dashboard-quiet-button" onClick={exportTemplate}>Exporter JSON</button><button type="button" className="tools-dashboard-quiet-button" onClick={() => importRef.current?.click()}>Importer JSON</button><input ref={importRef} type="file" accept="application/json" hidden onChange={(event) => void importTemplate(event.target.files?.[0])} /></div></section>
-    <section className="frame-animation-panel"><div className="frame-animation-panel-title"><span>04 · MP4 ET INSERTION</span><strong>Relire puis insérer dans une copie CapCut</strong></div><div className="frame-animation-choice-row"><label><span>Nom de la copie</span><input value={outputTitle} placeholder={studioProjectTitle || report?.name || "Animation captures"} onChange={(event) => setOutputTitle(event.target.value)} /></label><label><span>Position</span><select value={insertAt} onChange={(event) => setInsertAt(event.target.value as "end" | "manual")}><option value="end">Fin du montage</option><option value="manual">Timecode manuel</option></select></label>{insertAt === "manual" ? <label><span>Début (s)</span><input type="number" min={0} step={0.1} value={insertTime} onChange={(event) => setInsertTime(Math.max(0, Number(event.target.value) || 0))} /></label> : null}</div><div className="frame-animation-actions"><button type="button" className="studio-primary-button" onClick={() => void generate()} disabled={renderState.isLoading || session?.status !== "ready"}>{renderState.isLoading ? "Rendu…" : "Générer le MP4"}</button>{render?.status === "completed" ? <button type="button" className="studio-secondary-button" onClick={() => void insert()} disabled={insertState.isLoading}>{insertState.isLoading ? "Insertion…" : "Insérer après validation"}</button> : null}</div>{render?.status === "completed" ? <div className="frame-animation-video-review"><video controls preload="metadata" src={render.previewUrl}><track kind="captions" srcLang="fr" label="Pas de dialogue" src="data:text/vtt,WEBVTT%0A" /></video><div><strong>{render.outputs.length > 1 ? `${render.outputs.length} MP4 prêts` : `Aperçu prêt · ${displayDuration(render.duration)}`}</strong>{render.outputs.map((output) => <a key={output.fileName} href={output.downloadUrl} download={output.fileName}>Télécharger {output.fileName}</a>)}</div></div> : render?.status === "rendering" ? <p className="frame-animation-progress">Rendu en cours… {Math.round(render.progress * 100)}%</p> : render?.status === "failed" ? <p className="frame-animation-error" role="alert">{render.error || "Le rendu MP4 a échoué."}</p> : null}</section>
+    <section className="frame-animation-panel"><div className="frame-animation-panel-title"><span>04 · MP4 ET INSERTION</span><strong>Relire puis insérer dans une copie CapCut</strong></div><div className="frame-animation-choice-row"><label><span>Nom de la copie</span><input value={outputTitle} placeholder={studioProjectTitle || report?.name || "Animation captures"} onChange={(event) => setOutputTitle(event.target.value)} /></label><label><span>Position</span><select value={insertAt} onChange={(event) => setInsertAt(event.target.value as "end" | "manual")}><option value="end">Fin du montage</option><option value="manual">Timecode manuel</option></select></label>{insertAt === "manual" ? <label><span>Début (s)</span><input type="number" min={0} step={0.1} value={insertTime} onChange={(event) => setInsertTime(Math.max(0, Number(event.target.value) || 0))} /></label> : null}</div><div className="frame-animation-actions"><button type="button" className="studio-primary-button" onClick={() => void generate()} disabled={renderState.isLoading || session?.status !== "ready"}>{renderState.isLoading ? "Rendu…" : "Générer le MP4"}</button>{render?.status === "completed" ? <button type="button" className="studio-secondary-button" onClick={() => void insert()} disabled={insertState.isLoading}>{insertState.isLoading ? "Insertion…" : "Insérer après validation"}</button> : null}</div>
+      {renderQueryLoading && !render ? <p className="workspace-hint" role="status">Lecture de l’état du rendu…</p> : null}
+      {renderQueryIsError ? <ToolsQueryError
+        title={render ? "Actualisation du rendu impossible" : "État du rendu indisponible"}
+        message={render
+          ? `Le dernier état connu de ce rendu reste affiché. ${readableErrorMessage(renderQueryError, "Le service CapCut local n’a pas répondu.")}`
+          : readableErrorMessage(renderQueryError, "Le service CapCut local n’a pas répondu.")}
+        isRetrying={renderQueryLoading}
+        onRetry={() => void refetchRender()}
+      /> : null}
+      {render?.status === "completed" ? <div className="frame-animation-video-review"><video controls preload="metadata" src={render.previewUrl}><track kind="captions" srcLang="fr" label="Pas de dialogue" src="data:text/vtt,WEBVTT%0A" /></video><div><strong>{render.outputs.length > 1 ? `${render.outputs.length} MP4 prêts` : `Aperçu prêt · ${displayDuration(render.duration)}`}</strong>{render.outputs.map((output) => <a key={output.fileName} href={output.downloadUrl} download={output.fileName}>Télécharger {output.fileName}</a>)}</div></div> : render?.status === "rendering" ? <p className="frame-animation-progress">Rendu en cours… {Math.round(render.progress * 100)}%</p> : render?.status === "failed" ? <p className="frame-animation-error" role="alert">{render.error || "Le rendu MP4 a échoué."}</p> : null}</section>
     {notice ? <p className="frame-animation-notice" role="status">{notice}</p> : null}{error ? <p className="frame-animation-error" role="alert">{error}</p> : null}
   </section>;
 }

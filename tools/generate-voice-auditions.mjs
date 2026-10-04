@@ -39,16 +39,6 @@ function textCount(text) {
   return Array.from(text.replace(/\r\n/g, "\n")).length;
 }
 
-function slug(value) {
-  return String(value || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 70);
-}
-
 async function requiredJson(response, message) {
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload || typeof payload !== "object") {

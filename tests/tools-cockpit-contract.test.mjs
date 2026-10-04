@@ -39,7 +39,7 @@ test("the tools cockpit exposes explicit independent context and durable surface
 test("the tools home groups every module card exactly once, including audio and media", async () => {
   const shell = await source("app/components/unified-studio-shell.tsx");
   const optionsBlock = shell.match(/const TOOL_OPTIONS:[\s\S]*?\n\];/)?.[0] || "";
-  const groupsBlock = shell.match(/const groups:[\s\S]*?\n    \];/)?.[0] || "";
+  const groupsBlock = shell.match(/const groups:[\s\S]*?\n {4}\];/)?.[0] || "";
   const declared = [...optionsBlock.matchAll(/\{ key: "([^"]+)"/g)].map((match) => match[1]);
   const grouped = [...groupsBlock.matchAll(/keys:\s*\[([^\]]*)\]/g)]
     .flatMap((group) => [...group[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]));
@@ -134,14 +134,16 @@ test("captures tool imports only from the linked CapCut project", async () => {
   assert.match(mediaSource, /export function capcutMediaStream/);
   assert.match(server, /capcutMediaStream/);
   assert.match(server, /capcutSourceEncodingChecked/);
+  assert.match(server, /sourceEncoding:\s*await capcutSourceEncodingChecked/);
 });
 
 test("tool results are scoped to the signed-in owner and dossier", async () => {
-  const [service, route, detailRoute, store] = await Promise.all([
+  const [service, route, detailRoute, store, toolsSlice] = await Promise.all([
     source("tools/tool-artifact-service.mjs"),
     source("app/api/tools/artifacts/route.ts"),
     source("app/api/tools/artifacts/[artifactId]/route.ts"),
     source("app/store/store.ts"),
+    source("app/store/tools-slice.ts"),
   ]);
   assert.match(service, /x-track-internal/);
   assert.match(service, /x-track-owner/);
@@ -150,7 +152,8 @@ test("tool results are scoped to the signed-in owner and dossier", async () => {
   assert.match(service, /writeFile\(temporary/);
   assert.match(route, /requireRequestUser/);
   assert.match(detailRoute, /requireRequestUser/);
-  assert.match(store, /track-content:tools-state:v1/);
+  assert.match(toolsSlice, /track-content:tools-state:v1/);
+  assert.match(store, /TOOLS_STATE_STORAGE_KEY/);
   assert.match(store, /toolsReset/);
 });
 
