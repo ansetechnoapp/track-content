@@ -10,12 +10,14 @@ mod capcut_workspace;
 mod catalog;
 mod comparison;
 mod domain;
+mod desktop_data;
 mod dossiers;
 mod dynamic_text;
 mod frame_animation;
 #[cfg(feature = "gui-diagnostics")]
 mod gui_diagnostics;
 mod hyperframes_resources;
+mod layout;
 mod media;
 mod migration;
 #[cfg(test)]
@@ -23,6 +25,9 @@ mod migration_tests;
 mod motion;
 mod motion_templates;
 mod planner;
+mod project_root;
+mod project_coordinator;
+mod project_registry_sync;
 mod quiz_video;
 mod script_bridge;
 mod sites;
@@ -77,7 +82,7 @@ fn resume_enabled_visual_variation_watchers() {
         return;
     }
 
-    let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+    let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
         eprintln!("LOCALAPPDATA est absent; les watchers visuels ne peuvent pas reprendre.");
         return;
     };

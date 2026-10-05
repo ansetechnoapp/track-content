@@ -10,6 +10,7 @@ import { isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
 const appPort = process.env.TRACK_APP_PORT || "3100";
 const appPortNumber = Number.parseInt(appPort, 10);
 const desktopManaged = process.argv.includes("--desktop-managed");
+const existingAppStartupTimeoutMs = 125_000;
 const videoPort = Number.parseInt(process.env.TRACK_VIDEO_PORT || "8788", 10);
 const speechPort = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
 const projectDossierPort = 8790;
@@ -18,6 +19,18 @@ const serviceStartupTimeoutMs = Math.max(
   Number.parseInt(process.env.TRACK_SERVICE_STARTUP_TIMEOUT_MS || "90000", 10),
 );
 const appLockPath = path.join(process.cwd(), ".vinext", "dev", "lock.json");
+
+function diagnostic(code, stage, transient, message, details = undefined) {
+  return { code, stage, transient, message, ...(details ? { details } : {}) };
+}
+
+function diagnosticLine(value) {
+  return `[diagnostic] ${JSON.stringify(value)}`;
+}
+
+function diagnosticError(value, explanation) {
+  return new Error(`${diagnosticLine(value)} ${explanation}`);
+}
 
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -80,48 +93,129 @@ async function existingAppServerIsCompatible() {
   }
   console.log(`[app] verrou du dépôt courant détecté (PID ${existing.pid}); vérification de /tools et D1…`);
   let lockChanged = false;
+  let lastDiagnostic = diagnostic(
+    "SESSION_PROBE_PENDING",
+    "session-probe",
+    true,
+    "La route de session n’a pas encore répondu.",
+  );
+  let reportedDiagnostic = null;
   const compatible = await waitForService(
     async (remainingMs) => {
       if (!(await appLockStillIdentifies(existing))) {
         lockChanged = true;
         return false;
       }
-      const sessionCompatible = await desktopSessionIsCompatible(appPortNumber, remainingMs);
-      if (!sessionCompatible) return false;
+      const session = await inspectDesktopSession(appPortNumber, remainingMs);
+      if (!session.compatible) {
+        lastDiagnostic = session.diagnostic;
+        const signature = `${lastDiagnostic.code}:${lastDiagnostic.message}`;
+        if (reportedDiagnostic !== signature) {
+          reportedDiagnostic = signature;
+          console.log(diagnosticLine(lastDiagnostic));
+        }
+        if (!lastDiagnostic.transient) {
+          throw diagnosticError(
+            lastDiagnostic,
+            `Le serveur existant (PID ${existing.pid}) répond avec un contrat incompatible. Aucun processus n’a été arrêté; consulte le journal de cette tâche.`,
+          );
+        }
+        return false;
+      }
       if (!(await appLockStillIdentifies(existing))) {
         lockChanged = true;
         return false;
       }
       return true;
     },
-    20000,
-    () => console.log("[app] l’instance répond, mais /tools ou D1 n’est pas encore prêt; nouvel essai pendant 20 secondes…"),
+    existingAppStartupTimeoutMs,
+    () => console.log("[app] le serveur existant est encore en démarrage; nouvel essai de /tools et D1 pendant 2 min 05 max…"),
   );
   if (lockChanged || !(await appLockStillIdentifies(existing))) {
-    throw new Error(`[app] le verrou ou le processus serveur a changé pendant la vérification du PID ${existing.pid}. Aucun processus n’a été arrêté; relance le contrôle pour examiner la nouvelle instance.`);
+    const changed = diagnostic("APP_INSTANCE_CHANGED", "attach", true, "Le verrou ou le processus serveur a changé pendant la vérification.");
+    throw diagnosticError(changed, `[app] PID ${existing.pid}. Aucun processus n’a été arrêté; relance le contrôle pour examiner la nouvelle instance.`);
   }
   if (!compatible) {
-    throw new Error(`[app] le serveur existant (PID ${existing.pid}) appartient au dépôt, mais sa session /tools ou sa base D1 n’est toujours pas compatible après 20 secondes. Aucun processus n’a été arrêté; consulte le journal de cette tâche.`);
+    const expired = diagnostic("APP_ATTACH_TIMEOUT", "attach", true, "Le serveur du dépôt n’a pas confirmé le contrat /tools et D1 après 2 min 05.", {
+      cause_code: lastDiagnostic.code,
+      cause_stage: lastDiagnostic.stage,
+      cause: lastDiagnostic.message,
+    });
+    throw diagnosticError(expired, `[app] PID ${existing.pid}. Aucun processus n’a été arrêté; consulte le journal de cette tâche.`);
   }
   console.log(`[app] session /tools compatible déjà active sur 127.0.0.1:${appPortNumber}; attachement sans redémarrage (PID ${existing.pid})`);
   return true;
 }
 
-async function desktopSessionIsCompatible(port, timeoutMs = 2500) {
+async function inspectDesktopSession(port, timeoutMs = 2500) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), Math.max(1, Math.min(2500, timeoutMs)));
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, Math.max(1, Math.min(2500, timeoutMs)));
   try {
     const response = await fetch(`http://127.0.0.1:${port}/api/desktop/session`, {
       signal: controller.signal,
       cache: "no-store",
     });
-    if (!response.ok) return false;
-    return isCompatibleDesktopSession(await response.json());
-  } catch {
-    return false;
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      return { compatible: false, diagnostic: desktopSessionHttpFailure(response.status, payload) };
+    }
+    const payload = await response.json().catch(() => null);
+    if (isCompatibleDesktopSession(payload)) return { compatible: true, diagnostic: null };
+    return { compatible: false, diagnostic: desktopSessionPayloadFailure(payload) };
+  } catch (error) {
+    if (timedOut) return { compatible: false, diagnostic: diagnostic("SESSION_PROBE_TIMEOUT", "session-probe", true, "Délai de la sonde locale dépassé (2,5 s).") };
+    const code = error?.cause?.code;
+    if (code === "ECONNREFUSED") return { compatible: false, diagnostic: diagnostic("LOOPBACK_CONNECTION_REFUSED", "session-probe", true, "Connexion loopback refusée; le serveur n’écoute pas encore.") };
+    if (code === "ECONNRESET") return { compatible: false, diagnostic: diagnostic("LOOPBACK_CONNECTION_RESET", "session-probe", true, "Connexion loopback interrompue pendant le démarrage.") };
+    return { compatible: false, diagnostic: diagnostic("LOOPBACK_CONNECTION_ERROR", "session-probe", true, `Erreur de connexion locale${code ? ` (${code})` : ""}.`) };
   } finally {
     clearTimeout(timeout);
   }
+}
+
+function desktopSessionHttpFailure(status, payload) {
+  const errorPayload = payload?.error;
+  const code = payload?.schema_version === 1 && typeof errorPayload === "object" && errorPayload !== null
+    ? errorPayload.code
+    : undefined;
+  const knownFailures = {
+    SESSION_ENVIRONMENT_MISMATCH: ["session-probe", false, "La route Desktop refuse cette instance hors environnement local."],
+    SESSION_USER_UNAVAILABLE: ["session-probe", false, "L’utilisateur de la session locale n’a pas pu être confirmé."],
+    SESSION_AUTH_CHECK_FAILED: ["session-probe", true, "La vérification de la session utilisateur locale a échoué."],
+    D1_NOT_READY: ["d1-check", true, "D1 locale en cours d’initialisation."],
+    D1_UNAVAILABLE: ["d1-check", true, "La base D1 locale n’est pas disponible dans cette instance."],
+    D1_INITIALIZATION_FAILED: ["d1-check", true, "L’initialisation de la base D1 locale a échoué."],
+    D1_PROBE_FAILED: ["d1-check", true, "La vérification de disponibilité de D1 a échoué."],
+  };
+  const known = Object.hasOwn(knownFailures, code) ? knownFailures[code] : null;
+  if (known) {
+    return diagnostic(code, known[0], known[1], `${known[2]} (HTTP ${status}).`, { http_status: status });
+  }
+  if (status === 503 && errorPayload === "La base D1 locale n’a pas confirmé sa disponibilité.") {
+    return diagnostic("D1_NOT_READY", "d1-check", true, "D1 locale en cours d’initialisation (HTTP 503).", { http_status: status });
+  }
+  if (status === 404 && errorPayload === "Session Desktop disponible uniquement en développement local.") {
+    return diagnostic("SESSION_ENVIRONMENT_MISMATCH", "session-probe", false, "La route Desktop refuse cette instance hors environnement local (HTTP 404).", { http_status: status });
+  }
+  return diagnostic("SESSION_HTTP_ERROR", "session-probe", status >= 500, `Route de session indisponible (HTTP ${status}).`, { http_status: status });
+}
+
+function desktopSessionPayloadFailure(payload) {
+  if (!payload || typeof payload !== "object") return diagnostic("SESSION_RESPONSE_INVALID", "session-probe", false, "Réponse de session vide ou illisible.");
+  if (payload.schema_version !== 1 || payload.protocol_version !== 1) return diagnostic("SESSION_PROTOCOL_MISMATCH", "session-probe", false, "Version du protocole de session incompatible.");
+  if (payload.service_id !== "track-content-web-dev") return diagnostic("SESSION_SERVICE_MISMATCH", "session-probe", false, "Le service local ne s’identifie pas comme Track Content.");
+  if (payload.environment !== "development") return diagnostic("SESSION_ENVIRONMENT_MISMATCH", "session-probe", false, "Le service local n’est pas en environnement développement.");
+  if (payload.tools_path !== "/tools") return diagnostic("TOOLS_ROUTE_MISMATCH", "session-probe", false, "La route /tools attendue est absente.");
+  if (typeof payload.instance_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(payload.instance_id)) return diagnostic("SESSION_INSTANCE_NOT_READY", "session-probe", true, "L’identifiant d’instance n’est pas encore prêt.");
+  if (typeof payload.owner_key !== "string" || payload.owner_key.length === 0) return diagnostic("SESSION_OWNER_NOT_READY", "session-probe", true, "Le propriétaire de session n’est pas encore prêt.");
+  if (payload.persistence?.kind !== "cloudflare-d1") return diagnostic("D1_STORAGE_MISMATCH", "d1-check", false, "Le stockage local annoncé n’est pas D1.");
+  if (payload.persistence?.ready !== true) return diagnostic("D1_NOT_READY", "d1-check", true, "D1 locale non prête.");
+  if (payload.persistence?.mode !== "local-development") return diagnostic("D1_MODE_MISMATCH", "d1-check", false, "Le mode de persistance locale est incompatible.");
+  return diagnostic("SESSION_CONTRACT_MISMATCH", "session-probe", false, "Le contrat de session est incompatible.");
 }
 
 // Un serveur laissé par une session précédente peut dater d'avant le code actuel :
@@ -241,10 +335,17 @@ async function terminateOwnedChildren(children) {
 }
 
 console.log("[superviseur] contrôle de l’instance /tools et de son propriétaire…");
-const appAlreadyAvailable = await existingAppServerIsCompatible();
+let appAlreadyAvailable;
+try {
+  appAlreadyAvailable = await existingAppServerIsCompatible();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}
 const appPortOccupied = !appAlreadyAvailable && await localPortIsOccupied(appPortNumber);
 if (appPortOccupied) {
-  console.error(`[app] le port ${appPortNumber} est occupé par un processus qui n’est pas prouvé comme session /tools compatible de ce dépôt; aucun processus n’a été arrêté.`);
+  console.error(diagnosticLine(diagnostic("APP_PORT_OWNERSHIP_UNKNOWN", "app-bind", false, `Le port ${appPortNumber} est occupé par un processus qui n’est pas prouvé comme session /tools compatible de ce dépôt.`)));
+  console.error("[app] Aucun processus n’a été arrêté.");
   process.exit(1);
 }
 
@@ -258,10 +359,12 @@ const rendererPortOccupied = !rendererAlreadyAvailable && await localPortIsOccup
 const speechPortOccupied = !speechAlreadyAvailable && await localPortIsOccupied(speechPort);
 const projectDossierPortOccupied = !projectDossierAlreadyAvailable && await localPortIsOccupied(projectDossierPort);
 if (!desktopManaged && speechPortOccupied && !speechCurrent) {
+  console.error(diagnosticLine(diagnostic("SPEECH_SERVICE_STALE", "service-preflight", false, `Le port ${speechPort} est occupé par une instance qui ne répond pas avec le contrat courant.`)));
   console.error(`[speech-remove] le port ${speechPort} est occupé par une instance obsolète du serveur local (elle ne répond pas avec le code actuel). Arrête ce processus puis relance : « netstat -ano | findstr :${speechPort} » puis « taskkill /PID <pid> ».`);
   process.exit(1);
 }
 if (!desktopManaged && projectDossierPortOccupied) {
+  console.error(diagnosticLine(diagnostic("PROJECT_DOSSIER_PORT_OWNERSHIP_UNKNOWN", "service-preflight", false, `Le port ${projectDossierPort} est occupé par un service non reconnu.`)));
   console.error(`[project-dossiers] le port ${projectDossierPort} est occupé par un service non reconnu; aucun processus n’a été arrêté.`);
   process.exit(1);
 }
@@ -331,7 +434,8 @@ function launchApp() {
 
 let app = launchApp();
 let shuttingDown = false;
-let appRestartUsed = false;
+const maxAppRestarts = 2;
+let appRestartCount = 0;
 let appRestarting = false;
 
 async function restartOwnedApp(reason) {
@@ -343,16 +447,17 @@ async function restartOwnedApp(reason) {
     console.log("[app] une relance possédée est déjà en cours.");
     return false;
   }
-  if (appRestartUsed) {
-    console.error("[app] relance automatique déjà utilisée; arrêt de la tâche sans toucher à un autre processus.");
+  if (appRestartCount >= maxAppRestarts) {
+    console.error(`[app] limite de ${maxAppRestarts} relances automatiques atteinte; arrêt de la tâche sans toucher à un autre processus.`);
     return false;
   }
-  appRestartUsed = true;
   appRestarting = true;
+  const restartNumber = appRestartCount + 1;
   const previous = app;
   app = null;
-  console.error(`[app] ${reason}; arrêt de la chaîne lancée par cette session, puis une relance…`);
+  console.error(`[app] ${reason}; arrêt de la chaîne lancée par cette session, puis relance ${restartNumber}/${maxAppRestarts}…`);
   if (previous && !(await terminateOwnedProcessTree(previous))) {
+    console.error(diagnosticLine(diagnostic("APP_STOP_UNCONFIRMED", "app-restart", false, "L’arrêt complet de la chaîne possédée n’a pas été confirmé.")));
     console.error("[app] l’arrêt complet de la chaîne possédée n’a pas été confirmé; relance suspendue pour éviter deux serveurs concurrents.");
     appRestarting = false;
     return false;
@@ -366,27 +471,34 @@ async function restartOwnedApp(reason) {
     appRestarting = false;
     return false;
   }
+  appRestartCount = restartNumber;
   app = launchApp();
   watchAppProcess(app);
   appRestarting = false;
   if (!app) {
+    console.error(diagnosticLine(diagnostic("APP_RESTART_LAUNCH_FAILED", "app-restart", false, "Aucun processus serveur possédé n’a pu être relancé.")));
     console.error("[app] aucun processus possédé à relancer.");
     return false;
   }
-  console.log("[app] relance démarrée; attente de la route /api/desktop/session et de D1…");
+  console.log(`[app] relance ${restartNumber}/${maxAppRestarts} démarrée; attente de la route /api/desktop/session et de D1…`);
   return true;
 }
 
 function watchAppProcess(child) {
   if (!child) return;
-  child.once("error", (error) => console.error(`[app] erreur de lancement : ${error.message}`));
+  child.once("error", (error) => {
+    console.error(diagnosticLine(diagnostic("APP_LAUNCH_FAILED", "app-launch", true, `Échec du lancement du serveur web : ${error.message}`)));
+    console.error(`[app] erreur de lancement : ${error.message}`);
+  });
   child.once("close", (code, signal) => {
     if (shuttingDown || appRestarting || child !== app) return;
     const result = signal || code || "inconnu";
-    if (desktopManaged && !appRestartUsed) {
+    if (desktopManaged && appRestartCount < maxAppRestarts) {
+      console.error(diagnosticLine(diagnostic("APP_PROCESS_EXITED", "app-runtime", true, `Le serveur lancé par cette session s’est arrêté (${result}); une relance reste disponible.`)));
       void restartOwnedApp(`le serveur lancé par cette session s’est arrêté (${result})`);
       return;
     }
+    console.error(diagnosticLine(diagnostic("APP_RESTARTS_EXHAUSTED", "app-runtime", false, `Le serveur s’est arrêté (${result}) après épuisement des relances autorisées.`, { restart_count: appRestartCount })));
     console.error(`[app] processus arrêté (${result}); aucune autre relance automatique n’est disponible.`);
     void shutdown(code || 1);
   });

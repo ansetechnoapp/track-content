@@ -29,7 +29,7 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
         ));
     }
     let node_executable = node_executable(&install_root, cfg!(debug_assertions))?;
-    let desktop_data = std::env::var_os("LOCALAPPDATA")
+    let desktop_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
             "LOCALAPPDATA est absent; le scheduler Desktop ne peut pas être résolu.".to_owned()

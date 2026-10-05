@@ -22,6 +22,16 @@ import {
   requestAlreadyApplied,
   RevisionConflict,
 } from "./production-database.ts";
+async function verifyCoordinatorProof(proof: unknown, project: ContentProductionProject) {
+  if (process.env.NODE_ENV !== "development") throw new Error("Le coordinateur de création exige la session locale.");
+  const response = await fetch("http://127.0.0.1:8790/registry/verify-create", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proof, project }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw new Error("Le service local n’a pas confirmé le reçu de création.");
+  const result = await response.json() as { verified?: boolean };
+  if (result.verified !== true) throw new Error("Reçu de création non vérifié.");
+}
 
 function projectionStatements(db: D1Database, owner: string, project: ContentProductionProject, now: string): D1PreparedStatement[] {
   const statements: D1PreparedStatement[] = [
@@ -495,9 +505,33 @@ export async function saveContentProductionProject(
     requestId?: string;
     trustedWorkflow?: boolean;
     expectedRevision?: number;
+    coordinatorProof?: unknown;
   } = {},
 ) {
-  return (await repo()).save(ownerUserId, project, {
+  const repository = await repo();
+  const current = await repository.get(ownerUserId, project.projectId);
+  if (!current) {
+    try { await verifyCoordinatorProof(options.coordinatorProof, project); }
+    catch (error) { throw new ProductionError(error instanceof Error ? error.message : "Reçu du coordinateur invalide.", 409); }
+    return repository.save(ownerUserId, project, { ...options, requestId: options.requestId ?? crypto.randomUUID() });
+  }
+  const currentLinks = current.capcutDrafts
+    .map((link) => `${link.draftId}\u0000${link.label}`)
+    .sort();
+  const nextLinks = project.capcutDrafts
+    .map((link) => `${link.draftId}\u0000${link.label}`)
+    .sort();
+  const identityChanged = current.title !== project.title
+    || Boolean(current.archivedAt) !== Boolean(project.archivedAt)
+    || JSON.stringify(currentLinks) !== JSON.stringify(nextLinks)
+    || (current.comparison?.capcutDraftId || "") !== (project.comparison?.capcutDraftId || "");
+  if (identityChanged) {
+    throw new ProductionError(
+      "Changement d’identité suspendu : la demande doit passer par le coordinateur partagé et son audit doit être à jour avant toute écriture.",
+      409,
+    );
+  }
+  return repository.save(ownerUserId, project, {
     ...options,
     requestId: options.requestId ?? crypto.randomUUID(),
   });

@@ -16,40 +16,113 @@
     "discovery"
   ],
   "properties": {
-    "schema_version": { "const": 1 },
-    "protocol": { "const": "track-content-agent-cli.v1" },
-    "product": { "const": "Track Content Desktop" },
-    "application_version": { "type": "string" },
-    "selection_policy": { "type": "string" },
-    "approval_policy": { "type": "string" },
+    "schema_version": {
+      "const": 1
+    },
+    "protocol": {
+      "const": "track-content-agent-cli.v1"
+    },
+    "product": {
+      "const": "Track Content Desktop"
+    },
+    "application_version": {
+      "type": "string"
+    },
+    "selection_policy": {
+      "type": "string"
+    },
+    "approval_policy": {
+      "type": "string"
+    },
     "project_context": {
       "oneOf": [
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["projects", "project_count", "projects_next_offset"],
+          "required": [
+            "projects",
+            "project_count",
+            "active_project_count",
+            "archived_project_count",
+            "projects_next_offset"
+          ],
           "properties": {
-            "projects": { "type": "array", "maxItems": 25, "items": { "$ref": "#/$defs/project" } },
-            "project_count": { "type": "integer", "minimum": 0 },
-            "projects_next_offset": { "type": ["integer", "null"], "minimum": 0 }
+            "projects": {
+              "type": "array",
+              "maxItems": 25,
+              "items": {
+                "$ref": "#/$defs/project"
+              }
+            },
+            "project_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "active_project_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "archived_project_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "projects_next_offset": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["selection", "counts", "recent_runs"],
+          "required": [
+            "selection",
+            "native_business_data",
+            "counts",
+            "recent_runs"
+          ],
           "properties": {
-            "selection": { "$ref": "#/$defs/project" },
-            "counts": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["operations", "artifacts"],
-              "properties": {
-                "operations": { "type": "integer", "minimum": 0 },
-                "artifacts": { "type": "integer", "minimum": 0 }
-              }
+            "selection": {
+              "$ref": "#/$defs/project"
             },
-            "recent_runs": { "type": "array", "items": { "$ref": "#/$defs/run" }, "maxItems": 5 }
+            "native_business_data": {
+              "$ref": "#/$defs/native_business_data"
+            },
+            "counts": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "operations",
+                    "artifacts"
+                  ],
+                  "properties": {
+                    "operations": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "artifacts": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              ]
+            },
+            "recent_runs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/run"
+              },
+              "maxItems": 5
+            }
           }
         }
       ]
@@ -59,39 +132,121 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "title", "execution_status", "native_command_count"],
+        "required": [
+          "id",
+          "title",
+          "execution_status",
+          "native_command_count"
+        ],
         "properties": {
-          "id": { "type": "string" },
-          "title": { "type": "string" },
-          "execution_status": { "type": "string" },
-          "native_command_count": { "type": "integer", "minimum": 0 }
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "execution_status": {
+            "type": "string"
+          },
+          "native_command_count": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       }
     },
     "discovery": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["module_details", "projects", "operations", "artifacts", "recipes", "schemas"],
+      "required": [
+        "module_details",
+        "projects",
+        "operations",
+        "artifacts",
+        "recipes",
+        "schemas"
+      ],
       "properties": {
-        "module_details": { "const": "tool <module-id>" },
-        "projects": { "const": "projects list <offset> <limit>; projects show <project-id>" },
-        "operations": { "const": "operations page <project-id> <offset> <limit>; operations show <project-id> <operation-id>" },
-        "artifacts": { "const": "artifacts page <project-id> <offset> <limit>; artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]; artifacts export <project-id> <artifact-id> <absolute-destination>" },
-        "recipes": { "const": "recipes" },
+        "module_details": {
+          "const": "tool <module-id>"
+        },
+        "projects": {
+          "const": "projects list <offset> <limit>; projects show <project-id>"
+        },
+        "operations": {
+          "const": "operations page <project-id> <offset> <limit>; operations show <project-id> <operation-id>"
+        },
+        "artifacts": {
+          "const": "artifacts page <project-id> <offset> <limit>; artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]; artifacts export <project-id> <artifact-id> <absolute-destination>"
+        },
+        "recipes": {
+          "const": "recipes"
+        },
         "schemas": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["context", "projects", "history_pages", "artifact_text", "next_task", "run_summary", "task_accepted", "error"],
+          "required": [
+            "context",
+            "projects",
+            "history_pages",
+            "artifact_text",
+            "next_task",
+            "run_summary",
+            "task_accepted",
+            "error"
+          ],
           "properties": {
-            "context": { "const": "native/track-content-desktop/schemas/agent-context.v1.schema.json" },
-            "projects": { "const": "native/track-content-desktop/schemas/agent-projects.v1.schema.json" },
-            "history_pages": { "const": "native/track-content-desktop/schemas/agent-history-pages.v1.schema.json" },
-            "artifact_text": { "const": "native/track-content-desktop/schemas/agent-artifact-text.v1.schema.json" },
-            "next_task": { "const": "native/track-content-desktop/schemas/agent-next-task.v1.schema.json" },
-            "run_summary": { "const": "native/track-content-desktop/schemas/agent-run-summary.v1.schema.json" },
-            "task_accepted": { "const": "native/track-content-desktop/schemas/agent-task-accepted.v1.schema.json" },
-            "error": { "const": "native/track-content-desktop/schemas/agent-cli-error.v1.schema.json" }
+            "context": {
+              "const": "native/track-content-desktop/schemas/agent-context.v1.schema.json"
+            },
+            "projects": {
+              "const": "native/track-content-desktop/schemas/agent-projects.v1.schema.json"
+            },
+            "history_pages": {
+              "const": "native/track-content-desktop/schemas/agent-history-pages.v1.schema.json"
+            },
+            "artifact_text": {
+              "const": "native/track-content-desktop/schemas/agent-artifact-text.v1.schema.json"
+            },
+            "next_task": {
+              "const": "native/track-content-desktop/schemas/agent-next-task.v1.schema.json"
+            },
+            "run_summary": {
+              "const": "native/track-content-desktop/schemas/agent-run-summary.v1.schema.json"
+            },
+            "task_accepted": {
+              "const": "native/track-content-desktop/schemas/agent-task-accepted.v1.schema.json"
+            },
+            "error": {
+              "const": "native/track-content-desktop/schemas/agent-cli-error.v1.schema.json"
+            }
           }
+        }
+      }
+    },
+    "synchronization": {
+      "type": "object",
+      "required": [
+        "verified",
+        "error",
+        "data_dir"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "data_dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verified": {
+          "type": "boolean"
         }
       }
     }
@@ -100,39 +255,129 @@
     "project": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["project_id", "title", "revision", "source", "capcut_link"],
+      "required": [
+        "folder_id",
+        "project_id",
+        "title",
+        "draft_id",
+        "archived",
+        "link_status",
+        "capcut_title",
+        "link_issue",
+        "source",
+        "native_business_available"
+      ],
       "properties": {
-        "project_id": { "type": "string" },
-        "title": { "type": "string" },
-        "revision": { "type": "integer", "minimum": 1 },
-        "source": { "type": "string" },
-        "capcut_link": {
-          "oneOf": [
-            { "type": "null" },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["draft_id", "title", "exact_title_match"],
-              "properties": {
-                "draft_id": { "type": "string" },
-                "title": { "type": "string" },
-                "exact_title_match": { "type": "boolean" }
-              }
-            }
+        "folder_id": {
+          "type": "string",
+          "pattern": "^[0-9]{8,}$"
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "draft_id": {
+          "type": [
+            "string",
+            "null"
           ]
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "link_status": {
+          "enum": [
+            "verified",
+            "blocked",
+            "missing",
+            "archived_unavailable",
+            "unverified"
+          ]
+        },
+        "capcut_title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "link_issue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "const": "project_registry"
+        },
+        "native_business_available": {
+          "type": "boolean"
         }
       }
+    },
+    "native_business_data": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available"
+          ],
+          "properties": {
+            "available": {
+              "const": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
     },
     "run": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["run_id", "recipe_id", "recipe_version", "status", "created_at_ms"],
+      "required": [
+        "run_id",
+        "recipe_id",
+        "recipe_version",
+        "status",
+        "created_at_ms"
+      ],
       "properties": {
-        "run_id": { "type": "string" },
-        "recipe_id": { "type": "string" },
-        "recipe_version": { "type": "integer", "minimum": 1 },
-        "status": { "type": "string" },
-        "created_at_ms": { "type": "integer" }
+        "run_id": {
+          "type": "string"
+        },
+        "recipe_id": {
+          "type": "string"
+        },
+        "recipe_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "status": {
+          "type": "string"
+        },
+        "created_at_ms": {
+          "type": "integer"
+        }
       }
     }
   }

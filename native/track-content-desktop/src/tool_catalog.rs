@@ -736,7 +736,7 @@ pub const MODULES: &[ToolModule] = &[
         "dossiers",
         "Dossiers et prompts",
         "Projets",
-        "Créer ou reprendre un projet Desktop lié à CapCut, importer les dossiers sources et modifier les documents autorisés.",
+        "Créer un projet par le coordinateur canonique, consulter ses documents ou importer les dossiers source après aperçu.",
         "/tools?tool=dossiers",
         "app/components/project-dossier-panel.tsx",
         false,
@@ -756,7 +756,7 @@ pub const MODULES: &[ToolModule] = &[
             "Conflits copiés comme révisions sans remplacer la version active"
         ],
         [
-            "Précontrôler puis créer/reprendre un projet Desktop et son brouillon CapCut exact",
+            "Prévisualiser puis créer un projet canonique avec synchronisation Studio/D1, CapCut et Desktop",
             "Prévisualiser puis confirmer la création locale d’un dossier pour un projet Desktop déjà lié",
             "Aperçu et confirmer l’import des documents de project/",
             "Parcourir/actualiser les dossiers",
@@ -779,7 +779,7 @@ pub const MODULES: &[ToolModule] = &[
             "Index des projets consultable"
         ],
         "Dossier local natif et opérations SQLite",
-        "Portage natif partiel : création/reprise locale d’un projet et d’un brouillon CapCut liés via le registre agent approuvé, sauvegarde SQLite atomique, puis création du dossier avec l’index importé; import local, documents et création depuis projet importé déjà raccordés; audit complet, synchronisation D1 et parcours GUI/installateur restent à valider"
+        "Création disponible dans le formulaire natif et via projects preview-create puis projects create --confirm : le coordinateur partagé vérifie les sources et synchronise automatiquement Desktop. La liste lit le registre canonique; l’import des documents et révisions métier reste une opération distincte."
     ),
     module!(
         "media",
@@ -1102,7 +1102,10 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "speech.separate-copy",
         ],
         "vectorize" => &["vectorize.preflight", "vectorize.run", "vectorize.export"],
-        "dossiers" => &["desktop.project-dossier-create"],
+        // Project creation is intentionally absent until the shared registry
+        // coordinator can write every projection. Keep this module focused on
+        // the read-only parity check in the meantime.
+        "dossiers" => &["project.registry-audit"],
         _ => &[],
     }
 }
@@ -1149,11 +1152,14 @@ pub fn available_native_commands(module_id: &str) -> &'static [&'static str] {
             "hyperframes export-reference <mp4|webm|captions> <absolute-directory>",
         ],
         "dossiers" => &[
+            "projects preview-create <title>",
+            "projects create <title> --confirm",
+            "projects sync",
             "dossiers list",
             "dossiers show <folder-id>",
+            "dossiers import-preview <project-root>",
+            "dossiers import-apply <project-root> <source-fingerprint> --confirm",
             "dossiers preview-create <project-id>",
-            "dossiers project-preview <title> <project-id> [draft-id]",
-            "dossiers project-create <request.json>",
         ],
         "comparison" => &[
             "comparison inspect <request.json>",
@@ -1434,7 +1440,6 @@ mod tests {
             "project.dossier-index",
             "project.type-reconcile",
             "project.dossier-create",
-            "desktop.project-dossier-create",
             "project.full-preflight",
             "quiz-video.preflight",
             "quiz-video.render",

@@ -11,6 +11,7 @@ import type { ChannelAuditResponse } from "../features/insights/api-client";
 import type { ReferenceComparison } from "../features/niches/niche-api";
 import type { ToolArtifact } from "../domain/tools-workspace";
 import type { AgentScriptCatalogResponse, AgentScriptRun } from "../domain/agent-scripts";
+import type { ContentProductionProject } from "../domain/content-production";
 import type { MediaOriginSummary, MediaProjectionRow } from "../domain/content-media";
 import type { DynamicTextDraft, DynamicTextTemplate } from "../domain/dynamic-text";
 import type { QuizVideoDraft, QuizVideoTemplate } from "../domain/quiz-video";
@@ -28,6 +29,24 @@ import type {
 } from "../domain/audacity-pipeline";
 
 type ApiErrorPayload = { error?: string };
+
+export type ProjectRegistryAudit = {
+  schemaVersion: 3;
+  auditId: string;
+  action: "audit";
+  operationId: null;
+  checkedAt: string;
+  status: "in_sync" | "divergent" | "unverified";
+  canonicalRegistry: { path: string; status: "available" | "unavailable"; total: number | null; active: number | null; archived: number | null; identitiesReady: boolean | null };
+  index: { folderCount: number | null };
+  desktopDossiers: { path: string | null; total: number | null; active: number | null; archived: number | null };
+  desktopSqlite: { path: string | null; total: number | null; active: number | null; archived: number | null };
+  studioD1: { status: "available" | "unavailable"; total: number | null; active: number | null; archived: number | null };
+  capcut: { status: "available" | "unavailable"; serviceVersion: string | null; allDrafts: number | null; linkedRegisteredDrafts: number | null };
+  findings: string[];
+  unavailable: string[];
+  mutationGate: { ready: boolean; creationReady?: boolean; reasonCode: string; message: string };
+};
 
 export const appApi = createApi({
   reducerPath: "appApi",
@@ -49,6 +68,7 @@ export const appApi = createApi({
     "ContentMedia",
     "ToolsHealth",
     "AgentScripts",
+    "ProjectRegistry",
   ],
   endpoints: (builder) => ({
     trackChannel: builder.mutation<TrackChannelResponse, string>({
@@ -160,6 +180,16 @@ export const appApi = createApi({
       query: () => ({ url: "api/studio/projects", cache: "no-store" }),
       transformResponse: (payload: { projects?: StudioProjectSummary[] }) => payload.projects || [],
       providesTags: [{ type: "StudioProjects", id: "LIST" }],
+    }),
+    projectRegistryAudit: builder.query<ProjectRegistryAudit, void>({
+      query: () => ({ url: "api/project-registry", cache: "no-store" }),
+      providesTags: ["ProjectRegistry"],
+    }),
+    createCanonicalProject: builder.mutation<{ project: ContentProductionProject; receipt: unknown }, {
+      title: string; format: string; channel: string; referenceUrl: string; productionIntent: unknown; draftId?: string;
+    }>({
+      query: (body) => ({ url: "api/project-registry/create", method: "POST", body }),
+      invalidatesTags: ["StudioProjects"],
     }),
     studioProject: builder.query<StudioPlan, string>({
       query: (projectId) => ({ url: `api/studio/projects/${encodeURIComponent(projectId)}`, cache: "no-store" }),
@@ -616,6 +646,8 @@ export const {
   useAnalyzeVideoMutation,
   useReferenceComparisonMutation,
   useStudioProjectsQuery,
+  useProjectRegistryAuditQuery,
+  useCreateCanonicalProjectMutation,
   useStudioProjectQuery,
   useCapcutProjectsQuery,
   useCreateEmptyCapcutProjectMutation,

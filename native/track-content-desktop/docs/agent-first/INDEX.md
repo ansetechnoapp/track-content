@@ -1,5 +1,7 @@
 # Index spécialisé · utilisation par les agents
 
+Pour créer une production : `projects preview-create "Titre exact"`, puis `projects create "Titre exact" --confirm` après autorisation utilisateur. Ces commandes utilisent le gestionnaire canonique, son journal et sa projection Desktop automatique. Voir [le guide de création et du profil partagé](../agent-first-cli.md#création-commune-et-profil-partagé--5-octobre-2026).
+
 Ce dossier est le point d’entrée documentaire du parcours agent-first de Track Content Desktop. Il relie les agents locaux — Codex, Claude Code, Aider, Cline, Roo Code, OpenHands, SWE-agent, Goose, Cursor Agent, Gemini CLI et autres — au même contrat CLI/JSON, sans dépendre d’une intégration propre à un fournisseur.
 
 ## Démarrer
@@ -25,9 +27,11 @@ Ce dossier est le point d’entrée documentaire du parcours agent-first de Trac
 ## Règles d’usage
 
 - Utiliser la même CLI JSON depuis le terminal de l’agent; `--compact` réduit les espaces, tandis que les pages et résumés réduisent le contenu transmis.
+- `agent context`, `projects list` et `projects show` rafraîchissent automatiquement les identités depuis le registre avant de répondre; `projects sync` déclenche explicitement le même script contrôlé.
 - `--compact` ne résume pas les données et ne garantit pas une baisse notable des tokens. Pour limiter réellement le contexte, charger `tool <module-id>` à la demande, choisir `show --summary`, parcourir les pages, puis lire les artefacts par blocs.
 - Les noms d’agents listés désignent des clients visés, pas des environnements testés individuellement. La compatibilité locale exige l’accès au binaire, aux fichiers et à la base du même profil Windows; WSL, un conteneur ou un hôte distant n’obtient pas cet accès par le seul protocole CLI.
 - Toujours fournir le `project_id` exact. Ne jamais déduire le projet depuis la sélection graphique ou depuis un titre similaire.
+- Vérifier `link_status` et `native_business_available` dans l’objet projet. Une identité visible avec données métier natives absentes n’autorise pas à fabriquer une révision ou à cibler CapCut sans précontrôle exact.
 - Un module présent dans le catalogue n’est pas nécessairement exécutable. Les agents respectent `execution_status`, `native_status` et les commandes natives réellement listées.
 - `agent capabilities` résume les statuts et comptes, et retourne les limites d’accès et d’approbation; il n’effectue pas de précontrôle local. `tool <module-id>` donne les détails du module, puis `scripts plan <request.json>` décide des préconditions et de l’approbation propres à une demande de script.
 - Une commande recensée ne prouve pas la parité complète d’un module. Les écritures et rendus protégés qui exigent un reçu restent soumis à l’approbation Desktop; consulter l’état et les preuves dans [l’audit de parité](../tool-parity.md).

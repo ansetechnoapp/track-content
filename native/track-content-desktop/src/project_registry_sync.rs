@@ -1,0 +1,421 @@
+//! Apply a verified identity-only projection prepared by the shared project
+//! manager. This module never imports D1 business documents or changes links.
+
+use crate::storage::{Database, ProjectRegistryProjection, ProjectRegistrySyncReceipt};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectionRequest {
+    pub schema_version: u32,
+    pub canonical_project_root: String,
+    pub source_fingerprint: String,
+    pub fingerprint_material: String,
+    pub projects: Vec<ProjectRegistryProjection>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LeaseResources {
+    locks: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LeaseRecord {
+    id: String,
+    resources: LeaseResources,
+    #[serde(default)]
+    pids: Vec<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FingerprintMaterial {
+    schema_version: u32,
+    canonical_project_root: String,
+    canonical_projects: Vec<serde_json::Value>,
+    studio_projects: Vec<serde_json::Value>,
+    capcut_projects: Vec<serde_json::Value>,
+    projection: Vec<ProjectRegistryProjection>,
+}
+
+fn canonical_root() -> Result<PathBuf, String> {
+    crate::project_root::discover_canonical_project_root()
+}
+
+/// Read identities without a web service or a database mutation.
+pub fn read_canonical_projects(cached: &[ProjectRegistryProjection]) -> Result<Vec<ProjectRegistryProjection>, String> {
+    let root = canonical_root()?;
+    let mut projects = Vec::new();
+    let mut ids = HashSet::new();
+    let mut drafts = HashSet::new();
+    for entry in fs::read_dir(&root).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let folder_id = entry.file_name().to_string_lossy().into_owned();
+        if folder_id.len() < 8 || !folder_id.bytes().all(|byte| byte.is_ascii_digit()) { continue; }
+        if !entry.file_type().map_err(|error| error.to_string())?.is_dir() {
+            return Err(format!("{folder_id} n’est pas un dossier régulier."));
+        }
+        let contents = fs::read_to_string(entry.path().join("Info.md")).map_err(|error| format!("{folder_id}/Info.md : {error}"))?;
+        let project_id = info_value(&contents, "- Identifiant Studio (`projectId`)");
+        let title = info_value(&contents, "- Titre exact du projet");
+        let draft = info_value(&contents, "- Identifiant CapCut (`draftId`)");
+        let draft_id = (!draft.is_empty()).then_some(draft);
+        if project_id.is_empty() || title.is_empty() || !ids.insert(project_id.clone())
+            || draft_id.as_ref().is_some_and(|draft| !drafts.insert(draft.clone())) {
+            return Err(format!("Identité canonique absente ou dupliquée dans {folder_id}."));
+        }
+        let archived = info_value(&contents, "- État de la liaison").to_lowercase().starts_with("studio archivé")
+            || info_value(&contents, "- Statut du projet").to_lowercase() == "archivé";
+        let observed = cached.iter().find(|row| row.folder_id == folder_id && row.project_id == project_id
+            && row.title == title && row.draft_id == draft_id && row.archived == archived);
+        projects.push(ProjectRegistryProjection {
+            folder_id, project_id, title, draft_id, archived,
+            link_status: observed.map(|row| row.link_status.clone()).unwrap_or_else(|| "unverified".to_owned()),
+            observed_capcut_title: observed.and_then(|row| row.observed_capcut_title.clone()),
+            link_issue: observed.and_then(|row| row.link_issue.clone()),
+        });
+    }
+    projects.sort_by(|left, right| left.folder_id.len().cmp(&right.folder_id.len()).then(left.folder_id.cmp(&right.folder_id)));
+    Ok(projects)
+}
+
+fn info_value(contents: &str, prefix: &str) -> String {
+    contents
+        .lines()
+        .find(|line| line.starts_with(prefix))
+        .and_then(|line| line.split_once(" : ").map(|(_, value)| value.trim()))
+        .map(|value| value.trim_matches('`').to_owned())
+        .unwrap_or_default()
+}
+
+fn verify_canonical_projects(
+    root: &Path,
+    projects: &[ProjectRegistryProjection],
+) -> Result<(), String> {
+    let supplied = projects
+        .iter()
+        .map(|project| (project.folder_id.as_str(), project))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut found = HashSet::new();
+    let entries = fs::read_dir(root)
+        .map_err(|error| format!("Impossible de relire project/ avant projection : {error}"))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| format!("Lecture du registre project/ impossible : {error}"))?;
+        let folder_id = entry.file_name().to_string_lossy().into_owned();
+        if folder_id.len() < 8 || !folder_id.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        if !entry
+            .file_type()
+            .map_err(|error| format!("Impossible de vérifier {folder_id} : {error}"))?
+            .is_dir()
+        {
+            return Err(format!(
+                "{folder_id} n’est pas un dossier de projet régulier."
+            ));
+        }
+        let contents = fs::read_to_string(entry.path().join("Info.md"))
+            .map_err(|error| format!("{folder_id}/Info.md est absent ou illisible : {error}"))?;
+        let project_id = info_value(&contents, "- Identifiant Studio (`projectId`)");
+        let title = info_value(&contents, "- Titre exact du projet");
+        let draft_id = match info_value(&contents, "- Identifiant CapCut (`draftId`)") {
+            value if value.is_empty() => None,
+            value => Some(value),
+        };
+        let Some(project) = supplied.get(folder_id.as_str()) else {
+            return Err(format!(
+                "Le reçu n’inclut pas le dossier canonique {folder_id}."
+            ));
+        };
+        if project.project_id != project_id
+            || project.title != title
+            || project.draft_id != draft_id
+        {
+            return Err(format!(
+                "L’identité canonique du dossier {folder_id} a changé depuis le précontrôle."
+            ));
+        }
+        found.insert(folder_id);
+    }
+    if found.len() != projects.len() {
+        return Err(
+            "Le reçu du registre contient un dossier absent de la source canonique.".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+fn text_field<'a>(value: &'a serde_json::Value, key: &str) -> Result<&'a str, String> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| format!("Le snapshot source ne contient pas le champ texte {key}."))
+}
+
+fn archived_absence_is_documented(root: &Path, folder_id: &str) -> Result<bool, String> {
+    let info = fs::read_to_string(root.join(folder_id).join("Info.md"))
+        .map_err(|error| format!("{folder_id}/Info.md n’est pas vérifiable : {error}"))?;
+    let index = fs::read_to_string(root.join("Index.md"))
+        .map_err(|error| format!("project/Index.md n’est pas vérifiable : {error}"))?;
+    let index_row = index
+        .lines()
+        .find(|line| line.starts_with(&format!("| [{folder_id}]")))
+        .unwrap_or("");
+    let normalized = format!("{info}\n{index_row}").to_lowercase();
+    let archived = normalized.contains("studio archiv");
+    let missing = normalized.contains("brouillon capcut absent")
+        || normalized.contains("brouillon capcut est absent")
+        || normalized.contains("aucun brouillon capcut");
+    let replacement_pending = normalized.contains("remplacement en attente")
+        || normalized.contains("remplacement explicite en attente");
+    Ok(archived && missing && replacement_pending)
+}
+
+fn verify_projection_matches_material(
+    root: &Path,
+    material: &FingerprintMaterial,
+    projects: &[ProjectRegistryProjection],
+) -> Result<(), String> {
+    if material.canonical_projects.len() != projects.len()
+        || material.studio_projects.len() != projects.len()
+    {
+        return Err(
+            "Le snapshot du reçu n’a pas un nombre identique de dossiers et projets Studio."
+                .to_owned(),
+        );
+    }
+    let canonical = material
+        .canonical_projects
+        .iter()
+        .map(|value| Ok((text_field(value, "folderId")?.to_owned(), value)))
+        .collect::<Result<std::collections::HashMap<_, _>, String>>()?;
+    let studio = material
+        .studio_projects
+        .iter()
+        .map(|value| Ok((text_field(value, "projectId")?.to_owned(), value)))
+        .collect::<Result<std::collections::HashMap<_, _>, String>>()?;
+    if canonical.len() != projects.len() || studio.len() != projects.len() {
+        return Err("Le snapshot du reçu contient des folderId ou projectId en double.".to_owned());
+    }
+    let mut capcut = std::collections::HashMap::new();
+    for draft in &material.capcut_projects {
+        let draft_id = text_field(draft, "draftId")?.to_owned();
+        let name = text_field(draft, "name")?.to_owned();
+        if capcut.insert(draft_id.clone(), name).is_some() {
+            return Err(format!("L’inventaire CapCut répète le draftId {draft_id}."));
+        }
+    }
+    for project in projects {
+        let source = canonical.get(&project.folder_id).ok_or_else(|| {
+            format!(
+                "Le dossier {} est absent du snapshot canonique du reçu.",
+                project.folder_id
+            )
+        })?;
+        let studio_project = studio.get(&project.project_id).ok_or_else(|| {
+            format!(
+                "Le projet {} est absent du snapshot Studio du reçu.",
+                project.project_id
+            )
+        })?;
+        let source_project_id = text_field(source, "projectId")?;
+        let source_title = text_field(source, "title")?;
+        let source_draft_id = text_field(source, "draftId")?;
+        let studio_title = text_field(studio_project, "title")?;
+        let studio_draft_id = text_field(studio_project, "draftId")?;
+        let archived = studio_project
+            .get("archived")
+            .and_then(serde_json::Value::as_bool)
+            .ok_or_else(|| "Le snapshot Studio ne contient pas l’état d’archive.".to_owned())?;
+        if source_project_id != project.project_id
+            || source_title != project.title
+            || source_draft_id != project.draft_id.as_deref().unwrap_or("")
+            || studio_title != project.title
+            || studio_draft_id != project.draft_id.as_deref().unwrap_or("")
+            || archived != project.archived
+        {
+            return Err(format!(
+                "L’identité du projet {} ne correspond pas aux sources du matériau d’empreinte.",
+                project.folder_id
+            ));
+        }
+        let live_title = project
+            .draft_id
+            .as_ref()
+            .and_then(|draft_id| capcut.get(draft_id))
+            .map(String::as_str);
+        let expected_status = match (project.draft_id.as_deref(), live_title) {
+            (Some(_), Some(title)) if title == project.title => "verified",
+            (Some(_), Some(_)) => "blocked",
+            (Some(_), None) if archived => {
+                if project.link_status == "archived_unavailable"
+                    && !archived_absence_is_documented(root, &project.folder_id)?
+                {
+                    return Err(format!(
+                        "L’exception CapCut absente du projet archivé {} n’est pas documentée dans Info.md et Index.md.",
+                        project.folder_id
+                    ));
+                }
+                if !matches!(
+                    project.link_status.as_str(),
+                    "archived_unavailable" | "blocked"
+                ) {
+                    return Err(format!(
+                        "Le brouillon archivé absent de {} doit être bloqué ou documenté comme indisponible.",
+                        project.folder_id
+                    ));
+                }
+                project.link_status.as_str()
+            }
+            (Some(_), None) => "missing",
+            (None, None) if archived => {
+                if project.link_status == "archived_unavailable"
+                    && !archived_absence_is_documented(root, &project.folder_id)?
+                {
+                    return Err(format!(
+                        "L’exception CapCut absente du projet archivé {} n’est pas documentée dans Info.md et Index.md.",
+                        project.folder_id
+                    ));
+                }
+                if !matches!(
+                    project.link_status.as_str(),
+                    "archived_unavailable" | "blocked"
+                ) {
+                    return Err(format!(
+                        "Le projet archivé {} sans draftId doit être bloqué ou documenté comme indisponible.",
+                        project.folder_id
+                    ));
+                }
+                project.link_status.as_str()
+            }
+            _ => {
+                return Err(format!(
+                    "Le projet actif {} n’a pas de draftId CapCut.",
+                    project.folder_id
+                ));
+            }
+        };
+        if project.link_status != expected_status {
+            return Err(format!(
+                "Le statut de liaison {} ne correspond pas à l’inventaire CapCut observé.",
+                project.folder_id
+            ));
+        }
+        if project.link_status != "verified"
+            && project.link_issue.as_deref().is_none_or(str::is_empty)
+        {
+            return Err(format!(
+                "Le projet {} est bloqué sans motif explicite.",
+                project.folder_id
+            ));
+        }
+        if project.observed_capcut_title.as_deref() != live_title {
+            return Err(format!(
+                "Le titre CapCut observé ne correspond pas au snapshot pour {}.",
+                project.folder_id
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_scheduler_lease() -> Result<(), String> {
+    let lease_json = std::env::var("TRACK_CONTENT_RESOURCE_LEASE")
+        .map_err(|_| "La projection exige le bail du scheduler partagé.".to_owned())?;
+    let scheduler_dir = std::env::var("TRACK_RESOURCE_SCHEDULER_DIR")
+        .map_err(|_| "Le répertoire du scheduler partagé est absent.".to_owned())?;
+    let inherited: LeaseRecord = serde_json::from_str(&lease_json)
+        .map_err(|error| format!("Le bail scheduler hérité est invalide : {error}"))?;
+    if !inherited
+        .resources
+        .locks
+        .iter()
+        .any(|lock| lock == "project-registry-write")
+    {
+        return Err("Le bail scheduler ne détient pas project-registry-write.".to_owned());
+    }
+    let lease_path = PathBuf::from(scheduler_dir)
+        .join("leases")
+        .join(format!("{}.json", inherited.id));
+    let mut persisted = None;
+    for _ in 0..40 {
+        let candidate: LeaseRecord =
+            serde_json::from_slice(&fs::read(&lease_path).map_err(|error| {
+                format!("Le bail scheduler a expiré avant la projection : {error}")
+            })?)
+            .map_err(|error| format!("Le bail scheduler enregistré est illisible : {error}"))?;
+        if candidate.pids.contains(&std::process::id()) {
+            persisted = Some(candidate);
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let Some(persisted) = persisted else {
+        return Err(
+            "Le PID courant n’est pas enregistré dans le bail scheduler partagé.".to_owned(),
+        );
+    };
+    if persisted.id != inherited.id
+        || !persisted
+            .resources
+            .locks
+            .iter()
+            .any(|lock| lock == "project-registry-write")
+    {
+        return Err("Le bail scheduler partagé n’est pas actif pour la projection.".to_owned());
+    }
+    Ok(())
+}
+
+pub fn apply_request(request: ProjectionRequest) -> Result<ProjectRegistrySyncReceipt, String> {
+    if request.schema_version != 1 {
+        return Err("La version du reçu de projection n’est pas prise en charge.".to_owned());
+    }
+    verify_scheduler_lease()?;
+    let root = canonical_root()?;
+    let request_root = PathBuf::from(&request.canonical_project_root)
+        .canonicalize()
+        .map_err(|error| format!("La racine project/ du reçu est inaccessible : {error}"))?;
+    if root != request_root {
+        return Err("La racine project/ du reçu ne correspond pas à la source canonique de cette installation.".to_owned());
+    }
+    let computed_fingerprint = format!(
+        "{:x}",
+        Sha256::digest(request.fingerprint_material.as_bytes())
+    );
+    if computed_fingerprint != request.source_fingerprint {
+        return Err("L’empreinte du reçu de synchronisation est invalide.".to_owned());
+    }
+    let material: FingerprintMaterial = serde_json::from_str(&request.fingerprint_material)
+        .map_err(|error| format!("Le matériau d’empreinte est invalide : {error}"))?;
+    if material.schema_version != 1
+        || PathBuf::from(&material.canonical_project_root)
+            .canonicalize()
+            .ok()
+            .as_deref()
+            != Some(root.as_path())
+        || material.projection != request.projects
+        || material.canonical_projects.is_empty()
+        || material.studio_projects.is_empty()
+    {
+        return Err(
+            "Le reçu ne correspond pas au snapshot complet des sources vérifiées.".to_owned(),
+        );
+    }
+    verify_projection_matches_material(&root, &material, &request.projects)?;
+    verify_canonical_projects(&root, &request.projects)?;
+
+    let mut database = Database::open()?;
+    database.apply_project_registry_projection(
+        &root.display().to_string(),
+        &request.source_fingerprint,
+        &request.projects,
+    )
+}

@@ -85,7 +85,7 @@ impl TrackContentApp {
                 return;
             }
         };
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.dynamic_text_error = Some(
                 "LOCALAPPDATA est absent; la demande de rendu Desktop ne peut pas être créée."
                     .to_owned(),

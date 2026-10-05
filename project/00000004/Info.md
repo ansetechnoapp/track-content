@@ -1,15 +1,15 @@
 # Informations du projet — dossier 00000004
 
-## Identité et liaison vérifiées
+## Identité enregistrée et liaison observée
 
 - Identifiant local du dossier : `00000004`
 - Titre exact du projet : `Formation Codex — prise en main en 1 minute`
 - Identifiant Studio (`projectId`) : `projet-d68a16ea-7372-4d4e-aaef-eb17a6561668`
 - Identifiant CapCut (`draftId`) : `FB9D2FFD-4FD3-48BF-8838-41C894F49AEA`
-- Titre CapCut vérifié : `Formation Codex — prise en main en 1 minute`
-- État de la liaison : Studio ↔ CapCut vérifiée; création locale par script
+- Titre CapCut vérifié lors de la liaison initiale : `Formation Codex — prise en main en 1 minute`
+- État de la liaison : Studio archivé/D1 confirme l’archivage; le brouillon CapCut est absent de l’inventaire local au 2026-10-04. Identité conservée, aucun brouillon de remplacement créé; remplacement en attente d’une décision explicite.
 - Date de liaison connue : 2026-09-25T13:36:40.836Z
-- Dernier contrôle : 2026-09-25; audit de parité 4 dossiers ↔ 4 projets Studio, aucune erreur
+- Dernier contrôle : 2026-10-04; état archivé confirmé dans Studio/D1 et draftId historique absent de l’inventaire CapCut local
 
 ## Production
 

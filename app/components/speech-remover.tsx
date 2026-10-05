@@ -6,6 +6,9 @@ type Sensitivity = "prudent" | "normal" | "agressif";
 type ExportFormat = "zip" | "kdenlive-otio" | "portable-otio" | "otioz" | "premiere-xml" | "edl" | "preview-mp4" | "subtitles-srt" | "decisions-json" | "manifest-json";
 type AnalysisState = "idle" | "analyzing" | "ready";
 type SpeechServerState = "checking" | "ready" | "offline";
+type SpeechProjectSaveState =
+  | { projectId: string; kind: "pending" | "saving" | "saved" }
+  | { projectId: string; kind: "failed"; message: string };
 type AssistantKey = "mediaInfo" | "sceneDetection" | "subtitleSync";
 
 type SpeechSegment = {
@@ -80,6 +83,7 @@ type SpeechProject = {
 const SPEECH_SERVER = "http://127.0.0.1:8789";
 const SPEECH_SERVER_UNAVAILABLE = "Le serveur local est indisponible. Lancez « pnpm run dev » (pas « pnpm run dev:app »), puis vérifiez la connexion.";
 const SPEECH_SERVER_TIMEOUT_MS = 6000;
+const SPEECH_SAVE_TIMEOUT_MS = 12000;
 const MAX_INPUT_BYTES = 250 * 1024 * 1024;
 const AUTOMATED_ASSISTANTS: AssistantSelection = { mediaInfo: true, sceneDetection: true, subtitleSync: false };
 
@@ -156,6 +160,8 @@ export default function SpeechRemover() {
   const [timelineExported, setTimelineExported] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("zip");
   const [error, setError] = useState<string | null>(null);
+  const [projectSaveState, setProjectSaveState] = useState<SpeechProjectSaveState | null>(null);
+  const [saveRetryCounter, setSaveRetryCounter] = useState(0);
   const [serverState, setServerState] = useState<SpeechServerState>("checking");
   const [serverMessage, setServerMessage] = useState("Vérification du moteur local…");
   const [serverCapabilities, setServerCapabilities] = useState<SpeechServerCapabilities>({ analysisVersion: null, ffmpeg: false, vad: false, ina: false, model: null });
@@ -296,12 +302,23 @@ export default function SpeechRemover() {
 
   useEffect(() => {
     if (!projectId || !projectReady) return;
-    const timer = window.setTimeout(() => {
+    let cancelled = false;
+    let controller: AbortController | null = null;
+    const pendingTimer = window.setTimeout(() => {
+      if (!cancelled) setProjectSaveState({ projectId, kind: "pending" });
+    }, 0);
+    const saveTimer = window.setTimeout(() => {
+      if (cancelled) return;
       const stateRevision = stateRevisionRef.current + 1;
       stateRevisionRef.current = stateRevision;
+      setProjectSaveState({ projectId, kind: "saving" });
+      const saveController = new AbortController();
+      controller = saveController;
+      const timeout = window.setTimeout(() => saveController.abort(), SPEECH_SAVE_TIMEOUT_MS);
       void fetch(`${SPEECH_SERVER}/api/speech/projects/${encodeURIComponent(projectId)}/state`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: saveController.signal,
         body: JSON.stringify({
           stateRevision,
           status: "active",
@@ -317,10 +334,35 @@ export default function SpeechRemover() {
             ? { name: referenceSubtitle.name, size: referenceSubtitle.size, lastModified: referenceSubtitle.lastModified, type: referenceSubtitle.type }
             : referenceSubtitleMeta,
         }),
-      }).catch(() => undefined);
+      }).then(async (response) => {
+        const payload = await response.json().catch(() => null) as { error?: string; project?: { stateRevision?: number } } | null;
+        if (!response.ok) {
+          throw new Error(payload?.error || `La sauvegarde a échoué (HTTP ${response.status}).`);
+        }
+        const savedRevision = Number(payload?.project?.stateRevision);
+        if (Number.isSafeInteger(savedRevision)) {
+          stateRevisionRef.current = Math.max(stateRevisionRef.current, savedRevision);
+        }
+        if (savedRevision !== stateRevision) {
+          throw new Error("Le serveur n’a pas confirmé cette révision. Une autre version du projet peut être arrivée; réessaie pour enregistrer les modifications affichées.");
+        }
+        if (!cancelled) setProjectSaveState({ projectId, kind: "saved" });
+      }).catch((reason: unknown) => {
+        if (cancelled) return;
+        setProjectSaveState({
+          projectId,
+          kind: "failed",
+          message: formatSpeechError(reason, "Les décisions du projet n’ont pas pu être enregistrées."),
+        });
+      }).finally(() => window.clearTimeout(timeout));
     }, 250);
-    return () => window.clearTimeout(timer);
-  }, [analysis, automatedAssistants, editableSegments, keepAmbiguous, mergeShortGaps, projectId, projectReady, referenceSubtitle, referenceSubtitleMeta, referenceSubtitleName, reviewApproved, sensitivity]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(pendingTimer);
+      window.clearTimeout(saveTimer);
+      controller?.abort();
+    };
+  }, [analysis, automatedAssistants, editableSegments, keepAmbiguous, mergeShortGaps, projectId, projectReady, referenceSubtitle, referenceSubtitleMeta, referenceSubtitleName, reviewApproved, saveRetryCounter, sensitivity]);
 
   function selectFile(event: ChangeEvent<HTMLInputElement>) {
     const nextFile = event.target.files?.[0] ?? null;
@@ -681,6 +723,10 @@ export default function SpeechRemover() {
         >
           {projectCreating ? "Création du projet local…" : state === "analyzing" ? "Analyse locale en cours…" : hasVideo ? "Analyser les paroles" : "Choisir une vidéo"}
         </button>
+        <SpeechProjectSaveNotice
+          state={projectSaveState?.projectId === projectId ? projectSaveState : null}
+          onRetry={() => setSaveRetryCounter((current) => current + 1)}
+        />
         {analysis ? <>
            <div className="speech-remover-step speech-review-step"><span>06</span><div><strong>Valider les propositions</strong><p>Écoutez les zones détectées et choisissez « conserver » si une musique ou une ambiance a été signalée par erreur. Le pack conservera les coupes et le média pour l’éditeur choisi.</p></div></div>
             <div className="speech-review-card">
@@ -766,6 +812,23 @@ export default function SpeechRemover() {
 
     <SpeechToolbox />
   </section>;
+}
+
+function SpeechProjectSaveNotice({ state, onRetry }: { state: SpeechProjectSaveState | null; onRetry: () => void }) {
+  if (!state) return null;
+  if (state.kind === "failed") {
+    return <div className="speech-save-status is-error" role="alert">
+      <span>Les dernières décisions ne sont pas confirmées comme enregistrées. {state.message}</span>
+      <button className="secondary-button" type="button" onClick={onRetry}>Réessayer</button>
+    </div>;
+  }
+
+  const message = state.kind === "pending"
+    ? "Modifications en attente d’enregistrement…"
+    : state.kind === "saving"
+      ? "Enregistrement des décisions locales…"
+      : "Décisions enregistrées localement.";
+  return <p className="speech-save-status" role="status">{message}</p>;
 }
 
 function SpeechTimeline({ analysis, duration, segments, removalSegments, nonSpeechSegments, nonSpeechDuration, speechDuration, percentage, selectedId, currentTime, canSeek, onSelect, onSetDecision, reviewApproved }: { analysis: SpeechAnalysis; duration: number; segments: SpeechSegment[]; removalSegments: SpeechSegment[]; nonSpeechSegments: SpeechSegment[]; nonSpeechDuration: number; speechDuration: number; percentage: number; selectedId: string | null; currentTime: number; canSeek: boolean; onSelect: (index: number) => void; onSetDecision: (index: number, review: "remove" | "keep") => void; reviewApproved: boolean }) {

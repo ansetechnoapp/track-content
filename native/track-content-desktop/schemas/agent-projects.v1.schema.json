@@ -6,33 +6,160 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema_version", "projects", "offset", "limit", "total", "next_offset"],
+      "required": [
+        "schema_version",
+        "projects",
+        "offset",
+        "limit",
+        "total",
+        "active",
+        "archived",
+        "next_offset"
+      ],
       "properties": {
-        "schema_version": { "const": 1 },
-        "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } },
-        "offset": { "type": "integer", "minimum": 0 },
-        "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
-        "total": { "type": "integer", "minimum": 0 },
-        "next_offset": { "type": ["integer", "null"], "minimum": 0 }
+        "schema_version": {
+          "const": 1
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/project"
+          }
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "active": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "archived": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "next_offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "synchronization": {
+          "type": "object",
+          "required": [
+            "verified",
+            "error",
+            "data_dir"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "data_dir": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "verified": {
+              "type": "boolean"
+            }
+          }
+        }
       }
     },
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema_version", "project", "counts", "recent_runs"],
+      "required": [
+        "schema_version",
+        "project",
+        "native_business_data",
+        "counts",
+        "recent_runs"
+      ],
       "properties": {
-        "schema_version": { "const": 1 },
-        "project": { "$ref": "#/$defs/project" },
+        "schema_version": {
+          "const": 1
+        },
+        "project": {
+          "$ref": "#/$defs/project"
+        },
+        "native_business_data": {
+          "$ref": "#/$defs/native_business_data"
+        },
         "counts": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["operations", "artifacts"],
-          "properties": {
-            "operations": { "type": "integer", "minimum": 0 },
-            "artifacts": { "type": "integer", "minimum": 0 }
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "operations",
+                "artifacts"
+              ],
+              "properties": {
+                "operations": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "artifacts": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          ]
+        },
+        "recent_runs": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/$defs/run"
           }
         },
-        "recent_runs": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/run" } }
+        "synchronization": {
+          "type": "object",
+          "required": [
+            "verified",
+            "error",
+            "data_dir"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "data_dir": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "verified": {
+              "type": "boolean"
+            }
+          }
+        }
       }
     }
   ],
@@ -40,39 +167,130 @@
     "project": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["project_id", "title", "revision", "source", "capcut_link"],
+      "required": [
+        "folder_id",
+        "project_id",
+        "title",
+        "draft_id",
+        "archived",
+        "link_status",
+        "capcut_title",
+        "link_issue",
+        "source",
+        "native_business_available"
+      ],
       "properties": {
-        "project_id": { "type": "string", "minLength": 1 },
-        "title": { "type": "string" },
-        "revision": { "type": "integer", "minimum": 1 },
-        "source": { "type": "string" },
-        "capcut_link": {
-          "oneOf": [
-            { "type": "null" },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["draft_id", "title", "exact_title_match"],
-              "properties": {
-                "draft_id": { "type": "string", "minLength": 1 },
-                "title": { "type": "string" },
-                "exact_title_match": { "type": "boolean" }
-              }
-            }
+        "folder_id": {
+          "type": "string",
+          "pattern": "^[0-9]{8,}$"
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "draft_id": {
+          "type": [
+            "string",
+            "null"
           ]
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "link_status": {
+          "enum": [
+            "verified",
+            "blocked",
+            "missing",
+            "archived_unavailable",
+            "unverified"
+          ]
+        },
+        "capcut_title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "link_issue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "const": "project_registry"
+        },
+        "native_business_available": {
+          "type": "boolean"
         }
       }
+    },
+    "native_business_data": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available"
+          ],
+          "properties": {
+            "available": {
+              "const": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
     },
     "run": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["run_id", "recipe_id", "recipe_version", "status", "created_at_ms"],
+      "required": [
+        "run_id",
+        "recipe_id",
+        "recipe_version",
+        "status",
+        "created_at_ms"
+      ],
       "properties": {
-        "run_id": { "type": "string", "format": "uuid" },
-        "recipe_id": { "type": "string" },
-        "recipe_version": { "type": "integer", "minimum": 1 },
-        "status": { "type": "string" },
-        "created_at_ms": { "type": "integer" }
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "recipe_id": {
+          "type": "string"
+        },
+        "recipe_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "status": {
+          "type": "string"
+        },
+        "created_at_ms": {
+          "type": "integer"
+        }
       }
     }
   }

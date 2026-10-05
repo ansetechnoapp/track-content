@@ -280,7 +280,7 @@ pub fn read_sequence_render_request(
             "La demande Motion WebM doit être un fichier ordinaire de 4 Mio maximum.".to_owned(),
         );
     }
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| "LOCALAPPDATA est absent; la demande Motion WebM est refusée.".to_owned())?;
     let request_root = local_app_data
@@ -399,7 +399,7 @@ pub fn validate_export_request(
 
 pub fn save_outputs(request: &MotionExportRequest) -> Result<SavedOutputs, String> {
     let project = validate_export_request(request)?;
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
             "LOCALAPPDATA est absent; impossible d’enregistrer les résultats Motion.".to_owned()
@@ -698,7 +698,7 @@ fn validate_webm_file(
         return Err("Nom ou destination du WebM Motion non autorisé.".to_owned());
     }
 
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
     let desktop_root = local_app_data.join("TrackContent").join("Desktop");
@@ -862,7 +862,7 @@ pub fn validate_sequence_preflight(
                 .to_owned(),
         );
     }
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
     let project_hash = format!("{:x}", sha2::Sha256::digest(request.project_id.as_bytes()));
@@ -965,7 +965,7 @@ fn unix_time_ms() -> i64 {
 }
 
 fn verify_snapshot_assets(snapshot: &MotionSnapshot) -> Result<(), String> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
     let desktop_root = local_app_data

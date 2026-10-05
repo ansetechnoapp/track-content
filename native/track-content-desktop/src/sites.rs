@@ -1253,7 +1253,7 @@ fn hash_existing_download(path: &Path) -> Result<(u64, String), String> {
 }
 
 fn result_root(project_id: &str, job_id: &str) -> Result<PathBuf, String> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
             "LOCALAPPDATA absent; impossible d’enregistrer le résultat Sites.".to_owned()
@@ -1273,7 +1273,7 @@ fn result_root(project_id: &str, job_id: &str) -> Result<PathBuf, String> {
 }
 
 fn check_download_destination(project_id: &str) -> Result<(), String> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
             "LOCALAPPDATA absent; le dossier de résultats Sites n’est pas disponible.".to_owned()
@@ -2258,7 +2258,7 @@ impl EmbeddedBrowser {
         let initial_url = provider_navigation_url(provider_id, initial_url)?;
         let navigation_provider_id = provider.id.to_owned();
         let popup_provider_id = navigation_provider_id.clone();
-        let local_app_data = std::env::var_os("LOCALAPPDATA")
+        let local_app_data = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| {
                 "LOCALAPPDATA absent : le profil WebView2 local ne peut pas être créé.".to_owned()

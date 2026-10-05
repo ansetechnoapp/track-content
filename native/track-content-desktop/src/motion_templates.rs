@@ -672,7 +672,7 @@ pub fn read_export_request(path: &str) -> Result<ExportRequest, String> {
 
 pub fn save_outputs(request: &ExportRequest) -> Result<SavedOutputs, String> {
     let (project, _) = validate_export_request(request)?;
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
             "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être enregistrés."
@@ -752,7 +752,7 @@ pub fn save_outputs(request: &ExportRequest) -> Result<SavedOutputs, String> {
 
 pub fn save_automation_recipe(request: &ExportRequest) -> Result<SavedOutputs, String> {
     let (project, _) = validate_export_request(request)?;
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
             "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être enregistrés."
@@ -956,7 +956,7 @@ pub fn save_render_receipt(
         .and_then(Value::as_u64)
         .filter(|size| *size > 0)
         .ok_or_else(|| "Taille du MP4 Motion absente ou nulle.".to_owned())?;
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
     let desktop_root = local_app_data

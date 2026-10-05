@@ -15,6 +15,7 @@ Track Content sert d’abord à préparer, produire et contrôler du contenu. Le
 | Préparer un montage réutilisable pour CapCut | [`../tools/video-production/README.md`](../tools/video-production/README.md) |
 | Vérifier les capacités et l’inventaire de la machine | [`../OUTILS_VIDEO_OPEN_SOURCE.md`](../OUTILS_VIDEO_OPEN_SOURCE.md) |
 | Comprendre les contrats de données de production | [`PRODUCTION_COMMUNE.md`](PRODUCTION_COMMUNE.md) |
+| Suivre les priorités de qualité, de découpage et de gestion des erreurs | [`quality-review-2026-10-04.md`](quality-review-2026-10-04.md) |
 | Consulter la proposition du logiciel de production natif | [`../project/espace-editorial/00_PILOTAGE/Inbox/proposition-logiciel-production-natif.md`](../project/espace-editorial/00_PILOTAGE/Inbox/proposition-logiciel-production-natif.md) |
 | Analyser l’interface native et préparer les maquettes UI/UX | [`../native/track-content-desktop/docs/interface-ui-ux-reference.md`](../native/track-content-desktop/docs/interface-ui-ux-reference.md) |
 | Retrouver les anciens documents et captures | [`archive/README.md`](archive/README.md) |

@@ -1,0 +1,14 @@
+{
+  "samples": [
+    {
+      "id": "ouverture",
+      "label": "Accroche — attente avant l’entraînement",
+      "textFile": "voice-samples/ouverture.txt"
+    },
+    {
+      "id": "premier-pas",
+      "label": "Premier pas et répétition",
+      "textFile": "voice-samples/premier-pas.txt"
+    }
+  ]
+}

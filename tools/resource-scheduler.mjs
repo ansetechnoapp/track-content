@@ -54,7 +54,9 @@ export function resolveAgentScriptResources(script, projectId = "") {
   const visualWatcherStop = script?.id === "capcut.visual-variation-watch-stop";
   if (script?.risk === "write" && projectId && !visualWatcherStop) locks.push(`project-write:${String(projectId).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100)}`);
   if (script?.id?.startsWith("capcut.") && script.risk !== "read" && !visualWatcherStop) locks.push("capcut-write");
-  if (["project.dossier-index", "project.type-reconcile", "project.dossier-create"].includes(script?.id)) locks.push("project-dossier-index");
+  if (["project.dossier-index", "project.type-reconcile", "project.dossier-create"].includes(script?.id)) {
+    locks.push("project-dossier-index", "project-registry-write");
+  }
   return normalizeRequest({ ...defaults, ...declared, locks });
 }
 

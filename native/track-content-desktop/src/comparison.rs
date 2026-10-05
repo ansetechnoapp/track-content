@@ -1478,7 +1478,7 @@ pub fn save_outputs(
     expected_revision: i64,
     draft: &Draft,
 ) -> Result<SavedOutputs, String> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
             "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être enregistrés."

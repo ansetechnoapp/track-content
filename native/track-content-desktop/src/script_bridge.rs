@@ -30,7 +30,7 @@ impl ScriptBridge {
 
         let node = node_executable(&root, cfg!(debug_assertions))?;
         let bundled_node = root.join("runtime/node.exe");
-        let data_dir = std::env::var_os("LOCALAPPDATA")
+        let data_dir = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| "LOCALAPPDATA est absent; cette version cible Windows.".to_owned())?
             .join("TrackContent/Desktop/agent-script-runs");
@@ -233,7 +233,7 @@ impl ScriptBridge {
     }
 }
 
-fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
+pub(crate) fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
     for candidate in executable.ancestors() {
         if candidate.join("tools/agent-script-registry.mjs").is_file()
             && candidate
@@ -263,7 +263,7 @@ fn node_executable(root: &Path, allow_path_fallback: bool) -> Result<PathBuf, St
     ))
 }
 
-fn runtime_search_path(root: &Path, existing: Option<OsString>) -> Result<OsString, String> {
+pub(crate) fn runtime_search_path(root: &Path, existing: Option<OsString>) -> Result<OsString, String> {
     let mut paths = vec![root.join("runtime"), root.join("runtime/python")];
     if let Some(existing) = existing {
         paths.extend(std::env::split_paths(&existing));

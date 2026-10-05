@@ -66,6 +66,8 @@
     "scripts:project-audit": "node tools/agent-script-manager.mjs quick project-audit",
     "scripts:refresh-index": "node tools/agent-script-manager.mjs quick refresh-index",
     "project:dossiers": "bun tools/project-dossier-manager.mjs",
+    "project:registry-audit": "node tools/project-registry-audit.mjs",
+    "project:capcut-title": "node tools/capcut-title-reconcile.mjs",
     "project:type-reconcile": "node tools/project-content-type-reconcile.mjs",
     "capcut:adapters": "python tools/capcut_split.py adapters",
     "capcut:preflight": "python tools/capcut_split.py preflight",

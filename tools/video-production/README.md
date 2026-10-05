@@ -1,5 +1,11 @@
 # Production vidéo réutilisable par les agents
 
+## Création et correction d’identité des productions
+
+`pnpm run project:dossiers -- preview --title "Titre exact"`, puis `create` avec le même titre et les faits connus, utilisent le gestionnaire canonique journalisé. Le gestionnaire démarre/attache les services et vérifie la projection Desktop avant succès; une interruption se reprend avec le même titre. Les commandes natives équivalentes sont `projects preview-create "Titre exact"` et `projects create "Titre exact" --confirm`.
+
+Pour une correction de titre explicitement autorisée : `pnpm run project:capcut-title -- --folder 00000003 --expected-title "Ancien titre observé" --title "Titre canonique"` prépare l’aperçu; ajouter `--apply` applique la correction. Le script enregistré `project.capcut-title-reconcile` vérifie les identités dossier/D1/CapCut, exige CapCut fermé, sauvegarde les JSON, ne change que les titres et relit l’inventaire. Relancer ensuite `projects sync`, `project:dossiers -- index` et `project:registry-audit`.
+
 Ce guide accélère l’assemblage de clips locaux dans CapCut. Les animations, captures, séquences générées, vidéos déjà disponibles et narrations restent des choix propres à chaque projet; le manifeste et l’export CapCut sont communs. Le préflight vérifie Node, Python, FFmpeg, FFprobe, OTIO et les adaptateurs CapCut; aucun autre éditeur n’est requis.
 
 Le catalogue global, les raccourcis et les règles d’ajout de commandes se trouvent dans [`scripts/README.md`](../../scripts/README.md). Après lecture des consignes, lancer `pnpm run scripts:preflight` pour auditer les liaisons Studio / CapCut et vérifier les outils vidéo avant la préparation.

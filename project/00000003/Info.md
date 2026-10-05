@@ -6,10 +6,12 @@
 - Titre exact du projet : `Maison dans la forêt`
 - Identifiant Studio (`projectId`) : `projet-5c3f3d60-6c94-4061-af22-78567e96cd5c`
 - Identifiant CapCut (`draftId`) : `7900113B-A39C-40E1-9791-198FD3D29032`
-- Titre CapCut vérifié : `Maison dans la forêt`
-- État de la liaison : Studio ↔ CapCut vérifiée; brouillon CapCut vide créé localement, puis projet Studio enregistré par le flux API local pris en charge
+- Titre CapCut inscrit dans Studio : `Maison dans la forêt`
+- Titre CapCut observé localement le 2026-10-04 : `Maison-dans-la-foret-1790276683027-1aabcea7`
+- Titre CapCut vérifié le 2026-10-05 : `Maison dans la forêt`
+- État de la liaison : titre exact corrigé sur demande explicite; projectId/draftId conservés, inventaire CapCut et Studio/D1 concordants. Les pistes et médias sont inchangés.
 - Date de liaison : 2026-09-24
-- Dernier contrôle : 2026-09-24; audit final 3 dossiers ↔ 3 projets Studio, liaison unique vérifiée
+- Dernier contrôle : 2026-10-05; identité projectId/draftId et titre exact confirmés dans Studio/D1, CapCut et Desktop
 
 ## Production
 

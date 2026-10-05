@@ -44,7 +44,7 @@ export async function POST(request: Request) {
         project: await saveContentProductionProject(
           user.userId,
           readContentProductionProjectBody(body),
-          { requestId: body.requestId },
+          { requestId: body.requestId, coordinatorProof: body.coordinatorProof },
         ),
       },
       201,

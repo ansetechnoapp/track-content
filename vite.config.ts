@@ -21,6 +21,11 @@ const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 // arrête `vinext dev`. Ces dossiers sont des sorties, jamais des sources.
 const ignoredWatchGlobs = [
   "**/.venv-video-tools/**",
+  "**/.venv-ina-speech/**",
+  "**/native/**/target/**",
+  "**/native/**/runtime/**",
+  "**/models/**",
+  "**/project/**",
   "**/work/**",
   "**/design/**",
   "**/memory/**",

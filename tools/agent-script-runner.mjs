@@ -141,6 +141,13 @@ function allScriptsAreReadOnly(script) {
 export function agentScriptNeedsHumanApproval(scriptId) {
   const script = getAgentScript(scriptId);
   if (!script) throw new Error("Script agent inconnu.");
+  // This one operation updates only the derived project identity projection.
+  // It is explicitly authorized by the repository owner and remains closed,
+  // reversible, preflighted against exact identities, and scheduler-locked.
+  if (script.id === "project.registry-sync"
+    && script.automaticMaintenance === true
+    && script.risk === "write"
+    && script.resources?.locks?.includes("project-registry-write")) return false;
   return !allScriptsAreReadOnly(script);
 }
 
@@ -250,7 +257,12 @@ async function executeRun(run, owner, script) {
   run.status = "running";
   run.startedAt = new Date().toISOString();
   run.updatedAt = run.startedAt;
-  log(run, "system", allScriptsAreReadOnly(script) ? "Mode lecture seule confirmé." : "Le script demande une écriture ou un rendu : validation humaine requise.");
+  const maintenanceSync = script.id === "project.registry-sync" && script.automaticMaintenance === true;
+  log(run, "system", allScriptsAreReadOnly(script)
+    ? "Mode lecture seule confirmé."
+    : maintenanceSync
+      ? "Projection d’identités dérivée autorisée automatiquement; sources précontrôlées et verrouillées par le scheduler."
+      : "Le script demande une écriture ou un rendu : validation humaine requise.");
   await persistRun(run, owner);
   try {
     if (run.dryRun) {

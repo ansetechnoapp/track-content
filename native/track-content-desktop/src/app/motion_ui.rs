@@ -299,7 +299,7 @@ impl TrackContentApp {
             self.motion_workspace.error = Some(error);
             return;
         }
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.motion_workspace.error =
                 Some("LOCALAPPDATA est absent; impossible de préparer le rendu Motion.".to_owned());
             return;

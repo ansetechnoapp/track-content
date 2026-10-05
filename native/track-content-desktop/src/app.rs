@@ -493,6 +493,21 @@ enum Screen {
     Import,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProjectRegistrySyncUiState {
+    Pending,
+    Running,
+    Succeeded,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RightPanelTab {
+    #[default]
+    Context,
+    Terminal,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct PlanTaskProgress {
     total: usize,
@@ -572,6 +587,12 @@ pub struct TrackContentApp {
     last_native_screen: Screen,
     ui_density: crate::ui_theme::Density,
     settings_feedback: Option<String>,
+    layout_feedback: Option<Result<String, String>>,
+    layout_preferences: crate::layout::LayoutPreferences,
+    layout_preferences_dirty: bool,
+    layout_save_attempts: u8,
+    layout_save_retry_at: Option<Instant>,
+    right_panel_tab: RightPanelTab,
     open_tabs: Vec<Screen>,
     selected_tool_id: String,
     selected_reference_id: String,
@@ -605,6 +626,18 @@ pub struct TrackContentApp {
     dossier_error: Option<String>,
     dossier_notice: Option<String>,
     projects: Vec<NativeProjectSummary>,
+    archived_projects: Vec<NativeProjectSummary>,
+    registry_projects: Vec<crate::storage::ProjectRegistryProjection>,
+    archived_registry_projects: Vec<crate::storage::ProjectRegistryProjection>,
+    project_creation_open: bool,
+    project_creation_title: String,
+    project_creation_preview: Option<Value>,
+    project_creation_rx: Option<Receiver<Result<Value, String>>>,
+    project_registry_sync_run_id: Option<String>,
+    project_registry_sync_starting: bool,
+    project_registry_sync_state: ProjectRegistrySyncUiState,
+    project_registry_sync_status: String,
+    next_project_registry_sync: Instant,
     d1_source_path: String,
     d1_preview: Option<crate::migration::D1ImportPreview>,
     d1_report: Option<crate::migration::D1ImportReport>,
@@ -2225,7 +2258,7 @@ struct LocalVoiceTtsRequestMetadata {
 }
 
 fn local_voice_request_metadata(request_path: &str) -> Option<LocalVoiceTtsRequestMetadata> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    let local_app_data = crate::desktop_data::local_root_os().map(PathBuf::from)?;
     let input_root = local_app_data
         .join("TrackContent")
         .join("Desktop")
@@ -2797,7 +2830,7 @@ fn voice_tts_batch_result_artifacts(
 }
 
 fn local_voice_sync_request(request_path: &str, expected_sha256: &str) -> Option<Value> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    let local_app_data = crate::desktop_data::local_root_os().map(PathBuf::from)?;
     let input_root = local_app_data
         .join("TrackContent")
         .join("Desktop")
@@ -3121,6 +3154,12 @@ impl TrackContentApp {
                     last_native_screen: Screen::Home,
                     ui_density: crate::ui_theme::Density::Standard,
                     settings_feedback: None,
+                    layout_feedback: None,
+                    layout_preferences: crate::layout::LayoutPreferences::default(),
+                    layout_preferences_dirty: false,
+                    layout_save_attempts: 0,
+                    layout_save_retry_at: None,
+                    right_panel_tab: RightPanelTab::Context,
                     open_tabs: vec![Screen::Home, Screen::Projects, Screen::Production],
                     selected_tool_id: "speech".to_owned(),
                     selected_reference_id: "stickman-mocap".to_owned(),
@@ -3154,6 +3193,18 @@ impl TrackContentApp {
                     dossier_error: None,
                     dossier_notice: None,
                     projects: Vec::new(),
+                    archived_projects: Vec::new(),
+                    registry_projects: Vec::new(),
+                    archived_registry_projects: Vec::new(),
+                    project_creation_open: false,
+                    project_creation_title: String::new(),
+                    project_creation_preview: None,
+                    project_creation_rx: None,
+                    project_registry_sync_run_id: None,
+                    project_registry_sync_starting: false,
+                    project_registry_sync_state: ProjectRegistrySyncUiState::Pending,
+                    project_registry_sync_status: "Synchronisation automatique en attente.".to_owned(),
+                    next_project_registry_sync: Instant::now(),
                     d1_source_path: String::new(),
                     d1_preview: None,
                     d1_report: None,
@@ -3460,6 +3511,12 @@ impl TrackContentApp {
                     last_native_screen: Screen::Home,
                     ui_density: crate::ui_theme::Density::Standard,
                     settings_feedback: None,
+                    layout_feedback: None,
+                    layout_preferences: crate::layout::LayoutPreferences::default(),
+                    layout_preferences_dirty: false,
+                    layout_save_attempts: 0,
+                    layout_save_retry_at: None,
+                    right_panel_tab: RightPanelTab::Context,
                     open_tabs: vec![Screen::Home, Screen::Projects, Screen::Production],
                     selected_tool_id: "speech".to_owned(),
                     selected_reference_id: "stickman-mocap".to_owned(),
@@ -3493,6 +3550,18 @@ impl TrackContentApp {
                     dossier_error: None,
                     dossier_notice: None,
                     projects: Vec::new(),
+                    archived_projects: Vec::new(),
+                    registry_projects: Vec::new(),
+                    archived_registry_projects: Vec::new(),
+                    project_creation_open: false,
+                    project_creation_title: String::new(),
+                    project_creation_preview: None,
+                    project_creation_rx: None,
+                    project_registry_sync_run_id: None,
+                    project_registry_sync_starting: false,
+                    project_registry_sync_state: ProjectRegistrySyncUiState::Pending,
+                    project_registry_sync_status: "Synchronisation automatique en attente.".to_owned(),
+                    next_project_registry_sync: Instant::now(),
                     d1_source_path: String::new(),
                     d1_preview: None,
                     d1_report: None,
@@ -3810,13 +3879,9 @@ impl TrackContentApp {
                 }
             }
         }
+        app.refresh_projects();
         match Database::open() {
             Ok(database) => {
-                match database.list_projects() {
-                    Ok(projects) => app.projects = projects,
-                    Err(error) if app.error.is_none() => app.error = Some(error),
-                    Err(_) => {}
-                }
                 match database.setting_text("active_project_id") {
                     Ok(Some(project_id)) => {
                         if let Some(project) = app
@@ -3843,10 +3908,39 @@ impl TrackContentApp {
                         ));
                     }
                 }
+                match database.setting_value(crate::layout::LAYOUT_SETTING_KEY) {
+                    Ok(Some(value)) => {
+                        match serde_json::from_value::<crate::layout::LayoutPreferences>(value) {
+                            Ok(preferences) if preferences.schema_version == 1 => {
+                                app.layout_preferences = preferences.normalized();
+                            }
+                            Ok(_) => {
+                                app.layout_feedback = Some(Err(
+                                    "La version des préférences de disposition n’est pas reconnue; les valeurs par défaut sont utilisées.".to_owned(),
+                                ));
+                            }
+                            Err(error) => {
+                                app.layout_feedback = Some(Err(format!(
+                                    "Les préférences de disposition sont illisibles; les valeurs par défaut sont utilisées : {error}"
+                                )));
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        app.layout_feedback = Some(Err(format!(
+                            "Impossible de lire les préférences de disposition : {error}"
+                        )));
+                    }
+                }
             }
             Err(error) if app.error.is_none() => app.error = Some(error),
             Err(_) => {}
         }
+        app.terminal_workspace
+            .set_visible(app.layout_preferences.terminal_visible);
+        app.terminal_workspace
+            .set_position(app.layout_preferences.terminal_dock);
         match crate::script_bridge::ScriptBridge::start() {
             Ok(bridge) => {
                 app.script_bridge = Some(bridge);
@@ -3899,7 +3993,7 @@ impl TrackContentApp {
         let Some(project_id) =
             (!self.project_id.trim().is_empty()).then(|| self.project_id.clone())
         else {
-            self.error = Some("Sélectionne d’abord un projet actif dans « Projets et import » pour lier le plan à son projectId.".to_owned());
+            self.error = Some("Sélectionne d’abord un projet actif dans « Projets » pour lier le plan à son projectId.".to_owned());
             return;
         };
         let project = match Database::open().and_then(|database| database.list_projects()) {
@@ -4067,13 +4161,94 @@ impl TrackContentApp {
     }
 
     fn refresh_projects(&mut self) {
-        match Database::open().and_then(|database| database.list_projects()) {
-            Ok(projects) => {
-                self.projects = projects;
+        match Database::open().and_then(|database| {
+            Ok((
+                database.list_projects()?,
+                database.list_archived_projects()?,
+                database.list_project_registry(false)?,
+                database.list_project_registry(true)?,
+            ))
+        }) {
+            Ok((active, archived, registry, archived_registry)) => {
+                self.projects = active;
+                self.archived_projects = archived;
+                self.registry_projects = registry;
+                self.archived_registry_projects = archived_registry;
                 self.error = None;
+            }
+            Err(error) => {
+                self.registry_projects.clear();
+                self.archived_registry_projects.clear();
+                self.error = Some(error);
+            }
+        }
+        let cached = self.registry_projects.iter().chain(self.archived_registry_projects.iter()).cloned().collect::<Vec<_>>();
+        match crate::project_registry_sync::read_canonical_projects(&cached) {
+            Ok(rows) => {
+                (self.archived_registry_projects, self.registry_projects) = rows.into_iter().partition(|row| row.archived);
             }
             Err(error) => self.error = Some(error),
         }
+    }
+
+    fn tick_project_registry_sync(&mut self, ctx: &egui::Context) {
+        if let Some(receiver) = self.project_creation_rx.take() {
+            match receiver.try_recv() {
+                Ok(Ok(receipt)) => {
+                    if receipt.get("mode").is_some() {
+                        self.project_creation_preview = Some(receipt);
+                    } else {
+                        self.notice = Some(format!("Projet « {} » prêt dans le registre commun et Desktop.", receipt["title"].as_str().unwrap_or_default()));
+                        self.project_creation_open = false;
+                        self.project_creation_preview = None;
+                        self.refresh_projects();
+                        self.next_project_registry_sync = Instant::now();
+                    }
+                }
+                Ok(Err(error)) => self.error = Some(error),
+                Err(TryRecvError::Empty) => { self.project_creation_rx = Some(receiver); ctx.request_repaint_after(Duration::from_millis(250)); }
+                Err(TryRecvError::Disconnected) => self.error = Some("Le gestionnaire de création n’a pas retourné de reçu; reprendre le même titre.".to_owned()),
+            }
+        }
+        if self.project_registry_sync_starting {
+            ctx.request_repaint_after(Duration::from_millis(400));
+            return;
+        }
+        if let Some(run_id) = self.project_registry_sync_run_id.clone() {
+            if Instant::now() >= self.next_project_registry_sync {
+                self.send_script_request(
+                    "project.registry-sync.status",
+                    "status",
+                    json!({"project_id":"desktop-global","run_id":run_id}),
+                );
+                self.next_project_registry_sync = Instant::now() + Duration::from_secs(2);
+            }
+            ctx.request_repaint_after(Duration::from_millis(400));
+            return;
+        }
+        if Instant::now() < self.next_project_registry_sync {
+            return;
+        }
+        // Keep the last committed identity projection visible while live sources are
+        // unavailable. The status below continues to say whether that cache was
+        // verified during this session.
+        self.refresh_projects();
+        if self.script_bridge.is_none() {
+            self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
+            self.project_registry_sync_status = "Synchronisation indisponible : moteur d’agents absent.".to_owned();
+            self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+            return;
+        }
+        self.project_registry_sync_starting = true;
+        self.project_registry_sync_state = ProjectRegistrySyncUiState::Running;
+        self.project_registry_sync_status = "Précontrôle et synchronisation automatiques en cours…".to_owned();
+        self.next_project_registry_sync = Instant::now() + Duration::from_secs(5);
+        self.send_script_request(
+            "project.registry-sync.run",
+            "run",
+            json!({"script_id":"project.registry-sync"}),
+        );
+        ctx.request_repaint_after(Duration::from_millis(400));
     }
 
     fn activate_project(&mut self, project: &NativeProjectSummary) {
@@ -4325,7 +4500,7 @@ impl TrackContentApp {
     fn primary_tab_label(screen: Screen) -> Option<(&'static str, &'static str)> {
         match screen {
             Screen::Home => Some(("Accueil agents", "⌂")),
-            Screen::Projects => Some(("Projets et import", "▱")),
+            Screen::Projects => Some(("Projets", "▱")),
             Screen::Production => Some(("Nouvelle production", "＋")),
             _ => None,
         }
@@ -4413,9 +4588,129 @@ impl TrackContentApp {
         false
     }
 
+    fn layout_surface(&self) -> crate::layout::LayoutSurface {
+        match self.screen {
+            Screen::Tools => crate::layout::LayoutSurface::Tools,
+            Screen::Sites => crate::layout::LayoutSurface::Sites,
+            _ => crate::layout::LayoutSurface::Workspace,
+        }
+    }
+
+    fn effective_layout(&self, ctx: &egui::Context) -> crate::layout::EffectiveLayout {
+        self.layout_preferences
+            .effective(self.layout_surface(), ctx.viewport_rect().width())
+    }
+
+    fn toggle_navigation_panel(&mut self) {
+        self.layout_preferences.navigation_visible = !self.layout_preferences.navigation_visible;
+        self.mark_layout_preferences_dirty();
+    }
+
+    fn toggle_context_panel(&mut self) {
+        self.layout_preferences.context_visible = !self.layout_preferences.context_visible;
+        self.mark_layout_preferences_dirty();
+        if self.layout_preferences.context_visible {
+            self.right_panel_tab = RightPanelTab::Context;
+        }
+    }
+
+    fn toggle_terminal_panel_visibility(&mut self) {
+        let visible = self.terminal_workspace.toggle_visibility();
+        self.layout_preferences.terminal_visible = visible;
+        self.mark_layout_preferences_dirty();
+        if visible && self.terminal_workspace.position() == crate::layout::DockPosition::Right {
+            self.right_panel_tab = RightPanelTab::Terminal;
+        }
+    }
+
+    fn reset_layout_preferences(&mut self) {
+        self.layout_preferences = crate::layout::LayoutPreferences::default();
+        self.terminal_workspace.set_visible(false);
+        self.terminal_workspace
+            .set_position(crate::layout::DockPosition::Bottom);
+        self.right_panel_tab = RightPanelTab::Context;
+        self.mark_layout_preferences_dirty();
+    }
+
+    fn mark_layout_preferences_dirty(&mut self) {
+        self.layout_preferences_dirty = true;
+        self.layout_save_attempts = 0;
+        self.layout_save_retry_at = None;
+    }
+
+    fn flush_layout_preferences(&mut self, ctx: &egui::Context) {
+        if !self.layout_preferences_dirty
+            || ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary))
+        {
+            if self.layout_preferences_dirty {
+                ctx.request_repaint_after(Duration::from_millis(120));
+            }
+            return;
+        }
+        if let Some(retry_at) = self.layout_save_retry_at {
+            let now = Instant::now();
+            if retry_at > now {
+                ctx.request_repaint_after(retry_at.duration_since(now));
+                return;
+            }
+        }
+        self.layout_preferences = self.layout_preferences.clone().normalized();
+        let serialized = match serde_json::to_value(&self.layout_preferences) {
+            Ok(value) => value,
+            Err(error) => {
+                self.layout_feedback = Some(Err(format!(
+                    "Impossible de préparer les préférences de disposition : {error}"
+                )));
+                self.layout_preferences_dirty = false;
+                self.layout_save_retry_at = None;
+                return;
+            }
+        };
+        match Database::open().and_then(|mut database| {
+            database.set_setting_value(crate::layout::LAYOUT_SETTING_KEY, &serialized)
+        }) {
+            Ok(()) => {
+                self.layout_preferences_dirty = false;
+                self.layout_save_attempts = 0;
+                self.layout_save_retry_at = None;
+                self.layout_feedback = Some(Ok(
+                    "Disposition enregistrée sur ce profil Desktop.".to_owned()
+                ));
+            }
+            Err(error) => {
+                self.layout_save_attempts = self.layout_save_attempts.saturating_add(1);
+                self.layout_preferences_dirty = self.layout_save_attempts < 2;
+                self.layout_save_retry_at = self
+                    .layout_preferences_dirty
+                    .then(|| Instant::now() + Duration::from_secs(2));
+                self.layout_feedback = Some(Err(format!(
+                    "La disposition reste active pour cette session, mais son enregistrement a échoué (tentative {}/2) : {error}",
+                    self.layout_save_attempts
+                )));
+                if let Some(retry_at) = self.layout_save_retry_at {
+                    ctx.request_repaint_after(retry_at.saturating_duration_since(Instant::now()));
+                }
+            }
+        }
+    }
+
+    fn sync_terminal_layout_preferences(&mut self) {
+        let terminal_visible = self.terminal_workspace.is_open();
+        let terminal_dock = self.terminal_workspace.position();
+        if self.layout_preferences.terminal_visible != terminal_visible {
+            self.layout_preferences.terminal_visible = terminal_visible;
+            self.mark_layout_preferences_dirty();
+        }
+        if self.layout_preferences.terminal_dock != terminal_dock {
+            self.layout_preferences.terminal_dock = terminal_dock;
+            self.mark_layout_preferences_dirty();
+        }
+    }
+
     fn tools_mode_bar(&mut self, ctx: &egui::Context) -> bool {
         let mut return_to_native = false;
         let mut toggle_terminal = false;
+        let mut toggle_tools_workspace_header = false;
         let terminal_open = self.terminal_workspace.is_open();
         egui::TopBottomPanel::top("application-menu")
             .frame(
@@ -4453,10 +4748,49 @@ impl TrackContentApp {
                         );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let header_visible = self.tools_web_workspace.header_visible();
+                        let alert = self.tools_web_workspace.collapsed_header_alert();
+                        let label = if header_visible {
+                            "▴"
+                        } else if alert.is_some() {
+                            "▾ !"
+                        } else {
+                            "▾"
+                        };
+                        let color = alert
+                            .as_ref()
+                            .map(|(color, _)| *color)
+                            .unwrap_or(egui::Color32::WHITE);
+                        let tooltip = alert
+                            .as_ref()
+                            .map(|(_, message)| {
+                                format!(
+                                    "Avertissement /tools : {message} Cliquez pour réafficher le bandeau."
+                                )
+                            })
+                            .unwrap_or_else(|| {
+                                if header_visible {
+                                    "Masquer les commandes, l’état et les détails de /tools."
+                                } else {
+                                    "Afficher les commandes, l’état et les détails de /tools."
+                                }
+                                .to_owned()
+                            });
+                        if ui
+                            .selectable_label(
+                                header_visible,
+                                egui::RichText::new(label).strong().color(color),
+                            )
+                            .on_hover_text(tooltip)
+                            .clicked()
+                        {
+                            toggle_tools_workspace_header = true;
+                        }
+                        ui.separator();
                         if ui
                             .selectable_label(terminal_open, ">_ Terminal")
                             .on_hover_text(
-                                "Ouvre ou masque la session PowerShell intégrée (Ctrl+J).",
+                                "Affiche ou masque le panneau Terminal (Ctrl+J); utilisez Démarrer dans le panneau pour lancer PowerShell.",
                             )
                             .clicked()
                         {
@@ -4486,8 +4820,17 @@ impl TrackContentApp {
                     });
                 });
             });
+        if toggle_tools_workspace_header {
+            self.tools_web_workspace.toggle_header();
+        }
         if toggle_terminal {
-            self.terminal_workspace.toggle(ctx);
+            self.terminal_workspace.toggle_visibility();
+            self.sync_terminal_layout_preferences();
+            if self.terminal_workspace.position() == crate::layout::DockPosition::Right
+                && self.terminal_workspace.is_open()
+            {
+                self.right_panel_tab = RightPanelTab::Terminal;
+            }
         }
         if return_to_native {
             self.switch_to_native_mode()
@@ -4503,6 +4846,7 @@ impl TrackContentApp {
         let mut requested_mode = None;
         let mut toggle_terminal = false;
         let terminal_open = self.terminal_workspace.is_open();
+        let effective_layout = self.effective_layout(ctx);
         egui::TopBottomPanel::top("application-menu")
             .frame(
                 egui::Frame::new()
@@ -4516,7 +4860,7 @@ impl TrackContentApp {
                             self.navigate_to_primary(Screen::Production);
                             ui.close();
                         }
-                        if ui.button("Projets et import").clicked() {
+                        if ui.button("Projets").clicked() {
                             self.navigate_to_primary(Screen::Projects);
                             ui.close();
                         }
@@ -4571,11 +4915,22 @@ impl TrackContentApp {
                             ui.close();
                         }
                         ui.separator();
+                        if ui.button(if self.layout_preferences.navigation_visible { "Masquer la navigation gauche" } else { "Afficher la navigation gauche" }).clicked() {
+                            self.toggle_navigation_panel();
+                            ui.close();
+                        }
+                        if self.screen != Screen::Sites
+                            && ui.button(if self.layout_preferences.context_visible { "Masquer le contexte à droite" } else { "Afficher le contexte à droite" }).clicked()
+                        {
+                            self.toggle_context_panel();
+                            ui.close();
+                        }
+                        ui.separator();
                         if ui.button("Accueil agents").clicked() {
                             self.navigate_to_primary(Screen::Home);
                             ui.close();
                         }
-                        if ui.button("Projets et import").clicked() {
+                        if ui.button("Projets").clicked() {
                             self.navigate_to_primary(Screen::Projects);
                             ui.close();
                         }
@@ -4605,10 +4960,62 @@ impl TrackContentApp {
                         |ui| {
                             if ui
                                 .selectable_label(terminal_open, ">_ Terminal")
-                                .on_hover_text("Ouvre ou masque la session PowerShell intégrée (Ctrl+J).")
+                                .on_hover_text("Affiche ou masque le panneau Terminal (Ctrl+J); utilisez Démarrer dans le panneau pour lancer PowerShell.")
                                 .clicked()
                             {
                                 toggle_terminal = true;
+                            }
+                            ui.separator();
+                            let context_response = if self.screen == Screen::Sites {
+                                ui.add_enabled(false, egui::Button::new("◨"))
+                            } else {
+                                ui.selectable_label(
+                                    self.layout_preferences.context_visible,
+                                    "◨",
+                                )
+                            };
+                            let context_tooltip = if self.screen == Screen::Sites {
+                                "Sites et médias possède son propre panneau de résultats."
+                            } else if self.layout_preferences.context_visible
+                                && !effective_layout.context_visible
+                            {
+                                "Le contexte est temporairement replié pour préserver l’espace central. Masquez la navigation gauche pour le faire apparaître."
+                            } else {
+                                "Afficher ou masquer le contexte à droite."
+                            };
+                            if context_response.on_hover_text(context_tooltip).clicked() {
+                                self.toggle_context_panel();
+                            }
+                            if ui
+                                .selectable_label(self.terminal_workspace.is_open(), "▱")
+                                .on_hover_text(if self.terminal_workspace.position()
+                                    == crate::layout::DockPosition::Right
+                                {
+                                    "Afficher ou masquer Terminal, actuellement docké à droite."
+                                } else {
+                                    "Afficher ou masquer le panneau Terminal en bas."
+                                })
+                                .clicked()
+                            {
+                                self.toggle_terminal_panel_visibility();
+                            }
+                            if ui
+                                .selectable_label(
+                                    self.layout_preferences.navigation_visible,
+                                    "◧",
+                                )
+                                .on_hover_text(if self.layout_preferences.navigation_visible
+                                    && !effective_layout.navigation_visible
+                                {
+                                    "La navigation textuelle est temporairement repliée pour préserver le Terminal docké à droite."
+                                } else if self.layout_preferences.navigation_visible {
+                                    "Masquer la navigation textuelle gauche; le rail reste visible."
+                                } else {
+                                    "Afficher la navigation textuelle gauche."
+                                })
+                                .clicked()
+                            {
+                                self.toggle_navigation_panel();
                             }
                             if ui
                                 .selectable_label(self.screen == Screen::Tools, "Outils web")
@@ -4636,7 +5043,13 @@ impl TrackContentApp {
                 });
             });
         if toggle_terminal {
-            self.terminal_workspace.toggle(ctx);
+            self.terminal_workspace.toggle_visibility();
+            self.sync_terminal_layout_preferences();
+            if self.terminal_workspace.position() == crate::layout::DockPosition::Right
+                && self.terminal_workspace.is_open()
+            {
+                self.right_panel_tab = RightPanelTab::Terminal;
+            }
         }
         match requested_mode {
             Some(true) => self.switch_to_native_mode(),
@@ -4784,10 +5197,12 @@ impl TrackContentApp {
         }
     }
 
-    fn sidebar(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("navigation")
-            .exact_width(270.0)
-            .resizable(false)
+    fn sidebar(&mut self, ctx: &egui::Context, width: f32) -> Option<f32> {
+        let output = egui::SidePanel::left("navigation")
+            .default_width(width)
+            .min_width(220.0)
+            .max_width(340.0)
+            .resizable(true)
             .frame(
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(248, 250, 252))
@@ -4811,7 +5226,7 @@ impl TrackContentApp {
                 );
                 let links = [
                     (Screen::Home, "⌂   Accueil agents"),
-                    (Screen::Projects, "▱   Projets et import"),
+                    (Screen::Projects, "▱   Projets"),
                     (Screen::Import, "⇧   Importer les projets"),
                     (Screen::Production, "＋   Nouvelle production"),
                     (Screen::History, "◷   Opérations et résultats"),
@@ -4909,6 +5324,166 @@ impl TrackContentApp {
                     ui.small("Rust · egui · SQLite");
                 });
             });
+        let actual_width = output.response.rect.width();
+        ((actual_width - self.layout_preferences.navigation_width).abs() > 1.0)
+            .then_some(actual_width)
+    }
+
+    fn render_context_panel(&self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .id_salt("workbench-context-panel")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("CONTEXTE ACTIF")
+                        .size(10.5)
+                        .strong()
+                        .color(egui::Color32::from_rgb(100, 116, 139)),
+                );
+                ui.heading(self.screen_context_title());
+                ui.add_space(8.0);
+
+                if self.screen == Screen::Module {
+                    if let Some(module) = crate::tool_catalog::find_module(&self.selected_tool_id) {
+                        ui.label(egui::RichText::new(module.category).strong());
+                        ui.label(module.summary);
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("État natif").strong());
+                        ui.label(module.native_status);
+                    } else {
+                        ui.label("Aucun module reconnu n’est sélectionné.");
+                    }
+                    ui.separator();
+                }
+
+                ui.label(egui::RichText::new("Projet actif").strong());
+                if let Some(project) = self
+                    .projects
+                    .iter()
+                    .find(|project| project.project_id == self.project_id)
+                {
+                    ui.label(&project.title);
+                    ui.small(if project.draft_id.is_some() {
+                        "Un projet CapCut est associé."
+                    } else {
+                        "Aucun projet CapCut associé."
+                    });
+                } else {
+                    ui.label("Aucun projet actif.");
+                }
+            });
+    }
+
+    fn screen_context_title(&self) -> &'static str {
+        match self.screen {
+            Screen::Home => "Accueil agents",
+            Screen::Settings => "Paramètres",
+            Screen::Tools => "Outils web",
+            Screen::Sites => "Sites et médias",
+            Screen::Production => "Nouvelle production",
+            Screen::History => "Opérations et résultats",
+            Screen::Projects => "Projets",
+            Screen::Module => "Module de production",
+            Screen::Reference => "Ressource Stickman",
+            Screen::Import => "Importer les projets",
+        }
+    }
+
+    fn render_right_panel(
+        &mut self,
+        ctx: &egui::Context,
+        effective: crate::layout::EffectiveLayout,
+        terminal_dock_at_frame_start: crate::layout::DockPosition,
+    ) -> Option<f32> {
+        let show_context = effective.context_visible;
+        let show_terminal = effective.terminal_visible
+            && terminal_dock_at_frame_start == crate::layout::DockPosition::Right;
+        if !show_context && !show_terminal {
+            return None;
+        }
+
+        let width = effective.right_panel_width;
+        let panel_id = match (show_context, show_terminal) {
+            (true, true) => "workbench-right-shared-panel",
+            (true, false) => "workbench-right-context-panel",
+            (false, true) => "workbench-right-terminal-panel",
+            (false, false) => return None,
+        };
+        let terminal_tab_selected =
+            show_terminal && (!show_context || self.right_panel_tab == RightPanelTab::Terminal);
+        let tab_text_color = if terminal_tab_selected {
+            egui::Color32::from_rgb(226, 232, 240)
+        } else {
+            egui::Color32::from_rgb(55, 65, 81)
+        };
+        let output = egui::SidePanel::right(panel_id)
+            .default_width(width)
+            .min_width(if show_terminal { 330.0 } else { 260.0 })
+            .max_width(if show_terminal { 840.0 } else { 420.0 })
+            .resizable(true)
+            .frame(egui::Frame::new().fill(if terminal_tab_selected {
+                egui::Color32::from_rgb(15, 23, 42)
+            } else {
+                egui::Color32::from_rgb(248, 250, 252)
+            }))
+            .show(ctx, |ui| {
+                if show_context && show_terminal {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_label(
+                                self.right_panel_tab == RightPanelTab::Context,
+                                egui::RichText::new("Contexte").color(tab_text_color),
+                            )
+                            .clicked()
+                        {
+                            self.right_panel_tab = RightPanelTab::Context;
+                        }
+                        if ui
+                            .selectable_label(
+                                self.right_panel_tab == RightPanelTab::Terminal,
+                                egui::RichText::new("Terminal").color(tab_text_color),
+                            )
+                            .clicked()
+                        {
+                            self.right_panel_tab = RightPanelTab::Terminal;
+                        }
+                    });
+                    ui.separator();
+                }
+                if show_terminal
+                    && (!show_context || self.right_panel_tab == RightPanelTab::Terminal)
+                {
+                    self.terminal_workspace.show_in_ui(ui, ctx);
+                } else if show_context {
+                    self.render_context_panel(ui);
+                }
+            });
+        let actual_width = output.response.rect.width();
+        ((actual_width - width).abs() > 1.0).then_some(actual_width)
+    }
+
+    fn render_bottom_terminal(
+        &mut self,
+        ctx: &egui::Context,
+        effective: crate::layout::EffectiveLayout,
+        terminal_dock_at_frame_start: crate::layout::DockPosition,
+    ) -> Option<f32> {
+        if !effective.terminal_visible
+            || terminal_dock_at_frame_start != crate::layout::DockPosition::Bottom
+        {
+            return None;
+        }
+        let max_height = (ctx.available_rect().height() * 0.45).clamp(170.0, 660.0);
+        let output = egui::TopBottomPanel::bottom("workbench-bottom-terminal")
+            .default_height(self.layout_preferences.terminal_height.min(max_height))
+            .min_height(170.0)
+            .max_height(max_height)
+            .resizable(true)
+            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(15, 23, 42)))
+            .show(ctx, |ui| self.terminal_workspace.show_in_ui(ui, ctx));
+        let actual_height = output.response.rect.height();
+        ((actual_height - self.layout_preferences.terminal_height).abs() > 1.0)
+            .then_some(actual_height)
     }
 
     fn home_screen(&mut self, ui: &mut egui::Ui) {
@@ -5016,7 +5591,7 @@ impl TrackContentApp {
                     .fill(egui::Color32::TRANSPARENT)
                     .stroke(egui::Stroke::NONE)
             };
-            if ui.add(secondary("▱  Projets et import")).clicked() {
+            if ui.add(secondary("▱  Projets")).clicked() {
                 self.navigate_to_primary(Screen::Projects);
             }
             if ui.add(secondary("▶  Voir les exécutions")).clicked() {
@@ -5432,13 +6007,19 @@ impl TrackContentApp {
                 return;
             }
         }
+        let project_registry_sync = payload
+            .get("script_id")
+            .and_then(Value::as_str)
+            == Some("project.registry-sync");
         let object = payload.as_object_mut().expect("objet JSON créé ci-dessus");
         object.insert("id".to_owned(), json!(id));
         object.insert("command".to_owned(), json!(command));
         if matches!(command, "plan" | "approve" | "run") {
             object.insert(
                 "project_id".to_owned(),
-                json!(if self.project_id.trim().is_empty() {
+                json!(if project_registry_sync {
+                    "desktop-global"
+                } else if self.project_id.trim().is_empty() {
                     "desktop-global"
                 } else {
                     self.project_id.as_str()
@@ -5456,6 +6037,18 @@ impl TrackContentApp {
             );
         }
         if let Err(error) = bridge.send(payload) {
+            if id == "project.registry-sync.run" {
+                self.project_registry_sync_starting = false;
+                self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
+                self.project_registry_sync_status = format!("Synchronisation indisponible : {error}");
+                self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+            }
+            if id == "project.registry-sync.status" {
+                self.project_registry_sync_run_id = None;
+                self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
+                self.project_registry_sync_status = format!("Pont de synchronisation fermé : {error}. Nouvelle tentative automatique dans 30 s.");
+                self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+            }
             self.error = Some(error);
         }
     }
@@ -5468,6 +6061,13 @@ impl TrackContentApp {
                     Ok(Some(response)) => responses.push(response),
                     Ok(None) => break,
                     Err(error) => {
+                        if self.project_registry_sync_starting || self.project_registry_sync_run_id.is_some() {
+                            self.project_registry_sync_starting = false;
+                            self.project_registry_sync_run_id = None;
+                            self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
+                            self.project_registry_sync_status = format!("Pont de synchronisation fermé : {error}. Nouvelle tentative automatique dans 30 s.");
+                            self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+                        }
                         self.error = Some(error);
                         break;
                     }
@@ -5480,6 +6080,26 @@ impl TrackContentApp {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             if let Some(error) = response.get("error").and_then(Value::as_str) {
+                if id == "project.registry-sync.run" {
+                    self.project_registry_sync_starting = false;
+                    self.project_registry_sync_run_id = None;
+                    self.refresh_projects();
+                    self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
+                    self.project_registry_sync_status = format!(
+                        "Synchronisation indisponible : {error}. Nouvelle tentative automatique dans 30 s."
+                    );
+                    self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+                    continue;
+                }
+                if id == "project.registry-sync.status" {
+                    self.project_registry_sync_run_id = None;
+                    self.refresh_projects();
+                    self.project_registry_sync_status =
+                        format!("État de synchronisation indisponible : {error}");
+                    self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
+                    self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+                    continue;
+                }
                 if id == "capcut.audit" {
                     self.capcut_audit_loading = false;
                     let duration_ms = self
@@ -5521,6 +6141,91 @@ impl TrackContentApp {
             let Some(result) = response.get("result") else {
                 continue;
             };
+            if id == "project.registry-sync.run" {
+                self.project_registry_sync_starting = false;
+                self.project_registry_sync_run_id = result.get("runId").and_then(Value::as_str).map(str::to_owned);
+                if self.project_registry_sync_run_id.is_some() {
+                    self.project_registry_sync_state = ProjectRegistrySyncUiState::Running;
+                    self.project_registry_sync_status = "Synchronisation des projets en cours…".to_owned();
+                    self.next_project_registry_sync = Instant::now();
+                } else {
+                    self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
+                    self.project_registry_sync_status = "Le moteur n’a pas retourné l’identifiant du run; nouvelle tentative automatique dans 30 s.".to_owned();
+                    self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+                }
+                continue;
+            }
+            if id == "project.registry-sync.status" {
+                match result.get("status").and_then(Value::as_str).unwrap_or_default() {
+                    "completed" => {
+                        let receipt = result.get("logs").and_then(Value::as_array).into_iter().flatten().rev()
+                            .find(|entry| entry.get("stream").and_then(Value::as_str) == Some("stdout"))
+                            .and_then(|entry| entry.get("message")).and_then(Value::as_str)
+                            .and_then(|message| serde_json::from_str::<Value>(message.trim()).ok());
+                        self.project_registry_sync_run_id = None;
+                        if let Some(receipt) = receipt {
+                            self.refresh_projects();
+                            let projected_count = self.registry_projects.len() + self.archived_registry_projects.len();
+                            let expected_count = receipt.get("project_count").and_then(Value::as_u64).unwrap_or_default() as usize;
+                            if projected_count != expected_count {
+                                self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
+                                self.project_registry_sync_status = format!("Échec de la relecture : {projected_count}/{expected_count} projets visibles; nouvelle tentative automatique dans 30 s.");
+                                self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+                            } else {
+                                self.project_registry_sync_state = ProjectRegistrySyncUiState::Succeeded;
+                                self.project_registry_sync_status = format!(
+                                    "Synchronisé : {expected_count} projets · {} actifs · {} archivés · {} liaisons à vérifier.",
+                                    receipt.get("active_projects").and_then(Value::as_u64).unwrap_or_default(),
+                                    receipt.get("archived_projects").and_then(Value::as_u64).unwrap_or_default(),
+                                    receipt.get("blocked_links").and_then(Value::as_u64).unwrap_or_default(),
+                                );
+                                self.next_project_registry_sync = Instant::now() + Duration::from_secs(60);
+                            }
+                        } else {
+                            self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
+                            self.project_registry_sync_status = "Synchronisation terminée sans reçu; nouvelle tentative automatique dans 30 s.".to_owned();
+                            self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+                        }
+                    }
+                    "failed" | "cancelled" => {
+                        self.refresh_projects();
+                        let diagnostic = result
+                            .get("logs")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .rev()
+                            .find(|entry| {
+                                entry.get("stream").and_then(Value::as_str) == Some("stderr")
+                            })
+                            .and_then(|entry| entry.get("message"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|message| !message.is_empty());
+                        let reason = diagnostic
+                            .or_else(|| result.get("error").and_then(Value::as_str))
+                            .unwrap_or("erreur inconnue");
+                        self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
+                        self.project_registry_sync_status = format!(
+                            "Synchronisation suspendue : {reason}. Nouvelle tentative automatique dans 30 s."
+                        );
+                        self.project_registry_sync_run_id = None;
+                        self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+                    }
+                    "queued" | "running" => {
+                        self.project_registry_sync_state = ProjectRegistrySyncUiState::Running;
+                        self.project_registry_sync_status = "Synchronisation des projets en cours…".to_owned();
+                        self.next_project_registry_sync = Instant::now() + Duration::from_secs(2);
+                    }
+                    other => {
+                        self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
+                        self.project_registry_sync_status = format!("État de synchronisation invalide ({other}); nouvelle tentative automatique dans 30 s.");
+                        self.project_registry_sync_run_id = None;
+                        self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+                    }
+                }
+                continue;
+            }
             match id {
                 "capcut.audit" => {
                     self.capcut_audit_loading = false;
@@ -7857,7 +8562,7 @@ impl TrackContentApp {
                             && Some(metadata.request_id.as_str()) == expected_request_id
                     }).ok_or_else(|| "Le reçu batch Edge TTS n’est lié à aucune demande v2 Desktop.".to_owned())
                     .and_then(|metadata| {
-                        let local_app_data = std::env::var_os("LOCALAPPDATA")
+                        let local_app_data = crate::desktop_data::local_root_os()
                             .map(PathBuf::from)
                             .ok_or_else(|| "LOCALAPPDATA est absent; le reçu TTS ne peut pas être vérifié.".to_owned())?;
                         let validated = voice_tts_batch_result_artifacts(
@@ -7900,7 +8605,7 @@ impl TrackContentApp {
                             let profile = metadata.profiles.first().ok_or_else(|| {
                                 "La demande TTS vérifiée ne contient aucun profil.".to_owned()
                             })?;
-                            let local_app_data = std::env::var_os("LOCALAPPDATA")
+                            let local_app_data = crate::desktop_data::local_root_os()
                                 .map(PathBuf::from)
                                 .ok_or_else(|| {
                                     "LOCALAPPDATA est absent; le reçu TTS ne peut pas être vérifié."
@@ -7963,7 +8668,7 @@ impl TrackContentApp {
                         let request_id = expected_request_id.as_deref().unwrap_or_default();
                         let project_key =
                             format!("{:x}", sha2::Sha256::digest(project_id.as_bytes()));
-                        let expected_dir = std::env::var_os("LOCALAPPDATA")
+                        let expected_dir = crate::desktop_data::local_root_os()
                             .map(PathBuf::from)
                             .map(|root| {
                                 root.join("TrackContent")
@@ -8400,7 +9105,7 @@ impl TrackContentApp {
                         .and_then(Value::as_str)
                         .unwrap_or_default();
                     let artifact_path = local_desktop_artifact_path(storage_ref)?;
-                    let local_app_data = std::env::var_os("LOCALAPPDATA")
+                    let local_app_data = crate::desktop_data::local_root_os()
                         .map(PathBuf::from)
                         .ok_or_else(|| {
                             "LOCALAPPDATA est absent; le rapport Desktop est indisponible."
@@ -9362,7 +10067,7 @@ impl TrackContentApp {
             else {
                 return Ok(());
             };
-            let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+            let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
                 return Ok(());
             };
             let input_root = local_app_data
@@ -9890,7 +10595,7 @@ impl TrackContentApp {
             self.voice_tts_error = Some("La narration complète utilise un seul profil validé; prépare une demande individuelle après avoir écouté une audition.".to_owned());
             return;
         }
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.voice_tts_error = Some(
                 "LOCALAPPDATA est absent; la demande Desktop ne peut pas être créée.".to_owned(),
             );
@@ -10184,7 +10889,7 @@ impl TrackContentApp {
                 return;
             }
         }
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.voice_tts_error = Some("LOCALAPPDATA est absent; la demande de synchronisation Desktop ne peut pas être créée.".to_owned());
             return;
         };
@@ -11441,7 +12146,7 @@ impl TrackContentApp {
                 Some("Charge une fiche du projet actif avant d’importer ses médias.".to_owned());
             return;
         }
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.comparison.error = Some(
                 "LOCALAPPDATA est absent; impossible d’importer le média dans Desktop.".to_owned(),
             );
@@ -13891,7 +14596,7 @@ impl TrackContentApp {
             return;
         }
         self.compilation_job_poll_at = Instant::now() + Duration::from_millis(450);
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             return;
         };
         let index_dir = local_app_data
@@ -14609,7 +15314,7 @@ impl TrackContentApp {
                 );
                 if ui.button("Exporter JSON").clicked() {
                     let destination = if self.frame_animation_export_path.trim().is_empty() {
-                        std::env::var_os("LOCALAPPDATA")
+                        crate::desktop_data::local_root_os()
                             .map(PathBuf::from)
                             .map(|root| {
                                 root.join("TrackContent/Desktop/exports")
@@ -16614,7 +17319,7 @@ impl TrackContentApp {
         }
         self.hyperframes_progress_poll_at = Instant::now() + Duration::from_millis(400);
         ctx.request_repaint_after(Duration::from_millis(400));
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             return;
         };
         let desktop_root = local_app_data.join("TrackContent").join("Desktop");
@@ -16662,7 +17367,7 @@ impl TrackContentApp {
                 ui.label("Clip de référence inclus · 10 s · 1080 × 1920 · 30 fps");
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Lire l’aperçu de référence").clicked() {
-                        let desktop = std::env::var_os("LOCALAPPDATA")
+                        let desktop = crate::desktop_data::local_root_os()
                             .map(PathBuf::from)
                             .map(|root| root.join("TrackContent/Desktop"));
                         match desktop
@@ -17204,7 +17909,7 @@ impl TrackContentApp {
                 .collect();
                 let project_key = format!("{:x}", Sha256::digest(project_id.as_bytes()));
                 let expected_directory =
-                    std::env::var_os("LOCALAPPDATA")
+                    crate::desktop_data::local_root_os()
                         .map(PathBuf::from)
                         .map(|root| {
                             root.join("TrackContent")
@@ -17875,7 +18580,7 @@ impl TrackContentApp {
         }
         self.vectorize_progress_poll_at = Instant::now() + Duration::from_millis(400);
         ctx.request_repaint_after(Duration::from_millis(400));
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             return;
         };
         let desktop_root = local_app_data.join("TrackContent").join("Desktop");
@@ -20005,7 +20710,7 @@ impl TrackContentApp {
                 return;
             }
         };
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.capcut_audit_error = Some(
                 "LOCALAPPDATA est absent; le rapport CapCut ne peut pas être conservé.".to_owned(),
             );
@@ -20438,7 +21143,7 @@ impl TrackContentApp {
             .get("sha256")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let root = std::env::var_os("LOCALAPPDATA")
+        let root = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| {
                 "LOCALAPPDATA est absent; l’aperçu ne peut pas être vérifié.".to_owned()
@@ -21140,7 +21845,7 @@ impl TrackContentApp {
                 Some("Sélectionnez un projet natif avant de rendre un template Motion.".to_owned());
             return;
         }
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.motion_template_workspace.error =
                 Some("LOCALAPPDATA est absent; impossible de créer la demande Motion.".to_owned());
             return;
@@ -21575,7 +22280,7 @@ impl TrackContentApp {
                 Some("Cet emplacement ne contient pas d’image Desktop à enregistrer.".to_owned());
             return;
         }
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.motion_template_workspace.error = Some("LOCALAPPDATA est absent.".to_owned());
             return;
         };
@@ -24388,7 +25093,7 @@ impl TrackContentApp {
                 Some("Le rapport annoncé n’est pas un chemin absolu.".to_owned());
             return;
         }
-        let data_root = std::env::var_os("LOCALAPPDATA")
+        let data_root = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .map(|root| {
                 root.join("TrackContent")
@@ -24729,7 +25434,7 @@ impl TrackContentApp {
                 Some("Le reçu de conversion n’annonce aucun rapport local consultable.".to_owned());
             return;
         };
-        let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.caption_conversion_result_error = Some(
                 "LOCALAPPDATA est absent; le rapport Desktop ne peut pas être consulté.".to_owned(),
             );
@@ -25652,10 +26357,55 @@ impl TrackContentApp {
                 });
 
                 ui.add_space(8.0);
+                let mut navigation_visible = self.layout_preferences.navigation_visible;
+                let mut context_visible = self.layout_preferences.context_visible;
+                let mut terminal_visible = self.terminal_workspace.is_open();
+                let mut terminal_dock = self.terminal_workspace.position();
+                let mut reset_layout = false;
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Disposition des panneaux").strong());
+                    ui.small("Ces préférences sont propres à l’application. Masquer le terminal ne ferme pas sa session.");
+                    ui.checkbox(&mut navigation_visible, "Navigation textuelle à gauche");
+                    ui.checkbox(&mut context_visible, "Contexte inspecteur à droite");
+                    ui.checkbox(&mut terminal_visible, "Panneau Terminal visible");
+                    ui.horizontal(|ui| {
+                        ui.label("Position du terminal");
+                        ui.selectable_value(
+                            &mut terminal_dock,
+                            crate::layout::DockPosition::Bottom,
+                            "En bas",
+                        );
+                        ui.selectable_value(
+                            &mut terminal_dock,
+                            crate::layout::DockPosition::Right,
+                            "À droite",
+                        );
+                    });
+                    if ui.button("Réinitialiser la disposition").clicked() {
+                        reset_layout = true;
+                    }
+                });
+                if reset_layout {
+                    self.reset_layout_preferences();
+                } else if navigation_visible != self.layout_preferences.navigation_visible
+                    || context_visible != self.layout_preferences.context_visible
+                    || terminal_visible != self.layout_preferences.terminal_visible
+                    || terminal_dock != self.layout_preferences.terminal_dock
+                {
+                    self.layout_preferences.navigation_visible = navigation_visible;
+                    self.layout_preferences.context_visible = context_visible;
+                    self.layout_preferences.terminal_visible = terminal_visible;
+                    self.layout_preferences.terminal_dock = terminal_dock;
+                    self.terminal_workspace.set_visible(terminal_visible);
+                    self.terminal_workspace.set_position(terminal_dock);
+                    self.mark_layout_preferences_dirty();
+                }
+
+                ui.add_space(8.0);
                 egui::Frame::group(ui.style()).show(ui, |ui| {
                     ui.label(egui::RichText::new("Projet actif").strong());
                     if self.project_id.is_empty() {
-                        ui.label("Aucun projet sélectionné. Choisis un projet dans Projets et import.");
+                        ui.label("Aucun projet sélectionné. Choisis un projet dans Projets.");
                     } else {
                         ui.horizontal_wrapped(|ui| {
                             ui.monospace(format!("projectId · {}", self.project_id));
@@ -25677,7 +26427,7 @@ impl TrackContentApp {
                 ui.add_space(8.0);
                 egui::Frame::group(ui.style()).show(ui, |ui| {
                     ui.label(egui::RichText::new("Dossier des données locales").strong());
-                    match std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) {
+                    match crate::desktop_data::local_root_os().map(std::path::PathBuf::from) {
                         Some(local_app_data) => {
                             let data_directory = local_app_data.join("TrackContent").join("Desktop");
                             ui.monospace(data_directory.display().to_string());
@@ -25722,51 +26472,182 @@ impl TrackContentApp {
                     ui.add_space(8.0);
                     ui.colored_label(crate::ui_theme::success(ui), message);
                 }
+                if let Some(result) = &self.layout_feedback {
+                    ui.add_space(4.0);
+                    match result {
+                        Ok(message) => {
+                            ui.colored_label(crate::ui_theme::success(ui), message);
+                        }
+                        Err(message) => {
+                            ui.colored_label(crate::ui_theme::error(ui), message);
+                        }
+                    }
+                }
             });
     }
 
     fn projects_screen(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Projets et contexte actif");
-        ui.label("Les projets Studio et leurs liaisons CapCut sont importés depuis l’ancien registre. Les identifiants saisis ne remplacent jamais une liaison vérifiée.");
-        ui.add_space(8.0);
-        if ui.button("Ouvrir l’aperçu d’import D1…").clicked() {
-            self.screen = Screen::Import;
+        ui.heading("Projets");
+        ui.label("Les projets sont lus directement depuis le registre project/. Leur synchronisation est vérifiée automatiquement.");
+        if let Ok(root) = crate::project_root::discover_canonical_project_root() {
+            ui.small(format!("Registre canonique : {}", root.display()));
         }
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.heading("Bibliothèque locale");
-            if ui.button("Actualiser").clicked() {
-                self.refresh_projects();
+        let sync_color = match self.project_registry_sync_state {
+            ProjectRegistrySyncUiState::Pending => ui.visuals().weak_text_color(),
+            ProjectRegistrySyncUiState::Running | ProjectRegistrySyncUiState::Succeeded => {
+                crate::ui_theme::success(ui)
+            }
+            ProjectRegistrySyncUiState::Failed => crate::ui_theme::error(ui),
+        };
+        ui.colored_label(sync_color, &self.project_registry_sync_status);
+        ui.small(format!(
+            "{} actifs · {} archivés dans le registre canonique",
+            self.registry_projects.len(),
+            self.archived_registry_projects.len()
+        ));
+        if self.project_registry_sync_state != ProjectRegistrySyncUiState::Succeeded {
+            ui.colored_label(
+                sync_color,
+                "Projets du registre local affichés; la correspondance avec Studio/D1 et CapCut n’est pas encore vérifiée.",
+            );
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            let create = egui::Button::new(
+                egui::RichText::new("＋  Créer un projet")
+                    .strong()
+                    .color(egui::Color32::WHITE),
+            )
+            .fill(egui::Color32::from_rgb(37, 99, 235))
+            .min_size(egui::vec2(190.0, 40.0));
+            if ui.add(create).clicked() {
+                self.project_creation_open = true;
+                self.error = None;
             }
         });
-        if self.projects.is_empty() {
-            ui.label("Aucun projet importé. La création d’un nouveau dossier doit continuer à passer par project-dossier-manager.");
+        if self.project_creation_open {
+            ui.group(|ui| {
+                ui.label("Titre exact du nouveau projet");
+                if ui.text_edit_singleline(&mut self.project_creation_title).changed() { self.project_creation_preview = None; }
+                let busy = self.project_creation_rx.is_some();
+                let preview_current = self.project_creation_preview.as_ref().is_some_and(|value| value["title"].as_str() == Some(self.project_creation_title.as_str()));
+                let preview = ui.add_enabled(!busy && !self.project_creation_title.is_empty(), egui::Button::new("Vérifier le projet" )).clicked();
+                if let Some(value) = &self.project_creation_preview {
+                    ui.label(format!("Dossier prévu : {}", value["localId"].as_str().unwrap_or_default()));
+                    ui.label(value["action"].as_str().unwrap_or_default());
+                }
+                let create = ui.add_enabled(!busy && preview_current, egui::Button::new("Confirmer la création" )).clicked();
+                if preview || create {
+                    let title = self.project_creation_title.clone();
+                    let (sender, receiver) = mpsc::channel();
+                    self.project_creation_rx = Some(receiver);
+                    self.error = None;
+                    std::thread::spawn(move || { let _ = sender.send(crate::project_coordinator::run(&title, preview)); });
+                }
+                if busy { ui.spinner(); ui.label("Vérification des services et du registre commun en cours…"); }
+            });
         }
-        let project_rows = self.projects.clone();
+        ui.add_space(12.0);
+        ui.heading("Projets actifs");
+        if self.registry_projects.is_empty() {
+            match self.project_registry_sync_state {
+                ProjectRegistrySyncUiState::Pending => { ui.label("La première synchronisation automatique est en attente."); }
+                ProjectRegistrySyncUiState::Running => { ui.label("La première synchronisation automatique est en cours."); }
+                ProjectRegistrySyncUiState::Succeeded => { ui.label("La synchronisation a réussi; le registre canonique ne contient aucun projet actif."); }
+                ProjectRegistrySyncUiState::Failed => { ui.colored_label(crate::ui_theme::error(ui), "Les projets n’ont pas été chargés. Une nouvelle tentative automatique est prévue dans 30 secondes."); }
+            }
+        }
+        let project_rows = self.registry_projects.clone();
+        let archived_rows = self.archived_registry_projects.clone();
         egui::ScrollArea::vertical()
-            .max_height(310.0)
+            .max_height(520.0)
             .show(ui, |ui| {
                 for project in &project_rows {
                     ui.group(|ui| {
                         ui.horizontal(|ui| {
                             ui.strong(&project.title);
+                            if ui.button("Ouvrir le dossier").clicked() {
+                                self.open_dossier(&project.folder_id);
+                                self.screen = Screen::Module;
+                                self.selected_tool_id = "dossiers".to_owned();
+                            }
                             if project.project_id == self.project_id {
                                 ui.colored_label(crate::ui_theme::success(ui), "ACTIF");
                             }
-                            if ui.button("Activer").clicked() {
-                                self.activate_project(project);
+                            if self.projects.iter().any(|native| native.project_id == project.project_id) {
+                                if ui.button("Activer").clicked() {
+                                    if let Some(native) = self.projects.iter().find(|native| native.project_id == project.project_id).cloned() {
+                                        self.activate_project(&native);
+                                    }
+                                }
                             }
                         });
                         ui.small(format!(
-                            "projectId {} · révision {} · source {}",
-                            project.project_id, project.current_revision, project.source
+                            "Dossier {} · projectId {}",
+                            project.folder_id, project.project_id
                         ));
                         ui.small(format!(
-                            "draftId CapCut : {} · titre {}",
-                            project.draft_id.as_deref().unwrap_or("non lié"),
-                            project.capcut_title.as_deref().unwrap_or("—")
+                            "draftId CapCut : {} · titre observé : {}",
+                            project.draft_id.as_deref().unwrap_or("absent"),
+                            project.observed_capcut_title.as_deref().unwrap_or("absent de l’inventaire")
                         ));
+                        ui.colored_label(
+                            if project.link_status != "verified" {
+                                crate::ui_theme::error(ui)
+                            } else if self.project_registry_sync_state == ProjectRegistrySyncUiState::Succeeded {
+                                crate::ui_theme::success(ui)
+                            } else {
+                                ui.visuals().weak_text_color()
+                            },
+                            match project.link_status.as_str() {
+                                "verified"
+                                    if self.project_registry_sync_state
+                                        != ProjectRegistrySyncUiState::Succeeded =>
+                                {
+                                    "Liaison exacte observée lors de la dernière synchronisation"
+                                }
+                                "verified" => "Liaison CapCut vérifiée par identifiant et titre exact",
+                                "unverified" => "Vérification de la liaison CapCut en attente",
+                                "missing" => "Liaison CapCut absente de l’inventaire",
+                                "archived_unavailable" => "Brouillon CapCut indisponible pour ce projet archivé",
+                                _ => "Liaison CapCut bloquée; identité conservée sans la modifier",
+                            },
+                        );
+                        if let Some(issue) = &project.link_issue {
+                            ui.small(issue);
+                        }
+                        if !self.projects.iter().any(|native| native.project_id == project.project_id) {
+                            ui.small("L’identité et le dossier sont disponibles; les révisions métier natives ne sont pas importées automatiquement.");
+                        }
                     });
+                }
+                if !archived_rows.is_empty() {
+                    ui.add_space(8.0);
+                    ui.heading("Projets archivés");
+                    for project in &archived_rows {
+                        ui.group(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.strong(&project.title);
+                                ui.colored_label(ui.visuals().weak_text_color(), "ARCHIVÉ");
+                            });
+                            ui.small(format!(
+                                "Dossier {} · projectId {}",
+                                project.folder_id, project.project_id
+                            ));
+                            ui.small(format!(
+                                "draftId CapCut : {} · titre observé : {}",
+                                project.draft_id.as_deref().unwrap_or("absent"),
+                                project.observed_capcut_title.as_deref().unwrap_or("absent de l’inventaire")
+                            ));
+                            ui.colored_label(
+                                if project.link_status == "verified" { crate::ui_theme::success(ui) } else { crate::ui_theme::error(ui) },
+                                if project.link_status == "verified" { "Liaison CapCut vérifiée par identifiant et titre exact" } else { "Liaison CapCut indisponible ou bloquée" },
+                            );
+                            if let Some(issue) = &project.link_issue {
+                                ui.small(issue);
+                            }
+                        });
+                    }
                 }
             });
         if let Some(error) = &self.error {
@@ -27205,7 +28086,7 @@ impl TrackContentApp {
     }
 
     fn stickman_resource_dir() -> Result<PathBuf, String> {
-        let local_app_data = std::env::var_os("LOCALAPPDATA")
+        let local_app_data = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| {
                 "LOCALAPPDATA est absent; impossible de déterminer le dossier d’export Desktop."
@@ -28317,7 +29198,7 @@ fn copy_motion_template_asset(
     } else {
         (0, 0)
     };
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
     let desktop_root = local_app_data.join("TrackContent").join("Desktop");
@@ -28458,7 +29339,7 @@ fn copy_motion_asset(
     if !metadata.is_file() {
         return Err("Le média Motion sélectionné n’est pas un fichier.".to_owned());
     }
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
     let desktop_root = local_app_data.join("TrackContent").join("Desktop");
@@ -28731,6 +29612,7 @@ impl eframe::App for TrackContentApp {
         self.terminal_workspace.poll(ctx);
         self.poll_worker();
         self.poll_script_bridge();
+        self.tick_project_registry_sync(ctx);
         self.poll_voice_comparison(ctx);
         self.poll_audacity_comparison(ctx);
         self.poll_comparison_probe();
@@ -28769,16 +29651,56 @@ impl eframe::App for TrackContentApp {
         if !self.terminal_workspace.has_focus()
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::J))
         {
-            self.terminal_workspace.toggle(ctx);
+            self.terminal_workspace.toggle_visibility();
+            self.sync_terminal_layout_preferences();
+            if self.terminal_workspace.position() == crate::layout::DockPosition::Right
+                && self.terminal_workspace.is_open()
+            {
+                self.right_panel_tab = RightPanelTab::Terminal;
+            }
         }
         tools_departure_authorized |= self.menu_bar(ctx);
+        let layout_save_error = self
+            .layout_feedback
+            .as_ref()
+            .and_then(|feedback| feedback.as_ref().err())
+            .cloned();
+        if let Some(message) = layout_save_error {
+            let mut retry_layout_save = false;
+            egui::TopBottomPanel::top("layout-save-warning")
+                .frame(
+                    egui::Frame::new()
+                        .fill(egui::Color32::from_rgb(254, 242, 242))
+                        .inner_margin(egui::Margin::symmetric(12, 5)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(crate::ui_theme::error(ui), message);
+                        if ui.button("Enregistrer la disposition actuelle").clicked() {
+                            retry_layout_save = true;
+                        }
+                    });
+                });
+            if retry_layout_save {
+                self.mark_layout_preferences_dirty();
+            }
+        }
         if self.tools_web_workspace.needs_polling() || self.pending_screen_after_tools.is_some() {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
+        let effective_layout = self.effective_layout(ctx);
+        let terminal_dock_at_frame_start = self.terminal_workspace.position();
         if self.screen != Screen::Tools {
             self.tab_bar(ctx);
             self.navigation_rail(ctx);
-            self.sidebar(ctx);
+            if effective_layout.navigation_visible {
+                if let Some(width) = self.sidebar(ctx, self.layout_preferences.navigation_width) {
+                    if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary)) {
+                        self.layout_preferences.navigation_width = width.clamp(220.0, 340.0);
+                        self.mark_layout_preferences_dirty();
+                    }
+                }
+            }
         }
         if self.artifact_jobs.busy() || self.artifact_job_status.is_some() {
             egui::TopBottomPanel::top("artifact-access-status").show(ctx, |ui| {
@@ -28853,7 +29775,28 @@ impl eframe::App for TrackContentApp {
                 }
             });
         }
-        self.terminal_workspace.show(ctx);
+        if let Some(height) =
+            self.render_bottom_terminal(ctx, effective_layout, terminal_dock_at_frame_start)
+        {
+            if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary)) {
+                self.layout_preferences.terminal_height = height.clamp(170.0, 660.0);
+                self.mark_layout_preferences_dirty();
+            }
+        }
+        if let Some(width) =
+            self.render_right_panel(ctx, effective_layout, terminal_dock_at_frame_start)
+        {
+            if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary)) {
+                if effective_layout.terminal_visible
+                    && terminal_dock_at_frame_start == crate::layout::DockPosition::Right
+                {
+                    self.layout_preferences.terminal_right_width = width.clamp(330.0, 840.0);
+                } else {
+                    self.layout_preferences.context_width = width.clamp(260.0, 420.0);
+                }
+                self.mark_layout_preferences_dirty();
+            }
+        }
         let mut sites_browser_rect = None;
         let mut tools_browser_rect = None;
         let workspace_frame = if self.screen == Screen::Tools {
@@ -28975,6 +29918,8 @@ impl eframe::App for TrackContentApp {
         {
             self.close_voice_comparison();
         }
+        self.sync_terminal_layout_preferences();
+        self.flush_layout_preferences(ctx);
     }
 }
 

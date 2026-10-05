@@ -1,5 +1,11 @@
 # Commandes agents Desktop — scripts allowlistés
 
+## Projets canoniques — 5 octobre 2026
+
+Les commandes natives fermées `projects preview-create <titre>` et `projects create <titre> --confirm` sont raccordées au gestionnaire partagé `project.dossier-create`. Elles ne demandent pas un projet SQLite préalable. Le titre vient de la demande utilisateur; les identifiants sont attribués par le gestionnaire. Le journal et le reçu signé permettent la reprise; une réponse de succès inclut la synchronisation Desktop. `projects sync/list/show` et `agent context` utilisent le profil physique commun `%USERPROFILE%\.track-content\TrackContent\Desktop`.
+
+`project.capcut-title-reconcile` est une correction explicite du titre d’un brouillon identifié, sous verrous `capcut-write` et `project-registry-write`, avec sauvegarde des JSON et relecture. Son aperçu n’écrit rien; l’application du titre requiert une décision utilisateur déjà connue. Les autres actions protégées conservent leur politique d’approbation.
+
 Le module natif `scripts` lit le même registre que `/tools` et que `tools/agent-script-manager.mjs`. Le binaire lance un pont Node local avec des commandes JSON fermées; le texte reçu ne devient jamais une commande shell.
 
 ## Commandes
@@ -42,19 +48,39 @@ Si `project_id` est omis, le run est rangé sous `desktop-global`. Les opératio
 
 Cette commande ne rend pas les autres modules `/tools` exécutables à elle seule. Chaque adaptateur reste bloqué tant que ses précontrôles, ses réglages et ses résultats ne sont pas portés et vérifiés dans le catalogue natif.
 
+## Synchronisation du registre projet
+
+```powershell
+track-content-desktop.exe projects sync
+track-content-desktop.exe projects list 0 25
+track-content-desktop.exe projects show <project-id>
+```
+
+`projects sync` appelle le script enregistré `project.registry-sync`. Il prend le verrou partagé `project-registry-write`, relit `project/`, Studio/D1 et CapCut deux fois, vérifie les identifiants et titres exacts, puis projette uniquement les identités dans `project_registry` SQLite avec un reçu idempotent. `projects list`, `projects show` et `agent context` font ce rafraîchissement avant leur réponse; l’interface Projets le relance au démarrage et toutes les 60 secondes. Une source absente, une identité divergente ou une cible Desktop configurée pour une autre racine fait échouer le précontrôle.
+
+La projection n’importe ni révisions, plans, historiques ou artefacts métier; elle n’écrit pas dans D1, `Info.md`, CapCut ou l’historique Desktop. Les liaisons CapCut sont vérifiées avec le `draftId` réel et le titre exact. Les états `blocked`, `missing` et `archived_unavailable` sont conservés et affichés; un nom ressemblant ou un autre brouillon ne suffit jamais à réparer une liaison.
+
 ## Dossiers de production
 
 ```powershell
 track-content-desktop.exe dossiers list
 track-content-desktop.exe dossiers show <folder-id>
+track-content-desktop.exe dossiers import-preview <project-root>
+track-content-desktop.exe dossiers import-apply <project-root> <source-fingerprint> --confirm
 track-content-desktop.exe dossiers preview-create <project-id>
-track-content-desktop.exe dossiers project-preview <title> <project-id> [draft-id]
-track-content-desktop.exe dossiers project-create <request.json>
 ```
+
+La création d’identité Desktop autonome est suspendue. Dans **Projets**, le bouton **Créer un projet** ouvre le même assistant `/tools` dans la WebView de cette fenêtre; l’assistant affiche l’audit partagé et refuse la mutation tant que le coordinateur commun n’est pas prêt.
+
+L’import CLI reprend le même `DossierStore` que Desktop. `import-preview` est en lecture seule et renvoie le SHA-256 de la source, les comptes de projets/fichiers/productions/historiques, la taille et les divergences. Son périmètre est global : `project/` et ses productions, `memory/index.md`, `work/tools-artifacts/` et `work/agent-script-runs/`; il n’existe pas de filtre par projet. L’aperçu fournit `apply_args` comme tableau d’arguments JSON à reprendre sans les reconstruire dans un shell. `import-apply` exige exactement cette empreinte et `--confirm`, recalcule l’empreinte avant d’écrire, préserve la source et enregistre le reçu idempotent. Un changement depuis l’aperçu bloque l’application et demande de relancer l’aperçu.
+
+Cet import alimente le cache documentaire Dossiers et les artefacts/opérations Desktop; il ne crée pas les identités de projets dans SQLite et ne synchronise pas D1. Les productions exigent donc que leurs projets SQLite existent déjà avec le `projectId`, le titre exact et le `draftId` vérifiés; toute incohérence bloque le précontrôle. Utiliser l’import D1 et résoudre les divergences du registre par leur flux prévu avant de relancer l’aperçu.
 
 `preview-create` est en lecture seule. Il vérifie le titre exact et la liaison `projectId` / `draftId`, calcule le prochain identifiant depuis le compteur de l’Index importé et les dossiers déjà présents, puis renvoie un aperçu JSON versionné. La création elle-même reste une décision GUI : le bouton confirme l’écriture locale de `Info.md`, `plan.md`, `Prompts.md`, `users.md` et de l’Index Desktop. L’application journalise cette approbation dans SQLite. Cette action complète un dossier pour un projet Desktop déjà importé; elle ne crée aucun nouveau projet Studio ni brouillon CapCut et ne modifie pas l’Index source.
 
-`project-preview` et `project-create` sont les étapes natives de `desktop.project-dossier-create`, accessibles comme action approuvée dans la GUI Scripts. Il faut d’abord importer le registre `project/` depuis Dossiers afin que Desktop dispose de l’Index source et de son compteur. Le précontrôle lit le titre, les doublons de `projectId`/`draftId`, le prochain identifiant local et les empreintes de l’Index; il ne crée rien. À l’exécution, le runner réutilise au plus un brouillon au titre exactement égal, ou, si aucun brouillon exact n’existe, vérifie CapCut fermé, un modèle local vertical 1080×1920 avec deux pistes vidéo remplies et l’espace libre avant de créer un brouillon vide. Rust revérifie le `draftId`, le nom et la timeline dans un dossier CapCut géré, puis enregistre le projet, sa première révision et sa liaison unique dans SQLite avant d’écrire le dossier local. Une reprise conserve le même `projectId` et le même `draftId`; elle ne crée pas un deuxième projet. La décision GUI est liée au script, au run et au projet du run. Le parcours empaqueté a été vérifié avec un profil temporaire et une fixture CapCut, y compris la création et la reprise; le test sur une copie CapCut réelle et l’inspection visuelle egui restent à faire.
+Depuis la décision du 4 octobre 2026, lancer `pnpm run project:registry-audit` avant et après tout travail projet. Le résultat compare le registre source, Studio/D1, SQLite Desktop, la racine canonique Desktop et CapCut; une API ou un cache indisponible signifie « non vérifié ». L’import D1 et l’import documentaire restent des opérations distinctes. La nouvelle projection maintient la liste d’identités Desktop à jour sans importer les données métier.
+
+Les anciennes commandes `project-preview` et `project-create` sont encore reconnues uniquement pour renvoyer un refus explicite; elles ne sont plus publiées dans le catalogue ni utilisables pour écrire une identité autonome. `preview-create` reste une action différente : elle prépare seulement le dossier d’un projet Desktop déjà importé, lié et vérifié. L’audit partagé est read-only; il ne synchronise rien à lui seul. La projection d’identités est exécutée par `project.registry-sync`, distinctement des imports D1 et des dossiers.
 
 ## Edge TTS
 

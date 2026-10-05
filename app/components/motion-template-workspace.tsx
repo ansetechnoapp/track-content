@@ -243,9 +243,19 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
 
   useEffect(() => {
     if (!projectId || hydratedProjectId !== projectId || promptPurgeProjectRef.current === projectId) return;
-    promptPurgeProjectRef.current = projectId;
-    void fetch(`/api/tools/artifacts/purge-motion-prompts?projectId=${encodeURIComponent(projectId)}`, { method: "POST" }).catch(() => {
-      promptPurgeProjectRef.current = "";
+    const targetProjectId = projectId;
+    promptPurgeProjectRef.current = targetProjectId;
+    void fetch(`/api/tools/artifacts/purge-motion-prompts?projectId=${encodeURIComponent(targetProjectId)}`, {
+      method: "POST",
+      cache: "no-store",
+    }).then(async (response) => {
+      if (response.ok) return;
+      const payload = await response.json().catch(() => null) as { error?: unknown } | null;
+      throw new Error(failureMessage(payload, `Le service local a répondu HTTP ${response.status}.`));
+    }).catch((cause: unknown) => {
+      if (promptPurgeProjectRef.current === targetProjectId) promptPurgeProjectRef.current = "";
+      if (activeProjectIdRef.current !== targetProjectId) return;
+      setStatus(`Le nettoyage des anciens prompts n’a pas été confirmé. Recharge l’espace pour réessayer. ${failureMessage(cause, "Le service média local est indisponible.")}`);
     });
   }, [hydratedProjectId, projectId]);
 

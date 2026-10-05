@@ -573,7 +573,7 @@ pub fn save_analysis_output(
             return Err(format!("L’empreinte SHA-256 du {label} n’est pas valide."));
         }
     }
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
             "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être vérifiés."
@@ -777,7 +777,7 @@ pub fn write_separation_action_request(
             "La séparation exige un mediaId et une empreinte SHA-256 de la source.".to_owned(),
         );
     }
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
             "LOCALAPPDATA est absent; la demande Desktop ne peut pas être enregistrée.".to_owned()
@@ -815,7 +815,7 @@ pub fn write_separation_action_request(
 }
 
 pub fn save_outputs(request: &ReviewRequest) -> Result<SavedReview, String> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
             "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être enregistrés."

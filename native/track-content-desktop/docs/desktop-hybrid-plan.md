@@ -6,11 +6,13 @@ Date de décision : **3 octobre 2026**. Version du plan : **1.3**, mise à jour 
 
 Le mandat est de conserver le travail natif, utiliser l’interface `/tools` dans le logiciel Windows et poursuivre les améliorations depuis le dossier de travail unique. L’intégration ne dépend pas de la parité complète des 18 modules ni d’un installateur universel.
 
+Le plan d’évolution de la coque native et des panneaux gauche/droit/bas est détaillé dans [desktop-panel-layout-plan.md](desktop-panel-layout-plan.md). Il complète ce plan sans modifier les contrats de persistance ni les parcours `/tools` et Sites.
+
 ## 1. Résultat attendu et limites du premier jalon
 
 Track Content Desktop conserve sa fenêtre Rust/eframe/egui. Elle présente deux destinations explicites : **« Atelier natif »** pour les écrans actuels et **« Outils web »** pour `/tools` dans une WebView2 intégrée. Un contrôle de bascule toujours visible donne accès à ces deux modes depuis la fenêtre, sans repasser par une navigation profonde. Son choix et le dernier écran natif ne sont pas enregistrés entre les lancements. « Sites et médias » reste une destination séparée, avec ses cinq fournisseurs et ses règles propres.
 
-Le premier jalon utilisable est atteint quand, depuis le dépôt courant, l’utilisateur peut ouvrir le logiciel, basculer en une action entre Atelier natif et `/tools`, choisir un projet web existant, consulter/copier/télécharger ses documents, exécuter un parcours Reuse validé et revenir au dernier écran natif utilisé pendant la session. Après un redémarrage, les données sauvegardées restent disponibles sous leurs autorités actuelles; restaurer le mode, l’écran natif ou la route Tools n’est pas promis par ce lot. La route et le profil Tools restent disponibles lors des allers-retours de la session. Un projet peut être choisi dans `/tools` même s’il n’existe pas dans SQLite Desktop; dans ce cas, aucune association native n’est inventée.
+Le premier jalon utilisable est atteint quand, depuis le dépôt courant, l’utilisateur peut ouvrir le logiciel, basculer en une action entre Atelier natif et `/tools`, choisir un projet après vérification de son identité commune, consulter/copier/télécharger ses documents, exécuter un parcours Reuse validé et revenir au dernier écran natif utilisé pendant la session. Après un redémarrage, les données sauvegardées restent disponibles sous leurs autorités métier; restaurer le mode, l’écran natif ou la route Tools n’est pas promis par ce lot. La route et le profil Tools restent disponibles lors des allers-retours de la session. Si les identités D1 et Desktop ne sont pas synchronisées, l’interface doit signaler l’écart et empêcher de présenter le cache natif comme à jour.
 
 La sélection Reuse réduit le nombre de dépendances du premier parcours d’écriture : elle vérifie une transformation déterministe, un rapport et la conservation des pistes. Si aucun brouillon admissible avec légendes Pro n’est disponible, utiliser une fixture synthétique dans le dossier de validation; ne pas convertir un brouillon déjà réparé pour fabriquer une preuve. La fixture ne remplace pas l’essai utilisateur requis pour qualifier l’usage quotidien.
 
@@ -65,7 +67,7 @@ Les constats suivants portent sur le code et les documents consultés. Les rappo
 | D05 | Mode web local développement pour le premier jalon | Réutilise le contrat d’authentification réel; D1 local doit rester disponible et durable |
 | D06 | Origine Tools fixe `http://127.0.0.1:3100` par défaut | Pas de changement automatique de port ou d’hôte qui ferait apparaître un autre stockage navigateur |
 | D07 | Attacher une instance compatible avant d’en démarrer une | Respecte les services déjà utilisés et évite les redémarrages destructeurs |
-| D08 | Autorités D1/web et SQLite/native conservées | Aucune synchronisation bidirectionnelle implicite; rapprochement de contexte en lecture seule |
+| D08 | `project/` est le registre canonique commun des identités projet; D1/web et SQLite/native restent les projections et autorités de leurs données métier | Synchronisation d’identité explicite, contrôlée, idempotente et vérifiée; aucune fusion générale des données métier |
 | D09 | Priorité de production à `/tools` intégré; portage natif par parcours | La parité 18/18 cesse d’être une condition préalable à l’usage hybride |
 | D10 | Premier parcours métier : documents puis Reuse | Vérifie export/copie avant une écriture append-only et son reçu |
 | D11 | Distribution complète reportée | Le packager actuel reste une procédure historique; son staging de sources n’est pas le cycle quotidien |
@@ -73,6 +75,8 @@ Les constats suivants portent sur le code et les documents consultés. Les rappo
 | D13 | La bascule conserve en session le dernier écran natif, la route Tools et les sélections locales propres à chaque autorité | Continuité de navigation sans fusion implicite de SQLite, D1 ou IndexedDB; la navigation n’est pas persistée entre lancements |
 
 Ces décisions restent la cible d’architecture. Les lignes d’état des fichiers et le rapport de validation indiquent les capacités effectivement présentes; les portes d’acceptation non observées restent ouvertes.
+
+La décision D08 remplace l’ancienne séparation des catalogues. La synchronisation effective n’est pas encore livrée : voir le [plan du registre projet commun](project-registry-sync-plan.md), qui documente le constat, le protocole retenu et les portes restantes.
 
 ## 4. Architecture cible
 
@@ -133,7 +137,7 @@ Le contrôle est toujours visible dans le shell desktop et propose **Atelier nat
 | **Outils web** | Afficher la WebView `/tools` intégrée et retrouver la page et le profil Tools conservés dans cette session. Le projet natif actif ne change pas par ce seul clic. |
 | **Sites et médias** | Reste une destination distincte avec son profil et sa politique existants. Elle n’est pas ajoutée comme troisième mode à ce sélecteur; le contrôle indique un état neutre tant que Sites est au premier plan. Quitter Tools pour Sites garde la même barrière de sauvegarde. |
 
-Les deux modes gardent leurs sélections et données dans leurs autorités respectives. La continuité utilise les identifiants vérifiés disponibles; une correspondance exacte de `projectId`, propriétaire, titre et `draftId` est relue avant toute opération liée. Un projet absent ou différent produit un état explicite, sans auto-sélection approximative, liaison, import ou écriture croisée. Dans ce plan, « synchroniser les deux modes » signifie une bascule cohérente et la reprise du contexte vérifié; une synchronisation bidirectionnelle des bases demanderait une décision d’architecture distincte qui remplacerait D08.
+Les deux modes gardent leurs données métier dans leurs autorités respectives. L’identité de projet suit le registre canonique `project/` et se projette dans D1/web et SQLite/Desktop par le coordinateur de synchronisation décrit dans [le plan du registre projet commun](project-registry-sync-plan.md). La continuité relit `projectId`, propriétaire, titre et `draftId`; un projet absent ou différent produit un état explicite, sans rapprochement approximatif ni écriture directe dans une base. La parité d’identité doit être vérifiée au démarrage, avant sélection, après mutation et lors des allers-retours de mode.
 
 Le choix de mode ne doit pas réinitialiser les champs web non sauvegardés, perdre la page, changer l’onglet natif actif, ni laisser une réponse tardive agir sur un autre projet. La WebView est masquée/conservée selon le cycle existant; sa destruction ou son remplacement suit le protocole de sauvegarde déjà présent.
 

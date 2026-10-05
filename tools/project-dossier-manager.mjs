@@ -2,15 +2,35 @@
 
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeBlankProductionProject, PRODUCTION_CONTENT_TYPES } from "../app/domain/content-production.ts";
+import { createProductionIntent } from "../app/domain/production-intent.ts";
+import { withResourceLease } from "./resource-scheduler.mjs";
+import { readProjectRegistryAudit } from "./project-registry-audit-service.mjs";
+import { ensureProjectServices } from "./project-services.mjs";
+import { issueCoordinatorProof } from "./project-coordinator-proof.mjs";
+import { runLocalCommand } from "./local-process.mjs";
+import { desktopDataRoot, desktopNodeExecutable } from "./desktop-data-root.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DOSSIERS = path.join(ROOT, "project");
 const OPERATIONS = path.join(ROOT, "work", "project-dossier-operations");
 const DEFAULT_APP_URL = process.env.TRACK_APP_URL || "http://localhost:3100";
 const CAPCUT_URL = "http://127.0.0.1:8789";
+const PROJECT_REGISTRY_WRITE_RESOURCES = {
+  profile: "write",
+  memoryMiB: 512,
+  cpuThreads: 1,
+  locks: ["capcut-write", "project-registry-write", "project-dossier-index"],
+};
+const PROJECT_INDEX_WRITE_RESOURCES = {
+  profile: "write",
+  memoryMiB: 512,
+  cpuThreads: 1,
+  locks: ["project-registry-write", "project-dossier-index"],
+};
 const UNCLASSIFIED_TYPE_LABEL = "Non classés";
 const MISSING_TYPE_VALUES = new Set(["", "à renseigner", "à préciser", "à classer", "à définir"]);
 // Seuls ces dossiers non numériques sont tolérés à la racine de project/ sans compter comme dossiers-projets.
@@ -27,6 +47,9 @@ const TEXT_OPTIONS = new Map([
   ["--promise", "promise"],
   ["--channel", "channel"],
   ["--generator", "generator"],
+  ["--reference-url", "referenceUrl"],
+  ["--intent-json", "intentJson"],
+  ["--draft-id", "selectedDraftId"],
 ]);
 
 function fail(message) {
@@ -373,6 +396,8 @@ async function readOperation(localId) {
 async function makeProject(title, projectId, draft, relation, metadata = {}) {
   const project = makeBlankProductionProject(projectId, title);
   project.productionIntent = null;
+  if (metadata.intentJson) project.productionIntent = JSON.parse(metadata.intentJson);
+  project.referenceUrl = metadata.referenceUrl || "";
   project.niche = metadata.niche || metadata.category || "";
   project.editorialLine = metadata.editorialLine || "";
   project.contentType = metadata.contentType || "";
@@ -393,7 +418,8 @@ function normalizeMetadata(metadata) {
   for (const [key, rawValue] of Object.entries(metadata || {})) {
     const value = String(rawValue || "").trim();
     if (!value) continue;
-    if (/[\r\n]/.test(value) || value.length > 500) fail(`La valeur --${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} doit tenir sur une ligne et faire au plus 500 caractères.`);
+    if (/[\r\n]/.test(value) || value.length > (key === "intentJson" ? 8000 : 500)) fail(`La valeur --${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} est trop longue ou contient plusieurs lignes.`);
+    if (key === "intentJson") createProductionIntent(JSON.parse(value));
     normalized[key] = value;
   }
   return Object.fromEntries(Object.entries(normalized).sort(([left], [right]) => left.localeCompare(right)));
@@ -438,7 +464,7 @@ function audit({ failOnMismatch = true, acceptableErrors = null } = {}) {
 // ceux que create résorbe lui-même (dossier stub, ligne Index manquante) : un
 // écart d’identité bloque, pour ne jamais publier une vue sortie d’un registre cassé.
 async function refreshIndex() {
-  const state = await audit({ acceptableErrors: isRecoverableByCreate });
+  const state = await audit({ acceptableErrors: (error) => isRecoverableByCreate(error) || isObservedCapcutTitleDivergence(error) });
   const expected = updateIndex(state.index.text, state.folders.folders, state.inventory.studioProjects, state.inventory.capcutProjects, state.index.lastAssigned);
   const changed = expected !== state.index.text;
   if (changed) await writeAtomic(state.index.path, expected);
@@ -465,6 +491,26 @@ function isRecoverableByCreate(error) {
     || error === "Il existe plus de dossiers que de projets Studio."
     || /^1 projet\(s\) Studio n’ont pas encore de dossier local\.$/.test(error)
     || isViewStaleError(error);
+}
+
+async function synchronizeDesktop() {
+  const candidates = [process.env.TRACK_CONTENT_DESKTOP_EXECUTABLE,
+    path.join(ROOT, "track-content-desktop.exe"),
+    path.join(ROOT, "native/track-content-desktop/target/debug/track-content-desktop.exe"),
+    path.join(ROOT, "native/track-content-desktop/target/release/track-content-desktop.exe")].filter(Boolean);
+  const executable = candidates.find(candidate => existsSync(candidate));
+  if (!executable) fail("Le binaire Desktop est absent; aucune parité Desktop ne peut être confirmée.");
+  const result = await runLocalCommand(desktopNodeExecutable(), [path.join(ROOT, "tools/project-registry-sync.mjs")], {
+    cwd: ROOT, timeoutMs: 240_000,
+    resources: { profile: "write", memoryMiB: 512, cpuThreads: 1, locks: ["project-registry-write"] },
+    additionalEnv: { TRACK_CONTENT_DESKTOP_EXECUTABLE: executable, TRACK_CONTENT_DESKTOP_DATA_DIR: desktopDataRoot() },
+  });
+  if (result.code !== 0) fail(`Projet conservé; projection Desktop à reprendre avec la même demande : ${result.stderr}`);
+  return JSON.parse(result.stdout);
+}
+
+function isObservedCapcutTitleDivergence(error) {
+  return /^\d{8,}: le nom CapCut diffère du titre Studio\.$/.test(error);
 }
 
 function createPlan(title, state, metadata = {}) {
@@ -497,6 +543,17 @@ function createPlan(title, state, metadata = {}) {
 async function createDossier({ title, metadata = {}, dryRun = false }) {
   validateTitle(title);
   metadata = normalizeMetadata(metadata);
+  if (!dryRun) {
+    let registry;
+    try {
+      registry = await readProjectRegistryAudit({ appUrl: APP_URL });
+    } catch (error) {
+      fail(`Précontrôle global du registre impossible; aucune création lancée. ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (registry.canonicalRegistry.status !== "available" || registry.studioD1.status !== "available" || registry.capcut.status !== "available") {
+      fail(`Création non vérifiée : ${registry.unavailable.join("\n- ")}`);
+    }
+  }
   const state = await audit({ failOnMismatch: false, acceptableErrors: isRecoverableByCreate });
   const plan = createPlan(title, state, metadata);
   const exactStudio = state.inventory.studioProjects.filter((project) => project.title === title);
@@ -523,6 +580,7 @@ async function createDossier({ title, metadata = {}, dryRun = false }) {
       const existingCapcut = linkedDraftIds.length === 1
         ? state.inventory.capcutProjects.find((candidate) => candidate.draftId === linkedDraftIds[0])
         : null;
+      if (metadata.selectedDraftId && existingCapcut?.draftId !== metadata.selectedDraftId) fail("Le titre existe déjà sous une autre liaison que le brouillon choisi.");
       if (alreadyRecorded.title !== title || existingProject.title !== title || alreadyRecorded.draftId !== existingCapcut?.draftId || existingCapcut?.name !== title) {
         fail(`Le titre « ${title} » est déjà enregistré sous une correspondance différente; aucune nouvelle paire ne sera créée.`);
       }
@@ -533,7 +591,15 @@ async function createDossier({ title, metadata = {}, dryRun = false }) {
         await writeAtomic(state.index.path, repairedText);
       }
       const finalAudit = await audit();
-      await rm(path.join(OPERATIONS, `${alreadyRecorded.folderId}.json`), { force: true });
+      const desktopSync = await synchronizeDesktop();
+      const pendingOperation = await readOperation(alreadyRecorded.folderId);
+      if (pendingOperation) {
+        if (pendingOperation.projectId !== existingProject.projectId || pendingOperation.draftId !== existingCapcut.draftId || pendingOperation.title !== title) fail("Le journal de reprise ne correspond pas au projet déjà enregistré.");
+        pendingOperation.stage = "committed";
+        pendingOperation.completedAt = new Date().toISOString();
+        pendingOperation.desktopSync = desktopSync;
+        await writeOperation(alreadyRecorded.folderId, pendingOperation);
+      }
       console.log(JSON.stringify({
         status: "already-complete",
         folderId: alreadyRecorded.folderId,
@@ -541,6 +607,7 @@ async function createDossier({ title, metadata = {}, dryRun = false }) {
         projectId: existingProject.projectId,
         draftId: existingCapcut.draftId,
         audit: finalAudit.output,
+        desktopSync,
         note: "Aucune nouvelle paire ni aucun nouveau dossier n’a été créé.",
       }, null, 2));
       return;
@@ -592,7 +659,9 @@ async function createDossier({ title, metadata = {}, dryRun = false }) {
     if (operation.draftId) capcut = state.inventory.capcutProjects.find((candidate) => candidate.draftId === operation.draftId);
     if (operation.draftId && !capcut) fail(`Le brouillon CapCut déjà enregistré pour la reprise (${operation.draftId}) est absent de l’inventaire; aucune nouvelle création ne sera tentée.`);
     if (!capcut) {
-      const exactCapcut = state.inventory.capcutProjects.filter((candidate) => candidate.name === title);
+      const exactCapcut = state.inventory.capcutProjects.filter((candidate) => candidate.name === title
+        && (!metadata.selectedDraftId || candidate.draftId === metadata.selectedDraftId));
+      if (metadata.selectedDraftId && exactCapcut.length !== 1) fail("Le brouillon explicitement choisi est absent ou son titre diffère.");
       if (exactCapcut.length > 1) fail(`Plusieurs brouillons CapCut portent déjà le titre exact « ${title} »; sélection manuelle nécessaire.`);
       if (exactCapcut.length === 1) {
         const draft = exactCapcut[0];
@@ -627,7 +696,7 @@ async function createDossier({ title, metadata = {}, dryRun = false }) {
       project = await makeProject(title, operation.projectId, capcut, relation, metadata);
       const saved = await jsonRequest(APP_URL, "/api/content-production/projects", {
         method: "POST",
-        body: JSON.stringify({ project, requestId: `project-dossier-${operation.projectId}` }),
+        body: JSON.stringify({ project, requestId: `project-dossier-${operation.projectId}`, coordinatorProof: await issueCoordinatorProof(localId, project) }),
       });
       project = saved.project;
     }
@@ -669,7 +738,13 @@ async function createDossier({ title, metadata = {}, dryRun = false }) {
   const indexText = updateIndex(index.text, rescanned.folders, refreshed.studioProjects, refreshed.capcutProjects, index.lastAssigned);
   await writeAtomic(index.path, indexText);
   const completed = await audit();
-  await rm(statePath, { force: true });
+  operation.stage = "desktop-sync-pending";
+  await writeOperation(localId, operation);
+  const desktopSync = await synchronizeDesktop();
+  operation.stage = "committed";
+  operation.completedAt = new Date().toISOString();
+  operation.desktopSync = desktopSync;
+  await writeOperation(localId, operation);
   console.log(JSON.stringify({
     status: "completed",
     folderId: localId,
@@ -678,6 +753,7 @@ async function createDossier({ title, metadata = {}, dryRun = false }) {
     draftId: capcut.draftId,
     capcutPath: capcut.projectPath,
     audit: completed.output,
+    desktopSync,
     next: `project/${localId}/Info.md, plan.md et Prompts.md peuvent maintenant être spécialisés; users.md reste vierge.`,
   }, null, 2));
 }
@@ -685,24 +761,26 @@ async function createDossier({ title, metadata = {}, dryRun = false }) {
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (["help", "--help", "-h"].includes(options.command)) return usage();
+  await ensureProjectServices();
   if (options.desktopNative) {
-    if (options.command !== "create") fail("Le mode Desktop accepte uniquement `create --desktop-native --title …`.");
-    const { createNativeProjectDossier } = await import("./project-dossier-desktop-runner.mjs");
-    return createNativeProjectDossier({ title: options.title, metadata: options.metadata });
+    fail("La création native autonome est suspendue : elle produisait une identité SQLite distincte du registre project/. Utilise le parcours de projet partagé lorsqu’il sera activé après validation de la parité.");
   }
   if (options.command === "audit") {
     const state = await audit();
     console.log(JSON.stringify(state.output, null, 2));
     return;
   }
-  if (options.command === "index") return refreshIndex();
+  if (options.command === "index") return withResourceLease(PROJECT_INDEX_WRITE_RESOURCES, refreshIndex);
   if (options.command === "preview") {
     validateTitle(options.title);
     const state = await audit({ acceptableErrors: isRecoverableByCreate });
     console.log(JSON.stringify({ ...createPlan(options.title, state, normalizeMetadata(options.metadata)), mode: "prévisualisation; aucune écriture" }, null, 2));
     return;
   }
-  if (options.command === "create") return createDossier(options);
+  if (options.command === "create") {
+    if (options.dryRun) return createDossier(options);
+    return withResourceLease(PROJECT_REGISTRY_WRITE_RESOURCES, () => createDossier(options));
+  }
   fail(`Commande inconnue : ${options.command}`);
 }
 

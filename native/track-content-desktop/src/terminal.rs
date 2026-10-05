@@ -7,6 +7,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryR
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub use crate::layout::DockPosition;
+
 const INITIAL_ROWS: u16 = 24;
 const INITIAL_COLUMNS: u16 = 80;
 const SCROLLBACK_LINES: usize = 8_000;
@@ -14,13 +16,6 @@ const MAX_OUTPUT_CHUNKS_PER_FRAME: usize = 24;
 const MAX_PASTE_BYTES: usize = 1_000_000;
 const DEFAULT_FOREGROUND: egui::Color32 = egui::Color32::from_rgb(226, 232, 240);
 const DEFAULT_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(2, 6, 23);
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DockPosition {
-    #[default]
-    Bottom,
-    Right,
-}
 
 enum Input {
     Write(Vec<u8>),
@@ -171,13 +166,29 @@ impl Workspace {
         self.focused
     }
 
-    pub fn toggle(&mut self, ctx: &egui::Context) {
-        self.open = !self.open;
-        if self.open {
-            self.start_if_needed(ctx);
-        } else {
+    pub fn position(&self) -> DockPosition {
+        self.position
+    }
+
+    pub fn set_position(&mut self, position: DockPosition) {
+        self.position = position;
+    }
+
+    pub fn set_visible(&mut self, visible: bool) {
+        self.open = visible;
+        if !visible {
             self.focused = false;
         }
+    }
+
+    pub fn toggle_visibility(&mut self) -> bool {
+        self.set_visible(!self.open);
+        self.open
+    }
+
+    pub fn open_and_start(&mut self, ctx: &egui::Context) {
+        self.set_visible(true);
+        self.start_if_needed(ctx);
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
@@ -224,31 +235,12 @@ impl Workspace {
         }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context) {
+    pub fn show_in_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if !self.open {
             self.focused = false;
             return;
         }
-        match self.position {
-            DockPosition::Bottom => {
-                egui::TopBottomPanel::bottom("integrated-terminal-bottom")
-                    .default_height(300.0)
-                    .min_height(170.0)
-                    .max_height(660.0)
-                    .resizable(true)
-                    .frame(egui::Frame::new().fill(egui::Color32::from_rgb(15, 23, 42)))
-                    .show(ctx, |ui| self.show_contents(ui, ctx));
-            }
-            DockPosition::Right => {
-                egui::SidePanel::right("integrated-terminal-right")
-                    .default_width(500.0)
-                    .min_width(330.0)
-                    .max_width(840.0)
-                    .resizable(true)
-                    .frame(egui::Frame::new().fill(egui::Color32::from_rgb(15, 23, 42)))
-                    .show(ctx, |ui| self.show_contents(ui, ctx));
-            }
-        }
+        self.show_contents(ui, ctx);
     }
 
     fn start_if_needed(&mut self, ctx: &egui::Context) {
@@ -318,7 +310,7 @@ impl Workspace {
                         .on_hover_text("Démarrer ou redémarrer la session PowerShell")
                         .clicked()
                 {
-                    self.start_if_needed(ctx);
+                    self.open_and_start(ctx);
                 }
                 if ui.small_button("Effacer").clicked() {
                     self.terminal = new_terminal(self.rows, self.columns, self.command_tx.clone());

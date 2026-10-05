@@ -4,6 +4,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { lstat, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { readProjectRegistryAudit } from "./project-registry-audit-service.mjs";
+import { verifyCoordinatorProof } from "./project-coordinator-proof.mjs";
 import { isAllowedOrigin, localCorsHeaders } from "./local-security.mjs";
 
 const PORT = Number(process.env.PROJECT_DOSSIER_PORT || 8790);
@@ -16,13 +20,31 @@ const PROMPT_FILE_NAME = /^\d{2,}-[a-z0-9-]+\.md$/;
 const SCENE_FILE_NAME = /^scene-\d{2,}-[a-z0-9-]+\.md$/;
 const MAX_USER_NOTES_BYTES = 100_000;
 const MAX_REQUEST_BYTES = MAX_USER_NOTES_BYTES + 4096;
+const execute = promisify(execFile);
+
+async function createCanonicalProject(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => !["title", "format", "channel", "referenceUrl", "draftId", "productionIntent"].includes(key))) throw new Error("Requête de création invalide.");
+  if (typeof input.title !== "string" || !input.title || input.title !== input.title.trim() || input.title.length > 120 || /[\r\n]/.test(input.title)) throw new Error("Titre exact invalide.");
+  const args = [path.join(process.cwd(), "tools/project-dossier-manager.mjs"), "create", "--title", input.title];
+  for (const [key, flag] of [["format", "--format"], ["channel", "--channel"], ["referenceUrl", "--reference-url"], ["draftId", "--draft-id"]]) {
+    if (input[key]) {
+      if (typeof input[key] !== "string" || input[key].length > 500) throw new Error(`Valeur ${key} invalide.`);
+      args.push(flag, input[key]);
+    }
+  }
+  if (input.productionIntent) args.push("--intent-json", JSON.stringify(input.productionIntent));
+  try {
+    const { stdout } = await execute("bun", args, { cwd: process.cwd(), windowsHide: true, timeout: 300_000, maxBuffer: 2 * 1024 * 1024 });
+    return JSON.parse(stdout);
+  } catch (error) { throw Object.assign(new Error(error.stderr?.trim() || error.message), { status: 409 }); }
+}
 
 function json(response, request, status, data) {
   response.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
-    ...localCorsHeaders(request.headers, "GET, PUT, OPTIONS"),
+    ...localCorsHeaders(request.headers, "GET, POST, PUT, OPTIONS"),
   });
   response.end(JSON.stringify(data));
 }
@@ -186,7 +208,21 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url || "/", `http://127.0.0.1:${PORT}`);
     if (request.method === "GET" && url.pathname === "/health") {
-      json(response, request, 200, { service: "project-dossier-v1", ready: true });
+      json(response, request, 200, { service: "project-dossier-v1", ready: true, capabilities: ["registry.audit.v1", "registry.create.v1"] });
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/registry/audit") {
+      json(response, request, 200, await readProjectRegistryAudit());
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/registry/create") {
+      json(response, request, 200, await createCanonicalProject(await readJsonBody(request)));
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/registry/verify-create") {
+      const input = await readJsonBody(request);
+      await verifyCoordinatorProof(input.proof, input.project);
+      json(response, request, 200, { verified: true });
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/project-dossiers") {

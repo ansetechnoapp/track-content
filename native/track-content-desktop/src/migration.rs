@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 pub struct D1ProjectPreview {
     pub project_id: String,
     pub title: String,
+    pub archived: bool,
     pub draft_id: Option<String>,
     pub link_status: String,
     pub import_action: String,
@@ -30,6 +31,8 @@ pub struct D1ImportPreview {
     pub source: String,
     pub source_fingerprint: String,
     pub project_count: usize,
+    pub active_projects: usize,
+    pub archived_projects: usize,
     pub history_revisions_found: usize,
     pub new_projects: usize,
     pub unchanged_projects: usize,
@@ -50,6 +53,7 @@ pub struct D1ImportReport {
     pub links_added: usize,
     pub conflicts_preserved: usize,
     pub blocked_links: usize,
+    pub archive_states_updated: usize,
     pub idempotent_replay: bool,
 }
 
@@ -128,6 +132,7 @@ struct ExistingBrowserOperation {
 struct D1Project {
     project_id: String,
     title: String,
+    archived_at_ms: Option<i64>,
     project_json: String,
     fingerprint: String,
     draft_id: Option<String>,
@@ -1150,6 +1155,20 @@ fn read_snapshot(path: &Path) -> Result<D1Snapshot, String> {
                 "L'identité du projet D1 {project_id} diffère entre ses colonnes et son JSON; l'import est arrêté."
             ));
         }
+        let archived_at_ms = match content.get("archivedAt") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) if value.trim().is_empty() => None,
+            Some(Value::String(value)) => Some(parse_iso_timestamp_ms(value).ok_or_else(|| {
+                format!(
+                    "Le projet D1 {project_id} contient une date d’archivage invalide; l’import est arrêté."
+                )
+            })?),
+            Some(_) => {
+                return Err(format!(
+                    "Le projet D1 {project_id} contient un champ archivedAt invalide; l’import est arrêté."
+                ));
+            }
+        };
 
         let links = content
             .get("capcutDrafts")
@@ -1195,6 +1214,7 @@ fn read_snapshot(path: &Path) -> Result<D1Snapshot, String> {
         projects.push(D1Project {
             project_id,
             title: column_title,
+            archived_at_ms,
             fingerprint: sha256(project_json.as_bytes()),
             project_json,
             draft_id,
@@ -1443,7 +1463,14 @@ fn preview_d1_import_snapshot(
     let mut local_conflicts = 0;
     let mut safe_links = 0;
     let mut blocked_links = 0;
+    let mut active_projects = 0;
+    let mut archived_projects = 0;
     for project in &snapshot.projects {
+        if project.archived_at_ms.is_some() {
+            archived_projects += 1;
+        } else {
+            active_projects += 1;
+        }
         let current: Option<(i64, String, String)> = connection
             .query_row(
                 "SELECT current_revision, title, source FROM projects WHERE project_id=?1",
@@ -1508,6 +1535,7 @@ fn preview_d1_import_snapshot(
         preview_projects.push(D1ProjectPreview {
             project_id: project.project_id.clone(),
             title: project.title.clone(),
+            archived: project.archived_at_ms.is_some(),
             draft_id: project.draft_id.clone(),
             link_status,
             import_action: import_action.to_owned(),
@@ -1519,6 +1547,8 @@ fn preview_d1_import_snapshot(
         source: snapshot.source.display().to_string(),
         source_fingerprint: snapshot.fingerprint.clone(),
         project_count: snapshot.projects.len(),
+        active_projects,
+        archived_projects,
         history_revisions_found: snapshot
             .projects
             .iter()
@@ -1559,6 +1589,45 @@ impl Database {
             |row| row.get(0),
         ).optional().map_err(|error| format!("Impossible de vérifier le reçu d'import précédent : {error}"))?;
         if previous_report.is_some() {
+            let mut archive_states_updated = 0;
+            for project in &snapshot.projects {
+                let current: Option<(i64, Option<i64>, Option<String>, String)> = transaction
+                    .query_row(
+                        "SELECT p.current_revision,p.archived_at_ms,r.source_fingerprint,p.source
+                         FROM projects p JOIN project_revisions r
+                           ON r.project_id=p.project_id AND r.revision=p.current_revision
+                         WHERE p.project_id=?1",
+                        [&project.project_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                    .optional()
+                    .map_err(|error| {
+                        format!(
+                            "Impossible de vérifier l’état archivé du projet {} : {error}",
+                            project.project_id
+                        )
+                    })?;
+                if let Some((_revision, current_archive, current_fingerprint, _source)) = current
+                    && current_fingerprint.as_deref() == Some(project.fingerprint.as_str())
+                    && current_archive != project.archived_at_ms
+                {
+                    transaction
+                        .execute(
+                            "UPDATE projects SET archived_at_ms=?2 WHERE project_id=?1",
+                            params![project.project_id, project.archived_at_ms],
+                        )
+                        .map_err(|error| {
+                            format!(
+                                "Impossible de synchroniser l’archive du projet {} : {error}",
+                                project.project_id
+                            )
+                        })?;
+                    archive_states_updated += 1;
+                }
+            }
+            transaction.commit().map_err(|error| {
+                format!("Impossible de valider la reprise idempotente D1 : {error}")
+            })?;
             return Ok(D1ImportReport {
                 schema_version: 1,
                 source_fingerprint: snapshot.fingerprint,
@@ -1568,6 +1637,7 @@ impl Database {
                 links_added: 0,
                 conflicts_preserved: 0,
                 blocked_links: 0,
+                archive_states_updated,
                 idempotent_replay: true,
             });
         }
@@ -1582,6 +1652,7 @@ impl Database {
             links_added: 0,
             conflicts_preserved: preview.local_conflicts,
             blocked_links: preview.blocked_links,
+            archive_states_updated: 0,
             idempotent_replay: false,
         };
         let now = current_time_ms();
@@ -1596,11 +1667,11 @@ impl Database {
         }
         let mut used_drafts: HashSet<String> = HashSet::new();
         for project in &snapshot.projects {
-            let current: Option<(i64, String, String)> = transaction
+            let current: Option<(i64, String, String, Option<i64>)> = transaction
                 .query_row(
-                    "SELECT current_revision, title, source FROM projects WHERE project_id=?1",
+                    "SELECT current_revision, title, source, archived_at_ms FROM projects WHERE project_id=?1",
                     [&project.project_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()
                 .map_err(|error| {
@@ -1612,8 +1683,8 @@ impl Database {
             let revision = match current {
                 None => {
                     transaction.execute(
-                        "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?1,?2,1,'d1',?3,?3)",
-                        params![project.project_id, project.title, now],
+                        "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms,archived_at_ms) VALUES(?1,?2,1,'d1',?3,?3,?4)",
+                        params![project.project_id, project.title, now, project.archived_at_ms],
                     ).map_err(|error| format!("Impossible d'importer le projet {} : {error}", project.project_id))?;
                     transaction.execute(
                         "INSERT INTO project_revisions(project_id,revision,title,content_json,source,source_fingerprint,created_at_ms) VALUES(?1,1,?2,?3,'d1',?4,?5)",
@@ -1622,13 +1693,27 @@ impl Database {
                     report.projects_imported += 1;
                     1
                 }
-                Some((current_revision, current_title, current_source)) => {
+                Some((current_revision, current_title, current_source, current_archive)) => {
                     let current_fingerprint: Option<String> = transaction.query_row(
                         "SELECT source_fingerprint FROM project_revisions WHERE project_id=?1 AND revision=?2",
                         params![project.project_id, current_revision],
                         |row| row.get(0),
                     ).optional().map_err(|error| format!("Impossible de lire la révision du projet {} : {error}", project.project_id))?.flatten();
                     if current_fingerprint.as_deref() == Some(project.fingerprint.as_str()) {
+                        if current_archive != project.archived_at_ms {
+                            transaction
+                                .execute(
+                                    "UPDATE projects SET archived_at_ms=?2 WHERE project_id=?1",
+                                    params![project.project_id, project.archived_at_ms],
+                                )
+                                .map_err(|error| {
+                                    format!(
+                                        "Impossible de synchroniser l’archive du projet {} : {error}",
+                                        project.project_id
+                                    )
+                                })?;
+                            report.archive_states_updated += 1;
+                        }
                         current_revision
                     } else {
                         let next_revision: i64 = transaction.query_row(
@@ -1645,9 +1730,12 @@ impl Database {
                         let _keep_conflicting_local_revision =
                             current_source != "d1" || current_title != project.title;
                         transaction.execute(
-                            "UPDATE projects SET current_revision=?2,title=?3,source='d1',updated_at_ms=?4 WHERE project_id=?1",
-                            params![project.project_id, next_revision, project.title, now],
+                            "UPDATE projects SET current_revision=?2,title=?3,source='d1',updated_at_ms=?4,archived_at_ms=?5 WHERE project_id=?1",
+                            params![project.project_id, next_revision, project.title, now, project.archived_at_ms],
                         ).map_err(|error| format!("Impossible d'activer la nouvelle révision D1 de {} : {error}", project.project_id))?;
+                        if current_archive != project.archived_at_ms {
+                            report.archive_states_updated += 1;
+                        }
                         report.revisions_added += 1;
                         next_revision
                     }

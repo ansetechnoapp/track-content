@@ -315,25 +315,21 @@ pub enum SaveUserNotesResult {
 pub struct DossierStore {
     project_root: PathBuf,
     local_app_data_root: PathBuf,
+    canonical_source: bool,
 }
 
 impl DossierStore {
-    /// Finds the installed data root beside the application, or the current
-    /// user's app data. No repository, Cargo target path or web server is needed.
+    /// Opens the canonical project/ register directly; it never creates a
+    /// second copy whose contents could become stale.
     pub fn discover() -> Result<Self, String> {
-        let local_app_data = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+        let local_app_data = PathBuf::from(crate::desktop_data::local_root_os().ok_or_else(|| {
             "Windows n'a pas fourni LOCALAPPDATA pour le stockage des dossiers.".to_owned()
         })?);
-        let project_root = local_app_data
-            .join("TrackContent")
-            .join("Desktop")
-            .join("project-dossiers");
-        fs::create_dir_all(&project_root).map_err(|error| {
-            format!("Impossible de créer le stockage local des dossiers : {error}")
-        })?;
+        let project_root = crate::project_root::discover_canonical_project_root()?;
         Ok(Self {
             project_root,
             local_app_data_root: local_app_data,
+            canonical_source: true,
         })
     }
 
@@ -343,6 +339,7 @@ impl DossierStore {
         Self {
             project_root,
             local_app_data_root,
+            canonical_source: false,
         }
     }
 
@@ -409,6 +406,9 @@ impl DossierStore {
         &self,
         project: &NativeProjectSummary,
     ) -> Result<DossierCreatePreview, String> {
+        if self.canonical_source {
+            return Err("Les nouveaux dossiers canoniques doivent être créés par tools/project-dossier-manager.mjs afin de synchroniser Studio, CapCut et project/.".to_owned());
+        }
         validate_project_dossier_identity(project)?;
         let persisted = Database::open_at(&self.local_app_data_root)?
             .list_projects()?
@@ -494,6 +494,9 @@ impl DossierStore {
         &self,
         title: &str,
     ) -> Result<DossierNextFolderPreview, String> {
+        if self.canonical_source {
+            return Err("L’attribution du prochain dossier canonique doit passer par tools/project-dossier-manager.mjs.".to_owned());
+        }
         if title.trim().is_empty() || title != title.trim() || title.chars().count() > 120 {
             return Err("Le titre exact doit contenir de 1 à 120 caractères, sans espace au début ni à la fin.".to_owned());
         }
@@ -584,6 +587,9 @@ impl DossierStore {
         expected_folder_id: &str,
         expected_registry_fingerprint: &str,
     ) -> Result<DossierCreateReport, String> {
+        if self.canonical_source {
+            return Err("La création d’un dossier canonique doit passer par tools/project-dossier-manager.mjs afin de synchroniser Studio, CapCut et project/.".to_owned());
+        }
         let root_info = fs::symlink_metadata(&self.project_root)
             .map_err(|error| format!("Impossible de vérifier le registre local : {error}"))?;
         if !root_info.is_dir() || root_info.file_type().is_symlink() {
@@ -721,6 +727,7 @@ impl DossierStore {
             control.set_phase("Analyse de la source avant aperçu");
             control.check_cancelled()?;
         }
+        validate_source_project_identities(source_root, &self.local_app_data_root, control)?;
         let snapshot = collect_import_snapshot_controlled(source_root, memory_index, control)?;
         if let Some(control) = control {
             control.check_cancelled()?;
@@ -841,10 +848,14 @@ impl DossierStore {
         memory_index: Option<&Path>,
         control: Option<&DossierImportControl>,
     ) -> Result<DossierImportReport, String> {
+        if self.canonical_source {
+            return Err("L’import de dossiers dans le registre canonique est désactivé; les dossiers doivent être écrits par le gestionnaire de projets partagé.".to_owned());
+        }
         if let Some(control) = control {
             control.set_phase("Revalidation de la source avant import");
             control.check_cancelled()?;
         }
+        validate_source_project_identities(source_root, &self.local_app_data_root, control)?;
         let snapshot = collect_import_snapshot_controlled(source_root, memory_index, control)?;
         if snapshot.fingerprint != expected_fingerprint {
             return Err("Le contenu de project/ a changé depuis l'aperçu. Relance l'aperçu avant de confirmer.".to_owned());
@@ -2068,6 +2079,133 @@ fn collect_regular_files_recursive_controlled(
                 "{} n’est ni un dossier ni un fichier régulier.",
                 path.display()
             ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_source_project_identities(
+    source_root: &Path,
+    local_app_data_root: &Path,
+    control: Option<&DossierImportControl>,
+) -> Result<(), String> {
+    let root_info = fs::symlink_metadata(source_root)
+        .map_err(|error| format!("Dossier source project/ inaccessible : {error}"))?;
+    if !root_info.is_dir() || root_info.file_type().is_symlink() {
+        return Err("La source d’import doit être le dossier project/ régulier.".to_owned());
+    }
+
+    let mut entries = fs::read_dir(source_root)
+        .map_err(|error| format!("Impossible de parcourir project/ : {error}"))?
+        .map(|entry| {
+            entry.map_err(|error| format!("Lecture d’un dossier source impossible : {error}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+
+    let mut identities = BTreeMap::<String, SourceProjectIdentity>::new();
+    for entry in entries {
+        if let Some(control) = control {
+            control.check_cancelled()?;
+        }
+        let folder_id = entry.file_name().to_string_lossy().into_owned();
+        if !valid_folder_id(&folder_id) {
+            continue;
+        }
+        let folder_info = fs::symlink_metadata(entry.path())
+            .map_err(|error| format!("Impossible de vérifier le dossier {folder_id} : {error}"))?;
+        if folder_info.file_type().is_symlink() {
+            return Err(format!(
+                "Le dossier source {folder_id} est un lien symbolique; l’import le refuse."
+            ));
+        }
+        if !folder_info.is_dir() {
+            continue;
+        }
+        let info_path = entry.path().join("Info.md");
+        if let Some(control) = control {
+            control.set_current_file(&info_path);
+        }
+        let contents = read_regular_file(&info_path, false)?;
+        let project_id = dossier_field(&contents, "Identifiant Studio (`projectId`)");
+        let title = dossier_field(&contents, "Titre exact du projet");
+        if project_id.is_empty() || title.is_empty() {
+            continue;
+        }
+        let identity = SourceProjectIdentity {
+            folder_id: folder_id.clone(),
+            project_id: project_id.clone(),
+            title,
+            draft_id: dossier_field(&contents, "Identifiant CapCut (`draftId`)"),
+        };
+        if let Some(existing) = identities.get(&project_id) {
+            if existing.folder_id != identity.folder_id
+                || existing.title != identity.title
+                || existing.draft_id != identity.draft_id
+            {
+                return Err(format!(
+                    "Plusieurs dossiers source associent le projectId {project_id} à des identités différentes; aucun hachage ni import n’a été lancé."
+                ));
+            }
+            continue;
+        }
+        identities.insert(project_id, identity);
+    }
+
+    if identities.is_empty() {
+        return Ok(());
+    }
+    let database = Database::open_at(local_app_data_root)?;
+    for (project_id, identity) in identities {
+        if let Some(control) = control {
+            control.check_cancelled()?;
+            control.set_phase("Vérification des identités Desktop avant hachage");
+        }
+        let stored = database
+            .connection
+            .query_row(
+                "SELECT p.title,l.draft_id,l.studio_title,l.capcut_title FROM projects p LEFT JOIN capcut_links l ON l.project_id=p.project_id WHERE p.project_id=?1",
+                [&project_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| {
+                format!("Impossible de vérifier l’identité Desktop du projet {project_id} : {error}")
+            })?
+            .ok_or_else(|| {
+                format!(
+                    "Le dossier {} référence le projet {}, absent de SQLite Desktop. Importe d’abord la source D1; aucun fichier volumineux n’a été haché.",
+                    identity.folder_id, identity.project_id
+                )
+            })?;
+        if stored.0 != identity.title {
+            return Err(format!(
+                "Le titre du projet {} diffère entre Info.md (« {} ») et Desktop (« {} »); aucun fichier volumineux n’a été haché.",
+                identity.project_id, identity.title, stored.0
+            ));
+        }
+        if let Some(draft_id) = stored.1.as_deref() {
+            if stored.2.as_deref() != Some(identity.title.as_str())
+                || stored.3.as_deref() != Some(identity.title.as_str())
+            {
+                return Err(format!(
+                    "La liaison CapCut locale du projet {} ne respecte pas son titre exact; aucun fichier volumineux n’a été haché.",
+                    identity.project_id
+                ));
+            }
+            if !identity.draft_id.is_empty() && identity.draft_id != draft_id {
+                return Err(format!(
+                    "Info.md du dossier {} référence le brouillon {}, mais Desktop lie le projet {} au brouillon {}; aucun fichier volumineux n’a été haché.",
+                    identity.folder_id, identity.draft_id, identity.project_id, draft_id
+                ));
+            }
         }
     }
     Ok(())

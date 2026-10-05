@@ -10,7 +10,7 @@ import {
 import { AI_SOURCE_LABELS, createProductionIntent, createProductionPlan, EXISTING_SOURCE_LABELS, PRODUCTION_OBJECTIVE_LABELS, PRODUCTION_OBJECTIVES, requiredOperationsForObjective, type ProductionIntent } from "../domain/production-intent";
 import { AI_SOURCE_DETAILS, EXISTING_SOURCE_DETAILS, MEDIA_TREATMENTS, MEDIA_TREATMENT_LABELS } from "../domain/content-media";
 import { useAppDispatch } from "../store/hooks";
-import { useCreateEmptyCapcutProjectMutation, type CapCutInventory, type EmptyCapcutProject } from "../store/api";
+import { useCreateEmptyCapcutProjectMutation, useCreateCanonicalProjectMutation, useProjectRegistryAuditQuery, type CapCutInventory, type EmptyCapcutProject, type ProjectRegistryAudit } from "../store/api";
 import { flushWorkspaceDocument, saveProject, upsertProject } from "../store/workspace-thunks";
 import ProductionPlanPreview from "./production-plan-preview";
 
@@ -28,16 +28,16 @@ type ProjectManagerProps = {
 type ProjectFilter = "active" | "archived";
 type ProjectViewMode = "grid" | "list";
 type CreationMode = "existing" | "empty";
-const CREATE_STEPS = ["Objectif", "Sources", "Opérations", "Sortie & plan", "CapCut"] as const;
+const CREATE_STEPS = ["Titre", "Objectif", "Sources", "Opérations", "Sortie & plan", "CapCut"] as const;
 
 function initialProductionIntent(): ProductionIntent {
-  const objective = "rework-existing" as const;
+  const objective = "custom" as const;
   return {
     version: 1,
     objective,
     customObjective: "",
     sources: { status: "unknown", existingDetails: [], aiDetails: [] },
-    operations: requiredOperationsForObjective(objective).map((treatment) => ({ id: `base-${treatment}`, treatment, note: "" })),
+    operations: [],
     targetDurationSeconds: null,
   };
 }
@@ -67,6 +67,46 @@ function originLabel(classification: ContentProductionProject["classificationSum
   return classification !== "unclassified" && unclassifiedCount > 0 ? `${label} · ${unclassifiedCount} à classer` : label;
 }
 
+function projectRegistryBlockMessage(audit: ProjectRegistryAudit | undefined, unavailable: boolean) {
+  if (unavailable) {
+    return "Le contrôle du registre est indisponible. Le dernier état connu est conservé à titre indicatif; les changements d’identité restent suspendus.";
+  }
+  if (!audit) return unavailable
+    ? "Le registre partagé n’a pas pu être vérifié. Les changements d’identité restent suspendus."
+    : "Vérification de la parité du registre en cours…";
+  if (audit.status === "divergent") {
+    return audit.unavailable.length
+      ? "Un écart est confirmé, mais le contrôle est incomplet car certaines sources sont indisponibles. Consulte les détails; les changements d’identité restent suspendus."
+      : "Une divergence réelle existe entre les dossiers, Studio, CapCut ou Desktop. Corrige-la avant de créer, lier ou archiver un projet.";
+  }
+  if (audit.status === "unverified") {
+    return "Une source du registre est indisponible. La parité ne peut pas être confirmée; les changements d’identité restent suspendus.";
+  }
+  return audit.mutationGate.message;
+}
+
+function projectRegistryStatusLabel(audit: ProjectRegistryAudit | undefined, unavailable: boolean, fetching: boolean) {
+  if (unavailable) return "Non vérifié";
+  if (!audit) return fetching ? "Vérification en cours" : "En attente du contrôle";
+  if (audit.status === "in_sync") return "Registres cohérents";
+  if (audit.status === "divergent") return audit.unavailable.length
+    ? "Écarts détectés · contrôle incomplet"
+    : "Écarts détectés";
+  return "Non vérifié";
+}
+
+function requestErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error && error.message.trim()) return error.message;
+  if (!error || typeof error !== "object") return fallback;
+  const data = (error as { data?: unknown }).data;
+  if (!data || typeof data !== "object") return fallback;
+  const payload = data as { error?: unknown };
+  if (typeof payload.error === "string" && payload.error.trim()) return payload.error;
+  if (!payload.error || typeof payload.error !== "object") return fallback;
+  const message = (payload.error as { message?: unknown }).message;
+  return typeof message === "string" && message.trim() ? message : fallback;
+}
+
 export default function StudioProjectManager({
   projects,
   activeProjectId,
@@ -78,6 +118,22 @@ export default function StudioProjectManager({
   onSelect,
 }: ProjectManagerProps) {
   const dispatch = useAppDispatch();
+  const {
+    data: registryAudit,
+    error: registryAuditError,
+    isFetching: registryAuditFetching,
+    refetch: refreshRegistryAudit,
+  } = useProjectRegistryAuditQuery(undefined, {
+    skip: !open,
+    pollingInterval: 30_000,
+    refetchOnFocus: true,
+    refetchOnReconnect: true,
+  });
+  const projectIdentityMutationsReady = !registryAuditError && !registryAuditFetching
+    && registryAudit?.status === "in_sync" && registryAudit.mutationGate.ready;
+  const projectCreationReady = !registryAuditError && !registryAuditFetching
+    && registryAudit?.status === "in_sync" && registryAudit.mutationGate.creationReady === true;
+  const projectIdentityBlockMessage = projectRegistryBlockMessage(registryAudit, Boolean(registryAuditError));
   const [filter, setFilter] = useState<ProjectFilter>("active");
   const [viewMode, setViewMode] = useState<ProjectViewMode>("grid");
   const [query, setQuery] = useState("");
@@ -86,6 +142,7 @@ export default function StudioProjectManager({
   const [creationMode, setCreationMode] = useState<CreationMode>("existing");
   const [creationStep, setCreationStep] = useState(0);
   const [productionIntentDraft, setProductionIntentDraft] = useState<ProductionIntent>(initialProductionIntent);
+  const [productionObjectiveChosen, setProductionObjectiveChosen] = useState(false);
   const [newFormat, setNewFormat] = useState(PRODUCTION_FORMATS[0]);
   const [newChannel, setNewChannel] = useState("");
   const [newReferenceUrl, setNewReferenceUrl] = useState("");
@@ -98,6 +155,7 @@ export default function StudioProjectManager({
   const [pendingCreatedCapcut, setPendingCreatedCapcut] = useState<EmptyCapcutProject | null>(null);
   const [lockedCreationTitle, setLockedCreationTitle] = useState<string | null>(null);
   const [createEmptyCapcutProject] = useCreateEmptyCapcutProjectMutation();
+  const [createCanonicalProject] = useCreateCanonicalProjectMutation();
   const creationBusyRef = useRef(false);
   const creationAttemptRef = useRef<{ projectId: string; capcutRequestId: string; capcutRequestTitle?: string } | null>(null);
   const creationDestinationLocked = Boolean(pendingCreatedCapcut || lockedCreationTitle !== null);
@@ -116,7 +174,7 @@ export default function StudioProjectManager({
   useEffect(() => {
     if (!isCreating) return;
     const timer = window.setTimeout(() => {
-      if (!replacementProjectId && creationStep === CREATE_STEPS.length - 1 && creationMode === "empty") newProjectTitleRef.current?.focus();
+      if (!replacementProjectId && creationStep === 0) newProjectTitleRef.current?.focus();
       else createStepHeadingRef.current?.focus();
     }, 0);
     return () => window.clearTimeout(timer);
@@ -190,11 +248,23 @@ export default function StudioProjectManager({
   const selectedAvailableCapcutDraftId = availableCapcutProjects.some((project) => project.draftId === selectedCapcutDraftId)
     ? selectedCapcutDraftId
     : availableCapcutProjects[0]?.draftId || "";
+  const exactTitleCapcutProjects = availableCapcutProjects.filter((project) => project.name === newProjectTitle);
+  const selectedExactTitleCapcutDraftId = exactTitleCapcutProjects.some((project) => project.draftId === selectedCapcutDraftId)
+    ? selectedCapcutDraftId
+    : exactTitleCapcutProjects[0]?.draftId || "";
 
   async function createProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setNotice("");
     if (!replacementProjectId && creationStep < CREATE_STEPS.length - 1) {
+      if (creationStep === 0 && (!newProjectTitle.trim() || newProjectTitle !== newProjectTitle.trim() || newProjectTitle.length > 120)) {
+        setNotice("Saisis le titre exact du projet (1 à 120 caractères, sans espace au début ou à la fin). Tu pourras encore le corriger avant la confirmation finale.");
+        return;
+      }
+      if (creationStep === 1 && (!productionObjectiveChosen || (productionIntentDraft.objective === "custom" && !productionIntentDraft.customObjective.trim()))) {
+        setNotice("Choisis un objectif de production ou décris un objectif personnalisé avant de continuer. Rien n’est prérempli à ta place.");
+        return;
+      }
       // Use the rendered step value rather than a functional increment so two
       // rapid submits cannot skip a wizard step.
       setCreationStep(Math.min(CREATE_STEPS.length - 1, creationStep + 1));
@@ -204,6 +274,23 @@ export default function StudioProjectManager({
     creationBusyRef.current = true;
     setCreationBusy(true);
     try {
+      const latestAudit = await refreshRegistryAudit().unwrap();
+      if (latestAudit.status !== "in_sync" || (replacementProjectId ? !latestAudit.mutationGate.ready : !latestAudit.mutationGate.creationReady)) {
+        throw new Error(projectRegistryBlockMessage(latestAudit, false));
+      }
+      if (!replacementProjectId) {
+        const { project } = await createCanonicalProject({
+          title: newProjectTitle, format: newFormat, channel: newChannel.trim(), referenceUrl: newReferenceUrl.trim(),
+          productionIntent: createProductionIntent(productionIntentDraft),
+          ...(creationMode === "existing" ? { draftId: selectedExactTitleCapcutDraftId } : {}),
+        }).unwrap();
+        await dispatch(upsertProject(project)).unwrap();
+        setFilter("active"); setQuery(""); setIsCreating(false); setNewProjectTitle(""); setCreationStep(0);
+        creationAttemptRef.current = null; setPendingCreatedCapcut(null); setLockedCreationTitle(null);
+        setNotice(`Projet « ${project.title} » créé dans le registre commun et vérifié dans Desktop.`);
+        onSelect(project.projectId, project.capcutDrafts[0]?.draftId || "");
+        return;
+      }
       const replacement = replacementProjectId
         ? projects.find((item) => item.projectId === replacementProjectId)
         : undefined;
@@ -221,8 +308,8 @@ export default function StudioProjectManager({
       let project: ContentProductionProject;
       if (creationMode === "existing") {
         if (!capcutInventory?.inventoryReady) throw new Error("L’inventaire CapCut local n’est pas disponible. Lance le serveur local puis actualise.");
-        const selected = availableCapcutProjects.find((item) => item.draftId === selectedAvailableCapcutDraftId);
-        if (!selected) throw new Error("Sélectionne un projet CapCut disponible avant de créer le Studio.");
+        const selected = exactTitleCapcutProjects.find((item) => item.draftId === selectedExactTitleCapcutDraftId);
+        if (!selected) throw new Error("Aucun brouillon CapCut disponible ne porte exactement le titre saisi. Choisis un brouillon vide ou corrige le titre.");
         if (!selected.name || selected.name.length > 120) throw new Error("Le titre du projet CapCut sélectionné dépasse 120 caractères.");
         if (replacement && selected.name !== replacement.title) throw new Error("Le nouveau projet CapCut doit porter exactement le même titre que le dossier Studio remplacé.");
         project = replacement ? {
@@ -330,7 +417,7 @@ export default function StudioProjectManager({
       setNotice(`${replacement ? "Projet Studio remplacé et réactivé" : "Projet Studio créé"} · lié à « ${project.capcutDrafts[0].label} ».`);
       onSelect(project.projectId, project.capcutDrafts[0]?.draftId || project.comparison?.capcutDraftId || "");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "La création du projet Studio a échoué.");
+      setNotice(requestErrorMessage(error, "La création du projet a échoué; vérifie le statut du registre avant de réessayer."));
     } finally {
       creationBusyRef.current = false;
       setCreationBusy(false);
@@ -347,6 +434,10 @@ export default function StudioProjectManager({
     setBusyProjectId(project.projectId);
     setNotice("");
     try {
+      const latestAudit = await refreshRegistryAudit().unwrap();
+      if (latestAudit.status !== "in_sync" || !latestAudit.mutationGate.ready) {
+        throw new Error(projectRegistryBlockMessage(latestAudit, false));
+      }
       await dispatch(saveProject(next)).unwrap();
       await dispatch(flushWorkspaceDocument({ kind: "project", id: project.projectId })).unwrap();
       if (isArchiving && project.projectId === activeProjectId) {
@@ -356,8 +447,8 @@ export default function StudioProjectManager({
         if (replacement) onSelect(replacement.projectId);
       }
       setNotice(isArchiving ? "Projet archivé dans les archives." : "Projet restauré dans les projets actifs.");
-    } catch {
-      setNotice("Le changement reste conservé localement et sera resynchronisé dès que possible.");
+    } catch (error) {
+      setNotice(requestErrorMessage(error, "Le changement du projet a échoué; vérifie le statut du registre avant de réessayer."));
     } finally {
       setBusyProjectId("");
     }
@@ -383,6 +474,7 @@ export default function StudioProjectManager({
     setNewProjectTitle("");
     setCreationStep(0);
     setProductionIntentDraft(initialProductionIntent());
+    setProductionObjectiveChosen(false);
     setNewFormat(PRODUCTION_FORMATS[0]);
     setNewChannel("");
     setNewReferenceUrl("");
@@ -393,6 +485,7 @@ export default function StudioProjectManager({
   }
 
   function changeObjective(objective: ProductionIntent["objective"]) {
+    setProductionObjectiveChosen(true);
     setProductionIntentDraft((current) => {
       const previousRequired = new Set(requiredOperationsForObjective(current.objective));
       const userOperations = current.operations.filter((operation) => !previousRequired.has(operation.treatment));
@@ -490,8 +583,41 @@ export default function StudioProjectManager({
             </label>
           </div>
 
+          <section className="studio-project-manager-registry" aria-live="polite" aria-label="Synchronisation du registre de projets">
+            <div>
+              <strong>État des projets : {projectRegistryStatusLabel(registryAudit, Boolean(registryAuditError), registryAuditFetching)}</strong>
+              <span>
+                {registryAudit
+                  ? [
+                    `${registryAudit.canonicalRegistry.total ?? "—"} canonique`,
+                    `${registryAudit.index.folderCount ?? "—"} Index`,
+                    `${registryAudit.studioD1.total ?? "—"} Studio (${registryAudit.studioD1.active ?? "—"} actifs, ${registryAudit.studioD1.archived ?? "—"} archivés)`,
+                    `${registryAudit.desktopSqlite.total ?? "—"} Desktop (${registryAudit.desktopSqlite.active ?? "—"} actifs, ${registryAudit.desktopSqlite.archived ?? "—"} archivés)`,
+                    `${registryAudit.desktopDossiers.total ?? "—"} dossiers Desktop`,
+                    `${registryAudit.capcut.linkedRegisteredDrafts ?? "—"} draftIds trouvés sur ${registryAudit.capcut.allDrafts ?? "—"} brouillons CapCut`,
+                  ].join(" · ")
+                  : "Les nombres seront affichés après le contrôle local."}
+              </span>
+              <p>{projectIdentityBlockMessage}</p>
+              {registryAudit ? <small>Contrôle {registryAudit.auditId} · action {registryAudit.action} · opération identité {registryAudit.operationId || "aucune (lecture seule)"} · {new Date(registryAudit.checkedAt).toLocaleString("fr-FR")}</small> : null}
+            </div>
+            <button type="button" onClick={() => void refreshRegistryAudit()} disabled={registryAuditFetching}>
+              {registryAuditFetching ? "Contrôle…" : "Actualiser"}
+            </button>
+            {registryAudit && (registryAudit.findings.length > 0 || registryAudit.unavailable.length > 0) ? (
+              <details>
+                <summary>Détails du contrôle ({registryAudit.findings.length + registryAudit.unavailable.length})</summary>
+                <ul>
+                  {registryAudit.findings.map((finding) => <li key={`finding:${finding}`}>{finding}</li>)}
+                  {registryAudit.unavailable.map((item) => <li key={`unavailable:${item}`}>Non vérifié : {item}</li>)}
+                </ul>
+              </details>
+            ) : null}
+          </section>
+
           {isCreating ? (
             <form className={`studio-project-create-form ${replacementProjectId ? "is-replacement" : "is-guided"}`} onSubmit={createProject}>
+              {!(replacementProjectId ? projectIdentityMutationsReady : projectCreationReady) ? <p id="project-identity-mutation-block" className="studio-project-create-replacement" role="alert">Création suspendue : {projectIdentityBlockMessage}</p> : null}
               {replacementProjectId ? <>
                 <p className="studio-project-create-replacement">Remplacement du lien CapCut uniquement : le dossier, ses données éditoriales, ses médias et son intention de production sont conservés.</p>
                 <h3 ref={createStepHeadingRef} tabIndex={-1} className="production-wizard-replacement-heading">Remplacer la destination CapCut</h3>
@@ -519,28 +645,48 @@ export default function StudioProjectManager({
                 </label>}
                 <div className="studio-project-create-actions">
                   <button type="button" className="studio-project-secondary-button" onClick={cancelCreation} disabled={creationBusy}>Annuler</button>
-                  <button type="submit" className="studio-project-primary-button" disabled={creationBusy || (creationMode === "existing" && !selectedAvailableCapcutDraftId)}>{creationBusy ? "Liaison…" : "Confirmer le remplacement du lien"}</button>
+                  <button type="submit" className="studio-project-primary-button" aria-describedby={!projectIdentityMutationsReady ? "project-identity-mutation-block" : undefined} disabled={creationBusy || !projectIdentityMutationsReady || (creationMode === "existing" && !selectedAvailableCapcutDraftId)}>{creationBusy ? "Liaison…" : "Confirmer le remplacement du lien"}</button>
                 </div>
               </> : <>
                 <div className="production-wizard-progress" aria-label={`Étape ${creationStep + 1} sur ${CREATE_STEPS.length}`}>
                   {CREATE_STEPS.map((label, index) => <span key={label} className={index === creationStep ? "is-current" : index < creationStep ? "is-complete" : ""}><i>{index + 1}</i>{label}</span>)}
                 </div>
 
-                {creationStep === 0 ? <section className="production-wizard-panel" aria-labelledby="production-wizard-objective-title">
-                  <span className="production-wizard-eyebrow">ÉTAPE 1 · INTENTION</span>
+                {creationStep === 0 ? <section className="production-wizard-panel" aria-labelledby="production-wizard-title-title">
+                  <span className="production-wizard-eyebrow">ÉTAPE 1 · IDENTITÉ DU PROJET</span>
+                  <h3 ref={createStepHeadingRef} tabIndex={-1} id="production-wizard-title-title">Quel est le titre exact de ce projet ?</h3>
+                  <p>Le même titre sera repris dans le dossier de production, Studio et le brouillon CapCut lié. Le titre est la première information demandée; les identifiants sont attribués automatiquement.</p>
+                  <label className="production-wizard-field"><span>Titre du projet</span><input ref={newProjectTitleRef} value={newProjectTitle} onChange={(event) => setNewProjectTitle(event.target.value)} placeholder="Ex. Comparatif maisons" maxLength={120} required disabled={creationDestinationLocked} /><small>1 à 120 caractères, sans espace au début/à la fin ni changement automatique.</small></label>
+                  <fieldset className="studio-project-create-modes">
+                    <legend>Comment veux-tu commencer ?</legend>
+                    <label htmlFor="studio-project-mode-existing" aria-label="Lier un projet CapCut existant">
+                      <input id="studio-project-mode-existing" type="radio" name="studio-project-creation-mode" checked={creationMode === "existing"} disabled={creationDestinationLocked} onChange={() => setCreationMode("existing")} />
+                      <span><strong>Lier un brouillon CapCut existant</strong><small>Il devra être disponible, non lié et porter exactement ce titre.</small></span>
+                    </label>
+                    <label htmlFor="studio-project-mode-empty" aria-label="Créer un brouillon CapCut vide">
+                      <input id="studio-project-mode-empty" type="radio" name="studio-project-creation-mode" checked={creationMode === "empty"} disabled={creationDestinationLocked} onChange={() => setCreationMode("empty")} />
+                      <span><strong>Créer un brouillon CapCut vide</strong><small>Le brouillon ne sera créé qu’après la confirmation finale.</small></span>
+                    </label>
+                  </fieldset>
+                  {creationMode === "existing" ? <p>{exactTitleCapcutProjects.length ? `${exactTitleCapcutProjects.length} brouillon(s) disponible(s) portent exactement ce titre.` : "Aucun brouillon disponible ne porte encore ce titre; tu peux choisir de créer un brouillon vide."}</p> : null}
+                </section> : null}
+
+                {creationStep === 1 ? <section className="production-wizard-panel" aria-labelledby="production-wizard-objective-title">
+                  <span className="production-wizard-eyebrow">ÉTAPE 2 · INTENTION</span>
                   <h3 ref={createStepHeadingRef} tabIndex={-1} id="production-wizard-objective-title">Quel résultat veux-tu produire ?</h3>
                   <p>L’objectif fournit les étapes de base; tu pourras les compléter et les ordonner à l’étape suivante.</p>
                   <div className="production-objective-grid" role="radiogroup" aria-label="Objectif de production">
-                    {PRODUCTION_OBJECTIVES.map((objective) => <label key={objective} className={productionIntentDraft.objective === objective ? "is-selected" : ""}>
-                      <input type="radio" name="production-objective" value={objective} checked={productionIntentDraft.objective === objective} onChange={() => changeObjective(objective)} />
+                    {PRODUCTION_OBJECTIVES.map((objective) => <label key={objective} className={productionObjectiveChosen && productionIntentDraft.objective === objective ? "is-selected" : ""}>
+                      <input type="radio" name="production-objective" value={objective} checked={productionObjectiveChosen && productionIntentDraft.objective === objective} onChange={() => changeObjective(objective)} />
                       <span>{PRODUCTION_OBJECTIVE_LABELS[objective]}</span>
                     </label>)}
                   </div>
-                  {productionIntentDraft.objective === "custom" ? <label className="production-wizard-field"><span>Décris l’objectif personnalisé</span><textarea value={productionIntentDraft.customObjective} maxLength={500} required onChange={(event) => setProductionIntentDraft((current) => ({ ...current, customObjective: event.target.value }))} placeholder="Ex. transformer une démonstration longue en série de séquences courtes" /></label> : null}
+                  {productionObjectiveChosen && productionIntentDraft.objective === "custom" ? <label className="production-wizard-field"><span>Décris l’objectif personnalisé</span><textarea value={productionIntentDraft.customObjective} maxLength={500} required onChange={(event) => setProductionIntentDraft((current) => ({ ...current, customObjective: event.target.value }))} placeholder="Ex. transformer une démonstration longue en série de séquences courtes" /></label> : null}
+                  {!productionObjectiveChosen ? <p className="production-plan-invalid">Aucun objectif n’est présélectionné. Choisis une option ou « Personnalisé ».</p> : null}
                 </section> : null}
 
-                {creationStep === 1 ? <section className="production-wizard-panel" aria-labelledby="production-wizard-sources-title">
-                  <span className="production-wizard-eyebrow">ÉTAPE 2 · SOURCES PRÉVUES</span>
+                {creationStep === 2 ? <section className="production-wizard-panel" aria-labelledby="production-wizard-sources-title">
+                  <span className="production-wizard-eyebrow">ÉTAPE 3 · SOURCES PRÉVUES</span>
                   <h3 ref={createStepHeadingRef} tabIndex={-1} id="production-wizard-sources-title">Quelles catégories de sources sont prévues ?</h3>
                   <p>Cette déclaration décrit l’intention, pas la classification des médias. Tu pourras classer chaque média séparément lorsqu’il sera disponible.</p>
                   <button type="button" className={`production-source-unknown ${productionIntentDraft.sources.status === "unknown" ? "is-selected" : ""}`} onClick={() => setProductionIntentDraft((current) => ({ ...current, sources: { status: "unknown", existingDetails: [], aiDetails: [] } }))}>
@@ -552,8 +698,8 @@ export default function StudioProjectManager({
                   </div>
                 </section> : null}
 
-                {creationStep === 2 ? <section className="production-wizard-panel" aria-labelledby="production-wizard-operations-title">
-                  <span className="production-wizard-eyebrow">ÉTAPE 3 · TRAITEMENTS ORDONNÉS</span>
+                {creationStep === 3 ? <section className="production-wizard-panel" aria-labelledby="production-wizard-operations-title">
+                  <span className="production-wizard-eyebrow">ÉTAPE 4 · TRAITEMENTS ORDONNÉS</span>
                   <h3 ref={createStepHeadingRef} tabIndex={-1} id="production-wizard-operations-title">Quelles opérations faut-il prévoir ?</h3>
                   <p>Les opérations de base liées à l’objectif sont conservées. Réordonne la séquence et ajoute les traitements facultatifs.</p>
                   <ol className="production-operation-list">{productionIntentDraft.operations.map((operation, index) => {
@@ -571,8 +717,8 @@ export default function StudioProjectManager({
                   }}><option value="">Choisir un traitement…</option>{MEDIA_TREATMENTS.filter((treatment) => !productionIntentDraft.operations.some((operation) => operation.treatment === treatment)).map((treatment) => <option key={treatment} value={treatment}>{MEDIA_TREATMENT_LABELS[treatment]}</option>)}</select></label>
                 </section> : null}
 
-                {creationStep === 3 ? <section className="production-wizard-panel" aria-labelledby="production-wizard-output-title">
-                  <span className="production-wizard-eyebrow">ÉTAPE 4 · SORTIE & APERÇU</span>
+                {creationStep === 4 ? <section className="production-wizard-panel" aria-labelledby="production-wizard-output-title">
+                  <span className="production-wizard-eyebrow">ÉTAPE 5 · SORTIE & APERÇU</span>
                   <h3 ref={createStepHeadingRef} tabIndex={-1} id="production-wizard-output-title">Format, canal et durée cible</h3>
                   <p>Le format et le canal sont enregistrés dans les champs éditoriaux existants du projet; seule la durée cible appartient à l’intention.</p>
                   <div className="production-output-fields">
@@ -584,10 +730,11 @@ export default function StudioProjectManager({
                   {durationInvalid ? <p className="production-plan-invalid">La durée doit être un nombre entier compris entre 1 et 86&nbsp;400 secondes.</p> : productionPlanPreview ? <ProductionPlanPreview plan={productionPlanPreview} /> : <p className="production-plan-invalid">Complète la description obligatoire de chaque opération « Autre » pour afficher le plan.</p>}
                 </section> : null}
 
-                {creationStep === 4 ? <section className="production-wizard-panel" aria-labelledby="production-wizard-capcut-title">
-                  <span className="production-wizard-eyebrow">ÉTAPE 5 · CONFIRMATION</span>
-                  <h3 ref={createStepHeadingRef} tabIndex={-1} id="production-wizard-capcut-title">Choisir ou créer le projet CapCut</h3>
-                  <p>Jusqu’à cette confirmation, aucun brouillon CapCut n’est créé et aucune liaison n’est enregistrée.</p>
+                {creationStep === 5 ? <section className="production-wizard-panel" aria-labelledby="production-wizard-capcut-title">
+                  <span className="production-wizard-eyebrow">ÉTAPE 6 · VÉRIFICATION ET CONFIRMATION</span>
+                  <h3 ref={createStepHeadingRef} tabIndex={-1} id="production-wizard-capcut-title">Vérifier et créer le projet</h3>
+                  <p>Relis le titre exact et la destination. Jusqu’au clic final, aucun nouveau brouillon CapCut n’est créé et aucune liaison n’est enregistrée.</p>
+                  <div className="studio-project-create-replacement"><strong>{newProjectTitle || "Titre à saisir"}</strong><br />{creationMode === "existing" ? "Lier un brouillon CapCut portant exactement ce titre." : "Créer un brouillon CapCut vide portant exactement ce titre."}</div>
                   <fieldset className="studio-project-create-modes">
                     <legend>Destination</legend>
                     <label htmlFor="studio-project-mode-existing" aria-label="Lier un projet CapCut existant">
@@ -600,23 +747,23 @@ export default function StudioProjectManager({
                     </label>
                   </fieldset>
                   {creationMode === "existing" ? <label className="studio-project-field">
-                    <span>Projet CapCut disponible</span>
-                    <select id="studio-project-creation-existing" value={selectedAvailableCapcutDraftId} onChange={(event) => setSelectedCapcutDraftId(event.target.value)} disabled={!capcutInventory?.inventoryReady || !availableCapcutProjects.length}>
-                      {!availableCapcutProjects.length ? <option value="">Aucun CapCut disponible</option> : availableCapcutProjects.map((project) => <option key={project.draftId} value={project.draftId}>{project.name} · {project.draftId.slice(0, 8)}</option>)}
+                    <span>Brouillon CapCut disponible au titre exact « {newProjectTitle} »</span>
+                    <select id="studio-project-creation-existing" value={selectedExactTitleCapcutDraftId} onChange={(event) => setSelectedCapcutDraftId(event.target.value)} disabled={!capcutInventory?.inventoryReady || !exactTitleCapcutProjects.length}>
+                      {!exactTitleCapcutProjects.length ? <option value="">Aucun brouillon exact disponible</option> : exactTitleCapcutProjects.map((project) => <option key={project.draftId} value={project.draftId}>{project.name} · {project.draftId.slice(0, 8)}</option>)}
                     </select>
-                    <small>{capcutInventory?.inventoryReady ? "Les projets déjà liés sont exclus; l’égalité exacte sera revérifiée." : "Actualise l’inventaire CapCut pour afficher les brouillons."}</small>
+                    <small>{capcutInventory?.inventoryReady ? "Les brouillons déjà liés sont exclus; le titre exact sera revérifié avant chaque écriture." : "Actualise l’inventaire CapCut pour afficher les brouillons."}</small>
                   </label> : <label className="studio-project-field">
-                    <span>Nom exact du projet Studio et CapCut</span>
-                    <input ref={newProjectTitleRef} value={newProjectTitle} onChange={(event) => setNewProjectTitle(event.target.value)} placeholder="Ex. Comparatif maisons" maxLength={120} required disabled={creationDestinationLocked} />
-                    <small>{pendingCreatedCapcut ? `Brouillon déjà créé dans CapCut sous « ${pendingCreatedCapcut.name} ». Termine sa liaison ou ferme en le conservant non lié.` : lockedCreationTitle ? `Tentative déjà envoyée sous le titre exact « ${lockedCreationTitle} ». Réessaie avec ce titre ou annule après confirmation.` : "Aucun espace en début/fin ni renommage automatique; le titre sera identique dans les deux projets."}</small>
+                    <span>Nom exact du brouillon vide à créer</span>
+                    <input value={newProjectTitle} readOnly aria-readonly="true" />
+                    <small>{pendingCreatedCapcut ? `Brouillon déjà créé dans CapCut sous « ${pendingCreatedCapcut.name} ». Termine sa liaison ou ferme en le conservant non lié.` : lockedCreationTitle ? `Tentative déjà envoyée sous le titre exact « ${lockedCreationTitle} ». Réessaie avec ce titre ou annule après confirmation.` : "Le dossier de production et le projet Studio reprendront aussi ce titre."}</small>
                   </label>}
                 </section> : null}
 
                 <div className="studio-project-create-actions">
                   <button type="button" className="studio-project-secondary-button" onClick={cancelCreation} disabled={creationBusy}>{creationDestinationLocked ? "Fermer · conserver le résultat CapCut" : "Annuler"}</button>
                   {creationStep > 0 ? <button type="button" className="studio-project-secondary-button" onClick={() => { setNotice(""); setCreationStep((step) => Math.max(0, step - 1)); }} disabled={creationBusy}>Retour</button> : null}
-                  <button type="submit" className="studio-project-primary-button" disabled={creationBusy || (creationStep === 3 && durationInvalid) || (creationStep === 4 && creationMode === "existing" && (!selectedAvailableCapcutDraftId || !capcutInventory?.inventoryReady)) || (creationStep === 4 && creationMode === "empty" && (!newProjectTitle.trim() || newProjectTitle !== newProjectTitle.trim() || newProjectTitle.length > 120)) || (creationStep === 0 && productionIntentDraft.objective === "custom" && !productionIntentDraft.customObjective.trim()) || (creationStep === 2 && productionIntentDraft.operations.some((operation) => operation.treatment === "other" && !operation.note.trim()))}>
-                    {creationBusy ? "Création…" : creationStep === CREATE_STEPS.length - 1 ? "Confirmer, créer et lier" : `Continuer · ${CREATE_STEPS[creationStep + 1]}`}
+                  <button type="submit" className="studio-project-primary-button" disabled={creationBusy || (creationStep === CREATE_STEPS.length - 1 && !projectCreationReady) || (creationStep === 0 && (!newProjectTitle.trim() || newProjectTitle !== newProjectTitle.trim() || newProjectTitle.length > 120)) || (creationStep === 1 && (!productionObjectiveChosen || (productionIntentDraft.objective === "custom" && !productionIntentDraft.customObjective.trim()))) || (creationStep === 4 && durationInvalid) || (creationStep === 5 && creationMode === "existing" && (!selectedExactTitleCapcutDraftId || !capcutInventory?.inventoryReady)) || (creationStep === 5 && creationMode === "empty" && (!newProjectTitle.trim() || newProjectTitle !== newProjectTitle.trim() || newProjectTitle.length > 120)) || (creationStep === 3 && productionIntentDraft.operations.some((operation) => operation.treatment === "other" && !operation.note.trim()))}>
+                    {creationBusy ? "Création…" : creationStep === CREATE_STEPS.length - 1 ? projectCreationReady ? "Confirmer, créer et lier" : "Synchronisation requise" : `Continuer · ${CREATE_STEPS[creationStep + 1]}`}
                   </button>
                 </div>
               </>}
@@ -709,13 +856,14 @@ export default function StudioProjectManager({
                     <button type="button" className="studio-project-open-button" onClick={() => onSelect(project.projectId)}>
                       {project.archivedAt ? "Voir" : "Ouvrir"}
                     </button>
-                    {project.archivedAt && !project.capcutDrafts.length ? <button type="button" className="studio-project-replace-button" onClick={() => beginReplacement(project)}>Remplacer CapCut</button> : null}
+                    {project.archivedAt && !project.capcutDrafts.length ? <button type="button" className="studio-project-replace-button" onClick={() => beginReplacement(project)} disabled={!projectIdentityMutationsReady} title={!projectIdentityMutationsReady ? projectIdentityBlockMessage : undefined}>Remplacer CapCut</button> : null}
                     {!(project.archivedAt && !project.capcutDrafts.length) ? (
                       <button
                         type="button"
                         className="studio-project-archive-button"
                         onClick={() => void toggleArchive(project)}
-                        disabled={busyProjectId === project.projectId}
+                        disabled={busyProjectId === project.projectId || !projectIdentityMutationsReady}
+                        title={!projectIdentityMutationsReady ? projectIdentityBlockMessage : undefined}
                       >
                         {busyProjectId === project.projectId ? "…" : project.archivedAt ? "Restaurer" : "Archiver"}
                       </button>

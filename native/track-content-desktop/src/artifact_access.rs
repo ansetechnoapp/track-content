@@ -20,7 +20,7 @@ fn ensure_preview_bytes_within_limit(size: u64) -> Result<(), String> {
 }
 
 pub fn local_path(storage_ref: &str) -> Result<std::path::PathBuf, String> {
-    let root = std::env::var_os("LOCALAPPDATA")
+    let root = crate::desktop_data::local_root_os()
         .map(std::path::PathBuf::from)
         .ok_or("LOCALAPPDATA est absent.")?
         .join("TrackContent")

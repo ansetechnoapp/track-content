@@ -2,11 +2,15 @@
 
 ## Rôle et périmètre
 
-Ce dossier est le registre local des projets de réalisation de contenu. Chaque dossier immédiatement sous `project/` dont le nom est numérique (`00000001`, `00000002`, …) représente un projet de production et correspond à un seul projet Studio Track Content. La seule exception non numérique tolérée à la racine est `espace-editorial/`, l’espace éditorial fusionné ici le 27 septembre 2026 ; il n’est pas un dossier-projet et ne compte pas dans la parité. Tout projet Studio actif doit avoir un seul projet CapCut local lié. La relation normale est donc :
+Ce dossier est la base canonique des identités de production. Chaque dossier immédiatement sous `project/` dont le nom est numérique (`00000001`, `00000002`, …) représente un projet et correspond à un seul projet Studio Track Content ainsi qu’à un seul projet Desktop lorsqu’il est synchronisé. La seule exception non numérique tolérée à la racine est `espace-editorial/`, l’espace éditorial fusionné ici le 27 septembre 2026 ; il n’est pas un dossier-projet et ne compte pas dans la parité. Tout projet actif doit avoir une liaison CapCut unique et vérifiée. La relation normale est donc :
 
 `dossier local ↔ projectId Studio ↔ draftId CapCut`
 
-Le nombre de dossiers-projets doit correspondre au nombre de projets Studio enregistrés, archivés compris. Archiver un projet ne supprime pas son dossier. Un Studio archivé peut temporairement n’avoir aucun CapCut si le brouillon lié a disparu hors de Track Content; inscrire cette exception dans `Info.md` et `Index.md` jusqu’à son remplacement explicite. Les projets CapCut non liés ne sont pas des projets de ce registre et ne doivent pas être comptés comme tels.
+Le nombre de dossiers-projets doit correspondre au nombre total de projets Studio et de projets Desktop enregistrés, actifs et archivés compris. Archiver un projet ne supprime pas son dossier. Un Studio archivé peut temporairement n’avoir aucun CapCut si le brouillon lié a disparu hors de Track Content; inscrire cette exception dans `Info.md` et `Index.md` jusqu’à son remplacement explicite. Les brouillons CapCut non liés ne sont pas des projets de ce registre et ne doivent pas être comptés comme tels.
+
+À chaque tâche d’agent qui consulte ou touche un projet, exécuter `pnpm run project:registry-audit` avant le travail, puis après toute mutation d’identité, de liaison ou d’archive. Cette commande compare en lecture seule `project/`, `Index.md`, Studio/D1, SQLite Desktop, les dossiers Desktop importés et CapCut. Si une source requise est hors ligne, marquer le résultat « non vérifié », ne jamais affirmer la parité et ne pas modifier les identités. L’agent utilise ensuite le gestionnaire prévu pour mettre à jour les vues calculées; il ne répare pas les bases à la main.
+
+`project/` est l’autorité de l’identité et du décompte communs; D1/web et SQLite/native conservent leurs données métier, mais leur liste d’identités est une projection synchronisée. Le futur coordinateur doit être idempotent, sérialisé, avec journal de reprise et contrôles avant/après. Jusqu’à ce qu’il soit actif dans les deux modes, toute mutation d’identité exige que tous les participants répondent et que la parité soit réauditable. Un cache Desktop importé n’est jamais présenté comme synchronisé sans rafraîchissement et comparaison d’empreinte.
 
 Ces consignes complètent le fichier [`../AGENTS.md`](../AGENTS.md). Avant une opération sur Studio, CapCut ou l’automatisation vidéo, lire aussi [`../memory/index.md`](../memory/index.md) et le compte rendu pertinent. La décision d’organisation déjà consignée est dans [`../memory/2026-09-12/studio-capcut-project-organization.md`](../memory/2026-09-12/studio-capcut-project-organization.md).
 
@@ -51,6 +55,8 @@ Ces consignes complètent le fichier [`../AGENTS.md`](../AGENTS.md). Avant une o
 
 ## Identité, liaison et rapprochement
 
+Depuis le 5 octobre 2026, les créations du formulaire natif, de `/tools` et des agents utilisent `project-dossier-manager.mjs`. La CLI native expose `projects preview-create "Titre exact"` puis `projects create "Titre exact" --confirm`; elle conserve l’autorité de `project/`, journalise la reprise et vérifie la projection Desktop. Le profil partagé est `%USERPROFILE%\.track-content\TrackContent\Desktop`; ne pas recréer un cache d’identité dans l’ancien AppData virtualisé.
+
 - Utiliser les identifiants persistants (`projectId` et `draftId`) pour reconnaître des projets déjà liés. Le nom du dossier, la proximité des titres, un chemin, une durée ou une ressemblance ne prouvent jamais une correspondance.
 - Le titre Studio et le titre CapCut doivent être strictement identiques pour toute liaison. Chaque `projectId` et chaque `draftId` ne peuvent figurer que dans une seule liaison. Respecter les contrôles du domaine et du gestionnaire existants; ne pas écrire directement dans D1 pour contourner ces contrôles.
 - Avant toute création, inventorier les dossiers, les projets Studio (actifs et archivés) et l’inventaire CapCut, puis vérifier les identifiants et titres. Préparer l’écart dossier ↔ Studio ↔ CapCut avant d’agir.
@@ -87,6 +93,8 @@ Un dossier précréé à la main sans identifiants n’est jamais un motif de co
 ### Routine obligatoire de l’agent LLM
 
 Ce script est l’outil d’orchestration destiné à un agent LLM qui a lu les consignes et comprend le brief. Avant de l’exécuter, l’agent vérifie le titre demandé, lit les remarques dans `users.md` si le projet existe déjà, lance `preview`, vérifie l’identifiant annoncé et les correspondances exactes, puis choisit les options correspondant uniquement aux faits connus. Il lance `create`, complète les informations spécifiques que le canevas générique ne peut pas déduire, et termine par `audit`.
+
+Après une création réussie et son audit, l’agent synchronise immédiatement la projection Desktop sans attendre une demande séparée de l’utilisateur : appeler `track-content-desktop.exe projects sync` (ou l’entrée native autorisée équivalente), puis vérifier le nouveau dossier avec `projects list`. Cette commande ne copie pas les documents du dossier et ne modifie pas l’identité canonique; elle projette les identités déjà contrôlées. Si une source requise est indisponible ou si le précontrôle bloque, conserver l’état comme « non vérifié », signaler la cause et laisser la reprise périodique s’en charger; ne jamais contourner la garde.
 
 Le script est aussi inscrit sous `project.dossier-create` dans `tools/agent-script-registry.mjs`; l’audit est `project.dossier-audit`. Si une création échoue ou si l’audit trouve un écart, l’agent ne contourne pas le contrôle et ne relance pas une création aveuglément. Il lit l’erreur, inspecte le code et l’état d’opération, corrige le gestionnaire, le registre ou ces consignes si le défaut est confirmé, puis reprend avec le même titre et les mêmes métadonnées et vérifie à nouveau la parité. Le script est une CLI locale et ne bloque pas techniquement un lancement manuel; ces consignes définissent son usage prévu par l’agent LLM.
 

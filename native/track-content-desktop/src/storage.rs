@@ -1,6 +1,6 @@
 use crate::domain::{AgentOutputContract, ExecutorKind, RunPlan, RunSummary};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
@@ -17,6 +17,33 @@ pub struct NativeProjectSummary {
     pub source: String,
     pub draft_id: Option<String>,
     pub capcut_title: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ProjectRegistryProjection {
+    pub folder_id: String,
+    pub project_id: String,
+    pub title: String,
+    pub draft_id: Option<String>,
+    pub archived: bool,
+    pub link_status: String,
+    pub observed_capcut_title: Option<String>,
+    pub link_issue: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ProjectRegistrySyncReceipt {
+    pub schema_version: u32,
+    pub source_fingerprint: String,
+    pub canonical_project_root: String,
+    pub checked_at_ms: i64,
+    pub project_count: usize,
+    pub active_projects: usize,
+    pub archived_projects: usize,
+    pub blocked_links: usize,
+    pub rows_inserted: usize,
+    pub rows_updated: usize,
+    pub idempotent_replay: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -86,9 +113,35 @@ pub struct AgentTaskClaim {
 
 impl Database {
     pub fn open() -> Result<Self, String> {
-        let local_app_data = std::env::var_os("LOCALAPPDATA")
+        let local_app_data = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| "LOCALAPPDATA est absent; cette version cible Windows.".to_owned())?;
+        let destination = crate::desktop_data::root()?.join("track-content.db");
+        if !destination.exists() {
+            if let Some(legacy_root) = std::env::var_os("LOCALAPPDATA") {
+                let legacy_path = PathBuf::from(legacy_root).join("TrackContent/Desktop/track-content.db");
+                if legacy_path.is_file() && legacy_path != destination {
+                    fs::create_dir_all(destination.parent().ok_or("Profil Desktop invalide.")?)
+                        .map_err(|error| error.to_string())?;
+                    let legacy = Connection::open_with_flags(&legacy_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                        .map_err(|error| format!("Migration Desktop : {error}"))?;
+                    // Publish a complete backup atomically; simultaneous GUI/CLI
+                    // starts cannot overwrite a database created by the other.
+                    let temporary = destination.with_file_name(format!("migration-{}.db", uuid::Uuid::new_v4()));
+                    let migration = (|| -> Result<(), String> {
+                        legacy.backup(rusqlite::MAIN_DB, &temporary, None)
+                            .map_err(|error| format!("Migration Desktop interrompue; la source reste conservée : {error}"))?;
+                        match fs::hard_link(&temporary, &destination) {
+                            Ok(()) => Ok(()),
+                            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+                            Err(error) => Err(format!("Publication du profil Desktop interrompue : {error}")),
+                        }
+                    })();
+                    let _ = fs::remove_file(&temporary);
+                    migration?;
+                }
+            }
+        }
         Self::open_at(&local_app_data)
     }
 
@@ -116,6 +169,8 @@ impl Database {
         }
         let connection = Connection::open(&database_path)
             .map_err(|error| format!("Impossible d’ouvrir la base locale Desktop : {error}"))?;
+        connection.busy_timeout(std::time::Duration::from_secs(10))
+            .map_err(|error| format!("Impossible de configurer l’attente SQLite : {error}"))?;
         connection
             .pragma_update(None, "journal_mode", "WAL")
             .map_err(|error| format!("Impossible d’activer le journal SQLite : {error}"))?;
@@ -177,7 +232,7 @@ impl Database {
                  );
                  CREATE TABLE IF NOT EXISTS capcut_links (
                    project_id TEXT PRIMARY KEY REFERENCES projects(project_id) ON DELETE CASCADE,
-                   draft_id TEXT NOT NULL UNIQUE,
+                   draft_id TEXT UNIQUE,
                    studio_title TEXT NOT NULL,
                    capcut_title TEXT NOT NULL,
                    linked_at_ms INTEGER NOT NULL,
@@ -277,6 +332,23 @@ impl Database {
                    imported_at_ms INTEGER NOT NULL,
                    UNIQUE (source_kind, source_fingerprint)
                  );
+                 CREATE TABLE IF NOT EXISTS project_registry (
+                   folder_id TEXT PRIMARY KEY,
+                   project_id TEXT NOT NULL UNIQUE,
+                   title TEXT NOT NULL,
+                   draft_id TEXT UNIQUE,
+                   archived INTEGER NOT NULL CHECK (archived IN (0,1)),
+                   link_status TEXT NOT NULL CHECK (link_status IN ('verified','blocked','missing','archived_unavailable')),
+                   observed_capcut_title TEXT,
+                   link_issue TEXT,
+                   source_fingerprint TEXT NOT NULL,
+                   updated_at_ms INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS project_registry_sync_receipts (
+                   source_fingerprint TEXT PRIMARY KEY,
+                   receipt_json TEXT NOT NULL,
+                   applied_at_ms INTEGER NOT NULL
+                 );
                  CREATE TABLE IF NOT EXISTS browser_storage_entries (
                    entry_id TEXT PRIMARY KEY,
                    source_fingerprint TEXT NOT NULL,
@@ -350,6 +422,7 @@ impl Database {
             .map_err(|error| format!("Impossible de préparer la base locale : {error}"))?;
         ensure_worker_pid_column(&connection)?;
         ensure_project_id_column(&connection)?;
+        ensure_nullable_project_registry_draft_id(&connection)?;
         connection
             .execute("CREATE INDEX IF NOT EXISTS runs_project_created ON runs(project_id, created_at_ms DESC)", [])
             .map_err(|error| format!("Impossible d’indexer les plans par projet : {error}"))?;
@@ -1812,13 +1885,382 @@ impl Database {
     }
 
     pub fn list_projects(&self) -> Result<Vec<NativeProjectSummary>, String> {
+        self.list_projects_by_archive_state(false)
+    }
+
+    pub fn list_archived_projects(&self) -> Result<Vec<NativeProjectSummary>, String> {
+        self.list_projects_by_archive_state(true)
+    }
+
+    pub fn list_project_registry(
+        &self,
+        archived: bool,
+    ) -> Result<Vec<ProjectRegistryProjection>, String> {
         let mut statement = self
             .connection
             .prepare(
+                "SELECT folder_id,project_id,title,draft_id,archived,link_status,
+                        observed_capcut_title,link_issue
+                 FROM project_registry WHERE archived=?1 ORDER BY folder_id",
+            )
+            .map_err(|error| format!("Impossible de lire le registre synchronisé : {error}"))?;
+        let rows = statement
+            .query_map([if archived { 1_i64 } else { 0_i64 }], |row| {
+                Ok(ProjectRegistryProjection {
+                    folder_id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    title: row.get(2)?,
+                    draft_id: row.get(3)?,
+                    archived: row.get::<_, i64>(4)? != 0,
+                    link_status: row.get(5)?,
+                    observed_capcut_title: row.get(6)?,
+                    link_issue: row.get(7)?,
+                })
+            })
+            .map_err(|error| {
+                format!("Impossible de parcourir le registre synchronisé : {error}")
+            })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|error| {
+            format!("Une identité du registre synchronisé est illisible : {error}")
+        })
+    }
+
+    pub fn apply_project_registry_projection(
+        &mut self,
+        canonical_project_root: &str,
+        source_fingerprint: &str,
+        projects: &[ProjectRegistryProjection],
+    ) -> Result<ProjectRegistrySyncReceipt, String> {
+        if canonical_project_root.trim().is_empty()
+            || source_fingerprint.len() != 64
+            || !source_fingerprint
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || projects.is_empty()
+        {
+            return Err("Le reçu du registre exige une racine, une empreinte SHA-256 et au moins un projet.".to_owned());
+        }
+        let requested_root = PathBuf::from(canonical_project_root)
+            .canonicalize()
+            .map_err(|error| format!("La racine canonique du reçu est inaccessible : {error}"))?;
+        let configured_root: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE setting_key='canonical_project_root'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| {
+                format!("Impossible de vérifier la racine project/ Desktop : {error}")
+            })?
+            .map(|value| {
+                serde_json::from_str::<String>(&value).map_err(|error| {
+                    format!("La racine project/ Desktop enregistrée est invalide : {error}")
+                })
+            })
+            .transpose()?;
+        if let Some(configured_root) = configured_root {
+            let configured_root =
+                PathBuf::from(configured_root)
+                    .canonicalize()
+                    .map_err(|error| {
+                        format!("La racine project/ Desktop configurée est inaccessible : {error}")
+                    })?;
+            if configured_root != requested_root {
+                return Err("La racine project/ Desktop enregistrée diffère du reçu; mise à jour automatique refusée.".to_owned());
+            }
+        }
+        let mut folder_ids = std::collections::HashSet::new();
+        let mut project_ids = std::collections::HashSet::new();
+        let mut draft_ids = std::collections::HashSet::new();
+        for project in projects {
+            if project.folder_id.len() < 8
+                || !project.folder_id.bytes().all(|byte| byte.is_ascii_digit())
+                || project.project_id.trim().is_empty()
+                || project.title.trim().is_empty()
+                || project
+                    .draft_id
+                    .as_deref()
+                    .is_some_and(|draft| draft.trim().is_empty())
+                || (project.draft_id.is_none() && !project.archived)
+                || !matches!(
+                    project.link_status.as_str(),
+                    "verified" | "blocked" | "missing" | "archived_unavailable"
+                )
+            {
+                return Err(format!(
+                    "Le reçu contient une identité ou un statut invalide pour {}.",
+                    project.folder_id
+                ));
+            }
+            if !folder_ids.insert(project.folder_id.as_str())
+                || !project_ids.insert(project.project_id.as_str())
+                || project
+                    .draft_id
+                    .as_deref()
+                    .is_some_and(|draft| !draft_ids.insert(draft))
+            {
+                return Err("Le reçu répète un folderId, projectId ou draftId; aucune projection n’a été écrite.".to_owned());
+            }
+            if project.link_status == "verified"
+                && (project.draft_id.is_none()
+                    || project.observed_capcut_title.as_deref() != Some(project.title.as_str()))
+            {
+                return Err(format!(
+                    "La liaison {} ne peut être vérifiée sans titre CapCut strictement identique.",
+                    project.draft_id.as_deref().unwrap_or("absente")
+                ));
+            }
+            if project.link_status == "archived_unavailable" && !project.archived {
+                return Err(format!(
+                    "Le projet actif {} ne peut pas avoir le statut archived_unavailable.",
+                    project.project_id
+                ));
+            }
+        }
+
+        // A legacy business-project row is allowed only when its identity is
+        // already the same; this projection never repairs or replaces it.
+        let expected = projects
+            .iter()
+            .map(|project| (project.project_id.as_str(), project))
+            .collect::<std::collections::HashMap<_, _>>();
+        {
+            let mut business = self
+                .connection
+                .prepare(
+                    "SELECT p.project_id,p.title,p.archived_at_ms,l.draft_id
+                 FROM projects p LEFT JOIN capcut_links l ON l.project_id=p.project_id",
+                )
+                .map_err(|error| {
+                    format!("Impossible de vérifier les projets Desktop existants : {error}")
+                })?;
+            let business_rows = business
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                })
+                .map_err(|error| {
+                    format!("Impossible de parcourir les projets Desktop existants : {error}")
+                })?;
+            for row in business_rows {
+                let (project_id, title, archived_at_ms, draft_id) = row.map_err(|error| {
+                    format!("Une identité métier Desktop est illisible : {error}")
+                })?;
+                let Some(project) = expected.get(project_id.as_str()) else {
+                    return Err(format!(
+                        "Le projet Desktop local {project_id} n’existe pas dans la source vérifiée; synchronisation suspendue."
+                    ));
+                };
+                if title != project.title
+                    || draft_id
+                        .as_deref()
+                        .is_some_and(|draft| Some(draft) != project.draft_id.as_deref())
+                    || (draft_id.is_none() && project.draft_id.is_some() && !project.archived)
+                    || archived_at_ms.is_some() != project.archived
+                {
+                    return Err(format!(
+                        "Conflit d’identité métier Desktop pour {project_id}; aucune projection n’a été écrite."
+                    ));
+                }
+            }
+        }
+
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| {
+                format!("Impossible de réserver la projection du registre : {error}")
+            })?;
+        let mut existing_ids = std::collections::HashSet::new();
+        {
+            let mut statement = transaction
+                .prepare("SELECT project_id FROM project_registry")
+                .map_err(|error| {
+                    format!("Impossible de lire les identités déjà projetées : {error}")
+                })?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|error| {
+                    format!("Impossible de parcourir les identités déjà projetées : {error}")
+                })?;
+            for row in rows {
+                existing_ids.insert(
+                    row.map_err(|error| format!("Une identité projetée est illisible : {error}"))?,
+                );
+            }
+        }
+        for existing_id in &existing_ids {
+            if !expected.contains_key(existing_id.as_str()) {
+                return Err(format!(
+                    "Le registre canonique ne contient plus le projet Desktop {existing_id}; aucune suppression automatique n’est autorisée."
+                ));
+            }
+        }
+
+        let now = unix_time_ms();
+        let mut rows_inserted = 0;
+        let mut rows_updated = 0;
+        for project in projects {
+            let previous: Option<(String, String, Option<String>, i64, String, Option<String>, Option<String>)> = transaction.query_row(
+                "SELECT folder_id,title,draft_id,archived,link_status,observed_capcut_title,link_issue
+                 FROM project_registry WHERE project_id=?1",
+                [&project.project_id],
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)),
+            ).optional().map_err(|error| format!("Impossible de vérifier le projet projeté {} : {error}", project.project_id))?;
+            if let Some(previous) = previous {
+                if previous.0 != project.folder_id
+                    || previous.1 != project.title
+                    || previous.2 != project.draft_id
+                    || (previous.3 != 0) != project.archived
+                    || previous.4 != project.link_status
+                    || previous.5 != project.observed_capcut_title
+                    || previous.6 != project.link_issue
+                {
+                    rows_updated += 1;
+                }
+            } else {
+                rows_inserted += 1;
+            }
+            transaction.execute(
+                "INSERT INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,observed_capcut_title,link_issue,source_fingerprint,updated_at_ms)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+                 ON CONFLICT(folder_id) DO UPDATE SET project_id=excluded.project_id,title=excluded.title,draft_id=excluded.draft_id,archived=excluded.archived,link_status=excluded.link_status,observed_capcut_title=excluded.observed_capcut_title,link_issue=excluded.link_issue,source_fingerprint=excluded.source_fingerprint,updated_at_ms=excluded.updated_at_ms",
+                params![project.folder_id, project.project_id, project.title, project.draft_id, if project.archived { 1_i64 } else { 0_i64 }, project.link_status, project.observed_capcut_title, project.link_issue, source_fingerprint, now],
+            ).map_err(|error| format!("Impossible de projeter l’identité {} : {error}", project.project_id))?;
+        }
+
+        // Verify the complete identity projection while the write transaction
+        // is still open. A read performed after commit could report a failed
+        // sync even though SQLite had already persisted the rows.
+        let mut projected_ids = std::collections::HashSet::new();
+        {
+            let mut statement = transaction.prepare(
+                "SELECT folder_id,project_id,title,draft_id,archived,link_status,observed_capcut_title,link_issue,source_fingerprint
+                 FROM project_registry",
+            ).map_err(|error| format!("Impossible de vérifier la projection du registre : {error}"))?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, Option<String>>(6)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, String>(8)?,
+                    ))
+                })
+                .map_err(|error| {
+                    format!("Impossible de parcourir la projection du registre : {error}")
+                })?;
+            for row in rows {
+                let (
+                    folder_id,
+                    project_id,
+                    title,
+                    draft_id,
+                    archived,
+                    link_status,
+                    observed_capcut_title,
+                    link_issue,
+                    row_fingerprint,
+                ) =
+                    row.map_err(|error| format!("Une identité projetée est illisible : {error}"))?;
+                let Some(project) = expected.get(project_id.as_str()) else {
+                    return Err(format!(
+                        "La projection contient une identité inattendue {project_id}; aucune suppression automatique n’est autorisée."
+                    ));
+                };
+                if folder_id != project.folder_id
+                    || title != project.title
+                    || draft_id != project.draft_id
+                    || (archived != 0) != project.archived
+                    || link_status != project.link_status
+                    || observed_capcut_title != project.observed_capcut_title
+                    || link_issue != project.link_issue
+                    || row_fingerprint != source_fingerprint
+                {
+                    return Err(format!(
+                        "La vérification transactionnelle de la projection diverge pour {project_id}; aucune modification n’est validée."
+                    ));
+                }
+                projected_ids.insert(project_id);
+            }
+        }
+        if projected_ids.len() != projects.len()
+            || projects
+                .iter()
+                .any(|project| !projected_ids.contains(&project.project_id))
+        {
+            return Err("La vérification transactionnelle n’a pas retrouvé exactement toutes les identités demandées; aucune modification n’est validée.".to_owned());
+        }
+
+        let canonical_root_json = serde_json::to_string(&requested_root.display().to_string())
+            .map_err(|error| format!("Impossible de sérialiser la racine project/ : {error}"))?;
+        transaction.execute(
+            "INSERT INTO app_settings(setting_key,value_json,updated_at_ms)
+             VALUES('canonical_project_root',?1,?2)
+             ON CONFLICT(setting_key) DO UPDATE SET value_json=excluded.value_json,updated_at_ms=excluded.updated_at_ms",
+            params![canonical_root_json, unix_time_ms()],
+        ).map_err(|error| format!("Impossible d’inscrire la racine canonique vérifiée : {error}"))?;
+
+        let active_projects = projects.iter().filter(|project| !project.archived).count();
+        let archived_projects = projects.len() - active_projects;
+        let blocked_links = projects
+            .iter()
+            .filter(|project| project.link_status != "verified")
+            .count();
+        let receipt = ProjectRegistrySyncReceipt {
+            schema_version: 1,
+            source_fingerprint: source_fingerprint.to_owned(),
+            canonical_project_root: canonical_project_root.to_owned(),
+            checked_at_ms: now,
+            project_count: projects.len(),
+            active_projects,
+            archived_projects,
+            blocked_links,
+            rows_inserted,
+            rows_updated,
+            idempotent_replay: rows_inserted == 0 && rows_updated == 0,
+        };
+        let report_json = serde_json::to_string(&receipt).map_err(|error| {
+            format!("Impossible de sérialiser le reçu de synchronisation : {error}")
+        })?;
+        transaction.execute(
+            "INSERT INTO project_registry_sync_receipts(source_fingerprint,receipt_json,applied_at_ms) VALUES(?1,?2,?3)
+             ON CONFLICT(source_fingerprint) DO UPDATE SET receipt_json=excluded.receipt_json,applied_at_ms=excluded.applied_at_ms",
+            params![source_fingerprint, report_json, now],
+        ).map_err(|error| format!("Impossible d’enregistrer le reçu de synchronisation : {error}"))?;
+        transaction.commit().map_err(|error| {
+            format!("Impossible de valider la projection du registre : {error}")
+        })?;
+        Ok(receipt)
+    }
+
+    fn list_projects_by_archive_state(
+        &self,
+        archived: bool,
+    ) -> Result<Vec<NativeProjectSummary>, String> {
+        let archive_filter = if archived {
+            "p.archived_at_ms IS NOT NULL"
+        } else {
+            "p.archived_at_ms IS NULL"
+        };
+        let mut statement = self
+            .connection
+            .prepare(&format!(
                 "SELECT p.project_id,p.title,p.current_revision,p.source,l.draft_id,l.capcut_title
              FROM projects p LEFT JOIN capcut_links l ON l.project_id=p.project_id
-             WHERE p.archived_at_ms IS NULL ORDER BY p.updated_at_ms DESC,p.project_id",
-            )
+             WHERE {archive_filter} ORDER BY p.updated_at_ms DESC,p.project_id"
+            ))
             .map_err(|error| format!("Impossible de lire la bibliothèque native : {error}"))?;
         let rows = statement
             .query_map([], |row| {
@@ -2239,6 +2681,40 @@ impl Database {
             .transpose()
     }
 
+    pub fn setting_value(&self, key: &str) -> Result<Option<Value>, String> {
+        let value: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE setting_key=?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire le réglage structuré {key} : {error}"))?;
+        value
+            .map(|json| {
+                serde_json::from_str::<Value>(&json).map_err(|error| {
+                    format!("Le réglage structuré {key} contient un JSON invalide : {error}")
+                })
+            })
+            .transpose()
+    }
+
+    pub fn set_setting_value(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        let json = serde_json::to_string(value)
+            .map_err(|error| format!("Impossible de sérialiser le réglage {key} : {error}"))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+            .unwrap_or_default();
+        self.connection.execute(
+            "INSERT INTO app_settings(setting_key,value_json,updated_at_ms) VALUES(?1,?2,?3)
+             ON CONFLICT(setting_key) DO UPDATE SET value_json=excluded.value_json,updated_at_ms=excluded.updated_at_ms",
+            params![key, json, now],
+        ).map_err(|error| format!("Impossible d’enregistrer le réglage structuré {key} : {error}"))?;
+        Ok(())
+    }
+
     pub fn set_setting_text(&mut self, key: &str, value: &str) -> Result<(), String> {
         let json = serde_json::to_string(value)
             .map_err(|error| format!("Impossible de sérialiser le paramètre {key} : {error}"))?;
@@ -2402,6 +2878,63 @@ fn ensure_project_id_column(connection: &Connection) -> Result<(), String> {
             format!("Impossible d’ajouter l’identité projet aux plans locaux : {error}")
         })?;
     Ok(())
+}
+
+fn ensure_nullable_project_registry_draft_id(connection: &Connection) -> Result<(), String> {
+    let draft_required = {
+        let mut statement = connection
+            .prepare("PRAGMA table_info(project_registry)")
+            .map_err(|error| {
+                format!("Impossible de vérifier le schéma du registre projet : {error}")
+            })?;
+        let columns = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(3)? != 0))
+            })
+            .map_err(|error| {
+                format!("Impossible de lire le schéma du registre projet : {error}")
+            })?;
+        let mut draft_required = false;
+        for column in columns {
+            let (name, not_null) = column
+                .map_err(|error| format!("Colonne du registre projet illisible : {error}"))?;
+            if name == "draft_id" {
+                draft_required = not_null;
+                break;
+            }
+        }
+        draft_required
+    };
+    if !draft_required {
+        return Ok(());
+    }
+    connection
+        .execute_batch(
+            "BEGIN IMMEDIATE;
+             ALTER TABLE project_registry RENAME TO project_registry_required_draft;
+             CREATE TABLE project_registry (
+               folder_id TEXT PRIMARY KEY,
+               project_id TEXT NOT NULL UNIQUE,
+               title TEXT NOT NULL,
+               draft_id TEXT UNIQUE,
+               archived INTEGER NOT NULL CHECK (archived IN (0,1)),
+               link_status TEXT NOT NULL CHECK (link_status IN ('verified','blocked','missing','archived_unavailable')),
+               observed_capcut_title TEXT,
+               link_issue TEXT,
+               source_fingerprint TEXT NOT NULL,
+               updated_at_ms INTEGER NOT NULL
+             );
+             INSERT INTO project_registry(
+               folder_id,project_id,title,draft_id,archived,link_status,
+               observed_capcut_title,link_issue,source_fingerprint,updated_at_ms
+             )
+             SELECT folder_id,project_id,title,draft_id,archived,link_status,
+                    observed_capcut_title,link_issue,source_fingerprint,updated_at_ms
+             FROM project_registry_required_draft;
+             DROP TABLE project_registry_required_draft;
+             COMMIT;",
+        )
+        .map_err(|error| format!("Migration sûre du draftId archivé nullable échouée : {error}"))
 }
 
 fn validate_project_binding(

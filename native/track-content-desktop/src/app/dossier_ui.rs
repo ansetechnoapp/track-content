@@ -327,7 +327,7 @@ impl TrackContentApp {
         }
     }
 
-    fn open_dossier(&mut self, folder_id: &str) {
+    pub(super) fn open_dossier(&mut self, folder_id: &str) {
         self.load_dossier(folder_id, false);
     }
 

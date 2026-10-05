@@ -14,7 +14,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const TOOLS_URL: &str = "http://127.0.0.1:3100/tools?tool=reuse";
+const PROJECT_CREATION_URL: &str = "http://127.0.0.1:3100/tools?tool=reuse&createProject=1";
 const TOOLS_SESSION_URL: &str = "http://127.0.0.1:3100/api/desktop/session";
+#[cfg(windows)]
+const MAX_SESSION_AUTO_RESTARTS: u8 = 2;
+#[cfg(windows)]
+const CONNECTION_RECOVERY_DELAY: Duration = Duration::from_secs(45);
 const TOOLS_DOWNLOAD_EXTENSIONS: &[&str] = &[
     "aac", "avif", "csv", "flac", "gif", "jpeg", "jpg", "json", "m4a", "md", "mov", "mp3", "mp4",
     "ogg", "opus", "pdf", "png", "srt", "svg", "txt", "vtt", "wav", "webm", "webp", "zip",
@@ -78,6 +83,69 @@ fn append_session_log(path: &Path, message: &str) {
     }
 }
 
+#[cfg(windows)]
+fn append_session_diagnostic(path: &Path, diagnostic: &SessionDiagnostic) {
+    if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open(path) {
+        let _ = writeln!(log, "{}", diagnostic.log_line());
+    }
+}
+
+#[cfg(windows)]
+#[derive(Clone)]
+struct SessionDiagnostic {
+    code: &'static str,
+    stage: &'static str,
+    transient: bool,
+    message: String,
+}
+
+#[cfg(windows)]
+impl SessionDiagnostic {
+    fn summary(&self) -> String {
+        format!(
+            "{} · {} · reprise possible : {}",
+            self.code,
+            self.message,
+            if self.transient { "oui" } else { "non" }
+        )
+    }
+
+    fn log_line(&self) -> String {
+        let message = self.message.replace('\r', " ").replace('\n', " ");
+        format!(
+            "[diagnostic] {}",
+            serde_json::json!({
+                "code": self.code,
+                "stage": self.stage,
+                "transient": self.transient,
+                "message": message,
+            })
+        )
+    }
+}
+
+#[cfg(windows)]
+fn latest_session_diagnostic(log: &str) -> Option<(String, String)> {
+    log.lines().rev().find_map(|line| {
+        let json = line.strip_prefix("[diagnostic] ")?;
+        let value = serde_json::from_str::<serde_json::Value>(json).ok()?;
+        let mut code = value.get("code")?.as_str()?.to_owned();
+        let mut message = value.get("message")?.as_str()?.to_owned();
+        if let Some(details) = value.get("details") {
+            if let Some(cause_code) = details
+                .get("cause_code")
+                .and_then(serde_json::Value::as_str)
+            {
+                code = format!("{code} (cause {cause_code})");
+                if let Some(cause) = details.get("cause").and_then(serde_json::Value::as_str) {
+                    message = format!("{message} Cause : {cause}.");
+                }
+            }
+        }
+        Some((code, message))
+    })
+}
+
 pub fn tools_navigation_url(target: &str) -> Result<url::Url, String> {
     let parsed = url::Url::parse(target).map_err(|_| "URL Tools invalide.".to_owned())?;
     let correct_origin = parsed.scheme() == "http"
@@ -137,43 +205,223 @@ fn compatible_tools_session(value: &serde_json::Value) -> Result<(String, String
 }
 
 #[cfg(windows)]
-fn tools_session_payload_is_starting(value: &serde_json::Value) -> bool {
-    let fixed_contract_matches = value
+fn tools_session_payload_diagnostic(value: &serde_json::Value) -> SessionDiagnostic {
+    let diagnostic = |code, stage, transient, message: &'static str| SessionDiagnostic {
+        code,
+        stage,
+        transient,
+        message: message.to_owned(),
+    };
+    if !value.is_object() {
+        return diagnostic(
+            "SESSION_RESPONSE_INVALID",
+            "session-probe",
+            false,
+            "La réponse JSON de session n’est pas un objet.",
+        );
+    }
+    if value
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
-        == Some(1)
-        && value.get("service_id").and_then(serde_json::Value::as_str)
-            == Some("track-content-web-dev")
-        && value
+        != Some(1)
+        || value
             .get("protocol_version")
             .and_then(serde_json::Value::as_u64)
-            == Some(1)
-        && value.get("environment").and_then(serde_json::Value::as_str) == Some("development")
-        && value.get("tools_path").and_then(serde_json::Value::as_str) == Some("/tools")
-        && value
-            .pointer("/persistence/kind")
-            .and_then(serde_json::Value::as_str)
-            == Some("cloudflare-d1")
-        && value
-            .pointer("/persistence/mode")
-            .and_then(serde_json::Value::as_str)
-            == Some("local-development");
-    if !fixed_contract_matches {
-        return false;
+            != Some(1)
+    {
+        return diagnostic(
+            "SESSION_PROTOCOL_MISMATCH",
+            "session-probe",
+            false,
+            "La version du protocole de session est incompatible.",
+        );
     }
-    let persistence_ready = value
+    if value.get("service_id").and_then(serde_json::Value::as_str) != Some("track-content-web-dev")
+    {
+        return diagnostic(
+            "SESSION_SERVICE_MISMATCH",
+            "session-probe",
+            false,
+            "Le service local ne s’identifie pas comme Track Content.",
+        );
+    }
+    if value.get("environment").and_then(serde_json::Value::as_str) != Some("development") {
+        return diagnostic(
+            "SESSION_ENVIRONMENT_MISMATCH",
+            "session-probe",
+            false,
+            "Le service local n’est pas en environnement développement.",
+        );
+    }
+    if value.get("tools_path").and_then(serde_json::Value::as_str) != Some("/tools") {
+        return diagnostic(
+            "TOOLS_ROUTE_MISMATCH",
+            "session-probe",
+            false,
+            "La route /tools attendue est absente.",
+        );
+    }
+    if value
+        .pointer("/persistence/kind")
+        .and_then(serde_json::Value::as_str)
+        != Some("cloudflare-d1")
+    {
+        return diagnostic(
+            "D1_STORAGE_MISMATCH",
+            "d1-check",
+            false,
+            "Le stockage local annoncé n’est pas D1.",
+        );
+    }
+    if value
+        .pointer("/persistence/mode")
+        .and_then(serde_json::Value::as_str)
+        != Some("local-development")
+    {
+        return diagnostic(
+            "D1_MODE_MISMATCH",
+            "d1-check",
+            false,
+            "Le mode de persistance locale est incompatible.",
+        );
+    }
+    if value
         .pointer("/persistence/ready")
         .and_then(serde_json::Value::as_bool)
-        == Some(true);
-    let instance_ready = value
+        != Some(true)
+    {
+        return diagnostic(
+            "D1_NOT_READY",
+            "d1-check",
+            true,
+            "D1 locale en cours d’initialisation.",
+        );
+    }
+    if !value
         .get("instance_id")
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|instance| uuid::Uuid::parse_str(instance).is_ok());
-    let owner_ready = value
+        .is_some_and(|instance| uuid::Uuid::parse_str(instance).is_ok())
+    {
+        return diagnostic(
+            "SESSION_INSTANCE_NOT_READY",
+            "session-probe",
+            true,
+            "L’identifiant d’instance n’est pas encore prêt.",
+        );
+    }
+    if !value
         .get("owner_key")
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|owner| !owner.is_empty());
-    !(persistence_ready && instance_ready && owner_ready)
+        .is_some_and(|owner| !owner.is_empty())
+    {
+        return diagnostic(
+            "SESSION_OWNER_NOT_READY",
+            "session-probe",
+            true,
+            "Le propriétaire de session n’est pas encore prêt.",
+        );
+    }
+    diagnostic(
+        "SESSION_CONTRACT_MISMATCH",
+        "session-probe",
+        false,
+        "Le contrat de session Tools/D1 est incompatible.",
+    )
+}
+
+#[cfg(windows)]
+fn tools_session_http_diagnostic(status: u16, body: &str) -> SessionDiagnostic {
+    let payload = serde_json::from_str::<serde_json::Value>(body).ok();
+    let code = payload.as_ref().and_then(|value| {
+        (value
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64)
+            == Some(1))
+        .then(|| value.pointer("/error/code"))
+        .flatten()
+        .and_then(serde_json::Value::as_str)
+    });
+    let error_text = payload
+        .as_ref()
+        .and_then(|value| value.get("error"))
+        .and_then(serde_json::Value::as_str);
+    let failure = match code {
+        Some("SESSION_ENVIRONMENT_MISMATCH") => Some((
+            "SESSION_ENVIRONMENT_MISMATCH",
+            "session-probe",
+            false,
+            "La route Desktop refuse cette instance hors environnement local.",
+        )),
+        Some("SESSION_USER_UNAVAILABLE") => Some((
+            "SESSION_USER_UNAVAILABLE",
+            "session-probe",
+            false,
+            "L’utilisateur de la session locale n’a pas pu être confirmé.",
+        )),
+        Some("SESSION_AUTH_CHECK_FAILED") => Some((
+            "SESSION_AUTH_CHECK_FAILED",
+            "session-probe",
+            true,
+            "La vérification de la session utilisateur locale a échoué.",
+        )),
+        Some("D1_NOT_READY") => Some((
+            "D1_NOT_READY",
+            "d1-check",
+            true,
+            "D1 locale en cours d’initialisation.",
+        )),
+        Some("D1_UNAVAILABLE") => Some((
+            "D1_UNAVAILABLE",
+            "d1-check",
+            true,
+            "La base D1 locale n’est pas disponible dans cette instance.",
+        )),
+        Some("D1_INITIALIZATION_FAILED") => Some((
+            "D1_INITIALIZATION_FAILED",
+            "d1-check",
+            true,
+            "L’initialisation de la base D1 locale a échoué.",
+        )),
+        Some("D1_PROBE_FAILED") => Some((
+            "D1_PROBE_FAILED",
+            "d1-check",
+            true,
+            "La vérification de disponibilité de D1 a échoué.",
+        )),
+        _ if error_text == Some("La base D1 locale n’a pas confirmé sa disponibilité.") => {
+            Some((
+                "D1_NOT_READY",
+                "d1-check",
+                true,
+                "D1 locale en cours d’initialisation.",
+            ))
+        }
+        _ if error_text
+            == Some("Session Desktop disponible uniquement en développement local.") =>
+        {
+            Some((
+                "SESSION_ENVIRONMENT_MISMATCH",
+                "session-probe",
+                false,
+                "La route Desktop refuse cette instance hors environnement local.",
+            ))
+        }
+        _ => None,
+    };
+    if let Some((code, stage, transient, message)) = failure {
+        return SessionDiagnostic {
+            code,
+            stage,
+            transient,
+            message: format!("{message} (HTTP {status})."),
+        };
+    }
+    SessionDiagnostic {
+        code: "SESSION_HTTP_ERROR",
+        stage: "session-probe",
+        transient: status >= 500,
+        message: format!("Route de session indisponible (HTTP {status})."),
+    }
 }
 
 fn tools_download_name(suggested: &Path, downloads: &Path) -> Option<PathBuf> {
@@ -256,16 +504,18 @@ pub struct Workspace {
     session_log_refreshed_at: Option<Instant>,
     session_started_at: Option<Instant>,
     session_probe_status: Option<String>,
-    session_auto_restart_used: bool,
+    session_auto_restart_count: u8,
     session_log_visible: bool,
+    header_visible: bool,
 }
 
 #[cfg(windows)]
 enum BrowserEvent {
     Navigated(String),
     SessionReady(u64, String, String),
-    SessionProgress(u64, String),
-    SessionFailed(u64, String, bool),
+    SessionProgress(u64, SessionDiagnostic),
+    SessionRecoverySuggested(u64, SessionDiagnostic),
+    SessionFailed(u64, SessionDiagnostic, bool),
     NavigationBlocked(String),
     Popup(String),
     DownloadBlocked(String, String),
@@ -328,20 +578,77 @@ impl Default for Workspace {
             session_log_refreshed_at: None,
             session_started_at: None,
             session_probe_status: None,
-            session_auto_restart_used: false,
+            session_auto_restart_count: 0,
             session_log_visible: false,
+            header_visible: true,
         }
     }
 }
 
 #[cfg(windows)]
 impl Workspace {
+    /// Opens the shared project-creation assistant inside the Desktop Tools WebView.
+    /// The query flag is a fixed application route; no user text becomes script or shell input.
+    pub fn request_project_creation(&mut self) -> Result<(), String> {
+        let target = tools_navigation_url(PROJECT_CREATION_URL)?;
+        self.current_url = target.to_string();
+        self.document_load_finished = false;
+        self.lifecycle_recovery_available = false;
+        self.set_status(
+            StatusSeverity::Info,
+            "Ouverture de l’assistant commun de création de projet dans cette fenêtre…",
+        );
+        Ok(())
+    }
+
+    pub fn header_visible(&self) -> bool {
+        self.header_visible
+    }
+
+    pub fn toggle_header(&mut self) {
+        self.header_visible = !self.header_visible;
+    }
+
+    pub fn collapsed_header_alert(&self) -> Option<(egui::Color32, String)> {
+        if self.header_visible || self.status.is_empty() {
+            return None;
+        }
+        let color = match self.status_severity {
+            StatusSeverity::Warning => egui::Color32::from_rgb(245, 158, 11),
+            StatusSeverity::Error => egui::Color32::from_rgb(239, 68, 68),
+            StatusSeverity::Info | StatusSeverity::Success => return None,
+        };
+        Some((color, self.status.clone()))
+    }
+
     fn set_status(&mut self, severity: StatusSeverity, message: impl Into<String>) {
         self.status = message.into();
         self.status_severity = severity;
     }
 
+    fn request_session_auto_restart(&mut self) -> Result<u8, String> {
+        if self.session_auto_restart_count >= MAX_SESSION_AUTO_RESTARTS {
+            return Err("Le nombre maximal de relances automatiques est atteint.".to_owned());
+        }
+        let Some(control) = self.manager_control.as_mut() else {
+            return Err(
+                "Le canal de contrôle du superviseur local n’est plus disponible.".to_owned(),
+            );
+        };
+        control
+            .write_all(b"{\"schema_version\":1,\"command\":\"restart-app\"}\n")
+            .and_then(|()| control.flush())
+            .map_err(|error| {
+                format!("Impossible de demander une relance au superviseur : {error}")
+            })?;
+        self.session_auto_restart_count += 1;
+        Ok(self.session_auto_restart_count)
+    }
+
     fn refresh_session_log(&mut self, force: bool) {
+        if !force && !self.header_visible {
+            return;
+        }
         if !force
             && self
                 .session_log_refreshed_at
@@ -357,9 +664,14 @@ impl Workspace {
         };
         match read_log_tail(path, 128 * 1024) {
             Ok(tail) => {
-                if tail.contains("[app] relance démarrée") {
-                    self.session_auto_restart_used = true;
-                }
+                let logged_restarts = tail
+                    .lines()
+                    .filter(|line| line.contains("[app] relance ") && line.contains("/2 démarrée"))
+                    .count()
+                    .min(MAX_SESSION_AUTO_RESTARTS as usize)
+                    as u8;
+                self.session_auto_restart_count =
+                    self.session_auto_restart_count.max(logged_restarts);
                 self.session_log_tail = tail;
                 self.session_log_error = None;
             }
@@ -395,18 +707,19 @@ impl Workspace {
         ui: &mut egui::Ui,
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) -> Option<egui::Rect> {
-        self.refresh_session_log(self.session_log_visible);
+        self.refresh_session_log(self.header_visible && self.session_log_visible);
         let has_view = host.has_view(crate::webview_host::Surface::Tools);
-        egui::Frame::new()
-            .fill(egui::Color32::WHITE)
-            .stroke(egui::Stroke::new(
-                1.0,
-                egui::Color32::from_rgb(226, 232, 240),
-            ))
-            .corner_radius(egui::CornerRadius::same(9))
-            .inner_margin(egui::Margin::symmetric(10, 7))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
+        if self.header_visible {
+            egui::Frame::new()
+                .fill(egui::Color32::WHITE)
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    egui::Color32::from_rgb(226, 232, 240),
+                ))
+                .corner_radius(egui::CornerRadius::same(9))
+                .inner_margin(egui::Margin::symmetric(10, 7))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
                     if self.manager.is_some()
                         && self.session_probe_cancel.is_some()
                         && !self.session_ready
@@ -516,32 +829,38 @@ impl Workspace {
                         self.session_log_visible = !self.session_log_visible;
                         self.refresh_session_log(true);
                     }
+                    });
                 });
-            });
-        if self.manager.is_some() && self.session_probe_cancel.is_some() && !self.session_ready {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                let elapsed = self
-                    .session_started_at
-                    .map(elapsed_label)
-                    .unwrap_or_else(|| "00:00".to_owned());
-                let retry_state = if self.session_auto_restart_used {
-                    "relance unique tentée · 2 contrôles de 2 min 05 max"
-                } else {
-                    "1 relance possible · 2 contrôles de 2 min 05 max"
-                };
-                ui.strong("Démarrage et vérification de /tools + D1");
-                ui.label(format!("{elapsed} écoulées · {retry_state}"));
-            });
-            let latest = self
-                .session_log_tail
-                .lines()
-                .rev()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or("En attente de la première étape du superviseur…");
-            ui.small(format!("Dernière étape : {latest}"));
-            if let Some(probe_status) = &self.session_probe_status {
-                ui.small(format!("Contrôle de session : {probe_status}"));
+            if self.manager.is_some() && self.session_probe_cancel.is_some() && !self.session_ready
+            {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    let elapsed = self
+                        .session_started_at
+                        .map(elapsed_label)
+                        .unwrap_or_else(|| "00:00".to_owned());
+                    let restarts_remaining = MAX_SESSION_AUTO_RESTARTS
+                        .saturating_sub(self.session_auto_restart_count);
+                    let retry_state = if restarts_remaining == 1 {
+                        "1 relance automatique restante · 3 contrôles de 2 min 05 max".to_owned()
+                    } else {
+                        format!(
+                            "{restarts_remaining} relances automatiques restantes · 3 contrôles de 2 min 05 max"
+                        )
+                    };
+                    ui.strong("Démarrage et vérification de /tools + D1");
+                    ui.label(format!("{elapsed} écoulées · {retry_state}"));
+                });
+                let latest = self
+                    .session_log_tail
+                    .lines()
+                    .rev()
+                    .find(|line| !line.trim().is_empty())
+                    .unwrap_or("En attente de la première étape du superviseur…");
+                ui.small(format!("Dernière étape : {latest}"));
+                if let Some(probe_status) = &self.session_probe_status {
+                    ui.small(format!("Contrôle de session : {probe_status}"));
+                }
             }
         }
         let mut cancel_recovery = false;
@@ -605,121 +924,123 @@ impl Workspace {
                 self.set_status(StatusSeverity::Error, "La vue /tools a disparu avant la reprise; utilise « Ouvrir /tools » après vérification de la session.");
             }
         }
-        if !self.status.is_empty() {
-            ui.add_space(5.0);
-            let (fill, border, ink, label) = match self.status_severity {
-                StatusSeverity::Info => (
-                    egui::Color32::from_rgb(239, 246, 255),
-                    egui::Color32::from_rgb(191, 219, 254),
-                    egui::Color32::from_rgb(30, 64, 110),
-                    "INFO",
-                ),
-                StatusSeverity::Success => (
-                    egui::Color32::from_rgb(240, 253, 244),
-                    egui::Color32::from_rgb(187, 247, 208),
-                    egui::Color32::from_rgb(22, 101, 52),
-                    "RÉUSSI",
-                ),
-                StatusSeverity::Warning => (
-                    egui::Color32::from_rgb(255, 251, 235),
-                    egui::Color32::from_rgb(253, 230, 138),
-                    egui::Color32::from_rgb(146, 64, 14),
-                    "À VÉRIFIER",
-                ),
-                StatusSeverity::Error => (
-                    egui::Color32::from_rgb(254, 242, 242),
-                    egui::Color32::from_rgb(254, 202, 202),
-                    egui::Color32::from_rgb(153, 27, 27),
-                    "ERREUR",
-                ),
-            };
-            egui::Frame::new()
-                .fill(fill)
-                .stroke(egui::Stroke::new(1.0, border))
-                .corner_radius(egui::CornerRadius::same(7))
-                .inner_margin(egui::Margin::symmetric(10, 7))
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(label).size(10.5).strong().color(ink));
-                        ui.separator();
-                        ui.label(egui::RichText::new(&self.status).size(12.0).color(ink));
-                    });
-                });
-        }
-        if self.session_log_visible {
-            let log_path = self.session_log_path.clone();
-            let log_tail = self.session_log_tail.clone();
-            let log_error = self.session_log_error.clone();
-            let mut force_refresh = false;
-            let mut open_log = false;
-            let mut copy_path = false;
-            let mut copy_log = false;
-            let log_scroll_max_height = (ui.available_height() - 280.0).clamp(0.0, 220.0);
-            ui.add_space(5.0);
-            egui::Frame::new()
-                .fill(egui::Color32::WHITE)
-                .stroke(egui::Stroke::new(
-                    1.0,
-                    egui::Color32::from_rgb(203, 213, 225),
-                ))
-                .corner_radius(egui::CornerRadius::same(8))
-                .inner_margin(egui::Margin::same(9))
-                .show(ui, |ui| {
-                    ui.strong("Journal du démarrage /tools");
-                    if let Some(path) = &log_path {
+        if self.header_visible {
+            if !self.status.is_empty() {
+                ui.add_space(5.0);
+                let (fill, border, ink, label) = match self.status_severity {
+                    StatusSeverity::Info => (
+                        egui::Color32::from_rgb(239, 246, 255),
+                        egui::Color32::from_rgb(191, 219, 254),
+                        egui::Color32::from_rgb(30, 64, 110),
+                        "INFO",
+                    ),
+                    StatusSeverity::Success => (
+                        egui::Color32::from_rgb(240, 253, 244),
+                        egui::Color32::from_rgb(187, 247, 208),
+                        egui::Color32::from_rgb(22, 101, 52),
+                        "RÉUSSI",
+                    ),
+                    StatusSeverity::Warning => (
+                        egui::Color32::from_rgb(255, 251, 235),
+                        egui::Color32::from_rgb(253, 230, 138),
+                        egui::Color32::from_rgb(146, 64, 14),
+                        "À VÉRIFIER",
+                    ),
+                    StatusSeverity::Error => (
+                        egui::Color32::from_rgb(254, 242, 242),
+                        egui::Color32::from_rgb(254, 202, 202),
+                        egui::Color32::from_rgb(153, 27, 27),
+                        "ERREUR",
+                    ),
+                };
+                egui::Frame::new()
+                    .fill(fill)
+                    .stroke(egui::Stroke::new(1.0, border))
+                    .corner_radius(egui::CornerRadius::same(7))
+                    .inner_margin(egui::Margin::symmetric(10, 7))
+                    .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.weak(path.display().to_string());
-                            if ui.small_button("Copier le chemin").clicked() {
-                                copy_path = true;
-                            }
-                            if ui.small_button("Ouvrir dans le Bloc-notes").clicked() {
-                                open_log = true;
-                            }
+                            ui.label(egui::RichText::new(label).size(10.5).strong().color(ink));
+                            ui.separator();
+                            ui.label(egui::RichText::new(&self.status).size(12.0).color(ink));
                         });
-                    } else {
-                        ui.weak("Aucun journal de démarrage n’a été créé dans cette fenêtre.");
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button("Actualiser").clicked() {
-                            force_refresh = true;
-                        }
-                        if !log_tail.is_empty() && ui.button("Copier le journal affiché").clicked()
-                        {
-                            copy_log = true;
-                        }
                     });
-                    if let Some(error) = &log_error {
-                        ui.colored_label(egui::Color32::from_rgb(153, 27, 27), error);
-                    }
-                    if log_scroll_max_height > 0.0 {
-                        egui::ScrollArea::vertical()
-                            .stick_to_bottom(true)
-                            .max_height(log_scroll_max_height)
-                            .show(ui, |ui| {
-                                if log_tail.is_empty() && log_error.is_none() {
-                                    ui.weak("Le superviseur n’a encore écrit aucune ligne.");
-                                } else if !log_tail.is_empty() {
-                                    ui.monospace(&log_tail);
+            }
+            if self.session_log_visible {
+                let log_path = self.session_log_path.clone();
+                let log_tail = self.session_log_tail.clone();
+                let log_error = self.session_log_error.clone();
+                let mut force_refresh = false;
+                let mut open_log = false;
+                let mut copy_path = false;
+                let mut copy_log = false;
+                let log_scroll_max_height = (ui.available_height() - 280.0).clamp(0.0, 220.0);
+                ui.add_space(5.0);
+                egui::Frame::new()
+                    .fill(egui::Color32::WHITE)
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        egui::Color32::from_rgb(203, 213, 225),
+                    ))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::same(9))
+                    .show(ui, |ui| {
+                        ui.strong("Journal du démarrage /tools");
+                        if let Some(path) = &log_path {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.weak(path.display().to_string());
+                                if ui.small_button("Copier le chemin").clicked() {
+                                    copy_path = true;
+                                }
+                                if ui.small_button("Ouvrir dans le Bloc-notes").clicked() {
+                                    open_log = true;
                                 }
                             });
-                    } else {
-                        ui.weak("Agrandis la fenêtre pour afficher les lignes du journal.");
-                    }
-                });
-            if force_refresh {
-                self.refresh_session_log(true);
-            }
-            if copy_path {
-                if let Some(path) = &self.session_log_path {
-                    ui.ctx().copy_text(path.display().to_string());
+                        } else {
+                            ui.weak("Aucun journal de démarrage n’a été créé dans cette fenêtre.");
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("Actualiser").clicked() {
+                                force_refresh = true;
+                            }
+                            if !log_tail.is_empty()
+                                && ui.button("Copier le journal affiché").clicked()
+                            {
+                                copy_log = true;
+                            }
+                        });
+                        if let Some(error) = &log_error {
+                            ui.colored_label(egui::Color32::from_rgb(153, 27, 27), error);
+                        }
+                        if log_scroll_max_height > 0.0 {
+                            egui::ScrollArea::vertical()
+                                .stick_to_bottom(true)
+                                .max_height(log_scroll_max_height)
+                                .show(ui, |ui| {
+                                    if log_tail.is_empty() && log_error.is_none() {
+                                        ui.weak("Le superviseur n’a encore écrit aucune ligne.");
+                                    } else if !log_tail.is_empty() {
+                                        ui.monospace(&log_tail);
+                                    }
+                                });
+                        } else {
+                            ui.weak("Agrandis la fenêtre pour afficher les lignes du journal.");
+                        }
+                    });
+                if force_refresh {
+                    self.refresh_session_log(true);
                 }
-            }
-            if copy_log {
-                ui.ctx().copy_text(self.session_log_tail.clone());
-            }
-            if open_log {
-                if let Some(path) = &self.session_log_path {
-                    match Command::new("notepad.exe").arg(path).spawn() {
+                if copy_path {
+                    if let Some(path) = &self.session_log_path {
+                        ui.ctx().copy_text(path.display().to_string());
+                    }
+                }
+                if copy_log {
+                    ui.ctx().copy_text(self.session_log_tail.clone());
+                }
+                if open_log {
+                    if let Some(path) = &self.session_log_path {
+                        match Command::new("notepad.exe").arg(path).spawn() {
                         Ok(_) => self.set_status(
                             StatusSeverity::Info,
                             "Journal de cette tâche ouvert dans le Bloc-notes; la fenêtre intégrée reste actualisée en direct.",
@@ -729,11 +1050,11 @@ impl Workspace {
                             format!("Impossible d’ouvrir le journal dans le Bloc-notes : {error}"),
                         ),
                     }
+                    }
                 }
             }
-        }
-        if self.owner_key.is_some() || self.last_download.is_some() {
-            ui.collapsing("Détails de session et de fichiers", |ui| {
+            if self.owner_key.is_some() || self.last_download.is_some() {
+                ui.collapsing("Détails de session et de fichiers", |ui| {
                 ui.weak("La session Outils utilise un profil intégré distinct des sessions Chrome/Edge.");
                 if let Some(owner) = &self.owner_key {
                     ui.small(format!("Session locale vérifiée · propriétaire D1 : {owner}"));
@@ -747,9 +1068,10 @@ impl Workspace {
                     });
                 }
             });
-        }
+            }
 
-        ui.add_space(9.0);
+            ui.add_space(9.0);
+        }
         let full = ui.available_size_before_wrap();
         let response = ui.allocate_response(full, egui::Sense::hover());
         if !has_view {
@@ -954,7 +1276,9 @@ impl Workspace {
     }
 
     pub fn needs_polling(&self) -> bool {
-        self.manager.is_some() || self.pending_lifecycle.is_some() || self.session_log_visible
+        self.manager.is_some()
+            || self.pending_lifecycle.is_some()
+            || (self.header_visible && self.session_log_visible)
     }
 
     fn start_session(&mut self) -> Result<(), String> {
@@ -973,7 +1297,6 @@ impl Workspace {
             self.session_probe_status =
                 Some("Attente de la réponse /api/desktop/session…".to_owned());
             self.session_started_at = Some(Instant::now());
-            self.session_auto_restart_used = false;
             if let Some(path) = self.session_log_path.as_ref() {
                 if let Ok(mut log) = std::fs::OpenOptions::new()
                     .create(true)
@@ -998,7 +1321,7 @@ impl Workspace {
         } else {
             PathBuf::from("node")
         };
-        let local_app_data = std::env::var_os("LOCALAPPDATA")
+        let local_app_data = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| {
                 "LOCALAPPDATA absent : le journal de session ne peut pas être créé.".to_owned()
@@ -1066,7 +1389,7 @@ impl Workspace {
         self.session_ready = false;
         self.session_started_at = Some(Instant::now());
         self.session_probe_status = Some("Attente de la réponse /api/desktop/session…".to_owned());
-        self.session_auto_restart_used = false;
+        self.session_auto_restart_count = 0;
         self.session_instance_id = None;
         self.owner_key = None;
         self.document_load_finished = false;
@@ -1085,6 +1408,7 @@ impl Workspace {
     fn start_session_probe(&mut self) -> Result<(), String> {
         self.session_probe_generation = self.session_probe_generation.wrapping_add(1);
         let generation = self.session_probe_generation;
+        let watch_post_restart_connection = self.session_auto_restart_count == 1;
         self.session_probe_status = Some("Attente de la réponse /api/desktop/session…".to_owned());
         let cancelled = Arc::new(AtomicBool::new(false));
         self.session_probe_cancel = Some(cancelled.clone());
@@ -1099,13 +1423,25 @@ impl Workspace {
                 {
                     Ok(client) => client,
                     Err(error) => {
-                        let _ = tx.send(BrowserEvent::SessionFailed(generation, format!("Client HTTP indisponible : {error}"), false));
+                        let _ = tx.send(BrowserEvent::SessionFailed(generation, SessionDiagnostic {
+                            code: "HTTP_CLIENT_INIT_FAILED",
+                            stage: "session-probe",
+                            transient: false,
+                            message: format!("Client HTTP indisponible : {error}"),
+                        }, false));
                         return;
                     }
                 };
                 let deadline = Instant::now() + Duration::from_secs(125);
-                let mut last_cause = "le serveur /tools n’a pas encore répondu".to_owned();
+                let mut last_diagnostic = SessionDiagnostic {
+                    code: "SESSION_PROBE_PENDING",
+                    stage: "session-probe",
+                    transient: true,
+                    message: "Le serveur /tools n’a pas encore répondu.".to_owned(),
+                };
                 let mut reported_cause = None;
+                let mut connection_failure_since = None;
+                let mut recovery_suggested = false;
                 while Instant::now() < deadline && !cancelled.load(Ordering::Relaxed) {
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     if remaining.is_zero() {
@@ -1117,17 +1453,24 @@ impl Workspace {
                         .send()
                     {
                         Ok(response) if response.status().is_success() => {
+                            connection_failure_since = None;
                             match response.json::<serde_json::Value>() {
                                 Ok(payload) => match compatible_tools_session(&payload) {
                                     Ok((instance, owner)) => {
                                         let _ = tx.send(BrowserEvent::SessionReady(generation, instance, owner));
                                         return;
                                     }
-                                    Err(error) if tools_session_payload_is_starting(&payload) => {
-                                        last_cause = error.chars().take(400).collect();
-                                        if reported_cause.as_deref() != Some(last_cause.as_str()) {
-                                            reported_cause = Some(last_cause.clone());
-                                            let _ = tx.send(BrowserEvent::SessionProgress(generation, last_cause.clone()));
+                                    Err(_) => {
+                                        let diagnostic = tools_session_payload_diagnostic(&payload);
+                                        if !diagnostic.transient {
+                                            let _ = tx.send(BrowserEvent::SessionFailed(generation, diagnostic, false));
+                                            return;
+                                        }
+                                        let signature = format!("{}:{}", diagnostic.code, diagnostic.message);
+                                        last_diagnostic = diagnostic;
+                                        if reported_cause.as_deref() != Some(signature.as_str()) {
+                                            reported_cause = Some(signature);
+                                            let _ = tx.send(BrowserEvent::SessionProgress(generation, last_diagnostic.clone()));
                                         }
                                         std::thread::sleep(
                                             deadline
@@ -1135,28 +1478,32 @@ impl Workspace {
                                                 .min(Duration::from_millis(600)),
                                         );
                                     }
-                                    Err(error) => {
-                                        let _ = tx.send(BrowserEvent::SessionFailed(generation, error, false));
-                                        return;
-                                    }
                                 },
                                 Err(error) => {
-                                    let _ = tx.send(BrowserEvent::SessionFailed(generation, format!("Réponse de session illisible : {error}"), false));
+                                    let _ = tx.send(BrowserEvent::SessionFailed(generation, SessionDiagnostic {
+                                        code: "SESSION_RESPONSE_INVALID",
+                                        stage: "session-probe",
+                                        transient: false,
+                                        message: format!("Réponse JSON de session illisible : {error}"),
+                                    }, false));
                                     return;
                                 }
                             }
                         }
                         Ok(response) => {
+                            connection_failure_since = None;
                             let status = response.status();
                             let detail = response.text().unwrap_or_default();
-                            let message = serde_json::from_str::<serde_json::Value>(&detail)
-                                .ok()
-                                .and_then(|value| value.get("error").and_then(serde_json::Value::as_str).map(str::to_owned))
-                                .unwrap_or_else(|| format!("HTTP {status}"));
-                            last_cause = message.chars().take(400).collect();
-                            if reported_cause.as_deref() != Some(last_cause.as_str()) {
-                                reported_cause = Some(last_cause.clone());
-                                let _ = tx.send(BrowserEvent::SessionProgress(generation, last_cause.clone()));
+                            let diagnostic = tools_session_http_diagnostic(status.as_u16(), &detail);
+                            if !diagnostic.transient {
+                                let _ = tx.send(BrowserEvent::SessionFailed(generation, diagnostic, false));
+                                return;
+                            }
+                            let signature = format!("{}:{}", diagnostic.code, diagnostic.message);
+                            last_diagnostic = diagnostic;
+                            if reported_cause.as_deref() != Some(signature.as_str()) {
+                                reported_cause = Some(signature);
+                                let _ = tx.send(BrowserEvent::SessionProgress(generation, last_diagnostic.clone()));
                             }
                             std::thread::sleep(
                                 deadline
@@ -1165,10 +1512,45 @@ impl Workspace {
                             );
                         }
                         Err(error) => {
-                            last_cause = format!("connexion locale : {error}").chars().take(400).collect();
-                            if reported_cause.as_deref() != Some(last_cause.as_str()) {
-                                reported_cause = Some(last_cause.clone());
-                                let _ = tx.send(BrowserEvent::SessionProgress(generation, last_cause.clone()));
+                            if error.is_connect() || error.is_timeout() {
+                                let failed_since =
+                                    connection_failure_since.get_or_insert_with(Instant::now);
+                                if watch_post_restart_connection
+                                    && !recovery_suggested
+                                    && failed_since.elapsed() >= CONNECTION_RECOVERY_DELAY
+                                {
+                                    recovery_suggested = true;
+                                    let _ = tx.send(BrowserEvent::SessionRecoverySuggested(generation, SessionDiagnostic {
+                                        code: "LOOPBACK_CONNECTION_PERSISTENT",
+                                        stage: "session-recovery",
+                                        transient: true,
+                                        message: "Les erreurs de connexion locale persistent depuis 45 secondes après la première relance.".to_owned(),
+                                    }));
+                                }
+                            } else {
+                                connection_failure_since = None;
+                            }
+                            let diagnostic = SessionDiagnostic {
+                                code: if error.is_timeout() { "LOOPBACK_REQUEST_TIMEOUT" } else if error.is_connect() { "LOOPBACK_CONNECTION_ERROR" } else { "SESSION_REQUEST_ERROR" },
+                                stage: "session-probe",
+                                transient: error.is_timeout() || error.is_connect(),
+                                message: if error.is_timeout() {
+                                    "La requête vers 127.0.0.1:3100 a dépassé son délai.".to_owned()
+                                } else if error.is_connect() {
+                                    "Échec de connexion au serveur local 127.0.0.1:3100.".to_owned()
+                                } else {
+                                    format!("Échec de la requête de session locale : {error}")
+                                },
+                            };
+                            if !diagnostic.transient {
+                                let _ = tx.send(BrowserEvent::SessionFailed(generation, diagnostic, false));
+                                return;
+                            }
+                            let signature = format!("{}:{}", diagnostic.code, diagnostic.message);
+                            last_diagnostic = diagnostic;
+                            if reported_cause.as_deref() != Some(signature.as_str()) {
+                                reported_cause = Some(signature);
+                                let _ = tx.send(BrowserEvent::SessionProgress(generation, last_diagnostic.clone()));
                             }
                             std::thread::sleep(
                                 deadline
@@ -1179,11 +1561,12 @@ impl Workspace {
                     }
                 }
                 if !cancelled.load(Ordering::Relaxed) {
-                    let _ = tx.send(BrowserEvent::SessionFailed(
-                        generation,
-                        format!("Le serveur local n’a pas confirmé /tools et D1 après 125 secondes. Dernière cause reçue : {last_cause}."),
-                        true,
-                    ));
+                    let _ = tx.send(BrowserEvent::SessionFailed(generation, SessionDiagnostic {
+                        code: "SESSION_STARTUP_TIMEOUT",
+                        stage: "session-probe",
+                        transient: true,
+                        message: format!("Le serveur local n’a pas confirmé /tools et D1 après 125 secondes. Dernière cause : {} — {}.", last_diagnostic.code, last_diagnostic.message),
+                    }, true));
                 }
             })
             .map_err(|error| {
@@ -1214,13 +1597,29 @@ impl Workspace {
             self.session_ready = false;
             self.session_started_at = None;
             self.session_probe_status = None;
+            self.refresh_session_log(true);
+            let prior_diagnostic = latest_session_diagnostic(&self.session_log_tail)
+                .filter(|(code, _)| code != "SUPERVISOR_EXIT");
+            let supervisor_diagnostic = SessionDiagnostic {
+                code: "SUPERVISOR_EXIT",
+                stage: "supervisor",
+                transient: false,
+                message: format!("Le superviseur local s’est arrêté ({result})."),
+            };
+            if let Some(path) = self.session_log_path.as_deref() {
+                append_session_diagnostic(path, &supervisor_diagnostic);
+            }
+            self.refresh_session_log(true);
             let log = self
                 .session_log_path
                 .as_ref()
                 .map(|path| path.display().to_string());
+            let cause = prior_diagnostic.map_or_else(String::new, |(code, message)| {
+                format!(" Cause détectée : {code} — {message}.")
+            });
             self.set_status(StatusSeverity::Error, match log {
-                Some(path) => format!("Le superviseur local s’est arrêté ({result}). Journal de cette tâche : {path}"),
-                None => format!("Le superviseur local s’est arrêté ({result}); aucun chemin de journal n’est disponible."),
+                Some(path) => format!("SUPERVISOR_EXIT · Le superviseur local s’est arrêté ({result}).{cause} Journal de cette tâche : {path}"),
+                None => format!("SUPERVISOR_EXIT · Le superviseur local s’est arrêté ({result}).{cause} Aucun chemin de journal n’est disponible."),
             });
         }
     }
@@ -1255,7 +1654,7 @@ impl Workspace {
                         self.open_requested = true;
                     }
                 }
-                BrowserEvent::SessionProgress(generation, message) => {
+                BrowserEvent::SessionProgress(generation, diagnostic) => {
                     if !session_probe_event_is_current(
                         generation,
                         self.session_probe_generation,
@@ -1263,13 +1662,58 @@ impl Workspace {
                     ) {
                         continue;
                     }
-                    self.session_probe_status = Some(message.clone());
+                    self.session_probe_status = Some(diagnostic.summary());
                     if let Some(path) = self.session_log_path.as_deref() {
-                        append_session_log(path, &message);
+                        append_session_diagnostic(path, &diagnostic);
                         self.refresh_session_log(true);
                     }
                 }
-                BrowserEvent::SessionFailed(generation, error, timed_out) => {
+                BrowserEvent::SessionRecoverySuggested(generation, diagnostic) => {
+                    if !session_probe_event_is_current(
+                        generation,
+                        self.session_probe_generation,
+                        self.session_probe_cancel.is_some(),
+                    ) {
+                        continue;
+                    }
+                    if self.session_auto_restart_count >= MAX_SESSION_AUTO_RESTARTS {
+                        continue;
+                    }
+                    match self.request_session_auto_restart() {
+                        Ok(attempt) => {
+                            let reason = diagnostic.summary();
+                            let message = format!(
+                                "{reason} Demande de relance automatique {attempt}/{MAX_SESSION_AUTO_RESTARTS}."
+                            );
+                            if let Some(path) = self.session_log_path.as_deref() {
+                                append_session_diagnostic(path, &diagnostic);
+                                append_session_log(path, &format!("[recovery] {message}"));
+                            }
+                            if let Some(cancel) = self.session_probe_cancel.take() {
+                                cancel.store(true, Ordering::Relaxed);
+                            }
+                            self.set_status(StatusSeverity::Warning, format!(
+                                "{reason} Le superviseur tente la relance {attempt}/{MAX_SESSION_AUTO_RESTARTS} du serveur possédé par cette tâche."
+                            ));
+                            if let Err(probe_error) = self.start_session_probe() {
+                                self.session_started_at = None;
+                                self.set_status(StatusSeverity::Error, probe_error);
+                            }
+                            self.refresh_session_log(true);
+                        }
+                        Err(error) => {
+                            let message =
+                                format!("{} Relance impossible : {error}", diagnostic.summary());
+                            self.session_probe_status = Some(message.clone());
+                            if let Some(path) = self.session_log_path.as_deref() {
+                                append_session_diagnostic(path, &diagnostic);
+                                append_session_log(path, &format!("[recovery] {message}"));
+                            }
+                            self.refresh_session_log(true);
+                        }
+                    }
+                }
+                BrowserEvent::SessionFailed(generation, diagnostic, timed_out) => {
                     if !session_probe_event_is_current(
                         generation,
                         self.session_probe_generation,
@@ -1282,17 +1726,15 @@ impl Workspace {
                     }
                     self.session_ready = false;
                     self.session_probe_status = None;
-                    if timed_out && !self.session_auto_restart_used {
-                        let restart = self.manager_control.as_mut().map(|control| {
-                            control
-                                .write_all(b"{\"schema_version\":1,\"command\":\"restart-app\"}\n")
-                                .and_then(|()| control.flush())
-                        });
-                        if matches!(restart, Some(Ok(()))) {
-                            self.session_auto_restart_used = true;
+                    if let Some(path) = self.session_log_path.as_deref() {
+                        append_session_diagnostic(path, &diagnostic);
+                        self.refresh_session_log(true);
+                    }
+                    if timed_out && self.session_auto_restart_count < MAX_SESSION_AUTO_RESTARTS {
+                        if let Ok(attempt) = self.request_session_auto_restart() {
                             self.set_status(
                                 StatusSeverity::Warning,
-                                "Le contrôle a dépassé 2 min 05. Le superviseur tente une seule relance du serveur qu’il a lancé; les services déjà actifs restent intacts. Le journal montre la progression.",
+                                format!("{} Le superviseur tente la relance automatique {attempt}/{MAX_SESSION_AUTO_RESTARTS} du serveur lancé par cette tâche; les services déjà actifs restent intacts. Le journal montre la progression.", diagnostic.summary()),
                             );
                             if let Err(probe_error) = self.start_session_probe() {
                                 self.session_started_at = None;
@@ -1304,12 +1746,16 @@ impl Workspace {
                     }
                     self.session_started_at = None;
                     self.refresh_session_log(true);
-                    let message = self
-                        .session_log_path
-                        .as_ref()
-                        .map_or(error.clone(), |path| {
-                            format!("{error} Journal de cette tâche : {}", path.display())
-                        });
+                    let message = self.session_log_path.as_ref().map_or_else(
+                        || diagnostic.summary(),
+                        |path| {
+                            format!(
+                                "{} Journal de cette tâche : {}",
+                                diagnostic.summary(),
+                                path.display()
+                            )
+                        },
+                    );
                     self.set_status(StatusSeverity::Error, message);
                 }
                 BrowserEvent::NavigationBlocked(url) => {
@@ -1556,7 +2002,7 @@ impl Workspace {
             self.current_url.as_str()
         };
         let initial_url = tools_navigation_url(restore_url)?;
-        let local_app_data = std::env::var_os("LOCALAPPDATA")
+        let local_app_data = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| {
                 "LOCALAPPDATA absent : le profil Tools ne peut pas être créé.".to_owned()
@@ -1723,7 +2169,7 @@ fn desktop_source_root() -> Result<PathBuf, String> {
 #[cfg(windows)]
 fn tools_download_directory() -> Option<PathBuf> {
     Some(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        PathBuf::from(crate::desktop_data::local_root_os()?)
             .join("TrackContent")
             .join("Desktop")
             .join("tools-downloads"),
@@ -1746,20 +2192,48 @@ fn safe_url_label(value: &str) -> String {
 }
 
 #[cfg(not(windows))]
-#[derive(Default)]
-pub struct Workspace;
+pub struct Workspace {
+    header_visible: bool,
+}
+
+#[cfg(not(windows))]
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            header_visible: true,
+        }
+    }
+}
 
 #[cfg(not(windows))]
 impl Workspace {
+    pub fn request_project_creation(&mut self) -> Result<(), String> {
+        Err("La création de projet intégrée est disponible sur la version Windows de Desktop.".to_owned())
+    }
+
+    pub fn header_visible(&self) -> bool {
+        self.header_visible
+    }
+
+    pub fn toggle_header(&mut self) {
+        self.header_visible = !self.header_visible;
+    }
+
+    pub fn collapsed_header_alert(&self) -> Option<(egui::Color32, String)> {
+        None
+    }
+
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
         _host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) -> Option<egui::Rect> {
-        ui.heading("Outils web");
-        ui.centered_and_justified(|ui| {
-            ui.label("La vue intégrée WebView2 est disponible sur la cible Windows.");
-        });
+        if self.header_visible {
+            ui.heading("Outils web");
+            ui.centered_and_justified(|ui| {
+                ui.label("La vue intégrée WebView2 est disponible sur la cible Windows.");
+            });
+        }
         None
     }
 

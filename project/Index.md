@@ -4,7 +4,7 @@ Registre local des dossiers et de leur correspondance avec Track Content Studio 
 
 Le classement par type de contenu est une **vue calculée** de ce registre : l'autorité du type est le champ `Type de contenu` du projet Studio, recopié dans chaque `Info.md`. Aucun dossier-projet n'est déplacé, renommé ou regroupé physiquement selon son type; les dossiers restent des identifiants numériques immuables à la racine. Les paragraphes qui suivent sont rédigés à la main ; tout le reste de la page est généré par `tools/project-dossier-manager.mjs`.
 
-## État du registre — 2026-09-27
+## État du registre — 2026-10-05
 
 | Mesure | Résultat observé |
 |---|---:|
@@ -27,9 +27,9 @@ Les tables « Dossiers locaux », « Répertoire par type », « Projets Studio 
 | Dossier | Titre de production | Type de contenu | `projectId` Studio | `draftId` CapCut | État |
 |---|---|---|---|---|---|
 | [00000001](./00000001/Info.md) | `0911` | Non classé | `projet-9c0ae5ab-eac6-471d-81e9-21118276d66e` | `37142454-396E-4d38-960E-1AC0D24A69F8` | Studio ↔ CapCut vérifiée; attribution du dossier faite selon la convention de migration |
-| [00000002](./00000002/Info.md) | `2` | Transformation avant / après | `projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952` | `DED06DD1-9616-4ac0-AB0B-E3DDF4A78D84` | Studio ↔ CapCut vérifiée; attribution du dossier faite selon la convention de migration |
-| [00000003](./00000003/Info.md) | `Maison dans la forêt` | Transformation avant / après | `projet-5c3f3d60-6c94-4061-af22-78567e96cd5c` | `7900113B-A39C-40E1-9791-198FD3D29032` | Studio ↔ CapCut vérifiée; brouillon CapCut vide créé localement, puis projet Studio enregistré par le flux API local pris en charge |
-| [00000004](./00000004/Info.md) | `Formation Codex — prise en main en 1 minute` | Tutoriel | `projet-d68a16ea-7372-4d4e-aaef-eb17a6561668` | `FB9D2FFD-4FD3-48BF-8838-41C894F49AEA` | Studio ↔ CapCut vérifiée; création locale par script |
+| [00000002](./00000002/Info.md) | `La discipline bat la motivation` | Transformation avant / après | `projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952` | `DED06DD1-9616-4ac0-AB0B-E3DDF4A78D84` | Studio ↔ CapCut vérifiée au titre exact; identifiants conservés, attribution du dossier faite selon la convention de migration |
+| [00000003](./00000003/Info.md) | `Maison dans la forêt` | Transformation avant / après | `projet-5c3f3d60-6c94-4061-af22-78567e96cd5c` | `7900113B-A39C-40E1-9791-198FD3D29032` | titre exact corrigé sur demande explicite; projectId/draftId conservés, inventaire CapCut et Studio/D1 concordants. Les pistes et médias sont inchangés. |
+| [00000004](./00000004/Info.md) | `Formation Codex — prise en main en 1 minute` | Tutoriel | `projet-d68a16ea-7372-4d4e-aaef-eb17a6561668` | `FB9D2FFD-4FD3-48BF-8838-41C894F49AEA` | Studio archivé/D1 confirme l’archivage; le brouillon CapCut est absent de l’inventaire local au 2026-10-04. Identité conservée, aucun brouillon de remplacement créé; remplacement en attente d’une décision explicite. |
 | [00000005](./00000005/Info.md) | `0925` | Vidéo explainer avec illustrations et animations synchronisées au discours | `projet-2152ed50-75a9-479e-91f4-1517190770c9` | `AC58AB6D-0E56-48b5-AF45-E4E7A58BF8CD` | Studio ↔ CapCut vérifiée; brouillon CapCut exact préexistant réutilisé |
 | [00000006](./00000006/Info.md) | `0927` | Réaction documentée | `projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d` | `4BAA8E76-A93B-438a-9657-D2B1F4A18A4A` | Studio ↔ CapCut vérifiée; brouillon CapCut exact préexistant réutilisé |
 | [00000007](./00000007/Info.md) | `Le buffet du raton laveur` | Non classé | `projet-ca9c7ef9-bc08-4380-8806-57d02259d6b6` | `B9F6C8CE-CD4E-4660-96E1-27EC142AA80F` | Studio ↔ CapCut vérifiée; création locale par script |
@@ -53,8 +53,8 @@ Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n�
 | `0911` | `projet-9c0ae5ab-eac6-471d-81e9-21118276d66e` | `37142454-396E-4d38-960E-1AC0D24A69F8` | Actif |
 | `0925` | `projet-2152ed50-75a9-479e-91f4-1517190770c9` | `AC58AB6D-0E56-48b5-AF45-E4E7A58BF8CD` | Actif |
 | `0927` | `projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d` | `4BAA8E76-A93B-438a-9657-D2B1F4A18A4A` | Actif |
-| `2` | `projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952` | `DED06DD1-9616-4ac0-AB0B-E3DDF4A78D84` | Actif |
 | `Formation Codex — prise en main en 1 minute` | `projet-d68a16ea-7372-4d4e-aaef-eb17a6561668` | `FB9D2FFD-4FD3-48BF-8838-41C894F49AEA` | Archivé |
+| `La discipline bat la motivation` | `projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952` | `DED06DD1-9616-4ac0-AB0B-E3DDF4A78D84` | Actif |
 | `Le buffet du raton laveur` | `projet-ca9c7ef9-bc08-4380-8806-57d02259d6b6` | `B9F6C8CE-CD4E-4660-96E1-27EC142AA80F` | Actif |
 | `Maison dans la forêt` | `projet-5c3f3d60-6c94-4061-af22-78567e96cd5c` | `7900113B-A39C-40E1-9791-198FD3D29032` | Actif |
 

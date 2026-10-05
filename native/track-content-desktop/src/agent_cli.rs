@@ -2,10 +2,9 @@ use crate::catalog;
 use crate::domain::{ExecutorKind, RecipeManifest, RunPlan};
 use crate::{
     planner,
-    storage::{ArtifactRecord, Database, OperationRecord},
+    storage::{ArtifactRecord, Database, OperationRecord, ProjectRegistryProjection},
     worker,
 };
-use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -13,6 +12,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_SUBMISSION_BYTES: u64 = 2 * 1024 * 1024;
@@ -149,19 +151,6 @@ struct CapcutCutPreviewRequest {
     track_index: Option<usize>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NativeProjectCreateRequest {
-    schema_version: u32,
-    project_id: String,
-    title: String,
-    draft_id: String,
-    capcut_title: String,
-    capcut_path: String,
-    approval_id: String,
-    project: Value,
-}
-
 /// Closed native command surface for local agents. No command accepts a shell string.
 pub fn run(args: &[String]) -> Result<(), String> {
     let (compact, command_args) = match args.first().map(String::as_str) {
@@ -183,6 +172,22 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         }
         [command, action, module_id] if command == "agent" && action == "capabilities" => {
             print_agent_capabilities(Some(module_id))
+        }
+        [command, action, title] if command == "projects" && action == "preview-create" => {
+            print_json(&crate::project_coordinator::run(title, true)?)
+        }
+        [command, action, title, confirm] if command == "projects" && action == "create" && confirm == "--confirm" => {
+            print_json(&crate::project_coordinator::run(title, false)?)
+        }
+        [command, action] if command == "projects" && action == "sync" => {
+            print_json(&run_project_registry_sync()?)
+        }
+        [command, action, request_path] if command == "projects" && action == "sync-apply" => {
+            let request: crate::project_registry_sync::ProjectionRequest = serde_json::from_slice(
+                &fs::read(request_path).map_err(|error| format!("Reçu de projection illisible : {error}"))?,
+            )
+            .map_err(|error| format!("Reçu de projection invalide : {error}"))?;
+            print_json(&crate::project_registry_sync::apply_request(request)?)
         }
         [command, action] if command == "projects" && action == "list" => {
             list_native_projects(0, 25)
@@ -377,21 +382,35 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, action, folder_id] if command == "dossiers" && action == "show" => {
             show_native_dossier(folder_id)
         }
+        [command, action, source_path]
+            if command == "dossiers" && action == "import-preview" =>
+        {
+            preview_native_dossier_import(source_path)
+        }
+        [command, action, source_path, fingerprint, confirmation]
+            if command == "dossiers"
+                && action == "import-apply"
+                && confirmation == "--confirm" =>
+        {
+            apply_native_dossier_import(source_path, fingerprint)
+        }
+        [command, action, ..]
+            if command == "dossiers" && action == "import-apply" =>
+        {
+            Err("Import refusé : utilise dossiers import-apply <project-root> <source-fingerprint> --confirm après avoir vérifié l’aperçu.".to_owned())
+        }
         [command, action, project_id] if command == "dossiers" && action == "preview-create" => {
             preview_native_dossier_create(project_id)
         }
-        [command, action, title, project_id]
+        [command, action, ..]
             if command == "dossiers" && action == "project-preview" =>
         {
-            preview_native_project_create(title, project_id, None)
+            Err("Utilise projects preview-create <title> pour prévisualiser la création par le coordinateur canonique partagé.".to_owned())
         }
-        [command, action, title, project_id, draft_id]
-            if command == "dossiers" && action == "project-preview" =>
+        [command, action, ..]
+            if command == "dossiers" && action == "project-create" =>
         {
-            preview_native_project_create(title, project_id, Some(draft_id))
-        }
-        [command, action, request_path] if command == "dossiers" && action == "project-create" => {
-            create_native_project(request_path)
+            Err("Utilise projects preview-create <title>, puis projects create <title> --confirm pour créer le projet par le coordinateur canonique partagé.".to_owned())
         }
         [command, action] if command == "scripts" && action == "list" => list_agent_scripts(),
         [command, action, project_id] if command == "scripts" && action == "history" => {
@@ -1244,7 +1263,7 @@ fn preview_capcut_cut(request_path: &str) -> Result<(), String> {
         {
             return Err("Le reçu d’aperçu ne correspond plus au projet, au brouillon et au raccord demandés.".to_owned());
         }
-        let local_app_data = std::env::var_os("LOCALAPPDATA")
+        let local_app_data = crate::desktop_data::local_root_os()
             .map(std::path::PathBuf::from)
             .ok_or_else(|| {
                 "LOCALAPPDATA est absent; les aperçus CapCut ne peuvent pas être enregistrés."
@@ -1732,28 +1751,21 @@ fn access_native_artifact(
     print_json(&response)
 }
 
-fn native_project_json(project: &crate::storage::NativeProjectSummary) -> Value {
-    json!({
-        "project_id": project.project_id,
-        "title": project.title,
-        "revision": project.current_revision,
-        "source": project.source,
-        "capcut_link": match (&project.draft_id, &project.capcut_title) {
-            (Some(draft_id), Some(capcut_title)) => json!({
-                "draft_id": draft_id,
-                "title": capcut_title,
-                "exact_title_match": capcut_title == &project.title,
-            }),
-            _ => Value::Null,
-        }
-    })
-}
-
 fn list_native_projects(offset: usize, limit: usize) -> Result<(), String> {
     if !(1..=100).contains(&limit) {
         return Err("projects list limit doit être compris entre 1 et 100.".to_owned());
     }
-    let projects = Database::open()?.list_projects()?;
+    let synchronization = registry_read_synchronization();
+    let database = Database::open()?;
+    let business_projects = database
+        .list_projects()?
+        .into_iter()
+        .chain(database.list_archived_projects()?)
+        .map(|project| project.project_id)
+        .collect::<std::collections::HashSet<_>>();
+    let mut projects = read_canonical_registry(&database)?;
+    if synchronization["verified"] == false { for project in &mut projects { project.link_status = "unverified".to_owned(); } }
+    projects.sort_by(|left, right| left.folder_id.cmp(&right.folder_id));
     let total = projects.len();
     let page = projects.iter().skip(offset).take(limit).collect::<Vec<_>>();
     let next_offset = offset
@@ -1761,49 +1773,78 @@ fn list_native_projects(offset: usize, limit: usize) -> Result<(), String> {
         .filter(|next_offset| *next_offset < total);
     print_json(&json!({
         "schema_version": 1,
-        "projects": page.iter().map(|project| native_project_json(project)).collect::<Vec<_>>(),
+        "synchronization": synchronization,
+        "projects": page.iter().map(|project| registry_project_json(project, business_projects.contains(&project.project_id))).collect::<Vec<_>>(),
         "offset": offset,
         "limit": limit,
         "total": total,
+        "active": projects.iter().filter(|project| !project.archived).count(),
+        "archived": projects.iter().filter(|project| project.archived).count(),
         "next_offset": next_offset,
     }))
 }
 
 fn show_native_project(project_id: &str) -> Result<(), String> {
+    let synchronization = registry_read_synchronization();
     let database = Database::open()?;
-    let project = database
-        .list_projects()?
+    let mut project = read_canonical_registry(&database)?
         .into_iter()
         .find(|project| project.project_id == project_id)
-        .ok_or_else(|| format!("Le projet natif {project_id} n’existe pas ou est archivé."))?;
-    let (operation_count, artifact_count) = database.project_result_counts(project_id)?;
-    let recent_runs = database
-        .recent_project_runs(project_id, 5)?
+        .ok_or_else(|| {
+            format!(
+                "Le projectId {project_id} n’existe pas dans le registre canonique synchronisé."
+            )
+        })?;
+    if synchronization["verified"] == false { project.link_status = "unverified".to_owned(); }
+    let business_project = database
+        .list_projects()?
         .into_iter()
-        .map(|run| {
-            json!({
-                "run_id": run.run_id,
-                "recipe_id": run.recipe_id,
-                "recipe_version": run.recipe_version,
-                "status": run.status,
-                "created_at_ms": run.created_at_ms,
+        .chain(database.list_archived_projects()?)
+        .find(|native| native.project_id == project_id);
+    let (counts, recent_runs) = if business_project.is_some() {
+        let (operation_count, artifact_count) = database.project_result_counts(project_id)?;
+        let recent_runs = database
+            .recent_project_runs(project_id, 5)?
+            .into_iter()
+            .map(|run| {
+                json!({
+                    "run_id": run.run_id,
+                    "recipe_id": run.recipe_id,
+                    "recipe_version": run.recipe_version,
+                    "status": run.status,
+                    "created_at_ms": run.created_at_ms,
+                })
             })
-        })
-        .collect::<Vec<_>>();
+            .collect::<Vec<_>>();
+        (
+            json!({"operations": operation_count, "artifacts": artifact_count}),
+            json!(recent_runs),
+        )
+    } else {
+        (Value::Null, json!([]))
+    };
     print_json(&json!({
         "schema_version": 1,
-        "project": native_project_json(&project),
-        "counts": {
-            "operations": operation_count,
-            "artifacts": artifact_count,
-        },
+        "synchronization": synchronization,
+        "project": registry_project_json(&project, business_project.is_some()),
+        "native_business_data": if business_project.is_some() { json!({"available": true}) } else { json!({"available": false, "reason": "Les identités sont synchronisées; les révisions et historiques métier ne sont pas importés automatiquement."}) },
+        "counts": counts,
         "recent_runs": recent_runs,
     }))
 }
 
 fn print_agent_context(project_id: Option<&String>) -> Result<(), String> {
+    let synchronization = registry_read_synchronization();
     let database = Database::open()?;
-    let projects = database.list_projects()?;
+    let business_ids = database
+        .list_projects()?
+        .into_iter()
+        .chain(database.list_archived_projects()?)
+        .map(|project| project.project_id)
+        .collect::<std::collections::HashSet<_>>();
+    let mut projects = read_canonical_registry(&database)?;
+    if synchronization["verified"] == false { for project in &mut projects { project.link_status = "unverified".to_owned(); } }
+    projects.sort_by(|left, right| left.folder_id.cmp(&right.folder_id));
     let modules = crate::tool_catalog::MODULES
         .iter()
         .map(|module| {
@@ -1820,51 +1861,61 @@ fn print_agent_context(project_id: Option<&String>) -> Result<(), String> {
             projects
                 .iter()
                 .find(|project| project.project_id == project_id.as_str())
-                .ok_or_else(|| {
-                    format!("Le projet natif {project_id} n’existe pas ou est archivé.")
-                })?,
+                .ok_or_else(|| format!("Le projectId {project_id} n’existe pas dans le registre canonique synchronisé."))?,
         ),
         None => None,
     };
     let project_context = if let Some(project) = selected_project {
-        let (operation_count, artifact_count) =
-            database.project_result_counts(&project.project_id)?;
-        let recent_runs = database
-            .recent_project_runs(&project.project_id, 5)?
-            .into_iter()
-            .map(|run| {
-                json!({
-                    "run_id": run.run_id,
-                    "recipe_id": run.recipe_id,
-                    "recipe_version": run.recipe_version,
-                    "status": run.status,
-                    "created_at_ms": run.created_at_ms,
+        let business_available = business_ids.contains(&project.project_id);
+        let (counts, recent_runs) = if business_available {
+            let (operation_count, artifact_count) =
+                database.project_result_counts(&project.project_id)?;
+            let recent_runs = database
+                .recent_project_runs(&project.project_id, 5)?
+                .into_iter()
+                .map(|run| {
+                    json!({
+                        "run_id": run.run_id,
+                        "recipe_id": run.recipe_id,
+                        "recipe_version": run.recipe_version,
+                        "status": run.status,
+                        "created_at_ms": run.created_at_ms,
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
+                .collect::<Vec<_>>();
+            (
+                json!({"operations": operation_count, "artifacts": artifact_count}),
+                json!(recent_runs),
+            )
+        } else {
+            (Value::Null, json!([]))
+        };
         json!({
-            "selection": native_project_json(project),
-            "counts": {
-                "operations": operation_count,
-                "artifacts": artifact_count,
-            },
+            "selection": registry_project_json(project, business_available),
+            "native_business_data": if business_available { json!({"available": true}) } else { json!({"available": false, "reason": "Les identités sont synchronisées; les révisions et historiques métier ne sont pas importés automatiquement."}) },
+            "counts": counts,
             "recent_runs": recent_runs,
         })
     } else {
         let project_page = projects
             .iter()
             .take(25)
-            .map(native_project_json)
+            .map(|project| {
+                registry_project_json(project, business_ids.contains(&project.project_id))
+            })
             .collect::<Vec<_>>();
         json!({
             "projects": project_page,
             "project_count": projects.len(),
+            "active_project_count": projects.iter().filter(|project| !project.archived).count(),
+            "archived_project_count": projects.iter().filter(|project| project.archived).count(),
             "projects_next_offset": (projects.len() > 25).then_some(25),
         })
     };
     print_json(&json!({
         "schema_version": 1,
         "protocol": "track-content-agent-cli.v1",
+        "synchronization": synchronization,
         "product": "Track Content Desktop",
         "application_version": env!("CARGO_PKG_VERSION"),
         "selection_policy": "Pass an explicit project_id to every project-scoped action; GUI selection is never inferred.",
@@ -1873,7 +1924,7 @@ fn print_agent_context(project_id: Option<&String>) -> Result<(), String> {
         "modules": modules,
         "discovery": {
             "module_details": "tool <module-id>",
-            "projects": "projects list <offset> <limit>; projects show <project-id>",
+            "projects": "projects list <offset> <limit>; projects show <project-id>; projects preview-create <title>; projects create <title> --confirm",
             "operations": "operations page <project-id> <offset> <limit>; operations show <project-id> <operation-id>",
             "artifacts": "artifacts page <project-id> <offset> <limit>; artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]; artifacts export <project-id> <artifact-id> <absolute-destination>",
             "recipes": "recipes",
@@ -1889,6 +1940,102 @@ fn print_agent_context(project_id: Option<&String>) -> Result<(), String> {
             }
         }
     }))
+}
+
+fn registry_project_json(
+    project: &ProjectRegistryProjection,
+    native_business_available: bool,
+) -> Value {
+    json!({
+        "folder_id": project.folder_id,
+        "project_id": project.project_id,
+        "title": project.title,
+        "draft_id": project.draft_id,
+        "archived": project.archived,
+        "link_status": project.link_status,
+        "capcut_title": project.observed_capcut_title,
+        "link_issue": project.link_issue,
+        "source": "project_registry",
+        "native_business_available": native_business_available,
+    })
+}
+
+fn read_canonical_registry(database: &Database) -> Result<Vec<ProjectRegistryProjection>, String> {
+    let mut cached = database.list_project_registry(false)?;
+    cached.extend(database.list_project_registry(true)?);
+    crate::project_registry_sync::read_canonical_projects(&cached)
+}
+
+fn registry_read_synchronization() -> Value {
+    match run_project_registry_sync() {
+        Ok(_) => json!({"verified": true, "error": null, "data_dir": crate::desktop_data::root().ok()}),
+        Err(error) => json!({"verified": false, "error": error, "data_dir": crate::desktop_data::root().ok()}),
+    }
+}
+
+fn run_project_registry_sync() -> Result<Value, String> {
+    let bridge = crate::script_bridge::ScriptBridge::start()?;
+    let started = bridge.request(
+        "project.registry-sync.run",
+        "run",
+        json!({"script_id": "project.registry-sync", "project_id": "desktop-global"}),
+    )?;
+    let run_id = started
+        .get("runId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Le synchroniseur n’a pas retourné son identifiant d’exécution.".to_owned())?
+        .to_owned();
+    for _ in 0..1440 {
+        let run = bridge.request(
+            "project.registry-sync.status",
+            "status",
+            json!({"project_id": "desktop-global", "run_id": run_id}),
+        )?;
+        match run
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+        {
+            "completed" => {
+                let output = run
+                    .get("logs")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .find(|entry| entry.get("stream").and_then(Value::as_str) == Some("stdout"))
+                    .and_then(|entry| entry.get("message"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "La synchronisation est terminée sans reçu JSON.".to_owned())?;
+                return serde_json::from_str(output.trim()).map_err(|error| {
+                    format!("Le reçu de synchronisation est illisible : {error}")
+                });
+            }
+            "failed" | "cancelled" => {
+                let summary = run
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("La synchronisation automatique a échoué.");
+                let detail = run
+                    .get("logs")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .find(|entry| entry.get("stream").and_then(Value::as_str) == Some("stderr"))
+                    .and_then(|entry| entry.get("message"))
+                    .and_then(Value::as_str);
+                return Err(match detail {
+                    Some(detail) if !detail.is_empty() && !summary.contains(detail) => {
+                        format!("{summary} Détail : {detail}")
+                    }
+                    _ => summary.to_owned(),
+                });
+            }
+            _ => thread::sleep(Duration::from_millis(250)),
+        }
+    }
+    Err("La synchronisation automatique n’a pas terminé dans les six minutes; le registre local reste consultable.".to_owned())
 }
 
 fn print_agent_capabilities(module_id: Option<&str>) -> Result<(), String> {
@@ -2118,6 +2265,7 @@ fn save_media_catalog(path: &str) -> Result<(), String> {
 }
 
 fn list_native_dossiers() -> Result<(), String> {
+    run_project_registry_sync()?;
     let rows = crate::dossiers::DossierStore::discover()?.list()?;
     let projects = rows
         .iter()
@@ -2133,6 +2281,7 @@ fn list_native_dossiers() -> Result<(), String> {
 }
 
 fn show_native_dossier(folder_id: &str) -> Result<(), String> {
+    run_project_registry_sync()?;
     let view = crate::dossiers::DossierStore::discover()?.load(folder_id)?;
     let prompts = view
         .prompt_files
@@ -2201,295 +2350,135 @@ fn preview_native_dossier_create(project_id: &str) -> Result<(), String> {
     }))
 }
 
-fn preview_native_project_create(
-    title: &str,
-    project_id: &str,
-    draft_id: Option<&str>,
-) -> Result<(), String> {
-    if title.trim().is_empty() || title != title.trim() || title.chars().count() > 120 {
-        return Err(
-            "Le titre exact doit contenir de 1 à 120 caractères, sans espace au début ni à la fin."
-                .to_owned(),
-        );
-    }
-    let database = Database::open()?;
-    if project_id
-        != format!(
-            "desktop-{}",
-            &format!("{:x}", Sha256::digest(title.as_bytes()))[..32]
-        )
-    {
-        return Err("Le projectId de création ne correspond pas au titre exact.".to_owned());
-    }
-    if let Some(draft_id) = draft_id {
-        let linked_project: Option<String> = database
-            .connection
-            .query_row(
-                "SELECT project_id FROM capcut_links WHERE draft_id=?1",
-                [draft_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|error| {
-                format!("Impossible de vérifier l’unicité du brouillon CapCut : {error}")
-            })?;
-        if let Some(owner) = linked_project {
-            if owner != project_id {
-                return Err(format!(
-                    "Le brouillon CapCut {draft_id} est déjà lié au projet {owner}."
-                ));
-            }
-        }
-    }
-    let existing: Option<(String, String, i64, Option<String>, Option<String>, Option<i64>)> = database.connection.query_row(
-        "SELECT p.title,p.source,p.current_revision,l.draft_id,l.capcut_title,p.archived_at_ms
-         FROM projects p LEFT JOIN capcut_links l ON l.project_id=p.project_id WHERE p.project_id=?1",
-        [project_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
-    ).optional().map_err(|error| format!("Impossible de vérifier le projet à reprendre : {error}"))?;
-    if let Some((saved_title, source, revision, draft_id, capcut_title, archived_at)) = existing {
-        if saved_title != title
-            || source != "native"
-            || archived_at.is_some()
-            || draft_id.as_deref().is_none_or(str::is_empty)
-            || capcut_title.as_deref() != Some(title)
-        {
-            return Err("Un projectId de reprise existe, mais son titre, son état ou sa liaison CapCut diffère.".to_owned());
-        }
-        let project = crate::storage::NativeProjectSummary {
-            project_id: project_id.to_owned(),
-            title: saved_title,
-            current_revision: revision,
-            source,
-            draft_id,
-            capcut_title,
-        };
-        let store = crate::dossiers::DossierStore::discover()?;
-        let folder_id = store.find_project_dossier(&project)?;
-        print_json(
-            &json!({"schema_version":1,"format":"track-content-project-create-preview-v1","ready":true,
-            "mode":if folder_id.is_some(){"already-complete"}else{"resume-dossier"},"project":{"project_id":project.project_id,"title":project.title,
-                "draft_id":project.draft_id,"capcut_title":project.capcut_title,"current_revision":project.current_revision,"source":project.source},
-            "folder_id":folder_id,"approval_required_in_desktop":folder_id.is_none()}),
-        )?;
-        return Ok(());
-    }
-    let duplicate_title: Option<String> = database
-        .connection
-        .query_row(
-            "SELECT project_id FROM projects WHERE title=?1 LIMIT 1",
-            [title],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|error| {
-            format!("Impossible de vérifier les titres de projets existants : {error}")
-        })?;
-    if let Some(owner) = duplicate_title {
-        return Err(format!(
-            "Le titre exact existe déjà dans le projet {owner}; vérifie son identité avant une nouvelle création."
-        ));
-    }
+fn preview_native_dossier_import(source_path: &str) -> Result<(), String> {
+    let source = resolve_dossier_import_source_path(source_path)?;
     let store = crate::dossiers::DossierStore::discover()?;
-    let next = store.preview_next_project_folder(title)?;
-    print_json(
-        &json!({"schema_version":1,"format":"track-content-project-create-preview-v1","ready":true,
-        "mode":"create-project-and-capcut","title":title,"project_id":project_id,"next_folder":next.folder_id,
-        "dossier_count":next.existing_dossier_count,"registry_fingerprint":next.registry_fingerprint,
-        "index_fingerprint":next.index_fingerprint,"native_index_exists":next.native_index_exists,"approval_required_in_desktop":true}),
-    )
+    let preview = run_dossier_import_with_progress("preview", move |control| {
+        store.preview_import_controlled(&source, &control)
+    })?;
+    let apply_args = json!([
+        "dossiers",
+        "import-apply",
+        preview.source_path.clone(),
+        preview.source_fingerprint.clone(),
+        "--confirm"
+    ]);
+    print_json(&json!({
+        "schema_version": 1,
+        "format": "track-content-dossier-import-preview-v1",
+        "preview": {
+            "source_path": preview.source_path,
+            "source_fingerprint": preview.source_fingerprint,
+            "project_count": preview.project_count,
+            "file_count": preview.file_count,
+            "artifact_count": preview.artifact_count,
+            "legacy_artifact_count": preview.legacy_artifact_count,
+            "legacy_execution_count": preview.legacy_execution_count,
+            "unlinked_history_count": preview.unlinked_history_count,
+            "bytes": preview.bytes,
+            "new_projects": preview.new_projects,
+            "divergent_projects": preview.divergent_projects,
+            "already_imported": preview.already_imported,
+        },
+        "confirmation_required": true,
+        "apply_args": apply_args,
+        "source_read_only": true,
+    }))
 }
 
-fn create_native_project(request_path: &str) -> Result<(), String> {
-    let path = Path::new(request_path);
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|error| format!("Impossible de vérifier la demande de création : {error}"))?;
-    if !metadata.is_file() || metadata.file_type().is_symlink() {
-        return Err("La demande de création doit être un fichier régulier.".to_owned());
+fn apply_native_dossier_import(source_path: &str, fingerprint: &str) -> Result<(), String> {
+    if fingerprint.len() != 64 || !fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Empreinte source invalide : indique les 64 caractères hexadécimaux retournés par import-preview.".to_owned());
     }
-    if metadata.len() > MAX_REQUEST_BYTES {
-        return Err("La demande de création dépasse 1 Mio.".to_owned());
-    }
-    let bytes = fs::read(path)
-        .map_err(|error| format!("Impossible de lire la demande de création : {error}"))?;
-    let request: NativeProjectCreateRequest = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("Demande de création JSON invalide : {error}"))?;
-    if request.schema_version != 1 {
-        return Err("schema_version doit être égal à 1.".to_owned());
-    }
-    let approval_id = std::env::var("TRACK_AGENT_DESKTOP_APPROVAL_ID").unwrap_or_default();
-    let approved_script_id =
-        std::env::var("TRACK_AGENT_DESKTOP_APPROVED_SCRIPT_ID").unwrap_or_default();
-    let active_script_id = std::env::var("TRACK_AGENT_SCRIPT_ID").unwrap_or_default();
-    let approved_project_id =
-        std::env::var("TRACK_AGENT_DESKTOP_APPROVED_PROJECT_ID").unwrap_or_default();
-    let run_id = std::env::var("TRACK_AGENT_SCRIPT_RUN_ID").unwrap_or_default();
-    let active_run_project_id = std::env::var("TRACK_AGENT_SCRIPT_PROJECT_ID").unwrap_or_default();
-    if approval_id.is_empty()
-        || approval_id != request.approval_id
-        || approved_script_id != "desktop.project-dossier-create"
-        || active_script_id != approved_script_id
-        || approved_project_id.is_empty()
-        || approved_project_id != active_run_project_id
-        || run_id.is_empty()
-    {
-        return Err("Création refusée : l’approbation récente doit provenir de l’action projet.dossier-create dans Track Content Desktop.".to_owned());
-    }
-    if request.project_id
-        != format!(
-            "desktop-{}",
-            &format!("{:x}", Sha256::digest(request.title.as_bytes()))[..32]
-        )
-    {
-        return Err(
-            "Le projectId ne correspond pas à l’identité déterministe de cette création."
-                .to_owned(),
-        );
-    }
-    verify_native_capcut_draft(&request.capcut_path, &request.draft_id, &request.title)?;
-    let mut database = Database::open()?;
-    let project = database.create_native_project_with_capcut(
-        &request.project_id,
-        &request.title,
-        &request.draft_id,
-        &request.capcut_title,
-        &request.project,
-        &request.capcut_path,
-        &approval_id,
-    )?;
+    let source = resolve_dossier_import_source_path(source_path)?;
+    let expected_fingerprint = fingerprint.to_owned();
     let store = crate::dossiers::DossierStore::discover()?;
-    let existing_folder = store.find_project_dossier(&project)?;
-    let folder_report = match existing_folder {
-        Some(folder_id) => json!({"folder_id":folder_id,"resumed":true}),
-        None => {
-            let result = store.preview_project_dossier(&project).and_then(|preview| {
-                store.create_project_dossier(
-                    &project,
-                    &preview.folder_id,
-                    &preview.registry_fingerprint,
-                )
-            });
-            match result {
-                Ok(report) => {
-                    json!({"folder_id":report.folder_id,"index_path":report.index_path,"operation_id":report.operation_id,"resumed":false})
-                }
-                Err(error) => {
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis() as i64)
-                        .unwrap_or_default();
-                    let failure = OperationRecord {
-                        operation_id: format!("project-create-folder-{}", request.project_id),
-                        project_id: request.project_id.clone(),
-                        draft_id: Some(request.draft_id.clone()),
-                        tool_id: "dossiers".to_owned(),
-                        status: "failed".to_owned(),
-                        settings: json!({"action":"create-project-folder","schema_version":1}),
-                        inputs: json!({"title":request.title,"projectId":request.project_id}),
-                        outputs: json!({}),
-                        error: Some(error.clone()),
-                        created_at_ms: now,
-                        started_at_ms: Some(now),
-                        completed_at_ms: Some(now),
-                        duration_ms: Some(0),
-                    };
-                    database.save_operation_record(&failure).map_err(|save_error| format!("{error}; en plus, le statut d’échec n’a pas pu être journalisé : {save_error}"))?;
-                    return Err(format!(
-                        "Le projet et sa liaison sont enregistrés, mais le dossier n’a pas pu être finalisé : {error}. Relance la même action pour reprendre sans créer un second brouillon."
-                    ));
-                }
-            }
-        }
-    };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default();
-    let folder_operation = OperationRecord {
-        operation_id: format!("project-create-folder-{}", request.project_id),
-        project_id: request.project_id.clone(),
-        draft_id: Some(request.draft_id.clone()),
-        tool_id: "dossiers".to_owned(),
-        status: "completed".to_owned(),
-        settings: json!({"action":"create-project-folder","schema_version":1}),
-        inputs: json!({"title":request.title,"projectId":request.project_id}),
-        outputs: json!({"folder":folder_report,"human_approved_in_gui":true,"approvalId":approval_id}),
-        error: None,
-        created_at_ms: now,
-        started_at_ms: Some(now),
-        completed_at_ms: Some(now),
-        duration_ms: Some(0),
-    };
-    database.save_operation_record(&folder_operation)?;
-    print_json(
-        &json!({"schema_version":1,"format":"track-content-project-create-result-v1","project":{
-        "project_id":project.project_id,"title":project.title,"draft_id":project.draft_id,"capcut_title":project.capcut_title,
-        "current_revision":project.current_revision,"source":project.source,
-    },"folder":folder_report,"resumable":false}),
-    )
+    let report = run_dossier_import_with_progress("apply", move |control| {
+        store.apply_import_controlled(&source, &expected_fingerprint, &control)
+    })?;
+    print_json(&json!({
+        "schema_version": 1,
+        "format": "track-content-dossier-import-result-v1",
+        "source_fingerprint": report.source_fingerprint,
+        "projects_added": report.projects_added,
+        "files_added": report.files_added,
+        "artifact_count": report.artifact_count,
+        "legacy_artifact_count": report.legacy_artifact_count,
+        "legacy_execution_count": report.legacy_execution_count,
+        "unlinked_history_count": report.unlinked_history_count,
+        "divergent_projects_preserved": report.divergent_projects_preserved,
+        "already_imported": report.already_imported,
+        "confirmed_in_cli": true,
+        "source_read_only": true,
+    }))
 }
 
-fn verify_native_capcut_draft(raw_path: &str, draft_id: &str, title: &str) -> Result<(), String> {
-    if raw_path.trim().is_empty() {
-        return Err("Le chemin du brouillon CapCut vérifié est obligatoire.".to_owned());
+fn resolve_dossier_import_source_path(source_path: &str) -> Result<std::path::PathBuf, String> {
+    if source_path.trim().is_empty() {
+        return Err("Le chemin source project/ est obligatoire.".to_owned());
     }
-    let project_path = Path::new(raw_path)
-        .canonicalize()
-        .map_err(|error| format!("Le chemin du brouillon CapCut n’est pas accessible : {error}"))?;
-    let metadata = fs::symlink_metadata(&project_path)
-        .map_err(|error| format!("Impossible de vérifier le dossier CapCut : {error}"))?;
+    let source = std::path::PathBuf::from(source_path);
+    let metadata = fs::symlink_metadata(&source)
+        .map_err(|error| format!("Dossier source project/ inaccessible : {error}"))?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(
-            "Le chemin du brouillon CapCut doit désigner un dossier local régulier.".to_owned(),
-        );
+        return Err("La source d’import doit être un dossier project/ régulier.".to_owned());
     }
-    let mut roots = Vec::new();
-    for (variable, suffix) in [
-        (
-            "LOCALAPPDATA",
-            "CapCut/User Data/Projects/com.lveditor.draft",
-        ),
-        ("APPDATA", "CapCut/User Data/Projects/com.lveditor.draft"),
-    ] {
-        if let Some(base) = std::env::var_os(variable).map(std::path::PathBuf::from) {
-            let root = base.join(suffix);
-            if let Ok(root) = root.canonicalize() {
-                roots.push(root);
+    source
+        .canonicalize()
+        .map_err(|error| format!("Impossible de résoudre le chemin source project/ : {error}"))
+}
+
+fn run_dossier_import_with_progress<T>(
+    phase: &'static str,
+    task: impl FnOnce(Arc<crate::dossiers::DossierImportControl>) -> Result<T, String> + Send + 'static,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+{
+    let control = Arc::new(crate::dossiers::DossierImportControl::new());
+    let worker_control = Arc::clone(&control);
+    let (sender, receiver) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name(format!("dossiers-import-{phase}"))
+        .spawn(move || {
+            let _ = sender.send(task(worker_control));
+        })
+        .map_err(|error| format!("Impossible de démarrer le travail d’import : {error}"))?;
+
+    let mut last_progress = crate::dossiers::DossierImportProgress::default();
+    loop {
+        match receiver.recv_timeout(Duration::from_secs(2)) {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let progress = control.progress();
+                if progress != last_progress {
+                    eprintln!(
+                        "{}",
+                        json!({
+                            "schema_version": 1,
+                            "event": "dossier-import-progress",
+                            "phase": phase,
+                            "progress": {
+                                "phase": progress.phase.clone(),
+                                "completed_bytes": progress.completed_bytes,
+                                "total_bytes": progress.total_bytes,
+                                "files_completed": progress.files_completed,
+                                "total_files": progress.total_files,
+                                "current_file": progress.current_file.clone(),
+                            }
+                        })
+                    );
+                    last_progress = progress;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(
+                    "Le travailleur d’import s’est arrêté sans transmettre son résultat."
+                        .to_owned(),
+                );
             }
         }
     }
-    if !roots.iter().any(|root| project_path.starts_with(root)) {
-        return Err(
-            "Le brouillon doit se trouver dans l’un des dossiers CapCut gérés de cet ordinateur."
-                .to_owned(),
-        );
-    }
-    let metadata_path = project_path.join("draft_meta_info.json");
-    let metadata_text = fs::read_to_string(&metadata_path)
-        .map_err(|error| format!("Métadonnées du brouillon CapCut introuvables : {error}"))?;
-    if metadata_text.len() > 2 * 1024 * 1024 {
-        return Err("Les métadonnées du brouillon dépassent 2 Mio.".to_owned());
-    }
-    let project_meta: Value = serde_json::from_str(&metadata_text)
-        .map_err(|error| format!("Métadonnées CapCut invalides : {error}"))?;
-    if project_meta.get("draft_id").and_then(Value::as_str) != Some(draft_id)
-        || project_meta.get("draft_name").and_then(Value::as_str) != Some(title)
-    {
-        return Err(
-            "Le dossier CapCut ne confirme pas le draftId et le titre exacts de la liaison."
-                .to_owned(),
-        );
-    }
-    let timeline_text = fs::read_to_string(project_path.join("draft_content.json"))
-        .map_err(|error| format!("Timeline CapCut introuvable : {error}"))?;
-    if timeline_text.len() > 64 * 1024 * 1024 {
-        return Err("La timeline CapCut dépasse 64 Mio.".to_owned());
-    }
-    let timeline: Value = serde_json::from_str(&timeline_text)
-        .map_err(|error| format!("Timeline CapCut invalide : {error}"))?;
-    if timeline.get("name").and_then(Value::as_str) != Some(title) {
-        return Err("La timeline CapCut ne confirme pas le titre exact.".to_owned());
-    }
-    Ok(())
 }
 
 fn plan_agent_script(request_path: &str) -> Result<(), String> {
@@ -3360,7 +3349,7 @@ fn print_stickman_catalog() -> Result<(), String> {
 }
 
 fn export_stickman(kind: &str, pose_id: Option<&str>) -> Result<(), String> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = crate::desktop_data::local_root_os()
         .map(std::path::PathBuf::from)
         .ok_or_else(|| {
             "LOCALAPPDATA est absent; impossible de déterminer le dossier Desktop.".to_owned()
@@ -3409,9 +3398,12 @@ fn print_help() {
          --compact <command>  (emit compact JSON for the command)\n\
          agent context [project-id]\n\
          agent capabilities [module-id]\n\
+         projects sync\n\
          projects list\n\
          projects list <offset> <limit>\n\
          projects show <project-id>\n\
+         projects preview-create <title>\n\
+         projects create <title> --confirm\n\
          tools\n\
          tool <module-id>\n\
          sites catalog\n\
@@ -3453,6 +3445,8 @@ fn print_help() {
          artifacts export <project-id> <artifact-id> <absolute-destination>\n\
          dossiers list\n\
          dossiers show <folder-id>\n\
+         dossiers import-preview <project-root>\n\
+         dossiers import-apply <project-root> <source-fingerprint> --confirm\n\
          dossiers preview-create <project-id>\n\
          scripts list\n\
          scripts history <project-id>\n\
@@ -3479,6 +3473,7 @@ fn print_help() {
          Task results require schema_version: 1, run_id, task_id, the exact project_id returned by next-task, and result. A project mismatch or historical unlinked plan is rejected.\n\
          Use a stable agent_id with `next-task <run-id> --claim <agent-id>` to reserve one ready task for 15 minutes; repeating the call as that owner renews the lease. Include agent_id in submit-task. Release early with `task-claim release`; expired leases are reclaimed automatically.\n\
          Agent context reports the protocol/version, project IDs and exact CapCut bindings (up to 25 projects). It does not infer the GUI’s selected project. Use the returned projects_next_offset with `projects list <offset> <limit>` for the next page. `projects show` includes revision, operation/artifact counts and recent runs.\n\
+         Project creation uses the canonical dossier coordinator: preview-create checks the next identity and required sources; create --confirm creates or resumes the same project and verifies Desktop synchronization. Project reads preserve the canonical list when services are unavailable and report synchronization.verified=false.\n\
          CLI errors are JSON v1 on stderr; successful command responses are JSON on stdout. Prefix a command with --compact to omit formatting whitespace.\n\
          Script requests use schema_version: 1, script_id, optional project_id, and declared string inputs. Capture sources are always resolved from the exact persistent Studio/CapCut link; captures preflight is read-only and accepts no source path. Launch a capture render in the Desktop GUI to record its approval.\n\
          Sites requests use schema_version: 1, request_id, project_id, provider, action, and params. Pexels/Pixabay media.search and media.download need API keys stored in Windows Credential Manager. Meta AI, Flow, and Google Vids generation actions remain unavailable until their signed-in adapters are verified. `sites open` is queued for the Desktop GUI; it does not start another browser or transfer Chrome cookies.\n\
@@ -3487,7 +3482,7 @@ fn print_help() {
          Quiz-video requests use schema_version: 1, project_id, country_id, template_id, title, hook, question, three options, correct_index, explanation, duration_seconds.\n\
          Media requests use schema_version: 1, project_id, expected_revision, and a complete media array; save appends an immutable project revision.\n\
          Generic CLI script execution is limited to read-only entries. Captures preflight is read-only; render and other writing runs need confirmation in the Desktop GUI.\n\
-         Dossier reads are available to agents; saving users.md remains a GUI action with conflict detection.\n\
+         Dossier reads are available to agents; saving users.md remains a GUI action with conflict detection. Dossier imports require a fingerprinted preview followed by import-apply --confirm; importing dossier documents does not create SQLite project identities.\n\
          `tools` lists the complete native migration inventory; catalogued modules are not implicitly executable.\n\
          `import-d1-preview` only reads the source and emits a fingerprinted review report; import confirmation is done in the GUI."
     );

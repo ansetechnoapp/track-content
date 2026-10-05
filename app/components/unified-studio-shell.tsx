@@ -837,6 +837,17 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
     setProjectManagerOpen(true);
   }
 
+  useEffect(() => {
+    if (workspace !== "tools" || !hydrated || search.get("createProject") !== "1") return;
+    setToolsDashboard(false);
+    setProjectManagerInitialTitle("");
+    setProjectManagerCreateMode(true);
+    setProjectManagerOpen(true);
+    const next = new URL(window.location.href);
+    next.searchParams.delete("createProject");
+    window.history.replaceState(null, "", `${next.pathname}${next.search}${next.hash}`);
+  }, [hydrated, search, workspace]);
+
   function closeProjectManager() {
     setProjectManagerCreateMode(false);
     setProjectManagerOpen(false);
