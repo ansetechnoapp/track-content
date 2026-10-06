@@ -259,6 +259,12 @@ impl Workspace {
         self.set_open(true);
     }
 
+    #[cfg(feature = "gui-diagnostics")]
+    pub fn open_terminal(&mut self) {
+        self.selected = PanelTab::Terminal;
+        self.set_open(true);
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.terminal.poll(ctx);
         self.ports.poll(ctx);
@@ -277,9 +283,14 @@ impl Workspace {
         let mut requested_tab = None;
         let mut close_panel = false;
         let mut open_history = false;
+        let panel_fill = ui.visuals().panel_fill;
+        let text_color = ui.visuals().text_color();
+        let muted_color = ui.visuals().weak_text_color();
+        let divider_color = ui.visuals().widgets.noninteractive.bg_stroke.color;
         egui::Frame::new()
-            .fill(egui::Color32::from_rgb(15, 23, 42))
-            .inner_margin(egui::Margin::symmetric(10, 6))
+            .fill(panel_fill)
+            .stroke(egui::Stroke::new(1.0, divider_color))
+            .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for (tab, label) in [
@@ -288,41 +299,60 @@ impl Workspace {
                         (PanelTab::Ports, "Ports"),
                         (PanelTab::Output, "Sortie"),
                     ] {
-                        if ui
-                            .selectable_label(
-                                self.selected == tab,
-                                egui::RichText::new(label).color(if self.selected == tab {
-                                    egui::Color32::WHITE
+                        let selected = self.selected == tab;
+                        let response = ui.add(
+                            egui::Button::new(
+                                egui::RichText::new(label).strong().color(if selected {
+                                    text_color
                                 } else {
-                                    egui::Color32::from_rgb(148, 163, 184)
+                                    muted_color
                                 }),
                             )
-                            .on_hover_text(match tab {
-                                PanelTab::Terminal => {
-                                    "Terminal indépendant des sessions du panneau droit."
-                                }
-                                PanelTab::Journal => {
-                                    "Journal de démarrage et de vérification /tools."
-                                }
-                                PanelTab::Ports => {
-                                    "Ports TCP/UDP actuellement actifs sur cet ordinateur."
-                                }
-                                PanelTab::Output => {
-                                    "Sorties et journaux de l’exécution de script sélectionnée."
-                                }
-                            })
-                            .clicked()
-                        {
+                            .fill(egui::Color32::TRANSPARENT)
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(egui::CornerRadius::same(0)),
+                        );
+                        response.clone().on_hover_text(match tab {
+                            PanelTab::Terminal => {
+                                "Terminal indépendant des sessions du panneau droit."
+                            }
+                            PanelTab::Journal => "Journal de démarrage et de vérification /tools.",
+                            PanelTab::Ports => {
+                                "Ports TCP/UDP actuellement actifs sur cet ordinateur."
+                            }
+                            PanelTab::Output => {
+                                "Sorties et journaux de l’exécution de script sélectionnée."
+                            }
+                        });
+                        if selected {
+                            let underline = egui::Rect::from_min_max(
+                                egui::pos2(
+                                    response.rect.left() + 8.0,
+                                    response.rect.bottom() - 2.0,
+                                ),
+                                egui::pos2(response.rect.right() - 8.0, response.rect.bottom()),
+                            );
+                            ui.painter().rect_filled(
+                                underline,
+                                egui::CornerRadius::same(1),
+                                egui::Color32::from_rgb(37, 99, 235),
+                            );
+                        }
+                        if response.clicked() {
                             requested_tab = Some(tab);
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close_panel = ui
-                            .small_button("×")
-                            .on_hover_text(
-                                "Masquer le panneau inférieur sans arrêter les terminaux",
-                            )
-                            .clicked();
+                        close_panel = crate::shell_icons::icon_button(
+                            ui,
+                            crate::shell_icons::Icon::Close,
+                            false,
+                            true,
+                            "Masquer le panneau inférieur sans arrêter les terminaux",
+                            egui::vec2(28.0, 26.0),
+                            None,
+                        )
+                        .clicked();
                     });
                 });
                 ui.separator();
@@ -331,7 +361,6 @@ impl Workspace {
                         if self.open {
                             self.terminal.set_visible(true);
                         }
-                        ui.weak("Sessions PowerShell indépendantes du terminal du panneau droit.");
                         self.terminal.show_in_bottom_panel(ui, ctx);
                     }
                     PanelTab::Journal => tools.show_task_journal_ui(ui),

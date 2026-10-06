@@ -8,6 +8,12 @@ Périmètre : coque native Rust / eframe / egui de Track Content Desktop.
 
 La demande illustrée ajoute un panneau inférieur à onglets **Terminal**, **Journal**, **Ports** et **Sortie**. Cette décision complète le plan initial et remplace sa contrainte d’un seul workspace Terminal : le Terminal déjà présent dans le panneau droit garde sa position et ses sessions; le panneau inférieur possède un second `terminal::Workspace` indépendant, avec ses propres onglets et processus PowerShell. Masquer le panneau inférieur conserve ses processus; seul **Démarrer** ou **+** dans ce nouveau terminal crée un shell.
 
+### Adaptation VS Code du panneau inférieur — 6 octobre 2026
+
+Les captures de référence montrent deux niveaux distincts : les destinations du panneau en haut, puis la session Terminal active avec une liste de terminaux séparée à droite. Track Content Desktop reprend cette structure sans reprendre les fonctions VS Code absentes de son contrat : **Terminal / Journal / Ports / Sortie** restent les onglets du panneau; le terminal sélectionné occupe la zone principale; la colonne **Sessions** à droite permet de sélectionner, créer et fermer une session et affiche son état. Le bouton **+** est l’action explicite qui ouvre un nouveau PowerShell. Aucun menu de profils, terminal partagé ou fractionnement n’est affiché tant que ces fonctions n’existent pas.
+
+Le panneau reste ancré en bas et son bord supérieur redimensionnable constitue son contrôle de position. Son UI intérieure prend explicitement l’espace disponible (`take_available_space()`), et la hauteur choisie est persistée dans `utility_panel_height` entre 135 et 380 points (228 points par défaut). La barre d’onglets suit le thème Desktop et marque l’onglet actif par un soulignement bleu; l’émulateur terminal garde son canevas sombre. Les commandes Terminal et Téléchargements du mode `/tools` combinent pictogramme vectoriel, libellé et infobulle pour rester identifiables. La correction du thème doit tenir compte des fonds de panneau : un texte faible calculé pour le thème clair ne peut pas être posé sur un fond bleu nuit forcé.
+
 Dans la barre supérieure Outils web, **Démarrer ou vérifier /tools** et **Téléchargements** remplacent leurs commandes actuelles dans le bandeau interne. Le bouton **Journal de la tâche** quitte ce bandeau; son journal reste consultable dans l’onglet inférieur **Journal**. **Panneau bas** contrôle la visibilité de la zone. Les vues **Ports** et **Sortie** lisent respectivement les ports locaux actifs et les sorties de l’exécution de script sélectionnée. À moins de 1180 points de largeur, la barre passe sur deux rangées pour garder les commandes près de Terminal sans chevaucher l’identité; les contrôles de navigation occupent la seconde rangée. Ces vues n’ajoutent aucune commande agent ni shell accessible à l’agent.
 
 ## 1. Résumé de décision
@@ -113,6 +119,7 @@ LayoutPreferences {
   context_width: 300.0,
   terminal_right_width: 500.0,
   terminal_height: 300.0,
+  utility_panel_height: 228.0,
 }
 
 EffectiveLayout {
@@ -124,7 +131,7 @@ EffectiveLayout {
 }
 ```
 
-Les valeurs de largeur/hauteur ci-dessus sont des valeurs de départ alignées sur le code existant ou des hypothèses de prototype; elles doivent être confirmées en points egui dans la fenêtre. Les bornes proposées sont navigation 220–340, contexte 260–420, terminal droit 330–840 et terminal bas 170–45 % de la hauteur utile, avec 300 points comme hauteur initiale. Aucun redimensionnement ne doit pousser le contenu central sous son minimum validé.
+Les valeurs de largeur/hauteur ci-dessus sont des valeurs de départ alignées sur le code existant ou des hypothèses de prototype; elles doivent être confirmées en points egui dans la fenêtre. Les bornes proposées sont navigation 220–340, contexte 260–420, terminal droit 330–840, terminal transversal en bas 170–45 % de la hauteur utile avec 300 points initiaux, et panneau utilitaire inférieur 135–380 avec 228 points initiaux. Aucun redimensionnement ne doit pousser le contenu central sous son minimum validé.
 
 ### Persister proprement
 

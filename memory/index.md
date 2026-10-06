@@ -1,5 +1,6 @@
 # Mémoire opérationnelle du projet
 
+- 2026-10-06 — [Redimensionnement stable du panneau inférieur](2026-10-06/desktop-bottom-panel-resize-stability.md) : l’UI interne du panneau egui prend explicitement l’espace disponible; sa hauteur est sauvegardée/restaurée et bornée. Audit : 9 tests de layout passent, dont le glisser simulé dans les deux sens, l’actualisation de la préférence et la restauration après recréation; rustfmt ciblé et diff check passent. Fenêtre réelle non observée.
 - 2026-10-06 — [Navigation Desktop par onglets et onglet actif](2026-10-06/desktop-workspace-navigation-tabs.md) : le rail ouvre des onglets, le menu Modules reste dans l’onglet courant et propose une icône pour l’ouverture séparée; l’indicateur actif est renforcé et `/tools` conserve sa garde WebView. Audit navigation sans défaut, registre synchronisé, `cargo check` réussi, Rust 189/0/1; `cargo fmt --check` reste bloqué par des écarts préexistants dans le crate et la fenêtre n’a pas été vérifiée.
 - 2026-10-06 — [Icônes vectorielles du bureau et infobulles](2026-10-06/desktop-vector-icons-and-tooltips.md) : pictogrammes egui sans glyphes externes dans le rail, les onglets et les barres; les commandes ont des infobulles françaises. Compilation et captures framebuffer de l’atelier natif et `/tools` réussies; le survol réel reste à observer.
 - 2026-10-06 — [Thèmes clair, sombre et automatique du Desktop](2026-10-06/desktop-theme-appearance.md) : préférence Clair/Sombre/Automatique enregistrée par profil; Automatique utilise le thème système eframe/egui, palettes native claires et sombres adaptées. `cargo check` et `git diff --check` réussissent; aucun test ni essai visuel de fenêtre.
@@ -188,6 +189,9 @@
 - 2026-10-02 — [Paquet Windows Track Content Desktop r16](2026-10-02/native-release-package-r16.md) : ZIP SHA-256 `1E17103F…E51EB9C`, 7-Zip et smoke installateur/runtime passés; interface métier complète toujours inachevée.
 
 > Point d’entrée unique pour les erreurs, leurs causes confirmées, les solutions et les contrôles de prévention.
+
+- 2026-10-06 — [Icônes de la barre Outils web Desktop](2026-10-06/desktop-tools-toolbar-icons.md) : les commandes Retour, Avancer, Recharger et Panneau bas sont des icônes vectorielles avec infobulles conservées. Rustfmt ciblé et `git diff --check` passent; build, tests et fenêtre non vérifiés.
+- 2026-10-06 — [Organisation VS Code du panneau inférieur Desktop](2026-10-06/desktop-bottom-panel-vscode-organization.md) : contraste des commandes corrigé; captures finales Terminal à 980/1280 inspectées; test/compilation standards réussis. Un échec Cargo intermédiaire venait d’une extraction concurrente en cours, résolu après stabilisation. Aucun shell lancé; fenêtre/WebView2 non vérifiée.
 
 ## Règle de lecture
 

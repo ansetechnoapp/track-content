@@ -15,9 +15,15 @@ pub enum Icon {
     Navigation,
     ChevronUp,
     ChevronDown,
+    Back,
+    Forward,
+    Refresh,
     Warning,
     Close,
     NewTab,
+    Download,
+    Plus,
+    BottomPanel,
 }
 
 const BLUE: egui::Color32 = egui::Color32::from_rgb(37, 99, 235);
@@ -233,6 +239,48 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             &[(0.20, 0.35), (0.50, 0.65), (0.80, 0.35)],
             stroke,
         ),
+        Icon::Back => {
+            line(painter, rect, &[(0.76, 0.50), (0.24, 0.50)], stroke);
+            line(
+                painter,
+                rect,
+                &[(0.45, 0.25), (0.20, 0.50), (0.45, 0.75)],
+                stroke,
+            );
+        }
+        Icon::Forward => {
+            line(painter, rect, &[(0.24, 0.50), (0.76, 0.50)], stroke);
+            line(
+                painter,
+                rect,
+                &[(0.55, 0.25), (0.80, 0.50), (0.55, 0.75)],
+                stroke,
+            );
+        }
+        Icon::Refresh => {
+            line(
+                painter,
+                rect,
+                &[
+                    (0.70, 0.22),
+                    (0.51, 0.14),
+                    (0.31, 0.20),
+                    (0.18, 0.37),
+                    (0.17, 0.58),
+                    (0.29, 0.76),
+                    (0.49, 0.84),
+                    (0.69, 0.78),
+                    (0.81, 0.62),
+                ],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.70, 0.22), (0.83, 0.20), (0.82, 0.36)],
+                stroke,
+            );
+        }
         Icon::Warning => {
             line(
                 painter,
@@ -260,6 +308,34 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
                 &[(0.60, 0.13), (0.86, 0.13), (0.86, 0.39)],
                 stroke,
             );
+        }
+        Icon::Download => {
+            line(
+                painter,
+                rect,
+                &[(0.50, 0.12), (0.50, 0.62), (0.30, 0.43)],
+                stroke,
+            );
+            line(painter, rect, &[(0.50, 0.62), (0.70, 0.43)], stroke);
+            line(
+                painter,
+                rect,
+                &[(0.18, 0.65), (0.18, 0.84), (0.82, 0.84), (0.82, 0.65)],
+                stroke,
+            );
+        }
+        Icon::Plus => {
+            line(painter, rect, &[(0.50, 0.18), (0.50, 0.82)], stroke);
+            line(painter, rect, &[(0.18, 0.50), (0.82, 0.50)], stroke);
+        }
+        Icon::BottomPanel => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.12, 0.14), point(rect, 0.88, 0.86)),
+                stroke,
+            );
+            line(painter, rect, &[(0.14, 0.58), (0.86, 0.58)], stroke);
+            line(painter, rect, &[(0.24, 0.72), (0.76, 0.72)], stroke);
         }
     }
 }
@@ -296,6 +372,48 @@ pub fn icon_button(
         }
     });
     paint(ui.painter(), response.rect.shrink(6.0), icon, color);
+    response.on_hover_text(tooltip)
+}
+
+pub fn text_icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+    enabled: bool,
+    tooltip: &str,
+    size: egui::Vec2,
+    fill: egui::Color32,
+    stroke: egui::Stroke,
+    color_override: Option<egui::Color32>,
+) -> egui::Response {
+    let button = egui::Button::new("")
+        .min_size(size)
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(egui::CornerRadius::same(4));
+    let response = ui.add_enabled(enabled, button);
+    let color = color_override.unwrap_or_else(|| {
+        if !enabled {
+            ui.visuals().weak_text_color()
+        } else if selected {
+            BLUE
+        } else {
+            ui.visuals().text_color()
+        }
+    });
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(response.rect.left() + 18.0, response.rect.center().y),
+        egui::vec2(17.0, 17.0),
+    );
+    paint(ui.painter(), icon_rect, icon, color);
+    ui.painter().text(
+        egui::pos2(icon_rect.right() + 8.0, response.rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.0),
+        color,
+    );
     response.on_hover_text(tooltip)
 }
 

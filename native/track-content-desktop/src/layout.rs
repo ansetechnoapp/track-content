@@ -5,6 +5,7 @@ pub const DEFAULT_NAVIGATION_WIDTH: f32 = 270.0;
 pub const DEFAULT_CONTEXT_WIDTH: f32 = 300.0;
 pub const DEFAULT_TERMINAL_RIGHT_WIDTH: f32 = 500.0;
 pub const DEFAULT_TERMINAL_HEIGHT: f32 = 300.0;
+pub const DEFAULT_UTILITY_PANEL_HEIGHT: f32 = 228.0;
 pub const MIN_CENTER_WIDTH: f32 = 420.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +35,7 @@ pub struct LayoutPreferences {
     pub context_width: f32,
     pub terminal_right_width: f32,
     pub terminal_height: f32,
+    pub utility_panel_height: f32,
 }
 
 impl Default for LayoutPreferences {
@@ -48,6 +50,7 @@ impl Default for LayoutPreferences {
             context_width: DEFAULT_CONTEXT_WIDTH,
             terminal_right_width: DEFAULT_TERMINAL_RIGHT_WIDTH,
             terminal_height: DEFAULT_TERMINAL_HEIGHT,
+            utility_panel_height: DEFAULT_UTILITY_PANEL_HEIGHT,
         }
     }
 }
@@ -72,6 +75,12 @@ impl LayoutPreferences {
         );
         self.terminal_height =
             finite_clamp(self.terminal_height, DEFAULT_TERMINAL_HEIGHT, 170.0, 660.0);
+        self.utility_panel_height = finite_clamp(
+            self.utility_panel_height,
+            DEFAULT_UTILITY_PANEL_HEIGHT,
+            135.0,
+            380.0,
+        );
         self
     }
 
@@ -202,7 +211,52 @@ fn finite_clamp(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DockPosition, LayoutPreferences, LayoutSurface};
+    use super::{DEFAULT_UTILITY_PANEL_HEIGHT, DockPosition, LayoutPreferences, LayoutSurface};
+    use eframe::egui;
+
+    fn show_resizable_utility_panel(
+        ctx: &egui::Context,
+        default_height: f32,
+        events: Vec<egui::Event>,
+    ) -> egui::Rect {
+        let mut panel_rect = egui::Rect::NOTHING;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                let output = egui::TopBottomPanel::bottom("utility-panel-resize-test")
+                    .default_height(default_height)
+                    .min_height(135.0)
+                    .max_height(380.0)
+                    .resizable(true)
+                    .show(ctx, |ui| {
+                        ui.take_available_space();
+                        ui.label("Contenu du panneau");
+                    });
+                panel_rect = output.response.rect;
+            },
+        );
+        panel_rect
+    }
+
+    fn pointer_move(pos: egui::Pos2) -> egui::Event {
+        egui::Event::PointerMoved(pos)
+    }
+
+    fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
 
     #[test]
     fn compacting_context_releases_its_width_before_hiding_navigation() {
@@ -304,5 +358,102 @@ mod tests {
 
         assert!(effective.navigation_compacted);
         assert!(center_width >= super::MIN_CENTER_WIDTH);
+    }
+
+    #[test]
+    fn old_layout_preferences_default_the_new_utility_panel_height() {
+        let preferences: LayoutPreferences =
+            serde_json::from_value(serde_json::json!({ "schema_version": 1 })).unwrap();
+
+        assert_eq!(
+            preferences.utility_panel_height,
+            DEFAULT_UTILITY_PANEL_HEIGHT
+        );
+    }
+
+    #[test]
+    fn utility_panel_height_is_bounded_and_non_finite_values_use_the_default() {
+        let too_small = LayoutPreferences {
+            utility_panel_height: 80.0,
+            ..LayoutPreferences::default()
+        }
+        .normalized();
+        let too_large = LayoutPreferences {
+            utility_panel_height: 500.0,
+            ..LayoutPreferences::default()
+        }
+        .normalized();
+        let not_finite = LayoutPreferences {
+            utility_panel_height: f32::NAN,
+            ..LayoutPreferences::default()
+        }
+        .normalized();
+
+        assert_eq!(too_small.utility_panel_height, 135.0);
+        assert_eq!(too_large.utility_panel_height, 380.0);
+        assert_eq!(
+            not_finite.utility_panel_height,
+            DEFAULT_UTILITY_PANEL_HEIGHT
+        );
+    }
+
+    #[test]
+    fn utility_panel_keeps_dragged_height_when_growing_and_shrinking() {
+        let ctx = egui::Context::default();
+        let mut saved_height = DEFAULT_UTILITY_PANEL_HEIGHT;
+        let initial_rect = show_resizable_utility_panel(&ctx, saved_height, Vec::new());
+        let start = egui::pos2(400.0, initial_rect.top());
+        let higher = egui::pos2(start.x, start.y - 60.0);
+
+        let _ = show_resizable_utility_panel(&ctx, saved_height, vec![pointer_move(start)]);
+        let _ = show_resizable_utility_panel(
+            &ctx,
+            saved_height,
+            vec![pointer_move(start), pointer_button(start, true)],
+        );
+        let during_grow =
+            show_resizable_utility_panel(&ctx, saved_height, vec![pointer_move(higher)]);
+        saved_height = during_grow.height().clamp(135.0, 380.0);
+        let after_preference_update =
+            show_resizable_utility_panel(&ctx, saved_height, vec![pointer_move(higher)]);
+        let grown_rect =
+            show_resizable_utility_panel(&ctx, saved_height, vec![pointer_button(higher, false)]);
+
+        assert!(during_grow.height() > initial_rect.height() + 40.0);
+        assert!((after_preference_update.height() - during_grow.height()).abs() < 1.0);
+        assert!((grown_rect.height() - during_grow.height()).abs() < 1.0);
+
+        let restored_context = egui::Context::default();
+        let restored_after_growth =
+            show_resizable_utility_panel(&restored_context, saved_height, Vec::new());
+        assert!((restored_after_growth.height() - grown_rect.height()).abs() < 1.0);
+
+        let start = egui::pos2(400.0, grown_rect.top());
+        let lower = egui::pos2(start.x, start.y + 60.0);
+        let _ = show_resizable_utility_panel(&ctx, saved_height, vec![pointer_move(start)]);
+        let _ = show_resizable_utility_panel(
+            &ctx,
+            saved_height,
+            vec![pointer_move(start), pointer_button(start, true)],
+        );
+        let during_reduction =
+            show_resizable_utility_panel(&ctx, saved_height, vec![pointer_move(lower)]);
+        saved_height = during_reduction.height().clamp(135.0, 380.0);
+        let after_reduction_preference_update =
+            show_resizable_utility_panel(&ctx, saved_height, vec![pointer_move(lower)]);
+        let reduced_rect =
+            show_resizable_utility_panel(&ctx, saved_height, vec![pointer_button(lower, false)]);
+
+        assert!(during_reduction.height() < grown_rect.height() - 40.0);
+        assert!(
+            (after_reduction_preference_update.height() - during_reduction.height()).abs() < 1.0
+        );
+        assert!((reduced_rect.height() - during_reduction.height()).abs() < 1.0);
+        assert!(reduced_rect.height() > 135.0);
+
+        let restored_context = egui::Context::default();
+        let restored_after_reduction =
+            show_resizable_utility_panel(&restored_context, saved_height, Vec::new());
+        assert!((restored_after_reduction.height() - reduced_rect.height()).abs() < 1.0);
     }
 }

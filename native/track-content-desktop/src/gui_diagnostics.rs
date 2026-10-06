@@ -26,6 +26,7 @@ fn is_known_surface(surface: &str) -> bool {
             | "settings"
             | "tools"
             | "tools-recovery"
+            | "tools-terminal"
             | "stickman-mocap"
             | "stickman-template"
     ) || crate::tool_catalog::find_module(surface).is_some()
@@ -192,6 +193,7 @@ mod tests {
         assert!(is_known_surface("settings"));
         assert!(is_known_surface("tools"));
         assert!(is_known_surface("tools-recovery"));
+        assert!(is_known_surface("tools-terminal"));
         assert!(!is_known_surface("shell"));
         assert!(
             Request::parse(&[
