@@ -76,6 +76,15 @@ impl LayoutPreferences {
     }
 
     pub fn effective(&self, surface: LayoutSurface, available_width: f32) -> EffectiveLayout {
+        self.effective_with_auxiliary_right_panel(surface, available_width, false)
+    }
+
+    pub fn effective_with_auxiliary_right_panel(
+        &self,
+        surface: LayoutSurface,
+        available_width: f32,
+        auxiliary_right_panel: bool,
+    ) -> EffectiveLayout {
         let mut navigation = surface != LayoutSurface::Tools && self.navigation_visible;
         let mut context = surface == LayoutSurface::Workspace && self.context_visible;
         let rail_width = if surface == LayoutSurface::Tools {
@@ -86,7 +95,7 @@ impl LayoutPreferences {
         let terminal = self.terminal_visible;
         let terminal_right = terminal && self.terminal_dock == DockPosition::Right;
         let requested_right_width = right_host_width(
-            context,
+            context || auxiliary_right_panel,
             terminal_right,
             self.context_width,
             self.terminal_right_width,
@@ -123,7 +132,7 @@ impl LayoutPreferences {
             context = false;
             compacted_context = true;
             right_panel_width = right_host_width(
-                context,
+                context || auxiliary_right_panel,
                 terminal_right,
                 self.context_width,
                 self.terminal_right_width,
@@ -262,5 +271,38 @@ mod tests {
         assert!(effective.context_visible);
         assert!(effective.navigation_compacted);
         assert!(central_width >= super::MIN_CENTER_WIDTH);
+    }
+
+    #[test]
+    fn browser_right_panel_reserves_width_without_showing_project_context() {
+        let preferences = LayoutPreferences::default();
+
+        let effective = preferences.effective_with_auxiliary_right_panel(
+            LayoutSurface::Workspace,
+            1280.0,
+            true,
+        );
+
+        assert!(!effective.context_visible);
+        assert_eq!(effective.right_panel_width, preferences.context_width);
+    }
+
+    #[test]
+    fn browser_right_panel_preserves_center_width_on_a_narrow_window() {
+        let preferences = LayoutPreferences::default();
+
+        let effective =
+            preferences.effective_with_auxiliary_right_panel(LayoutSurface::Workspace, 980.0, true);
+        let center_width = 980.0
+            - 76.0
+            - if effective.navigation_visible {
+                preferences.navigation_width
+            } else {
+                0.0
+            }
+            - effective.right_panel_width;
+
+        assert!(effective.navigation_compacted);
+        assert!(center_width >= super::MIN_CENTER_WIDTH);
     }
 }

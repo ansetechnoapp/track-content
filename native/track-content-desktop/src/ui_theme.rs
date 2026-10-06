@@ -1,6 +1,40 @@
 use eframe::egui;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Appearance {
+    Light,
+    Dark,
+    #[default]
+    Auto,
+}
+
+impl Appearance {
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("light") => Self::Light,
+            Some("dark") => Self::Dark,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn setting_value(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::Auto => "auto",
+        }
+    }
+
+    pub fn apply(self, ctx: &egui::Context) {
+        ctx.set_theme(match self {
+            Self::Light => egui::ThemePreference::Light,
+            Self::Dark => egui::ThemePreference::Dark,
+            Self::Auto => egui::ThemePreference::System,
+        });
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Density {
     Compact,
     #[default]
@@ -25,33 +59,90 @@ impl Density {
 
 pub fn configure(ctx: &egui::Context, density: Density) {
     let accent = egui::Color32::from_rgb(37, 99, 235);
-    let text = egui::Color32::from_rgb(17, 24, 39);
-    let muted = egui::Color32::from_rgb(75, 85, 99);
-    let border = egui::Color32::from_rgb(226, 232, 240);
-    let surface = egui::Color32::WHITE;
-    let canvas = egui::Color32::from_rgb(245, 247, 250);
-    let mut visuals = egui::Visuals::light();
-    visuals.panel_fill = canvas;
-    visuals.window_fill = surface;
-    visuals.extreme_bg_color = surface;
-    visuals.faint_bg_color = egui::Color32::from_rgb(248, 250, 252);
-    visuals.hyperlink_color = accent;
-    visuals.selection.bg_fill = egui::Color32::from_rgb(219, 234, 254);
-    visuals.selection.stroke = egui::Stroke::new(1.0, accent);
-    visuals.widgets.noninteractive.bg_fill = surface;
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, border);
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, muted);
-    visuals.widgets.inactive.bg_fill = surface;
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, border);
-    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, text);
-    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(239, 246, 255);
-    visuals.widgets.hovered.bg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(191, 219, 254));
-    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, text);
-    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(219, 234, 254);
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, accent);
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, text);
-    ctx.set_visuals(visuals);
+    ctx.all_styles_mut(|style| {
+        let dark = style.visuals.dark_mode;
+        let text = if dark {
+            egui::Color32::from_rgb(241, 245, 249)
+        } else {
+            egui::Color32::from_rgb(17, 24, 39)
+        };
+        let muted = if dark {
+            egui::Color32::from_rgb(203, 213, 225)
+        } else {
+            egui::Color32::from_rgb(75, 85, 99)
+        };
+        let border = if dark {
+            egui::Color32::from_rgb(51, 65, 85)
+        } else {
+            egui::Color32::from_rgb(226, 232, 240)
+        };
+        let surface = if dark {
+            egui::Color32::from_rgb(17, 24, 39)
+        } else {
+            egui::Color32::WHITE
+        };
+        let canvas = if dark {
+            egui::Color32::from_rgb(15, 23, 42)
+        } else {
+            egui::Color32::from_rgb(245, 247, 250)
+        };
+        let mut visuals = if dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
+        visuals.panel_fill = canvas;
+        visuals.window_fill = surface;
+        visuals.extreme_bg_color = if dark {
+            egui::Color32::from_rgb(2, 6, 23)
+        } else {
+            surface
+        };
+        visuals.faint_bg_color = if dark {
+            egui::Color32::from_rgb(30, 41, 59)
+        } else {
+            egui::Color32::from_rgb(248, 250, 252)
+        };
+        visuals.hyperlink_color = if dark {
+            egui::Color32::from_rgb(147, 197, 253)
+        } else {
+            accent
+        };
+        visuals.selection.bg_fill = if dark {
+            egui::Color32::from_rgb(30, 58, 95)
+        } else {
+            egui::Color32::from_rgb(219, 234, 254)
+        };
+        visuals.selection.stroke = egui::Stroke::new(1.0, accent);
+        visuals.widgets.noninteractive.bg_fill = surface;
+        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, border);
+        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, muted);
+        visuals.widgets.inactive.bg_fill = surface;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, border);
+        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, text);
+        visuals.widgets.hovered.bg_fill = if dark {
+            egui::Color32::from_rgb(30, 41, 59)
+        } else {
+            egui::Color32::from_rgb(239, 246, 255)
+        };
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(
+            1.0,
+            if dark {
+                egui::Color32::from_rgb(71, 85, 105)
+            } else {
+                egui::Color32::from_rgb(191, 219, 254)
+            },
+        );
+        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, text);
+        visuals.widgets.active.bg_fill = if dark {
+            egui::Color32::from_rgb(30, 58, 95)
+        } else {
+            egui::Color32::from_rgb(219, 234, 254)
+        };
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, accent);
+        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, text);
+        style.visuals = visuals;
+    });
     ctx.style_mut(|style| {
         let (item_spacing, button_padding, interact_size) = match density {
             Density::Compact => (
@@ -76,11 +167,8 @@ pub fn surface_card<R>(
     contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
     egui::Frame::new()
-        .fill(egui::Color32::WHITE)
-        .stroke(egui::Stroke::new(
-            1.0,
-            egui::Color32::from_rgb(226, 232, 240),
-        ))
+        .fill(ui.visuals().window_fill)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(16))
         .show(ui, contents)

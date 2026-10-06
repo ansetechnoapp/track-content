@@ -1,0 +1,339 @@
+use eframe::egui;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Icon {
+    Home,
+    Projects,
+    Import,
+    Production,
+    History,
+    Tools,
+    Sites,
+    Settings,
+    Context,
+    Terminal,
+    Navigation,
+    ChevronUp,
+    ChevronDown,
+    Warning,
+    Close,
+}
+
+const BLUE: egui::Color32 = egui::Color32::from_rgb(37, 99, 235);
+
+fn point(rect: egui::Rect, x: f32, y: f32) -> egui::Pos2 {
+    egui::pos2(
+        rect.left() + rect.width() * x,
+        rect.top() + rect.height() * y,
+    )
+}
+
+fn line(painter: &egui::Painter, rect: egui::Rect, points: &[(f32, f32)], stroke: egui::Stroke) {
+    painter.add(egui::Shape::line(
+        points.iter().map(|(x, y)| point(rect, *x, *y)).collect(),
+        stroke,
+    ));
+}
+
+fn outline_rect(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke) {
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(2),
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+}
+
+pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui::Color32) {
+    let rect = rect.shrink(1.5);
+    let stroke = egui::Stroke::new((rect.width() / 10.0).clamp(1.4, 2.0), color);
+    match icon {
+        Icon::Home => {
+            line(
+                painter,
+                rect,
+                &[(0.12, 0.48), (0.5, 0.16), (0.88, 0.48)],
+                stroke,
+            );
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.25, 0.43), point(rect, 0.75, 0.88)),
+                stroke,
+            );
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.43, 0.64), point(rect, 0.57, 0.88)),
+                stroke,
+            );
+        }
+        Icon::Projects => {
+            line(
+                painter,
+                rect,
+                &[
+                    (0.14, 0.30),
+                    (0.42, 0.30),
+                    (0.52, 0.42),
+                    (0.86, 0.42),
+                    (0.86, 0.82),
+                    (0.14, 0.82),
+                    (0.14, 0.30),
+                ],
+                stroke,
+            );
+            line(painter, rect, &[(0.16, 0.46), (0.84, 0.46)], stroke);
+        }
+        Icon::Import => {
+            line(
+                painter,
+                rect,
+                &[(0.20, 0.63), (0.20, 0.83), (0.80, 0.83), (0.80, 0.63)],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.50, 0.15), (0.50, 0.64), (0.30, 0.44)],
+                stroke,
+            );
+            line(painter, rect, &[(0.50, 0.64), (0.70, 0.44)], stroke);
+        }
+        Icon::Production => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.15, 0.36), point(rect, 0.85, 0.84)),
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.15, 0.36), (0.25, 0.16), (0.85, 0.16), (0.75, 0.36)],
+                stroke,
+            );
+            line(painter, rect, &[(0.39, 0.16), (0.29, 0.36)], stroke);
+            line(painter, rect, &[(0.64, 0.16), (0.54, 0.36)], stroke);
+        }
+        Icon::History => {
+            painter.circle_stroke(point(rect, 0.51, 0.51), rect.width() * 0.35, stroke);
+            line(
+                painter,
+                rect,
+                &[(0.51, 0.29), (0.51, 0.52), (0.69, 0.61)],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.15, 0.42), (0.15, 0.18), (0.38, 0.18)],
+                stroke,
+            );
+            line(painter, rect, &[(0.15, 0.18), (0.30, 0.32)], stroke);
+        }
+        Icon::Tools => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.13, 0.18), point(rect, 0.87, 0.82)),
+                stroke,
+            );
+            line(painter, rect, &[(0.14, 0.37), (0.86, 0.37)], stroke);
+            painter.circle_filled(point(rect, 0.25, 0.28), rect.width() * 0.035, color);
+            painter.circle_filled(point(rect, 0.37, 0.28), rect.width() * 0.035, color);
+            line(painter, rect, &[(0.25, 0.54), (0.75, 0.54)], stroke);
+            line(painter, rect, &[(0.25, 0.68), (0.62, 0.68)], stroke);
+        }
+        Icon::Sites => {
+            painter.circle_stroke(point(rect, 0.5, 0.5), rect.width() * 0.38, stroke);
+            line(painter, rect, &[(0.12, 0.5), (0.88, 0.5)], stroke);
+            line(painter, rect, &[(0.5, 0.12), (0.5, 0.88)], stroke);
+            line(
+                painter,
+                rect,
+                &[
+                    (0.30, 0.20),
+                    (0.39, 0.34),
+                    (0.42, 0.50),
+                    (0.39, 0.66),
+                    (0.30, 0.80),
+                ],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[
+                    (0.70, 0.20),
+                    (0.61, 0.34),
+                    (0.58, 0.50),
+                    (0.61, 0.66),
+                    (0.70, 0.80),
+                ],
+                stroke,
+            );
+        }
+        Icon::Settings => {
+            painter.circle_stroke(point(rect, 0.5, 0.5), rect.width() * 0.23, stroke);
+            painter.circle_stroke(point(rect, 0.5, 0.5), rect.width() * 0.09, stroke);
+            for (x, y, x2, y2) in [
+                (0.5, 0.04, 0.5, 0.20),
+                (0.5, 0.80, 0.5, 0.96),
+                (0.04, 0.5, 0.20, 0.5),
+                (0.80, 0.5, 0.96, 0.5),
+                (0.17, 0.17, 0.29, 0.29),
+                (0.71, 0.71, 0.83, 0.83),
+                (0.71, 0.29, 0.83, 0.17),
+                (0.17, 0.83, 0.29, 0.71),
+            ] {
+                line(painter, rect, &[(x, y), (x2, y2)], stroke);
+            }
+        }
+        Icon::Context => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.19, 0.12), point(rect, 0.81, 0.88)),
+                stroke,
+            );
+            painter.circle_filled(point(rect, 0.5, 0.34), rect.width() * 0.045, color);
+            line(painter, rect, &[(0.5, 0.48), (0.5, 0.72)], stroke);
+        }
+        Icon::Terminal => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.12, 0.18), point(rect, 0.88, 0.82)),
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.27, 0.40), (0.43, 0.51), (0.27, 0.63)],
+                stroke,
+            );
+            line(painter, rect, &[(0.51, 0.64), (0.72, 0.64)], stroke);
+        }
+        Icon::Navigation => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.12, 0.17), point(rect, 0.88, 0.83)),
+                stroke,
+            );
+            line(painter, rect, &[(0.37, 0.18), (0.37, 0.82)], stroke);
+            line(painter, rect, &[(0.19, 0.34), (0.30, 0.34)], stroke);
+            line(painter, rect, &[(0.19, 0.49), (0.30, 0.49)], stroke);
+            line(painter, rect, &[(0.19, 0.64), (0.30, 0.64)], stroke);
+        }
+        Icon::ChevronUp => line(
+            painter,
+            rect,
+            &[(0.20, 0.65), (0.50, 0.35), (0.80, 0.65)],
+            stroke,
+        ),
+        Icon::ChevronDown => line(
+            painter,
+            rect,
+            &[(0.20, 0.35), (0.50, 0.65), (0.80, 0.35)],
+            stroke,
+        ),
+        Icon::Warning => {
+            line(
+                painter,
+                rect,
+                &[(0.50, 0.12), (0.90, 0.83), (0.10, 0.83), (0.50, 0.12)],
+                stroke,
+            );
+            line(painter, rect, &[(0.50, 0.36), (0.50, 0.59)], stroke);
+            painter.circle_filled(point(rect, 0.50, 0.71), rect.width() * 0.035, color);
+        }
+        Icon::Close => {
+            line(painter, rect, &[(0.25, 0.25), (0.75, 0.75)], stroke);
+            line(painter, rect, &[(0.75, 0.25), (0.25, 0.75)], stroke);
+        }
+    }
+}
+
+pub fn icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    selected: bool,
+    enabled: bool,
+    tooltip: &str,
+    size: egui::Vec2,
+    color_override: Option<egui::Color32>,
+) -> egui::Response {
+    let button = egui::Button::new("")
+        .min_size(size)
+        .fill(if selected {
+            ui.visuals().selection.bg_fill
+        } else {
+            egui::Color32::TRANSPARENT
+        })
+        .stroke(if selected {
+            egui::Stroke::new(1.0, ui.visuals().selection.stroke.color)
+        } else {
+            egui::Stroke::NONE
+        });
+    let response = ui.add_enabled(enabled, button);
+    let color = color_override.unwrap_or_else(|| {
+        if !enabled {
+            ui.visuals().weak_text_color()
+        } else if selected {
+            BLUE
+        } else {
+            ui.visuals().text_color()
+        }
+    });
+    paint(ui.painter(), response.rect.shrink(6.0), icon, color);
+    response.on_hover_text(tooltip)
+}
+
+pub fn rail_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    title: &str,
+    tooltip: &str,
+    selected: bool,
+    enabled: bool,
+) -> egui::Response {
+    let button = egui::Button::new("")
+        .min_size(egui::vec2(62.0, 58.0))
+        .fill(if selected {
+            ui.visuals().selection.bg_fill
+        } else {
+            egui::Color32::TRANSPARENT
+        })
+        .stroke(egui::Stroke::NONE);
+    let response = ui.add_enabled(enabled, button);
+    let color = if !enabled {
+        ui.visuals().weak_text_color()
+    } else if selected {
+        BLUE
+    } else {
+        ui.visuals().text_color()
+    };
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(response.rect.center().x, response.rect.top() + 17.0),
+        egui::vec2(19.0, 19.0),
+    );
+    paint(ui.painter(), icon_rect, icon, color);
+
+    let lines: Vec<_> = title.lines().collect();
+    let line_height = 11.0;
+    let first_y = response.rect.bottom() - 7.0 - line_height * (lines.len() as f32 - 0.5);
+    for (index, label) in lines.iter().enumerate() {
+        ui.painter().text(
+            egui::pos2(
+                response.rect.center().x,
+                first_y + index as f32 * line_height,
+            ),
+            egui::Align2::CENTER_CENTER,
+            *label,
+            egui::FontId::proportional(9.5),
+            color,
+        );
+    }
+    response.on_hover_text(tooltip)
+}
+
+pub fn inline(ui: &mut egui::Ui, icon: Icon, color: egui::Color32, tooltip: &str) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(19.0, 19.0), egui::Sense::hover());
+    paint(ui.painter(), rect, icon, color);
+    response.on_hover_text(tooltip);
+}

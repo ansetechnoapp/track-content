@@ -609,6 +609,47 @@ impl Workspace {
         self.header_visible = !self.header_visible;
     }
 
+    pub fn navigate_back(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
+        let (severity, message) = match host.view(crate::webview_host::Surface::Tools) {
+            Some(view) => match view.go_back() {
+                Ok(()) => (
+                    StatusSeverity::Success,
+                    "Page précédente ouverte.".to_owned(),
+                ),
+                Err(error) => (
+                    StatusSeverity::Error,
+                    format!("Impossible de revenir à la page précédente : {error}"),
+                ),
+            },
+            None => (
+                StatusSeverity::Error,
+                "La vue /tools n’est pas encore créée.".to_owned(),
+            ),
+        };
+        self.set_status(severity, message);
+    }
+
+    pub fn navigate_forward(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
+        let (severity, message) = match host.view(crate::webview_host::Surface::Tools) {
+            Some(view) => match view.go_forward() {
+                Ok(()) => (StatusSeverity::Success, "Page suivante ouverte.".to_owned()),
+                Err(error) => (
+                    StatusSeverity::Error,
+                    format!("Impossible d’avancer dans l’historique /tools : {error}"),
+                ),
+            },
+            None => (
+                StatusSeverity::Error,
+                "La vue /tools n’est pas encore créée.".to_owned(),
+            ),
+        };
+        self.set_status(severity, message);
+    }
+
+    pub fn reload(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
+        self.request_lifecycle("reload", host);
+    }
+
     pub fn collapsed_header_alert(&self) -> Option<(egui::Color32, String)> {
         if self.header_visible || self.status.is_empty() {
             return None;
@@ -760,33 +801,6 @@ impl Workspace {
                         self.open_requested = true;
                     }
                     if has_view {
-                        if ui.button("←").on_hover_text("Retour").clicked() {
-                            let (severity, message) = match host.view(crate::webview_host::Surface::Tools) {
-                                Some(view) => match view.go_back() {
-                                    Ok(()) => (StatusSeverity::Success, "Page précédente ouverte.".to_owned()),
-                                    Err(error) => (StatusSeverity::Error, format!("Impossible de revenir à la page précédente : {error}")),
-                                },
-                                None => (StatusSeverity::Error, "La vue /tools n’est pas encore créée.".to_owned()),
-                            };
-                            self.set_status(severity, message);
-                        }
-                        if ui.button("→").on_hover_text("Avancer").clicked() {
-                            let (severity, message) = match host.view(crate::webview_host::Surface::Tools) {
-                                Some(view) => match view.go_forward() {
-                                    Ok(()) => (StatusSeverity::Success, "Page suivante ouverte.".to_owned()),
-                                    Err(error) => (StatusSeverity::Error, format!("Impossible d’avancer dans l’historique /tools : {error}")),
-                                },
-                                None => (StatusSeverity::Error, "La vue /tools n’est pas encore créée.".to_owned()),
-                            };
-                            self.set_status(severity, message);
-                        }
-                        if ui
-                            .button("↻")
-                            .on_hover_text("Recharger après sauvegarde")
-                            .clicked()
-                        {
-                            self.request_lifecycle("reload", host);
-                        }
                         if lifecycle_recovery_action_available(
                             self.document_load_finished,
                             self.lifecycle_recovery_available,
@@ -2208,7 +2222,10 @@ impl Default for Workspace {
 #[cfg(not(windows))]
 impl Workspace {
     pub fn request_project_creation(&mut self) -> Result<(), String> {
-        Err("La création de projet intégrée est disponible sur la version Windows de Desktop.".to_owned())
+        Err(
+            "La création de projet intégrée est disponible sur la version Windows de Desktop."
+                .to_owned(),
+        )
     }
 
     pub fn header_visible(&self) -> bool {
@@ -2218,6 +2235,12 @@ impl Workspace {
     pub fn toggle_header(&mut self) {
         self.header_visible = !self.header_visible;
     }
+
+    pub fn navigate_back(&mut self, _host: &mut crate::webview_host::EmbeddedWebViewHost) {}
+
+    pub fn navigate_forward(&mut self, _host: &mut crate::webview_host::EmbeddedWebViewHost) {}
+
+    pub fn reload(&mut self, _host: &mut crate::webview_host::EmbeddedWebViewHost) {}
 
     pub fn collapsed_header_alert(&self) -> Option<(egui::Color32, String)> {
         None

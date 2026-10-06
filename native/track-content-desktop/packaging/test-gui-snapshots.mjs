@@ -8,8 +8,8 @@ import { runLocalCommand } from "../../../tools/local-process.mjs";
 const values = new Map();
 for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index];
-  if (!["--executable", "--output-dir", "--working-dir", "--surface"].includes(key) || values.has(key) || !process.argv[index + 1]) {
-    throw new Error("Arguments fermés : --executable, --output-dir, --working-dir et éventuellement --surface.");
+  if (!["--executable", "--output-dir", "--working-dir", "--surface", "--size", "--project-state"].includes(key) || values.has(key) || !process.argv[index + 1]) {
+    throw new Error("Arguments fermés : --executable, --output-dir, --working-dir, et éventuellement --surface/--size/--project-state.");
   }
   values.set(key, process.argv[index + 1]);
 }
@@ -36,6 +36,12 @@ const tools = JSON.parse(catalog.stdout);
 const surfaces = ["home", "projects", "history", "production", "import", "sites", "settings", "tools", "tools-recovery", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
 const requestedSurface = values.get("--surface");
 if (requestedSurface && !surfaces.includes(requestedSurface)) throw new Error("Surface absente du catalogue.");
+const requestedSize = values.get("--size") || "1280x820";
+const supportedSizes = new Map([["980x680", [980, 680]], ["1280x820", [1280, 820]], ["1600x1000", [1600, 1000]]]);
+const [width, height] = supportedSizes.get(requestedSize) || [];
+if (!width || !height) throw new Error("Tailles prises en charge : 980x680, 1280x820 ou 1600x1000 points egui.");
+const projectState = values.get("--project-state") || "active";
+if (!["active", "empty"].includes(projectState)) throw new Error("États projet pris en charge : active ou empty.");
 const databasePath = path.join(data, "track-content.db");
 const db = new DatabaseSync(databasePath);
 const now = Date.now();
@@ -43,18 +49,33 @@ const title = "Diagnostic natif — fixture synthétique";
 db.prepare("INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?,?,1,'native',?,?)").run("gui-fixture", title, now, now);
 db.prepare("INSERT INTO project_revisions(project_id,revision,title,content_json,source,created_at_ms) VALUES(?,1,?,?,'native',?)").run("gui-fixture", title, JSON.stringify({ media: [] }), now);
 db.prepare("INSERT INTO capcut_links(project_id,draft_id,studio_title,capcut_title,linked_at_ms) VALUES(?,?,?,?,?)").run("gui-fixture", "GUI-FIXTURE-DRAFT", title, title, now);
-db.prepare("INSERT INTO app_settings(setting_key,value_json,updated_at_ms) VALUES('active_project_id',?,?)").run(JSON.stringify("gui-fixture"), now);
+if (projectState === "active") {
+  db.prepare("INSERT INTO app_settings(setting_key,value_json,updated_at_ms) VALUES('active_project_id',?,?)").run(JSON.stringify("gui-fixture"), now);
+}
+db.prepare("INSERT INTO app_settings(setting_key,value_json,updated_at_ms) VALUES('desktop_layout_v1',?,?)").run(JSON.stringify({
+  schema_version: 1,
+  navigation_visible: true,
+  context_visible: true,
+  terminal_visible: false,
+  terminal_dock: "bottom",
+  navigation_width: 270,
+  context_width: 300,
+  terminal_right_width: 500,
+  terminal_height: 300,
+}), now);
 db.close();
 const snapshots = [];
 const manifestPath = path.join(outputDir, "snapshots.json");
 const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diagnostics", executable,
+  requestedViewportPoints: { width, height },
+  projectState,
   executableSha256: createHash("sha256").update(await readFile(executable)).digest("hex"), profile,
   buildFeature: "gui-diagnostics", releasePackageTested: false, fixture: "synthetic-project-with-no-media-or-real-draft",
   humanApprovalTested: false, actionParityTested: false, visualInspectionComplete: false, snapshots };
 for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   const destination = path.join(outputDir, `${surface}.png`);
   console.log(`Capture native : ${surface}`);
-  const result = await run(["--gui-snapshot", surface, destination]);
+  const result = await run(["--gui-snapshot", surface, destination, String(width), String(height)]);
   if (result.code !== 0) throw new Error(`Capture ${surface} échouée : ${result.stderr}`);
   const bytes = await readFile(destination);
   if (!bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new Error("Signature PNG absente.");

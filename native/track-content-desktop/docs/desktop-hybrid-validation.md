@@ -8,6 +8,12 @@ La première tranche et la correction de séparation visuelle sont présentes da
 
 Le jalon quotidien **n’est pas encore accepté** : le binaire a été lancé dans une fenêtre Windows, mais le rendu du sélecteur, l’accusé de sauvegarde en bascule, l’affichage WebView2, les téléchargements et le parcours Reuse n’ont pas été vérifiés visuellement. La route de session et D1 ont été contrôlées séparément par API. Aucun brouillon CapCut utilisateur n’a été sélectionné ou modifié. Une compilation et des tests unitaires ne remplacent pas ce contrôle.
 
+## Addendum — largeur du terminal bas (6 octobre 2026)
+
+La capture utilisateur montrait que le terminal bas s’étendait sous le panneau contextuel droit. La cause est l’ordre des panneaux egui : le `TopBottomPanel` était déclaré avant le `SidePanel` droit, donc il réservait une bande horizontale sur toute la largeur disponible. Le rendu réserve désormais le panneau droit d’abord, puis le terminal bas; son rectangle se limite à l’espace central compris entre les panneaux latéraux. Le `CentralPanel` reste rendu en dernier.
+
+Contrôle effectué : inspection du code appelant et de la règle egui selon laquelle les panneaux sont imbriqués dans leur ordre de déclaration. Aucun test, formatage, compilation ni essai de fenêtre n’a été exécuté après ce changement; la correction visuelle reste à confirmer dans le binaire reconstruit.
+
 ## Addendum — terminal intégré transversal (4 octobre 2026)
 
 Le shell egui contient un panneau terminal transversal, ouvrable/masquable avec `Ctrl+J`, le bouton supérieur ou le menu Affichage. Il peut être placé en bas ou à droite; masquer le panneau conserve le processus. Le backend `portable-pty` donne un ConPTY à PowerShell sous Windows. `vt100` rend la grille, les couleurs ANSI, le curseur et l’historique; les frappes, caractères UTF-8, commandes de contrôle, collage et redimensionnements sont transmis au PTY. Les requêtes usuelles d’état, de position du curseur, de capacités et de taille VT reçoivent une réponse. Une session arrêtée reste arrêtée jusqu’à une action explicite; l’arrêt termine l’arbre de processus Windows. L’entrée terminal n’est exposée ni au protocole agent ni à la WebView.
@@ -156,6 +162,16 @@ La capture et le journal `tools-session-f621d618-63e3-4bf8-9a5f-8788f4a5b2d8.log
 
 La sonde distingue maintenant les erreurs de connexion/timeout de l’indisponibilité D1 renvoyée par HTTP. Après une relance déjà effectuée, 45 secondes d’erreurs de connexion persistantes demandent une seconde relance; les contrôles expirés peuvent aussi demander une relance. Le plafond total est de deux, les relances supplémentaires restent limitées au serveur web possédé par ce superviseur, et le journal/UI affichent le numéro de tentative. Si la troisième vérification ne réussit toujours pas, Desktop garde un diagnostic final et ne redémarre plus la chaîne.
 
+## Barre native de navigation Outils — 5 octobre 2026
+
+Les commandes **Retour**, **Avancer** et **Recharger** de `/tools` sont maintenant dans l’en-tête natif, à côté du retour vers l’atelier; elles restent désactivées avant la création de la WebView. Le bouton **Terminal** est toujours présent dans le même en-tête et son fond bleu indique qu’il est ouvert. Le bandeau de `/tools` garde ses commandes de session, de téléchargements et de journal.
+
+La capture diagnostique `work/desktop-tools-toolbar-audit-2026-10-05/tools.png` (1280 × 820) a été inspectée. Elle confirme l’ordre Retour, Avancer, Recharger à gauche d’Atelier natif et le bouton Terminal visible. Les trois actions sont grisées parce que la fixture isolée ne démarre aucune WebView; le cadre valide le rendu egui seulement, pas l’interaction ou WebView2 réelle. Le manifeste confirme que la révision de la fixture est inchangée et qu’aucun plan ni décision humaine n’a été créé.
+
+Le premier test complet a échoué sur deux assertions obsolètes du catalogue Dossiers : le statut attendait encore « import local » au lieu du coordinateur canonique, et la liste manuelle des scripts reconnus omettait `project.registry-audit`. Le commentaire associé affirmait à tort que la création était suspendue. Le commentaire, la liste d’identifiants du test et l’attente du statut ont été réalignés avec le coordinateur partagé et l’audit en lecture seule.
+
+Après correction, `cargo test --locked --jobs 2 --features gui-diagnostics --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop -- --test-threads=2` réussit : **188 réussis, 0 échec, 1 ignoré** (import D1 opt-in). `cargo check` et la reconstruction standard sans `gui-diagnostics` réussissent sous scheduler partagé (4 096 Mio, 2 threads, verrou `cargo-target:native-track-content-desktop`); cinq avertissements `dead_code` sans rapport persistent. Rustfmt ciblé sur `tools_web_workspace.rs` et `git diff --check` ciblé passent. Le clic réel des commandes et l’attachement WebView2 restent non vérifiés.
+
 ## Codes de diagnostic de démarrage `/tools` — 4 octobre 2026
 
 Les messages de démarrage et d’attachement utilisent maintenant une ligne structurée commune : `[diagnostic] {"code":"…","stage":"…","transient":true,"message":"…"}`. Les codes stables permettent de retrouver et de comparer les incidents sans interpréter une phrase libre. Le journal par session et le statut Desktop affichent aussi le code; si le superviseur s’arrête, son statut donne `SUPERVISOR_EXIT` et la dernière cause structurée connue.
@@ -173,3 +189,15 @@ Le journal `tools-session-30e6aa2c-ad85-4048-9959-ffc7f75454ba.log` montre que D
 `tools/dev-local.mjs` attend maintenant jusqu’à 125 secondes pour s’attacher à cette instance stable, sans l’arrêter. Chaque changement d’état journalise une cause limitée et sans identifiants sensibles : refus de connexion, timeout, statut HTTP, D1 non prête ou partie du contrat incompatible. En cas d’expiration, le message final conserve le PID, le dernier état et confirme qu’aucun processus n’a été arrêté; l’exception ne produit plus de stack trace Node dans le journal.
 
 Validation : l’API locale a répondu HTTP 200 et confirmé D1 prête sur le PID du verrou 37308; le listener 3100 appartenait à ce même PID. `node --check tools/dev-local.mjs` et `git diff --check` réussissent. `pnpm exec eslint tools/dev-local.mjs` n’a rendu aucun résultat après près d’une minute; j’ai interrompu uniquement cette commande, sans diagnostic ESLint. Aucun service n’a été arrêté ou relancé.
+
+## Onglets du panneau droit — 6 octobre 2026
+
+Le panneau « Contexte actif » devient un hôte à onglets : « Infos projet » garde le rendu de contexte existant, « Terminal » ouvre plusieurs sessions PowerShell avec un onglet par PTY et `+` lance une nouvelle session, et « Navigateur » ouvre la vue intégrée Sites. L’ouverture d’un onglet Terminal démarre PowerShell; fermer un onglet arrête cette session, tandis que masquer le panneau conserve les sessions restantes.
+
+Le navigateur réutilise l’unique hôte WebView2 et le profil Sites existants. Son adresse reste limitée au fournisseur choisi parmi les cinq fournisseurs déclarés; il n’ajoute ni navigateur externe ni navigation libre. Depuis `/tools`, la préparation du changement de surface existante doit réussir avant d’ouvrir Sites. La référence UX est le parcours « New tab → Terminal » de [la documentation officielle du terminal intégré](https://learn.chatgpt.com/docs/integrated-terminal) et l’ouverture d’un nouvel onglet de [la documentation officielle du navigateur intégré](https://learn.chatgpt.com/docs/browser?surface=app).
+
+Validation source : `cargo check --locked --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop` passe; `rustfmt --edition 2024 --check` passe sur `terminal.rs` et `sites.rs`. Aucun test automatisé ni essai de fenêtre/WebView2 n’a été exécuté. Le contrôle rustfmt de `app.rs` reste en échec sur du formatage préexistant hors du nouveau rendu; il n’a pas été normalisé pour éviter un diff massif sans lien. La visibilité réelle, le cycle d’arrêt des PTY après fermeture, la bascule de profils Sites/Tools et l’état navigateur restent à observer dans la fenêtre Desktop.
+
+### Audit correctif — 6 octobre 2026
+
+L’audit a corrigé la réservation de largeur du Navigateur quand « Infos projet » est masqué, ajouté un rafraîchissement et un message visibles pour les erreurs Sites, restauré l’invite d’ouverture après un changement de fournisseur, gardé la WebView masquée jusqu’à l’application de sa nouvelle géométrie et remis la sélection du panneau sur « Infos projet » lorsque le Terminal passe en bas. Les tests Rust passent : 189 réussis, 0 échec, 1 ignoré; `cargo check`, rustfmt ciblé et le contrôle de diff passent. Le build garde cinq avertissements `dead_code` sans lien avec ces changements. La fenêtre Desktop et WebView2 n’ont pas été vérifiées.

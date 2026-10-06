@@ -1102,9 +1102,8 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "speech.separate-copy",
         ],
         "vectorize" => &["vectorize.preflight", "vectorize.run", "vectorize.export"],
-        // Project creation is intentionally absent until the shared registry
-        // coordinator can write every projection. Keep this module focused on
-        // the read-only parity check in the meantime.
+        // The canonical project registry audit is read-only and required before
+        // project operations. Mutations stay on the explicit shared coordinator.
         "dossiers" => &["project.registry-audit"],
         _ => &[],
     }
@@ -1289,7 +1288,8 @@ mod tests {
             if module.id == "scripts" {
                 assert!(module.native_status.contains("pont du registre"));
             } else if module.id == "dossiers" {
-                assert!(module.native_status.contains("import local"));
+                assert!(module.native_status.contains("coordinateur partagé"));
+                assert!(module.native_status.contains("opération distincte"));
             } else if module.id == "captures" {
                 assert!(module.native_status.contains("Portage natif partiel"));
             } else if module.id == "dynamic-text" {
@@ -1436,6 +1436,7 @@ mod tests {
             "video.motion-template-render",
             "video.dynamic-text-preflight",
             "video.dynamic-text-render",
+            "project.registry-audit",
             "project.dossier-audit",
             "project.dossier-index",
             "project.type-reconcile",

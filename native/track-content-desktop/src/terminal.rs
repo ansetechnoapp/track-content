@@ -127,10 +127,8 @@ fn new_terminal(
     )
 }
 
-pub struct Workspace {
-    open: bool,
+struct Session {
     focused: bool,
-    position: DockPosition,
     terminal: vt100::Parser<TerminalCallbacks>,
     rows: u16,
     columns: u16,
@@ -140,12 +138,10 @@ pub struct Workspace {
     stopping: bool,
 }
 
-impl Default for Workspace {
+impl Default for Session {
     fn default() -> Self {
         Self {
-            open: false,
             focused: false,
-            position: DockPosition::Bottom,
             terminal: new_terminal(INITIAL_ROWS, INITIAL_COLUMNS, None),
             rows: INITIAL_ROWS,
             columns: INITIAL_COLUMNS,
@@ -157,40 +153,7 @@ impl Default for Workspace {
     }
 }
 
-impl Workspace {
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    pub fn has_focus(&self) -> bool {
-        self.focused
-    }
-
-    pub fn position(&self) -> DockPosition {
-        self.position
-    }
-
-    pub fn set_position(&mut self, position: DockPosition) {
-        self.position = position;
-    }
-
-    pub fn set_visible(&mut self, visible: bool) {
-        self.open = visible;
-        if !visible {
-            self.focused = false;
-        }
-    }
-
-    pub fn toggle_visibility(&mut self) -> bool {
-        self.set_visible(!self.open);
-        self.open
-    }
-
-    pub fn open_and_start(&mut self, ctx: &egui::Context) {
-        self.set_visible(true);
-        self.start_if_needed(ctx);
-    }
-
+impl Session {
     pub fn poll(&mut self, ctx: &egui::Context) {
         let Some(receiver) = self.output_rx.take() else {
             return;
@@ -235,14 +198,6 @@ impl Workspace {
         }
     }
 
-    pub fn show_in_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        if !self.open {
-            self.focused = false;
-            return;
-        }
-        self.show_contents(ui, ctx);
-    }
-
     fn start_if_needed(&mut self, ctx: &egui::Context) {
         self.poll(ctx);
         if self.running || self.stopping {
@@ -265,7 +220,13 @@ impl Workspace {
         }
     }
 
-    fn show_contents(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn show_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        position: &mut DockPosition,
+        hide_panel: &mut bool,
+    ) {
         ui.add_space(5.0);
         ui.horizontal(|ui| {
             ui.label(
@@ -291,7 +252,7 @@ impl Workspace {
                     .on_hover_text("Masquer le panneau sans arrêter la session")
                     .clicked()
                 {
-                    self.open = false;
+                    *hide_panel = true;
                     self.focused = false;
                 }
                 if self.running
@@ -310,22 +271,47 @@ impl Workspace {
                         .on_hover_text("Démarrer ou redémarrer la session PowerShell")
                         .clicked()
                 {
-                    self.open_and_start(ctx);
+                    self.start_if_needed(ctx);
                 }
                 if ui.small_button("Effacer").clicked() {
                     self.terminal = new_terminal(self.rows, self.columns, self.command_tx.clone());
                 }
+                let dock_button_fill = |selected| {
+                    if selected {
+                        egui::Color32::from_rgb(37, 99, 235)
+                    } else {
+                        egui::Color32::from_rgb(30, 41, 59)
+                    }
+                };
                 if ui
-                    .selectable_label(self.position == DockPosition::Right, "À droite")
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("À droite")
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(dock_button_fill(*position == DockPosition::Right))
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
+                    )
+                    .on_hover_text("Ancrer le panneau Terminal à droite.")
                     .clicked()
                 {
-                    self.position = DockPosition::Right;
+                    *position = DockPosition::Right;
                 }
                 if ui
-                    .selectable_label(self.position == DockPosition::Bottom, "En bas")
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("En bas")
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(dock_button_fill(*position == DockPosition::Bottom))
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
+                    )
+                    .on_hover_text("Ancrer le panneau Terminal en bas.")
                     .clicked()
                 {
-                    self.position = DockPosition::Bottom;
+                    *position = DockPosition::Bottom;
                 }
             });
         });
@@ -543,6 +529,226 @@ impl Workspace {
         if let Some(sender) = self.command_tx.as_ref() {
             if sender.send(Input::Stop).is_ok() {
                 self.stopping = true;
+            }
+        }
+    }
+}
+
+struct TerminalTab {
+    id: u64,
+    session: Session,
+}
+
+pub struct Workspace {
+    open: bool,
+    position: DockPosition,
+    tabs: Vec<TerminalTab>,
+    active_id: Option<u64>,
+    next_id: u64,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            open: false,
+            position: DockPosition::Bottom,
+            tabs: vec![TerminalTab {
+                id: 1,
+                session: Session::default(),
+            }],
+            active_id: Some(1),
+            next_id: 2,
+        }
+    }
+}
+
+impl Workspace {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn has_focus(&self) -> bool {
+        self.active_session().is_some_and(|session| session.focused)
+    }
+
+    pub fn position(&self) -> DockPosition {
+        self.position
+    }
+
+    pub fn set_position(&mut self, position: DockPosition) {
+        self.position = position;
+    }
+
+    pub fn has_sessions(&self) -> bool {
+        !self.tabs.is_empty()
+    }
+
+    pub fn set_visible(&mut self, visible: bool) {
+        self.open = visible;
+        if !visible {
+            for tab in &mut self.tabs {
+                tab.session.focused = false;
+            }
+        }
+    }
+
+    pub fn open_and_start(&mut self, ctx: &egui::Context) {
+        self.set_visible(true);
+        if self.active_id.is_none() {
+            self.create_tab(ctx);
+            return;
+        }
+        if let Some(session) = self.active_session_mut() {
+            session.start_if_needed(ctx);
+        }
+    }
+
+    pub fn create_tab(&mut self, ctx: &egui::Context) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        self.tabs.push(TerminalTab {
+            id,
+            session: Session::default(),
+        });
+        self.active_id = Some(id);
+        self.set_visible(true);
+        self.select_tab(id);
+        if let Some(session) = self.active_session_mut() {
+            session.start_if_needed(ctx);
+        }
+        id
+    }
+
+    pub fn close_tab(&mut self, id: u64) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        self.tabs[index].session.stop();
+        self.tabs.remove(index);
+        if self.active_id == Some(id) {
+            self.active_id = self.tabs.last().map(|tab| tab.id);
+        }
+        self.select_tab(self.active_id.unwrap_or_default());
+        if self.tabs.is_empty() {
+            self.active_id = None;
+            self.set_visible(false);
+        }
+    }
+
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        for tab in &mut self.tabs {
+            tab.session.poll(ctx);
+        }
+    }
+
+    pub fn show_in_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if !self.open {
+            for tab in &mut self.tabs {
+                tab.session.focused = false;
+            }
+            return;
+        }
+
+        let tab_labels = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                (
+                    tab.id,
+                    format!("Terminal {}", tab.id),
+                    self.active_id == Some(tab.id),
+                )
+            })
+            .collect::<Vec<_>>();
+        let terminal_tab_color = |selected: bool| {
+            if selected {
+                egui::Color32::WHITE
+            } else {
+                egui::Color32::from_rgb(148, 163, 184)
+            }
+        };
+        let mut selected = None;
+        let mut closed = None;
+        let mut add_tab = false;
+        ui.horizontal_wrapped(|ui| {
+            for (id, label, is_active) in &tab_labels {
+                if ui
+                    .selectable_label(
+                        *is_active,
+                        egui::RichText::new(label).color(terminal_tab_color(*is_active)),
+                    )
+                    .clicked()
+                {
+                    selected = Some(*id);
+                }
+                if ui
+                    .small_button(egui::RichText::new("×").color(terminal_tab_color(false)))
+                    .on_hover_text(format!("Fermer {label}"))
+                    .clicked()
+                {
+                    closed = Some(*id);
+                }
+            }
+            if ui
+                .button(egui::RichText::new("+").color(egui::Color32::WHITE))
+                .on_hover_text("Ouvrir un nouveau terminal PowerShell dans un onglet")
+                .clicked()
+            {
+                add_tab = true;
+            }
+        });
+        if let Some(id) = selected {
+            self.select_tab(id);
+        }
+        if let Some(id) = closed {
+            self.close_tab(id);
+        }
+        if add_tab {
+            self.create_tab(ctx);
+        }
+
+        if self.tabs.is_empty() {
+            ui.centered_and_justified(|ui| {
+                ui.label("Aucun terminal ouvert. Utilise + pour ouvrir une session.");
+            });
+            return;
+        }
+
+        let mut hide_panel = false;
+        let active_id = self.active_id;
+        let position = &mut self.position;
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.id) == active_id) {
+            tab.session
+                .show_contents(ui, ctx, position, &mut hide_panel);
+        }
+        if hide_panel {
+            self.set_visible(false);
+        }
+    }
+
+    fn active_session(&self) -> Option<&Session> {
+        let active_id = self.active_id?;
+        self.tabs
+            .iter()
+            .find(|tab| tab.id == active_id)
+            .map(|tab| &tab.session)
+    }
+
+    fn active_session_mut(&mut self) -> Option<&mut Session> {
+        let active_id = self.active_id?;
+        self.tabs
+            .iter_mut()
+            .find(|tab| tab.id == active_id)
+            .map(|tab| &mut tab.session)
+    }
+
+    fn select_tab(&mut self, id: u64) {
+        if self.tabs.iter().any(|tab| tab.id == id) {
+            self.active_id = Some(id);
+        }
+        for tab in &mut self.tabs {
+            if Some(tab.id) != self.active_id {
+                tab.session.focused = false;
             }
         }
     }

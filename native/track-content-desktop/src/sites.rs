@@ -1832,6 +1832,7 @@ impl Workspace {
                     .map(|value| value.url.to_owned())
                     .unwrap_or_default();
                 self.address_edited = false;
+                self.last_error = None;
             }
             if ui.button("Ouvrir le site").clicked() {
                 if self.address.trim().is_empty() {
@@ -1916,6 +1917,123 @@ impl Workspace {
             );
         });
         browser_rect
+    }
+
+    /// Renders the allowlisted provider browser in the desktop's compact right dock.
+    /// This reuses the existing Sites WebView/profile and the same provider-bound navigation checks.
+    pub fn compact_browser_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &mut EmbeddedWebViewHost,
+    ) -> Option<egui::Rect> {
+        ui.horizontal_wrapped(|ui| {
+            let mut selected_provider = self.selected_provider.clone();
+            egui::ComboBox::from_id_salt("sites-browser-provider-dock")
+                .selected_text(
+                    provider(&selected_provider)
+                        .map(|value| value.title)
+                        .unwrap_or("Choisir un site"),
+                )
+                .show_ui(ui, |ui| {
+                    for item in PROVIDERS {
+                        ui.selectable_value(&mut selected_provider, item.id.to_owned(), item.title);
+                    }
+                });
+            if selected_provider != self.selected_provider {
+                self.selected_provider = selected_provider;
+                #[cfg(windows)]
+                self.browser.close_for_provider_change(host);
+                self.address = provider(&self.selected_provider)
+                    .map(|value| value.url.to_owned())
+                    .unwrap_or_default();
+                self.address_edited = false;
+                self.last_error = None;
+            }
+            if ui.button("Ouvrir").clicked() {
+                if self.address.trim().is_empty() {
+                    self.address = provider(&self.selected_provider)
+                        .map(|value| value.url.to_owned())
+                        .unwrap_or_default();
+                }
+                self.open_requested = true;
+            }
+            #[cfg(windows)]
+            {
+                if ui.small_button("←").on_hover_text("Retour").clicked() {
+                    if let Err(error) = self.browser.back(host) {
+                        self.last_error = Some(error);
+                    }
+                }
+                if ui.small_button("→").on_hover_text("Avancer").clicked() {
+                    if let Err(error) = self.browser.forward(host) {
+                        self.last_error = Some(error);
+                    }
+                }
+                if ui.small_button("↻").on_hover_text("Recharger").clicked() {
+                    if let Err(error) = self.browser.reload(host) {
+                        self.last_error = Some(error);
+                    }
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 48.0).max(90.0);
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.address)
+                    .desired_width(width)
+                    .hint_text("Adresse du fournisseur autorisé"),
+            );
+            self.address_edited |= response.changed();
+            if ui.button("Aller").clicked()
+                || (response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)))
+            {
+                self.pending_navigation = Some(self.address.clone());
+            }
+        });
+        ui.small("La navigation est limitée au fournisseur sélectionné.");
+        if let Some(error) = self.last_error.as_deref() {
+            ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+        ui.add_space(6.0);
+
+        let available = ui.available_size_before_wrap().max(egui::Vec2::ZERO);
+        let response = ui.allocate_response(available, egui::Sense::hover());
+        #[cfg(windows)]
+        if !host.has_view(Surface::Sites) || !self.browser.was_opened {
+            let painter = ui.painter_at(response.rect);
+            painter.rect_filled(response.rect, 5.0, ui.visuals().faint_bg_color);
+            painter.rect_stroke(
+                response.rect,
+                5.0,
+                ui.visuals().widgets.noninteractive.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                response.rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Choisis un fournisseur, puis clique sur Ouvrir.",
+                egui::FontId::proportional(14.0),
+                ui.visuals().text_color(),
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            ui.painter().text(
+                response.rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "La vue WebView2 est disponible dans la cible Windows.",
+                egui::FontId::proportional(14.0),
+                ui.visuals().text_color(),
+            );
+        }
+        #[cfg(windows)]
+        {
+            Some(response.rect)
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
     }
 
     fn side_panel(&mut self, ui: &mut egui::Ui, project_id: &str) {
@@ -2097,6 +2215,7 @@ impl Workspace {
     #[cfg(windows)]
     pub fn sync_browser(
         &mut self,
+        ctx: &egui::Context,
         frame: &eframe::Frame,
         visible: bool,
         rect: Option<egui::Rect>,
@@ -2106,6 +2225,7 @@ impl Workspace {
             self.browser.sync(false, None, host);
             return;
         }
+        let previous_error = self.last_error.clone();
         if self.browser.was_opened
             && !host.has_view(Surface::Sites)
             && !self.open_requested
@@ -2150,6 +2270,8 @@ impl Workspace {
                 };
                 if let Err(error) = result {
                     self.last_error = Some(error);
+                } else {
+                    self.last_error = None;
                 }
             } else {
                 self.last_error =
@@ -2160,11 +2282,15 @@ impl Workspace {
         if !self.address_edited && !self.browser.current_url.is_empty() {
             self.address = self.browser.current_url.clone();
         }
+        if self.last_error != previous_error {
+            ctx.request_repaint();
+        }
     }
 
     #[cfg(not(windows))]
     pub fn sync_browser(
         &mut self,
+        _ctx: &egui::Context,
         _frame: &eframe::Frame,
         _visible: bool,
         _rect: Option<egui::Rect>,
@@ -2386,16 +2512,25 @@ impl EmbeddedBrowser {
                 self.automation_suspended = true;
             }
         } else if let Some(view) = host.view(Surface::Sites) {
-            if let Some(rect) = rect {
-                if let Err(error) = view.set_bounds(browser_bounds(rect)) {
-                    self.status =
-                        format!("Impossible d’ajuster la taille de la WebView Sites : {error}");
+            let geometry_ready = if let Some(rect) = rect {
+                match view.set_bounds(browser_bounds(rect)) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        self.status =
+                            format!("Impossible d’ajuster la taille de la WebView Sites : {error}");
+                        false
+                    }
                 }
             } else {
-                self.status = "La géométrie de la vue Sites est indisponible; la WebView conserve ses dernières dimensions.".to_owned();
-            }
-            if let Err(error) = view.set_visible(true) {
-                self.status = format!("Impossible d’afficher la WebView Sites : {error}");
+                self.status = "La géométrie de la vue Sites est indisponible; la WebView reste masquée jusqu’au prochain rendu.".to_owned();
+                false
+            };
+            if let Err(error) = view.set_visible(geometry_ready) {
+                self.status = if geometry_ready {
+                    format!("Impossible d’afficher la WebView Sites : {error}")
+                } else {
+                    format!("Impossible de masquer la WebView Sites sans géométrie : {error}")
+                };
             }
             match view.url() {
                 Ok(url) => self.current_url = url,

@@ -1,5 +1,22 @@
 # Mémoire opérationnelle du projet
 
+- 2026-10-06 — [Icônes vectorielles du bureau et infobulles](2026-10-06/desktop-vector-icons-and-tooltips.md) : pictogrammes egui sans glyphes externes dans le rail, les onglets et les barres; les commandes ont des infobulles françaises. Compilation et captures framebuffer de l’atelier natif et `/tools` réussies; le survol réel reste à observer.
+- 2026-10-06 — [Thèmes clair, sombre et automatique du Desktop](2026-10-06/desktop-theme-appearance.md) : préférence Clair/Sombre/Automatique enregistrée par profil; Automatique utilise le thème système eframe/egui, palettes native claires et sombres adaptées. `cargo check` et `git diff --check` réussissent; aucun test ni essai visuel de fenêtre.
+
+- 2026-10-06 — [Destinations du bureau dans le rail gauche](2026-10-06/desktop-navigation-rail-destinations.md) : sept liens déplacés dans le rail, icônes remplacées par initiales ASCII, et entrée Tools reliée au helper de bascule. Audit registre synchronisé, Rust 190/0/1, build et capture 1280×820 réussis; rustfmt global reste bloqué par d’autres écarts `app.rs`.
+
+- 2026-10-06 — [Accueil Desktop : dimensions et disposition responsive](2026-10-06/desktop-home-responsive-sizing.md) : la carte projet réserve toute la largeur centrale, empile résumé et action sous 720 points et revient en colonnes sur grand écran. Captures de l’état vide à 980×680, 1280×820 et 1600×1000 inspectées; build diagnostique réussi, DPI 125/150 % et clics en fenêtre réelle restent à vérifier.
+
+- 2026-10-06 — [Largeur du terminal bas entre les panneaux](2026-10-06/desktop-bottom-terminal-between-panels.md) : cause trouvée dans l’ordre egui; le panneau droit est maintenant réservé avant le terminal bas, qui se limite ainsi à la zone centrale. Correction source inspectée; fenêtre Desktop non reconstruite ni réobservée.
+
+- 2026-10-06 — [Onglets projet, Terminal et navigateur](2026-10-06/desktop-context-terminal-browser-tabs.md) : audit correctif de la largeur Navigateur, des erreurs Sites visibles, de l’invite après changement de fournisseur et de la sélection Terminal après déplacement en bas. 189 tests réussissent, 1 est ignoré; `cargo check`, rustfmt ciblé et diff check passent. Fenêtre/WebView2 non vérifiée.
+
+- 2026-10-05 — [Navigation Tools dans la barre native](2026-10-05/desktop-tools-navigation-toolbar.md) : retour, avance et rechargement déplacés dans l’en-tête, bouton Terminal contrasté. Audit : capture egui 1280×820 inspectée; correction de deux assertions obsolètes du catalogue Dossiers; suite Rust 188 réussis/0 échec/1 ignoré, binaire standard reconstruit. WebView2 réelle et actions cliquées restent à valider.
+
+- 2026-10-05 — [Visibilité du choix de dock Terminal](2026-10-05/desktop-terminal-dock-button-visibility.md) : le choix « À droite » héritait d’un texte sombre sur le bandeau Terminal sombre; les deux positions utilisent maintenant des boutons contrastés, avec l’état actif en bleu.
+
+- 2026-10-05 — [Résolution des projets natifs et du coordinateur](2026-10-05/desktop-project-coordinator-resolution.md) : l’écran à 4 cartes venait du défilement egui imbriqué de 520 px; il est retiré et les comptes figurent dans les titres. Le tableau d’accueil conserve les tentatives échouées dans l’historique, mais n’affiche plus comme à reprendre une synchronisation suivie d’un succès pour le même projet. Trois anciennes erreurs, zéro non résolue; audit synchronisé à 7 identités, build réussi et fenêtre rouverte.
+
 - 2026-10-05 — [Résolution des projets natifs et du coordinateur](2026-10-05/desktop-project-coordinator-resolution.md) : profil physique partagé hors AppX, liste native directe de `project/`, création native/CLI/web par le gestionnaire journalisé, routes worker relayées au service Node et démarrage des dépendances. Titre CapCut `00000003` corrigé; audits à 7 projets (6 actifs, 1 archivé), capture native obtenue et reprise sans doublon vérifiée. Ce diagnostic corrige les promesses d’affichage des deux notes précédentes.
 
 - 2026-10-05 — [Correction du titre CapCut de 00000003](2026-10-05/capcut-title-correction-00000003.md) : le titre canonique est `Maison dans la forêt`, mais Studio/D1 et CapCut sont hors ligne et aucun renommage CapCut allowlisté n’existe; aucun JSON n’a été modifié directement. Le binaire Desktop a été reconstruit et doit afficher le cache de 7 identités (6 actives, 1 archivée) avec synchronisation live non vérifiée.

@@ -31,6 +31,7 @@ mod project_registry_sync;
 mod quiz_video;
 mod script_bridge;
 mod sites;
+mod shell_icons;
 mod speech;
 mod stickman;
 mod storage;

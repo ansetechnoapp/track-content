@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 pub struct Request {
     surface: String,
     output: PathBuf,
+    viewport_points: [f32; 2],
 }
 
 fn is_known_surface(surface: &str) -> bool {
@@ -32,8 +33,11 @@ fn is_known_surface(surface: &str) -> bool {
 
 impl Request {
     pub fn parse(args: &[String]) -> Result<Self, String> {
-        if args.len() != 3 || args[0] != "--gui-snapshot" {
-            return Err("Usage fermé : --gui-snapshot <surface> <fichier.png absolu>.".into());
+        if !matches!(args.len(), 3 | 5) || args[0] != "--gui-snapshot" {
+            return Err(
+                "Usage fermé : --gui-snapshot <surface> <fichier.png absolu> [largeur hauteur]."
+                    .into(),
+            );
         }
         let surface = &args[1];
         if !is_known_surface(surface) {
@@ -50,10 +54,27 @@ impl Request {
                 "La sortie ne doit pas exister et son dossier doit déjà être présent.".into(),
             );
         }
+        let viewport_points = if args.len() == 5 {
+            let width = args[3]
+                .parse::<u32>()
+                .map_err(|_| "La largeur doit être un nombre entier de points egui.")?;
+            let height = args[4]
+                .parse::<u32>()
+                .map_err(|_| "La hauteur doit être un nombre entier de points egui.")?;
+            if !(980..=2560).contains(&width) || !(680..=1600).contains(&height) {
+                return Err(
+                    "La capture doit rester entre 980×680 et 2560×1600 points egui.".into(),
+                );
+            }
+            [width as f32, height as f32]
+        } else {
+            [1280.0, 820.0]
+        };
         validate_test_profile()?;
         Ok(Self {
             surface: surface.clone(),
             output,
+            viewport_points,
         })
     }
 }
@@ -144,7 +165,7 @@ pub fn run(request: Request) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Track Content Desktop — diagnostic isolé")
-            .with_inner_size([1280.0, 820.0])
+            .with_inner_size(request.viewport_points)
             .with_min_inner_size([980.0, 680.0]),
         ..Default::default()
     };
