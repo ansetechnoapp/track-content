@@ -505,7 +505,6 @@ pub struct Workspace {
     session_started_at: Option<Instant>,
     session_probe_status: Option<String>,
     session_auto_restart_count: u8,
-    session_log_visible: bool,
     header_visible: bool,
 }
 
@@ -579,7 +578,6 @@ impl Default for Workspace {
             session_started_at: None,
             session_probe_status: None,
             session_auto_restart_count: 0,
-            session_log_visible: false,
             header_visible: true,
         }
     }
@@ -607,6 +605,55 @@ impl Workspace {
 
     pub fn toggle_header(&mut self) {
         self.header_visible = !self.header_visible;
+    }
+
+    pub fn session_action_label(&self) -> &'static str {
+        if self.manager.is_some() && self.session_probe_cancel.is_some() && !self.session_ready {
+            "Démarrage de /tools…"
+        } else if self.session_probe_cancel.is_some() {
+            "Vérification de /tools…"
+        } else if !self.session_ready {
+            "Démarrer ou vérifier /tools"
+        } else if !self.first_open_attempted || self.view_suspended {
+            "Ouvrir /tools"
+        } else {
+            "Vérifier /tools"
+        }
+    }
+
+    pub fn session_action_enabled(&self) -> bool {
+        self.session_probe_cancel.is_none()
+    }
+
+    pub fn request_session_from_toolbar(&mut self) {
+        self.session_requested = true;
+    }
+
+    pub fn open_downloads_directory(&mut self) {
+        let (severity, message) = match tools_download_directory() {
+            Some(directory) => match Command::new("explorer.exe").arg(&directory).spawn() {
+                Ok(_) => (
+                    StatusSeverity::Success,
+                    format!(
+                        "Dossier de téléchargements ouvert : {}",
+                        directory.display()
+                    ),
+                ),
+                Err(error) => (
+                    StatusSeverity::Error,
+                    format!(
+                        "Impossible d’ouvrir le dossier de téléchargements {} : {error}",
+                        directory.display()
+                    ),
+                ),
+            },
+            None => (
+                StatusSeverity::Error,
+                "LOCALAPPDATA absent : le dossier de téléchargements Tools est introuvable."
+                    .to_owned(),
+            ),
+        };
+        self.set_status(severity, message);
     }
 
     pub fn navigate_back(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) {
@@ -687,9 +734,6 @@ impl Workspace {
     }
 
     fn refresh_session_log(&mut self, force: bool) {
-        if !force && !self.header_visible {
-            return;
-        }
         if !force
             && self
                 .session_log_refreshed_at
@@ -737,7 +781,6 @@ impl Workspace {
         )
         .map_err(|error| error.to_string())?;
         self.session_log_path = Some(path);
-        self.session_log_visible = true;
         self.recovery_confirmation = show_recovery_modal;
         self.refresh_session_log(true);
         Ok(())
@@ -748,9 +791,14 @@ impl Workspace {
         ui: &mut egui::Ui,
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) -> Option<egui::Rect> {
-        self.refresh_session_log(self.header_visible && self.session_log_visible);
         let has_view = host.has_view(crate::webview_host::Surface::Tools);
-        if self.header_visible {
+        let recovery_action_available = has_view
+            && lifecycle_recovery_action_available(
+                self.document_load_finished,
+                self.lifecycle_recovery_available,
+                self.pending_lifecycle.is_some(),
+            );
+        if self.header_visible && recovery_action_available {
             egui::Frame::new()
                 .fill(egui::Color32::WHITE)
                 .stroke(egui::Stroke::new(
@@ -761,90 +809,18 @@ impl Workspace {
                 .inner_margin(egui::Margin::symmetric(10, 7))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                    if self.manager.is_some()
-                        && self.session_probe_cancel.is_some()
-                        && !self.session_ready
-                    {
-                        ui.add_enabled(
-                            false,
-                            egui::Button::new("Démarrage de /tools…")
-                                .min_size(egui::vec2(210.0, 34.0)),
-                        );
-                    } else if !self.session_ready {
-                        if ui
-                            .add_sized(
-                                [210.0, 34.0],
-                                egui::Button::new(
-                                    egui::RichText::new("Démarrer ou vérifier /tools")
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(egui::Color32::from_rgb(37, 99, 235)),
-                            )
-                            .clicked()
-                        {
-                            self.session_requested = true;
-                        }
-                    } else if !has_view
-                        && ui
-                            .add_sized(
-                                [145.0, 34.0],
-                                egui::Button::new(
-                                    egui::RichText::new("Ouvrir /tools")
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(egui::Color32::from_rgb(37, 99, 235)),
-                            )
-                            .clicked()
-                    {
-                        self.open_requested = true;
-                    }
-                    if has_view {
-                        if lifecycle_recovery_action_available(
-                            self.document_load_finished,
-                            self.lifecycle_recovery_available,
-                            self.pending_lifecycle.is_some(),
-                        ) {
-                            let label = if self.document_load_finished {
-                                "Récupérer /tools…"
-                            } else {
-                                "Réessayer le chargement…"
-                            };
-                            if ui.button(label).clicked() {
-                                self.recovery_confirmation = true;
-                            }
-                        }
-                    }
-                    if ui.button("Téléchargements").clicked() {
-                        let (severity, message) = match tools_download_directory() {
-                            Some(directory) => {
-                                match Command::new("explorer.exe").arg(&directory).spawn() {
-                                    Ok(_) => (StatusSeverity::Success, format!(
-                                        "Dossier de téléchargements ouvert : {}", directory.display()
-                                    )),
-                                    Err(error) => (StatusSeverity::Error, format!(
-                                        "Impossible d’ouvrir le dossier de téléchargements {} : {error}", directory.display()
-                                    )),
-                                }
-                            }
-                            None => (StatusSeverity::Error, "LOCALAPPDATA absent : le dossier de téléchargements Tools est introuvable.".to_owned()),
-                        };
-                        self.set_status(severity, message);
-                    }
-                    if ui
-                        .button(if self.session_log_visible {
-                            "Fermer le journal"
+                        let label = if self.document_load_finished {
+                            "Récupérer /tools…"
                         } else {
-                            "Journal de la tâche"
-                        })
-                        .clicked()
-                    {
-                        self.session_log_visible = !self.session_log_visible;
-                        self.refresh_session_log(true);
-                    }
+                            "Réessayer le chargement…"
+                        };
+                        if ui.button(label).clicked() {
+                            self.recovery_confirmation = true;
+                        }
                     });
                 });
+        }
+        if self.header_visible {
             if self.manager.is_some() && self.session_probe_cancel.is_some() && !self.session_ready
             {
                 ui.horizontal(|ui| {
@@ -979,93 +955,6 @@ impl Workspace {
                             ui.label(egui::RichText::new(&self.status).size(12.0).color(ink));
                         });
                     });
-            }
-            if self.session_log_visible {
-                let log_path = self.session_log_path.clone();
-                let log_tail = self.session_log_tail.clone();
-                let log_error = self.session_log_error.clone();
-                let mut force_refresh = false;
-                let mut open_log = false;
-                let mut copy_path = false;
-                let mut copy_log = false;
-                let log_scroll_max_height = (ui.available_height() - 280.0).clamp(0.0, 220.0);
-                ui.add_space(5.0);
-                egui::Frame::new()
-                    .fill(egui::Color32::WHITE)
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        egui::Color32::from_rgb(203, 213, 225),
-                    ))
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::same(9))
-                    .show(ui, |ui| {
-                        ui.strong("Journal du démarrage /tools");
-                        if let Some(path) = &log_path {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.weak(path.display().to_string());
-                                if ui.small_button("Copier le chemin").clicked() {
-                                    copy_path = true;
-                                }
-                                if ui.small_button("Ouvrir dans le Bloc-notes").clicked() {
-                                    open_log = true;
-                                }
-                            });
-                        } else {
-                            ui.weak("Aucun journal de démarrage n’a été créé dans cette fenêtre.");
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button("Actualiser").clicked() {
-                                force_refresh = true;
-                            }
-                            if !log_tail.is_empty()
-                                && ui.button("Copier le journal affiché").clicked()
-                            {
-                                copy_log = true;
-                            }
-                        });
-                        if let Some(error) = &log_error {
-                            ui.colored_label(egui::Color32::from_rgb(153, 27, 27), error);
-                        }
-                        if log_scroll_max_height > 0.0 {
-                            egui::ScrollArea::vertical()
-                                .stick_to_bottom(true)
-                                .max_height(log_scroll_max_height)
-                                .show(ui, |ui| {
-                                    if log_tail.is_empty() && log_error.is_none() {
-                                        ui.weak("Le superviseur n’a encore écrit aucune ligne.");
-                                    } else if !log_tail.is_empty() {
-                                        ui.monospace(&log_tail);
-                                    }
-                                });
-                        } else {
-                            ui.weak("Agrandis la fenêtre pour afficher les lignes du journal.");
-                        }
-                    });
-                if force_refresh {
-                    self.refresh_session_log(true);
-                }
-                if copy_path {
-                    if let Some(path) = &self.session_log_path {
-                        ui.ctx().copy_text(path.display().to_string());
-                    }
-                }
-                if copy_log {
-                    ui.ctx().copy_text(self.session_log_tail.clone());
-                }
-                if open_log {
-                    if let Some(path) = &self.session_log_path {
-                        match Command::new("notepad.exe").arg(path).spawn() {
-                        Ok(_) => self.set_status(
-                            StatusSeverity::Info,
-                            "Journal de cette tâche ouvert dans le Bloc-notes; la fenêtre intégrée reste actualisée en direct.",
-                        ),
-                        Err(error) => self.set_status(
-                            StatusSeverity::Error,
-                            format!("Impossible d’ouvrir le journal dans le Bloc-notes : {error}"),
-                        ),
-                    }
-                    }
-                }
             }
             if self.owner_key.is_some() || self.last_download.is_some() {
                 ui.collapsing("Détails de session et de fichiers", |ui| {
@@ -1290,9 +1179,56 @@ impl Workspace {
     }
 
     pub fn needs_polling(&self) -> bool {
-        self.manager.is_some()
-            || self.pending_lifecycle.is_some()
-            || (self.header_visible && self.session_log_visible)
+        self.manager.is_some() || self.pending_lifecycle.is_some()
+    }
+
+    pub fn show_task_journal_ui(&mut self, ui: &mut egui::Ui) {
+        self.refresh_session_log(false);
+        ui.ctx().request_repaint_after(Duration::from_millis(500));
+        ui.horizontal(|ui| {
+            ui.strong("Journal de la tâche /tools");
+            if ui.button("Actualiser").clicked() {
+                self.refresh_session_log(true);
+            }
+            if !self.session_log_tail.is_empty() && ui.button("Copier le journal").clicked() {
+                ui.ctx().copy_text(self.session_log_tail.clone());
+            }
+        });
+        if let Some(path) = self.session_log_path.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(path.display().to_string());
+                if ui.button("Copier le chemin").clicked() {
+                    ui.ctx().copy_text(path.display().to_string());
+                }
+                if ui.button("Ouvrir dans le Bloc-notes").clicked() {
+                    match Command::new("notepad.exe").arg(&path).spawn() {
+                        Ok(_) => self.set_status(
+                            StatusSeverity::Info,
+                            "Journal de cette tâche ouvert dans le Bloc-notes; le panneau reste actualisé en direct.",
+                        ),
+                        Err(error) => self.set_status(
+                            StatusSeverity::Error,
+                            format!("Impossible d’ouvrir le journal dans le Bloc-notes : {error}"),
+                        ),
+                    }
+                }
+            });
+        } else {
+            ui.weak("Aucun journal de démarrage n’a encore été créé. Démarre ou vérifie /tools depuis la barre supérieure.");
+        }
+        if let Some(error) = &self.session_log_error {
+            ui.colored_label(egui::Color32::from_rgb(153, 27, 27), error);
+        }
+        egui::ScrollArea::vertical()
+            .stick_to_bottom(true)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if self.session_log_tail.is_empty() && self.session_log_error.is_none() {
+                    ui.weak("Le superviseur n’a encore écrit aucune ligne.");
+                } else if !self.session_log_tail.is_empty() {
+                    ui.monospace(&self.session_log_tail);
+                }
+            });
     }
 
     fn start_session(&mut self) -> Result<(), String> {
@@ -1364,7 +1300,6 @@ impl Workspace {
         self.session_log_error = None;
         self.session_log_refreshed_at = None;
         self.session_probe_status = Some("Attente de la réponse /api/desktop/session…".to_owned());
-        self.session_log_visible = true;
         let mut command = Command::new(&node);
         command
             .arg(root.join("tools/dev-local.mjs"))
@@ -2293,6 +2228,22 @@ impl Workspace {
 
     pub fn needs_polling(&self) -> bool {
         false
+    }
+
+    pub fn session_action_label(&self) -> &'static str {
+        "Outils web indisponibles"
+    }
+
+    pub fn session_action_enabled(&self) -> bool {
+        false
+    }
+
+    pub fn request_session_from_toolbar(&mut self) {}
+
+    pub fn open_downloads_directory(&mut self) {}
+
+    pub fn show_task_journal_ui(&mut self, ui: &mut egui::Ui) {
+        ui.weak("Le journal intégré /tools et les téléchargements sont disponibles dans la version Windows de Desktop.");
     }
 }
 

@@ -6,6 +6,7 @@ mod app;
 mod artifact_access;
 mod artifact_jobs;
 mod audio_preview;
+mod bottom_panel;
 mod capcut_workspace;
 mod catalog;
 mod comparison;

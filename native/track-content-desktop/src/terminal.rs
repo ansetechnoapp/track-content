@@ -226,6 +226,8 @@ impl Session {
         ctx: &egui::Context,
         position: &mut DockPosition,
         hide_panel: &mut bool,
+        show_hide_button: bool,
+        show_dock_buttons: bool,
     ) {
         ui.add_space(5.0);
         ui.horizontal(|ui| {
@@ -247,10 +249,11 @@ impl Session {
                     .color(egui::Color32::from_rgb(148, 163, 184)),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("Masquer")
-                    .on_hover_text("Masquer le panneau sans arrêter la session")
-                    .clicked()
+                if show_hide_button
+                    && ui
+                        .small_button("Masquer")
+                        .on_hover_text("Masquer le panneau sans arrêter la session")
+                        .clicked()
                 {
                     *hide_panel = true;
                     self.focused = false;
@@ -276,42 +279,44 @@ impl Session {
                 if ui.small_button("Effacer").clicked() {
                     self.terminal = new_terminal(self.rows, self.columns, self.command_tx.clone());
                 }
-                let dock_button_fill = |selected| {
-                    if selected {
-                        egui::Color32::from_rgb(37, 99, 235)
-                    } else {
-                        egui::Color32::from_rgb(30, 41, 59)
+                if show_dock_buttons {
+                    let dock_button_fill = |selected| {
+                        if selected {
+                            egui::Color32::from_rgb(37, 99, 235)
+                        } else {
+                            egui::Color32::from_rgb(30, 41, 59)
+                        }
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("À droite")
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(dock_button_fill(*position == DockPosition::Right))
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
+                        )
+                        .on_hover_text("Ancrer le panneau Terminal à droite.")
+                        .clicked()
+                    {
+                        *position = DockPosition::Right;
                     }
-                };
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new("À droite")
-                                .strong()
-                                .color(egui::Color32::WHITE),
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("En bas")
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(dock_button_fill(*position == DockPosition::Bottom))
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
                         )
-                        .fill(dock_button_fill(*position == DockPosition::Right))
-                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
-                    )
-                    .on_hover_text("Ancrer le panneau Terminal à droite.")
-                    .clicked()
-                {
-                    *position = DockPosition::Right;
-                }
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new("En bas")
-                                .strong()
-                                .color(egui::Color32::WHITE),
-                        )
-                        .fill(dock_button_fill(*position == DockPosition::Bottom))
-                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
-                    )
-                    .on_hover_text("Ancrer le panneau Terminal en bas.")
-                    .clicked()
-                {
-                    *position = DockPosition::Bottom;
+                        .on_hover_text("Ancrer le panneau Terminal en bas.")
+                        .clicked()
+                    {
+                        *position = DockPosition::Bottom;
+                    }
                 }
             });
         });
@@ -642,6 +647,20 @@ impl Workspace {
     }
 
     pub fn show_in_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.show_with_controls(ui, ctx, true, true);
+    }
+
+    pub fn show_in_bottom_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.show_with_controls(ui, ctx, false, false);
+    }
+
+    fn show_with_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        show_hide_button: bool,
+        show_dock_buttons: bool,
+    ) {
         if !self.open {
             for tab in &mut self.tabs {
                 tab.session.focused = false;
@@ -718,8 +737,14 @@ impl Workspace {
         let active_id = self.active_id;
         let position = &mut self.position;
         if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.id) == active_id) {
-            tab.session
-                .show_contents(ui, ctx, position, &mut hide_panel);
+            tab.session.show_contents(
+                ui,
+                ctx,
+                position,
+                &mut hide_panel,
+                show_hide_button,
+                show_dock_buttons,
+            );
         }
         if hide_panel {
             self.set_visible(false);

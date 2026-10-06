@@ -17,6 +17,7 @@ pub enum Icon {
     ChevronDown,
     Warning,
     Close,
+    NewTab,
 }
 
 const BLUE: egui::Color32 = egui::Color32::from_rgb(37, 99, 235);
@@ -245,6 +246,20 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
         Icon::Close => {
             line(painter, rect, &[(0.25, 0.25), (0.75, 0.75)], stroke);
             line(painter, rect, &[(0.75, 0.25), (0.25, 0.75)], stroke);
+        }
+        Icon::NewTab => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.12, 0.28), point(rect, 0.70, 0.86)),
+                stroke,
+            );
+            line(painter, rect, &[(0.38, 0.61), (0.86, 0.13)], stroke);
+            line(
+                painter,
+                rect,
+                &[(0.60, 0.13), (0.86, 0.13), (0.86, 0.39)],
+                stroke,
+            );
         }
     }
 }

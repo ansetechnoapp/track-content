@@ -4,20 +4,26 @@ Date : **4 octobre 2026**
 Statut : **tranche source implémentée; rendu Windows encore à qualifier**  
 Périmètre : coque native Rust / eframe / egui de Track Content Desktop.
 
+## Décision utilisateur du 6 octobre 2026 — panneau utilitaire inférieur
+
+La demande illustrée ajoute un panneau inférieur à onglets **Terminal**, **Journal**, **Ports** et **Sortie**. Cette décision complète le plan initial et remplace sa contrainte d’un seul workspace Terminal : le Terminal déjà présent dans le panneau droit garde sa position et ses sessions; le panneau inférieur possède un second `terminal::Workspace` indépendant, avec ses propres onglets et processus PowerShell. Masquer le panneau inférieur conserve ses processus; seul **Démarrer** ou **+** dans ce nouveau terminal crée un shell.
+
+Dans la barre supérieure Outils web, **Démarrer ou vérifier /tools** et **Téléchargements** remplacent leurs commandes actuelles dans le bandeau interne. Le bouton **Journal de la tâche** quitte ce bandeau; son journal reste consultable dans l’onglet inférieur **Journal**. **Panneau bas** contrôle la visibilité de la zone. Les vues **Ports** et **Sortie** lisent respectivement les ports locaux actifs et les sorties de l’exécution de script sélectionnée. À moins de 1180 points de largeur, la barre passe sur deux rangées pour garder les commandes près de Terminal sans chevaucher l’identité; les contrôles de navigation occupent la seconde rangée. Ces vues n’ajoutent aucune commande agent ni shell accessible à l’agent.
+
 ## 1. Résumé de décision
 
 Ajouter à la barre supérieure native trois commandes compactes pour contrôler les zones de travail : navigation à gauche, contexte à droite et panneau de travail en bas. Les icônes de la capture servent de référence pour ces commandes de visibilité; la capture est recadrée et ne spécifie ni leur comportement précis ni leur contenu.
 
-Le logiciel possède déjà une barre de navigation gauche, un terminal transversal qui peut être docké en bas ou à droite, une disposition spéciale pour `/tools` et un panneau interne à Sites et médias. Le lot doit donc organiser des composants existants dans une coque commune et isoler leurs états. Il ne doit pas créer deux terminaux, ouvrir PowerShell en réponse à une simple restauration de disposition, ni réduire silencieusement la WebView.
+Le logiciel possède déjà une barre de navigation gauche, un terminal transversal qui peut être docké en bas ou à droite, une disposition spéciale pour `/tools` et un panneau interne à Sites et médias. Le terminal transversal reste inchangé; le panneau utilitaire inférieur a son propre état et son propre terminal. Aucun des deux ne doit démarrer PowerShell en réponse à une restauration de disposition, ni réduire silencieusement la WebView.
 
 ### Décisions retenues pour le premier lot
 
 1. Garder le rail de navigation gauche de 76 points visible. La commande gauche replie uniquement la navigation textuelle de 270 points.
 2. Introduire un panneau contextuel droit en lecture seule, alimenté par le contexte réel de l’écran courant. Aucun état métier ne sera inventé pour remplir ce panneau.
-3. Réutiliser l’unique terminal existant comme contenu du panneau bas ou, quand il est docké à droite, comme onglet du même hôte droit que le contexte. Il ne doit jamais y avoir deux hôtes egui droits concurrents.
-4. Séparer la visibilité d’un panneau de l’exécution du processus terminal. Les commandes de disposition et `Ctrl+J` affichent ou masquent seulement le terminal; le bouton explicite **Démarrer** dans son en-tête lance PowerShell. Masquer le panneau ne termine jamais la session.
+3. Garder le terminal transversal existant dockable en bas ou à droite, partagé avec le contexte dans un hôte droit unique. Ajouter un second `Workspace` de terminal dans le panneau utilitaire inférieur, sans déplacer, fermer ou partager les sessions du premier.
+4. Séparer la visibilité de chaque panneau de l’exécution de ses processus. **Panneau bas** et `Ctrl+J` n’arrêtent aucune session; le bouton explicite **Démarrer** ou **+** lance seulement une session du workspace sélectionné.
 5. Persister les préférences de disposition dans les réglages SQLite globaux de l’application. Ne pas persister l’écran natif, le mode Atelier / Outils web, la sélection d’un élément, le focus clavier ou un processus terminal.
-6. Pour `/tools`, garder la WebView pleine largeur et masquer les panneaux latéraux natifs. Le terminal demeure accessible; ses changements de visibilité ne déclenchent pas le protocole de sortie/sauvegarde de la page web.
+6. Pour `/tools`, garder la WebView pleine largeur et masquer les panneaux latéraux natifs. Le panneau inférieur et ses commandes restent accessibles; leur visibilité ne déclenche pas le protocole de sortie/sauvegarde de la page web.
 7. En fenêtre étroite, calculer une disposition effective qui protège la zone centrale et la WebView. Une réduction automatique temporaire ne modifie pas la préférence mémorisée.
 
 Le contenu initial retenu pour le panneau droit est un inspecteur en lecture seule. Il présente le titre de l’écran courant, le projet actif et son état de liaison, puis le résumé du module sélectionné quand l’écran dispose de ces données. Les autres écrans reçoivent un état vide explicite. Il n’ajoute ni commande métier ni état de sélection partagé.
@@ -47,7 +53,7 @@ Les commandes seront placées dans la barre egui de l’application, sous la bar
 |---|---|---|
 | Fenêtre | Taille initiale 1280 × 820 points, minimum 980 × 680 dans [`src/main.rs`](../src/main.rs). | La conception doit fonctionner au minimum déclaré sans hausser la contrainte de fenêtre par défaut. |
 | Navigation gauche | Rail 76 points et panneau textuel 270 points dans [`src/app.rs`](../src/app.rs). Ce panneau contient les destinations, la recherche de modules, les modules et les ressources. | Le bouton gauche ne doit retirer que le panneau textuel. Le rail demeure le chemin de retour. |
-| Terminal | [`src/terminal.rs`](../src/terminal.rs) possède un seul `Workspace`, un état `open`, un focus, une position `Bottom` ou `Right`, un parser VT et les canaux du processus. `toggle_visibility()` ne change que l’affichage; **Démarrer** lance le processus explicitement. | Garder distincts état visible, focus et processus; ne pas réintroduire de bascule de panneau qui lance PowerShell. |
+| Terminal | [`src/terminal.rs`](../src/terminal.rs) fournit le workspace transversal existant et sert aussi de moteur au workspace séparé du panneau inférieur. Chaque workspace garde ses propres onglets, focus, parser VT et canaux de processus. | Garder les deux workspaces indépendants; la visibilité seule ne démarre ni n’arrête leurs sessions. |
 | Ordre du rendu | [`src/app.rs`](../src/app.rs) dessine les barres supérieures et la navigation, puis le terminal, puis `CentralPanel`. Le terminal instancie lui-même un `TopBottomPanel` ou un `SidePanel` droit. | Un hôte droit partagé est nécessaire pour éviter deux `SidePanel::right` concurrents. Toutes les régions doivent réserver leur rectangle avant le contenu central. |
 | `/tools` | `Screen::Tools` possède une barre de mode distincte; les onglets et la navigation native sont masqués. La WebView est bornée à la zone centrale restante. | La disposition native ne doit pas introduire un panneau latéral sur `/tools` ni forcer un changement d’écran. |
 | Sites et médias | [`src/sites.rs`](../src/sites.rs) calcule déjà une séparation WebView / panneau agent-résultats dans la zone centrale. | Le panneau contextuel global ne doit pas s’ajouter automatiquement à cette séparation. Sites doit être une adaptation dédiée. |
@@ -61,11 +67,11 @@ Les commandes seront placées dans la barre egui de l’application, sous la bar
 |---|---|---|---|
 | Gauche | Visibilité souhaitée de la navigation textuelle | Masque / restaure le panneau de 270 points. Le rail reste accessible. | Une réduction temporaire du panneau est possible seulement après calcul de la zone centrale; le choix mémorisé n’est pas écrasé. |
 | Droite | Visibilité souhaitée du contexte inspecteur | Affiche / masque un panneau contextuel en lecture seule. Il partage son hôte avec l’onglet Terminal quand le terminal est docké à droite. | Le panneau contextuel peut être masqué dans la disposition effective; indiquer cette contrainte dans l’infobulle/état visuel et restaurer l’intention à l’élargissement. |
-| Bas | Visibilité souhaitée du Terminal | Affiche / masque l’unique panneau Terminal à sa position de dock actuelle. Par défaut, cette position est en bas. Masquer le terminal ne termine pas son processus. | S’il est docké à droite, le bouton contrôle son onglet et son infobulle indique « Terminal à droite ». Le panneau droit reste affiché tant qu’un de ses onglets visibles le requiert. |
+| Bas | Visibilité du panneau utilitaire inférieur | Affiche / masque ses onglets Terminal, Journal, Ports et Sortie. Son Terminal est indépendant de celui du panneau droit. Masquer le panneau ne termine pas ses processus. | Le terminal transversal conserve son propre bouton et son dock actuel; les deux terminaux peuvent être visibles simultanément sans partager de session. |
 
-Les libellés accessibles et infobulles doivent être explicites : **Navigation**, **Contexte**, **Terminal**. Les pictogrammes seuls ne suffisent pas. Une commande indique visuellement son état souhaité; une préférence momentanément supprimée pour contrainte de largeur reste distinguée de l’état réellement affiché.
+Les libellés accessibles et infobulles doivent être explicites : **Navigation**, **Contexte**, **Terminal** et **Panneau bas**. Les pictogrammes seuls ne suffisent pas. Une commande indique visuellement son état; une préférence momentanément supprimée pour contrainte de largeur reste distinguée de l’état réellement affiché.
 
-La commande Terminal de la barre/menu et `Ctrl+J` ne font qu’afficher ou masquer le panneau. Ils ne lancent pas PowerShell. Le processus démarre avec **Démarrer** dans l’en-tête du terminal; masquer le panneau ne l’arrête pas.
+La commande Terminal de la barre/menu et `Ctrl+J` contrôlent le terminal transversal existant. **Panneau bas** affiche ou masque le nouveau panneau sans lancer ni arrêter de processus. Dans son onglet Terminal, **Démarrer** ou **+** lance une session indépendante; masquer le panneau la laisse en cours.
 
 ### Comportement de l’hôte droit
 
@@ -219,7 +225,7 @@ Les priorités ci-dessus sont une proposition à vérifier dans les tailles rée
 
 **Porte de sortie** : le bouton gauche masque seulement la navigation textuelle; aucune commande ne modifie l’écran courant.
 
-### Lot 3 — hôte de panneaux et terminal unique — code réalisé; essai dans la fenêtre restant
+### Lot 3 — hôte de panneaux et terminal transversal — code réalisé; essais dans la fenêtre restants
 
 **Travail**
 
@@ -228,7 +234,7 @@ Les priorités ci-dessus sont une proposition à vérifier dans les tailles rée
 - Préserver l’ouverture explicite existante (bouton/menu/Ctrl+J) et les boutons Démarrer/Arrêter.
 - Ajouter le rendu bottom ou onglet Terminal dans l’hôte droit selon `DockPosition`.
 - Centraliser la visibilité/dock dans le layout; masquer le terminal ne coupe pas les canaux PTY et ne réinitialise pas parser, historique ou focus métier hors du focus clavier courant.
-- Vérifier qu’un seul `Workspace`, un seul shell et un seul rendu VT existent au cours des changements de dock.
+- Le workspace transversal conserve une instance et son cycle PTY; le workspace du panneau inférieur est une instance distincte avec ses propres onglets et shell.
 
 **Porte de sortie** : terminal déplacé, masqué et restauré conserve la session courante; affichage d’une préférence persistée au démarrage ne lance aucun shell.
 
@@ -270,11 +276,11 @@ Les priorités ci-dessus sont une proposition à vérifier dans les tailles rée
 
 ### États et transitions
 
-- Les huit combinaisons de visibilité gauche/contexte/Terminal sont exercées sur les écrans natifs où ces trois contenus existent.
+- Les combinaisons de visibilité de la navigation, du contexte, du terminal transversal et du panneau inférieur sont exercées sur les écrans où ces contenus existent.
 - Rail gauche reste utilisable quand la navigation est repliée; réouverture restaure le même écran et ne perd pas la recherche si elle doit être conservée.
-- Masquer/réafficher Terminal pendant un processus actif ne termine pas le processus; l’arrêt explicite le termine; réouverture reprend le même parser tant que l’application reste ouverte.
-- Le menu, le bouton terminal et `Ctrl+J` ont un comportement cohérent; les icônes de disposition ne déclenchent pas `start_if_needed`.
-- Terminal dock Bottom → Right → Bottom n’instancie jamais un second PTY; le bon onglet est affiché et la taille de chaque hôte reste bornée.
+- Masquer/réafficher chacun des deux workspaces pendant un processus actif ne termine pas le processus correspondant; l’arrêt explicite ne touche que cette session.
+- Le menu, les deux commandes terminal et `Ctrl+J` ont un comportement cohérent; les commandes de panneaux ne déclenchent pas `start_if_needed`.
+- Terminal transversal dock Bottom → Right → Bottom garde ses propres onglets; le terminal inférieur garde les siens, même quand les deux hôtes sont visibles.
 - `/tools` reste le même écran durant toute bascule de panneaux; aucune demande d’accusé de sauvegarde, fermeture ou recréation WebView n’est déclenchée.
 - Sites ne reçoit pas un inspecteur global en plus de son panneau interne; sa WebView est repositionnée et redimensionnée à partir du rectangle central réel.
 
@@ -302,8 +308,8 @@ Le lot est recevable quand :
 1. Les trois commandes fonctionnent et ont des libellés/infobulles compréhensibles.
 2. Le rail gauche reste une voie de récupération quand son panneau textuel est masqué.
 3. Le panneau droit affiche un contexte réel en lecture seule ou un état vide explicite; il n’ajoute aucune capacité métier.
-4. Il n’existe qu’une instance Terminal, un seul hôte droit et au plus un shell démarré par une action explicite.
-5. Les changements de visibilité ne démarrent ni n’arrêtent le terminal et ne relancent ni ne ferment la WebView.
+4. Le terminal transversal et le terminal du panneau inférieur ont des workspaces et sessions indépendants; un hôte droit au plus existe et chaque shell démarre par une action explicite.
+5. Les changements de visibilité ne démarrent ni n’arrêtent aucun terminal et ne relancent ni ne ferment la WebView.
 6. L’application restaure les préférences sans restaurer le mode/écran ni lancer PowerShell.
 7. La fenêtre minimale conserve une zone de travail exploitable; les préférences sont restaurées lorsque l’espace le permet.
 8. Sites et `/tools` gardent leurs dispositions et autorités de persistance actuelles; aucune synchronisation de données n’est introduite.
@@ -315,7 +321,7 @@ Le lot est recevable quand :
 |---|---|---|
 | Réduction excessive du contenu central par la colonne droite | Élevé | Règle de disposition effective avec collapse temporaire, seuils par surface et essais à 980 points. |
 | Deux SidePanel droits egui se chevauchent ou changent de taille | Élevé | Un hôte droit contrôlé par la coque; terminal fourni comme contenu, pas comme panneau externe. |
-| Bouton de panneau qui lance PowerShell implicitement | Élevé | API visibilité séparée du démarrage PTY; seul le bouton **Démarrer** lance la session; vérifier au redémarrage et au clic. |
+| Confusion ou partage accidentel entre les deux terminaux | Élevé | Deux instances `Workspace` séparées; seules les sessions du terminal inférieur sont rendues dans le panneau inférieur; **Démarrer** et **+** restent explicites. |
 | Inspecteur vide ou répétant la navigation | Moyen/élevé | Matrice de contenu avant implémentation; lecture seule alimentée par l’écran; ne pas afficher le volet sans raison utile. |
 | WebView enfant recouvre ou conserve de mauvaises bornes | Élevé | Calcul central unique avant `sync_browser`, contrôles réels de bounds/z-order/focus. |
 | États désirés et états adaptatifs confondus | Moyen/élevé | Deux modèles distincts (`LayoutPreferences` / `EffectiveLayout`) et indication d’une réduction temporaire. |

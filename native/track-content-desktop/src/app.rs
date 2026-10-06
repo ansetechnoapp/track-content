@@ -493,6 +493,39 @@ enum Screen {
     Import,
 }
 
+#[derive(Clone)]
+struct WorkspaceTab {
+    screen: Screen,
+    selected_tool_id: Option<String>,
+    selected_reference_id: Option<String>,
+}
+
+impl WorkspaceTab {
+    fn for_screen(screen: Screen) -> Self {
+        Self {
+            screen,
+            selected_tool_id: None,
+            selected_reference_id: None,
+        }
+    }
+
+    fn module(tool_id: &str) -> Self {
+        Self {
+            screen: Screen::Module,
+            selected_tool_id: Some(tool_id.to_owned()),
+            selected_reference_id: None,
+        }
+    }
+
+    fn reference(reference_id: &str) -> Self {
+        Self {
+            screen: Screen::Reference,
+            selected_tool_id: None,
+            selected_reference_id: Some(reference_id.to_owned()),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProjectRegistrySyncUiState {
     Pending,
@@ -597,7 +630,8 @@ pub struct TrackContentApp {
     right_panel_tab: RightPanelTab,
     right_panel_browser_open: bool,
     pending_right_panel_tab: Option<RightPanelTab>,
-    open_tabs: Vec<Screen>,
+    open_tabs: Vec<WorkspaceTab>,
+    active_tab_index: usize,
     selected_tool_id: String,
     selected_reference_id: String,
     module_search: String,
@@ -937,7 +971,10 @@ pub struct TrackContentApp {
     webview_host: crate::webview_host::EmbeddedWebViewHost,
     tools_web_workspace: crate::tools_web_workspace::Workspace,
     pending_screen_after_tools: Option<Screen>,
+    pending_tab_after_tools: Option<usize>,
+    pending_close_tab_after_tools: Option<usize>,
     terminal_workspace: crate::terminal::Workspace,
+    bottom_panel: crate::bottom_panel::Workspace,
 }
 
 fn parse_run_timestamp_ms(value: &Value) -> Option<i64> {
@@ -3167,7 +3204,12 @@ impl TrackContentApp {
                     right_panel_tab: RightPanelTab::Context,
                     right_panel_browser_open: false,
                     pending_right_panel_tab: None,
-                    open_tabs: vec![Screen::Home, Screen::Projects, Screen::Production],
+                    open_tabs: vec![
+                        WorkspaceTab::for_screen(Screen::Home),
+                        WorkspaceTab::for_screen(Screen::Projects),
+                        WorkspaceTab::for_screen(Screen::Production),
+                    ],
+                    active_tab_index: 0,
                     selected_tool_id: "speech".to_owned(),
                     selected_reference_id: "stickman-mocap".to_owned(),
                     module_search: String::new(),
@@ -3509,7 +3551,10 @@ impl TrackContentApp {
                     webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
                     tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
                     pending_screen_after_tools: None,
+                    pending_tab_after_tools: None,
+                    pending_close_tab_after_tools: None,
                     terminal_workspace: crate::terminal::Workspace::default(),
+                    bottom_panel: crate::bottom_panel::Workspace::default(),
                 },
                 Err(error) => Self {
                     recipes: Vec::new(),
@@ -3527,7 +3572,12 @@ impl TrackContentApp {
                     right_panel_tab: RightPanelTab::Context,
                     right_panel_browser_open: false,
                     pending_right_panel_tab: None,
-                    open_tabs: vec![Screen::Home, Screen::Projects, Screen::Production],
+                    open_tabs: vec![
+                        WorkspaceTab::for_screen(Screen::Home),
+                        WorkspaceTab::for_screen(Screen::Projects),
+                        WorkspaceTab::for_screen(Screen::Production),
+                    ],
+                    active_tab_index: 0,
                     selected_tool_id: "speech".to_owned(),
                     selected_reference_id: "stickman-mocap".to_owned(),
                     module_search: String::new(),
@@ -3869,7 +3919,10 @@ impl TrackContentApp {
                     webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
                     tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
                     pending_screen_after_tools: None,
+                    pending_tab_after_tools: None,
+                    pending_close_tab_after_tools: None,
                     terminal_workspace: crate::terminal::Workspace::default(),
+                    bottom_panel: crate::bottom_panel::Workspace::default(),
                 },
             };
         match Database::open().and_then(|mut database| database.recover_interrupted()) {
@@ -4008,6 +4061,7 @@ impl TrackContentApp {
         if surface == "tools" || surface == "tools-recovery" {
             app.tools_web_workspace
                 .prepare_diagnostic_log(surface == "tools-recovery")?;
+            app.bottom_panel.open_journal();
         }
         Ok(app)
     }
@@ -4522,50 +4576,264 @@ impl TrackContentApp {
             && plan.project_id.as_deref() == Some(self.project_id.as_str())
     }
 
-    fn primary_tab_label(screen: Screen) -> Option<(&'static str, crate::shell_icons::Icon)> {
-        match screen {
-            Screen::Home => Some(("Accueil agents", crate::shell_icons::Icon::Home)),
-            Screen::Projects => Some(("Projets", crate::shell_icons::Icon::Projects)),
-            Screen::Production => Some((
-                "Nouvelle production",
+    fn workspace_tab_label(
+        &self,
+        index: usize,
+        tab: &WorkspaceTab,
+    ) -> (String, crate::shell_icons::Icon) {
+        let (mut title, icon) = match tab.screen {
+            Screen::Home => ("Accueil agents".to_owned(), crate::shell_icons::Icon::Home),
+            Screen::Settings => ("Paramètres".to_owned(), crate::shell_icons::Icon::Settings),
+            Screen::Tools => ("Outils web".to_owned(), crate::shell_icons::Icon::Tools),
+            Screen::Sites => (
+                "Sites et médias".to_owned(),
+                crate::shell_icons::Icon::Sites,
+            ),
+            Screen::Production => (
+                "Nouvelle production".to_owned(),
                 crate::shell_icons::Icon::Production,
-            )),
-            _ => None,
+            ),
+            Screen::History => (
+                "Opérations et résultats".to_owned(),
+                crate::shell_icons::Icon::History,
+            ),
+            Screen::Projects => ("Projets".to_owned(), crate::shell_icons::Icon::Projects),
+            Screen::Module => (
+                tab.selected_tool_id
+                    .as_deref()
+                    .and_then(crate::tool_catalog::find_module)
+                    .map(|module| module.title.to_owned())
+                    .unwrap_or_else(|| "Module de production".to_owned()),
+                crate::shell_icons::Icon::Tools,
+            ),
+            Screen::Reference => (
+                tab.selected_reference_id
+                    .as_deref()
+                    .and_then(|id| {
+                        crate::tool_catalog::search_reference_pages("")
+                            .into_iter()
+                            .find(|page| page.id == id)
+                    })
+                    .map(|page| page.title.to_owned())
+                    .unwrap_or_else(|| "Ressource Stickman".to_owned()),
+                crate::shell_icons::Icon::Context,
+            ),
+            Screen::Import => (
+                "Importer les projets".to_owned(),
+                crate::shell_icons::Icon::Import,
+            ),
+        };
+        let occurrence = self.open_tabs[..=index]
+            .iter()
+            .filter(|candidate| Self::tabs_match(candidate, tab))
+            .count();
+        if occurrence > 1 {
+            title = format!("{title} ({occurrence})");
         }
+        (title, icon)
     }
 
-    fn primary_tab_rank(screen: Screen) -> Option<usize> {
-        match screen {
-            Screen::Home => Some(0),
-            Screen::Projects => Some(1),
-            Screen::Production => Some(2),
-            _ => None,
-        }
+    fn tabs_match(left: &WorkspaceTab, right: &WorkspaceTab) -> bool {
+        left.screen == right.screen
+            && match left.screen {
+                Screen::Module => left.selected_tool_id == right.selected_tool_id,
+                Screen::Reference => left.selected_reference_id == right.selected_reference_id,
+                _ => true,
+            }
     }
 
-    fn ensure_primary_tab_open(&mut self, screen: Screen) {
-        let Some(rank) = Self::primary_tab_rank(screen) else {
+    fn sync_active_tab_from_screen(&mut self) {
+        if self.screen == Screen::Tools {
+            return;
+        }
+        if self.open_tabs.is_empty() {
+            self.open_tabs.push(WorkspaceTab::for_screen(Screen::Home));
+            self.active_tab_index = 0;
+        }
+        self.active_tab_index = self.active_tab_index.min(self.open_tabs.len() - 1);
+        self.open_tabs[self.active_tab_index] = WorkspaceTab {
+            screen: self.screen,
+            selected_tool_id: (self.screen == Screen::Module)
+                .then(|| self.selected_tool_id.clone()),
+            selected_reference_id: (self.screen == Screen::Reference)
+                .then(|| self.selected_reference_id.clone()),
+        };
+    }
+
+    fn activate_tab(&mut self, index: usize) {
+        let Some(tab) = self.open_tabs.get(index).cloned() else {
             return;
         };
-        if self.open_tabs.contains(&screen) {
+        self.active_tab_index = index;
+        self.screen = tab.screen;
+        if let Some(tool_id) = tab.selected_tool_id {
+            self.selected_tool_id = tool_id;
+        }
+        if let Some(reference_id) = tab.selected_reference_id {
+            self.selected_reference_id = reference_id;
+        }
+        self.refresh_screen_on_activation();
+    }
+
+    fn refresh_screen_on_activation(&mut self) {
+        if self.screen == Screen::Projects {
+            self.refresh_projects();
+        } else if self.screen == Screen::History {
+            self.refresh_operations();
+        }
+        if Self::is_native_mode_screen(self.screen) {
+            self.last_native_screen = self.screen;
+        }
+    }
+
+    fn tab_index_for(&self, target: &WorkspaceTab) -> Option<usize> {
+        self.open_tabs
+            .iter()
+            .position(|tab| Self::tabs_match(tab, target))
+    }
+
+    fn open_or_focus_tab(&mut self, target: WorkspaceTab) -> bool {
+        self.sync_active_tab_from_screen();
+        let index = if let Some(index) = self.tab_index_for(&target) {
+            index
+        } else {
+            self.open_tabs.push(target);
+            self.open_tabs.len() - 1
+        };
+        self.request_tab_activation(index)
+    }
+
+    fn open_new_tab(&mut self, target: WorkspaceTab) -> bool {
+        self.sync_active_tab_from_screen();
+        if target.screen == Screen::Tools && Self::is_native_mode_screen(self.screen) {
+            self.last_native_screen = self.screen;
+        }
+        self.open_tabs.push(target);
+        self.request_tab_activation(self.open_tabs.len() - 1)
+    }
+
+    fn open_navigation_destination(&mut self, screen: Screen) {
+        if screen == Screen::Tools {
+            if Self::is_native_mode_screen(self.screen) {
+                self.last_native_screen = self.screen;
+            }
+            self.pending_screen_after_tools = None;
+            self.pending_tab_after_tools = None;
+            self.pending_close_tab_after_tools = None;
+        }
+        self.open_new_tab(WorkspaceTab::for_screen(screen));
+    }
+
+    fn navigate_current_tab(&mut self, target: WorkspaceTab) {
+        if self.screen == Screen::Tools {
+            self.open_or_focus_tab(target);
             return;
         }
-        let insert_at = self
-            .open_tabs
-            .iter()
-            .position(|open| {
-                Self::primary_tab_rank(*open).is_some_and(|open_rank| open_rank > rank)
-            })
-            .unwrap_or(self.open_tabs.len());
-        self.open_tabs.insert(insert_at, screen);
+        if self.open_tabs.is_empty() {
+            self.open_tabs.push(target);
+            self.active_tab_index = 0;
+        } else {
+            self.active_tab_index = self.active_tab_index.min(self.open_tabs.len() - 1);
+            self.open_tabs[self.active_tab_index] = target;
+        }
+        self.activate_tab(self.active_tab_index);
+    }
+
+    fn request_tab_activation(&mut self, index: usize) -> bool {
+        let Some(target) = self.open_tabs.get(index).cloned() else {
+            return false;
+        };
+        if self.screen == Screen::Tools && target.screen != Screen::Tools {
+            if self.pending_screen_after_tools.is_some() {
+                return false;
+            }
+            self.pending_screen_after_tools = Some(target.screen);
+            self.pending_tab_after_tools = Some(index);
+            if self
+                .tools_web_workspace
+                .request_prepare_hide(&mut self.webview_host)
+            {
+                self.pending_screen_after_tools = None;
+                self.pending_tab_after_tools = None;
+                self.activate_tab(index);
+                return true;
+            }
+            return false;
+        }
+        self.activate_tab(index);
+        false
     }
 
     fn navigate_to_primary(&mut self, screen: Screen) {
-        self.ensure_primary_tab_open(screen);
-        self.screen = screen;
-        if screen == Screen::Projects {
-            self.refresh_projects();
+        self.open_or_focus_tab(WorkspaceTab::for_screen(screen));
+    }
+
+    fn close_tab_now(&mut self, index: usize) {
+        if index >= self.open_tabs.len() {
+            return;
         }
+        let removed = self.open_tabs.remove(index);
+        if self.open_tabs.is_empty() {
+            self.open_tabs.push(WorkspaceTab::for_screen(Screen::Home));
+        }
+        if self.last_native_screen == removed.screen
+            && !self
+                .open_tabs
+                .iter()
+                .any(|tab| tab.screen == self.last_native_screen)
+        {
+            self.last_native_screen = Screen::Home;
+        }
+        if self.active_tab_index == index {
+            self.activate_tab(index.min(self.open_tabs.len() - 1));
+        } else {
+            if self.active_tab_index > index {
+                self.active_tab_index -= 1;
+            }
+            self.sync_active_tab_from_screen();
+        }
+    }
+
+    fn close_tab(&mut self, index: usize) -> bool {
+        if index >= self.open_tabs.len() {
+            return false;
+        }
+        if self.screen == Screen::Tools && index == self.active_tab_index {
+            if self.pending_screen_after_tools.is_some() {
+                return false;
+            }
+            let next_index = if index + 1 < self.open_tabs.len() {
+                Some(index + 1)
+            } else if index > 0 {
+                Some(index - 1)
+            } else {
+                None
+            };
+            if next_index.is_some_and(|next| self.open_tabs[next].screen == Screen::Tools) {
+                self.close_tab_now(index);
+                return false;
+            }
+            self.pending_close_tab_after_tools = Some(index);
+            self.pending_tab_after_tools = next_index;
+            self.pending_screen_after_tools = Some(
+                next_index
+                    .map(|next| self.open_tabs[next].screen)
+                    .unwrap_or(Screen::Home),
+            );
+            if self
+                .tools_web_workspace
+                .request_prepare_hide(&mut self.webview_host)
+            {
+                self.pending_close_tab_after_tools = None;
+                self.pending_tab_after_tools = None;
+                self.pending_screen_after_tools = None;
+                self.close_tab_now(index);
+                return true;
+            }
+            return false;
+        }
+        self.close_tab_now(index);
+        false
     }
 
     fn is_native_mode_screen(screen: Screen) -> bool {
@@ -4585,34 +4853,42 @@ impl TrackContentApp {
             self.last_native_screen = self.screen;
         }
         self.pending_screen_after_tools = None;
-        self.screen = Screen::Tools;
+        self.pending_tab_after_tools = None;
+        self.pending_close_tab_after_tools = None;
+        self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Tools));
     }
 
     fn switch_to_native_mode(&mut self) -> bool {
         let destination = Self::native_mode_destination(self.last_native_screen);
+        let target = if destination == Screen::Module {
+            WorkspaceTab::module(&self.selected_tool_id)
+        } else if destination == Screen::Reference {
+            WorkspaceTab::reference(&self.selected_reference_id)
+        } else {
+            WorkspaceTab::for_screen(destination)
+        };
+        let index = self.tab_index_for(&target).unwrap_or_else(|| {
+            self.open_tabs.push(target);
+            self.open_tabs.len() - 1
+        });
         if self.screen == Screen::Tools {
             if self.pending_screen_after_tools.is_some() {
                 return false;
             }
+            self.pending_screen_after_tools = Some(self.open_tabs[index].screen);
+            self.pending_tab_after_tools = Some(index);
             if self
                 .tools_web_workspace
                 .request_prepare_hide(&mut self.webview_host)
             {
-                self.ensure_primary_tab_open(destination);
-                self.screen = destination;
-                if destination == Screen::Projects {
-                    self.refresh_projects();
-                }
+                self.pending_screen_after_tools = None;
+                self.pending_tab_after_tools = None;
+                self.activate_tab(index);
                 return true;
             }
-            self.pending_screen_after_tools = Some(destination);
             return false;
         }
-        self.ensure_primary_tab_open(destination);
-        self.screen = destination;
-        if destination == Screen::Projects {
-            self.refresh_projects();
-        }
+        self.activate_tab(index);
         false
     }
 
@@ -4790,6 +5066,9 @@ impl TrackContentApp {
     fn tools_mode_bar(&mut self, ctx: &egui::Context) -> bool {
         let mut return_to_native = false;
         let mut toggle_terminal = false;
+        let mut toggle_bottom_panel = false;
+        let mut start_tools_session = false;
+        let mut open_tools_downloads = false;
         let mut toggle_tools_workspace_header = false;
         let mut navigate_tools_back = false;
         let mut navigate_tools_forward = false;
@@ -4799,6 +5078,182 @@ impl TrackContentApp {
             .webview_host
             .view(crate::webview_host::Surface::Tools)
             .is_some();
+        let narrow_toolbar = ctx.available_rect().width() < 1180.0;
+        let draw_identity = |ui: &mut egui::Ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(37, 99, 235))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(9, 5))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new("TC")
+                            .size(14.0)
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    );
+                });
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new("TRACK CONTENT")
+                        .size(13.0)
+                        .strong()
+                        .color(egui::Color32::WHITE),
+                );
+                ui.label(
+                    egui::RichText::new("ESPACE OUTILS WEB")
+                        .size(10.0)
+                        .strong()
+                        .color(egui::Color32::from_rgb(147, 197, 253)),
+                );
+            });
+        };
+        let mut draw_primary_actions = |ui: &mut egui::Ui| {
+            let header_visible = self.tools_web_workspace.header_visible();
+            let alert = self.tools_web_workspace.collapsed_header_alert();
+            let icon = if alert.is_some() {
+                crate::shell_icons::Icon::Warning
+            } else if header_visible {
+                crate::shell_icons::Icon::ChevronUp
+            } else {
+                crate::shell_icons::Icon::ChevronDown
+            };
+            let color = alert
+                .as_ref()
+                .map(|(color, _)| *color)
+                .unwrap_or(egui::Color32::WHITE);
+            let tooltip = alert
+                .as_ref()
+                .map(|(_, message)| {
+                    format!("Avertissement /tools : {message} Cliquez pour réafficher le bandeau.")
+                })
+                .unwrap_or_else(|| {
+                    if header_visible {
+                        "Masquer le bandeau d’état et les détails de /tools."
+                    } else {
+                        "Afficher le bandeau d’état et les détails de /tools."
+                    }
+                    .to_owned()
+                });
+            if crate::shell_icons::icon_button(
+                ui,
+                icon,
+                header_visible,
+                true,
+                &tooltip,
+                egui::vec2(34.0, 32.0),
+                Some(color),
+            )
+            .clicked()
+            {
+                toggle_tools_workspace_header = true;
+            }
+            ui.separator();
+            if ui
+                .add_sized(
+                    [96.0, 34.0],
+                    egui::Button::new(
+                        egui::RichText::new("Terminal")
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(if terminal_open {
+                        egui::Color32::from_rgb(37, 99, 235)
+                    } else {
+                        egui::Color32::from_rgb(30, 41, 59)
+                    })
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        egui::Color32::from_rgb(71, 85, 105),
+                    )),
+                )
+                .on_hover_text(
+                    "Affiche ou masque le panneau Terminal (Ctrl+J); utilisez Démarrer dans le panneau pour lancer PowerShell.",
+                )
+                .clicked()
+            {
+                toggle_terminal = true;
+            }
+            if ui
+                .add_sized(
+                    [136.0, 34.0],
+                    egui::Button::new("Téléchargements")
+                        .fill(egui::Color32::from_rgb(30, 41, 59))
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
+                )
+                .on_hover_text("Ouvrir le dossier des téléchargements /tools.")
+                .clicked()
+            {
+                open_tools_downloads = true;
+            }
+            let session_action_label = self.tools_web_workspace.session_action_label();
+            if ui
+                .add_enabled(
+                    self.tools_web_workspace.session_action_enabled(),
+                    egui::Button::new(
+                        egui::RichText::new(session_action_label)
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(37, 99, 235)),
+                )
+                .on_hover_text(
+                    "Démarrer le superviseur local ou vérifier /tools et sa connexion D1.",
+                )
+                .clicked()
+            {
+                start_tools_session = true;
+            }
+            if ui
+                .selectable_label(self.bottom_panel.is_open(), "Panneau bas")
+                .on_hover_text(
+                    "Afficher ou masquer le panneau indépendant du bas : Terminal, Journal, Ports et Sortie.",
+                )
+                .clicked()
+            {
+                toggle_bottom_panel = true;
+            }
+        };
+        let mut draw_navigation_actions = |ui: &mut egui::Ui| {
+            if ui
+                .add_sized(
+                    [142.0, 34.0],
+                    egui::Button::new(
+                        egui::RichText::new("←  Atelier natif")
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(30, 41, 59))
+                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
+                )
+                .on_hover_text("Enregistre /tools avant de revenir au dernier écran natif.")
+                .clicked()
+            {
+                return_to_native = true;
+            }
+            ui.separator();
+            if ui
+                .add_enabled(tools_view_ready, egui::Button::new("Recharger"))
+                .on_hover_text("Recharger /tools après sauvegarde.")
+                .clicked()
+            {
+                reload_tools = true;
+            }
+            if ui
+                .add_enabled(tools_view_ready, egui::Button::new("Avancer"))
+                .on_hover_text("Ouvrir la page suivante dans l’historique /tools.")
+                .clicked()
+            {
+                navigate_tools_forward = true;
+            }
+            if ui
+                .add_enabled(tools_view_ready, egui::Button::new("Retour"))
+                .on_hover_text("Revenir à la page précédente dans /tools.")
+                .clicked()
+            {
+                navigate_tools_back = true;
+            }
+        };
         egui::TopBottomPanel::top("application-menu")
             .frame(
                 egui::Frame::new()
@@ -4806,148 +5261,28 @@ impl TrackContentApp {
                     .inner_margin(egui::Margin::symmetric(18, 8)),
             )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    egui::Frame::new()
-                        .fill(egui::Color32::from_rgb(37, 99, 235))
-                        .corner_radius(egui::CornerRadius::same(8))
-                        .inner_margin(egui::Margin::symmetric(9, 5))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new("TC")
-                                    .size(14.0)
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
+                if narrow_toolbar {
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            draw_identity(ui);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| draw_primary_actions(ui),
                             );
                         });
-                    ui.add_space(4.0);
-                    ui.vertical(|ui| {
-                        ui.label(
-                            egui::RichText::new("TRACK CONTENT")
-                                .size(13.0)
-                                .strong()
-                                .color(egui::Color32::WHITE),
-                        );
-                        ui.label(
-                            egui::RichText::new("ESPACE OUTILS WEB")
-                                .size(10.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(147, 197, 253)),
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            draw_navigation_actions(ui)
+                        });
                     });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let header_visible = self.tools_web_workspace.header_visible();
-                        let alert = self.tools_web_workspace.collapsed_header_alert();
-                        let icon = if alert.is_some() {
-                            crate::shell_icons::Icon::Warning
-                        } else if header_visible {
-                            crate::shell_icons::Icon::ChevronUp
-                        } else {
-                            crate::shell_icons::Icon::ChevronDown
-                        };
-                        let color = alert
-                            .as_ref()
-                            .map(|(color, _)| *color)
-                            .unwrap_or(egui::Color32::WHITE);
-                        let tooltip = alert
-                            .as_ref()
-                            .map(|(_, message)| {
-                                format!(
-                                    "Avertissement /tools : {message} Cliquez pour réafficher le bandeau."
-                                )
-                            })
-                            .unwrap_or_else(|| {
-                                if header_visible {
-                                    "Masquer les commandes, l’état et les détails de /tools."
-                                } else {
-                                    "Afficher les commandes, l’état et les détails de /tools."
-                                }
-                                .to_owned()
-                            });
-                        if crate::shell_icons::icon_button(
-                            ui,
-                            icon,
-                            header_visible,
-                            true,
-                            &tooltip,
-                            egui::vec2(34.0, 32.0),
-                            Some(color),
-                        )
-                        .clicked()
-                        {
-                            toggle_tools_workspace_header = true;
-                        }
-                        ui.separator();
-                        if ui
-                            .add_sized(
-                                [96.0, 34.0],
-                                egui::Button::new(
-                                    egui::RichText::new("Terminal")
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(if terminal_open {
-                                    egui::Color32::from_rgb(37, 99, 235)
-                                } else {
-                                    egui::Color32::from_rgb(30, 41, 59)
-                                })
-                                .stroke(egui::Stroke::new(
-                                    1.0,
-                                    egui::Color32::from_rgb(71, 85, 105),
-                                )),
-                            )
-                            .on_hover_text(
-                                "Affiche ou masque le panneau Terminal (Ctrl+J); utilisez Démarrer dans le panneau pour lancer PowerShell.",
-                            )
-                            .clicked()
-                        {
-                            toggle_terminal = true;
-                        }
-                        if ui
-                            .add_sized(
-                                [142.0, 34.0],
-                                egui::Button::new(
-                                    egui::RichText::new("←  Atelier natif")
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(egui::Color32::from_rgb(30, 41, 59))
-                                .stroke(egui::Stroke::new(
-                                    1.0,
-                                    egui::Color32::from_rgb(71, 85, 105),
-                                )),
-                            )
-                            .on_hover_text(
-                                "Enregistre /tools avant de revenir au dernier écran natif.",
-                            )
-                            .clicked()
-                        {
-                            return_to_native = true;
-                        }
-                        // The parent row is right-to-left, so add these in reverse visual order.
-                        ui.separator();
-                        if ui
-                            .add_enabled(tools_view_ready, egui::Button::new("Recharger"))
-                            .on_hover_text("Recharger /tools après sauvegarde.")
-                            .clicked()
-                        {
-                            reload_tools = true;
-                        }
-                        if ui
-                            .add_enabled(tools_view_ready, egui::Button::new("Avancer"))
-                            .on_hover_text("Ouvrir la page suivante dans l’historique /tools.")
-                            .clicked()
-                        {
-                            navigate_tools_forward = true;
-                        }
-                        if ui
-                            .add_enabled(tools_view_ready, egui::Button::new("Retour"))
-                            .on_hover_text("Revenir à la page précédente dans /tools.")
-                            .clicked()
-                        {
-                            navigate_tools_back = true;
-                        }
+                } else {
+                    ui.horizontal(|ui| {
+                        draw_identity(ui);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            draw_primary_actions(ui);
+                            draw_navigation_actions(ui);
+                        });
                     });
-                });
+                }
             });
         if navigate_tools_back {
             self.tools_web_workspace
@@ -4966,6 +5301,15 @@ impl TrackContentApp {
         if toggle_terminal {
             self.toggle_terminal_panel_visibility(ctx);
         }
+        if toggle_bottom_panel {
+            self.bottom_panel.toggle();
+        }
+        if start_tools_session {
+            self.tools_web_workspace.request_session_from_toolbar();
+        }
+        if open_tools_downloads {
+            self.tools_web_workspace.open_downloads_directory();
+        }
         if return_to_native {
             self.switch_to_native_mode()
         } else {
@@ -4979,6 +5323,7 @@ impl TrackContentApp {
         }
         let mut requested_mode = None;
         let mut toggle_terminal = false;
+        let mut toggle_bottom_panel = false;
         let terminal_open = self.terminal_workspace.is_open();
         let effective_layout = self.effective_layout(ctx);
         egui::TopBottomPanel::top("application-menu")
@@ -5048,6 +5393,10 @@ impl TrackContentApp {
                             toggle_terminal = true;
                             ui.close();
                         }
+                        if ui.button(if self.bottom_panel.is_open() { "Masquer le panneau inférieur" } else { "Afficher le panneau inférieur" }).clicked() {
+                            toggle_bottom_panel = true;
+                            ui.close();
+                        }
                         ui.separator();
                         if ui.button(if self.layout_preferences.navigation_visible { "Masquer la navigation gauche" } else { "Afficher la navigation gauche" }).clicked() {
                             self.toggle_navigation_panel();
@@ -5098,6 +5447,15 @@ impl TrackContentApp {
                                 .clicked()
                             {
                                 toggle_terminal = true;
+                            }
+                            if ui
+                                .selectable_label(self.bottom_panel.is_open(), "Panneau bas")
+                                .on_hover_text(
+                                    "Ouvre le panneau indépendant du bas avec Terminal, Journal, Ports et Sortie.",
+                                )
+                                .clicked()
+                            {
+                                toggle_bottom_panel = true;
                             }
                             ui.separator();
                             let context_tooltip = if self.screen == Screen::Sites {
@@ -5190,6 +5548,9 @@ impl TrackContentApp {
         if toggle_terminal {
             self.toggle_terminal_panel_visibility(ctx);
         }
+        if toggle_bottom_panel {
+            self.bottom_panel.toggle();
+        }
         match requested_mode {
             Some(true) => self.switch_to_native_mode(),
             Some(false) => {
@@ -5200,86 +5561,112 @@ impl TrackContentApp {
         }
     }
 
-    fn tab_bar(&mut self, ctx: &egui::Context) {
+    fn tab_bar(&mut self, ctx: &egui::Context) -> bool {
+        self.sync_active_tab_from_screen();
         let tabs = self.open_tabs.clone();
-        let mut close_tab = None;
+        let mut close_tab_index = None;
+        let mut activate_tab_index = None;
         egui::TopBottomPanel::top("primary-tabs")
             .frame(
                 egui::Frame::new()
                     .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(egui::Margin::symmetric(12, 5)),
+                    .inner_margin(egui::Margin::symmetric(8, 4)),
             )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    for tab in tabs {
-                        let Some((title, icon)) = Self::primary_tab_label(tab) else {
-                            continue;
-                        };
-                        let selected = self.screen == tab;
-                        egui::Frame::new()
-                            .fill(if selected {
-                                ui.visuals().window_fill
-                            } else {
-                                egui::Color32::TRANSPARENT
-                            })
-                            .stroke(egui::Stroke::new(
-                                1.0,
-                                if selected {
-                                    ui.visuals().selection.bg_fill
-                                } else {
-                                    egui::Color32::TRANSPARENT
-                                },
-                            ))
-                            .corner_radius(egui::CornerRadius::same(7))
-                            .inner_margin(egui::Margin::symmetric(8, 2))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                        let color = if selected {
-                                            egui::Color32::from_rgb(37, 99, 235)
+                let enabled = self.pending_screen_after_tools.is_none();
+                ui.add_enabled_ui(enabled, |ui| {
+                    egui::ScrollArea::horizontal()
+                        .id_salt("workspace-tabs-scroll")
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for (index, tab) in tabs.iter().enumerate() {
+                                    let (title, icon) = self.workspace_tab_label(index, tab);
+                                    let selected =
+                                        self.active_tab_index == index && self.screen == tab.screen;
+                                    let accent = if selected {
+                                        ui.visuals().selection.stroke.color
+                                    } else {
+                                        ui.visuals().text_color()
+                                    };
+                                    let text_color = ui.visuals().text_color();
+                                    let response = egui::Frame::new()
+                                        .fill(if selected {
+                                            ui.visuals().selection.bg_fill
                                         } else {
-                                            ui.visuals().text_color()
-                                        };
-                                        crate::shell_icons::inline(ui, icon, color, title);
-                                        if ui
-                                            .selectable_label(
-                                                selected,
-                                                egui::RichText::new(title)
-                                                    .size(13.5)
-                                                    .color(color),
+                                            egui::Color32::TRANSPARENT
+                                        })
+                                        .stroke(if selected {
+                                            egui::Stroke::new(
+                                                1.0,
+                                                ui.visuals().selection.stroke.color,
                                             )
-                                            .on_hover_text(title)
-                                            .clicked()
-                                        {
-                                            self.navigate_to_primary(tab);
-                                        }
-                                        if crate::shell_icons::icon_button(
-                                            ui,
-                                            crate::shell_icons::Icon::Close,
-                                            false,
-                                            true,
-                                            "Fermer l’onglet",
-                                            egui::vec2(23.0, 23.0),
-                                            None,
-                                        )
-                                        .clicked()
-                                        {
-                                            close_tab = Some(tab);
-                                        }
-                                });
+                                        } else {
+                                            egui::Stroke::NONE
+                                        })
+                                        .corner_radius(egui::CornerRadius::same(7))
+                                        .inner_margin(egui::Margin::symmetric(8, 3))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                crate::shell_icons::inline(
+                                                    ui, icon, accent, &title,
+                                                );
+                                                if ui
+                                                    .selectable_label(
+                                                        selected,
+                                                        egui::RichText::new(&title)
+                                                            .size(13.5)
+                                                            .strong()
+                                                            .color(text_color),
+                                                    )
+                                                    .on_hover_text(if selected {
+                                                        format!("{title} · onglet actif")
+                                                    } else {
+                                                        title.clone()
+                                                    })
+                                                    .clicked()
+                                                {
+                                                    activate_tab_index = Some(index);
+                                                }
+                                                if crate::shell_icons::icon_button(
+                                                    ui,
+                                                    crate::shell_icons::Icon::Close,
+                                                    false,
+                                                    true,
+                                                    "Fermer l’onglet",
+                                                    egui::vec2(22.0, 22.0),
+                                                    None,
+                                                )
+                                                .clicked()
+                                                {
+                                                    close_tab_index = Some(index);
+                                                }
+                                            });
+                                        });
+                                    if selected {
+                                        let rect = response.response.rect;
+                                        ui.painter().rect_filled(
+                                            egui::Rect::from_min_max(
+                                                egui::pos2(rect.left() + 9.0, rect.bottom() - 2.0),
+                                                egui::pos2(rect.right() - 9.0, rect.bottom()),
+                                            ),
+                                            egui::CornerRadius::same(1),
+                                            accent,
+                                        );
+                                    }
+                                }
                             });
-                    }
+                        });
                 });
             });
-        if let Some(tab) = close_tab {
-            self.open_tabs.retain(|open| *open != tab);
-            if self.open_tabs.is_empty() {
-                self.open_tabs.push(Screen::Home);
-            }
-            if self.screen == tab {
-                let next_screen = self.open_tabs[0];
-                self.navigate_to_primary(next_screen);
-            }
+        let mut tools_departure_authorized = false;
+        if let Some(index) = activate_tab_index {
+            tools_departure_authorized |= self.request_tab_activation(index);
         }
+        if let Some(index) = close_tab_index {
+            tools_departure_authorized |= self.close_tab(index);
+        }
+        tools_departure_authorized
     }
 
     fn navigation_rail(&mut self, ctx: &egui::Context) {
@@ -5296,9 +5683,7 @@ impl TrackContentApp {
                                    selected: bool,
                                    enabled: bool| {
                     let tooltip = title.replace('\n', " ");
-                    crate::shell_icons::rail_button(
-                        ui, icon, title, &tooltip, selected, enabled,
-                    )
+                    crate::shell_icons::rail_button(ui, icon, title, &tooltip, selected, enabled)
                 };
                 egui::ScrollArea::vertical()
                     .id_salt("navigation-rail-destinations")
@@ -5306,13 +5691,41 @@ impl TrackContentApp {
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             let destinations = [
-                                (Screen::Home, crate::shell_icons::Icon::Home, "Accueil\nagents"),
-                                (Screen::Projects, crate::shell_icons::Icon::Projects, "Projets"),
-                                (Screen::Import, crate::shell_icons::Icon::Import, "Importer\nles projets"),
-                                (Screen::Production, crate::shell_icons::Icon::Production, "Nouvelle\nproduction"),
-                                (Screen::History, crate::shell_icons::Icon::History, "Opérations\net résultats"),
-                                (Screen::Tools, crate::shell_icons::Icon::Tools, "Outils web\n/tools"),
-                                (Screen::Sites, crate::shell_icons::Icon::Sites, "Sites et\nmédias"),
+                                (
+                                    Screen::Home,
+                                    crate::shell_icons::Icon::Home,
+                                    "Accueil\nagents",
+                                ),
+                                (
+                                    Screen::Projects,
+                                    crate::shell_icons::Icon::Projects,
+                                    "Projets",
+                                ),
+                                (
+                                    Screen::Import,
+                                    crate::shell_icons::Icon::Import,
+                                    "Importer\nles projets",
+                                ),
+                                (
+                                    Screen::Production,
+                                    crate::shell_icons::Icon::Production,
+                                    "Nouvelle\nproduction",
+                                ),
+                                (
+                                    Screen::History,
+                                    crate::shell_icons::Icon::History,
+                                    "Opérations\net résultats",
+                                ),
+                                (
+                                    Screen::Tools,
+                                    crate::shell_icons::Icon::Tools,
+                                    "Outils web\n/tools",
+                                ),
+                                (
+                                    Screen::Sites,
+                                    crate::shell_icons::Icon::Sites,
+                                    "Sites et\nmédias",
+                                ),
                             ];
                             for (screen, icon, title) in destinations {
                                 if rail_button(ui, icon, title, self.screen == screen, true)
@@ -5338,18 +5751,7 @@ impl TrackContentApp {
                     });
             });
         if let Some(screen) = selected_screen {
-            if screen == Screen::Tools {
-                self.switch_to_tools_mode();
-            } else if screen == Screen::Settings {
-                self.screen = screen;
-            } else if matches!(screen, Screen::Home | Screen::Projects | Screen::Production) {
-                self.navigate_to_primary(screen);
-            } else {
-                self.screen = screen;
-                if screen == Screen::History {
-                    self.refresh_operations();
-                }
-            }
+            self.open_navigation_destination(screen);
         }
     }
 
@@ -5402,6 +5804,8 @@ impl TrackContentApp {
                     module_matches.len(),
                     reference_matches.len()
                 ));
+                let mut current_tab_navigation = None;
+                let mut new_tab_navigation = None;
                 egui::ScrollArea::vertical()
                     .id_salt("sidebar-modules-and-references")
                     .max_height((ui.available_height() - 110.0).max(120.0))
@@ -5409,10 +5813,28 @@ impl TrackContentApp {
                         for module in &module_matches {
                             let selected =
                                 self.screen == Screen::Module && self.selected_tool_id == module.id;
-                            if ui.selectable_label(selected, module.title).clicked() {
-                                self.selected_tool_id = module.id.to_owned();
-                                self.screen = Screen::Module;
-                            }
+                            ui.horizontal(|ui| {
+                                if crate::shell_icons::icon_button(
+                                    ui,
+                                    crate::shell_icons::Icon::NewTab,
+                                    false,
+                                    true,
+                                    "Ouvrir ce module dans un nouvel onglet",
+                                    egui::vec2(20.0, 20.0),
+                                    None,
+                                )
+                                .clicked()
+                                {
+                                    new_tab_navigation = Some(WorkspaceTab::module(module.id));
+                                }
+                                if ui
+                                    .selectable_label(selected, module.title)
+                                    .on_hover_text("Ouvrir ce module dans l’onglet courant")
+                                    .clicked()
+                                {
+                                    current_tab_navigation = Some(WorkspaceTab::module(module.id));
+                                }
+                            });
                         }
                         if module_matches.is_empty() {
                             ui.small("Aucun module correspondant.");
@@ -5424,12 +5846,35 @@ impl TrackContentApp {
                         for page in &reference_matches {
                             let selected = self.screen == Screen::Reference
                                 && self.selected_reference_id == page.id;
-                            if ui.selectable_label(selected, page.title).clicked() {
-                                self.selected_reference_id = page.id.to_owned();
-                                self.screen = Screen::Reference;
-                            }
+                            ui.horizontal(|ui| {
+                                if crate::shell_icons::icon_button(
+                                    ui,
+                                    crate::shell_icons::Icon::NewTab,
+                                    false,
+                                    true,
+                                    "Ouvrir cette ressource dans un nouvel onglet",
+                                    egui::vec2(20.0, 20.0),
+                                    None,
+                                )
+                                .clicked()
+                                {
+                                    new_tab_navigation = Some(WorkspaceTab::reference(page.id));
+                                }
+                                if ui
+                                    .selectable_label(selected, page.title)
+                                    .on_hover_text("Ouvrir cette ressource dans l’onglet courant")
+                                    .clicked()
+                                {
+                                    current_tab_navigation = Some(WorkspaceTab::reference(page.id));
+                                }
+                            });
                         }
                     });
+                if let Some(target) = new_tab_navigation {
+                    self.open_new_tab(target);
+                } else if let Some(target) = current_tab_navigation {
+                    self.navigate_current_tab(target);
+                }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     ui.separator();
                     if let Some(active) = self
@@ -5692,6 +6137,24 @@ impl TrackContentApp {
         let actual_height = output.response.rect.height();
         ((actual_height - self.layout_preferences.terminal_height).abs() > 1.0)
             .then_some(actual_height)
+    }
+
+    fn render_bottom_utility_panel(&mut self, ctx: &egui::Context) -> bool {
+        if !self.bottom_panel.is_open() {
+            return false;
+        }
+        let max_height = (ctx.available_rect().height() * 0.45).clamp(145.0, 380.0);
+        let panel = &mut self.bottom_panel;
+        let tools = &mut self.tools_web_workspace;
+        let selected_script_run = self.script_run.as_ref();
+        egui::TopBottomPanel::bottom("workbench-bottom-utility-panel")
+            .default_height(228.0_f32.min(max_height))
+            .min_height(135.0)
+            .max_height(max_height)
+            .resizable(true)
+            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(15, 23, 42)))
+            .show(ctx, |ui| panel.show(ui, ctx, tools, selected_script_run))
+            .inner
     }
 
     fn home_screen(&mut self, ui: &mut egui::Ui) {
@@ -29897,7 +30360,14 @@ impl eframe::App for TrackContentApp {
         if let Some(ready) = self.tools_web_workspace.take_surface_change_result() {
             if let Some(destination) = self.pending_screen_after_tools.take() {
                 if ready {
-                    self.screen = destination;
+                    if let Some(index) = self.pending_close_tab_after_tools.take() {
+                        self.pending_tab_after_tools = None;
+                        self.close_tab_now(index);
+                    } else if let Some(index) = self.pending_tab_after_tools.take() {
+                        self.activate_tab(index);
+                    } else {
+                        self.open_or_focus_tab(WorkspaceTab::for_screen(destination));
+                    }
                     if let Some(tab) = self.pending_right_panel_tab.take() {
                         self.right_panel_tab = tab;
                     }
@@ -29905,6 +30375,8 @@ impl eframe::App for TrackContentApp {
                 } else {
                     self.screen = Screen::Tools;
                     self.pending_right_panel_tab = None;
+                    self.pending_tab_after_tools = None;
+                    self.pending_close_tab_after_tools = None;
                 }
             }
         }
@@ -29944,6 +30416,7 @@ impl eframe::App for TrackContentApp {
         }
         self.poll_artifact_jobs(ctx);
         self.terminal_workspace.poll(ctx);
+        self.bottom_panel.poll(ctx);
         self.poll_worker();
         self.poll_script_bridge();
         self.tick_project_registry_sync(ctx);
@@ -29981,7 +30454,7 @@ impl eframe::App for TrackContentApp {
         if self.screen == Screen::Home {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
-        self.ensure_primary_tab_open(self.screen);
+        self.sync_active_tab_from_screen();
         if !self.terminal_workspace.has_focus()
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::J))
         {
@@ -30022,10 +30495,10 @@ impl eframe::App for TrackContentApp {
         }
         let effective_layout = self.effective_layout(ctx);
         let terminal_dock_at_frame_start = self.terminal_workspace.position();
+        tools_departure_authorized |= self.tab_bar(ctx);
         if self.screen != Screen::Tools {
-            self.tab_bar(ctx);
             self.navigation_rail(ctx);
-            if effective_layout.navigation_visible {
+            if self.screen != Screen::Tools && effective_layout.navigation_visible {
                 if let Some(width) = self.sidebar(ctx, self.layout_preferences.navigation_width) {
                     if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary)) {
                         self.layout_preferences.navigation_width = width.clamp(220.0, 340.0);
@@ -30136,6 +30609,9 @@ impl eframe::App for TrackContentApp {
                 self.layout_preferences.terminal_height = height.clamp(170.0, 660.0);
                 self.mark_layout_preferences_dirty();
             }
+        }
+        if self.render_bottom_utility_panel(ctx) {
+            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::History));
         }
         let workspace_frame = if self.screen == Screen::Tools {
             egui::Frame::new()
@@ -30262,6 +30738,7 @@ impl eframe::App for TrackContentApp {
         }
         self.sync_terminal_layout_preferences();
         self.flush_layout_preferences(ctx);
+        self.sync_active_tab_from_screen();
     }
 }
 
