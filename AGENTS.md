@@ -86,7 +86,9 @@ Ce projet existe avant tout comme un support de formation personnelle pour les a
 - Kdenlive est interdit dans ce projet : ne pas l’installer, le configurer, le vérifier, le proposer ni développer de workflow autour de lui. CapCut est l’éditeur actuellement retenu.
 - Si une décision future oriente le projet vers Kdenlive, supprimer du dépôt toutes les références, commandes, scripts et intégrations Kdenlive avant d’appliquer ce changement.
 - Ne pas proposer un autre logiciel comme éditeur de montage pour ce projet.
-- Éviter les importations externes : utiliser uniquement les ressources déjà présentes dans le projet CapCut sélectionné.
+- La stratégie visuelle d'une production se décide moment par moment, après analyse rythmique et émotionnelle de l'audio et du texte validés (tons, rythmes, moments forts). Elle ne se limite pas au duo « génération d'image + HyperFrames » : image générée, illustration, image et illustration combinées, vidéo ou partie précise de vidéo recherchée sur internet, titres, formes, schémas et transitions natifs CapCut, ou tout autre traitement pertinent. La vidéo doit rester animée de début à fin, quel que soit le moyen retenu.
+- Les ressources déjà présentes dans le projet CapCut sélectionné restent la base par défaut ; l'import de médias externes est autorisé pour un moment choisi, à condition que chaque média externe documente sa source et son repérage exact (instant) dans le dossier de production.
+- Les recherches de médias sur internet passent uniquement par les surfaces contrôlées du projet (Sites, avec ses fournisseurs déclarés Pexels et Pixabay), jamais par un navigateur libre, une extension ou un pilotage de navigateur ; aucune génération payante ni ajout de carte bancaire.
 - Les outils externes peuvent servir à générer ou convertir des éléments avant le montage, mais le montage final doit être réalisé dans CapCut.
 
 ### Export dans le projet courant
