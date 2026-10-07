@@ -41,14 +41,14 @@ Ce projet existe avant tout comme un support de formation personnelle pour les a
 
 ### Chemins canoniques du contenu
 
-- `C:\Users\kevin\Allproject\track_content\project` est le chemin le plus important du projet : c’est la base canonique des identités de production (dossiers-projets numériques, `Info.md`, typologie éditoriale) et le registre partagé entre Studio, CapCut et l’application native. Aucun catalogue concurrent ne peut s’y substituer.
+- `C:\Users\kevin\Allproject\track_content\project` est le chemin le plus important du projet : c’est la base canonique des identités de production (dossiers-projets numériques, `Info.md`, typologie éditoriale) et le registre partagé entre les projets de production de l’application, CapCut et l’application native. Aucun catalogue concurrent ne peut s’y substituer.
 - `C:\Users\kevin\Allproject\track_content\project\Index.md` est l’entrée de lecture obligatoire de ce registre : état, parité, identifiants `projectId`/`draftId` et répertoire par type. Avant toute tâche qui consulte, crée ou modifie un projet, lire `project\Index.md` (ainsi que `project\AGENTS.md`), puis lancer `pnpm run project:registry-audit`; les règles opérationnelles détaillées suivent au § « Automatisation ».
 - Cette priorité ne remplace pas la lecture de `memory/index.md` (§8) : les deux entrées sont complémentaires — `project\Index.md` pour l’identité des projets, `memory\index.md` pour l’expérience et les incidents.
 
 ### Périmètre de l’application
 
 - Dans l’application web existante, la route `/tools` reste la surface de maintenance prioritaire pour les outils, l’automatisation vidéo et CapCut. Elle devient aussi l’interface web à intégrer au logiciel de bureau selon le §11; conserver ses parcours et ses autorités de persistance pendant la progression native.
-- La route `/studio` est déclarée en échec pour la suite du projet. Ne plus y investir de temps et ne pas y ajouter de fonctionnalités.
+- La route `/studio` est déclarée en échec pour la suite du projet. Ne plus y investir de temps et ne pas y ajouter de fonctionnalités. L’échec porte sur la **surface** : la route `/studio`, son API `/api/studio/projects`, sa table `studio_projects` (flux « plan Studio ») et le client Redux associé. Il ne porte pas sur le modèle de production : les projets de `content_production_projects` et leur `projectId` restent l’autorité d’identité (voir §7).
 - Cette décision ne supprime pas `/studio` et ne modifie pas rétroactivement les données ou les projets CapCut existants.
 
 ### Automatisation
@@ -212,28 +212,32 @@ Ne pas demander à l’utilisateur de retrouver ces éléments dans un dossier l
 
 La même exigence vaut pour la mémoire et pour tout élément de `project/` : quand `memory/index.md`, un compte rendu ou un document de dossier est utile à l’utilisateur, l’interface web ou l’application de bureau doit le montrer et permettre d’en copier ou télécharger le contenu. Un fichier local ou un outil externe ne remplace jamais cet accès.
 
-## 7. Identité et liaison des projets Studio / CapCut
+## 7. Identité et liaison des projets de production / CapCut
 
-### Définitions
+### Vocabulaire exact
 
-- Un **projet Studio** est le projet de production actuellement géré dans Track Content. Il possède un titre et un identifiant `projectId`.
+- Un **projet de production** est la ligne D1 de la table `content_production_projects`, servie par `/api/content-production/projects`. Elle porte le titre, le `projectId` (forme `projet-<uuid>`) et la liaison CapCut. C’est elle que le registre `project/` référence.
+- Les fichiers de données écrivent « projet Studio » et « Identifiant Studio (`projectId`) » : c’est un **libellé historique** de `Info.md`, d’`Index.md` et de l’analyse Rust qui les lit (`project_registry_sync.rs`, `dossiers.rs`). Il désigne le projet de production ci-dessus, jamais la route `/studio`. Ce libellé est un format de données : ne pas le renommer, et ne pas le comprendre comme une dépendance à `/studio`.
+- La **surface `/studio`** (route, `/api/studio/projects`, table `studio_projects`, `app/features/studio/`) est le flux en échec déclaré au §2. Elle n’est plus écrite et ne fonde aucune identité.
 - Un **projet CapCut** est un projet local réel de CapCut Desktop contenant sa timeline, ses pistes, ses médias et un identifiant technique `draftId`.
-- Un **projet CapCut sélectionné** est le projet CapCut local explicitement choisi par l’utilisateur pour l’opération en cours. Sa sélection ne crée pas de liaison avec un projet Studio.
-- Un **projet Studio actif** est le projet Studio actuellement ouvert dans Track Content et qui reçoit les associations et les données de travail de l’interface.
-- Une **liaison Studio / CapCut** est une association persistante entre un seul `projectId` et un seul `draftId`. Elle ne copie, ne déplace et ne modifie pas automatiquement le projet CapCut.
+- Un **projet CapCut sélectionné** est le projet CapCut local explicitement choisi par l’utilisateur pour l’opération en cours. Sa sélection ne crée pas de liaison avec un projet de production.
+- Un **projet de production actif** est le projet actuellement ouvert dans Track Content et qui reçoit les associations et les données de travail de l’interface.
+- Une **liaison projet / CapCut** (libellé des données : « liaison Studio / CapCut ») est une association persistante entre un seul `projectId` et un seul `draftId`. Elle ne copie, ne déplace et ne modifie pas automatiquement le projet CapCut.
 
 ### Unicité obligatoire
 
-- Un projet Studio peut être lié à un seul projet CapCut au maximum.
-- Un projet CapCut peut être lié à un seul projet Studio au maximum.
+- Un projet de production peut être lié à un seul projet CapCut au maximum.
+- Un projet CapCut peut être lié à un seul projet de production au maximum.
 - Toute tentative qui viole cette unicité doit être refusée avant la sauvegarde.
 
 ### Correspondance exacte des titres
 
-- Une liaison n’est autorisée que si le titre ou l’appellation du projet Studio et celui du projet CapCut sont exactement identiques.
+- Une liaison n’est autorisée que si le titre ou l’appellation du projet de production et celui du projet CapCut sont exactement identiques.
 - Ne jamais utiliser un titre similaire, un chemin, une durée, un identifiant seul ou une autre approximation pour établir la correspondance.
 - Aucun renommage automatique ne doit contourner cette règle.
 - Si les titres diffèrent, bloquer la liaison jusqu’à une correction explicite du titre.
+
+Cette section n’énonce que l’invariant. La procédure de rapprochement — inventaire préalable, attribution des dossiers historiques, cas bloquants, reprise d’une liaison partielle — appartient à `project/AGENTS.md` § « Identité, liaison et rapprochement ».
 
 ## 8. Mémoire opérationnelle
 
@@ -292,7 +296,7 @@ Avant toute action concernant CapCut, l’automatisation vidéo, l’interface d
 
 ### Données réseau et persistance
 
-- Utiliser RTK Query pour les données réseau réutilisables de `/v1`, Studio et les comparaisons de niche.
+- Utiliser RTK Query pour les données réseau réutilisables de `/v1`, des projets de production (`api/content-production/projects`) et des comparaisons de niche. Ne pas brancher un nouveau consommateur sur l’ancienne query `studioProjects` (`api/studio/projects`) : elle lit `studio_projects`, la table du flux en échec qui n’est plus écrite.
 - Les mutations doivent invalider leurs tags.
 - Aucun `fetch` métier ne doit être ajouté directement dans un composant lorsqu’un endpoint RTK Query ou un thunk existant couvre le besoin.
 - Utiliser les thunks Redux pour commander `workspace-store.ts` et `idea-draft-store.ts`.
@@ -370,7 +374,7 @@ Cette section définit la direction du produit de bureau : conserver l’interfa
 
 - Préserver le produit web actuel et ses données pendant l’intégration et la progression natives.
 - Pour une demande de logiciel de bureau, limiter les changements `/tools` à la maintenance et à l’interopérabilité requise par le plan hybride : contexte explicite, session, diagnostics, sauvegardes, copie/téléchargement et messages internes contrôlés. Les nouvelles fonctionnalités métier restent prioritairement dans le logiciel natif; ne pas relancer un portage global comme préalable à l’usage quotidien.
-- Ne supprimer ou convertir aucun projet CapCut, dossier Studio, base ou média dans le cadre de cette transition sans demande explicite.
+- Ne supprimer ou convertir aucun projet CapCut, dossier de production, base ou média dans le cadre de cette transition sans demande explicite.
 
 ## 12. Migration progressive de Remotion vers HyperFrames
 
