@@ -1,5 +1,5 @@
 use eframe::egui;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 use serde::Deserialize;
 #[cfg(windows)]
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -10,12 +10,17 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 use std::time::{Duration, Instant};
 
 const TOOLS_URL: &str = "http://127.0.0.1:3100/tools?tool=reuse";
-const PROJECT_CREATION_URL: &str = "http://127.0.0.1:3100/tools?tool=reuse&createProject=1";
 const TOOLS_SESSION_URL: &str = "http://127.0.0.1:3100/api/desktop/session";
+#[cfg(any(windows, test))]
+const LIFECYCLE_ACK_TIMEOUT: Duration = Duration::from_secs(25);
+#[cfg(any(windows, test))]
+const MAX_WEB_LIFECYCLE_MESSAGE_BYTES: usize = 4096;
+#[cfg(any(windows, test))]
+const MAX_WEB_LIFECYCLE_PENDING_COUNT: usize = 1_000_000;
 #[cfg(windows)]
 const MAX_SESSION_AUTO_RESTARTS: u8 = 2;
 #[cfg(windows)]
@@ -29,6 +34,53 @@ fn lifecycle_ack_is_safe(operation: &str, status: &str, pending_count: usize) ->
     matches!(operation, "close" | "reload" | "surface-change")
         && status == "saved"
         && pending_count == 0
+}
+
+#[cfg(any(windows, test))]
+fn is_canonical_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    uuid::Uuid::parse_str(value).is_ok_and(|parsed| {
+        parsed.to_string() == value
+            && matches!(bytes.get(14).copied(), Some(b'1'..=b'8'))
+            && matches!(bytes.get(19).copied(), Some(b'8' | b'9' | b'a' | b'b'))
+    })
+}
+
+#[cfg(any(windows, test))]
+fn parse_web_lifecycle_message(uri: &str, body: &str) -> Option<WebLifecycleMessage> {
+    if body.len() > MAX_WEB_LIFECYCLE_MESSAGE_BYTES || tools_navigation_url(uri).is_err() {
+        return None;
+    }
+
+    let message = serde_json::from_str::<WebLifecycleMessage>(body).ok()?;
+    (message.schema_version == 1
+        && is_canonical_uuid(&message.session_id)
+        && is_canonical_uuid(&message.request_id)
+        && matches!(
+            message.operation.as_str(),
+            "close" | "reload" | "surface-change"
+        )
+        && matches!(message.status.as_str(), "saved" | "cached" | "failed")
+        && message.pending_count <= MAX_WEB_LIFECYCLE_PENDING_COUNT)
+        .then_some(message)
+}
+
+#[cfg(any(windows, test))]
+fn lifecycle_result_is_current(
+    pending: Option<(&str, &str, Instant)>,
+    active_session_id: Option<&str>,
+    result_session_id: &str,
+    result_request_id: &str,
+    result_operation: &str,
+    received_at: Instant,
+) -> bool {
+    pending.is_some_and(|(request_id, operation, started_at)| {
+        request_id == result_request_id
+            && operation == result_operation
+            && received_at
+                .checked_duration_since(started_at)
+                .is_some_and(|elapsed| elapsed < LIFECYCLE_ACK_TIMEOUT)
+    }) && active_session_id == Some(result_session_id)
 }
 
 fn lifecycle_recovery_action_available(
@@ -520,7 +572,7 @@ enum BrowserEvent {
     DownloadBlocked(String, String),
     DownloadStarted(String),
     Download(String, Option<String>, bool),
-    LifecycleResult(String, String, String, String, usize),
+    LifecycleResult(String, String, String, String, usize, Instant),
 }
 
 #[cfg(windows)]
@@ -530,7 +582,7 @@ struct PendingLifecycle {
     started: Instant,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WebLifecycleMessage {
@@ -585,20 +637,6 @@ impl Default for Workspace {
 
 #[cfg(windows)]
 impl Workspace {
-    /// Opens the shared project-creation assistant inside the Desktop Tools WebView.
-    /// The query flag is a fixed application route; no user text becomes script or shell input.
-    pub fn request_project_creation(&mut self) -> Result<(), String> {
-        let target = tools_navigation_url(PROJECT_CREATION_URL)?;
-        self.current_url = target.to_string();
-        self.document_load_finished = false;
-        self.lifecycle_recovery_available = false;
-        self.set_status(
-            StatusSeverity::Info,
-            "Ouverture de l’assistant commun de création de projet dans cette fenêtre…",
-        );
-        Ok(())
-    }
-
     pub fn header_visible(&self) -> bool {
         self.header_visible
     }
@@ -1602,7 +1640,7 @@ impl Workspace {
                     self.session_started_at = None;
                     self.session_probe_status = None;
                     self.refresh_session_log(true);
-                    self.set_status(StatusSeverity::Success, "Session locale vérifiée : route /tools et écriture de contrôle D1 disponibles.");
+                    self.set_status(StatusSeverity::Success, "Session locale vérifiée : contrat de session /tools confirmé et sonde de lecture D1 réussie.");
                     if !host.has_view(crate::webview_host::Surface::Tools) {
                         self.open_requested = true;
                     }
@@ -1768,11 +1806,22 @@ impl Workspace {
                     operation,
                     status,
                     pending_count,
+                    received_at,
                 ) => {
-                    let matches_pending = self.pending_lifecycle.as_ref().is_some_and(|pending| {
-                        pending.request_id == request_id && pending.operation == operation
-                    }) && self.session_instance_id.as_deref()
-                        == Some(session_id.as_str());
+                    let matches_pending = lifecycle_result_is_current(
+                        self.pending_lifecycle.as_ref().map(|pending| {
+                            (
+                                pending.request_id.as_str(),
+                                pending.operation,
+                                pending.started,
+                            )
+                        }),
+                        self.session_instance_id.as_deref(),
+                        &session_id,
+                        &request_id,
+                        &operation,
+                        received_at,
+                    );
                     if !matches_pending {
                         continue;
                     }
@@ -1824,7 +1873,7 @@ impl Workspace {
         if self
             .pending_lifecycle
             .as_ref()
-            .is_some_and(|pending| pending.started.elapsed() > Duration::from_secs(25))
+            .is_some_and(|pending| pending.started.elapsed() >= LIFECYCLE_ACK_TIMEOUT)
         {
             let pending = self.pending_lifecycle.take();
             let operation = pending
@@ -1915,12 +1964,13 @@ impl Workspace {
         let script = format!(
             "window.dispatchEvent(new CustomEvent('track-content:desktop-lifecycle',{{detail:{detail}}}));"
         );
+        let started = Instant::now();
         match view.evaluate_script(&script) {
             Ok(()) => {
                 self.pending_lifecycle = Some(PendingLifecycle {
                     request_id,
                     operation,
-                    started: Instant::now(),
+                    started,
                 });
                 self.set_status(
                     StatusSeverity::Info,
@@ -2006,31 +2056,19 @@ impl Workspace {
                 }
             })
             .with_ipc_handler(move |request| {
-                if tools_navigation_url(&request.uri().to_string()).is_err() {
-                    return;
-                }
-                let Ok(message) = serde_json::from_str::<WebLifecycleMessage>(request.body())
+                let received_at = Instant::now();
+                let Some(message) =
+                    parse_web_lifecycle_message(&request.uri().to_string(), request.body())
                 else {
                     return;
                 };
-                if message.schema_version != 1
-                    || message.session_id.is_empty()
-                    || message.request_id.len() != 36
-                    || !matches!(
-                        message.operation.as_str(),
-                        "close" | "reload" | "surface-change"
-                    )
-                    || !matches!(message.status.as_str(), "saved" | "cached" | "failed")
-                    || message.pending_count > 1_000_000
-                {
-                    return;
-                }
                 let _ = lifecycle_tx.send(BrowserEvent::LifecycleResult(
                     message.session_id,
                     message.request_id,
                     message.operation,
                     message.status,
                     message.pending_count,
+                    received_at,
                 ));
             })
             .with_new_window_req_handler(move |target, _features| {
@@ -2075,7 +2113,124 @@ impl Workspace {
 
 #[cfg(test)]
 mod lifecycle_ack_tests {
-    use super::lifecycle_ack_is_safe;
+    use super::{
+        LIFECYCLE_ACK_TIMEOUT, MAX_WEB_LIFECYCLE_MESSAGE_BYTES, lifecycle_ack_is_safe,
+        lifecycle_result_is_current, parse_web_lifecycle_message,
+    };
+    use std::time::Instant;
+
+    const ALLOWED_URI: &str = "http://127.0.0.1:3100/tools?tool=reuse";
+    const SESSION_ID: &str = "123e4567-e89b-42d3-a456-426614174000";
+    const REQUEST_ID: &str = "123e4567-e89b-42d3-b456-426614174001";
+
+    fn valid_message() -> String {
+        format!(
+            r#"{{"schema_version":1,"session_id":"{SESSION_ID}","request_id":"{REQUEST_ID}","operation":"reload","status":"saved","pending_count":0}}"#
+        )
+    }
+
+    #[test]
+    fn parses_only_bounded_messages_from_the_allowed_tools_origin() {
+        let parsed = parse_web_lifecycle_message(ALLOWED_URI, &valid_message()).unwrap();
+        assert_eq!(parsed.schema_version, 1);
+        assert_eq!(parsed.session_id, SESSION_ID);
+        assert_eq!(parsed.request_id, REQUEST_ID);
+        assert_eq!(parsed.operation, "reload");
+        assert_eq!(parsed.status, "saved");
+        assert_eq!(parsed.pending_count, 0);
+
+        let v1_session_message =
+            valid_message().replace(SESSION_ID, "123e4567-e89b-12d3-a456-426614174000");
+        assert!(parse_web_lifecycle_message(ALLOWED_URI, &v1_session_message).is_some());
+    }
+
+    #[test]
+    fn rejects_invalid_or_oversized_web_lifecycle_messages() {
+        let valid = valid_message();
+        let invalid_bodies = [
+            "{".to_owned(),
+            valid.replace("\"schema_version\":1", "\"schema_version\":2"),
+            valid.replace("\"operation\":\"reload\"", "\"operation\":\"execute\""),
+            valid.replace("\"status\":\"saved\"", "\"status\":\"unknown\""),
+            valid.replace("\"pending_count\":0", "\"pending_count\":1000001"),
+            valid.replace(REQUEST_ID, "not-a-uuid"),
+            valid.replace(SESSION_ID, "123E4567-E89B-42D3-A456-426614174000"),
+            valid.replace(SESSION_ID, "123e4567-e89b-02d3-a456-426614174000"),
+            valid.replace(SESSION_ID, "123e4567-e89b-42d3-7456-426614174000"),
+            valid.replace(
+                "\"pending_count\":0}",
+                "\"pending_count\":0,\"extra\":true}",
+            ),
+            " ".repeat(MAX_WEB_LIFECYCLE_MESSAGE_BYTES + 1),
+        ];
+        for body in invalid_bodies {
+            assert!(parse_web_lifecycle_message(ALLOWED_URI, &body).is_none());
+        }
+
+        for uri in [
+            "https://127.0.0.1:3100/tools",
+            "http://localhost:3100/tools",
+            "http://127.0.0.1:3101/tools",
+            "http://127.0.0.1:3100/api/desktop/session",
+        ] {
+            assert!(parse_web_lifecycle_message(uri, &valid).is_none(), "{uri}");
+        }
+    }
+
+    #[test]
+    fn lifecycle_results_require_the_current_session_request_and_operation() {
+        let started_at = Instant::now();
+        let pending = Some((REQUEST_ID, "reload", started_at));
+        let received_at = started_at + LIFECYCLE_ACK_TIMEOUT - std::time::Duration::from_secs(1);
+        assert!(lifecycle_result_is_current(
+            pending,
+            Some(SESSION_ID),
+            SESSION_ID,
+            REQUEST_ID,
+            "reload",
+            received_at
+        ));
+        assert!(!lifecycle_result_is_current(
+            pending,
+            Some("123e4567-e89b-42d3-a456-426614174002"),
+            SESSION_ID,
+            REQUEST_ID,
+            "reload",
+            received_at
+        ));
+        assert!(!lifecycle_result_is_current(
+            pending,
+            Some(SESSION_ID),
+            SESSION_ID,
+            "123e4567-e89b-42d3-a456-426614174002",
+            "reload",
+            received_at
+        ));
+        assert!(!lifecycle_result_is_current(
+            pending,
+            Some(SESSION_ID),
+            SESSION_ID,
+            REQUEST_ID,
+            "close",
+            received_at
+        ));
+        assert!(!lifecycle_result_is_current(
+            None,
+            Some(SESSION_ID),
+            SESSION_ID,
+            REQUEST_ID,
+            "reload",
+            received_at
+        ));
+        assert!(!lifecycle_result_is_current(
+            pending,
+            Some(SESSION_ID),
+            SESSION_ID,
+            REQUEST_ID,
+            "reload",
+            started_at + LIFECYCLE_ACK_TIMEOUT
+        ));
+    }
 
     #[test]
     fn only_fully_synced_acknowledgements_allow_desktop_transitions() {
@@ -2160,13 +2315,6 @@ impl Default for Workspace {
 
 #[cfg(not(windows))]
 impl Workspace {
-    pub fn request_project_creation(&mut self) -> Result<(), String> {
-        Err(
-            "La création de projet intégrée est disponible sur la version Windows de Desktop."
-                .to_owned(),
-        )
-    }
-
     pub fn header_visible(&self) -> bool {
         self.header_visible
     }

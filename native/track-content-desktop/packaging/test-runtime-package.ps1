@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string] $PackageRoot,
@@ -32,8 +32,8 @@ $node = $null
 $launcher = $null
 $envNames = @(
     'LOCALAPPDATA', 'APPDATA', 'TRACK_CONTENT_DESKTOP_DATA_DIR', 'TRACK_CONTENT_DESKTOP_RUNTIME_DIR',
-    'TRACK_CONTENT_DESKTOP_RESOURCES_DIR', 'TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH',
-    'TRACK_CONTENT_DESKTOP_FFMPEG_PATH', 'HYPERFRAMES_BROWSER_PATH', 'HYPERFRAMES_NO_TELEMETRY',
+    'TRACK_CONTENT_DESKTOP_RESOURCES_DIR', 'HYPERFRAMES_BROWSER_PATH',
+    'TRACK_CONTENT_DESKTOP_FFMPEG_PATH', 'HYPERFRAMES_NO_TELEMETRY',
     'NODE_OPTIONS', 'TRACK_CONTENT_DESKTOP_PACKAGE_NET_LOG', 'TRACK_CONTENT_TEST_PACKAGE_ROOT', 'TRACK_CONTENT_DESKTOP_EXECUTABLE',
     'TRACK_CONTENT_RESOURCE_LEASE', 'TRACK_RESOURCE_SCHEDULER_DIR'
 )
@@ -71,9 +71,8 @@ try {
 
     $env:TRACK_CONTENT_DESKTOP_RUNTIME_DIR = Join-Path $installRoot 'runtime'
     $env:TRACK_CONTENT_DESKTOP_RESOURCES_DIR = Join-Path $installRoot 'resources'
-    $env:TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH = Join-Path $installRoot 'runtime/hyperframes/chrome/chrome-headless-shell.exe'
+    $env:HYPERFRAMES_BROWSER_PATH = Join-Path $installRoot 'runtime/hyperframes/chrome/chrome-headless-shell.exe'
     $env:TRACK_CONTENT_DESKTOP_FFMPEG_PATH = Join-Path $installRoot 'runtime/ffmpeg.exe'
-    $env:HYPERFRAMES_BROWSER_PATH = $env:TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH
     $env:HYPERFRAMES_NO_TELEMETRY = '1'
 
     $outsideWorkDirectory = Join-Path $tempRoot 'outside-repository'
@@ -478,11 +477,11 @@ await writeFile(path.join(root, "browser-export-fixture.json"), JSON.stringify(b
 
     foreach ($relative in @('tools/motion-template-desktop-runner.mjs', 'resources/motion-template-catalog.v1.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
-            throw "Le workspace Motion Remotion est absent du paquet installé : $relative"
+            throw "Le workspace Motion HyperFrames est absent du paquet installé : $relative"
         }
     }
     $motionTemplatesText = & $launcher motion templates catalog
-    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Motion Remotion installé ne peut pas être lu par la CLI.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Le catalogue Motion HyperFrames installé ne peut pas être lu par la CLI.' }
     $motionTemplates = ($motionTemplatesText -join "`n") | ConvertFrom-Json
     if ($motionTemplates.templates.Count -ne 123) { throw "Le paquet doit exposer 123 templates Motion, pas $($motionTemplates.templates.Count)." }
     $motionToolText = & $launcher tool motion
@@ -879,7 +878,7 @@ globalThis.fetch = async (input) => {
     if ($LASTEXITCODE -ne 0) { throw 'Le script de désinstallation inclus dans le ZIP a échoué.' }
     if (Test-Path -LiteralPath $installRoot) { throw 'La désinstallation temporaire a laissé les fichiers applicatifs.' }
     if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) { throw 'La désinstallation a supprimé les données Desktop temporaires.' }
-    Write-Output "Paquet natif vérifié hors dépôt : installateur par utilisateur, démarrages GUI avec override et fallback LOCALAPPDATA, base locale, CLI 18/2, $($scriptIds.Count) scripts exposés sur $($entrypointAudit.registeredScripts) enregistrés (4 écritures CapCut non liées masquées), $($entrypointAudit.verifiedFiles) points d’entrée hachés, recherche médias et précontrôle Texte dynamique Remotion/FFmpeg/Chromium, synchronisation vocale, Compilation et conversion des légendes CapCut allowlistées, création/reprise projet-Dossier sur fixture CapCut, append Comparaison exécuté depuis les services empaquetés, tests Compilation et légendes Pro chargés depuis les services empaquetés, ajout Variation visuelle et Animation des captures sur de nouvelles pistes synthétiques, aperçu Dossiers en lecture seule, audit/plan CapCut, services CapCut embarqués, stickman 3/9 et MP4 décodé par FFmpeg, précontrôle HyperFrames prêt et données conservées après désinstallation."
+    Write-Output "Paquet natif vérifié hors dépôt : installateur par utilisateur, démarrages GUI avec override et fallback LOCALAPPDATA, base locale, CLI 18/2, $($scriptIds.Count) scripts exposés sur $($entrypointAudit.registeredScripts) enregistrés (4 écritures CapCut non liées masquées), $($entrypointAudit.verifiedFiles) points d’entrée hachés, recherche médias et précontrôle Texte dynamique HyperFrames/FFmpeg/Chromium, synchronisation vocale, Compilation et conversion des légendes CapCut allowlistées, création/reprise projet-Dossier sur fixture CapCut, append Comparaison exécuté depuis les services empaquetés, tests Compilation et légendes Pro chargés depuis les services empaquetés, ajout Variation visuelle et Animation des captures sur de nouvelles pistes synthétiques, aperçu Dossiers en lecture seule, audit/plan CapCut, services CapCut embarqués, stickman 3/9 et MP4 décodé par FFmpeg, précontrôle HyperFrames prêt et données conservées après désinstallation."
     $testCompleted = $true
 } catch {
     Write-Output "Échec du test du paquet : $($_.Exception.Message)"

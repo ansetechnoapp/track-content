@@ -44,26 +44,128 @@ mod voice_review;
 mod webview_host;
 mod worker;
 
-fn report_agent_cli_error(command: Option<&str>, message: &str) {
-    let (code, message, retryable) =
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AgentCliErrorKind {
+    CommandFailed,
+    TaskClaimed,
+    InvalidTaskClaim,
+}
+
+impl AgentCliErrorKind {
+    const fn code(self) -> &'static str {
+        match self {
+            Self::CommandFailed => "command_failed",
+            Self::TaskClaimed => "task_claimed",
+            Self::InvalidTaskClaim => "invalid_task_claim",
+        }
+    }
+
+    const fn retryable(self) -> Option<bool> {
+        match self {
+            Self::CommandFailed => None,
+            Self::TaskClaimed => Some(true),
+            Self::InvalidTaskClaim => Some(false),
+        }
+    }
+}
+
+struct AgentCliError<'a> {
+    kind: AgentCliErrorKind,
+    message: &'a str,
+}
+
+impl<'a> AgentCliError<'a> {
+    fn from_legacy_message(message: &'a str) -> Self {
         if let Some(message) = message.strip_prefix("AGENT_TASK_ALREADY_CLAIMED:") {
-            ("task_claimed", message.trim(), Some(true))
+            Self {
+                kind: AgentCliErrorKind::TaskClaimed,
+                message: message.trim(),
+            }
         } else if let Some(message) = message.strip_prefix("AGENT_TASK_CLAIM_INVALID:") {
-            ("invalid_task_claim", message.trim(), Some(false))
+            Self {
+                kind: AgentCliErrorKind::InvalidTaskClaim,
+                message: message.trim(),
+            }
         } else {
-            ("command_failed", message, None)
-        };
-    let error = serde_json::json!({
+            Self {
+                kind: AgentCliErrorKind::CommandFailed,
+                message,
+            }
+        }
+    }
+}
+
+fn agent_cli_error_response(command: Option<&str>, message: &str) -> serde_json::Value {
+    let error = AgentCliError::from_legacy_message(message);
+    serde_json::json!({
         "schema_version": 1,
         "ok": false,
         "command": command,
         "error": {
-            "code": code,
-            "message": message,
-            "retryable": retryable,
+            "code": error.kind.code(),
+            "message": error.message,
+            "retryable": error.kind.retryable(),
         }
-    });
-    eprintln!("{error}");
+    })
+}
+
+fn report_agent_cli_error(command: Option<&str>, message: &str) {
+    eprintln!("{}", agent_cli_error_response(command, message));
+}
+
+#[cfg(test)]
+mod error_contract_tests {
+    use super::agent_cli_error_response;
+    use serde_json::json;
+
+    #[test]
+    fn cli_error_adapter_preserves_versioned_codes_messages_and_retryability() {
+        assert_eq!(
+            agent_cli_error_response(
+                Some("tasks"),
+                "AGENT_TASK_ALREADY_CLAIMED:  tâche déjà attribuée "
+            ),
+            json!({
+                "schema_version": 1,
+                "ok": false,
+                "command": "tasks",
+                "error": {
+                    "code": "task_claimed",
+                    "message": "tâche déjà attribuée",
+                    "retryable": true
+                }
+            })
+        );
+        assert_eq!(
+            agent_cli_error_response(
+                Some("tasks"),
+                "AGENT_TASK_CLAIM_INVALID: signature incorrecte"
+            ),
+            json!({
+                "schema_version": 1,
+                "ok": false,
+                "command": "tasks",
+                "error": {
+                    "code": "invalid_task_claim",
+                    "message": "signature incorrecte",
+                    "retryable": false
+                }
+            })
+        );
+        assert_eq!(
+            agent_cli_error_response(None, "argument inconnu"),
+            json!({
+                "schema_version": 1,
+                "ok": false,
+                "command": null,
+                "error": {
+                    "code": "command_failed",
+                    "message": "argument inconnu",
+                    "retryable": null
+                }
+            })
+        );
+    }
 }
 
 #[cfg(windows)]

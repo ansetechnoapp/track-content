@@ -1,9 +1,11 @@
 "use client";
 
-import { Player } from "@remotion/player";
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
+import dynamic from "next/dynamic";
 import { Download, ImagePlus, SquarePen, Trash2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
-import { createToolRun } from "../domain/tools-workspace";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
+import type { createToolRun } from "../domain/tools-workspace";
 import { failureMessage } from "../features/production/failure-message";
 import {
   createTemplateVideoDraft,
@@ -39,12 +41,12 @@ import {
 } from "../domain/motion-template-catalog";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { motionSnapshotChanged, selectMotionSnapshot } from "../store/motion-slice";
-import { useCreateToolsArtifactMutation } from "../store/api";
+import { useCreateHyperFramesMotionRenderMutation, useCreateToolsArtifactMutation, useHyperFramesRenderQuery } from "../store/api";
 import { toolRunUpserted } from "../store/tools-slice";
-import { TemplateVideoComposition } from "../../remotion/TemplateVideoComposition";
 
-const MEDIA_ORIGIN = "http://127.0.0.1:8788";
-const MEDIA_BASE_URL = `${MEDIA_ORIGIN}/api/motion/media`;
+const MotionHyperFramesPreview = dynamic(() => import("./motion-hyperframes-preview"), { ssr: false });
+
+const MEDIA_BASE_URL = "/api/motion/media";
 const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 type WorkspaceTab = "templates" | "editor" | "advanced";
 type TemplateCatalogTab = "specialized" | "motion";
@@ -52,6 +54,7 @@ type TemplateCatalogTab = "specialized" | "motion";
 type Props = {
   projectId?: string;
   linkedDraftId?: string;
+  toolId: "motion-hyperframes";
   activeTab: WorkspaceTab;
   onTabChange: (tab: WorkspaceTab) => void;
   onStatus?: (message: string) => void;
@@ -107,7 +110,7 @@ async function postLocalMedia(payload: Record<string, unknown>): Promise<Respons
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return await fetch(`${MEDIA_ORIGIN}/api/motion/media`, {
+      return await fetch(MEDIA_BASE_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -177,10 +180,14 @@ function TemplatePipeline({ pipeline }: { pipeline: MotionTemplatePipeline }) {
   </section>;
 }
 
-export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId = "", activeTab, onTabChange, onStatus }: Props) {
+export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId = "", toolId, activeTab, onTabChange, onStatus }: Props) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const storedSnapshot = useAppSelector((state) => selectMotionSnapshot(state, projectId));
+  const storedDraft = storedSnapshot?.hyperframesTemplateVideo ?? storedSnapshot?.templateVideo;
   const [createToolsArtifact] = useCreateToolsArtifactMutation();
+  const [createHyperFramesRender] = useCreateHyperFramesMotionRenderMutation();
   const [draft, setDraft] = useState<TemplateVideoDraft>(() => createTemplateVideoDraft());
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
@@ -188,6 +195,7 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
   const [hydratedProjectId, setHydratedProjectId] = useState("");
   const [status, setStatus] = useState("Prêt · choisissez un template");
   const [rendering, setRendering] = useState(false);
+  const [hyperFramesRenderId, setHyperFramesRenderId] = useState("");
   const [activeSlot, setActiveSlot] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
@@ -196,6 +204,10 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
   const storedSnapshotRef = useRef(storedSnapshot);
   const promptPurgeProjectRef = useRef("");
   const activeProjectIdRef = useRef(projectId);
+  const hyperFramesOperationRef = useRef<ReturnType<typeof createToolRun> | null>(null);
+  const hyperFramesSettingsRef = useRef<{ quality: "preview" | "final"; imageCount: number; templateId: string; imageMode: string; format: string; durationSeconds: number; width: number; height: number } | null>(null);
+  const hyperFramesArtifactedIdRef = useRef("");
+  const { currentData: hyperFramesRender } = useHyperFramesRenderQuery(hyperFramesRenderId, { skip: !hyperFramesRenderId, pollingInterval: hyperFramesRenderId ? 2000 : 0 });
 
   const template = getMotionTemplate(draft.templateId);
   const projectMediaBaseUrl = projectId ? `${MEDIA_BASE_URL}?projectId=${encodeURIComponent(projectId)}` : MEDIA_BASE_URL;
@@ -222,7 +234,7 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
 
   useEffect(() => {
     if (!projectId || hydratedProjectId === projectId) return;
-    const saved = storedSnapshot?.templateVideo ? normalizeTemplateVideoDraft(storedSnapshot.templateVideo) : createTemplateVideoDraft();
+    const saved = storedDraft ? normalizeTemplateVideoDraft(storedDraft) : createTemplateVideoDraft();
     const timer = window.setTimeout(() => {
       setDraft(saved);
       setHydratedProjectId(projectId);
@@ -233,12 +245,14 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
          : `Prêt · ${saved.durationSeconds} s · ${expectedImageCount(saved.durationSeconds)} images à fournir`);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [hydratedProjectId, projectId, storedSnapshot]);
+  }, [hydratedProjectId, projectId, storedDraft]);
 
   useEffect(() => {
     if (!projectId || hydratedProjectId !== projectId) return;
     const snapshot = storedSnapshotRef.current || { version: 2 as const, selectedKey: "", montage: [], format: "9:16" as const, drafts: {} };
-    dispatch(motionSnapshotChanged({ projectId, snapshot: { ...snapshot, version: 2, templateVideo: normalizeTemplateVideoDraft(draft), selectedTemplateId: draft.templateId, workspaceTab: activeTab } }));
+    const templateDraft = normalizeTemplateVideoDraft(draft);
+    const nextSnapshot = { ...snapshot, version: 2 as const, hyperframesTemplateVideo: templateDraft, hyperframesSelectedTemplateId: draft.templateId, hyperframesWorkspaceTab: activeTab };
+    dispatch(motionSnapshotChanged({ projectId, snapshot: nextSnapshot }));
   }, [activeTab, dispatch, draft, hydratedProjectId, projectId]);
 
   useEffect(() => {
@@ -259,14 +273,61 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
     });
   }, [hydratedProjectId, projectId]);
 
-  function setStatusMessage(message: string) {
+  const setStatusMessage = useCallback((message: string) => {
     setStatus(message);
     onStatus?.(message);
-  }
+  }, [onStatus]);
 
-  function setStatusForProject(targetProjectId: string, message: string) {
+  const setStatusForProject = useCallback((targetProjectId: string, message: string) => {
     if (activeProjectIdRef.current === targetProjectId) setStatusMessage(message);
-  }
+  }, [setStatusMessage]);
+
+  useEffect(() => {
+    const operation = hyperFramesOperationRef.current;
+    const settings = hyperFramesSettingsRef.current;
+    const render = hyperFramesRender;
+    if (!operation || !settings || !render) return;
+    if (render.status === "queued" || render.status === "running") {
+      dispatch(toolRunUpserted({ ...operation, status: "running", proof: { phase: render.phase, progress: render.progress, jobId: render.jobId }, updatedAt: new Date().toISOString() }));
+      setStatusForProject(operation.projectId, `${render.phase} · ${Math.round(render.progress * 100)} %`);
+      return;
+    }
+    if (render.status === "failed") {
+      const message = render.error || "Le rendu Motion HyperFrames a échoué.";
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { jobId: render.jobId, persisted: false }, updatedAt: new Date().toISOString() }));
+      hyperFramesOperationRef.current = null;
+      hyperFramesSettingsRef.current = null;
+      // This effect closes the local render state when the external HyperFrames job reports failure.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setRendering(false);
+      setStatusForProject(operation.projectId, message);
+      return;
+    }
+    if (render.status !== "completed" || !render.output || hyperFramesArtifactedIdRef.current === render.jobId) return;
+    hyperFramesArtifactedIdRef.current = render.jobId;
+    void createToolsArtifact({
+      projectId: operation.projectId,
+      toolId: "motion-hyperframes",
+      name: render.output.fileName,
+      kind: "video",
+      mimeType: "video/mp4",
+      data: { downloadUrl: render.output.mp4Url, previewUrl: render.output.mp4Url, webmUrl: render.output.webmUrl, renderId: render.jobId, quality: settings.quality },
+      metadata: { templateId: settings.templateId, imageMode: settings.imageMode, format: settings.format, width: settings.width, height: settings.height, fps: MOTION_TEMPLATE_FPS, durationSeconds: settings.durationSeconds, imageCount: settings.imageCount, quality: settings.quality },
+      artifactId: `${operation.operationId}-video`,
+    }).unwrap().then((artifact) => {
+      dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true, jobId: render.jobId }, updatedAt: new Date().toISOString() }));
+      setStatusForProject(operation.projectId, `MP4 HyperFrames ${settings.quality === "preview" ? "aperçu" : "final"} terminé · disponible dans les résultats`);
+    }).catch((cause) => {
+      hyperFramesArtifactedIdRef.current = "";
+      const message = `Le rendu HyperFrames est terminé, mais le MP4 n’a pas été inscrit dans les résultats : ${failureMessage(cause, "échec de persistance")}`;
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { persisted: false, jobId: render.jobId }, updatedAt: new Date().toISOString() }));
+      setStatusForProject(operation.projectId, message);
+    }).finally(() => {
+      hyperFramesOperationRef.current = null;
+      hyperFramesSettingsRef.current = null;
+      setRendering(false);
+    });
+  }, [createToolsArtifact, dispatch, hyperFramesRender, setStatusForProject]);
 
   function selectTemplate(templateId: string) {
     const selected = getMotionTemplate(templateId);
@@ -457,7 +518,7 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
     if (confirm && !window.confirm(`Supprimer l’image « ${slot.mediaName || slot.mediaId} » de l’emplacement ${slotIndex + 1} ?`)) return false;
     const targetProjectId = projectId;
     try {
-      const response = await fetch(`${MEDIA_ORIGIN}/api/motion/media/${encodeURIComponent(slot.mediaId)}?projectId=${encodeURIComponent(targetProjectId)}`, { method: "DELETE" });
+      const response = await fetch(`${MEDIA_BASE_URL}/${encodeURIComponent(slot.mediaId)}?projectId=${encodeURIComponent(targetProjectId)}`, { method: "DELETE" });
       const body = await response.json().catch(() => null) as { deleted?: string; error?: string } | null;
       if (!response.ok) throw new Error(body?.error || "Suppression impossible · le service média local est peut-être hors ligne.");
       updateSlot(slotIndex, { mediaId: "", mediaName: "", width: 0, height: 0, aspectRatio: 0 });
@@ -498,10 +559,10 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
   function exportManifest() {
     const manifest = templateVideoManifest(draft);
     downloadText(JSON.stringify(manifest, null, 2), `${draft.templateId}-${draft.durationSeconds}s-manifest.json`);
-    const operation = createToolRun("motion", { projectId, draftId: linkedDraftId }, [draft.templateId, draft.title], { action: "export-template-manifest", durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount });
+    const operation = createScopedToolRun(toolId, { projectId, draftId: linkedDraftId }, [draft.templateId, draft.title], { action: "export-template-manifest", durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount });
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     setStatusMessage("Manifeste téléchargé · enregistrement dans les résultats en cours…");
-    void createToolsArtifact({ projectId, toolId: "motion", kind: "json", name: `${draft.templateId}-${draft.durationSeconds}s-manifest.json`, mimeType: "application/json", data: manifest, metadata: { templateId: draft.templateId, imageMode: draft.imageMode, durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount }, artifactId: `${operation.operationId}-manifest` }).unwrap().then((artifact) => {
+    void createToolsArtifact({ projectId, toolId, kind: "json", name: `${draft.templateId}-${draft.durationSeconds}s-manifest.json`, mimeType: "application/json", data: manifest, metadata: { templateId: draft.templateId, imageMode: draft.imageMode, durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount }, artifactId: `${operation.operationId}-manifest` }).unwrap().then((artifact) => {
       dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true }, updatedAt: new Date().toISOString() }));
       setStatusMessage("Manifeste exporté et enregistré dans les résultats · métadonnées locales uniquement");
     }).catch((cause) => {
@@ -529,10 +590,10 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
     };
     const fileName = `${draft.templateId}-${draft.durationSeconds}s-automation.json`;
     downloadText(JSON.stringify(recipe, null, 2), fileName);
-    const operation = createToolRun("motion", { projectId, draftId: linkedDraftId }, [draft.templateId, draft.title], { action: "export-automation-recipe", durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount });
+    const operation = createScopedToolRun(toolId, { projectId, draftId: linkedDraftId }, [draft.templateId, draft.title], { action: "export-automation-recipe", durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount });
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     setStatusMessage("Recette téléchargée · enregistrement dans les résultats en cours…");
-    void createToolsArtifact({ projectId, toolId: "motion", kind: "json", name: fileName, mimeType: "application/json", data: recipe, metadata: { templateId: template.id, automationMode: template.automation.mode, batchable: template.automation.batchable }, artifactId: `${operation.operationId}-automation` }).unwrap().then((artifact) => {
+    void createToolsArtifact({ projectId, toolId, kind: "json", name: fileName, mimeType: "application/json", data: recipe, metadata: { templateId: template.id, automationMode: template.automation.mode, batchable: template.automation.batchable }, artifactId: `${operation.operationId}-automation` }).unwrap().then((artifact) => {
       dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true }, updatedAt: new Date().toISOString() }));
       setStatusMessage("Recette exportée et enregistrée · paramètres et sorties prêts pour une série");
     }).catch((cause) => {
@@ -542,34 +603,40 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
     });
   }
 
-  async function renderMp4(quality: "preview" | "final") {
+  async function startHyperFramesRender(quality: "preview" | "final") {
     if (!projectId) return setStatusMessage("Sélectionnez d’abord un projet Studio actif");
     if (!preflight.ready) return setStatusMessage(`Rendu bloqué · ${preflight.blockers[0]}`);
     const targetProjectId = projectId;
+    const dimensions = motionTemplateDimensions(draft.format, quality === "preview" ? 0.5 : 1);
+    const operation = createScopedToolRun(toolId, { projectId: targetProjectId, draftId: linkedDraftId }, [draft.templateId, draft.title], { action: "render-template-video", renderer: "hyperframes", quality, durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount });
+    hyperFramesOperationRef.current = operation;
+    hyperFramesSettingsRef.current = { quality, imageCount: preflight.imageCount, templateId: template.id, imageMode: draft.imageMode, format: draft.format, durationSeconds: draft.durationSeconds, width: dimensions.width, height: dimensions.height };
+    hyperFramesArtifactedIdRef.current = "";
+    dispatch(toolRunUpserted({ ...operation, status: "running", proof: { phase: "Préparation de la composition", progress: 0 }, updatedAt: new Date().toISOString() }));
     setRendering(true);
-    const operation = createToolRun("motion", { projectId, draftId: linkedDraftId }, [draft.templateId, draft.title], { action: "render-template-video", quality, durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount });
-    dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
-    setStatusMessage(`Rendu Remotion ${quality === "preview" ? "540p" : "1080p"} local en cours…`);
+    setHyperFramesRenderId("");
+    setStatusMessage(`Préparation du rendu HyperFrames ${quality === "preview" ? "540p" : "1080p"} local…`);
     try {
-      const response = await fetch("/api/motion/render", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId: targetProjectId, quality, draft, template }) });
-      const body = await response.json().catch(() => null) as { downloadUrl?: string; previewUrl?: string; fileName?: string; size?: number; width?: number; height?: number; renderId?: string; requestId?: string; error?: string } | null;
-      if (!response.ok || !body?.downloadUrl) throw new Error(`${body?.error || "Le moteur Remotion local est indisponible."}${body?.requestId ? ` Référence : ${body.requestId}.` : ""}`);
-      const dimensions = motionTemplateDimensions(draft.format, quality === "preview" ? .5 : 1);
-      const artifact = await createToolsArtifact({ projectId: targetProjectId, toolId: "motion", kind: "video", name: body.fileName || `${draft.templateId}.mp4`, mimeType: "video/mp4", data: { downloadUrl: body.downloadUrl, previewUrl: body.previewUrl || body.downloadUrl, renderId: body.renderId, size: body.size }, metadata: { templateId: draft.templateId, imageMode: draft.imageMode, format: draft.format, width: body.width || dimensions.width, height: body.height || dimensions.height, fps: MOTION_TEMPLATE_FPS, durationSeconds: draft.durationSeconds, imageCount: preflight.imageCount, quality }, artifactId: `${operation.operationId}-video` }).unwrap();
-      dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true, renderId: body.renderId || "", requestId: body.requestId || "" }, updatedAt: new Date().toISOString() }));
-      setStatusForProject(targetProjectId, `MP4 ${quality === "preview" ? "540p" : "1080p"} terminé · prêt pour CapCut`);
+      const render = await createHyperFramesRender({ projectId: targetProjectId, quality, draft }).unwrap();
+      setHyperFramesRenderId(render.jobId);
+      setStatusForProject(targetProjectId, `${render.phase} · composition HyperFrames en attente du bail de rendu`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Rendu impossible";
-      dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, updatedAt: new Date().toISOString() }));
-      setStatusForProject(targetProjectId, message);
-    } finally {
+      const message = error instanceof Error ? error.message : "Impossible de lancer le rendu HyperFrames.";
+      dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { persisted: false }, updatedAt: new Date().toISOString() }));
+      hyperFramesOperationRef.current = null;
+      hyperFramesSettingsRef.current = null;
       setRendering(false);
+      setStatusForProject(targetProjectId, message);
     }
+  }
+
+  async function renderMp4(quality: "preview" | "final") {
+    return startHyperFramesRender(quality);
   }
 
   const currentSlot = draft.slots[activeSlot] || draft.slots[0];
   const previewDimensions = motionTemplateDimensions(draft.format);
-  return <section className="motion-template-workspace" aria-label="Gestionnaire de templates vidéo" onPaste={(event) => void handlePaste(event)}>
+  return <section className="motion-template-workspace motion-hyperframes-mode" aria-label="Gestionnaire de templates Motion HyperFrames" onPaste={(event) => void handlePaste(event)}>
     <div className="motion-template-tabs" role="tablist" aria-label="Espaces Motion">
       <button type="button" id="motion-tab-templates" role="tab" aria-controls="motion-panel-templates" aria-selected={activeTab === "templates"} className={activeTab === "templates" ? "active" : ""} onClick={() => onTabChange("templates")}>Templates vidéo <span>{MOTION_TEMPLATE_CATALOG.length}</span></button>
       <button type="button" id="motion-tab-editor" role="tab" aria-controls="motion-panel-editor" aria-selected={activeTab === "editor"} className={activeTab === "editor" ? "active" : ""} onClick={() => onTabChange("editor")}>Éditeur du template</button>
@@ -577,7 +644,7 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
     </div>
 
     {activeTab === "templates" ? <div className="motion-template-manager" id="motion-panel-templates" role="tabpanel" aria-labelledby="motion-tab-templates" tabIndex={0}>
-      <div className="motion-template-manager-head"><div><span className="motion-template-kicker">BIBLIOTHÈQUE LOCALE · REMOTION</span><h2>Choisissez une recette d’animation prête à remplir</h2><p>{MOTION_TEMPLATE_CATALOG.length} recettes compatibles 9:16 et 16:9 : les templates Motion classiques et les chaînes multi-outils sont séparés pour rendre leur différence visible. Les images, l’audio et le fond restent fournis manuellement.</p></div><div className="motion-template-manager-count">{visibleTemplates.length}<small>visibles</small></div></div>
+      <div className="motion-template-manager-head"><div><span className="motion-template-kicker">BIBLIOTHÈQUE LOCALE · HYPERFRAMES</span><h2>Choisissez une recette d’animation prête à remplir</h2><p>{MOTION_TEMPLATE_CATALOG.length} recettes compatibles 9:16 et 16:9 : les templates Motion classiques et les chaînes multi-outils sont séparés pour rendre leur différence visible. Les images, l’audio et le fond restent fournis manuellement.</p></div><div className="motion-template-manager-count">{visibleTemplates.length}<small>visibles</small></div></div>
       <div className="motion-template-filters"><label>Rechercher<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Produit, récit, voyage…" /></label><label>Famille<select value={category} onChange={(event) => { const nextCategory = event.target.value; setCategory(nextCategory); if (nextCategory === "multi-tool-pipeline") setCatalogTab("specialized"); else if (nextCategory !== "all") setCatalogTab("motion"); }}><option value="all">Toutes les familles</option>{MOTION_TEMPLATE_CATEGORIES.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div>
       <div className="motion-template-catalog-tabs" role="tablist" aria-label="Type de production">
         <button type="button" id="motion-catalog-tab-specialized" role="tab" aria-selected={catalogTab === "specialized"} aria-controls="motion-catalog-panel-specialized" tabIndex={catalogTab === "specialized" ? 0 : -1} className={catalogTab === "specialized" ? "active specialized" : "specialized"} onClick={() => setCatalogTab("specialized")}><span className="motion-template-kicker">PRODUCTION SPÉCIALISÉE</span><strong>Chaînes multi-outils</strong><small>{pipelineTemplates.length} recettes · plusieurs outils coordonnés</small><b>{pipelineTemplates.length}</b></button>
@@ -587,7 +654,7 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
         {pipelineTemplates.length ? <TemplateCollection title="Chaînes multi-outils" eyebrow="PRODUCTION SPÉCIALISÉE" description="Ces templates coordonnent plusieurs outils spécialisés et possèdent leur propre chaîne de production." templates={pipelineTemplates} selectedId={draft.templateId} onSelect={selectTemplate} /> : <p className="motion-template-empty">Aucun template ne correspond à cette recherche.</p>}
       </div>
       <div id="motion-catalog-panel-motion" className="motion-template-catalog-panel" role="tabpanel" tabIndex={catalogTab === "motion" ? 0 : -1} aria-labelledby="motion-catalog-tab-motion" hidden={catalogTab !== "motion"}>
-        {standardTemplates.length ? <TemplateCollection title={category === "all" ? "Templates Motion classiques" : "Templates de la famille sélectionnée"} eyebrow={category === "all" ? "ANIMATION MOTION" : "FAMILLE FILTRÉE"} description={category === "all" ? "Recettes centrées sur la mise en page, le mouvement, la transition et l’effet Remotion." : "Les recettes correspondant à la famille choisie."} templates={standardTemplates} selectedId={draft.templateId} onSelect={selectTemplate} /> : <p className="motion-template-empty">Aucun template ne correspond à cette recherche.</p>}
+        {standardTemplates.length ? <TemplateCollection title={category === "all" ? "Templates Motion classiques" : "Templates de la famille sélectionnée"} eyebrow={category === "all" ? "ANIMATION MOTION" : "FAMILLE FILTRÉE"} description={category === "all" ? `Recettes centrées sur la mise en page, le mouvement, la transition et l’effet HyperFrames.` : "Les recettes correspondant à la famille choisie."} templates={standardTemplates} selectedId={draft.templateId} onSelect={selectTemplate} /> : <p className="motion-template-empty">Aucun template ne correspond à cette recherche.</p>}
       </div>
     </div> : null}
 
@@ -614,9 +681,9 @@ export default function MotionTemplateWorkspace({ projectId = "", linkedDraftId 
                <div className="motion-template-slot-actions"><label title="Remplacer l’image"><ImagePlus aria-hidden="true" size={13} strokeWidth={1.9} /><span className="motion-template-sr-only">Remplacer</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void importImages(event, index)} /></label><button type="button" title="Coller une image depuis le presse-papiers" onClick={() => void pasteFromClipboard(index)} aria-label={`Coller une image dans l’emplacement ${displayIndex + 1}`}><SquarePen aria-hidden="true" size={13} strokeWidth={1.9} /><span className="motion-template-sr-only">Coller</span></button>{slot.mediaId ? <a href={mediaDownloadUrl(slot.mediaId, projectId)} download={slot.mediaName} title={`Télécharger ${slot.mediaName || "l’image"}`} aria-label={`Télécharger l’image de l’emplacement ${displayIndex + 1}`}><Download aria-hidden="true" size={13} strokeWidth={1.9} /><span className="motion-template-sr-only">Télécharger</span></a> : null}{slot.mediaId ? <button type="button" className="danger" title={selectMode ? "Terminer la sélection multiple" : "Supprimer plusieurs images d’un coup"} onClick={() => (selectMode ? exitSelectMode() : (setSelectMode(true), setSelectedSlots([])))} aria-label={selectMode ? `Terminer la sélection multiple (emplacement ${displayIndex + 1})` : `Supprimer plusieurs images d’un coup (emplacement ${displayIndex + 1})`}><Trash2 aria-hidden="true" size={13} strokeWidth={1.9} /><span className="motion-template-sr-only">Supprimer</span></button> : null}</div>
               <small>{slot.mediaName || "Image manuelle à fournir"}</small>
             </article>;
-      })}</div></div><aside className="motion-template-preview"><Player component={TemplateVideoComposition} inputProps={{ draft, template, mediaBaseUrl: projectMediaBaseUrl }} durationInFrames={durationInFrames(draft.durationSeconds)} fps={MOTION_TEMPLATE_FPS} compositionWidth={previewDimensions.width} compositionHeight={previewDimensions.height} controls loop style={{ width: "100%", aspectRatio: draft.format.replace(":", " / "), background: draft.background }} /><p className="motion-template-preview-note" role="status">{preflight.imageCount ? "Aperçu animé du rendu : vos images, la structure, le mouvement et l’effet du template sont affichés." : "Démonstration animée de structure : les cartes colorées suivent le vrai mouvement, la vraie mise en page et le vrai effet du template. Importez vos images pour le rendu final."}</p><div className="motion-template-preflight"><div><strong>Contrôle qualité</strong><span className={preflight.ready && !preflight.warnings.length ? "ok" : "warning"}>{preflight.ready ? (preflight.warnings.length ? "Prêt · vérifier" : "Prêt") : "À compléter"}</span></div><p>{draft.imageMode === "provided-images" ? `${preflight.imageCount} image(s) fournie(s) · durée répartie · ${draft.durationSeconds} s` : `${preflight.imageCount}/${preflight.expectedImageCount} images · ${draft.durationSeconds} s`} · {previewDimensions.width}×{previewDimensions.height} final</p>{preflight.warnings.slice(0, 3).map((warning) => <small key={warning}>• {warning}</small>)}</div></aside></div>
+      })}</div></div><aside className="motion-template-preview"><MotionHyperFramesPreview draft={draft} template={template} mediaBaseUrl={projectMediaBaseUrl} width={previewDimensions.width} height={previewDimensions.height} /><p className="motion-template-preview-note" role="status">Aperçu HyperFrames seekable : {preflight.imageCount ? "vos médias et les animations HTML/GSAP du template" : "structure animée avec placeholders, mise en page et effet du template"}.</p><div className="motion-template-preflight"><div><strong>Contrôle qualité</strong><span className={preflight.ready && !preflight.warnings.length ? "ok" : "warning"}>{preflight.ready ? (preflight.warnings.length ? "Prêt · vérifier" : "Prêt") : "À compléter"}</span></div><p>{draft.imageMode === "provided-images" ? `${preflight.imageCount} image(s) fournie(s) · durée répartie · ${draft.durationSeconds} s` : `${preflight.imageCount}/${preflight.expectedImageCount} images · ${draft.durationSeconds} s`} · {previewDimensions.width}×{previewDimensions.height} final</p>{preflight.warnings.slice(0, 3).map((warning) => <small key={warning}>• {warning}</small>)}</div></aside></div>
       <div className="motion-template-slot-inspector"><strong>Emplacement {String(activeSlot + 1).padStart(3, "0")} · {currentSlot?.role}</strong>{currentSlot ? <input aria-label="Légende de l’image" placeholder="Légende facultative" value={currentSlot.caption} onChange={(event) => updateSlot(activeSlot, { caption: event.target.value.slice(0, 240) })} /> : null}</div>
-      <footer className="motion-template-footer"><span role="status">{status}</span><div><button type="button" onClick={exportManifest}>Exporter le manifeste</button><button type="button" onClick={exportAutomationRecipe}>Exporter la recette auto</button><button type="button" onClick={() => void renderMp4("preview")} disabled={rendering || !preflight.ready}>Aperçu 540p</button><button type="button" className="primary" onClick={() => void renderMp4("final")} disabled={rendering || !preflight.ready}>{rendering ? "Rendu…" : "Rendre MP4 1080p"}</button></div></footer>
+      <footer className="motion-template-footer"><span role="status">{status}</span><div><button type="button" onClick={exportManifest}>Exporter le manifeste</button><button type="button" onClick={exportAutomationRecipe}>Exporter la recette auto</button><button type="button" onClick={() => void renderMp4("preview")} disabled={rendering || !preflight.ready}>Aperçu HyperFrames 540p</button><button type="button" className="primary" onClick={() => void renderMp4("final")} disabled={rendering || !preflight.ready}>{rendering ? "Rendu…" : `Rendre MP4 HyperFrames 1080p`}</button></div></footer>
     </div> : null}
 
     {activeTab === "advanced" ? <div className="motion-template-advanced-note" id="motion-panel-advanced" role="tabpanel" aria-labelledby="motion-tab-advanced" tabIndex={0}><strong>Motion avancé est séparé</strong><p>Vous y trouverez les 53 animations unitaires et le montage. Cet espace ne partage ni les slots d’images ni la durée du template sélectionné.</p><button type="button" onClick={() => onTabChange("templates")}>Retourner aux templates</button></div> : null}

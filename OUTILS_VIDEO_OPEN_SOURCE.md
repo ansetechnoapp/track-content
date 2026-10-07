@@ -71,7 +71,7 @@ La limite principale est l’absence de carte graphique dédiée. La RAM est suf
 | Analyse et contrôle média | **FFmpeg**, FFprobe | Convertir les médias et contrôler codecs, résolution, cadence et pistes; jamais monter |
 | Enregistrement d’écran | **OBS Studio** | Capturer l’écran, une webcam ou une présentation |
 | Animation programmée | **Motion Canvas**, Manim Community | Créer des animations avec TypeScript ou Python |
-| Animation React | Remotion | Générer des vidéos avec React ; licence spéciale à respecter |
+| Composition vidéo HTML | **HyperFrames** | Générer les séquences de motion design du projet à partir de HTML, CSS/Tailwind et GSAP |
 | Sous-titres | **Subtitle Edit** | Créer, corriger et synchroniser les sous-titres |
 | Transcription locale | **whisper.cpp**, Vosk | Transformer la voix en texte sans abonnement |
 | Classification audio | **inaSpeechSegmenter** | Classer localement les zones en parole, musique, bruit ou silence avant la confirmation Whisper ; utiliser un environnement Python 3.13 CPU |
@@ -220,11 +220,9 @@ Sources officielles consultées : [PySceneDetect](https://www.scenedetect.com/do
 
 Pour Manim, utiliser de préférence un environnement Python 3.12 séparé plutôt que Python 3.14, car certaines dépendances peuvent ne pas encore fonctionner correctement avec Python 3.14.
 
-## 6. Remotion : point important
+## 6. HyperFrames dans Track Content
 
-Remotion est présent dans les idées du projet et peut être utilisé par un particulier gratuitement selon sa licence actuelle. Cependant, ce n’est pas un logiciel open source classique au sens strict : il utilise une licence spéciale avec des conditions différentes selon le type d’utilisateur.
-
-Si l’objectif est de rester strictement open source, privilégier Motion Canvas et Manim.
+HyperFrames produit les séquences HTML/CSS/GSAP et leurs aperçus. Les compositions du projet séparent les props, le markup, les styles et les animations; CapCut reste l’éditeur pour le montage final.
 
 ## 7. Règles du projet
 

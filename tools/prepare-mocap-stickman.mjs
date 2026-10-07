@@ -8,7 +8,7 @@ const projectRoot = path.resolve(fileURLToPath(new URL("../", import.meta.url)))
 const sourceDirectory = path.join(projectRoot, "work", "stickman-mocap-5s", "source");
 const asfPath = path.join(sourceDirectory, "90.asf");
 const amcPath = path.join(sourceDirectory, "90_17.amc");
-const outputPath = path.join(projectRoot, "remotion", "data", "stickman-mocap-5s.json");
+const outputPath = path.join(projectRoot, "app", "domain", "mocap-stickman-hyperframes", "data", "stickman-mocap-5s.json");
 
 const OUTPUT_FRAMES = 150;
 const SOURCE_START = 120;

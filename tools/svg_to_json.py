@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Convertit un SVG en arbre JSON (tag/attrs/children) sur stdout.
 
-Utilisé par tools/vectorize-render-job.mjs pour embarquer l'arbre du SVG
-optimisé dans le module Remotion du job (contrat SvgNode identique à celui
-du test validé du 2026-09-16).
+Utilisé par tools/vectorize-render-job.mjs pour convertir le SVG optimisé en
+arbre sérialisable que le générateur de composition HyperFrames place dans son
+markup HTML.
 
 Usage :
     python svg_to_json.py <input.svg>

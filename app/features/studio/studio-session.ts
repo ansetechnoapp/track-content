@@ -1,3 +1,5 @@
+import { TOOL_IDS, type ToolId } from "../../domain/tool-catalog.ts";
+
 export type StudioEnvironment =
   | "inbox"
   | "idea"
@@ -6,25 +8,7 @@ export type StudioEnvironment =
   | "atlas"
   | "tools";
 
-export type StudioTool =
-  | "speech"
-  | "captures"
-  | "voice"
-  | "audio"
-  | "capcut"
-  | "reuse"
-  | "comparison"
-  | "motion"
-  | "dynamic-text"
-  | "quiz-video"
-  | "frame-animation"
-  | "visual-variation"
-  | "compilation"
-  | "hyperframes"
-  | "vectorize"
-  | "scripts"
-  | "dossiers"
-  | "media";
+export type StudioTool = ToolId;
 
 export type StudioWorkspace = "content" | "tools";
 
@@ -62,26 +46,7 @@ const environments = new Set<StudioEnvironment>([
   "atlas",
   "tools",
 ]);
-const tools = new Set<StudioTool>([
-  "speech",
-  "captures",
-  "voice",
-  "audio",
-  "capcut",
-  "reuse",
-  "comparison",
-  "motion",
-  "dynamic-text",
-  "quiz-video",
-  "frame-animation",
-  "visual-variation",
-  "compilation",
-  "hyperframes",
-  "vectorize",
-  "scripts",
-  "dossiers",
-  "media",
-]);
+const tools = new Set<StudioTool>(TOOL_IDS);
 const views = new Set<StudioView>(["cockpit", "matrix", "validation"]);
 
 export const defaultStudioRoute: StudioRoute = {

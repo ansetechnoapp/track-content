@@ -34,8 +34,8 @@ test("Desktop package build declares the shared resource budget and requires an 
     /arbre recopié \(tools\)/,
   );
   assert.throws(
-    () => assertSafePackageOutputRoot(path.join(sourceRoot, "remotion", "package-output"), sourceRoot),
-    /arbre recopié \(remotion\)/,
+    () => assertSafePackageOutputRoot(path.join(sourceRoot, "app", "domain", "package-output"), sourceRoot),
+    /arbre recopié \(app\/domain\)/,
   );
   assert.throws(
     () => assertSafePackageOutputRoot(path.join(sourceRoot, "native", "track-content-desktop", "resources", "package-output"), sourceRoot),

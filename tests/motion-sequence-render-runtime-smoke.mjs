@@ -55,7 +55,7 @@ async function waitForRegisteredChild(schedulerRoot, parentPid, completion) {
       throw new Error(`Le runner a terminé avant d’inscrire un enfant au scheduler (code ${state.result.code}).${details ? `\n${details}` : ""}`);
     }
   }
-  throw new Error("Aucun PID enfant Remotion/FFmpeg n’a été inscrit au bail du scheduler en 120 secondes.");
+  throw new Error("Aucun PID enfant HyperFrames/FFmpeg n’a été inscrit au bail du scheduler en 120 secondes.");
 }
 
 function lastJsonWithFormat(output, format) {
@@ -69,12 +69,12 @@ test("Desktop runtime renders a small offline Motion WebM and verifies the insta
   assert.ok(runtimeDirectory, "Le test du paquet doit définir TRACK_CONTENT_DESKTOP_RUNTIME_DIR.");
   const ffprobePath = process.env.TRACK_CONTENT_DESKTOP_FFPROBE_PATH || path.join(runtimeDirectory, "ffprobe.exe");
   const ffmpegPath = process.env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || "";
-  const browserPath = process.env.TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH || path.join(runtimeDirectory, "hyperframes", "chrome", "chrome-headless-shell.exe");
+  const browserPath = process.env.HYPERFRAMES_BROWSER_PATH || path.join(runtimeDirectory, "hyperframes", "chrome", "chrome-headless-shell.exe");
   await Promise.all([access(ffprobePath), access(browserPath)]);
 
   const sandbox = await mkdtemp(path.join(os.tmpdir(), "track-motion-runtime-smoke-"));
-  const localAppData = path.join(sandbox, "LocalAppData");
-  const dataRoot = path.join(localAppData, "TrackContent", "Desktop");
+  const userProfile = path.join(sandbox, "UserProfile");
+  const dataRoot = path.join(userProfile, ".track-content", "TrackContent", "Desktop");
   const inputRoot = path.join(dataRoot, "agent-inputs");
   await mkdir(inputRoot, { recursive: true });
   const requestId = randomUUID();
@@ -116,11 +116,11 @@ test("Desktop runtime renders a small offline Motion WebM and verifies the insta
   await writeFile(requestPath, JSON.stringify(request), { flag: "wx" });
   const env = {
     ...process.env,
-    LOCALAPPDATA: localAppData,
+    USERPROFILE: userProfile,
     TRACK_AGENT_ARTIFACT_PROJECT_ID: PROJECT_ID,
     TRACK_CONTENT_DESKTOP_RUNTIME_DIR: runtimeDirectory,
-    TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH: browserPath,
-    TRACK_CONTENT_RESOURCE_SCHEDULER_DIR: path.join(sandbox, "resource-scheduler"),
+    HYPERFRAMES_BROWSER_PATH: browserPath,
+    TRACK_RESOURCE_SCHEDULER_DIR: path.join(sandbox, "resource-scheduler"),
   };
   if (ffprobePath) env.TRACK_CONTENT_DESKTOP_FFPROBE_PATH = ffprobePath;
   if (ffmpegPath) env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH = ffmpegPath;
@@ -138,7 +138,7 @@ test("Desktop runtime renders a small offline Motion WebM and verifies the insta
     assert.ok(preflight.capabilities.ffprobe);
 
     const renderTask = startProcess(process.execPath, [RUNNER, "--request", requestPath, "--preflight-request-sha256", preflight.request_sha256], env);
-    const schedulerChild = await waitForRegisteredChild(env.TRACK_CONTENT_RESOURCE_SCHEDULER_DIR, renderTask.child.pid, renderTask.completion);
+    const schedulerChild = await waitForRegisteredChild(env.TRACK_RESOURCE_SCHEDULER_DIR, renderTask.child.pid, renderTask.completion);
     assert.ok(schedulerChild.childPids.length >= 1, "Le scheduler doit enregistrer Chromium ou FFmpeg sous le bail partagé.");
     assert.ok(schedulerChild.lease.resources.locks.includes("heavy-render"));
     const renderProcess = await renderTask.completion;
@@ -171,15 +171,12 @@ test("Desktop runtime renders a small offline Motion WebM and verifies the insta
     assert.equal(probe.code, 0, `FFprobe a refusé la sortie : ${probe.stderr}`);
     const metadata = JSON.parse(probe.stdout);
     const video = metadata.streams.find((stream) => stream.codec_type === "video");
-    assert.equal(video.codec_name, "vp8");
+    assert.equal(video.codec_name, "vp9");
     assert.equal(video.width, 720);
     assert.equal(video.height, 1280);
     assert.equal(video.nb_read_frames, "90");
     assert.equal(video.avg_frame_rate, "30/1");
     assert.ok(Math.abs(Number(metadata.format.duration) - 3) <= 1 / 30);
-
-    const temporaryWork = path.join(dataRoot, "work", "motion-sequence", requestId);
-    await assert.rejects(stat(temporaryWork), { code: "ENOENT" }, "Le dossier de travail Remotion doit être nettoyé après le rendu.");
 
     const cancelRequestId = randomUUID();
     const cancelRequestPath = path.join(inputRoot, `motion-${cancelRequestId}.json`);
@@ -193,17 +190,15 @@ test("Desktop runtime renders a small offline Motion WebM and verifies the insta
     assert.equal(cancelPreflightProcess.code, 0, `Le précontrôle avant annulation a échoué : ${cancelPreflightProcess.stderr}`);
     const cancelPreflight = lastJsonWithFormat(cancelPreflightProcess.stdout, "track-content-motion-sequence-preflight-v1");
     const cancellationTask = startProcess(process.execPath, [RUNNER, "--request", cancelRequestPath, "--preflight-request-sha256", cancelPreflight.request_sha256], cancelEnv);
-    const cancellationChild = await waitForRegisteredChild(env.TRACK_CONTENT_RESOURCE_SCHEDULER_DIR, cancellationTask.child.pid, cancellationTask.completion);
+    const cancellationChild = await waitForRegisteredChild(env.TRACK_RESOURCE_SCHEDULER_DIR, cancellationTask.child.pid, cancellationTask.completion);
     assert.ok(cancellationChild.childPids.length >= 1);
     await writeFile(cancellationMarker, "cancel\n", { flag: "wx" });
     const cancelled = await cancellationTask.completion;
     assert.notEqual(cancelled.code, 0, "Une annulation demandée doit arrêter le rendu.");
     const projectHash = createHash("sha256").update(PROJECT_ID).digest("hex").slice(0, 24);
     const cancelledOutput = path.join(dataRoot, "artifacts", "motion-sequence-renders", projectHash, `render-${cancelRequestId}`);
-    const cancelledWork = path.join(dataRoot, "work", "motion-sequence", cancelRequestId);
     await assert.rejects(stat(cancelledOutput), { code: "ENOENT" }, "L’annulation doit supprimer les fichiers de sortie partiels.");
-    await assert.rejects(stat(cancelledWork), { code: "ENOENT" }, "L’annulation doit supprimer le dossier de travail.");
-    const remainingLeases = await readdir(path.join(env.TRACK_CONTENT_RESOURCE_SCHEDULER_DIR, "leases"));
+    const remainingLeases = await readdir(path.join(env.TRACK_RESOURCE_SCHEDULER_DIR, "leases"));
     assert.deepEqual(remainingLeases, [], "Le bail partagé doit être libéré après l’annulation.");
   } finally {
     await rm(sandbox, { recursive: true, force: true });

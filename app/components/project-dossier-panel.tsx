@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import styles from "./project-dossier-panel.module.css";
 
-type DossierSummary = { folderId: string; title: string; contentType?: string };
+type DossierSummary = { folderId: string; title: string; contentType?: string; projectId?: string; draftId?: string };
 type DossierFile = "Info.md" | "plan.md" | "Prompts.md" | "users.md";
 type PromptFile = { fileName: string; title: string; content: string; kind: "guide" | "scene" };
 type PromptStage = PromptFile & { prompts: PromptCard[] };
 type DossierResponse = { folderId: string; title: string; contentType?: string; files: Record<DossierFile, string>; promptFiles: PromptFile[]; usersSha256: string; error?: string };
 type PromptCard = { title: string; context: string; prompt: string };
 type PlanStep = { number: string; title: string; criterion: string; status: string };
-const PROJECT_DOSSIER_API = "http://127.0.0.1:8790/api/project-dossiers";
+const PROJECT_DOSSIER_API = "/api/project-dossiers";
 
 const FILES: Array<{ id: DossierFile; label: string }> = [
   { id: "plan.md", label: "Étapes" },

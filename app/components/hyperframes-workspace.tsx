@@ -1,8 +1,10 @@
 "use client";
 
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useEffect, useRef, useState } from "react";
 import { failureMessage } from "../features/production/failure-message";
-import { createToolRun } from "../domain/tools-workspace";
+import type { createToolRun } from "../domain/tools-workspace";
 import { readableErrorMessage } from "../domain/errors";
 import { useAppDispatch } from "../store/hooks";
 import { toolRunUpserted } from "../store/tools-slice";
@@ -40,6 +42,8 @@ function CommandCard({ label, command }: { label: string; command: string }) {
 }
 
 export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDraftId }: HyperFramesWorkspaceProps) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const [quality, setQuality] = useState<"preview" | "final">("preview");
   const [renderId, setRenderId] = useState("");
@@ -114,7 +118,7 @@ export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDr
       setError("Un projet Studio actif est nécessaire pour associer les résultats de cette démo.");
       return;
     }
-    const run = createToolRun("hyperframes", { projectId, draftId: linkedDraftId }, [], { quality, duration: 10, width: 1080, height: 1920 });
+    const run = createScopedToolRun("hyperframes", { projectId, draftId: linkedDraftId }, [], { quality, duration: 10, width: 1080, height: 1920 });
     runRef.current = run;
     dispatch(toolRunUpserted({ ...run, status: "running", proof: { phase: "Démarrage", progress: 0 }, updatedAt: new Date().toISOString() }));
     setError("");

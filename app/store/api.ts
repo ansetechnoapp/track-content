@@ -9,13 +9,16 @@ import type { RightsStatus, StudioPlan, StudioProjectSummary } from "../domain/s
 import type { TrackChannelResponse } from "../features/tracking/api-client";
 import type { ChannelAuditResponse } from "../features/insights/api-client";
 import type { ReferenceComparison } from "../features/niches/niche-api";
+import { parseToolArtifactListResponse, parseToolArtifactResponse } from "../domain/tools-workspace";
 import type { ToolArtifact } from "../domain/tools-workspace";
+import { parseAgentScriptCatalogResponse, parseAgentScriptRunResponse } from "../domain/agent-scripts";
 import type { AgentScriptCatalogResponse, AgentScriptRun } from "../domain/agent-scripts";
 import type { ContentProductionProject } from "../domain/content-production";
 import type { MediaOriginSummary, MediaProjectionRow } from "../domain/content-media";
 import type { DynamicTextDraft, DynamicTextTemplate } from "../domain/dynamic-text";
 import type { QuizVideoDraft, QuizVideoTemplate } from "../domain/quiz-video";
 import type { CompilationTemplate } from "../domain/compilation";
+import type { TemplateVideoDraft } from "../domain/motion-template-catalog";
 import type {
   AudacityCapcutApplyResult,
   AudacityHealth,
@@ -216,7 +219,7 @@ export const appApi = createApi({
     }),
     createEmptyCapcutProject: builder.mutation<EmptyCapcutProject, { title: string; requestId: string }>({
       query: (body) => ({
-        url: "http://127.0.0.1:8789/api/capcut/control/projects/create-empty",
+        url: "api/capcut/control/projects/create-empty",
         method: "POST",
         body: { ...body, launch: false },
         headers: { "Content-Type": "application/json" },
@@ -240,58 +243,58 @@ export const appApi = createApi({
       providesTags: (_result, _error, jobId) => [{ type: "ToolsArtifacts", id: `compilation:${jobId}` }],
     }),
     capcutVisualVariationProject: builder.query<VisualVariationProjectReport, { projectId: string; draftId: string; contentOrigin?: MediaOriginSummary; reusedMediaIds?: string[] }>({
-      query: ({ projectId, draftId }) => ({ url: `http://127.0.0.1:8789/api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}?projectId=${encodeURIComponent(projectId)}`, cache: "no-store" }),
+      query: ({ projectId, draftId }) => ({ url: `api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}?projectId=${encodeURIComponent(projectId)}`, cache: "no-store" }),
       transformResponse: (payload: { report: VisualVariationProjectReport }) => payload.report,
       providesTags: (_result, _error, arg) => [{ type: "CapCutProjects", id: `visual-variation:${arg.draftId}` }],
     }),
     visualVariationWatcher: builder.query<VisualVariationWatcher | null, string>({
-      query: (projectId) => ({ url: `http://127.0.0.1:8789/api/capcut/visual-variation/watchers/${encodeURIComponent(projectId)}`, cache: "no-store" }),
+      query: (projectId) => ({ url: `api/capcut/visual-variation/watchers/${encodeURIComponent(projectId)}`, cache: "no-store" }),
       transformResponse: (payload: { watcher?: VisualVariationWatcher | null }) => payload.watcher || null,
       providesTags: (_result, _error, projectId) => [{ type: "ToolsArtifacts", id: `visual-watcher:${projectId}` }],
     }),
     configureVisualVariationWatcher: builder.mutation<VisualVariationWatcher, VisualVariationWatcherRequest>({
-      query: (body) => ({ url: "http://127.0.0.1:8789/api/capcut/visual-variation/watchers", method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      query: (body) => ({ url: "api/capcut/visual-variation/watchers", method: "POST", body, headers: { "Content-Type": "application/json" } }),
       transformResponse: (payload: { watcher: VisualVariationWatcher }) => payload.watcher,
       invalidatesTags: (_result, _error, arg) => [{ type: "ToolsArtifacts", id: `visual-watcher:${arg.projectId}` }],
     }),
     acknowledgeVisualVariationWatcher: builder.mutation<VisualVariationWatcher, { projectId: string; draftId: string }>({
-      query: ({ projectId, draftId }) => ({ url: `http://127.0.0.1:8789/api/capcut/visual-variation/watchers/${encodeURIComponent(projectId)}`, method: "POST", body: { draftId }, headers: { "Content-Type": "application/json" } }),
+      query: ({ projectId, draftId }) => ({ url: `api/capcut/visual-variation/watchers/${encodeURIComponent(projectId)}`, method: "POST", body: { draftId }, headers: { "Content-Type": "application/json" } }),
       transformResponse: (payload: { watcher: VisualVariationWatcher }) => payload.watcher,
       invalidatesTags: (_result, _error, arg) => [{ type: "ToolsArtifacts", id: `visual-watcher:${arg.projectId}` }],
     }),
     applyVisualVariationMirror: builder.mutation<VisualVariationMirrorResult, VisualVariationMirrorRequest>({
-      query: ({ draftId, ...body }) => ({ url: `http://127.0.0.1:8789/api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}/mirror`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      query: ({ draftId, ...body }) => ({ url: `api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}/mirror`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
       transformResponse: (payload: { result: VisualVariationMirrorResult }) => payload.result,
       invalidatesTags: (_result, _error, arg) => [{ type: "CapCutProjects", id: `visual-variation:${arg.draftId}` }, { type: "ToolsArtifacts", id: `visual-watcher:${arg.projectId}` }],
     }),
     createVisualVariationRender: builder.mutation<VisualVariationRenderJob, VisualVariationRenderRequest>({
-      query: ({ draftId, ...body }) => ({ url: `http://127.0.0.1:8789/api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}/renders`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      query: ({ draftId, ...body }) => ({ url: `api/capcut/visual-variation/projects/${encodeURIComponent(draftId)}/renders`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
       transformResponse: (payload: { render: VisualVariationRenderJob }) => payload.render,
     }),
     visualVariationRender: builder.query<VisualVariationRenderJob, string>({
-      query: (renderId) => ({ url: `http://127.0.0.1:8789/api/capcut/visual-variation/renders/${encodeURIComponent(renderId)}`, cache: "no-store" }),
+      query: (renderId) => ({ url: `api/capcut/visual-variation/renders/${encodeURIComponent(renderId)}`, cache: "no-store" }),
       transformResponse: (payload: { render: VisualVariationRenderJob }) => payload.render,
       providesTags: (_result, _error, renderId) => [{ type: "ToolsArtifacts", id: `visual-render:${renderId}` }],
     }),
     createFrameAnimationSession: builder.mutation<FrameAnimationSession, FrameAnimationSessionRequest>({
-      query: (body) => ({ url: "http://127.0.0.1:8789/api/capcut/frame-animation/sessions", method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      query: (body) => ({ url: "api/capcut/frame-animation/sessions", method: "POST", body, headers: { "Content-Type": "application/json" } }),
       transformResponse: (payload: { session: FrameAnimationSession }) => payload.session,
     }),
     frameAnimationSession: builder.query<FrameAnimationSession, string>({
-      query: (sessionId) => ({ url: `http://127.0.0.1:8789/api/capcut/frame-animation/sessions/${encodeURIComponent(sessionId)}`, cache: "no-store" }),
+      query: (sessionId) => ({ url: `api/capcut/frame-animation/sessions/${encodeURIComponent(sessionId)}`, cache: "no-store" }),
       transformResponse: (payload: { session: FrameAnimationSession }) => payload.session,
     }),
     renderFrameAnimation: builder.mutation<FrameAnimationRenderJob, { sessionId: string } & FrameAnimationRenderSettings>({
-      query: ({ sessionId, ...body }) => ({ url: `http://127.0.0.1:8789/api/capcut/frame-animation/sessions/${encodeURIComponent(sessionId)}/renders`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      query: ({ sessionId, ...body }) => ({ url: `api/capcut/frame-animation/sessions/${encodeURIComponent(sessionId)}/renders`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
       transformResponse: (payload: { render: FrameAnimationRenderJob }) => payload.render,
     }),
     frameAnimationRender: builder.query<FrameAnimationRenderJob, string>({
-      query: (renderId) => ({ url: `http://127.0.0.1:8789/api/capcut/frame-animation/renders/${encodeURIComponent(renderId)}`, cache: "no-store" }),
+      query: (renderId) => ({ url: `api/capcut/frame-animation/renders/${encodeURIComponent(renderId)}`, cache: "no-store" }),
       transformResponse: (payload: { render: FrameAnimationRenderJob }) => payload.render,
       providesTags: (_result, _error, renderId) => [{ type: "ToolsArtifacts", id: `frame-animation:${renderId}` }],
     }),
     insertFrameAnimation: builder.mutation<FrameAnimationInsertionResult, { renderId: string; outputTitle: string; insertAt?: number; replaceLinkedDraftId?: string }>({
-      query: ({ renderId, ...body }) => ({ url: `http://127.0.0.1:8789/api/capcut/frame-animation/renders/${encodeURIComponent(renderId)}/insert`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
+      query: ({ renderId, ...body }) => ({ url: `api/capcut/frame-animation/renders/${encodeURIComponent(renderId)}/insert`, method: "POST", body, headers: { "Content-Type": "application/json" } }),
       transformResponse: (payload: { result: FrameAnimationInsertionResult }) => payload.result,
       invalidatesTags: [{ type: "CapCutProjects", id: "LIST" }],
     }),
@@ -308,12 +311,7 @@ export const appApi = createApi({
         url: "api/tools/artifacts?projectId=" + encodeURIComponent(projectId),
         cache: "no-store",
       }),
-      transformResponse: (payload: { artifacts?: unknown }) => {
-        if (!Array.isArray(payload?.artifacts)) {
-          throw new Error("Le registre local des résultats a renvoyé un format inattendu.");
-        }
-        return payload.artifacts as ToolArtifact[];
-      },
+      transformResponse: parseToolArtifactListResponse,
       providesTags: (result, _error, arg) => result
         ? [
             ...result.map((artifact) => ({ type: "ToolsArtifacts" as const, id: artifact.artifactId })),
@@ -326,10 +324,7 @@ export const appApi = createApi({
         url: "api/agent-scripts?projectId=" + encodeURIComponent(projectId),
         cache: "no-store",
       }),
-      transformResponse: (payload: Partial<AgentScriptCatalogResponse>) => ({
-        scripts: Array.isArray(payload.scripts) ? payload.scripts : [],
-        runs: Array.isArray(payload.runs) ? payload.runs : [],
-      }),
+      transformResponse: parseAgentScriptCatalogResponse,
       providesTags: (_result, _error, arg) => [{ type: "AgentScripts", id: "LIST:" + arg.projectId }],
     }),
     startAgentScript: builder.mutation<AgentScriptRun, {
@@ -344,7 +339,7 @@ export const appApi = createApi({
         body,
         headers: { "Content-Type": "application/json" },
       }),
-      transformResponse: (payload: { run: AgentScriptRun }) => payload.run,
+      transformResponse: parseAgentScriptRunResponse,
       invalidatesTags: (_result, _error, arg) => [{ type: "AgentScripts", id: "LIST:" + arg.projectId }],
     }),
     cancelAgentScript: builder.mutation<AgentScriptRun, { projectId: string; runId: string }>({
@@ -353,7 +348,7 @@ export const appApi = createApi({
         method: "POST",
         headers: { "Content-Type": "application/json" },
       }),
-      transformResponse: (payload: { run: AgentScriptRun }) => payload.run,
+      transformResponse: parseAgentScriptRunResponse,
       invalidatesTags: (_result, _error, arg) => [{ type: "AgentScripts", id: "LIST:" + arg.projectId }],
     }),
     createToolsArtifact: builder.mutation<ToolArtifact, {
@@ -373,31 +368,30 @@ export const appApi = createApi({
         body,
         headers: { "Content-Type": "application/json" },
       }),
-      transformResponse: (payload: { artifact: ToolArtifact }) => payload.artifact,
+      transformResponse: parseToolArtifactResponse,
       invalidatesTags: (_result, _error, arg) => [{ type: "ToolsArtifacts", id: "LIST:" + arg.projectId }],
     }),
-    renderDynamicText: builder.mutation<{
-      renderId: string;
-      fileName: string;
-      size: number;
-      width: number;
-      height: number;
-      quality: "preview" | "final";
-      durationSeconds: number;
-      downloadUrl: string;
-      previewUrl: string;
-      requestId: string;
-    }, { projectId: string; quality: "preview" | "final"; draft: DynamicTextDraft; template: DynamicTextTemplate }>({
+    renderDynamicText: builder.mutation<HyperFramesRender, { projectId: string; quality: "preview" | "final"; draft: DynamicTextDraft; template: DynamicTextTemplate }>({
       query: (body) => ({
-        url: "api/dynamic-text/render",
+        url: "api/hyperframes/dynamic-text/render",
         method: "POST",
         body,
         headers: { "Content-Type": "application/json" },
       }),
+      transformResponse: (payload: { render: HyperFramesRender }) => payload.render,
     }),
     createHyperFramesRender: builder.mutation<HyperFramesRender, { projectId: string; quality: "preview" | "final" }>({
       query: (body) => ({
         url: "api/hyperframes/render",
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+      transformResponse: (payload: { render: HyperFramesRender }) => payload.render,
+    }),
+    createHyperFramesMotionRender: builder.mutation<HyperFramesRender, { projectId: string; quality: "preview" | "final"; draft: TemplateVideoDraft }>({
+      query: (body) => ({
+        url: "api/hyperframes/motion-template/render",
         method: "POST",
         body,
         headers: { "Content-Type": "application/json" },
@@ -462,24 +456,14 @@ export const appApi = createApi({
         headers: { "Content-Type": "application/json" },
       }),
     }),
-    renderQuizVideo: builder.mutation<{
-      renderId: string;
-      fileName: string;
-      size: number;
-      width: number;
-      height: number;
-      quality: "preview" | "final";
-      durationSeconds: number;
-      downloadUrl: string;
-      previewUrl: string;
-      requestId: string;
-    }, { projectId: string; quality: "preview" | "final"; draft: QuizVideoDraft; template: QuizVideoTemplate }>({
+    renderQuizVideo: builder.mutation<HyperFramesRender, { projectId: string; quality: "preview" | "final"; draft: QuizVideoDraft; template: QuizVideoTemplate }>({
       query: (body) => ({
-        url: "api/quiz-video/render",
+        url: "api/hyperframes/quiz-video/render",
         method: "POST",
         body,
         headers: { "Content-Type": "application/json" },
       }),
+      transformResponse: (payload: { render: HyperFramesRender }) => payload.render,
     }),
     toolsHealth: builder.query<ToolsHealth, void>({
       query: () => ({ url: "api/tools/health", cache: "no-store" }),
@@ -520,21 +504,21 @@ export const appApi = createApi({
     }),
     capcutExportPreflight: builder.query<CapCutExportPreflight, { draftId: string; resolution: CapCutExportResolution; quality: CapCutExportQuality; mode: CapCutExportMode }>({
       query: ({ draftId, resolution, quality, mode }) => ({
-        url: `http://127.0.0.1:8789/api/capcut/export/projects/${encodeURIComponent(draftId)}/preflight?resolution=${encodeURIComponent(resolution)}&quality=${encodeURIComponent(quality)}&mode=${encodeURIComponent(mode)}`,
+        url: `api/capcut/export/projects/${encodeURIComponent(draftId)}/preflight?resolution=${encodeURIComponent(resolution)}&quality=${encodeURIComponent(quality)}&mode=${encodeURIComponent(mode)}`,
         cache: "no-store",
       }),
       transformResponse: (payload: { preflight: CapCutExportPreflight }) => payload.preflight,
     }),
     capcutExportLatest: builder.query<CapCutExportJob | null, { draftId: string; resolution: CapCutExportResolution; quality: CapCutExportQuality; mode: CapCutExportMode }>({
       query: ({ draftId, resolution, quality, mode }) => ({
-        url: `http://127.0.0.1:8789/api/capcut/export/projects/${encodeURIComponent(draftId)}/jobs/latest?resolution=${encodeURIComponent(resolution)}&quality=${encodeURIComponent(quality)}&mode=${encodeURIComponent(mode)}`,
+        url: `api/capcut/export/projects/${encodeURIComponent(draftId)}/jobs/latest?resolution=${encodeURIComponent(resolution)}&quality=${encodeURIComponent(quality)}&mode=${encodeURIComponent(mode)}`,
         cache: "no-store",
       }),
       transformResponse: (payload: { job: CapCutExportJob | null }) => payload.job || null,
     }),
     startCapcutExport: builder.mutation<CapCutExportJob, { draftId: string; resolution: CapCutExportResolution; quality: CapCutExportQuality; mode: CapCutExportMode; rightsConfirmed: boolean }>({
       query: ({ draftId, ...body }) => ({
-        url: `http://127.0.0.1:8789/api/capcut/export/projects/${encodeURIComponent(draftId)}/jobs`,
+        url: `api/capcut/export/projects/${encodeURIComponent(draftId)}/jobs`,
         method: "POST",
         body,
         headers: { "Content-Type": "application/json" },
@@ -543,14 +527,14 @@ export const appApi = createApi({
     }),
     capcutExportJob: builder.query<CapCutExportJob, string>({
       query: (jobId) => ({
-        url: `http://127.0.0.1:8789/api/capcut/export/jobs/${encodeURIComponent(jobId)}`,
+        url: `api/capcut/export/jobs/${encodeURIComponent(jobId)}`,
         cache: "no-store",
       }),
       transformResponse: (payload: { job: CapCutExportJob }) => payload.job,
     }),
     cancelCapcutExport: builder.mutation<CapCutExportJob, string>({
       query: (jobId) => ({
-        url: `http://127.0.0.1:8789/api/capcut/export/jobs/${encodeURIComponent(jobId)}`,
+        url: `api/capcut/export/jobs/${encodeURIComponent(jobId)}`,
         method: "DELETE",
       }),
       transformResponse: (payload: { job: CapCutExportJob }) => payload.job,
@@ -655,6 +639,7 @@ export const {
   useCreateCompilationJobMutation,
   useCompilationJobQuery,
   useCreateHyperFramesRenderMutation,
+  useCreateHyperFramesMotionRenderMutation,
   useHyperFramesRenderQuery,
   useCapcutVisualVariationProjectQuery,
   useLazyCapcutVisualVariationProjectQuery,

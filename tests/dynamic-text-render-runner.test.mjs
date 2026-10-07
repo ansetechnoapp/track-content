@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { makePreflight, normalizeRequest, outputEstimate } from "../tools/dynamic-text-render-runner.mjs";
-import { resolveRemotionBrowserOptions } from "../tools/remotion-runtime.mjs";
+import { resolveRuntime } from "../tools/hyperframes-native-runner.mjs";
 
 function request() {
   return {
@@ -70,14 +70,12 @@ test("le budget disque reste une estimation conservatrice par qualité et durée
   assert.ok(outputEstimate("final", 30) > outputEstimate("preview", 30));
 });
 
-test("le renderer natif utilise Chromium embarqué et échoue fermé si son chemin manque", () => {
-  const browserExecutable = "C:\\Track Content Desktop\\runtime\\hyperframes\\chrome\\chrome-headless-shell.exe";
-  assert.deepEqual(resolveRemotionBrowserOptions({ TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH: browserExecutable }), {
-    browserExecutable,
-    chromeMode: "headless-shell",
-  });
-  assert.throws(() => resolveRemotionBrowserOptions({ TRACK_CONTENT_DESKTOP_RUNTIME_DIR: "C:\\Track Content Desktop\\runtime" }), /Runtime Desktop incomplet.*absent/);
-  assert.deepEqual(resolveRemotionBrowserOptions({}), {});
+test("le renderer Desktop résout le runtime HyperFrames embarqué", async () => {
+  const runtime = resolveRuntime();
+  const manifest = JSON.parse(await readFile(runtime.enginePackage, "utf8"));
+  assert.equal(manifest.version, "0.8.41");
+  assert.match(runtime.engineEntry, /hyperframes[\\/]bin[\\/]hyperframes\.mjs$/i);
+  assert.match(runtime.browser, /chrome-headless-shell\.exe$/i);
 });
 
 test("le vrai précontrôle vérifie le runtime sans créer le dossier du rendu", async () => {
@@ -86,7 +84,7 @@ test("le vrai précontrôle vérifie le runtime sans créer le dossier du rendu"
     const receipt = await makePreflight(request(), dataRoot);
     assert.equal(receipt.ready, true);
     assert.equal(receipt.format, "track-content-dynamic-text-preflight-v1");
-    assert.equal(receipt.capabilities.packages["@remotion/renderer"], "4.0.524");
+    assert.equal(receipt.capabilities.packages.hyperframes, "0.8.41");
     await assert.rejects(stat(receipt.outputDir), { code: "ENOENT" });
   } finally {
     await rm(dataRoot, { recursive: true, force: true });

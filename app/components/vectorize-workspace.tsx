@@ -1,9 +1,11 @@
 "use client";
 
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { failureMessage } from "../features/production/failure-message";
 import { readableErrorMessage } from "../domain/errors";
-import { createToolRun } from "../domain/tools-workspace";
+import type { createToolRun } from "../domain/tools-workspace";
 import { useAppDispatch } from "../store/hooks";
 import { toolRunUpserted } from "../store/tools-slice";
 import {
@@ -40,6 +42,8 @@ type VectorizeWorkspaceProps = {
 };
 
 export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraftId = "" }: VectorizeWorkspaceProps) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const [createSourceFromCapcut, createSourceState] = useCreateVectorizeSourceFromCapcutMutation();
   const [createJob, { isLoading: creating }] = useCreateVectorizeJobMutation();
@@ -114,7 +118,7 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
     setNotice("Vectorisation lancée. Sur cette machine, compte 30 à 60 s avec animation.");
     let operation: ReturnType<typeof createToolRun> | null = null;
     try {
-      operation = createToolRun("vectorize", { projectId, draftId: linkedDraftId }, [], { profile });
+      operation = createScopedToolRun("vectorize", { projectId, draftId: linkedDraftId }, [], { profile });
       runRef.current = operation;
       dispatch(toolRunUpserted({ ...operation, status: "running", proof: { phase: "Démarrage", progress: 0 }, updatedAt: new Date().toISOString() }));
       const created = await createJob({ projectId, sourceId: sourceInfo.sourceId, profile, animate: true, prompt: prompt.trim().slice(0, 600) }).unwrap();
@@ -128,7 +132,7 @@ export default function VectorizeWorkspace({ projectId, projectTitle, linkedDraf
     } finally {
       jobStartInFlight.current = false;
     }
-  }, [busy, createJob, currentContextKey, dispatch, linkedDraftId, profile, projectId, prompt, sourceInfo, sourceMatchesContext]);
+  }, [busy, createJob, createScopedToolRun, currentContextKey, dispatch, linkedDraftId, profile, projectId, prompt, sourceInfo, sourceMatchesContext]);
 
   const exportToCapcut = useCallback(async () => {
     if (!currentJob || !linkedDraftId || currentJob.status !== "completed" || exportState.status === "busy") return;

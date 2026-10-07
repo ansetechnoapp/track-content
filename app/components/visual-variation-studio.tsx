@@ -1,10 +1,12 @@
 "use client";
 
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CapCutDraftLink } from "../domain/content-production";
 import type { MediaOriginSummary } from "../domain/content-media";
 import { readableErrorMessage } from "../domain/errors";
-import { createToolRun } from "../domain/tools-workspace";
+import type { createToolRun } from "../domain/tools-workspace";
 import { failureMessage } from "../features/production/failure-message";
 import { useAppDispatch } from "../store/hooks";
 import { toolRunUpserted } from "../store/tools-slice";
@@ -73,6 +75,8 @@ function renderStatusLabel(render: VisualVariationRenderJob | undefined) {
 export default function VisualVariationStudio({
   studioProjectId, studioProjectTitle, linkedDrafts = [], studioComparisonDraftId = "", initialCapcutDraftId = "", lockedDraftId = "", classification, reusedMediaIds = [], onReplaceCapcutDraft,
 }: Props) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const linkedDraftId = linkedDrafts[0]?.draftId || studioComparisonDraftId;
   const activeDraftId = lockedDraftId || initialCapcutDraftId || linkedDraftId;
@@ -212,7 +216,7 @@ export default function VisualVariationStudio({
   async function mirror(desiredHorizontal: boolean) {
     if (!activeDraftId || !effectiveMediaIds.length) { setError("Aucun média vidéo sélectionné pour le miroir."); return; }
     setError(""); setNotice(desiredHorizontal ? "Préparation de la copie miroir…" : "Préparation de la copie sans miroir…");
-    const operation = createToolRun("visual-variation", { projectId: studioProjectId, draftId: activeDraftId }, effectiveMediaIds, { action: desiredHorizontal ? "mirror-horizontal" : "remove-horizontal-mirror", classification });
+    const operation = createScopedToolRun("visual-variation", { projectId: studioProjectId, draftId: activeDraftId }, effectiveMediaIds, { action: desiredHorizontal ? "mirror-horizontal" : "remove-horizontal-mirror", classification });
     dispatch(toolRunUpserted(runPatch(operation, "running", { phase: "preflight", mediaCount: effectiveMediaIds.length })));
     try {
       const result = await applyMirror({ projectId: studioProjectId, draftId: activeDraftId, title: studioProjectTitle, contentOrigin: classification, reusedMediaIds: effectiveMediaIds, desiredHorizontal }).unwrap();
@@ -241,7 +245,7 @@ export default function VisualVariationStudio({
     setError(""); setNotice("Rendu de la variante MP4 en cours…");
     setRenderId("");
     setRenderContextKey(currentRenderContextKey);
-    const operation = createToolRun("visual-variation", { projectId: studioProjectId, draftId: activeDraftId }, effectiveMediaIds, { action: "render-video-variation", recipeId, classification });
+    const operation = createScopedToolRun("visual-variation", { projectId: studioProjectId, draftId: activeDraftId }, effectiveMediaIds, { action: "render-video-variation", recipeId, classification });
     renderOperation.current = operation;
     dispatch(toolRunUpserted(runPatch(operation, "running", { phase: "preflight", mediaCount: effectiveMediaIds.length })));
     try {

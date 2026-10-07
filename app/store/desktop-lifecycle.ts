@@ -1,8 +1,9 @@
 import type { LocalPersistenceRecord } from "./local-persistence-slice.ts";
 
-const RECOGNIZED_TOOL_RUN_STATUSES = new Set(["queued", "running", "completed", "failed", "cancelled"]);
+const RECOGNIZED_TOOL_RUN_STATUSES = new Set(["queued", "running", "completed", "failed", "cancelled", "interrupted"]);
 
 export interface DesktopLifecycleToolsGateInput {
+  workspaceOwnerMatches?: boolean;
   toolsHydrated: boolean;
   toolsPersistence: LocalPersistenceRecord | null;
   activeRunCount: number;
@@ -19,6 +20,13 @@ export function desktopLifecycleToolsBlock(
   input: DesktopLifecycleToolsGateInput,
 ): DesktopLifecycleToolsBlock | null {
   const { toolsHydrated, toolsPersistence, activeRunCount } = input;
+
+  if (input.workspaceOwnerMatches === false) {
+    return {
+      pendingCount: Math.max(1, activeRunCount),
+      notice: "L’identité du workspace ne correspond pas à la session /tools. Aucune sauvegarde n’a été lancée; attends la vérification du propriétaire puis réessaie.",
+    };
+  }
 
   if (toolsPersistence?.operation === "read" && toolsPersistence.status === "failed") {
     return {

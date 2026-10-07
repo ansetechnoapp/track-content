@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { Readable } from "node:stream";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import test from "node:test";
-import { agentScriptNeedsHumanApproval, preferCachedRun } from "../tools/agent-script-runner.mjs";
+import { agentScriptNeedsHumanApproval, handleAgentScripts, preferCachedRun } from "../tools/agent-script-runner.mjs";
 import { getAgentScript, resolveAgentCommand } from "../tools/agent-script-registry.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -13,13 +14,14 @@ async function source(file) {
 }
 
 test("the agent script registry declares tasks, workflows, templates and utilities", async () => {
-  const [registry, runner, manager, domain, component, shell, packageJson] = await Promise.all([
+  const [registry, runner, manager, domain, component, shellModules, shellConfiguration, packageJson] = await Promise.all([
     source("tools/agent-script-registry.mjs"),
     source("tools/agent-script-runner.mjs"),
     source("tools/agent-script-manager.mjs"),
     source("app/domain/agent-scripts.ts"),
     source("app/components/agent-script-manager.tsx"),
-    source("app/components/unified-studio-shell.tsx"),
+    source("app/components/studio-shell-modules.tsx"),
+    source("app/components/studio-shell-configuration.tsx"),
     source("package.json"),
   ]);
   assert.match(registry, /export const AGENT_SCRIPTS/);
@@ -36,8 +38,8 @@ test("the agent script registry declares tasks, workflows, templates and utiliti
   assert.match(component, /useAgentScriptsQuery/);
   assert.match(component, /Prévisualiser sans exécuter/);
   assert.match(component, /Lancer le script/);
-  assert.match(shell, /AgentScriptManager/);
-  assert.match(shell, /key: "scripts"/);
+  assert.match(shellModules, /AgentScriptManager/);
+  assert.match(shellConfiguration, /scripts:\s*\{\s*label:/);
   assert.match(packageJson, /"agent:scripts": "node tools\/agent-script-manager\.mjs"/);
   assert.match(packageJson, /"video:quiz-preflight": "node tools\/quiz-video-desktop-render-runner\.mjs --preflight-only"/);
 });
@@ -89,6 +91,28 @@ test("the server rejects direct browser access to the agent script runtime", asy
   assert.match(runner, /x-track-owner/);
 });
 
+test("the local agent script API separates missing owner, invalid JSON and oversized bodies", async () => {
+  async function invoke({ owner = "owner-a", body = "{}" } = {}) {
+    const request = Readable.from([Buffer.from(body)]);
+    request.method = "POST";
+    request.url = "/api/agent-scripts?projectId=project-a";
+    request.headers = { "x-track-internal": "agent-scripts-v1", ...(owner ? { "x-track-owner": owner } : {}) };
+    const response = {
+      status: 0,
+      body: "",
+      writeHead(status) { this.status = status; },
+      end(bodyText) { this.body = bodyText || ""; },
+    };
+    await handleAgentScripts(request, response);
+    return { status: response.status, body: JSON.parse(response.body) };
+  }
+
+  assert.equal((await invoke({ owner: "" })).status, 401);
+  assert.equal((await invoke({ body: "{" })).status, 400);
+  assert.equal((await invoke({ body: " ".repeat(512 * 1024 + 1) })).status, 413);
+  assert.match((await invoke({ body: "{" })).body.error, /JSON valide/);
+});
+
 test("Quiz video has a read-only preflight and an approved, resource-locked render action", () => {
   const preflight = getAgentScript("quiz-video.preflight");
   assert.ok(preflight);
@@ -115,7 +139,9 @@ test("Quiz video has a read-only preflight and an approved, resource-locked rend
     draftJson: JSON.stringify({ schemaVersion: 1, projectId: "project-1" }),
   };
   const command = resolveAgentCommand(script, inputs);
-  assert.equal(command.args[0], "tools/quiz-video-desktop-render-runner.mjs");
+  const runnerIndex = command.args.indexOf("tools/quiz-video-desktop-render-runner.mjs");
+  assert.ok(runnerIndex > 0, "the TypeScript runtime flag must precede the quiz runner");
+  assert.equal(command.args[runnerIndex - 1], "--experimental-strip-types");
   assert.equal(command.args.at(-1), inputs.draftJson);
 });
 
@@ -138,7 +164,7 @@ test("HyperFrames has a closed preflight and a Desktop-approved bundled render",
   assert.match(runner, /agent-progress/u);
 });
 
-test("Motion WebM render forwards Desktop cancellation into the leased runner", async () => {
+test("Motion WebM runner observes Desktop cancellation and requests HyperFrames cleanup", async () => {
   const preflight = getAgentScript("video.motion-sequence-preflight");
   const render = getAgentScript("video.motion-sequence-render");
   assert.ok(preflight && render);
@@ -160,7 +186,9 @@ test("Motion WebM render forwards Desktop cancellation into the leased runner", 
   const runner = await source("tools/motion-sequence-desktop-runner.mjs");
   const manager = await source("tools/agent-script-runner.mjs");
   assert.match(runner, /TRACK_AGENT_CANCEL_FILE/u);
-  assert.match(runner, /cancelSignal:\s*cancellation\.registerRenderCancellation/u);
+  assert.match(runner, /registerRenderCancellation\(cancel\)/u);
+  assert.match(runner, /cancellation\.assertNotCancelled\(\)/u);
+  assert.match(runner, /cleanupHyperFramesRender\(hyperFramesJobId, "desktop-motion-sequence"\)/u);
   assert.match(manager, /TRACK_AGENT_CANCEL_FILE:\s*childCancelMarker/u);
 });
 

@@ -1,5 +1,7 @@
 # Contrat d’intégration du rendu WebM Motion
 
+> **Archive historique, remplacée le 7 octobre 2026.** Ce document décrit l’ancien runner Remotion et ses contrats de paquet; ne pas suivre les noms de variables ou les étapes de rendu ci-dessous. Les compositions Motion sont maintenant rendues par HyperFrames. Pour l’architecture active, consulter [le guide de production vidéo](../../../tools/video-production/README.md), `tools/motion-sequence-desktop-runner.mjs` et `tools/hyperframes-render-service.mjs`.
+
 Le runner fournit le moteur d’export des 53 séquences historiques; la GUI native garde la création de demande, l’approbation et l’enregistrement SQLite du reçu.
 
 ## Commandes enregistrées

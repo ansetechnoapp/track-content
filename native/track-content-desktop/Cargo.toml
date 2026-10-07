@@ -29,6 +29,9 @@ wry = { version = "=0.57.0", default-features = false, features = ["os-webview"]
 portable-pty = "=0.9.0"
 vt100 = "=0.16.2"
 
+[dev-dependencies]
+jsonschema = { version = "=0.58.6", default-features = false }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

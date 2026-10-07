@@ -93,6 +93,7 @@ async function main() {
   const activeProjectId = String(process.env.TRACK_AGENT_ARTIFACT_PROJECT_ID || "").trim();
   if (!runnerOwner || !activeProjectId) throw new Error("Contexte utilisateur/projet absent; lancez l’audition depuis le gestionnaire de scripts du projet.");
   const owner = await resolveArtifactOwner(activeProjectId);
+  if (owner.trim() !== runnerOwner) throw new Error("Le propriétaire du gestionnaire de scripts ne correspond pas à la session Desktop; aucune audition ne sera générée.");
 
   const manifestPath = path.resolve(ROOT, manifestInput);
   const relativeManifest = path.relative(ROOT, manifestPath);
@@ -154,7 +155,7 @@ async function main() {
     for (const voice of selectedVoices) {
       const ttsResponse = await fetch(`${SPEECH_SERVER}/api/speech/tts`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Track-Owner": owner },
         body: JSON.stringify({ text: sample.text, voice, language: "fr", settings: PROFILES[profile], purpose: "voice-audition" }),
       });
       const generated = await requiredJson(ttsResponse, `Synthèse ${sample.id}/${voice} impossible`);
@@ -171,7 +172,9 @@ async function main() {
         throw new Error(`L’audit d’audition ${sample.id}/${voice} ne correspond pas au texte envoyé.`);
       }
 
-      const audioResponse = await fetch(new URL(generated.audioUrl, SPEECH_SERVER));
+      const audioResponse = await fetch(new URL(generated.audioUrl, SPEECH_SERVER), {
+        headers: { "X-Track-Owner": owner },
+      });
       if (!audioResponse.ok) throw new Error(`Fichier audio introuvable pour ${sample.id}/${voice} (HTTP ${audioResponse.status}).`);
       const audioBytes = Buffer.from(await audioResponse.arrayBuffer());
       if (audioBytes.byteLength !== generated.audioAudit.byteCount) throw new Error(`Taille audio incohérente pour ${sample.id}/${voice}.`);

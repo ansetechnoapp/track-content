@@ -134,7 +134,7 @@ export function drawHouseVideoFrame(
   context.restore();
 }
 
-function drawHouseExportFrame(
+export function drawHouseExportFrame(
   context: CanvasRenderingContext2D,
   width: number,
   height: number,

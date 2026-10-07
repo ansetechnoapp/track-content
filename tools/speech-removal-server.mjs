@@ -70,6 +70,7 @@ import {
   stopAudacityWatcherLoop,
 } from "./audacity-pipeline-service.mjs";
 import { applyAudacityRunToCapcut } from "./audacity-capcut-apply.mjs";
+import { bindSpeechJobOwner, speechJobBelongsTo } from "./speech-job-ownership.mjs";
 
 const PORT = Number.parseInt(process.env.TRACK_SPEECH_PORT || "8789", 10);
 const MAX_INPUT_BYTES = 250 * 1024 * 1024;
@@ -598,6 +599,18 @@ function ttsJobDirectory(jobId) {
   return path.join(TTS_ROOT, jobId);
 }
 
+function requireSpeechOwner(request) {
+  const owner = String(request.headers.get("x-track-owner") || "").trim();
+  if (!owner) throw new HttpError("Utilisateur requis pour accéder aux résultats vocaux.", 401);
+  return owner;
+}
+
+async function requireOwnedSpeechJob(directory, owner) {
+  if (!await speechJobBelongsTo(directory, owner)) {
+    throw new HttpError("Résultat vocal introuvable.", 404);
+  }
+}
+
 function ttsLanguage(value) {
   const key = String(value || "auto");
   if (key !== "auto" && !TTS_LANGUAGE_KEYS.has(key)) throw new HttpError("Langue invalide : choisissez une langue proposée.", 400);
@@ -697,6 +710,7 @@ function voiceHum(value, source) {
 }
 
 async function polishVoice(request) {
+  const owner = requireSpeechOwner(request);
   const formData = await request.formData();
   const uploaded = formData.get("audio");
   validateUploadedAudio(uploaded);
@@ -716,6 +730,7 @@ async function polishVoice(request) {
 
   try {
     await mkdir(jobDirectory, { recursive: true });
+    await bindSpeechJobOwner(jobDirectory, owner);
     await pipeline(Readable.fromWeb(uploaded.stream()), createWriteStream(inputPath));
     const report = await polishVoiceFile({ inputPath, outputPath, source, pace, hum, declip, force: true });
     const publicReport = { ...report, input: String(uploaded.name || "audio"), output: "voice-propre.wav", ffmpeg: "FFmpeg local" };
@@ -723,10 +738,11 @@ async function polishVoice(request) {
     let sync = null;
     let syncSkipped = null;
     if (source === "generated" && pace === "normal" && TTS_JOB_ID_PATTERN.test(ttsJobId)) {
-      const sourceAudioPath = path.join(ttsJobDirectory(ttsJobId), "narration.mp3");
-      const sourceCuePath = path.join(ttsJobDirectory(ttsJobId), "word-cues.json");
-      if (!existsSync(sourceAudioPath) || !existsSync(sourceCuePath)) {
-        syncSkipped = { reason: "source introuvable", message: "La narration générée d’origine n’est plus sur le disque ; les timecodes mot par mot n’ont pas pu être conservés." };
+      const sourceDirectory = ttsJobDirectory(ttsJobId);
+      const sourceAudioPath = path.join(sourceDirectory, "narration.mp3");
+      const sourceCuePath = path.join(sourceDirectory, "word-cues.json");
+      if (!await speechJobBelongsTo(sourceDirectory, owner) || !existsSync(sourceAudioPath) || !existsSync(sourceCuePath)) {
+        syncSkipped = { reason: "source introuvable", message: "La narration source est absente ou inaccessible pour ce compte ; les timecodes mot par mot n’ont pas pu être conservés." };
       } else {
         const [uploadedHash, generatedHash] = await Promise.all([hashFile(inputPath), hashFile(sourceAudioPath)]);
         if (uploadedHash !== generatedHash) {
@@ -796,6 +812,7 @@ function ttsHealth() {
 }
 
 async function generateTts(request) {
+  const owner = requireSpeechOwner(request);
   let payload;
   try {
     payload = await request.json();
@@ -823,6 +840,7 @@ async function generateTts(request) {
   const subtitlePath = path.join(jobDirectory, "narration-mot-par-mot.srt");
   try {
     await mkdir(jobDirectory, { recursive: true });
+    await bindSpeechJobOwner(jobDirectory, owner);
     await writeFile(textPath, text, "utf8");
     const wordSyncScript = path.join(process.cwd(), "tools", "edge-tts-word-sync.py");
     if (!existsSync(wordSyncScript)) throw new Error("Le module local de synchronisation mot par mot est introuvable.");
@@ -3542,13 +3560,16 @@ async function serveProjectFile(projectId, request) {
 }
 
 async function capcutVoiceSyncAction(request, draftId, action) {
+  const owner = requireSpeechOwner(request);
   let payload;
   try { payload = await request.json(); } catch { throw new HttpError("La requête de synchronisation CapCut est invalide.", 400); }
   const title = String(payload?.title || "");
   const voiceJobId = String(payload?.voiceJobId || "");
   if (!VOICE_JOB_ID_PATTERN.test(voiceJobId)) throw new HttpError("Le traitement vocal est introuvable.", 400);
-  const audioPath = path.join(voiceJobDirectory(voiceJobId), "voice-propre.wav");
-  const cuePath = path.join(voiceJobDirectory(voiceJobId), "word-cues.json");
+  const voiceDirectory = voiceJobDirectory(voiceJobId);
+  await requireOwnedSpeechJob(voiceDirectory, owner);
+  const audioPath = path.join(voiceDirectory, "voice-propre.wav");
+  const cuePath = path.join(voiceDirectory, "word-cues.json");
   let audioDurationSeconds;
   try {
     audioDurationSeconds = (await buildTtsAudioAudit(audioPath)).durationSeconds;
@@ -3799,6 +3820,7 @@ async function serveCapcutExportFile(jobId, request) {
 
 async function serveVoicePolishJob(jobId, kind, request) {
   const directory = voiceJobDirectory(jobId);
+  await requireOwnedSpeechJob(directory, requireSpeechOwner(request));
   if (kind === "report") {
     if (request.method !== "GET") return new Response(null, { status: 405 });
     try {
@@ -3840,6 +3862,7 @@ async function serveVoicePolishJob(jobId, kind, request) {
 
 async function serveTtsJob(jobId, kind, request) {
   const directory = ttsJobDirectory(jobId);
+  await requireOwnedSpeechJob(directory, requireSpeechOwner(request));
   if (kind === "subtitles") {
     const subtitlePath = path.join(directory, "narration-mot-par-mot.srt");
     try {

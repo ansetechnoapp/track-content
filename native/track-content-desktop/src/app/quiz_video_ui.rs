@@ -9,34 +9,34 @@ use serde_json::{Value, json};
 
 impl TrackContentApp {
     fn ensure_quiz_video_draft_loaded(&mut self) {
-        let project_id = if self.project_id.trim().is_empty() {
+        let project_id = if self.shell.project_id.trim().is_empty() {
             "desktop-global"
         } else {
-            self.project_id.as_str()
+            self.shell.project_id.as_str()
         }
         .to_owned();
-        if self.quiz_video_loaded_project_id == project_id {
+        if self.quiz_video.loaded_project_id == project_id {
             return;
         }
-        self.quiz_video_error = None;
-        self.quiz_video_notice = None;
-        self.quiz_video_draft = match Database::open()
+        self.quiz_video.error = None;
+        self.quiz_video.notice = None;
+        self.quiz_video.draft = match Database::open()
             .and_then(|database| database.setting_text(&format!("quiz-video-draft:{project_id}")))
         {
             Ok(Some(serialized)) => serde_json::from_str::<crate::quiz_video::Draft>(&serialized)
                 .unwrap_or_else(|error| {
-                    self.quiz_video_error =
+                    self.quiz_video.error =
                         Some(format!("Le brouillon Quiz vidéo est illisible : {error}"));
                     crate::quiz_video::Draft::default()
                 }),
             Ok(None) => crate::quiz_video::Draft::default(),
             Err(error) => {
-                self.quiz_video_error = Some(error);
+                self.quiz_video.error = Some(error);
                 crate::quiz_video::Draft::default()
             }
         };
-        self.quiz_video_loaded_project_id = project_id.clone();
-        self.quiz_video_artifacts = if project_id == "desktop-global" {
+        self.quiz_video.loaded_project_id = project_id.clone();
+        self.quiz_video.artifacts = if project_id == "desktop-global" {
             Vec::new()
         } else {
             match Database::open().and_then(|database| database.list_artifacts(&project_id)) {
@@ -45,42 +45,44 @@ impl TrackContentApp {
                     .filter(|artifact| artifact.tool_id == "quiz-video")
                     .collect(),
                 Err(error) => {
-                    self.quiz_video_error = Some(error);
+                    self.quiz_video.error = Some(error);
                     Vec::new()
                 }
             }
         };
-        self.quiz_video_render_loaded_run_id.clear();
+        self.quiz_video.render_loaded_run_id.clear();
     }
 
     fn persist_quiz_video_draft(&mut self) {
-        if self.project_id.trim().is_empty() {
+        if self.shell.project_id.trim().is_empty() {
             return;
         }
-        match serde_json::to_string(&self.quiz_video_draft)
+        match serde_json::to_string(&self.quiz_video.draft)
             .map_err(|error| format!("Sérialisation du brouillon Quiz vidéo impossible : {error}"))
             .and_then(|serialized| {
                 Database::open()?.set_setting_text(
-                    &format!("quiz-video-draft:{}", self.project_id),
+                    &format!("quiz-video-draft:{}", self.shell.project_id),
                     &serialized,
                 )
             }) {
-            Ok(()) => self.quiz_video_error = None,
-            Err(error) => self.quiz_video_error = Some(error),
+            Ok(()) => self.quiz_video.error = None,
+            Err(error) => self.quiz_video.error = Some(error),
         }
     }
 
     pub(super) fn sync_quiz_video_render_inputs(&mut self) {
-        let project_id = self.project_id.clone();
-        let request = crate::quiz_video::renderer_request(&project_id, &self.quiz_video_draft);
-        self.script_inputs
+        let project_id = self.shell.project_id.clone();
+        let request = crate::quiz_video::renderer_request(&project_id, &self.quiz_video.draft);
+        self.scripts
+            .inputs
             .insert("projectId".to_owned(), project_id);
-        self.script_inputs
+        self.scripts
+            .inputs
             .insert("draftJson".to_owned(), request.to_string());
     }
 
     fn ensure_quiz_video_render_result_loaded(&mut self) {
-        let Some(run) = self.script_run.clone() else {
+        let Some(run) = self.scripts.run.clone() else {
             return;
         };
         if run.get("scriptId").and_then(Value::as_str) != Some("quiz-video.render") {
@@ -92,7 +94,7 @@ impl TrackContentApp {
             .unwrap_or_default()
             .to_owned();
         if run_id.is_empty()
-            || self.quiz_video_render_loaded_run_id == run_id
+            || self.quiz_video.render_loaded_run_id == run_id
             || run
                 .get("status")
                 .and_then(Value::as_str)
@@ -100,17 +102,18 @@ impl TrackContentApp {
         {
             return;
         }
-        self.quiz_video_render_loaded_run_id = run_id.clone();
+        self.quiz_video.render_loaded_run_id = run_id.clone();
         if run.get("status").and_then(Value::as_str) != Some("completed") {
             let reason = run
                 .get("error")
                 .and_then(Value::as_str)
                 .unwrap_or("Le rendu Quiz vidéo ne s’est pas terminé.")
                 .to_owned();
-            if run.get("projectId").and_then(Value::as_str) == Some(self.project_id.as_str()) {
-                self.quiz_video_error = Some(reason.clone());
+            if run.get("projectId").and_then(Value::as_str) == Some(self.shell.project_id.as_str())
+            {
+                self.quiz_video.error = Some(reason.clone());
             } else if let Some(project_id) = run.get("projectId").and_then(Value::as_str) {
-                self.quiz_video_notice = Some(format!(
+                self.quiz_video.notice = Some(format!(
                     "Rendu interrompu pour le projet {project_id} : {reason}"
                 ));
             }
@@ -135,10 +138,11 @@ impl TrackContentApp {
         let Some(receipt) = receipt else {
             let reason =
                 "Le rendu est terminé, mais le moteur n’a pas fourni de reçu MP4 vérifiable.";
-            if run.get("projectId").and_then(Value::as_str) == Some(self.project_id.as_str()) {
-                self.quiz_video_error = Some(reason.to_owned());
+            if run.get("projectId").and_then(Value::as_str) == Some(self.shell.project_id.as_str())
+            {
+                self.quiz_video.error = Some(reason.to_owned());
             } else if let Some(project_id) = run.get("projectId").and_then(Value::as_str) {
-                self.quiz_video_notice = Some(format!(
+                self.quiz_video.notice = Some(format!(
                     "Rendu incomplet pour le projet {project_id} : {reason}"
                 ));
             }
@@ -167,26 +171,27 @@ impl TrackContentApp {
             })
         }) {
             Ok((operations, artifacts)) => {
-                if self.project_id == project_id {
-                    self.operations = operations;
-                    self.artifacts = artifacts;
-                    self.quiz_video_artifacts = self
+                if self.shell.project_id == project_id {
+                    self.shell.operations = operations;
+                    self.shell.artifacts = artifacts;
+                    self.quiz_video.artifacts = self
+                        .shell
                         .artifacts
                         .iter()
                         .filter(|artifact| artifact.tool_id == "quiz-video")
                         .cloned()
                         .collect();
-                    self.quiz_video_notice =
+                    self.quiz_video.notice =
                         Some("MP4 vérifié et ajouté au centre des résultats du projet.".to_owned());
-                    self.error = None;
+                    self.shell.error = None;
                 } else {
-                    self.quiz_video_notice = Some(format!(
+                    self.quiz_video.notice = Some(format!(
                         "MP4 vérifié et ajouté aux résultats du projet {project_id}. Reviens sur ce projet pour consulter son fichier."
                     ));
                 }
             }
             Err(error) => {
-                self.quiz_video_error = Some(format!(
+                self.quiz_video.error = Some(format!(
                     "Le MP4 existe, mais son enregistrement natif a échoué : {error}"
                 ));
                 self.record_quiz_video_render_failure(&run, &error);
@@ -240,25 +245,25 @@ impl TrackContentApp {
         };
         match Database::open().and_then(|mut database| database.save_operation_record(&operation)) {
             Ok(()) => {
-                if self.project_id == project_id {
+                if self.shell.project_id == project_id {
                     if let Ok(operations) =
                         Database::open().and_then(|database| database.list_operations(project_id))
                     {
-                        self.operations = operations;
+                        self.shell.operations = operations;
                     }
                 } else {
-                    self.quiz_video_notice = Some(format!(
+                    self.quiz_video.notice = Some(format!(
                         "L’échec du rendu a été enregistré dans les opérations du projet {project_id}."
                     ));
                 }
             }
             Err(error) => {
-                if self.project_id == project_id {
-                    self.quiz_video_error = Some(format!(
+                if self.shell.project_id == project_id {
+                    self.quiz_video.error = Some(format!(
                         "{reason} · l’échec n’a pas pu être inscrit dans SQLite : {error}"
                     ));
                 } else {
-                    self.quiz_video_notice = Some(format!(
+                    self.quiz_video.notice = Some(format!(
                         "{reason} · l’échec n’a pas pu être inscrit pour le projet {project_id} : {error}"
                     ));
                 }
@@ -267,45 +272,45 @@ impl TrackContentApp {
     }
 
     fn save_quiz_video_outputs(&mut self) {
-        self.quiz_video_error = None;
-        self.quiz_video_notice = None;
-        let project_id = self.project_id.clone();
-        let draft = self.quiz_video_draft.clone();
+        self.quiz_video.error = None;
+        self.quiz_video.notice = None;
+        let project_id = self.shell.project_id.clone();
+        let draft = self.quiz_video.draft.clone();
         match crate::quiz_video::save_outputs(&project_id, &draft) {
             Ok(saved) => {
                 match Database::open().and_then(|database| database.list_artifacts(&project_id)) {
                     Ok(artifacts) => {
-                        self.quiz_video_artifacts = artifacts
+                        self.quiz_video.artifacts = artifacts
                             .into_iter()
                             .filter(|artifact| artifact.tool_id == "quiz-video")
                             .collect();
-                        self.operations = Database::open()
+                        self.shell.operations = Database::open()
                             .and_then(|database| database.list_operations(&project_id))
                             .unwrap_or_default();
-                        self.artifacts = self.quiz_video_artifacts.clone();
-                        self.quiz_video_notice = Some(format!(
+                        self.shell.artifacts = self.quiz_video.artifacts.clone();
+                        self.quiz_video.notice = Some(format!(
                             "{} fichiers enregistrés dans le centre de résultats · {}",
                             saved.artifacts.len(),
                             saved.result_dir.display()
                         ));
                     }
                     Err(error) => {
-                        self.quiz_video_error = Some(format!(
+                        self.quiz_video.error = Some(format!(
                             "Les fichiers sont enregistrés mais l’actualisation des artefacts a échoué : {error}"
                         ))
                     }
                 }
             }
-            Err(error) => self.quiz_video_error = Some(error),
+            Err(error) => self.quiz_video.error = Some(error),
         }
     }
 
     pub(super) fn quiz_video_module_screen(&mut self, ui: &mut egui::Ui) {
-        if self.project_id.trim().is_empty() {
+        if self.shell.project_id.trim().is_empty() {
             ui.heading("Quiz vidéo");
             ui.colored_label(crate::ui_theme::warning(ui), "Sélectionne un projet natif avant de créer un quiz et d’enregistrer ses résultats.");
             if ui.button("Choisir un projet…").clicked() {
-                self.screen = Screen::Projects;
+                self.shell.screen = Screen::Projects;
             }
             return;
         }
@@ -314,11 +319,11 @@ impl TrackContentApp {
         ui.heading("Quiz vidéo · drapeaux d’Afrique");
         ui.small(format!(
             "projectId : {} · draftId CapCut : {}",
-            self.project_id,
-            if self.draft_id.is_empty() {
+            self.shell.project_id,
+            if self.shell.draft_id.is_empty() {
                 "aucune liaison"
             } else {
-                &self.draft_id
+                &self.shell.draft_id
             }
         ));
         ui.label("Un indice visuel, trois choix neutres, puis une révélation différée et une explication.");
@@ -329,13 +334,13 @@ impl TrackContentApp {
                 for country in crate::quiz_video::COUNTRIES {
                     if ui
                         .selectable_label(
-                            self.quiz_video_draft.country_id == country.id,
+                            self.quiz_video.draft.country_id == country.id,
                             country.name,
                         )
                         .clicked()
-                        && self.quiz_video_draft.country_id != country.id
+                        && self.quiz_video.draft.country_id != country.id
                     {
-                        self.quiz_video_draft.set_country(country.id);
+                        self.quiz_video.draft.set_country(country.id);
                         changed = true;
                     }
                 }
@@ -346,60 +351,60 @@ impl TrackContentApp {
                 for template in crate::quiz_video::TEMPLATES {
                     if ui
                         .selectable_label(
-                            self.quiz_video_draft.template_id == template.id,
+                            self.quiz_video.draft.template_id == template.id,
                             template.name,
                         )
                         .clicked()
-                        && self.quiz_video_draft.template_id != template.id
+                        && self.quiz_video.draft.template_id != template.id
                     {
-                        self.quiz_video_draft.set_template(template.id);
+                        self.quiz_video.draft.set_template(template.id);
                         changed = true;
                     }
                 }
             });
-            ui.small(self.quiz_video_draft.template().description);
+            ui.small(self.quiz_video.draft.template().description);
         });
         ui.columns(2, |columns| {
             columns[0].group(|ui| {
                 ui.label(egui::RichText::new("Contenu").strong());
                 ui.label("Titre du résultat");
-                changed |= ui.add(egui::TextEdit::singleline(&mut self.quiz_video_draft.title).char_limit(160).desired_width(f32::INFINITY)).changed();
+                changed |= ui.add(egui::TextEdit::singleline(&mut self.quiz_video.draft.title).char_limit(160).desired_width(f32::INFINITY)).changed();
                 ui.label("Accroche éditoriale · ne doit pas répéter la question");
-                changed |= ui.add(egui::TextEdit::singleline(&mut self.quiz_video_draft.hook).char_limit(120).desired_width(f32::INFINITY)).changed();
+                changed |= ui.add(egui::TextEdit::singleline(&mut self.quiz_video.draft.hook).char_limit(120).desired_width(f32::INFINITY)).changed();
                 ui.label("Question");
-                changed |= ui.add(egui::TextEdit::multiline(&mut self.quiz_video_draft.question).char_limit(220).desired_rows(2).desired_width(f32::INFINITY)).changed();
+                changed |= ui.add(egui::TextEdit::multiline(&mut self.quiz_video.draft.question).char_limit(220).desired_rows(2).desired_width(f32::INFINITY)).changed();
                 ui.add_space(5.0);
                 ui.label("Réponses · sélectionne la bonne réponse");
                 for index in 0..3 {
                     ui.horizontal(|ui| {
                         let letter = char::from(b'A' + index as u8);
-                        if ui.selectable_label(self.quiz_video_draft.correct_index == index, letter.to_string()).clicked() {
-                            self.quiz_video_draft.correct_index = index;
+                        if ui.selectable_label(self.quiz_video.draft.correct_index == index, letter.to_string()).clicked() {
+                            self.quiz_video.draft.correct_index = index;
                             changed = true;
                         }
-                        if let Some(option) = self.quiz_video_draft.options.get_mut(index) {
+                        if let Some(option) = self.quiz_video.draft.options.get_mut(index) {
                             changed |= ui.add(egui::TextEdit::singleline(option).char_limit(80).desired_width(ui.available_width())).changed();
                         }
                     });
                 }
                 ui.label("Explication de la réponse");
-                changed |= ui.add(egui::TextEdit::multiline(&mut self.quiz_video_draft.explanation).char_limit(320).desired_rows(3).desired_width(f32::INFINITY)).changed();
-                changed |= ui.add(egui::Slider::new(&mut self.quiz_video_draft.duration_seconds, crate::quiz_video::MIN_DURATION_SECONDS..=crate::quiz_video::MAX_DURATION_SECONDS).text("Durée (secondes)")).changed();
+                changed |= ui.add(egui::TextEdit::multiline(&mut self.quiz_video.draft.explanation).char_limit(320).desired_rows(3).desired_width(f32::INFINITY)).changed();
+                changed |= ui.add(egui::Slider::new(&mut self.quiz_video.draft.duration_seconds, crate::quiz_video::MIN_DURATION_SECONDS..=crate::quiz_video::MAX_DURATION_SECONDS).text("Durée (secondes)")).changed();
             });
             crate::ui_theme::media_preview(&mut columns[1], |ui| {
                 ui.label(egui::RichText::new("Aperçu structurel · 9 étapes").strong());
-                ui.colored_label(egui::Color32::WHITE, &self.quiz_video_draft.question);
-                for (index, option) in self.quiz_video_draft.options.iter().enumerate() {
-                    ui.label(format!("{} · {}{}", char::from(b'A' + index as u8), option, if index == self.quiz_video_draft.correct_index { " — réponse cible, révélée à la fin" } else { "" }));
+                ui.colored_label(egui::Color32::WHITE, &self.quiz_video.draft.question);
+                for (index, option) in self.quiz_video.draft.options.iter().enumerate() {
+                    ui.label(format!("{} · {}{}", char::from(b'A' + index as u8), option, if index == self.quiz_video.draft.correct_index { " — réponse cible, révélée à la fin" } else { "" }));
                 }
-                ui.small(format!("{} · {} s · 9:16 · {} fps", self.quiz_video_draft.template().name, self.quiz_video_draft.duration_seconds, crate::quiz_video::FPS));
+                ui.small(format!("{} · {} s · 9:16 · {} fps", self.quiz_video.draft.template().name, self.quiz_video.draft.duration_seconds, crate::quiz_video::FPS));
                 ui.small("Cet aperçu présente la hiérarchie du quiz; il ne simule pas le rendu vidéo animé.");
             });
         });
         if changed {
             self.persist_quiz_video_draft();
         }
-        let preflight = self.quiz_video_draft.preflight();
+        let preflight = self.quiz_video.draft.preflight();
         ui.group(|ui| {
             ui.label(
                 egui::RichText::new(if preflight.ready {
@@ -434,17 +439,19 @@ impl TrackContentApp {
         });
         ui.horizontal_wrapped(|ui| {
             if ui.button("Copier le prompt").clicked() {
-                ui.ctx().copy_text(self.quiz_video_draft.prompt());
+                ui.ctx().copy_text(self.quiz_video.draft.prompt());
             }
             if ui.button("Copier le manifeste JSON").clicked() {
                 ui.ctx().copy_text(
-                    serde_json::to_string_pretty(&self.quiz_video_draft.manifest())
+                    serde_json::to_string_pretty(&self.quiz_video.draft.manifest())
                         .unwrap_or_default(),
                 );
             }
             if ui.button("Copier le JSON de rendu v1").clicked() {
-                let request =
-                    crate::quiz_video::renderer_request(&self.project_id, &self.quiz_video_draft);
+                let request = crate::quiz_video::renderer_request(
+                    &self.shell.project_id,
+                    &self.quiz_video.draft,
+                );
                 ui.ctx()
                     .copy_text(serde_json::to_string_pretty(&request).unwrap_or_default());
             }
@@ -458,20 +465,20 @@ impl TrackContentApp {
                 self.save_quiz_video_outputs();
             }
         });
-        ui.label("Le moteur Remotion local partage les ressources déclarées et ne modifie aucun projet CapCut.");
-        if let Some(error) = &self.quiz_video_error {
+        ui.label("Le moteur HyperFrames local partage les ressources déclarées et ne modifie aucun projet CapCut.");
+        if let Some(error) = &self.quiz_video.error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
-        if let Some(notice) = &self.quiz_video_notice {
+        if let Some(notice) = &self.quiz_video.notice {
             ui.colored_label(crate::ui_theme::success(ui), notice);
         }
-        if !self.quiz_video_artifacts.is_empty() {
+        if !self.quiz_video.artifacts.is_empty() {
             ui.add_space(10.0);
             ui.heading(format!(
                 "Résultats enregistrés · {}",
-                self.quiz_video_artifacts.len()
+                self.quiz_video.artifacts.len()
             ));
-            for artifact in self.quiz_video_artifacts.clone() {
+            for artifact in self.quiz_video.artifacts.clone() {
                 ui.group(|ui| {
                     self.module_artifact_actions(ui, &artifact);
                 });

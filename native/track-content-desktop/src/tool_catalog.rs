@@ -413,7 +413,7 @@ pub const MODULES: &[ToolModule] = &[
             "Brouillons de scène maintenus pendant l’édition"
         ],
         "Moteur Motion local et FFmpeg",
-        "Portage natif partiel : éditeur des 53 séquences et workspace Remotion à 123 templates avec recherche, réglages, slots, légendes, médias projet-isolés, précontrôle, manifestes et rendus allowlistés avec approbation et bail heavy-render; MP4 consultables dans le lecteur partagé des artefacts, SQLite et CLI fermée. Export WebM spécialisé des séquences, contrôle complet des médias, rendu animé des séquences dans le lecteur, raccordement CapCut, validation sur copies et installation autonome restent à valider; overlays gardent leurs commandes allowlistées séparées"
+        "Portage natif partiel : éditeur des 53 séquences et workspace HyperFrames à 123 templates avec recherche, réglages, slots, légendes, médias projet-isolés, précontrôle, manifestes et rendus allowlistés avec approbation et bail heavy-render; MP4 consultables dans le lecteur partagé des artefacts, SQLite et CLI fermée. Export WebM spécialisé des séquences, contrôle complet des médias, rendu animé des séquences dans le lecteur, raccordement CapCut, validation sur copies et installation autonome restent à valider; overlays gardent leurs commandes allowlistées séparées"
     ),
     module!(
         "dynamic-text",
@@ -454,8 +454,8 @@ pub const MODULES: &[ToolModule] = &[
             "Statut de rendu, progression, annulation et erreurs visibles",
             "Artefact sauvegardé dans le centre de résultats"
         ],
-        "Domaine dynamic-text et renderer Remotion local",
-        "Adaptateur natif partiel : éditeur, précontrôle, cues, exports et rendu Remotion 540p/1080p via registre GUI; aperçu MP4 disponible dans le lecteur vidéo partagé des artefacts; la CLI de rendu exige l’approbation Desktop et le rendu installé reste à valider"
+        "Domaine dynamic-text et renderer HyperFrames local",
+        "Adaptateur natif partiel : éditeur, précontrôle, cues, exports et rendu HyperFrames 540p/1080p via registre GUI; aperçu MP4 disponible dans le lecteur vidéo partagé des artefacts; la CLI de rendu exige l’approbation Desktop et le rendu installé reste à valider"
     ),
     module!(
         "quiz-video",
@@ -492,8 +492,8 @@ pub const MODULES: &[ToolModule] = &[
         [
             "Précontrôle, statut, erreurs de validation/rendu, annulation et artefact vérifié affichés"
         ],
-        "Domaine quiz-video et renderer Remotion local",
-        "Adaptateur natif partiel : édition, précontrôle, manifeste/prompt et rendus Remotion 540p/1080p via le registre GUI; aperçu MP4 disponible dans le lecteur vidéo partagé des artefacts; le rendu CLI reste soumis à l’approbation Desktop"
+        "Domaine quiz-video et renderer HyperFrames local",
+        "Adaptateur natif partiel : édition, précontrôle, manifeste/prompt et rendus HyperFrames 540p/1080p via le registre GUI; aperçu MP4 disponible dans le lecteur vidéo partagé des artefacts; le rendu CLI reste soumis à l’approbation Desktop"
     ),
     module!(
         "frame-animation",
@@ -1578,7 +1578,7 @@ mod tests {
                 .contains("inspecteur des raccords")
         );
         let motion_status = find_module("motion").unwrap().native_status;
-        assert!(motion_status.contains("workspace Remotion à 123 templates"));
+        assert!(motion_status.contains("workspace HyperFrames à 123 templates"));
         assert!(motion_status.contains("MP4 consultables dans le lecteur partagé des artefacts"));
         let compilation_status = find_module("compilation").unwrap().native_status;
         assert!(compilation_status.contains("résultats limités au projectId actif"));

@@ -13,6 +13,89 @@ const MAX_FFPROBE_OUTPUT: usize = 1024 * 1024;
 const MAX_DATA_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_MEDIA_FILES: usize = 1000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaInspectionErrorKind {
+    InvalidInput,
+    Io,
+    ToolUnavailable,
+    ProcessStartFailed,
+    TimedOut,
+    OutputLimit,
+    ProcessFailed,
+    InvalidOutput,
+}
+
+impl MediaInspectionErrorKind {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::InvalidInput => "Entrée invalide",
+            Self::Io => "Erreur d’E/S",
+            Self::ToolUnavailable => "FFprobe indisponible",
+            Self::ProcessStartFailed => "Lancement de FFprobe impossible",
+            Self::TimedOut => "Délai FFprobe dépassé",
+            Self::OutputLimit => "Limite de sortie FFprobe dépassée",
+            Self::ProcessFailed => "Échec du processus FFprobe",
+            Self::InvalidOutput => "Sortie FFprobe invalide",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct MediaInspectionError {
+    kind: MediaInspectionErrorKind,
+    message: String,
+}
+
+impl MediaInspectionError {
+    fn new(kind: MediaInspectionErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub fn kind(&self) -> MediaInspectionErrorKind {
+        self.kind
+    }
+
+    pub fn user_message(&self) -> String {
+        format!("{} : {}", self.kind.label(), self.message)
+    }
+
+    pub fn invalid_output(message: impl Into<String>) -> Self {
+        Self::new(MediaInspectionErrorKind::InvalidOutput, message)
+    }
+
+    pub fn with_context(mut self, context: &str) -> Self {
+        self.message.insert_str(0, context);
+        self
+    }
+
+    pub fn with_suffix(mut self, suffix: &str) -> Self {
+        self.message.push_str(suffix);
+        self
+    }
+
+    fn with_cleanup_diagnostics(self, diagnostics: &[String]) -> Self {
+        if diagnostics.is_empty() {
+            self
+        } else {
+            self.with_suffix(&format!(
+                " Nettoyage FFprobe incomplet : {}",
+                diagnostics.join("; ")
+            ))
+        }
+    }
+}
+
+impl std::fmt::Display for MediaInspectionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for MediaInspectionError {}
+
 pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
     Database::open()?.validate_plan_project(&plan)?;
     let Some(resources) = local_resource_request(&plan)? else {
@@ -466,13 +549,22 @@ pub struct MediaProbe {
 }
 
 /// Bounded, read-only media inspection shared by the local worker and native modules.
-pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, String> {
-    let metadata = fs::metadata(path)
-        .map_err(|error| format!("Impossible de lire {} : {error}", path.display()))?;
+pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, MediaInspectionError> {
+    let metadata = fs::metadata(path).map_err(|error| {
+        let kind = if error.kind() == std::io::ErrorKind::NotFound {
+            MediaInspectionErrorKind::InvalidInput
+        } else {
+            MediaInspectionErrorKind::Io
+        };
+        MediaInspectionError::new(
+            kind,
+            format!("Impossible de lire {} : {error}", path.display()),
+        )
+    })?;
     if !metadata.is_file() {
-        return Err(format!(
-            "La source n’est pas un fichier : {}",
-            path.display()
+        return Err(MediaInspectionError::new(
+            MediaInspectionErrorKind::InvalidInput,
+            format!("La source n’est pas un fichier : {}", path.display()),
         ));
     }
     let mut child = Command::new("ffprobe")
@@ -482,16 +574,30 @@ pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("Impossible de lancer FFprobe (vérifie qu’il est installé et accessible) : {error}"))?;
+        .map_err(|error| {
+            let kind = if error.kind() == std::io::ErrorKind::NotFound {
+                MediaInspectionErrorKind::ToolUnavailable
+            } else {
+                MediaInspectionErrorKind::ProcessStartFailed
+            };
+            MediaInspectionError::new(
+                kind,
+                format!("Impossible de lancer FFprobe (vérifie qu’il est installé et accessible) : {error}"),
+            )
+        })?;
 
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "FFprobe n’a pas fourni sa sortie JSON.".to_owned())?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| "FFprobe n’a pas fourni son journal d’erreur.".to_owned())?;
+    let stdout = child.stdout.take().ok_or_else(|| {
+        MediaInspectionError::new(
+            MediaInspectionErrorKind::ProcessFailed,
+            "FFprobe n’a pas fourni sa sortie JSON.",
+        )
+    })?;
+    let stderr = child.stderr.take().ok_or_else(|| {
+        MediaInspectionError::new(
+            MediaInspectionErrorKind::ProcessFailed,
+            "FFprobe n’a pas fourni son journal d’erreur.",
+        )
+    })?;
     let stdout_reader = thread::spawn(move || read_bounded(stdout, MAX_FFPROBE_OUTPUT));
     let stderr_reader = thread::spawn(move || read_bounded(stderr, 32 * 1024));
 
@@ -501,32 +607,56 @@ pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, String> {
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stdout_reader.join();
-                let _ = stderr_reader.join();
-                return Err(format!("Impossible de suivre FFprobe : {error}"));
+                let cleanup =
+                    stop_ffprobe_and_join_readers(&mut child, stdout_reader, stderr_reader);
+                return Err(MediaInspectionError::new(
+                    MediaInspectionErrorKind::Io,
+                    format!("Impossible de suivre FFprobe : {error}"),
+                )
+                .with_cleanup_diagnostics(&cleanup));
             }
         }
         if started.elapsed() > Duration::from_secs(30) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = stdout_reader.join();
-            let _ = stderr_reader.join();
-            return Err(
-                "FFprobe a dépassé la limite de 30 secondes; le processus a été arrêté.".to_owned(),
-            );
+            let cleanup = stop_ffprobe_and_join_readers(&mut child, stdout_reader, stderr_reader);
+            return Err(MediaInspectionError::new(
+                MediaInspectionErrorKind::TimedOut,
+                "FFprobe a dépassé la limite de 30 secondes; le processus a été arrêté.",
+            )
+            .with_cleanup_diagnostics(&cleanup));
         }
         thread::sleep(Duration::from_millis(50));
     };
-    let (stdout, stdout_truncated) = stdout_reader
-        .join()
-        .map_err(|_| "Lecture de la sortie FFprobe interrompue.".to_owned())?;
-    let (stderr, _) = stderr_reader
-        .join()
-        .map_err(|_| "Lecture du journal FFprobe interrompue.".to_owned())?;
+    let stdout_join_result = stdout_reader.join();
+    let stderr_join_result = stderr_reader.join();
+    let stdout_result = stdout_join_result.map_err(|_| {
+        MediaInspectionError::new(
+            MediaInspectionErrorKind::Io,
+            "Lecture de la sortie FFprobe interrompue.",
+        )
+    })?;
+    let (stdout, stdout_truncated) = stdout_result.map_err(|error| {
+        MediaInspectionError::new(
+            MediaInspectionErrorKind::Io,
+            format!("Impossible de lire la sortie FFprobe : {error}"),
+        )
+    })?;
+    let stderr_result = stderr_join_result.map_err(|_| {
+        MediaInspectionError::new(
+            MediaInspectionErrorKind::Io,
+            "Lecture du journal FFprobe interrompue.",
+        )
+    })?;
+    let (stderr, _) = stderr_result.map_err(|error| {
+        MediaInspectionError::new(
+            MediaInspectionErrorKind::Io,
+            format!("Impossible de lire le journal FFprobe : {error}"),
+        )
+    })?;
     if stdout_truncated {
-        return Err("La sortie FFprobe dépasse la limite de sécurité de 1 Mio.".to_owned());
+        return Err(MediaInspectionError::new(
+            MediaInspectionErrorKind::OutputLimit,
+            "La sortie FFprobe dépasse la limite de sécurité de 1 Mio.",
+        ));
     }
     if !status.success() {
         let detail = String::from_utf8_lossy(&stderr)
@@ -534,15 +664,21 @@ pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, String> {
             .chars()
             .take(500)
             .collect::<String>();
-        return Err(if detail.is_empty() {
-            format!("FFprobe s’est terminé avec le code {status}.")
-        } else {
-            format!("FFprobe : {detail}")
-        });
+        return Err(MediaInspectionError::new(
+            MediaInspectionErrorKind::ProcessFailed,
+            if detail.is_empty() {
+                format!("FFprobe s’est terminé avec le code {status}.")
+            } else {
+                format!("FFprobe : {detail}")
+            },
+        ));
     }
 
-    let value: Value = serde_json::from_slice(&stdout)
-        .map_err(|error| format!("La sortie JSON FFprobe est invalide : {error}"))?;
+    let value: Value = serde_json::from_slice(&stdout).map_err(|error| {
+        MediaInspectionError::invalid_output(format!(
+            "La sortie JSON FFprobe est invalide : {error}"
+        ))
+    })?;
     let format = value.get("format").and_then(Value::as_object);
     let duration_seconds = format
         .and_then(|object| object.get("duration"))
@@ -559,7 +695,9 @@ pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, String> {
     let streams = value
         .get("streams")
         .and_then(Value::as_array)
-        .ok_or_else(|| "FFprobe n’a trouvé aucune piste exploitable.".to_owned())?;
+        .ok_or_else(|| {
+            MediaInspectionError::invalid_output("FFprobe n’a trouvé aucune piste exploitable.")
+        })?;
     let video = streams
         .iter()
         .find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("video"));
@@ -606,6 +744,28 @@ pub fn inspect_media_file(path: &Path) -> Result<MediaProbe, String> {
     })
 }
 
+fn stop_ffprobe_and_join_readers(
+    child: &mut std::process::Child,
+    stdout_reader: thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>,
+    stderr_reader: thread::JoinHandle<std::io::Result<(Vec<u8>, bool)>>,
+) -> Vec<String> {
+    let mut diagnostics = Vec::new();
+    if let Err(error) = child.kill() {
+        diagnostics.push(format!("arrêt du processus : {error}"));
+    }
+    if let Err(error) = child.wait() {
+        diagnostics.push(format!("attente de fin du processus : {error}"));
+    }
+    for (stream, reader) in [("stdout", stdout_reader), ("stderr", stderr_reader)] {
+        match reader.join() {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => diagnostics.push(format!("lecture {stream} : {error}")),
+            Err(_) => diagnostics.push(format!("thread de lecture {stream} interrompu")),
+        }
+    }
+    diagnostics
+}
+
 fn parse_frame_rate(value: &str) -> Option<f64> {
     let (numerator, denominator) = value.split_once('/')?;
     let numerator = numerator.parse::<f64>().ok()?;
@@ -615,7 +775,7 @@ fn parse_frame_rate(value: &str) -> Option<f64> {
 }
 
 fn probe_media(path: &Path) -> Result<String, String> {
-    let probe = inspect_media_file(path)?;
+    let probe = inspect_media_file(path).map_err(|error| error.user_message())?;
     let container = probe.container.as_deref().unwrap_or("inconnu");
     let duration = probe
         .duration_seconds
@@ -646,22 +806,21 @@ fn probe_media(path: &Path) -> Result<String, String> {
     ))
 }
 
-fn read_bounded<R: Read>(mut reader: R, limit: usize) -> (Vec<u8>, bool) {
+fn read_bounded<R: Read>(mut reader: R, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
     let mut kept = Vec::with_capacity(limit.min(16 * 1024));
     let mut scratch = [0_u8; 8192];
     let mut truncated = false;
     loop {
-        match reader.read(&mut scratch) {
-            Ok(0) | Err(_) => break,
-            Ok(count) => {
-                let available = limit.saturating_sub(kept.len());
-                let to_keep = available.min(count);
-                kept.extend_from_slice(&scratch[..to_keep]);
-                truncated |= to_keep < count;
-            }
+        let count = reader.read(&mut scratch)?;
+        if count == 0 {
+            break;
         }
+        let available = limit.saturating_sub(kept.len());
+        let to_keep = available.min(count);
+        kept.extend_from_slice(&scratch[..to_keep]);
+        truncated |= to_keep < count;
     }
-    (kept, truncated)
+    Ok((kept, truncated))
 }
 
 fn inventory_media(root: &Path) -> Result<String, String> {
@@ -971,6 +1130,103 @@ fn inspect_csv(path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FailingReader {
+        yielded_data: bool,
+    }
+
+    impl Read for FailingReader {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if !self.yielded_data {
+                self.yielded_data = true;
+                buffer[..3].copy_from_slice(b"abc");
+                return Ok(3);
+            }
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected read failure",
+            ))
+        }
+    }
+
+    #[test]
+    fn media_inspection_reports_missing_and_non_file_inputs() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-probe-errors-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let missing = directory.join("missing.mp4");
+
+        let missing_input_error = inspect_media_file(&missing).unwrap_err();
+        assert_eq!(
+            missing_input_error.kind(),
+            MediaInspectionErrorKind::InvalidInput
+        );
+        assert!(
+            missing_input_error
+                .to_string()
+                .contains("Impossible de lire")
+        );
+
+        let input_error = inspect_media_file(&directory).unwrap_err();
+        assert_eq!(input_error.kind(), MediaInspectionErrorKind::InvalidInput);
+        assert!(input_error.to_string().contains("n’est pas un fichier"));
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn media_inspection_user_message_includes_category_and_cause() {
+        let error = MediaInspectionError::invalid_output("JSON incomplet");
+        assert_eq!(
+            error.user_message(),
+            "Sortie FFprobe invalide : JSON incomplet"
+        );
+    }
+
+    #[test]
+    fn ffprobe_cleanup_diagnostics_are_appended_to_the_primary_error() {
+        let primary = MediaInspectionError::new(
+            MediaInspectionErrorKind::TimedOut,
+            "FFprobe a dépassé le délai.",
+        );
+        let combined = primary.with_cleanup_diagnostics(&[
+            "arrêt du processus : accès refusé".to_owned(),
+            "thread de lecture stdout interrompu".to_owned(),
+        ]);
+
+        assert_eq!(combined.kind(), MediaInspectionErrorKind::TimedOut);
+        assert_eq!(
+            combined.to_string(),
+            "FFprobe a dépassé le délai. Nettoyage FFprobe incomplet : arrêt du processus : accès refusé; thread de lecture stdout interrompu"
+        );
+    }
+
+    #[test]
+    fn bounded_reader_propagates_read_errors_after_partial_data() {
+        let error = read_bounded(
+            FailingReader {
+                yielded_data: false,
+            },
+            8,
+        )
+        .unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert_eq!(error.to_string(), "injected read failure");
+    }
+
+    #[test]
+    fn bounded_reader_preserves_eof_and_truncation_behavior() {
+        let (bytes, truncated) = read_bounded(std::io::Cursor::new(b"abc"), 3).unwrap();
+        assert_eq!(bytes, b"abc");
+        assert!(!truncated);
+
+        let (bytes, truncated) = read_bounded(std::io::Cursor::new(b"abc"), 2).unwrap();
+        assert_eq!(bytes, b"ab");
+        assert!(truncated);
+    }
 
     #[test]
     fn parses_common_video_frame_rates_without_accepting_invalid_values() {

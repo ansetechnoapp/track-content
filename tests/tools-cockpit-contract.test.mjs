@@ -7,10 +7,11 @@ async function source(path) {
 }
 
 test("the tools cockpit exposes explicit independent context and durable surfaces", async () => {
-  const [domain, slice, shell, capture, operations, results, health] = await Promise.all([
+  const [domain, slice, shell, dashboard, capture, operations, results, health] = await Promise.all([
     source("app/domain/tools-workspace.ts"),
     source("app/store/tools-slice.ts"),
     source("app/components/unified-studio-shell.tsx"),
+    source("app/components/studio-tools-dashboard.tsx"),
     source("app/components/video-capture.tsx"),
     source("app/components/tools-operations-panel.tsx"),
     source("app/components/tools-result-center.tsx"),
@@ -22,30 +23,63 @@ test("the tools cockpit exposes explicit independent context and durable surface
   assert.doesNotMatch(domain, /ToolContextMode/);
   assert.match(slice, /toolRunUpserted/);
   assert.match(slice, /mediaAssetUpserted/);
-  assert.match(shell, /ToolsHealthPanel/);
-  assert.match(shell, /ToolsOperationsPanel/);
-  assert.match(shell, /ToolsResultCenter/);
+  assert.match(dashboard, /ToolsHealthPanel/);
+  assert.match(dashboard, /ToolsOperationsPanel/);
+  assert.match(dashboard, /ToolsResultCenter/);
   assert.doesNotMatch(shell, /data-mode=\{toolContext\.mode\}/);
   assert.doesNotMatch(shell, /visitedTools|setVisitedTools/);
   assert.match(capture, /useToolsArtifactsQuery/);
   assert.match(capture, /cachedArtifact/);
   assert.match(capture, /sourceFingerprint/);
   assert.match(operations, /toolRunRemoved/);
+  assert.match(operations, /toolRunInterruptionAcknowledged/);
+  assert.match(operations, /\.filter\(\(run\) => run\.ownerKey === ownerScope\.ownerKey/);
+  assert.match(operations, /blockingRuns/);
+  assert.match(operations, /opération \{run\.operationId\}/);
+  assert.match(operations, /projectMissing/);
+  assert.match(operations, /window\.confirm\([\s\S]*?résultat reste inconnu/);
+  assert.match(operations, /!isBlocking[\s\S]*?toolRunRemoved/);
+  assert.match(dashboard, /projectsReady=\{projectsReady\}/);
   assert.match(results, /Télécharger/);
   assert.match(results, /Copier le prompt/);
   assert.match(health, /pollingInterval: 30_000/);
 });
 
-test("the tools home groups every module card exactly once, including audio and media", async () => {
-  const shell = await source("app/components/unified-studio-shell.tsx");
-  const optionsBlock = shell.match(/const TOOL_OPTIONS:[\s\S]*?\n\];/)?.[0] || "";
-  const groupsBlock = shell.match(/const groups:[\s\S]*?\n {4}\];/)?.[0] || "";
-  const declared = [...optionsBlock.matchAll(/\{ key: "([^"]+)"/g)].map((match) => match[1]);
+test("orphan recovery lists owner-wide blockers and opens archived projects in the archive view", async () => {
+  const [operations, shell, manager] = await Promise.all([
+    source("app/components/tools-operations-panel.tsx"),
+    source("app/components/unified-studio-shell.tsx"),
+    source("app/components/studio-project-manager.tsx"),
+  ]);
+  const blockingRuns = operations.match(/const blockingRuns = useMemo\([\s\S]*?\[ownerRuns\]\);/)?.[0] || "";
+
+  assert.match(blockingRuns, /ownerRuns[\s\S]*?\.filter\(/);
+  assert.doesNotMatch(blockingRuns, /projectId/);
+  assert.match(operations, /isBlocking && projectArchived[\s\S]*?onOpenProjectManager/);
+  assert.match(operations, /isBlocking && projectMissing[\s\S]*?acknowledgeOrphanRun/);
+  assert.match(shell, /function openProjectManager\(\)[\s\S]*?setProjectManagerInitialFilter\("archived"\)/);
+  assert.match(shell, /onOpenProjectManager=\{openProjectManager\}/);
+  assert.match(shell, /initialFilter=\{projectManagerInitialFilter\}/);
+  assert.match(manager, /const \[filter, setFilter\] = useState<ProjectFilter>\(initialFilter\)/);
+});
+
+test("the tools home groups every module card exactly once from the typed catalog", async () => {
+  const [dashboard, configuration, catalog] = await Promise.all([
+    source("app/components/studio-tools-dashboard.tsx"),
+    source("app/components/studio-shell-configuration.tsx"),
+    source("app/domain/tool-catalog.ts"),
+  ]);
+  const optionsBlock = configuration.match(/const TOOL_OPTION_DETAILS: Record<StudioTool,[\s\S]*?\n};/)?.[0] || "";
+  const groupsBlock = dashboard.match(/const groups:[\s\S]*?\n {4}\];/)?.[0] || "";
+  const declared = [...optionsBlock.matchAll(/^\s*(?:"([^"]+)"|([a-z][a-z-]*))\s*:/gm)].map((match) => match[1] || match[2]);
+  const catalogIds = [...catalog.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
   const grouped = [...groupsBlock.matchAll(/keys:\s*\[([^\]]*)\]/g)]
     .flatMap((group) => [...group[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]));
 
-  assert.equal(declared.length, 18);
+  assert.equal(declared.length, 19);
   assert.equal(new Set(declared).size, declared.length, "tool identifiers are unique");
+  assert.deepEqual(declared, catalogIds, "every catalog ID has exactly one UI label in catalog order");
+  assert.match(configuration, /TOOL_OPTIONS: Array[\s\S]*?TOOL_IDS\.map\(\(key\)/);
   assert.equal(grouped.length, declared.length);
   assert.deepEqual([...grouped].sort(), [...declared].sort());
   assert.ok(grouped.includes("audio"));
@@ -53,18 +87,18 @@ test("the tools home groups every module card exactly once, including audio and 
 });
 
 test("voice auditions have a shared approval workspace and CLI-visible decisions", async () => {
-  const [review, shell, operations, api, status] = await Promise.all([
+  const [review, dashboard, operations, api, status] = await Promise.all([
     source("app/components/tools-review-center.tsx"),
-    source("app/components/unified-studio-shell.tsx"),
+    source("app/components/studio-tools-dashboard.tsx"),
     source("app/components/tools-operations-panel.tsx"),
     source("app/store/api.ts"),
     source("tools/voice-review-status.mjs"),
   ]);
 
-  const reviewPosition = shell.indexOf("<ToolsReviewCenter projectId={activeProjectId} />");
-  const servicesPosition = shell.indexOf("<ToolsHealthPanel />", reviewPosition);
-  const operationsPosition = shell.indexOf("<ToolsOperationsPanel projectId={activeProjectId} />", reviewPosition);
-  assert.ok(reviewPosition >= 0 && servicesPosition > reviewPosition && operationsPosition > servicesPosition);
+  const reviewPosition = dashboard.indexOf("<ToolsReviewCenter projectId={activeProjectId} />");
+  const servicesPosition = dashboard.indexOf("<ToolsHealthPanel />", reviewPosition);
+  const operationsPosition = dashboard.indexOf("<ToolsOperationsPanel");
+  assert.ok(operationsPosition >= 0 && reviewPosition > operationsPosition && servicesPosition > reviewPosition);
   assert.match(review, /useToolsArtifactsQuery\(\{ projectId \}, \{ pollingInterval: 2500/);
   assert.match(review, /ESPACE DE VALIDATION/);
   assert.match(review, /L’agent attend votre choix/);
@@ -79,8 +113,9 @@ test("voice auditions have a shared approval workspace and CLI-visible decisions
 });
 
 test("CapCut tools require the active Studio project and linked draft while HyperFrames only requires Studio", async () => {
-  const [shell, comparison, reuse, control] = await Promise.all([
+  const [shell, workspace, comparison, reuse, control] = await Promise.all([
     source("app/components/unified-studio-shell.tsx"),
+    source("app/components/studio-tool-workspace.tsx"),
     source("app/components/video-comparison-builder.tsx"),
     source("app/components/capcut-reuse-studio.tsx"),
     source("app/components/capcut-control-room.tsx"),
@@ -99,13 +134,14 @@ test("CapCut tools require the active Studio project and linked draft while Hype
   assert.doesNotMatch(control, /result\.defaultProject \|\| nextProjects\[0\]/);
   assert.match(control, /cch-linked-project-target/);
   assert.match(control, /Choisir un brouillon CapCut/);
-  assert.match(shell, /linkedDraftId=\{currentLinkedDraftId\}/);
-  assert.match(shell, /draftId: linkedDraftId/);
+  assert.match(workspace, /initialCapcutDraftId=\{currentLinkedDraftId\}/);
+  assert.match(shell, /draftId: projectlessTool \? "" : linkedDraftId/);
+  assert.match(workspace, /linkedDraftId=\{currentLinkedDraftId\}/);
   assert.match(shell, /route\.tool === "hyperframes"/);
   assert.match(shell, /liaison CapCut facultative/);
-  assert.match(shell, /lockToLinkedDraft/);
-  assert.match(shell, /lockedDraftId=\{currentLinkedDraftId\}/);
-  assert.doesNotMatch(shell, /linkedDraftId=\{route\.capcutDraftId \|\| currentLinkedDraftId\}/);
+  assert.match(workspace, /lockToLinkedDraft/);
+  assert.match(workspace, /lockedDraftId=\{currentLinkedDraftId\}/);
+  assert.doesNotMatch(workspace, /linkedDraftId=\{route\.capcutDraftId \|\| currentLinkedDraftId\}/);
 });
 
 test("HyperFrames rendering is owner-scoped, asynchronous, and local-only", async () => {
@@ -128,7 +164,7 @@ test("HyperFrames rendering is owner-scoped, asynchronous, and local-only", asyn
   assert.match(fileRoute, /Readable\.toWeb/);
   assert.match(component, /useCreateHyperFramesRenderMutation/);
   assert.match(component, /pollingInterval: renderId \? 2000 : 0/);
-  assert.match(component, /Lancer le rendu local/);
+  assert.match(component, /Lancer le rendu (?:local|de la démo)/);
 });
 
 test("captures tool imports only from the linked CapCut project", async () => {
@@ -164,12 +200,15 @@ test("captures tool imports only from the linked CapCut project", async () => {
 });
 
 test("tool results are scoped to the signed-in owner and dossier", async () => {
-  const [service, route, detailRoute, store, toolsSlice] = await Promise.all([
+  const [service, route, detailRoute, store, toolsSlice, provider, shell, toolsPage] = await Promise.all([
     source("tools/tool-artifact-service.mjs"),
     source("app/api/tools/artifacts/route.ts"),
     source("app/api/tools/artifacts/[artifactId]/route.ts"),
     source("app/store/store.ts"),
     source("app/store/tools-slice.ts"),
+    source("app/store/provider.tsx"),
+    source("app/components/unified-studio-shell.tsx"),
+    source("app/tools/page.tsx"),
   ]);
   assert.match(service, /x-track-internal/);
   assert.match(service, /x-track-owner/);
@@ -178,8 +217,15 @@ test("tool results are scoped to the signed-in owner and dossier", async () => {
   assert.match(service, /writeFile\(temporary/);
   assert.match(route, /requireRequestUser/);
   assert.match(detailRoute, /requireRequestUser/);
-  assert.match(toolsSlice, /track-content:tools-state:v1/);
-  assert.match(store, /TOOLS_STATE_STORAGE_KEY/);
+  assert.match(toolsSlice, /track-content:tools-state:v2:/);
+  assert.match(toolsSlice, /TOOLS_STATE_LEGACY_STORAGE_KEY/);
+  assert.match(store, /toolsStorageKey/);
+  assert.doesNotMatch(provider, /toolsHydrateRequested\(/);
+  assert.match(toolsPage, /authenticatedOwnerKey=\{user\.userId\}/);
+  assert.match(shell, /toolsHydrateRequested\(\{ ownerKey: authenticatedOwnerKey \}\)/);
+  assert.doesNotMatch(provider, /toolsHydrateRequested\(\)/);
+  assert.match(toolsSlice, /snapshot\.ownerKey !== ownerKey/);
+  assert.match(store, /ownerKey: state\.tools\.ownerKey/);
   assert.match(store, /toolsReset/);
 });
 

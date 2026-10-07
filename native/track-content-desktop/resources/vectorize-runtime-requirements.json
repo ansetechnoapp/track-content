@@ -5,7 +5,8 @@
   "runtime": {
     "python": "runtime/python/python.exe",
     "pythonPackages": ["vtracer", "Pillow"],
-    "nodePackages": ["svgo", "@remotion/bundler", "@remotion/renderer"],
+    "nodePackages": ["svgo"],
+    "hyperframes": "runtime/hyperframes/node_modules/hyperframes@0.8.41",
     "ffmpeg": "runtime/ffmpeg.exe",
     "ffprobe": "runtime/ffprobe.exe"
   },
@@ -14,7 +15,14 @@
     "tools/svg_to_json.py",
     "tools/vectorize-service.mjs",
     "tools/vectorize-render-job.mjs",
-    "remotion/vectorize-index.tsx"
+    "tools/hyperframes-render-service.mjs",
+    "tools/hyperframes-native-runner.mjs",
+    "app/domain/vectorization-hyperframes/component.ts",
+    "app/domain/vectorization-hyperframes/animation.ts",
+    "app/domain/vectorization-hyperframes/markup.ts",
+    "app/domain/vectorization-hyperframes/styles.ts",
+    "app/domain/vectorization-hyperframes/timing.ts",
+    "app/domain/vectorization-hyperframes/types.ts"
   ],
   "policy": {
     "downloadOnLaunch": false,

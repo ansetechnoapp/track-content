@@ -1415,8 +1415,34 @@ fn verify_imported_media(
 }
 
 #[cfg(windows)]
-fn available_space_bytes(path: &Path) -> Result<u64, String> {
+fn encode_windows_directory_path(path: &Path) -> Result<Vec<u16>, String> {
     use std::os::windows::ffi::OsStrExt;
+    let mut wide = path.as_os_str().encode_wide().collect::<Vec<_>>();
+    if wide.is_empty() {
+        return Err("Le chemin Desktop est vide.".to_owned());
+    }
+    if wide.contains(&0) {
+        return Err("Le chemin Desktop contient un caractère NUL non valide.".to_owned());
+    }
+    let mut append_backslash = false;
+    if let Some(last) = wide.last_mut() {
+        match *last {
+            unit if unit == b'/' as u16 => *last = b'\\' as u16,
+            unit if unit != b'\\' as u16 => append_backslash = true,
+            _ => {}
+        }
+    }
+    if append_backslash {
+        wide.push(b'\\' as u16);
+    }
+    wide.push(0);
+    Ok(wide)
+}
+
+#[cfg(windows)]
+fn available_space_bytes(path: &Path) -> Result<u64, String> {
+    // The declaration matches the Win32 `BOOL WINAPI` ABI and the three
+    // `PULARGE_INTEGER` output parameters used by GetDiskFreeSpaceExW.
     unsafe extern "system" {
         fn GetDiskFreeSpaceExW(
             directory: *const u16,
@@ -1425,18 +1451,19 @@ fn available_space_bytes(path: &Path) -> Result<u64, String> {
             free: *mut u64,
         ) -> i32;
     }
-    let wide = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
+    let wide = encode_windows_directory_path(path)?;
     let mut available = 0u64;
     let mut total = 0u64;
     let mut free = 0u64;
+    // SAFETY: `wide` is a live NUL-terminated UTF-16 path without embedded NULs; each output
+    // pointer is aligned, writable storage that remains alive for the synchronous API call.
     let success =
         unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free) };
     if success == 0 {
-        return Err("Impossible de vérifier l’espace disque Desktop avant l’import.".to_owned());
+        return Err(format!(
+            "Impossible de vérifier l’espace disque Desktop avant l’import : {}",
+            std::io::Error::last_os_error()
+        ));
     }
     Ok(available)
 }
@@ -1600,6 +1627,21 @@ fn save_outputs_with_database(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_directory_path_encoding_checks_nul_and_terminates_unc_paths() {
+        let error = encode_windows_directory_path(Path::new("Desktop\0invalid")).unwrap_err();
+        assert!(error.contains("NUL"));
+
+        let encoded = encode_windows_directory_path(Path::new(r"\\server\share")).unwrap();
+        assert_eq!(encoded[encoded.len() - 2], b'\\' as u16);
+        assert_eq!(encoded[encoded.len() - 1], 0);
+
+        let encoded = encode_windows_directory_path(Path::new(r"\\server\share/")).unwrap();
+        assert_eq!(encoded[encoded.len() - 2], b'\\' as u16);
+        assert_eq!(encoded[encoded.len() - 1], 0);
+    }
 
     fn short_source(role: char, duration: f64) -> Source {
         Source {

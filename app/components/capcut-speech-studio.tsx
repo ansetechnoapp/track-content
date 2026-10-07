@@ -1,7 +1,8 @@
 "use client";
 
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { createToolRun } from "../domain/tools-workspace";
 import { useCreateToolsArtifactMutation } from "../store/api";
 import { useAppDispatch } from "../store/hooks";
 import { toolRunUpserted } from "../store/tools-slice";
@@ -425,7 +426,8 @@ type CapCutHistoryEntry = {
 type CapCutAutomationState = "idle" | "discovering" | "preflighting" | "ready" | "applying" | "applied" | "error";
 type CapCutWorkflowState = "idle" | "draft-selected" | "media-selected" | "session-uploaded" | "analyzing" | "analysis-ready" | "draft-creation-pending" | "draft-created" | "preflight-ready" | "applying" | "applied" | "recoverable-error";
 
-const SPEECH_SERVER = "http://127.0.0.1:8789";
+const SPEECH_API_ROOT = "/api/speech";
+const CAPCUT_API_ROOT = "/api/capcut";
 const MAX_INPUT_BYTES = 250 * 1024 * 1024;
 const DEFAULT_CAPCUT_PATH = "";
 
@@ -461,6 +463,8 @@ export default function CapCutSpeechStudio({
   onUnlinkDraft,
   onCreateStudioProject,
 }: CapCutSpeechStudioProps = {}) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const projectRequestRef = useRef(0);
@@ -507,8 +511,8 @@ export default function CapCutSpeechStudio({
     async function restoreWorkspace() {
       try {
         const [healthResponse, capcutResponse] = await Promise.all([
-          fetch(`${SPEECH_SERVER}/health`, { cache: "no-store" }),
-          fetch(`${SPEECH_SERVER}/api/capcut/control/projects`, { cache: "no-store" }),
+          fetch(`${SPEECH_API_ROOT}/health`, { cache: "no-store" }),
+          fetch(`${CAPCUT_API_ROOT}/control/projects`, { cache: "no-store" }),
         ]);
         const health = await healthResponse.json().catch(() => null) as { ready?: boolean } | null;
         const capcutLibrary = await capcutResponse.json().catch(() => null) as Partial<CapCutLibraryResponse> | null;
@@ -537,10 +541,10 @@ export default function CapCutSpeechStudio({
 
   const duration = analysis?.duration || sourceDuration || 0;
   const sourceUrl = useMemo(() => {
-    if (analysisSession && !projectId) return `${SPEECH_SERVER}/api/capcut/control/analysis-sessions/${encodeURIComponent(analysisSession.sessionId)}/source`;
+    if (analysisSession && !projectId) return `${CAPCUT_API_ROOT}/control/analysis-sessions/${encodeURIComponent(analysisSession.sessionId)}/source`;
     if (file) return URL.createObjectURL(file);
     return projectId && selectedMediaId
-      ? `${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(projectId)}/speech/source?mediaId=${encodeURIComponent(selectedMediaId)}`
+      ? `${CAPCUT_API_ROOT}/control/projects/${encodeURIComponent(projectId)}/speech/source?mediaId=${encodeURIComponent(selectedMediaId)}`
       : null;
   }, [analysisSession, file, projectId, selectedMediaId]);
   const segments = useMemo(() => analysis?.segments || [], [analysis]);
@@ -618,7 +622,7 @@ export default function CapCutSpeechStudio({
   async function refreshCapcutProjects() {
     setCapcutLibraryLoading(true);
     try {
-      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects`, { cache: "no-store" });
+      const response = await fetch(`${CAPCUT_API_ROOT}/control/projects`, { cache: "no-store" });
       const payload = await response.json().catch(() => null) as Partial<CapCutLibraryResponse> | null;
       if (!response.ok || !Array.isArray(payload?.projects)) throw new Error("Les projets CapCut réels ne sont pas accessibles pour le moment.");
       setCapcutProjects(payload.projects as CapCutSpeechSummary[]);
@@ -653,7 +657,7 @@ export default function CapCutSpeechStudio({
     projectRequestRef.current = requestId;
     setError(null);
     try {
-      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(nextProjectId)}/speech`, { cache: "no-store" });
+      const response = await fetch(`${CAPCUT_API_ROOT}/control/projects/${encodeURIComponent(nextProjectId)}/speech`, { cache: "no-store" });
       const payload = await response.json().catch(() => null) as CapCutSpeechStateResponse & { error?: string } | null;
       if (!response.ok || !payload?.project || !payload.state) throw new Error(payload?.error || "Le projet CapCut est introuvable.");
       if (requestId !== projectRequestRef.current) return;
@@ -798,7 +802,7 @@ export default function CapCutSpeechStudio({
     try {
       const formData = new FormData();
       formData.set("video", nextFile);
-      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/analysis-sessions`, { method: "POST", body: formData, signal: controller.signal });
+      const response = await fetch(`${CAPCUT_API_ROOT}/control/analysis-sessions`, { method: "POST", body: formData, signal: controller.signal });
       const payload = await response.json().catch(() => null) as { error?: string; session?: AnalysisSession } | null;
       if (!response.ok || !payload?.session) throw new Error(payload?.error || "La session temporaire n’a pas pu être créée.");
       if (requestId !== projectRequestRef.current) return;
@@ -839,7 +843,7 @@ export default function CapCutSpeechStudio({
     setError(null);
     let createdDraftId = "";
     try {
-      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/analysis-sessions/${encodeURIComponent(analysisSession.sessionId)}/create-draft`, {
+      const response = await fetch(`${CAPCUT_API_ROOT}/control/analysis-sessions/${encodeURIComponent(analysisSession.sessionId)}/create-draft`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: requestedTitle, sensitivity, keepAmbiguous, mergeShortGaps }),
@@ -890,7 +894,7 @@ export default function CapCutSpeechStudio({
     const revision = stateRevisionRef.current + 1;
     stateRevisionRef.current = revision;
     try {
-      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(projectId)}/speech/state`, {
+      const response = await fetch(`${CAPCUT_API_ROOT}/control/projects/${encodeURIComponent(projectId)}/speech/state`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...changes, stateRevision: revision }),
@@ -1003,7 +1007,7 @@ export default function CapCutSpeechStudio({
     setCapcutAutomationResult(null);
     setError(null);
     setMessage(null);
-    const operation = createToolRun(
+    const operation = createScopedToolRun(
       "speech",
       { projectId: studioProjectId, draftId: projectId || "" },
       [projectId || analysisSession?.sessionId || "direct-upload", selectedMediaId],
@@ -1012,7 +1016,6 @@ export default function CapCutSpeechStudio({
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
       const response = await requestSpeechAnalysis({
-        serverUrl: SPEECH_SERVER,
         draftId: projectId,
         sessionId: analysisSession?.sessionId,
         sourceMediaId: selectedMediaId,
@@ -1102,7 +1105,7 @@ export default function CapCutSpeechStudio({
     setMessage("Copie de travail CapCut en préparation. Le projet original ne sera pas modifié.");
     let copyDraftId = "";
     try {
-      const copyResponse = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(projectId)}/speech/prepare-copy`, {
+      const copyResponse = await fetch(`${CAPCUT_API_ROOT}/control/projects/${encodeURIComponent(projectId)}/speech/prepare-copy`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title, sourceMediaId: selectedMediaId, confirm: true }),
@@ -1123,7 +1126,7 @@ export default function CapCutSpeechStudio({
       setProjectState("draft-created");
       onNavigate?.({ capcutDraftId: copyDraftId, capcutMediaId: copyPayload.sourceMediaId }, true);
 
-      const preflightResponse = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(copyDraftId)}/speech/preflight`, {
+      const preflightResponse = await fetch(`${CAPCUT_API_ROOT}/control/projects/${encodeURIComponent(copyDraftId)}/speech/preflight`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ capcutPath: copiedProject.capcutPath, mode: requestedMode, sourceMediaId: copyPayload.sourceMediaId }),
@@ -1136,7 +1139,7 @@ export default function CapCutSpeechStudio({
       setActiveProject(hydrateProject(preflightPayload.project, preflightPayload.state));
 
       setCapcutAutomationState("applying");
-      const applyResponse = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(copyDraftId)}/speech/apply`, {
+      const applyResponse = await fetch(`${CAPCUT_API_ROOT}/control/projects/${encodeURIComponent(copyDraftId)}/speech/apply`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ capcutPath: preflightPayload.project.projectPath, mode: requestedMode, operationId: preflightPayload.operationId, sourceMediaId: copyPayload.sourceMediaId, confirm: true }),
@@ -1181,7 +1184,7 @@ export default function CapCutSpeechStudio({
     }
     if (!window.confirm("CapCut doit être fermé. Restaurer la dernière sauvegarde et annuler l’opération actuelle ?")) return;
     try {
-      const response = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(projectId)}/speech/restore`, {
+      const response = await fetch(`${CAPCUT_API_ROOT}/control/projects/${encodeURIComponent(projectId)}/speech/restore`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ capcutPath: projectPath.trim(), backup, sourceMediaId: selectedMediaId, confirm: true }),

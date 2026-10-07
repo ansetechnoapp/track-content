@@ -177,9 +177,14 @@ export default function AgentScriptManager({ projectId, productionIntent = null,
         {selected ? <aside className="agent-script-inspector" aria-labelledby="agent-script-inspector-title">
           <div className="agent-script-inspector-heading"><div><span>{TYPE_LABELS[selected.type]} · {selected.family}</span><h2 id="agent-script-inspector-title">{selected.name}</h2></div><span className={`agent-script-risk is-${selected.risk}`}>{selected.risk === "read" ? "Lecture seule" : selected.risk === "write" ? "Écriture" : "Rendu"}</span></div>
           <p className="agent-script-description">{selected.description}</p>
-          <div className="agent-script-meta"><span><small>Rôle agent</small><strong>{selected.agentRole}</strong></span><span><small>Entrée</small><strong>{selected.entrypoint}</strong></span><span><small>Durée estimée</small><strong>{selected.estimatedDurationSeconds}s</strong></span><span><small>Estimation RAM · CPU</small><strong>{selected.resources.memoryMiB} Mio · {selected.resources.cpuThreads} threads</strong></span></div>
+          <div className="agent-script-meta"><span><small>Rôle agent</small><strong>{selected.agentRole}</strong></span><span><small>Entrée</small><strong>{selected.entrypoint || selected.commandPreview}</strong></span><span><small>Durée estimée</small><strong>{selected.estimatedDurationSeconds}s</strong></span><span><small>Estimation RAM · CPU</small><strong>{selected.resources.memoryMiB} Mio · {selected.resources.cpuThreads} threads</strong></span></div>
 
-          <div className="agent-script-inspector-block"><span className="agent-script-block-label">COMMANDE RÉSOLUE PAR LE REGISTRE</span>{selected.commandPreview ? <code>{selected.commandPreview}</code> : null}{selected.steps.length ? <ol className="agent-script-steps">{selected.steps.map((step, index) => <li key={step.scriptId}><i>{String(index + 1).padStart(2, "0")}</i><span>{step.label}<small>{step.scriptId}</small></span></li>)}</ol> : null}</div>
+          <div className="agent-script-inspector-block"><span className="agent-script-block-label">COMMANDE RÉSOLUE PAR LE REGISTRE</span>{selected.commandPreview ? <code>{selected.commandPreview}</code> : null}{selected.steps.length ? <ol className="agent-script-steps">{selected.steps.map((step, index) => {
+            const isWorkflowStep = typeof step !== "string" && "scriptId" in step;
+            const title = typeof step === "string" ? step : isWorkflowStep ? step.label : step.title;
+            const detail = typeof step === "string" ? "Étape déclarative" : isWorkflowStep ? step.scriptId : `${step.tool} · ${step.deliverable}`;
+            return <li key={isWorkflowStep ? step.scriptId : `${selected.id}-step-${index}`}><i>{String(index + 1).padStart(2, "0")}</i><span>{title}<small>{detail}</small></span></li>;
+          })}</ol> : null}</div>
 
           {selected.inputs.length ? (
             <div className="agent-script-inputs">

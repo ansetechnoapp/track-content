@@ -1,14 +1,15 @@
 import { ProductionError } from "../../../../domain/production-workflow";
-import { assertProductionOrigin, productionFailure } from "../../../../server/production-http";
+import {
+  assertSameOriginProductionRequest,
+  productionFailure,
+} from "../../../../server/production-http";
+import { requireOwnedContentProductionProject } from "../../../../server/owned-content-production-project";
 import { requireRequestUser } from "../../../../server/request-user";
 
 export const dynamic = "force-dynamic";
 const LOCAL_AGENT_SCRIPTS_URL = "http://127.0.0.1:8788/api/agent-scripts/runs";
 
-async function proxy(request: Request, owner: string, runId: string, action = "") {
-  const sourceUrl = new URL(request.url);
-  const projectId = sourceUrl.searchParams.get("projectId");
-  if (!projectId?.trim()) throw new ProductionError("Un projet Studio est obligatoire pour consulter cette exécution.", 409);
+async function proxy(request: Request, owner: string, projectId: string, runId: string, action = "") {
   const target = new URL(LOCAL_AGENT_SCRIPTS_URL + "/" + encodeURIComponent(runId) + (action ? "/" + action : ""));
   target.searchParams.set("projectId", projectId);
   const headers = new Headers({ "X-Track-Internal": "agent-scripts-v1", "X-Track-Owner": owner });
@@ -19,12 +20,20 @@ async function proxy(request: Request, owner: string, runId: string, action = ""
   }
 }
 
+function requestedProjectId(request: Request) {
+  const projectId = new URL(request.url).searchParams.get("projectId")?.trim() || "";
+  if (!projectId) throw new ProductionError("Un projet Studio est obligatoire pour consulter cette exécution.", 409);
+  return projectId;
+}
+
 export async function GET(request: Request, context: { params: Promise<{ runId: string }> }) {
   try {
     const user = await requireRequestUser();
+    const projectId = requestedProjectId(request);
+    await requireOwnedContentProductionProject(user.userId, projectId, { allowArchived: true });
     const { runId } = await context.params;
-    const response = await proxy(request, user.userId, runId);
-    return new Response(response.body, { status: response.status, headers: response.headers });
+    const response = await proxy(request, user.userId, projectId, runId);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers });
   } catch (error) {
     return productionFailure(error);
   }
@@ -32,11 +41,13 @@ export async function GET(request: Request, context: { params: Promise<{ runId: 
 
 export async function POST(request: Request, context: { params: Promise<{ runId: string }> }) {
   try {
-    assertProductionOrigin(request);
+    assertSameOriginProductionRequest(request);
     const user = await requireRequestUser();
+    const projectId = requestedProjectId(request);
+    await requireOwnedContentProductionProject(user.userId, projectId, { allowArchived: true });
     const { runId } = await context.params;
-    const response = await proxy(request, user.userId, runId, "cancel");
-    return new Response(response.body, { status: response.status, headers: response.headers });
+    const response = await proxy(request, user.userId, projectId, runId, "cancel");
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers });
   } catch (error) {
     return productionFailure(error);
   }

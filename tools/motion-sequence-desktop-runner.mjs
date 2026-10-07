@@ -1,20 +1,18 @@
-import { bundle } from "@remotion/bundler";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { createServer } from "node:http";
 import { constants as fsConstants } from "node:fs";
-import { access, lstat, mkdir, readFile, realpath, rm, stat, statfs } from "node:fs/promises";
+import { access, copyFile, lstat, mkdir, readFile, realpath, rm, stat, statfs } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { createRequire, syncBuiltinESMExports } from "node:module";
-import ffmpegStatic from "ffmpeg-static";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease, verifyResourceLease } from "./resource-scheduler.mjs";
-import { resolveRemotionBrowserOptions } from "./remotion-runtime.mjs";
+import { resolveRuntime, resolveDesktopDataRoot } from "./hyperframes-native-runner.mjs";
+import { cleanupHyperFramesRender, createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile } from "./hyperframes-render-service.mjs";
 import { assertMotionRequestFingerprint, buildMotionSequenceCompositionProps, motionSnapshotSha256, normalizeMotionSequenceRequest, validateMotionSequenceSnapshot } from "./motion-sequence-render-core.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const ENTRY_POINT = path.join(PROJECT_ROOT, "remotion", "index.ts");
 const CATALOG_PATH = path.join(PROJECT_ROOT, "native", "track-content-desktop", "resources", "motion-catalog.v1.json");
 const RENDER_RESOURCES = Object.freeze({ profile: "render", memoryMiB: 4096, cpuThreads: 3, locks: ["heavy-render"] });
 const FPS = 30;
@@ -58,60 +56,10 @@ function createCancellationController() {
   };
 }
 
-function normalizedExecutable(value) {
-  if (typeof value !== "string" || !value.trim()) return "";
-  try { return path.resolve(value).toLowerCase(); }
-  catch { return ""; }
-}
-
-function trackRemotionChildProcesses(executables) {
-  const childProcess = createRequire(import.meta.url)("node:child_process");
-  const originalSpawn = childProcess.spawn;
-  const tracked = new Set(executables.map(normalizedExecutable).filter(Boolean));
-  const registrations = new Set();
-  let registrationError = null;
-  const wrappedSpawn = function (command, ...args) {
-    const processArgs = [...args];
-    const optionsIndex = Array.isArray(processArgs[0]) ? 1 : 0;
-    const options = processArgs[optionsIndex] || {};
-    processArgs[optionsIndex] = { ...options, env: resourceLeaseEnvironment(options.env || process.env) };
-    const child = originalSpawn.call(this, command, ...processArgs);
-    if (Number.isInteger(child?.pid) && tracked.has(normalizedExecutable(String(command)))) {
-      let closed = false;
-      let unregister = () => undefined;
-      const release = () => { closed = true; unregister(); };
-      child.once("close", release);
-      child.once("error", release);
-      const registration = registerResourceProcess(child.pid).then((drop) => {
-        unregister = drop;
-        if (closed) unregister();
-      }).catch((error) => {
-        registrationError ||= error;
-        try { child.kill(); } catch { /* close handler removes the process entry */ }
-      });
-      registrations.add(registration);
-      void registration.finally(() => registrations.delete(registration));
-    }
-    return child;
-  };
-  childProcess.spawn = wrappedSpawn;
-  syncBuiltinESMExports();
-  return {
-    registrationError: () => registrationError,
-    async waitForRegistrations() { await Promise.all([...registrations]); },
-    restore() {
-      if (childProcess.spawn === wrappedSpawn) {
-        childProcess.spawn = originalSpawn;
-        syncBuiltinESMExports();
-      }
-    },
-  };
-}
-
 function desktopRoot() {
-  const appData = process.env.LOCALAPPDATA;
-  if (!appData) throw new Error("LOCALAPPDATA est absent; le runner ne peut pas localiser les médias Desktop.");
-  return path.join(appData, "TrackContent", "Desktop");
+  const resolved = resolveDesktopDataRoot();
+  if (!resolved.ready) throw new Error(resolved.reason || "Le chemin canonique des données Desktop est absent.");
+  return resolved.path;
 }
 
 function projectHash(projectId, length = 24) {
@@ -246,41 +194,41 @@ function decodeSample(ffmpeg, media) {
 
 async function checkRuntime(dataRoot, { transparent, audio }) {
   const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major < 22 || (major === 22 && minor < 13)) throw new Error(`Node 22.13 ou plus récent est requis; trouvé ${process.versions.node}.`);
-  const packageJson = JSON.parse(await readFile(path.join(PROJECT_ROOT, "package.json"), "utf8"));
-  const versions = {};
-  for (const name of ["@remotion/bundler", "@remotion/renderer", "remotion"]) {
-    const expected = packageJson.dependencies?.[name];
-    const installed = JSON.parse(await readFile(path.join(PROJECT_ROOT, "node_modules", ...name.split("/"), "package.json"), "utf8"));
-    if (!expected || installed.version !== expected) throw new Error(`${name} attendu en ${expected || "version déclarée"}, trouvé ${installed.version || "inconnu"}.`);
-    versions[name] = installed.version;
+  if (major < 22 || (major === 22 && minor < 13)) throw new Error("Node 22.13 ou plus récent est requis; trouvé " + process.versions.node + ".");
+  const runtime = resolveRuntime();
+  const manifest = JSON.parse(await readFile(runtime.enginePackage, "utf8"));
+  if (manifest.version !== "0.8.41") throw new Error("HyperFrames Desktop 0.8.41 requis; trouvé " + (manifest.version || "inconnu") + ".");
+  await Promise.all([
+    runtime.engineEntry, runtime.browser, runtime.ffmpeg,
+    path.join(PROJECT_ROOT, "app", "domain", "motion-sequence-hyperframes", "component.ts"),
+  ].map((file) => access(file)));
+  const browser = spawnSync(runtime.browser, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 15_000, maxBuffer: 1024 * 1024 });
+  if (browser.error || browser.status !== 0 || !/(?:Chrome|Chromium)/iu.test(String(browser.stdout || "") + String(browser.stderr || ""))) {
+    throw new Error("Chrome Headless Shell HyperFrames inutilisable : " + (browser.error?.message || String(browser.stderr || "version non confirmée").slice(0, 300)));
   }
-  const rootSource = await readFile(path.join(PROJECT_ROOT, "remotion", "Root.tsx"), "utf8");
-  if (!/id=["']MotionSequences["']/.test(rootSource) || !/component=\{MotionSequenceComposition\}/.test(rootSource)) throw new Error("La composition MotionSequences n’est pas enregistrée dans Remotion Root.");
-  const ffmpeg = process.env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || ffmpegStatic || "ffmpeg";
+  const ffmpeg = runtime.ffmpeg;
   const ffmpegVersion = checkFfmpeg(ffmpeg);
   const ffprobe = checkFfprobe(dataRoot, ffmpeg);
   const encoders = spawnSync(ffmpeg, ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true, timeout: 20_000, maxBuffer: 4 * 1024 * 1024 });
-  if (encoders.error || encoders.status !== 0) throw new Error(`Impossible de vérifier les encodeurs FFmpeg : ${encoders.error?.message || (encoders.stderr || "").slice(0, 400)}`);
-  const encoderList = `${encoders.stdout || ""}\n${encoders.stderr || ""}`;
-  const requiredVideoEncoder = transparent ? "libvpx-vp9" : "libvpx";
-  if (!new RegExp(`\\b${requiredVideoEncoder}\\b`).test(encoderList)) throw new Error(`FFmpeg ne fournit pas l’encodeur ${requiredVideoEncoder} requis pour ce rendu.`);
+  if (encoders.error || encoders.status !== 0) throw new Error("Impossible de vérifier les encodeurs FFmpeg : " + (encoders.error?.message || String(encoders.stderr || "").slice(0, 400)));
+  const encoderList = String(encoders.stdout || "") + "\n" + String(encoders.stderr || "");
+  // HyperFrames 0.8.41 encodes every WebM with VP9, whether or not alpha is enabled.
+  const requiredVideoEncoder = "libvpx-vp9";
+  if (!new RegExp("\\b" + requiredVideoEncoder + "\\b").test(encoderList)) throw new Error("FFmpeg ne fournit pas l’encodeur " + requiredVideoEncoder + " requis pour ce rendu.");
   if (audio && !/\blibopus\b/.test(encoderList)) throw new Error("FFmpeg ne fournit pas libopus pour intégrer l’audio au WebM.");
   if (transparent) {
     const alpha = spawnSync(ffmpeg, ["-hide_banner", "-h", "encoder=libvpx-vp9"], { encoding: "utf8", windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 });
-    if (alpha.error || alpha.status !== 0 || !/Supported pixel formats:[^\r\n]*\byuva420p\b/i.test(`${alpha.stdout || ""}\n${alpha.stderr || ""}`)) throw new Error("L’encodeur VP9 disponible ne prend pas en charge le pixel format yuva420p requis par la transparence.");
+    if (alpha.error || alpha.status !== 0 || !/Supported pixel formats:[^\r\n]*\byuva420p\b/i.test(String(alpha.stdout || "") + "\n" + String(alpha.stderr || ""))) {
+      throw new Error("L’encodeur VP9 disponible ne prend pas en charge le pixel format yuva420p requis par la transparence.");
+    }
   }
-  const browserOptions = resolveRemotionBrowserOptions();
-  if (!browserOptions.browserExecutable) throw new Error("Chromium Headless Shell n’est pas configuré. Le rendu s’arrête sans télécharger de navigateur.");
-  await access(browserOptions.browserExecutable).catch(() => { throw new Error(`Chromium Headless Shell fourni par Desktop introuvable : ${browserOptions.browserExecutable}`); });
   const disk = await statfs(dataRoot);
   return {
-    ffmpeg: String(ffmpeg), ffmpegVersion, ffprobe, encoders: encoderList, node: process.versions.node, packages: versions,
-    browserExecutable: browserOptions.browserExecutable || null,
-    availableBytes: Number(disk.bavail) * Number(disk.bsize), browserOptions,
+    ffmpeg: String(ffmpeg), ffmpegVersion, ffprobe, encoders: encoderList, node: process.versions.node,
+    hyperframes: manifest.version, browserExecutable: runtime.browser,
+    availableBytes: Number(disk.bavail) * Number(disk.bsize),
   };
 }
-
 function selectedMedia(request, verifiedAssets) {
   const draft = request.snapshot.drafts[request.snapshot.selected_key];
   if (!draft) return { audio: null, video: null };
@@ -324,7 +272,7 @@ async function makePreflight(request, dataRoot, requestSha256) {
     transparent: composition.transparent, audio_included: Boolean(media.audio), video_background: Boolean(media.video),
     resources: process.env.TRACK_CONTENT_RESOURCE_LEASE ? JSON.parse(process.env.TRACK_CONTENT_RESOURCE_LEASE).resources || null : RENDER_RESOURCES,
     disk: { available_mib: availableMiB, required_free_mib: requiredFreeMiB, estimate: true },
-    capabilities: { node: runtime.node, packages: runtime.packages, ffmpeg: runtime.ffmpegVersion, ffmpeg_path: runtime.ffmpeg, ffprobe: runtime.ffprobe.version, ffprobe_path: runtime.ffprobe.path, browser_executable: runtime.browserExecutable },
+    capabilities: { node: runtime.node, packages: { hyperframes: runtime.hyperframes }, ffmpeg: runtime.ffmpegVersion, ffmpeg_path: runtime.ffmpeg, ffprobe: runtime.ffprobe.version, ffprobe_path: runtime.ffprobe.path, browser_executable: runtime.browserExecutable },
   };
 }
 
@@ -454,8 +402,10 @@ async function inspectAndDecode(ffmpeg, ffprobe, outputPath, preflight, transpar
   const [numerator, denominator] = String(video?.avg_frame_rate || "").split("/").map(Number);
   const probedFrames = Number(video?.nb_read_frames);
   const probedDuration = Number(metadata.format?.duration);
-  const expectedCodec = transparent ? "vp9" : "vp8";
-  if (!video || video.codec_name !== expectedCodec || video.width !== preflight.width || video.height !== preflight.height) throw new Error("Le codec ou les dimensions WebM ne correspondent pas au rendu Motion demandé.");
+  const expectedCodec = "vp9";
+  if (!video || video.codec_name !== expectedCodec || video.width !== preflight.width || video.height !== preflight.height) {
+    throw new Error(`Le WebM HyperFrames doit être en VP9 à ${preflight.width}×${preflight.height}; reçu ${video?.codec_name || "codec absent"} à ${video?.width || "?"}×${video?.height || "?"}.`);
+  }
   if (!Number.isFinite(numerator / denominator) || Math.abs(numerator / denominator - FPS) > 0.02) throw new Error("FFprobe n’a pas confirmé une cadence constante de 30 i/s.");
   if (probedFrames !== preflight.frame_count) throw new Error(`FFprobe a compté ${probedFrames} images vidéo au lieu de ${preflight.frame_count}.`);
   if (Number.isFinite(probedDuration) && Math.abs(probedDuration - preflight.duration_seconds) > 1 / FPS) throw new Error("La durée WebM vérifiée par FFprobe diffère de la durée calculée.");
@@ -485,90 +435,108 @@ async function inspectAndDecode(ffmpeg, ffprobe, outputPath, preflight, transpar
 
 async function render(request, preflight, requestPath, dataRoot, expectedProjectId) {
   const cancellation = createCancellationController();
-  try { return await withResourceLease(RENDER_RESOURCES, async () => {
-    const lease = await verifyResourceLease(RENDER_RESOURCES);
+  try {
+    return await withResourceLease(RENDER_RESOURCES, async () => {
+      const lease = await verifyResourceLease(RENDER_RESOURCES);
       const current = await readRequest(requestPath, dataRoot, expectedProjectId);
       assertMotionRequestFingerprint(preflight.request_sha256, current.requestSha256);
       if (JSON.stringify(current.request) !== JSON.stringify(request)) throw new Error("La demande Motion a changé depuis son précontrôle; recommencez.");
       const freshPreflight = await makePreflight(request, dataRoot, current.requestSha256);
-    if (freshPreflight.output_directory !== preflight.output_directory) throw new Error("La destination Motion a changé depuis le précontrôle.");
-    const segments = ["artifacts", "motion-sequence-renders", projectHash(request.project_id), `render-${request.request_id}`];
-    const parent = await safeDirectory(dataRoot, segments.slice(0, -1), true);
-    const outputDirectory = path.join(parent, segments.at(-1));
-    await mkdir(outputDirectory, { recursive: false });
-    const filename = `motion-studio-${request.snapshot.active_view === "montage" ? "montage" : request.snapshot.selected_key}.webm`;
-    const outputPath = path.join(outputDirectory, filename);
-    const workDirectory = path.join(dataRoot, "work", "motion-sequence", request.request_id);
-    let mediaServer;
-    let childTracking;
-    let outputCreated = false;
-    const renderStartedAt = new Date().toISOString();
-    try {
-      await safeDirectory(dataRoot, ["work", "motion-sequence"], true);
-      await mkdir(workDirectory, { recursive: false });
-      cancellation.assertNotCancelled();
-      const catalog = await loadCatalog();
-      const assets = await verifySnapshotAssets(request.snapshot, request.project_id, dataRoot);
-      const media = selectedMedia(request, assets);
-      mediaServer = await startMediaServer(media);
-      const compositionRequest = buildMotionSequenceCompositionProps(request, catalog, mediaServer.urls);
-      const browserOptions = resolveRemotionBrowserOptions();
-      childTracking = trackRemotionChildProcesses([browserOptions.browserExecutable, freshPreflight.capabilities.ffmpeg_path]);
-      const { renderMedia, selectComposition } = await import("@remotion/renderer");
-      const serveUrl = await bundle({ entryPoint: ENTRY_POINT, outDir: path.join(workDirectory, "bundle") });
-      cancellation.assertNotCancelled();
-      const inputProps = compositionRequest.props;
-      const composition = await selectComposition({ serveUrl, id: "MotionSequences", inputProps, ...browserOptions });
-      cancellation.assertNotCancelled();
-      await renderMedia({
-        composition, serveUrl, codec: compositionRequest.transparent ? "vp9" : "vp8",
-        imageFormat: "png",
-        ...(compositionRequest.transparent ? { pixelFormat: "yuva420p" } : {}),
-        ...(media.audio ? { audioCodec: "opus", audioBitrate: "192K" } : {}),
-        outputLocation: outputPath, inputProps, overwrite: false, concurrency: 2,
-        chromiumOptions: { gl: "angle" }, videoBitrate: "10M",
-        ffmpegOverride: freshPreflight.capabilities.ffmpeg_path,
-        cancelSignal: cancellation.registerRenderCancellation,
-        ...browserOptions,
-      });
-      cancellation.assertNotCancelled();
-        await childTracking.waitForRegistrations();
-      const registrationError = childTracking.registrationError();
-      if (registrationError) throw new Error(`Impossible d’inscrire un processus Remotion au bail partagé : ${registrationError.message}`);
-        childTracking.restore();
-      outputCreated = true;
-      const outputInfo = await lstat(outputPath);
-      if (outputInfo.isSymbolicLink() || !outputInfo.isFile() || outputInfo.size < 128) throw new Error("Remotion n’a pas produit de fichier WebM ordinaire non vide.");
+      if (freshPreflight.output_directory !== preflight.output_directory) throw new Error("La destination Motion a changé depuis le précontrôle.");
+      const segments = ["artifacts", "motion-sequence-renders", projectHash(request.project_id), "render-" + request.request_id];
+      const parent = await safeDirectory(dataRoot, segments.slice(0, -1), true);
+      const outputDirectory = path.join(parent, segments.at(-1));
+      await mkdir(outputDirectory, { recursive: false });
+      const filename = "motion-studio-" + (request.snapshot.active_view === "montage" ? "montage" : request.snapshot.selected_key) + ".webm";
+      const outputPath = path.join(outputDirectory, filename);
+      let mediaServer;
+      let outputCreated = false;
+      const renderStartedAt = new Date().toISOString();
+      const startedMs = Date.now();
+      let hyperFramesJobId = "";
+      try {
+        cancellation.assertNotCancelled();
+        const catalog = await loadCatalog();
+        const assets = await verifySnapshotAssets(request.snapshot, request.project_id, dataRoot);
+        const media = selectedMedia(request, assets);
+        mediaServer = await startMediaServer(media);
+        const compositionRequest = buildMotionSequenceCompositionProps(request, catalog, mediaServer.urls);
+        const { buildMotionSequenceHyperFramesComponent } = await import("../app/domain/motion-sequence-hyperframes/component.ts");
+        const compositionHtml = buildMotionSequenceHyperFramesComponent({
+          ...compositionRequest.props,
+          width: compositionRequest.width,
+          height: compositionRequest.height,
+          fps: FPS,
+          stylesheetHref: "vendor/tailwind.css",
+          gsapHref: "vendor/gsap.min.js",
+        });
+        const queued = await createHyperFramesCompositionRender({
+          projectId: request.project_id,
+          ownerId: "desktop-motion-sequence",
+          quality: "final",
+          compositionHtml,
+          compositionId: "motion-sequence",
+          outputName: "motion-sequence",
+          durationSeconds: compositionRequest.durationSeconds,
+          width: compositionRequest.width,
+          height: compositionRequest.height,
+          outputWidth: compositionRequest.width,
+          outputHeight: compositionRequest.height,
+          fps: FPS,
+          includeAudio: Boolean(media.audio),
+          includeMp4: false,
+          // The sequence labels are painted into Canvas; HyperFrames cannot inspect their contrast as DOM text.
+          checkContrast: false,
+        });
+        hyperFramesJobId = queued.jobId;
+        const deadline = Date.now() + 30 * 60 * 1000;
+        let renderJob = queued;
+        while (renderJob.status === "queued" || renderJob.status === "running") {
+          cancellation.assertNotCancelled();
+          if (Date.now() >= deadline) throw new Error("Le rendu HyperFrames Motion a dépassé le délai de 30 minutes.");
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          renderJob = await getHyperFramesRender(queued.jobId, "desktop-motion-sequence");
+          if (!renderJob) throw new Error("Le service HyperFrames a perdu l’identifiant du rendu Motion.");
+        }
+        if (renderJob.status !== "completed" || !renderJob.output) throw new Error(renderJob.error || "Le rendu HyperFrames Motion n’a pas abouti.");
+        const source = await getHyperFramesRenderFile(queued.jobId, "webm", "desktop-motion-sequence");
+        if (!source) throw new Error("Le WebM HyperFrames terminé est absent du registre des rendus.");
+        cancellation.assertNotCancelled();
+        await copyFile(source.filePath, outputPath);
+        outputCreated = true;
+        const outputInfo = await lstat(outputPath);
+        if (outputInfo.isSymbolicLink() || !outputInfo.isFile() || outputInfo.size < 128) throw new Error("HyperFrames n’a pas produit un fichier WebM ordinaire non vide.");
         await inspectAndDecode(freshPreflight.capabilities.ffmpeg_path, freshPreflight.capabilities.ffprobe_path, outputPath, freshPreflight, compositionRequest.transparent, cancellation);
-      const digest = await sha256File(outputPath);
-      const completedAt = new Date().toISOString();
+        const digest = await sha256File(outputPath);
+        const completedAt = new Date().toISOString();
         const snapshotHash = motionSnapshotSha256(request.snapshot);
-      const info = await stat(outputPath);
-      return {
-        format: "track-content-motion-sequence-render-v1", schema_version: 1,
-        request_id: request.request_id, project_id: request.project_id,
-        expected_revision: request.expected_revision, scene_keys: compositionRequest.sceneKeys,
-        file_name: filename, file_path: outputPath, mime_type: "video/webm", size_bytes: info.size,
+        const info = await stat(outputPath);
+        return {
+          format: "track-content-motion-sequence-render-v1", schema_version: 1,
+          request_id: request.request_id, project_id: request.project_id,
+          expected_revision: request.expected_revision, scene_keys: compositionRequest.sceneKeys,
+          file_name: filename, file_path: outputPath, mime_type: "video/webm", size_bytes: info.size,
           sha256: digest, request_sha256: preflight.request_sha256, snapshot_sha256: snapshotHash,
-        width: compositionRequest.width, height: compositionRequest.height, fps: FPS,
-        frame_count: compositionRequest.durationInFrames, duration_seconds: compositionRequest.durationSeconds,
-        started_at: renderStartedAt, completed_at: completedAt,
-        output_directory: outputDirectory, resources: lease.resources,
-        estimated_disk: freshPreflight.disk,
-      };
-    } catch (error) {
-      if (outputCreated || error?.code === "ABORT_ERR") await rm(outputPath, { force: true }).catch(() => undefined);
-      await rm(outputDirectory, { recursive: true, force: true }).catch(() => undefined);
-      throw error;
-    } finally {
-      childTracking?.restore();
-      if (mediaServer) await mediaServer.close().catch(() => undefined);
-      await rm(workDirectory, { recursive: true, force: true }).catch(() => undefined);
-    }
-  }, { signal: cancellation.signal }); }
-  finally { cancellation.close(); }
+          width: compositionRequest.width, height: compositionRequest.height, fps: FPS,
+          frame_count: compositionRequest.durationInFrames, duration_seconds: compositionRequest.durationSeconds,
+          started_at: renderStartedAt, completed_at: completedAt, duration_ms: Date.now() - startedMs,
+          render_id: queued.jobId,
+          output_directory: outputDirectory, resources: lease.resources,
+          estimated_disk: freshPreflight.disk,
+        };
+      } catch (error) {
+        if (outputCreated || error?.code === "ABORT_ERR") await rm(outputPath, { force: true }).catch(() => undefined);
+        await rm(outputDirectory, { recursive: true, force: true }).catch(() => undefined);
+        throw error;
+      } finally {
+        if (mediaServer) await mediaServer.close().catch(() => undefined);
+        if (hyperFramesJobId) await cleanupHyperFramesRender(hyperFramesJobId, "desktop-motion-sequence").catch(() => undefined);
+      }
+    }, { signal: cancellation.signal });
+  } finally {
+    cancellation.close();
+  }
 }
-
 export async function runCli(argv = process.argv.slice(2)) {
   let preflightOnly = false;
   let requestPath = "";

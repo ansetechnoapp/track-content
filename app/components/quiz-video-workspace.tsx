@@ -1,6 +1,7 @@
 "use client";
 
-import { Player } from "@remotion/player";
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useEffect, useMemo, useState } from "react";
 import {
   createQuizVideoDraft,
@@ -19,13 +20,15 @@ import {
   switchQuizVideoTemplate,
   type QuizVideoDraft,
 } from "../domain/quiz-video";
-import { createToolRun } from "../domain/tools-workspace";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { useCreateToolsArtifactMutation, useRenderQuizVideoMutation } from "../store/api";
 import { quizVideoSnapshotChanged, quizVideoSnapshotHydrateRequested, selectQuizVideoHydrated, selectQuizVideoSnapshot } from "../store/quiz-slice";
 import { toolRunUpserted } from "../store/tools-slice";
 import { failureMessage } from "../features/production/failure-message";
-import { QuizVideoComposition } from "../../remotion/QuizVideoComposition";
+import HyperFramesInlinePreview from "./hyperframes-inline-preview";
+import { buildQuizVideoHyperFramesComponent } from "../domain/quiz-video-hyperframes/component";
+import { quizVideoTiming } from "../domain/quiz-video-hyperframes/timing";
+import type { HyperFramesRender } from "../store/api";
 
 type Props = {
   projectId: string;
@@ -33,6 +36,20 @@ type Props = {
 };
 
 const EMPTY_DRAFT = createQuizVideoDraft();
+const HYPERFRAMES_STYLES = "/demos/motion-hyperframes/tailwind.css";
+const HYPERFRAMES_GSAP = "/demos/motion-hyperframes/gsap.min.js";
+
+async function waitForHyperFramesRender(jobId: string): Promise<HyperFramesRender> {
+  const deadline = Date.now() + 15 * 60 * 1000;
+  while (Date.now() < deadline) {
+    const response = await fetch("/api/hyperframes/render/" + encodeURIComponent(jobId), { cache: "no-store" });
+    const payload = await response.json().catch(() => null) as { render?: HyperFramesRender; error?: string } | null;
+    if (!response.ok || !payload?.render) throw new Error(payload?.error || "Le statut HyperFrames est indisponible.");
+    if (payload.render.status === "completed" || payload.render.status === "failed") return payload.render;
+    await new Promise((resolve) => window.setTimeout(resolve, 1800));
+  }
+  throw new Error("Le rendu HyperFrames dépasse le délai de 15 minutes.");
+}
 
 function downloadText(text: string, name: string, mimeType: string): void {
   const blob = new Blob([text], { type: mimeType + ";charset=utf-8" });
@@ -45,6 +62,8 @@ function downloadText(text: string, name: string, mimeType: string): void {
 }
 
 export default function QuizVideoWorkspace({ projectId, linkedDraftId = "" }: Props) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const snapshot = useAppSelector((state) => selectQuizVideoSnapshot(state, projectId));
   const hydrated = useAppSelector((state) => selectQuizVideoHydrated(state, projectId));
@@ -55,6 +74,11 @@ export default function QuizVideoWorkspace({ projectId, linkedDraftId = "" }: Pr
   const draft = snapshot?.draft || EMPTY_DRAFT;
   const template = getQuizVideoTemplate(draft.templateId);
   const preflight = useMemo(() => runQuizVideoPreflight(draft), [draft]);
+  const previewHtml = useMemo(() => buildQuizVideoHyperFramesComponent({
+    draft, template, width: 1080, height: 1920, fps: QUIZ_VIDEO_FPS,
+    stylesheetHref: HYPERFRAMES_STYLES, gsapHref: HYPERFRAMES_GSAP,
+  }), [draft, template]);
+  const previewDuration = quizVideoTiming(draft.durationSeconds, QUIZ_VIDEO_FPS).duration;
 
   useEffect(() => {
     if (projectId) dispatch(quizVideoSnapshotHydrateRequested({ projectId }));
@@ -90,24 +114,27 @@ export default function QuizVideoWorkspace({ projectId, linkedDraftId = "" }: Pr
   async function render(quality: "preview" | "final") {
     if (!projectId) return setNotice("Sélectionnez d’abord un projet Studio actif");
     if (!preflight.ready) return setNotice("Rendu bloqué · " + preflight.blockers[0]);
-    const operation = createToolRun("quiz-video", { projectId, draftId: linkedDraftId }, [draft.templateId, draft.question, ...draft.options], { action: "render-quiz-video", quality, durationSeconds: draft.durationSeconds, keyframeCount: QUIZ_VIDEO_KEYFRAMES.length });
+    const operation = createScopedToolRun("quiz-video", { projectId, draftId: linkedDraftId }, [draft.templateId, draft.question, ...draft.options], { action: "render-quiz-video", quality, durationSeconds: draft.durationSeconds, keyframeCount: QUIZ_VIDEO_KEYFRAMES.length });
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     setRendering(true);
-    setNotice("Rendu quiz " + (quality === "preview" ? "540p" : "1080p") + " local en cours…");
+    setNotice("Rendu quiz HyperFrames " + (quality === "preview" ? "540p" : "1080p") + " local en cours…");
     try {
-      const result = await renderQuizVideo({ projectId, quality, draft, template }).unwrap();
+      const queued = await renderQuizVideo({ projectId, quality, draft, template }).unwrap();
+      const result = await waitForHyperFramesRender(queued.jobId);
+      if (result.status !== "completed" || !result.output) throw new Error(result.error || "Le rendu HyperFrames n’a pas abouti.");
+      const fileUrl = "/api/hyperframes/render/" + encodeURIComponent(result.jobId) + "/file?format=mp4";
       const artifact = await createToolsArtifact({
         projectId,
         toolId: "quiz-video",
         kind: "video",
-        name: result.fileName,
+        name: result.output.fileName,
         mimeType: "video/mp4",
-        data: { downloadUrl: result.downloadUrl, previewUrl: result.previewUrl, renderId: result.renderId, size: result.size },
+        data: { downloadUrl: fileUrl, previewUrl: fileUrl, renderId: result.jobId, quality },
         prompt: quizVideoPrompt(draft, template),
-        metadata: { templateId: draft.templateId, subject: template.subject, format: "9:16", width: result.width, height: result.height, fps: QUIZ_VIDEO_FPS, durationSeconds: draft.durationSeconds, keyframeCount: QUIZ_VIDEO_KEYFRAMES.length, quality },
+        metadata: { templateId: draft.templateId, subject: template.subject, format: "9:16", width: quality === "preview" ? 540 : 1080, height: quality === "preview" ? 960 : 1920, fps: QUIZ_VIDEO_FPS, durationSeconds: draft.durationSeconds, keyframeCount: QUIZ_VIDEO_KEYFRAMES.length, quality },
         artifactId: operation.operationId + "-video",
       }).unwrap();
-      dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true, renderId: result.renderId, requestId: result.requestId }, updatedAt: new Date().toISOString() }));
+      dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true, renderId: result.jobId }, updatedAt: new Date().toISOString() }));
       setNotice("MP4 " + (quality === "preview" ? "540p" : "1080p") + " terminé · prêt à télécharger");
     } catch (error) {
       const message = failureMessage(error, "Rendu du quiz impossible");
@@ -145,7 +172,7 @@ export default function QuizVideoWorkspace({ projectId, linkedDraftId = "" }: Pr
       </section>
       <section className="quiz-video-panel quiz-video-preview">
         <div className="quiz-video-panel-heading"><span>03 · APERÇU</span><strong>{template.name}</strong></div>
-        <Player component={QuizVideoComposition} inputProps={{ draft, template }} durationInFrames={draft.durationSeconds * QUIZ_VIDEO_FPS} fps={QUIZ_VIDEO_FPS} compositionWidth={1080} compositionHeight={1920} controls loop style={{ width: "min(100%, 360px)", aspectRatio: "9 / 16", margin: "0 auto", background: template.backgroundColor }} />
+        <HyperFramesInlinePreview html={previewHtml} compositionId="quiz-video" title={"Aperçu HyperFrames · " + template.name} width={1080} height={1920} duration={previewDuration} />
         <p className="quiz-video-preview-note">Le rendu montre la hiérarchie validée : question unique, indice sans réponse, choix neutres, attente, révélation et CTA. <a href="/demos/quiz-correction-visuelle-v1.html">Voir la maquette validée</a></p>
       </section>
       <section className="quiz-video-panel quiz-video-control">

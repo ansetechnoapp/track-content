@@ -6,7 +6,7 @@ Ce dossier est le point d’entrée documentaire du parcours agent-first de Trac
 
 ## Démarrer
 
-1. Lire les règles du dépôt dans [`AGENTS.md`](../../../../AGENTS.md), notamment « Parcours commun des agents ».
+1. Lire l’index racine [`AGENTS.md`](../../../../AGENTS.md), puis « Parcours commun des agents » dans [`memory/agents/07-logiciel-de-bureau.md`](../../../../memory/agents/07-logiciel-de-bureau.md).
 2. Suivre le [guide CLI agent-first](../agent-first-cli.md) pour trouver le binaire installé et lancer le bootstrap compact.
 3. Utiliser `--compact agent context`, choisir explicitement un `project_id`, puis appeler `agent capabilities` pour filtrer les modules avant `tool <module-id>` pour leurs préconditions, actions, sorties et chemins réellement exposés.
 

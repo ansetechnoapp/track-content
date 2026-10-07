@@ -30,6 +30,10 @@ export type MotionProjectSnapshot = {
   selectedTemplateId?: string;
   /** Project-scoped, serializable template configuration. Media binaries stay local. */
   templateVideo?: TemplateVideoDraft;
+  /** Canonical HyperFrames draft; legacy templateVideo data remains readable during migration. */
+  hyperframesTemplateVideo?: TemplateVideoDraft;
+  hyperframesSelectedTemplateId?: string;
+  hyperframesWorkspaceTab?: "templates" | "editor" | "advanced";
 };
 
 type MotionState = {

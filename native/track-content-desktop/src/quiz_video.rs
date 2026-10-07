@@ -465,7 +465,7 @@ fn save_rendered_artifact_with_database(
                 && suffix.len() == 8
                 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
         })
-        .ok_or_else(|| "Identifiant Remotion Quiz invalide.".to_owned())?;
+        .ok_or_else(|| "Identifiant de rendu HyperFrames Quiz invalide.".to_owned())?;
     let quality = receipt
         .get("quality")
         .and_then(Value::as_str)

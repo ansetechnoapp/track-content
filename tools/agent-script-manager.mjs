@@ -10,6 +10,10 @@ import {
   serializeAgentScript,
   validateAgentScriptInputs,
 } from "./agent-script-registry.mjs";
+import {
+  DEFAULT_AGENT_SCRIPT_WAIT_TIMEOUT_MS,
+  waitForAgentScriptRun,
+} from "./agent-script-run-wait.mjs";
 
 const DESKTOP_SESSION_URL = `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`;
 
@@ -49,23 +53,39 @@ Usage:
   pnpm run agent:scripts -- show <script-id>
   pnpm run agent:scripts -- plan <script-id> [--input clé=valeur]
   pnpm run agent:scripts -- run <script-id> --project-id <id> [--dry-run] [--input clé=valeur]
+  pnpm run agent:scripts -- status <run-id> --project-id <id>
 
 Raccourcis package.json : pnpm run scripts:list | scripts:commands | scripts:find -- <mot-clé>
                             pnpm run scripts:preflight | scripts:project-audit
 
 Les exécutables sont allowlistés dans tools/agent-script-registry.mjs.
-Les workflows s’exécutent dans l’ordre déclaré, sans shell arbitraire.`);
+Les workflows s’exécutent dans l’ordre déclaré, sans shell arbitraire.
+L’attente d’un run est bornée à 45 minutes par défaut; utilise --wait-timeout-ms pour l’ajuster (maximum 24 heures).`);
   console.log("Le terminal peut consulter les plans et exécuter les actions en lecture seule. Les écritures et rendus protégés exigent une confirmation Desktop; la narration Edge TTS exige d’abord une décision vocale approuvée dans « À écouter et valider » et sera elle-même publiée en attente de validation.");
 }
 
 function parseArgs(argv) {
   argv = argv.filter((value) => value !== "--");
   const [command = "list", scriptId = ""] = argv;
-  const options = { command, scriptId, inputs: {}, dryRun: false, projectId: "cli-local" };
+  const options = {
+    command,
+    scriptId,
+    inputs: {},
+    dryRun: false,
+    projectId: "cli-local",
+    waitTimeoutMs: DEFAULT_AGENT_SCRIPT_WAIT_TIMEOUT_MS,
+  };
   for (let index = 2; index < argv.length; index += 1) {
     const value = argv[index];
     if (value === "--dry-run") options.dryRun = true;
     else if (value === "--project-id") options.projectId = argv[++index] || options.projectId;
+    else if (value === "--wait-timeout-ms") {
+      const waitTimeoutMs = Number(argv[++index]);
+      if (!Number.isSafeInteger(waitTimeoutMs) || waitTimeoutMs < 1 || waitTimeoutMs > 24 * 60 * 60 * 1_000) {
+        throw new Error("--wait-timeout-ms doit être un entier entre 1 et 86400000.");
+      }
+      options.waitTimeoutMs = waitTimeoutMs;
+    }
     else if (value === "--input") {
       const pair = String(argv[++index] || "");
       const separator = pair.indexOf("=");
@@ -114,18 +134,18 @@ async function search(term) {
   else for (const { name, command } of commands) console.log(`  pnpm run ${name} | ${command}`);
 }
 
-async function waitForRun(owner, projectId, runId, getAgentScriptRun) {
-  for (;;) {
-    const run = await getAgentScriptRun({ owner, projectId, runId });
-    if (!run) throw new Error("Le journal d’exécution est introuvable.");
-    if (["completed", "failed", "cancelled"].includes(run.status)) return run;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
-
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (["help", "--help", "-h"].includes(options.command)) return usage();
+  if (options.command === "status") {
+    if (!options.scriptId) throw new Error("Indique le run à consulter : status <run-id>.");
+    const runContext = await resolveRunContext();
+    const { getAgentScriptRun } = await loadRunner(runContext);
+    const run = await getAgentScriptRun({ owner: runContext.owner, projectId: options.projectId, runId: options.scriptId });
+    if (!run) throw new Error(`Le journal d’exécution du run ${options.scriptId} est introuvable.`);
+    console.log(JSON.stringify(run, null, 2));
+    return;
+  }
   if (options.command === "list") {
     for (const script of listAgentScripts()) console.log(`${script.id} | ${script.type} | ${script.risk} | ${script.family} | ${script.name}`);
     return;
@@ -171,7 +191,9 @@ async function main() {
     dryRun: options.dryRun,
   });
   console.log(`Run ${run.runId} · ${options.dryRun ? "plan" : "exécution"} de ${script.id} démarré.`);
-  const result = await waitForRun(runOwner, options.projectId, run.runId, getAgentScriptRun);
+  const result = await waitForAgentScriptRun(runOwner, options.projectId, run.runId, getAgentScriptRun, {
+    timeoutMs: options.waitTimeoutMs,
+  });
   console.log(JSON.stringify(result, null, 2));
   if (result.status !== "completed") process.exitCode = 1;
 }

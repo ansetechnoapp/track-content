@@ -1,5 +1,7 @@
 "use client";
 
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { FRAME_ANIMATION_TEMPLATES, clampFrameAnimationTemplate, type FrameAnimationTemplate } from "../domain/frame-animation";
@@ -7,7 +9,7 @@ import type { CapCutDraftLink } from "../domain/content-production";
 import type { StudioRoute } from "../features/studio/studio-session";
 import { failureMessage } from "../features/production/failure-message";
 import { readableErrorMessage } from "../domain/errors";
-import { createToolRun } from "../domain/tools-workspace";
+import type { createToolRun } from "../domain/tools-workspace";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { frameAnimationTemplatesChanged } from "../store/preferences-slice";
 import { toolRunUpserted } from "../store/tools-slice";
@@ -53,6 +55,8 @@ function updateRun(run: ReturnType<typeof createToolRun>, status: "running" | "c
 export default function CapCutFrameAnimationStudio({
   studioProjectId = "", studioProjectTitle = "", linkedDrafts = [], studioComparisonDraftId = "", initialCapcutDraftId = "", initialCapcutMediaId = "", lockedDraftId = "", onNavigate, onLinkDraft, onReplaceCapcutDraft,
 }: Props) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const storedTemplates = useAppSelector((state) => state.preferences.frameAnimationTemplates);
   const {
@@ -244,7 +248,7 @@ export default function CapCutFrameAnimationStudio({
     if (session?.status === "capturing") { setError("Une capture est déjà en cours. Attendez sa fin avant de relancer."); return; }
     setError(""); setNotice("Capture automatique en cours…");
     if (customTemplate) dispatch(frameAnimationTemplatesChanged([...storedTemplates.filter((item) => item.id !== customTemplate.id), customTemplate]));
-    const run = createToolRun("frame-animation", { projectId: studioProjectId, draftId: activeDraftId }, mediaIds, { mode, duration, captureCount: estimatedCaptures, audio, template: template.id });
+    const run = createScopedToolRun("frame-animation", { projectId: studioProjectId, draftId: activeDraftId }, mediaIds, { mode, duration, captureCount: estimatedCaptures, audio, template: template.id });
     dispatch(toolRunUpserted(updateRun(run, "running", { phase: "capture", captureCount: estimatedCaptures })));
     try {
       const result = await createSession({ draftId: activeDraftId, mediaIds, mode, captureDensity, captureCount, duration, audio, template }).unwrap();
@@ -264,7 +268,7 @@ export default function CapCutFrameAnimationStudio({
       const requestedTitle = outputTitle || studioProjectTitle || report?.name || "animation-captures";
       artifactedRenderId.current = "";
       setRenderId("");
-      const run = createToolRun("frame-animation", { projectId: studioProjectId, draftId: activeDraftId }, mediaIds, { action: "render-animation", mode, duration, captureCount: estimatedCaptures, audio, template: template.id, insertAt, insertTime });
+      const run = createScopedToolRun("frame-animation", { projectId: studioProjectId, draftId: activeDraftId }, mediaIds, { action: "render-animation", mode, duration, captureCount: estimatedCaptures, audio, template: template.id, insertAt, insertTime });
       renderRunRef.current = run;
       dispatch(toolRunUpserted(updateRun(run, "running", { phase: "render", captureCount: estimatedCaptures })));
       const result = await renderAnimation({ sessionId, outputTitle: requestedTitle, insertAt: insertAt === "manual" ? insertTime : undefined, template }).unwrap();

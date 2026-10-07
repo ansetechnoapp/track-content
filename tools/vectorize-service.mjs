@@ -1,7 +1,7 @@
 // Service de l'outil /tools?tool=vectorize.
 // Encapsule la chaîne validée le 2026-09-16 : VTracer (positionnel) → regroupement
 // en couches préservant l'ordre de peinture → SVGO (ids conservés) → animation
-// Remotion 5 s → MP4 1080×1920 + 9 poses. Jobs asynchrones persistés sur disque,
+// HyperFrames 5 s → MP4 1080×1920 + 9 poses. Jobs asynchrones persistés sur disque,
 // isolation par propriétaire, idempotence, reprise après redémarrage.
 import { copyFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
@@ -86,9 +86,9 @@ function update(job, patch) {
   return persist(job);
 }
 
-function run(command, args, { signal } = {}) {
+function run(command, args, { signal, env = process.env } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true, env: resourceLeaseEnvironment() });
+    const child = spawn(command, args, { windowsHide: true, env: resourceLeaseEnvironment(env) });
     let stdout = "";
     let stderr = "";
     let unregister = () => undefined;
@@ -463,9 +463,13 @@ async function mp4Stats(jobId) {
 }
 
 async function runRenderJob(jobId, signal) {
-  // rendu Remotion dans un processus isolé : l'API route reste réactive
+  // Le sous-runner HyperFrames hérite du bail CPU/RAM du job vectoriseur.
   const script = path.join(PROJECT_ROOT, "tools", "vectorize-render-job.mjs");
-  await run(process.execPath, [script, jobId], { signal });
+  await run(process.execPath, [script, jobId], {
+    signal,
+    // Le sous-runner réserve 1 worker + le contrôleur, soit les 2 threads du bail parent.
+    env: { ...process.env, HYPERFRAMES_RENDER_WORKERS: "1" },
+  });
 }
 
 async function writeReport(job) {

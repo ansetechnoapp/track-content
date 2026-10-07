@@ -23,6 +23,16 @@ export function assertProductionOrigin(request: Request) {
     );
   }
 }
+
+export function assertSameOriginProductionRequest(request: Request) {
+  assertProductionOrigin(request);
+  if (request.headers.get("origin") !== new URL(request.url).origin) {
+    throw new ProductionError(
+      "Cette écriture doit provenir de l’interface du projet.",
+      403,
+    );
+  }
+}
 export function productionResponse(
   data: Record<string, unknown>,
   status = 200,
@@ -62,14 +72,34 @@ export function productionFailure(
     { status: 503 },
   );
 }
+export type ReadProductionRequestTextOptions = {
+  maxBytes?: number;
+  tooLargeMessage?: string;
+};
+
+export async function readProductionRequestText(
+  request: Request,
+  options: ReadProductionRequestTextOptions = {},
+): Promise<string> {
+  const maxBytes = options.maxBytes ?? MAX_PRODUCTION_JSON_BYTES;
+  const tooLargeMessage = options.tooLargeMessage?.trim() || "Document trop volumineux.";
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+    throw new Error("La limite du corps de requête est invalide.");
+  }
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new ProductionError(tooLargeMessage, 413);
+  }
+  const text = await readProductionRequestTextBody(request, maxBytes, tooLargeMessage);
+  return text;
+}
+
 export async function readProductionJsonObject(
   request: Request,
+  options: ReadProductionRequestTextOptions = {},
 ): Promise<Record<string, unknown>> {
   assertProductionOrigin(request);
-  const declaredLength = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_PRODUCTION_JSON_BYTES)
-    throw new ProductionError("Document trop volumineux.", 413);
-  const text = await readProductionRequestText(request);
+  const text = await readProductionRequestText(request, options);
   const body: unknown = JSON.parse(text);
   if (!body || typeof body !== "object" || Array.isArray(body))
     throw new ProductionError("Corps JSON invalide.");
@@ -86,7 +116,11 @@ export async function readProductionJson(request: Request): Promise<Record<strin
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-async function readProductionRequestText(request: Request): Promise<string> {
+async function readProductionRequestTextBody(
+  request: Request,
+  maxBytes: number,
+  tooLargeMessage: string,
+): Promise<string> {
   const reader = request.body?.getReader();
   if (!reader) return "";
 
@@ -97,9 +131,9 @@ async function readProductionRequestText(request: Request): Promise<string> {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value.byteLength > MAX_PRODUCTION_JSON_BYTES - totalBytes) {
+      if (value.byteLength > maxBytes - totalBytes) {
         void reader.cancel().catch(() => undefined);
-        throw new ProductionError("Document trop volumineux.", 413);
+        throw new ProductionError(tooLargeMessage, 413);
       }
       totalBytes += value.byteLength;
       text.push(decodeUtf8(decoder, value, true));

@@ -15,7 +15,7 @@
   ],
   "renderedFrames": 150,
   "audio": "none",
-  "renderer": "Remotion + SVG, piloté par capture de mouvement ASF/AMC",
+  "renderer": "HyperFrames 0.8.41 + SVG, piloté par capture de mouvement ASF/AMC",
   "source": "CMU Graphics Lab Motion Capture Database · Subject 90 · Trial 17 · BannanaPeelSlip",
   "sourceUrl": "https://mocap.cs.cmu.edu/search.php?subjectnumber=90",
   "licenseStatement": "The dataset of motions is free for all uses.",
@@ -94,6 +94,7 @@
     }
   ],
   "video": "/demos/stickman-mocap-5s.mp4",
-  "sizeBytes": 5866749,
-  "generatedAt": "2026-09-14T02:22:36.884Z"
+  "sizeBytes": 1207778,
+  "generatedAt": "2026-10-07T13:05:57.807Z",
+  "renderSeconds": 124.9
 }

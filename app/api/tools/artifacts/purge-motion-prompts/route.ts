@@ -1,22 +1,24 @@
 import { ProductionError } from "../../../../domain/production-workflow";
-import { assertProductionOrigin, productionFailure } from "../../../../server/production-http";
+import { assertSameOriginProductionRequest, productionFailure } from "../../../../server/production-http";
+import { requireOwnedContentProductionProject } from "../../../../server/owned-content-production-project";
 import { requireRequestUser } from "../../../../server/request-user";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
-    assertProductionOrigin(request);
+    assertSameOriginProductionRequest(request);
     const user = await requireRequestUser();
     const url = new URL(request.url);
     const projectId = url.searchParams.get("projectId")?.trim();
     if (!projectId) throw new ProductionError("Un projet Studio lié à CapCut est obligatoire.", 409);
+    await requireOwnedContentProductionProject(user.userId, projectId, { allowArchived: true });
     const response = await fetch(`http://127.0.0.1:8788/api/tools/artifacts/purge-motion-prompts?projectId=${encodeURIComponent(projectId)}`, {
       method: "POST",
       headers: { "X-Track-Internal": "tools-v1", "X-Track-Owner": user.userId },
       cache: "no-store",
     });
-    return new Response(response.body, { status: response.status, headers: response.headers });
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers });
   } catch (error) {
     return productionFailure(error);
   }

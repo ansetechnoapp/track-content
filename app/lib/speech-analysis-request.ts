@@ -1,5 +1,4 @@
 type SpeechAnalysisRequestOptions = {
-  serverUrl: string;
   draftId?: string | null;
   sessionId?: string | null;
   sourceMediaId?: string | null;
@@ -18,7 +17,7 @@ export async function requestSpeechAnalysis(
   options: SpeechAnalysisRequestOptions,
   fetcher: typeof fetch = fetch,
 ): Promise<Response> {
-  const { serverUrl, draftId, sessionId, sourceMediaId, sensitivity, keepAmbiguous, mergeShortGaps, assistants } = options;
+  const { draftId, sessionId, sourceMediaId, sensitivity, keepAmbiguous, mergeShortGaps, assistants } = options;
 
   if (draftId) {
     if (!sourceMediaId) {
@@ -31,11 +30,11 @@ export async function requestSpeechAnalysis(
     formData.set("keepAmbiguous", String(keepAmbiguous));
     formData.set("mergeShortGaps", String(mergeShortGaps));
     formData.set("assistants", JSON.stringify(assistants));
-    return fetcher(`${serverUrl}/api/speech/analyze`, { method: "POST", body: formData });
+    return fetcher("/api/speech/analyze", { method: "POST", body: formData });
   }
 
   if (sessionId) {
-    return fetcher(`${serverUrl}/api/capcut/control/analysis-sessions/${encodeURIComponent(sessionId)}/analyze`, {
+    return fetcher(`/api/capcut/control/analysis-sessions/${encodeURIComponent(sessionId)}/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sensitivity, keepAmbiguous, mergeShortGaps }),

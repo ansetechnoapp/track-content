@@ -19,6 +19,7 @@ type ProjectManagerProps = {
   activeProjectId: string;
   open: boolean;
   startInCreateMode?: boolean;
+  initialFilter?: ProjectFilter;
   initialTitle?: string;
   capcutInventory?: CapCutInventory;
   onClose: () => void;
@@ -112,6 +113,7 @@ export default function StudioProjectManager({
   activeProjectId,
   open,
   startInCreateMode = false,
+  initialFilter = "active",
   initialTitle = "",
   capcutInventory,
   onClose,
@@ -134,7 +136,7 @@ export default function StudioProjectManager({
   const projectCreationReady = !registryAuditError && !registryAuditFetching
     && registryAudit?.status === "in_sync" && registryAudit.mutationGate.creationReady === true;
   const projectIdentityBlockMessage = projectRegistryBlockMessage(registryAudit, Boolean(registryAuditError));
-  const [filter, setFilter] = useState<ProjectFilter>("active");
+  const [filter, setFilter] = useState<ProjectFilter>(initialFilter);
   const [viewMode, setViewMode] = useState<ProjectViewMode>("grid");
   const [query, setQuery] = useState("");
   const [isCreating, setIsCreating] = useState(startInCreateMode);

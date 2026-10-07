@@ -1,14 +1,13 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { access, lstat, mkdir, readFile, realpath, rename, rm, stat, statfs } from "node:fs/promises";
+import { access, copyFile, lstat, mkdir, readFile, realpath, rm, stat, statfs } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { createServer } from "node:net";
-import { Readable } from "node:stream";
+import { createServer as createHttpServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import ffmpegStatic from "ffmpeg-static";
-import { resolveRemotionBrowserOptions } from "./remotion-runtime.mjs";
+import { resolveDesktopDataRoot, resolveRuntime } from "./hyperframes-native-runner.mjs";
+import { createHyperFramesMotionRender, getHyperFramesRender, getHyperFramesRenderFile } from "./hyperframes-render-service.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const CATALOG_PATH = path.join(PROJECT_ROOT, "native", "track-content-desktop", "resources", "motion-template-catalog.v1.json");
@@ -21,9 +20,9 @@ let localVideoServer = null;
 let localVideoOrigin = "";
 
 function desktopRoot() {
-  const appData = process.env.LOCALAPPDATA;
-  if (!appData) throw new Error("LOCALAPPDATA est absent; le runner Motion Desktop ne peut pas localiser son stockage.");
-  return path.join(appData, "TrackContent", "Desktop");
+  const result = resolveDesktopDataRoot();
+  if (!result.ready) throw new Error(result.reason || "Le profil Desktop partagé est introuvable.");
+  return result.path;
 }
 
 function strictKeys(value, allowed, label) {
@@ -137,68 +136,108 @@ export async function validateDraft(request, dataRoot) {
 }
 
 async function checkRendererRuntime(dataRoot) {
-  const packageJson = JSON.parse(await readFile(path.join(PROJECT_ROOT, "package.json"), "utf8"));
-  const versions = {};
-  for (const name of ["@remotion/bundler", "@remotion/renderer", "remotion"]) {
-    const expected = packageJson.dependencies?.[name];
-    const installed = JSON.parse(await readFile(path.join(PROJECT_ROOT, "node_modules", ...name.split("/"), "package.json"), "utf8"));
-    if (!expected || installed.version !== expected) throw new Error(`${name} attendu en ${expected || "version déclarée"}, trouvé ${installed.version || "inconnu"}.`);
-    versions[name] = installed.version;
+  const runtime = resolveRuntime();
+  const manifest = JSON.parse(await readFile(runtime.enginePackage, "utf8"));
+  if (manifest.version !== "0.8.41") throw new Error(`HyperFrames Desktop 0.8.41 requis; version détectée : ${manifest.version || "inconnue"}.`);
+  await Promise.all([runtime.engineEntry, runtime.browser, runtime.ffmpeg].map((file) => access(file)));
+  const browserCheck = spawnSync(runtime.browser, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 15_000, maxBuffer: 1024 * 1024 });
+  if (browserCheck.error || browserCheck.status !== 0 || !/(?:Chrome|Chromium)/iu.test(`${browserCheck.stdout || ""}${browserCheck.stderr || ""}`)) {
+    throw new Error(`Chrome Headless Shell HyperFrames absent ou incompatible : ${browserCheck.error?.message || (browserCheck.stderr || "").slice(0, 400)}`);
   }
-  const compositionSource = await readFile(path.join(PROJECT_ROOT, "remotion", "Root.tsx"), "utf8");
-  if (!/id=["']TemplateVideo["']/.test(compositionSource) || !/component=\{TemplateVideoComposition\}/.test(compositionSource)) throw new Error("Composition TemplateVideo absente de Remotion Root.");
-  const ffmpeg = ffmpegStatic || "ffmpeg";
-  const ffmpegCheck = spawnSync(ffmpeg, ["-version"], { encoding: "utf8", windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 });
+  const ffmpegCheck = spawnSync(runtime.ffmpeg, ["-version"], { encoding: "utf8", windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 });
   if (ffmpegCheck.error || ffmpegCheck.status !== 0) throw new Error(`FFmpeg absent ou incompatible : ${ffmpegCheck.error?.message || (ffmpegCheck.stderr || "").slice(0, 400)}`);
-  const browserOptions = resolveRemotionBrowserOptions();
-  if (browserOptions.browserExecutable) await access(browserOptions.browserExecutable).catch(() => { throw new Error(`Chromium headless livré introuvable : ${browserOptions.browserExecutable}`); });
+  const encoderCheck = spawnSync(runtime.ffmpeg, ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true, timeout: 20_000, maxBuffer: 2 * 1024 * 1024 });
+  if (encoderCheck.error || encoderCheck.status !== 0 || !/\blibopenh264\b/u.test(`${encoderCheck.stdout || ""}${encoderCheck.stderr || ""}`)) {
+    throw new Error("FFmpeg HyperFrames doit exposer l’encodeur logiciel libopenh264.");
+  }
   const space = await statfs(dataRoot);
-  return { node: process.versions.node, packages: versions, ffmpeg: String(ffmpegCheck.stdout || ffmpegCheck.stderr || "").split(/\r?\n/, 1)[0].trim(), browserExecutable: browserOptions.browserExecutable || null, availableSpaceBytes: Number(space.bavail) * Number(space.bsize) };
-}
-
-async function reserveLocalPort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
-  const port = server.address().port;
-  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  return port;
+  return { node: process.versions.node, packages: { hyperframes: manifest.version }, ffmpeg: String(ffmpegCheck.stdout || ffmpegCheck.stderr || "").split(/\r?\n/, 1)[0].trim(), ffmpegPath: runtime.ffmpeg, browserExecutable: runtime.browser, availableSpaceBytes: Number(space.bavail) * Number(space.bsize) };
 }
 
 async function startMediaServer(dataRoot) {
   if (localVideoServer) return { module: localVideoServer, origin: localVideoOrigin };
-  const port = await reserveLocalPort();
-  process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = dataRoot;
-  process.env.TRACK_VIDEO_PORT = String(port);
-  const serverModule = await import("./video-render-server.mjs");
-  const origin = `http://127.0.0.1:${port}`;
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < 30_000) {
-    try {
-      const response = await fetch(`${origin}/health`, { signal: AbortSignal.timeout(1500) });
-      if (response.ok) {
-        localVideoServer = serverModule;
-        localVideoOrigin = origin;
-        return { module: serverModule, origin };
-      }
-      throw new Error(`Le contrôle /health a répondu ${response.status}.`);
-    } catch (error) {
-      if (Date.now() - startedAt > 28_000) {
-        await serverModule.closeVideoRenderServer().catch(() => undefined);
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 350));
+  const server = createHttpServer(async (request, response) => {
+    const url = new URL(request.url || "/", "http://127.0.0.1");
+    const match = /^\/api\/motion\/media\/(media-[a-f0-9-]{20,80})$/u.exec(url.pathname);
+    const corsHeaders = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+      "Access-Control-Allow-Headers": "Range",
+      "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range, Content-Type",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store",
+    };
+    if (request.method === "OPTIONS") {
+      response.writeHead(204, corsHeaders);
+      response.end();
+      return;
     }
-  }
-  await serverModule.closeVideoRenderServer().catch(() => undefined);
-  throw new Error("Le serveur média local n’a pas répondu à /health en 30 secondes.");
+    if (!match || !["GET", "HEAD"].includes(request.method || "")) {
+      response.writeHead(404, { ...corsHeaders, "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: "Média Motion introuvable." }));
+      return;
+    }
+    try {
+      const projectId = String(url.searchParams.get("projectId") || "");
+      const media = await validateMedia(match[1], projectId, [
+        "image/png", "image/jpeg", "image/webp", "video/mp4", "video/webm",
+        "audio/mpeg", "audio/wav", "audio/x-m4a", "audio/ogg", "audio/aac",
+      ], dataRoot);
+      const info = await stat(media.path);
+      let start = 0;
+      let end = info.size - 1;
+      const rangeHeader = request.headers.range;
+      if (rangeHeader) {
+        const range = /^bytes=(\d*)-(\d*)$/u.exec(rangeHeader);
+        if (!range || (!range[1] && !range[2])) {
+          response.writeHead(416, { ...corsHeaders, "Content-Range": `bytes */${info.size}` });
+          response.end();
+          return;
+        }
+        if (!range[1]) {
+          const suffixLength = Number(range[2]);
+          start = Math.max(0, info.size - suffixLength);
+        } else {
+          start = Number(range[1]);
+          if (range[2]) end = Math.min(Number(range[2]), end);
+        }
+        if (start > end || start >= info.size) {
+          response.writeHead(416, { ...corsHeaders, "Content-Range": `bytes */${info.size}` });
+          response.end();
+          return;
+        }
+      }
+      const partial = Boolean(rangeHeader);
+      response.writeHead(partial ? 206 : 200, {
+        ...corsHeaders,
+        "Content-Type": media.mimeType,
+        "Content-Length": String(end - start + 1),
+        "Accept-Ranges": "bytes",
+        ...(partial ? { "Content-Range": `bytes ${start}-${end}/${info.size}` } : {}),
+      });
+      if (request.method === "HEAD") response.end();
+      else createReadStream(media.path, { start, end }).pipe(response);
+    } catch (error) {
+      const status = Number(error?.statusCode) === 400 ? 400 : 404;
+      response.writeHead(status, { ...corsHeaders, "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: status === 400 ? "projectId requis pour accéder au média." : "Média Motion introuvable." }));
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  localVideoServer = server;
+  localVideoOrigin = `http://127.0.0.1:${server.address().port}`;
+  return { module: server, origin: localVideoOrigin };
 }
 
 async function stopMediaServer() {
   if (!localVideoServer) return;
-  const serverModule = localVideoServer;
+  const server = localVideoServer;
   localVideoServer = null;
   localVideoOrigin = "";
-  await serverModule.closeVideoRenderServer().catch(() => undefined);
+  await new Promise((resolve) => server.close(() => resolve()));
 }
 
 export async function makePreflight(request, dataRoot) {
@@ -225,7 +264,7 @@ export async function makePreflight(request, dataRoot) {
     requestId: request.request_id, projectId: request.project_id, expectedRevision: request.expected_revision,
     quality: request.quality, templateId: normalized.template.id, templateName: normalized.template.name,
     durationSeconds: request.draft.durationSeconds, imageCount: normalized.imageAssets.length,
-    width, height, fps: 30, outputDir,
+    width, height, canvasWidth: baseWidth, canvasHeight: baseHeight, fps: 30, outputDir,
     resources: process.env.TRACK_CONTENT_RESOURCE_LEASE ? JSON.parse(process.env.TRACK_CONTENT_RESOURCE_LEASE).resources || null : null,
     disk: { availableMiB, requiredFreeMiB, estimate: true },
     capabilities: { ...capabilities, mediaOrigin: service.origin },
@@ -254,32 +293,66 @@ async function render(request, preflight, dataRoot) {
   try {
     const outputDir = await safeDirectory(dataRoot, ["artifacts", "motion-template-renders", createHash("sha256").update(request.project_id).digest("hex").slice(0, 24), `render-${request.request_id}`], true);
     if (outputDir !== preflight.outputDir) throw new Error("La destination a changé depuis le précontrôle.");
-    const { renderVisualStoryRequest, getMotionRenderPath, getMotionRenderMetadataPath } = await import("./remotion-render-service.mjs");
+    const [{ buildMotionHyperFramesComponent }, { motionHyperFramesDurationFor }, { getMotionTemplate }] = await Promise.all([
+      import("../app/domain/motion-hyperframes/component.ts"),
+      import("../app/domain/motion-hyperframes/timing.ts"),
+      import("../app/domain/motion-template-catalog.ts"),
+    ]);
+    const template = getMotionTemplate(request.draft.templateId);
+    if (template.id !== request.draft.templateId) throw new Error("Le template HyperFrames demandé est absent du catalogue source.");
+    const mediaOrigin = localVideoOrigin;
+    if (!mediaOrigin) throw new Error("Le serveur de médias local n’a pas fourni d’origine pour la composition HyperFrames.");
+    const compositionHtml = buildMotionHyperFramesComponent({
+      draft: request.draft,
+      template,
+      mediaBaseUrl: `${mediaOrigin}/api/motion/media?projectId=${encodeURIComponent(request.project_id)}`,
+      width: preflight.canvasWidth,
+      height: preflight.canvasHeight,
+      fps: preflight.fps,
+      stylesheetHref: "vendor/tailwind.css",
+      gsapHref: "vendor/gsap.min.js",
+    });
     const renderStartedAt = new Date().toISOString();
-    const input = Readable.from([Buffer.from(JSON.stringify({ projectId: request.project_id, quality: request.quality, draft: request.draft }))]);
-    input.url = "/api/motion/render"; input.method = "POST"; input.headers = { "x-track-request-id": `desktop-${request.request_id}` };
-    const result = await renderVisualStoryRequest(input);
-    if (result.status !== 200) throw new Error(result.body?.error || `Le moteur Remotion a répondu ${result.status}.`);
-    const renderId = result.body.renderId;
-    if (typeof renderId !== "string" || !/^template-[0-9]+-[a-f0-9]{8}$/.test(renderId)) throw new Error("Identifiant de rendu Remotion non reconnu.");
-    const sourcePath = getMotionRenderPath(renderId);
-    const metadataPath = getMotionRenderMetadataPath(renderId);
+    const render = await createHyperFramesMotionRender({
+      projectId: request.project_id,
+      ownerId: "desktop-motion-template",
+      quality: request.quality,
+      compositionHtml,
+      durationSeconds: motionHyperFramesDurationFor(request.draft.durationSeconds, preflight.fps),
+      width: preflight.canvasWidth,
+      height: preflight.canvasHeight,
+      outputWidth: preflight.width,
+      outputHeight: preflight.height,
+      fps: preflight.fps,
+      includeAudio: Boolean(request.draft.voiceAssetId),
+    });
+    const deadline = Date.now() + 30 * 60 * 1000;
+    let renderState = render;
+    while (renderState.status === "queued" || renderState.status === "running") {
+      if (Date.now() >= deadline) throw new Error("Le rendu HyperFrames a dépassé le délai de 30 minutes.");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      renderState = await getHyperFramesRender(render.jobId, "desktop-motion-template");
+      if (!renderState) throw new Error("Le service HyperFrames a perdu l’identifiant du rendu Desktop.");
+    }
+    if (renderState.status !== "completed") throw new Error(renderState.error || "Le moteur HyperFrames n’a pas terminé le rendu.");
+    const source = await getHyperFramesRenderFile(render.jobId, "mp4", "desktop-motion-template");
+    if (!source) throw new Error("Le MP4 HyperFrames terminé est absent du registre de rendus.");
+    const sourcePath = source.filePath;
     const sourceInfo = await lstat(sourcePath);
-    if (sourceInfo.isSymbolicLink() || !sourceInfo.isFile() || sourceInfo.size < 1) throw new Error("Le MP4 Remotion est absent ou vide.");
-    if (typeof result.body.fileName !== "string" || path.basename(result.body.fileName) !== result.body.fileName || !result.body.fileName.toLowerCase().endsWith(".mp4")) throw new Error("Nom du MP4 Remotion invalide.");
-    const outputPath = path.join(outputDir, result.body.fileName);
-    await rename(sourcePath, outputPath);
-    await rm(metadataPath, { force: true });
+    if (sourceInfo.isSymbolicLink() || !sourceInfo.isFile() || sourceInfo.size < 1) throw new Error("Le MP4 HyperFrames est absent ou vide.");
+    const fileName = `motion-hyperframes-${request.draft.templateId}.mp4`;
+    const outputPath = path.join(outputDir, fileName);
+    await copyFile(sourcePath, outputPath);
     const outputInfo = await stat(outputPath);
     const completedAt = new Date().toISOString();
     return {
       format: "track-content-motion-template-render-v1", schemaVersion: 1,
       requestId: request.request_id, projectId: request.project_id, expectedRevision: request.expected_revision,
-      quality: request.quality, templateId: request.draft.templateId, renderId,
+      quality: request.quality, templateId: request.draft.templateId, renderId: render.jobId,
       draftSha256: createHash("sha256").update(JSON.stringify(request.draft)).digest("hex"),
-      fileName: result.body.fileName, filePath: outputPath, mimeType: "video/mp4", sizeBytes: outputInfo.size,
-      sha256: await sha256File(outputPath), width: result.body.width, height: result.body.height,
-      durationSeconds: result.body.durationSeconds, rendererRequestId: result.body.requestId,
+      fileName, filePath: outputPath, mimeType: "video/mp4", sizeBytes: outputInfo.size,
+      sha256: await sha256File(outputPath), width: preflight.width, height: preflight.height,
+      durationSeconds: motionHyperFramesDurationFor(request.draft.durationSeconds, preflight.fps), rendererRequestId: render.jobId,
       renderStartedAt, completedAt, outputDirectory: outputDir, estimatedDisk: preflight.disk,
     };
   } catch (error) {

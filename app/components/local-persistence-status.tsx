@@ -3,14 +3,14 @@
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { themeChanged, themeHydrateRequested } from "../store/studio-slice";
 import { capcutTemplatesChanged, compilationTemplatesChanged, frameAnimationTemplatesChanged, preferencesHydrateRequested, productionLibrariesChanged } from "../store/preferences-slice";
-import { toolsHydrateRequested, toolsSnapshotRemoveRequested, toolsSnapshotWriteRequested } from "../store/tools-slice";
+import { toolsHydrateRequested, toolsSnapshotRemoveRequested, toolsSnapshotWriteRequested, toolsStorageOwner } from "../store/tools-slice";
 import { atlasCanvasChanged, atlasReset, atlasSnapshotHydrateRequested } from "../store/atlas-slice";
 import { dynamicTextReset, dynamicTextSnapshotChanged, dynamicTextSnapshotHydrateRequested } from "../store/dynamic-text-slice";
 import { motionReset, motionSnapshotChanged, motionSnapshotHydrateRequested } from "../store/motion-slice";
 import { quizVideoReset, quizVideoSnapshotChanged, quizVideoSnapshotHydrateRequested } from "../store/quiz-slice";
 import { getLocalPersistenceRetryAction, localPersistenceOperationLabel } from "./local-persistence-status-model";
 
-export default function LocalPersistenceStatus() {
+export default function LocalPersistenceStatus({ ownerKey }: { ownerKey: string }) {
   const dispatch = useAppDispatch();
   const byKey = useAppSelector((state) => state.localPersistence.byKey);
   const theme = useAppSelector((state) => state.studio.theme);
@@ -21,11 +21,15 @@ export default function LocalPersistenceStatus() {
   const compilationTemplates = useAppSelector((state) => state.preferences.compilationTemplates);
   const assets = useAppSelector((state) => state.tools.assets);
   const runs = useAppSelector((state) => state.tools.runs);
+  const ownerGeneration = useAppSelector((state) => state.tools.ownerGeneration);
   const quizVideoByProjectId = useAppSelector((state) => state.quizVideo.byProjectId);
   const motionByProjectId = useAppSelector((state) => state.motion.byProjectId);
   const dynamicTextByProjectId = useAppSelector((state) => state.dynamicText.byProjectId);
   const atlasByProjectId = useAppSelector((state) => state.atlas.byProjectId);
-  const entries = Object.entries(byKey).filter(([, record]) => record.status === "pending" || record.status === "failed");
+  const entries = Object.entries(byKey).filter(([key, record]) => {
+    const owner = toolsStorageOwner(key);
+    return (!owner || owner === ownerKey) && (record.status === "pending" || record.status === "failed");
+  });
   const retryState = {
     theme,
     customProductionNiches,
@@ -34,6 +38,8 @@ export default function LocalPersistenceStatus() {
     frameAnimationTemplates,
     compilationTemplates,
     preferencesByKey: byKey,
+    ownerKey,
+    ownerGeneration,
     assets,
     runs,
     quizVideoByProjectId,
@@ -71,9 +77,9 @@ export default function LocalPersistenceStatus() {
             else if (retryAction.kind === "template-write" && retryAction.library === "frameAnimationTemplates") dispatch(frameAnimationTemplatesChanged(retryAction.values));
             else if (retryAction.kind === "template-write" && retryAction.library === "compilationTemplates") dispatch(compilationTemplatesChanged(retryAction.values));
             else if (retryAction.kind === "preferences-read") dispatch(preferencesHydrateRequested());
-            else if (retryAction.kind === "tools-snapshot-write") dispatch(toolsSnapshotWriteRequested());
-            else if (retryAction.kind === "tools-snapshot-remove") dispatch(toolsSnapshotRemoveRequested());
-            else if (retryAction.kind === "tools-read") dispatch(toolsHydrateRequested());
+            else if (retryAction.kind === "tools-snapshot-write") dispatch(toolsSnapshotWriteRequested({ ownerKey: retryAction.ownerKey, ownerGeneration: retryAction.ownerGeneration }));
+            else if (retryAction.kind === "tools-snapshot-remove") dispatch(toolsSnapshotRemoveRequested({ ownerKey: retryAction.ownerKey, ownerGeneration: retryAction.ownerGeneration }));
+            else if (retryAction.kind === "tools-read") dispatch(toolsHydrateRequested({ ownerKey: retryAction.ownerKey }));
             else if (retryAction.kind === "quiz-video-write") dispatch(quizVideoSnapshotChanged({ projectId: retryAction.projectId, snapshot: retryAction.snapshot }));
             else if (retryAction.kind === "quiz-video-read") dispatch(quizVideoSnapshotHydrateRequested({ projectId: retryAction.projectId }));
             else if (retryAction.kind === "quiz-video-remove") dispatch(quizVideoReset({ projectId: retryAction.projectId }));

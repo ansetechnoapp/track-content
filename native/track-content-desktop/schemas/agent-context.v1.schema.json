@@ -171,7 +171,7 @@
           "const": "tool <module-id>"
         },
         "projects": {
-          "const": "projects list <offset> <limit>; projects show <project-id>"
+          "const": "projects list <offset> <limit>; projects show <project-id>; projects preview-create <title>; projects create <title> --confirm"
         },
         "operations": {
           "const": "operations page <project-id> <offset> <limit>; operations show <project-id> <operation-id>"

@@ -1,14 +1,16 @@
 "use client";
 
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createToolRun } from "../domain/tools-workspace";
+import type { createToolRun } from "../domain/tools-workspace";
 import { useCreateToolsArtifactMutation } from "../store/api";
 import { StudioContextBarSurface } from "./studio-context-bar";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { toolRunUpserted } from "../store/tools-slice";
 import { capcutTemplatesChanged, type CapCutTransitionTemplate } from "../store/preferences-slice";
 
-const API_ROOT = "http://127.0.0.1:8789";
+const API_ROOT = "/api/capcut";
 
 type Transition = {
   id: string;
@@ -141,6 +143,8 @@ function CutPreviewImage({ src, label }: { src: string; label: string }) {
 }
 
 export default function CapCutControlRoom({ embedded = false, projectId = "", linkedDraftId = "" }: { embedded?: boolean; projectId?: string; linkedDraftId?: string } = {}) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const customTemplates = useAppSelector((state) => state.preferences.capcutTemplates);
@@ -171,7 +175,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     setNotice("");
     setDangerArmed(false);
     try {
-      const result = await requestJson<{ projects: Project[]; defaultProject: string }>("/api/capcut/control/projects");
+      const result = await requestJson<{ projects: Project[]; defaultProject: string }>("/control/projects");
       const nextProjects = result.projects || [];
       setProjects(nextProjects);
       const linkedProject = linkedDraftId ? nextProjects.find((project) => project.draftId === linkedDraftId) : undefined;
@@ -218,7 +222,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     setNotice("");
     setAudit(null);
     setHistory([]);
-    const operation = createToolRun(
+    const operation = createScopedToolRun(
       "capcut",
       { projectId, draftId: linkedDraftId },
       [pathValue],
@@ -226,7 +230,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     );
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
-      const result = await requestJson<ApiEnvelope>(`/api/capcut/control/audit?projectPath=${encodeURIComponent(pathValue)}`);
+      const result = await requestJson<ApiEnvelope>(`/control/audit?projectPath=${encodeURIComponent(pathValue)}`);
       if (requestId !== auditRequestId.current) return;
       setAudit(result.audit);
       setHistory(result.history || []);
@@ -249,7 +253,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     } finally {
       if (requestId === auditRequestId.current) setBusy("");
     }
-  }, [dispatch, linkedDraftId, persistAuditArtifact, projectId, projectPath]);
+  }, [createScopedToolRun, dispatch, linkedDraftId, persistAuditArtifact, projectId, projectPath]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadProjects(), 0);
@@ -287,7 +291,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     .join(" et ") || "—";
   const selectedCutPreviewPosition = selectedCutPreviewTrack?.atSeconds || selectedCutData?.atSeconds || 0;
   const cutPreviewUrl = (side: "before" | "after") => selectedCutData && projectPath
-    ? `${API_ROOT}/api/capcut/control/preview?projectPath=${encodeURIComponent(projectPath)}&cut=${selectedCutData.number}&side=${side}${selectedCutPreviewTrack ? `&trackIndex=${selectedCutPreviewTrack.trackIndex}` : ""}`
+    ? `${API_ROOT}/control/preview?projectPath=${encodeURIComponent(projectPath)}&cut=${selectedCutData.number}&side=${side}${selectedCutPreviewTrack ? `&trackIndex=${selectedCutPreviewTrack.trackIndex}` : ""}`
         : "";
 
   function chooseProjectPath(nextPath: string) {
@@ -308,7 +312,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     setBusy("applying");
     setError("");
     setNotice("");
-    const operation = createToolRun(
+    const operation = createScopedToolRun(
       "capcut",
       { projectId, draftId: linkedDraftId },
       [projectPath, selectedTransitionSlug],
@@ -316,7 +320,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     );
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
-      const result = await requestJson<ApiEnvelope & { historyEntry?: HistoryEntry }>("/api/capcut/control/transitions/apply", { method: "POST", body: JSON.stringify({ projectPath, confirm: true, ...selection }) });
+      const result = await requestJson<ApiEnvelope & { historyEntry?: HistoryEntry }>("/control/transitions/apply", { method: "POST", body: JSON.stringify({ projectPath, confirm: true, ...selection }) });
       setAudit(result.audit);
       setHistory(result.history || []);
       const artifactSaved = await persistAuditArtifact(operation, result.audit, "transitions-apply");
@@ -345,7 +349,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     setBusy("restoring");
     setError("");
     setNotice("");
-    const operation = createToolRun(
+    const operation = createScopedToolRun(
       "capcut",
       { projectId, draftId: linkedDraftId },
       [projectPath, latestBackup],
@@ -353,7 +357,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     );
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
-      const result = await requestJson<ApiEnvelope>("/api/capcut/control/transitions/restore", { method: "POST", body: JSON.stringify({ projectPath, backup: latestBackup, confirm: true }) });
+      const result = await requestJson<ApiEnvelope>("/control/transitions/restore", { method: "POST", body: JSON.stringify({ projectPath, backup: latestBackup, confirm: true }) });
       setAudit(result.audit);
       setHistory(result.history || []);
       const artifactSaved = await persistAuditArtifact(operation, result.audit, "transitions-restore");
@@ -376,7 +380,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     setBusy("removing");
     setError("");
     setNotice("");
-    const operation = createToolRun(
+    const operation = createScopedToolRun(
       "capcut",
       { projectId, draftId: linkedDraftId },
       [projectPath],
@@ -384,7 +388,7 @@ export default function CapCutControlRoom({ embedded = false, projectId = "", li
     );
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     try {
-      const result = await requestJson<ApiEnvelope & { historyEntry?: HistoryEntry; result?: TransitionRemovalResult }>("/api/capcut/control/transitions/remove-all", { method: "POST", body: JSON.stringify({ projectPath, confirm: true }) });
+      const result = await requestJson<ApiEnvelope & { historyEntry?: HistoryEntry; result?: TransitionRemovalResult }>("/control/transitions/remove-all", { method: "POST", body: JSON.stringify({ projectPath, confirm: true }) });
       setAudit(result.audit);
       setHistory(result.history || []);
       const artifactSaved = await persistAuditArtifact(operation, result.audit, "transitions-remove-all");

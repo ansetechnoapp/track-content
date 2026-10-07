@@ -248,7 +248,7 @@ impl AudioPlayer {
     }
 
     pub fn open(&mut self, path: &Path) -> Result<u64, String> {
-        self.close();
+        self.close()?;
         let canonical = path
             .canonicalize()
             .map_err(|error| format!("Le WAV temporaire est introuvable : {error}"))?;
@@ -256,6 +256,11 @@ impl AudioPlayer {
         let session = wave_out::open(wave, wave_out_volume_for_percent(self.volume_percent))?;
         let duration_ms = wave_out::duration_ms(&session).min(300_000);
         if duration_ms == 0 {
+            if let Err(close_error) = wave_out::close(session) {
+                return Err(format!(
+                    "La durée de l’aperçu audio est nulle. Le nettoyage du lecteur a aussi échoué : {close_error}"
+                ));
+            }
             return Err("La durée de l’aperçu audio est nulle.".to_owned());
         }
         self.session = Some(session);
@@ -323,9 +328,7 @@ impl AudioPlayer {
         if self.opened {
             let session = self.session.as_mut().expect("open session");
             self.position_ms = wave_out::position_ms(session)?.min(self.duration_ms);
-            if self.playing
-                && (self.position_ms >= self.duration_ms || wave_out::is_complete(session))
-            {
+            if self.playing && self.position_ms >= self.duration_ms {
                 self.position_ms = self.duration_ms;
                 self.playing = false;
                 self.paused = false;
@@ -334,26 +337,29 @@ impl AudioPlayer {
         Ok(self.position_ms)
     }
 
-    pub fn close(&mut self) {
-        self.session.take();
+    pub fn close(&mut self) -> Result<(), String> {
+        let close_result = self.session.take().map(wave_out::close).unwrap_or(Ok(()));
         self.opened = false;
         self.playing = false;
         self.paused = false;
         self.duration_ms = 0;
         self.position_ms = 0;
+        close_result
     }
 }
 
 impl Drop for AudioPlayer {
     fn drop(&mut self) {
-        self.close();
+        if let Err(error) = self.close() {
+            eprintln!("Échec de fermeture du lecteur audio : {error}");
+        }
     }
 }
 
 #[cfg(windows)]
 mod wave_out {
     use std::ffi::c_void;
-    use std::mem::size_of;
+    use std::mem::{align_of, offset_of, size_of};
     use std::ptr;
 
     use super::PcmWave;
@@ -362,7 +368,6 @@ mod wave_out {
     const TIME_MS: u32 = 0x0001;
     const TIME_SAMPLES: u32 = 0x0002;
     const TIME_BYTES: u32 = 0x0004;
-    const WHDR_DONE: u32 = 0x0000_0001;
 
     #[repr(C)]
     struct WaveFormatEx {
@@ -394,6 +399,31 @@ mod wave_out {
         extra: u32,
     }
 
+    // These are the WinMM layouts passed across the FFI boundary. `WAVEHDR`'s
+    // size is passed to WinMM, so assert its pointer-width-dependent ABI here.
+    const _: () = {
+        assert!(offset_of!(WaveHeader, data) == 0);
+        assert!(offset_of!(WaveHeader, buffer_length) == size_of::<usize>());
+        assert!(offset_of!(WaveHeader, bytes_recorded) == size_of::<usize>() + 4);
+        assert!(offset_of!(WaveHeader, user) == size_of::<usize>() + 8);
+        assert!(offset_of!(WaveHeader, flags) == size_of::<usize>() * 2 + 8);
+        assert!(offset_of!(WaveHeader, loops) == size_of::<usize>() * 2 + 12);
+        assert!(offset_of!(WaveHeader, next) == size_of::<usize>() * 2 + 16);
+        assert!(offset_of!(WaveHeader, reserved) == size_of::<usize>() * 3 + 16);
+        assert!(size_of::<WaveHeader>() == size_of::<usize>() * 4 + 16);
+        assert!(align_of::<WaveHeader>() == align_of::<usize>());
+        assert!(offset_of!(MmTime, value) == 4);
+        assert!(offset_of!(MmTime, extra) == 8);
+        assert!(size_of::<MmTime>() == 12);
+        assert!(offset_of!(WaveFormatEx, samples_per_second) == 4);
+        assert!(offset_of!(WaveFormatEx, average_bytes_per_second) == 8);
+        assert!(offset_of!(WaveFormatEx, block_align) == 12);
+        assert!(offset_of!(WaveFormatEx, bits_per_sample) == 14);
+        assert!(offset_of!(WaveFormatEx, extra_size) == 16);
+    };
+
+    // The declarations mirror the WinMM ABI: UINT/MMRESULT/DWORD are 32-bit,
+    // DWORD_PTR is pointer-sized, and the structures below use `repr(C)`.
     #[link(name = "winmm")]
     unsafe extern "system" {
         fn waveOutOpen(
@@ -435,7 +465,7 @@ mod wave_out {
 
     pub struct Session {
         handle: *mut c_void,
-        bytes: Vec<u8>,
+        bytes: Option<Vec<u8>>,
         data_offset: usize,
         data_bytes: usize,
         sample_rate: u32,
@@ -443,18 +473,30 @@ mod wave_out {
         block_align: usize,
         duration_ms: u64,
         current_offset: usize,
-        header: Box<WaveHeader>,
+        header: Option<Box<WaveHeader>>,
         prepared: bool,
     }
 
     impl Session {
+        fn header_mut(&mut self) -> &mut WaveHeader {
+            self.header.as_deref_mut().expect("open session header")
+        }
+
         fn prepare_from(&mut self, offset: usize) -> Result<(), String> {
             if self.prepared {
+                // SAFETY: `handle` is the live handle returned by `waveOutOpen`; the
+                // session owns the prepared header and buffer until reset/unprepare succeeds.
+                checked(
+                    unsafe { waveOutReset(self.handle) },
+                    "arrêter avant de préparer le tampon",
+                )?;
+                // SAFETY: `header` is still allocated at a stable Box address, and reset returned
+                // every queued buffer before this matching unprepare call.
                 checked(
                     unsafe {
                         waveOutUnprepareHeader(
                             self.handle,
-                            &mut *self.header,
+                            self.header_mut(),
                             size_of::<WaveHeader>() as u32,
                         )
                     },
@@ -468,26 +510,33 @@ mod wave_out {
                 self.current_offset = aligned_offset;
                 return Ok(());
             }
-            self.header.data = unsafe {
-                self.bytes
-                    .as_mut_ptr()
-                    .add(self.data_offset + aligned_offset) as *mut i8
+            let bytes = self.bytes.as_mut().expect("open session audio buffer");
+            let data_start = self
+                .data_offset
+                .checked_add(aligned_offset)
+                .filter(|start| *start < bytes.len())
+                .ok_or_else(|| "Le début du tampon audio dépasse les données PCM.".to_owned())?;
+            let buffer_length = u32::try_from(remaining)
+                .map_err(|_| "Le tampon audio dépasse la limite WinMM de 4 Gio.".to_owned())?;
+            let data = {
+                // SAFETY: `data_start` is within the owned Vec, `remaining` is bounded by the
+                // parsed data chunk, and the Vec is never resized while WinMM has this pointer.
+                unsafe { bytes.as_mut_ptr().add(data_start) as *mut i8 }
             };
-            self.header.buffer_length = remaining as u32;
-            self.header.bytes_recorded = 0;
-            self.header.user = 0;
-            self.header.flags = 0;
-            self.header.loops = 0;
-            self.header.next = ptr::null_mut();
-            self.header.reserved = 0;
+            let handle = self.handle;
+            let header = self.header_mut();
+            header.data = data;
+            header.buffer_length = buffer_length;
+            header.bytes_recorded = 0;
+            header.user = 0;
+            header.flags = 0;
+            header.loops = 0;
+            header.next = ptr::null_mut();
+            header.reserved = 0;
+            // SAFETY: `header` and its PCM data are both owned by this session and remain
+            // allocated at stable addresses until `waveOutUnprepareHeader` succeeds.
             checked(
-                unsafe {
-                    waveOutPrepareHeader(
-                        self.handle,
-                        &mut *self.header,
-                        size_of::<WaveHeader>() as u32,
-                    )
-                },
+                unsafe { waveOutPrepareHeader(handle, header, size_of::<WaveHeader>() as u32) },
                 "préparer le tampon audio",
             )?;
             self.prepared = true;
@@ -495,29 +544,81 @@ mod wave_out {
             Ok(())
         }
 
-        fn close(&mut self) {
+        fn shutdown(&mut self) -> Result<(), String> {
             if self.handle.is_null() {
-                return;
+                return Ok(());
             }
-            let _ = unsafe { waveOutReset(self.handle) };
+            // SAFETY: `handle` remains open and is exclusively owned by this session; WinMM
+            // specifies that a successful reset returns all pending playback buffers.
+            checked(
+                unsafe { waveOutReset(self.handle) },
+                "arrêter le lecteur avant fermeture",
+            )?;
             if self.prepared {
-                let _ = unsafe {
-                    waveOutUnprepareHeader(
-                        self.handle,
-                        &mut *self.header,
-                        size_of::<WaveHeader>() as u32,
-                    )
-                };
+                // SAFETY: reset succeeded, and the stable header address matches the buffer
+                // passed to `waveOutPrepareHeader` and `waveOutWrite`.
+                checked(
+                    unsafe {
+                        waveOutUnprepareHeader(
+                            self.handle,
+                            self.header_mut(),
+                            size_of::<WaveHeader>() as u32,
+                        )
+                    },
+                    "libérer le tampon audio avant fermeture",
+                )?;
                 self.prepared = false;
             }
-            let _ = unsafe { waveOutClose(self.handle) };
+            // SAFETY: the device is live and any prepared buffer has been unprepared; the
+            // handle is invalidated only after WinMM confirms a successful close.
+            checked(
+                unsafe { waveOutClose(self.handle) },
+                "fermer le périphérique audio",
+            )?;
             self.handle = ptr::null_mut();
+            Ok(())
+        }
+
+        fn abandon_after_failed_shutdown(&mut self) {
+            if self.prepared {
+                // WinMM may still retain these addresses if reset/unprepare failed. Leak the
+                // allocations rather than freeing memory the driver could still access.
+                if let Some(bytes) = self.bytes.take() {
+                    std::mem::forget(bytes);
+                }
+                if let Some(header) = self.header.take() {
+                    std::mem::forget(header);
+                }
+                self.prepared = false;
+            }
+            // A raw handle has no Rust destructor; dropping it after a failed close leaks the
+            // OS handle but cannot free a driver-owned buffer.
+            self.handle = ptr::null_mut();
+        }
+
+        fn shutdown_with_retry(&mut self) -> Result<(), String> {
+            match self.shutdown() {
+                Ok(()) => Ok(()),
+                Err(first_error) => match self.shutdown() {
+                    Ok(()) => Ok(()),
+                    Err(second_error) => {
+                        self.abandon_after_failed_shutdown();
+                        Err(format!(
+                            "{first_error} Nouvelle tentative de fermeture échouée : {second_error}. Les allocations préparées restent conservées pour éviter de libérer un tampon utilisé."
+                        ))
+                    }
+                },
+            }
         }
     }
 
     impl Drop for Session {
         fn drop(&mut self) {
-            self.close();
+            if let Err(error) = self.shutdown_with_retry() {
+                eprintln!(
+                    "Échec de fermeture WinMM; les allocations encore détenues sont conservées : {error}"
+                );
+            }
         }
     }
 
@@ -532,13 +633,15 @@ mod wave_out {
             extra_size: 0,
         };
         let mut handle = ptr::null_mut();
+        // SAFETY: `handle` is writable output storage, `format` matches the repr(C) WAVEFORMATEX
+        // layout and WinMM copies it before return; callback flags are null/no-callback.
         checked(
             unsafe { waveOutOpen(&mut handle, WAVE_MAPPER, &format, 0, 0, 0) },
             "ouvrir le périphérique audio",
         )?;
         let mut session = Session {
             handle,
-            bytes: wave.bytes,
+            bytes: Some(wave.bytes),
             data_offset: wave.data_offset,
             data_bytes: wave.data_bytes,
             sample_rate: wave.sample_rate,
@@ -546,7 +649,7 @@ mod wave_out {
             block_align: wave.block_align,
             duration_ms: wave.data_bytes as u64 * 1000 / u64::from(wave.bytes_per_second),
             current_offset: 0,
-            header: Box::new(WaveHeader {
+            header: Some(Box::new(WaveHeader {
                 data: ptr::null_mut(),
                 buffer_length: 0,
                 bytes_recorded: 0,
@@ -555,32 +658,39 @@ mod wave_out {
                 loops: 0,
                 next: ptr::null_mut(),
                 reserved: 0,
-            }),
+            })),
             prepared: false,
         };
         if let Err(error) = set_volume(&mut session, volume).and_then(|()| session.prepare_from(0))
         {
-            session.close();
-            return Err(error);
+            return match close(session) {
+                Ok(()) => Err(error),
+                Err(close_error) => Err(format!(
+                    "{error} Le nettoyage du lecteur a aussi échoué : {close_error}"
+                )),
+            };
         }
         Ok(session)
+    }
+
+    pub fn close(mut session: Session) -> Result<(), String> {
+        session.shutdown_with_retry()
     }
 
     pub fn duration_ms(session: &Session) -> u64 {
         session.duration_ms
     }
-    pub fn is_complete(session: &Session) -> bool {
-        session.header.flags & WHDR_DONE != 0
-    }
     pub fn play(session: &mut Session) -> Result<(), String> {
         if !session.prepared {
             session.prepare_from(session.current_offset)?;
         }
+        // SAFETY: the handle is live; this exact stable header and its owned PCM buffer were
+        // prepared successfully and remain pinned by the session until unprepared.
         checked(
             unsafe {
                 waveOutWrite(
                     session.handle,
-                    &mut *session.header,
+                    session.header_mut(),
                     size_of::<WaveHeader>() as u32,
                 )
             },
@@ -588,29 +698,23 @@ mod wave_out {
         )
     }
     pub fn pause(session: &mut Session) -> Result<(), String> {
+        // SAFETY: `handle` is the live device handle owned by this session.
         checked(
             unsafe { waveOutPause(session.handle) },
             "mettre la lecture en pause",
         )
     }
     pub fn resume(session: &mut Session) -> Result<(), String> {
+        // SAFETY: `handle` is the live device handle owned by this session.
         checked(
             unsafe { waveOutRestart(session.handle) },
             "reprendre la lecture",
         )
     }
     pub fn stop(session: &mut Session) -> Result<(), String> {
-        checked(
-            unsafe { waveOutReset(session.handle) },
-            "arrêter la lecture",
-        )?;
         session.prepare_from(0)
     }
     pub fn seek(session: &mut Session, position_ms: u64) -> Result<(), String> {
-        checked(
-            unsafe { waveOutReset(session.handle) },
-            "arrêter avant le déplacement",
-        )?;
         let offset = (position_ms.min(session.duration_ms) * u64::from(session.bytes_per_second)
             / 1000) as usize;
         session.prepare_from(offset)
@@ -621,6 +725,8 @@ mod wave_out {
             value: 0,
             extra: 0,
         };
+        // SAFETY: `handle` is live; `time` is an initialized, writable repr(C) MMTIME-sized
+        // buffer and remains valid for the synchronous WinMM call.
         checked(
             unsafe { waveOutGetPosition(session.handle, &mut time, size_of::<MmTime>() as u32) },
             "lire la position audio",
@@ -639,6 +745,7 @@ mod wave_out {
         Ok(base_ms.saturating_add(relative_ms).min(session.duration_ms))
     }
     pub fn set_volume(session: &mut Session, volume: u32) -> Result<(), String> {
+        // SAFETY: `handle` is the live device handle owned by this session.
         checked(
             unsafe { waveOutSetVolume(session.handle, volume) },
             "régler le volume de cette lecture",
@@ -661,8 +768,8 @@ mod wave_out {
     pub fn duration_ms(_: &Session) -> u64 {
         0
     }
-    pub fn is_complete(_: &Session) -> bool {
-        false
+    pub fn close(_: Session) -> Result<(), String> {
+        Ok(())
     }
     pub fn position_ms(_: &mut Session) -> Result<u64, String> {
         Err(unavailable())
@@ -765,6 +872,7 @@ mod tests {
             if !(80..=200).contains(&duration) {
                 return Err(format!("Durée inattendue du WAV de test : {duration} ms"));
             }
+            player.set_volume_percent(0)?;
             player.play()?;
             player.pause()?;
             if !player.is_paused() {
@@ -785,6 +893,7 @@ mod tests {
                         .to_owned(),
                 );
             }
+            player.set_volume_percent(0)?;
             player.play()?;
             player.stop()?;
             if player.position_ms() != 0 {
@@ -792,9 +901,9 @@ mod tests {
             }
             Ok(())
         });
-        player.close();
+        let close_result = player.close();
         let _ = std::fs::remove_file(&path);
-        result.expect(
+        result.and(close_result).expect(
             "Windows waveform audio doit accepter le volume par lecteur pendant une lecture muette",
         );
     }

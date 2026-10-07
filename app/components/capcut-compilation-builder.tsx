@@ -1,12 +1,14 @@
 "use client";
 
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CapCutDraftLink } from "../domain/content-production";
 import { COMPILATION_TEMPLATES, clampCompilationTemplate, type CompilationTemplate } from "../domain/compilation";
 import type { StudioRoute } from "../features/studio/studio-session";
 import { failureMessage } from "../features/production/failure-message";
 import { readableErrorMessage } from "../domain/errors";
-import { createToolRun } from "../domain/tools-workspace";
+import type { createToolRun } from "../domain/tools-workspace";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { compilationTemplatesChanged } from "../store/preferences-slice";
 import { toolRunUpserted } from "../store/tools-slice";
@@ -45,6 +47,8 @@ function usableMedia(media: FrameAnimationMedia) {
 export default function CapCutCompilationBuilder({
   studioProjectId = "", studioProjectTitle = "", linkedDrafts = [], initialCapcutDraftId = "", lockedDraftId = "",
 }: Props) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const storedTemplates = useAppSelector((state) => state.preferences.compilationTemplates);
   const linkedDraftId = lockedDraftId || linkedDrafts[0]?.draftId || initialCapcutDraftId;
@@ -189,7 +193,7 @@ export default function CapCutCompilationBuilder({
       setError("Sélectionne un projet Studio actif avant de créer une compilation.");
       return;
     }
-    const run = createToolRun("compilation", { projectId: studioProjectId, draftId: activeDraftId }, selectedMedia.map((media) => media.mediaId), { template: template.id, duration, mediaCount: selectedMedia.length });
+    const run = createScopedToolRun("compilation", { projectId: studioProjectId, draftId: activeDraftId }, selectedMedia.map((media) => media.mediaId), { template: template.id, duration, mediaCount: selectedMedia.length });
     runRef.current = run;
     dispatch(toolRunUpserted(updateRun(run, "running", { phase: "Préparation", progress: 0 })));
     setError("");

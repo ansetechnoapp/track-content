@@ -32,30 +32,44 @@ test("la chaîne de vectorisation produit un SVG groupé avec identifiants anima
   assert.doesNotMatch(svg, /id="a" |id="b" /);
 });
 
-test("la composition Remotion rend l'arbre SVG et anime par identifiants", async () => {
-  const [composition, renderer, animation, index] = await Promise.all([
-    read("remotion/VectorizationTestComposition.tsx"),
-    read("remotion/VectorizationTestSvg.tsx"),
-    read("remotion/vectorization-test-animation.ts"),
-    read("remotion/vectorization-test-index.tsx"),
+test("la composition HyperFrames garde les props, le markup SVG et le timing modulaires", async () => {
+  const [component, renderer, animation, timing, types] = await Promise.all([
+    read("app/domain/vectorization-hyperframes/component.ts"),
+    read("app/domain/vectorization-hyperframes/markup.ts"),
+    read("app/domain/vectorization-hyperframes/animation.ts"),
+    read("app/domain/vectorization-hyperframes/timing.ts"),
+    read("app/domain/vectorization-hyperframes/types.ts"),
   ]);
-  assert.match(composition, /renderSvgTree\(SVG_TREE, transforms\)/);
-  assert.match(composition, /viewBox="0 0 1080 1920"/);
-  assert.match(renderer, /export function renderSvgTree/);
-  assert.match(renderer, /toSvgTransform/);
-  assert.match(animation, /character-head-group/);
-  assert.match(animation, /character-right-arm/);
-  assert.match(animation, /prop-phone/);
-  assert.match(index, /id="VectorizationTest5s"/);
-  assert.match(index, /durationInFrames=\{150\}/);
-  assert.match(index, /fps=\{30\}/);
+  assert.match(component, /buildVectorizationTestHyperFramesComponent/);
+  assert.match(component, /data-composition-id=/);
+  assert.match(renderer, /export function buildSvgMarkup/);
+  assert.match(renderer, /data-motion-group/);
+  assert.match(timing, /character-head-group/);
+  assert.match(timing, /character-right-arm/);
+  assert.match(timing, /prop-phone/);
+  assert.match(animation, /window\.__timelines\[config\.compositionId\]/);
+  assert.match(timing, /export function vectorizationTestTransforms/);
+  assert.match(timing, /export function vectorizeTransforms/);
+  assert.match(types, /HyperFramesCompositionOptions/);
+  const removedRemotionFiles = [
+    "remotion/VectorizationTestComposition.tsx",
+    "remotion/VectorizationTestSvg.tsx",
+    "remotion/vectorization-test-animation.ts",
+    "remotion/vectorization-test-index.tsx",
+    "remotion/VectorizeComposition.tsx",
+    "remotion/vectorize-animation.ts",
+    "remotion/vectorize-index.tsx",
+    "remotion/data/vectorize-job-svg.ts",
+  ];
+  const { access } = await import("node:fs/promises");
+  for (const file of removedRemotionFiles) await assert.rejects(access(new URL(`../${file}`, import.meta.url)));
 });
 
-test("le script de rendu contrôle la sortie avec FFprobe et écrit un rapport", async () => {
+test("le script HyperFrames contrôle la sortie avec FFprobe et écrit un rapport", async () => {
   const script = await read("tools/render-vectorization-test.mjs");
-  assert.match(script, /selectComposition/);
-  assert.match(script, /scale: 0\.5/);
-  assert.match(script, /libopenh264|libx264|h264_qsv|h264_mf/);
+  assert.match(script, /createHyperFramesCompositionRender/);
+  assert.match(script, /vectorization-test/);
+  assert.match(script, /libopenh264|libx264/);
   assert.match(script, /ffprobe/);
   assert.match(script, /animation_report\.json/);
 });

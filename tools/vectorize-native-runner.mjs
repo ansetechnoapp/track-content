@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withResourceLease } from "./resource-scheduler.mjs";
+import { resolveRuntime } from "./hyperframes-native-runner.mjs";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PROFILE_IDS = new Set(["illustration-couleur", "personnage-plat", "logo", "noir-et-blanc"]);
@@ -135,29 +136,30 @@ async function inspectDependencies() {
   const ffmpegReady = Boolean(ffmpegVersion);
   const ffprobeReady = Boolean(ffprobeVersion);
   let svgoReady = false;
-  let remotionReady = false;
+  let hyperframesReady = false;
   try { await import("svgo"); svgoReady = true; } catch { /* reported below */ }
+  const svgo = await packageVersion("svgo");
+  const runtime = resolveRuntime();
+  let hyperframes = "";
   try {
-    await import("@remotion/bundler");
-    await import("@remotion/renderer");
-    remotionReady = true;
+    const manifest = JSON.parse(await readFile(runtime.enginePackage, "utf8"));
+    hyperframes = String(manifest.version || "");
+    await Promise.all([access(runtime.engineEntry), access(runtime.browser)]);
+    hyperframesReady = hyperframes === "0.8.41";
   } catch { /* reported below */ }
-  const [svgo, remotionBundler, remotionRenderer] = await Promise.all([
-    packageVersion("svgo"), packageVersion("@remotion/bundler"), packageVersion("@remotion/renderer"),
-  ]);
-  const versionCompatibility = Boolean(svgo && Number(svgo.split(".")[0]) === 4 && remotionBundler === "4.0.524" && remotionRenderer === "4.0.524");
+  const versionCompatibility = Boolean(svgo && Number(svgo.split(".")[0]) === 4 && hyperframes === "0.8.41");
   const blockers = [];
   if (!pythonReady) blockers.push("Python Desktop avec VTracer et Pillow indisponible; aucune installation automatique ne sera lancée.");
   if (!ffmpegReady || !ffprobeReady) blockers.push("FFmpeg/FFprobe ne sont pas disponibles dans le runtime Desktop.");
   if (ffmpegReady && availableH264Encoders.length === 0) blockers.push("FFmpeg ne fournit aucun encodeur H.264 compatible avec le MP4 vertical attendu.");
   if (!svgoReady) blockers.push("SVGO n’est pas présent dans les dépendances Desktop.");
-  if (!remotionReady) blockers.push("Remotion bundler/renderer ne sont pas présents dans les dépendances Desktop.");
-  if ((svgoReady || remotionReady) && !versionCompatibility) blockers.push("Les versions SVGO/Remotion installées ne correspondent pas aux versions compatibles déclarées pour Vectorize.");
+  if (!hyperframesReady) blockers.push("HyperFrames 0.8.41 ou son navigateur local livré est absent ou incompatible dans le runtime Desktop.");
+  if ((svgoReady || hyperframesReady) && !versionCompatibility) blockers.push("Les versions SVGO/HyperFrames installées ne correspondent pas aux versions compatibles déclarées pour Vectorize.");
   return {
-    pythonReady, ffmpegReady, ffprobeReady, svgoReady, remotionReady, versionCompatibility,
+    pythonReady, ffmpegReady, ffprobeReady, svgoReady, hyperframesReady, versionCompatibility,
     versions: {
       python: pythonVersions.split(/\r?\n/u).filter(Boolean), ffmpeg: ffmpegVersion, ffprobe: ffprobeVersion,
-      svgo, remotionBundler, remotionRenderer,
+      svgo, hyperframes,
     },
     h264Encoders: availableH264Encoders, blockers,
   };
@@ -205,7 +207,7 @@ async function preflight(context, dataDir, link) {
     promptSha256: createHash("sha256").update(context.prompt).digest("hex"), ready: blockers.length === 0,
     blockers, sourceBytes, sourceDimensions, freeBytes, dependencies,
     resources: { ...ANALYSIS_RESOURCES }, destination: path.join(dataDir, "artifacts", "vectorize"),
-    warnings: ["Le rendu produit un SVG, un MP4 vertical de 5 secondes et neuf images de référence.", "Le préflight ne démarre ni VTracer ni Remotion."],
+    warnings: ["Le rendu produit un SVG, un MP4 vertical de 5 secondes et neuf images de référence.", "Le préflight ne démarre ni VTracer ni HyperFrames."],
   };
 }
 

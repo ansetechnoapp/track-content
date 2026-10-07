@@ -168,12 +168,20 @@ try {
 
 for (const sourcePath of await listToolSourceFiles(path.join(ROOT, "tools"))) {
   const source = await readFile(sourcePath, "utf8");
-  if (/\b(?:renderMedia|renderStill)\s*\(/.test(source)) {
-    report(source.includes("withResourceLease("), `${path.relative(ROOT, sourcePath).replaceAll("\\", "/")} lance Remotion sans bail RAM/CPU local.`);
+  if (source.includes("createHyperFramesCompositionRender")) {
+    report(source.includes("hyperframes-render-service.mjs"), `${path.relative(ROOT, sourcePath).replaceAll("\\", "/")} lance HyperFrames sans passer par le service partagé.`);
   }
   if (/\bKokoro\s*\(/.test(source)) {
     report(source.includes("TRACK_CONTENT_RESOURCE_LEASE"), `${path.relative(ROOT, sourcePath).replaceAll("\\", "/")} charge Kokoro sans exiger le bail RAM/CPU partagé.`);
   }
+}
+
+const hyperFramesServicePath = path.join(ROOT, "tools", "hyperframes-render-service.mjs");
+if (await access(hyperFramesServicePath).then(() => true).catch(() => false)) {
+  const hyperFramesService = await readFile(hyperFramesServicePath, "utf8");
+  report(hyperFramesService.includes("withResourceLease("), "Le service HyperFrames doit prendre un bail RAM/CPU partagé avant le rendu.");
+} else {
+  report(false, "Le service de rendu HyperFrames partagé est absent.");
 }
 
 // CapCut is the only approved editor in this repository. Keep the retired

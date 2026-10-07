@@ -8,13 +8,13 @@ Ce guide concerne l’application web Track Content et les tâches agent qui l�
 
 Le pilotage des tâches agent appartient à `tools/agent-script-manager.mjs` et au registre `tools/agent-script-registry.mjs` : ils définissent les entrées, les plans prévisualisables, les commandes autorisées et les journaux. Les programmes déclarés peuvent ensuite appeler le runtime dont ils ont besoin, notamment Node, Python ou PowerShell. On ne remplace pas ce catalogue par Cargo, Go, .NET, Maven ou un autre gestionnaire simplement parce qu’un script est écrit dans un langage donné.
 
-Les scripts Python existants utilisent des environnements spécialisés. `uv` n’est pas adopté pour l’application actuelle; l’ajouter demanderait de réviser les règles du dépôt et de migrer ensemble les dépendances, les verrous et les scripts d’installation. Le futur logiciel de bureau a un périmètre distinct : son ordonnanceur Rust avec eframe/egui et son catalogue de recettes suivent la section 11 d’`AGENTS.md` et la [proposition du logiciel natif](../project/espace-editorial/00_PILOTAGE/Inbox/proposition-logiciel-production-natif.md). Ses commandes ne doivent pas être ajoutées artificiellement à `package.json`.
+Les scripts Python existants utilisent des environnements spécialisés. `uv` n’est pas adopté pour l’application actuelle; l’ajouter demanderait de réviser les règles du dépôt et de migrer ensemble les dépendances, les verrous et les scripts d’installation. Le futur logiciel de bureau a un périmètre distinct : son ordonnanceur Rust avec eframe/egui et son catalogue de recettes suivent [`memory/agents/07-logiciel-de-bureau.md`](../memory/agents/07-logiciel-de-bureau.md) et la [proposition du logiciel natif](../project/espace-editorial/00_PILOTAGE/Inbox/proposition-logiciel-production-natif.md). Ses commandes ne doivent pas être ajoutées artificiellement à `package.json`.
 
 ## Commandes rapides
 
 | Besoin | Commande | Effet |
 |---|---|---|
-| Vérifier que catalogue, workflows, fichiers et raccourcis concordent | `pnpm run scripts:doctor` | Contrôle les contrats, l’existence des points d’entrée, les budgets déclarés des tâches de rendu, la présence de l’ordonnanceur dans les appels Remotion et l’absence de l’ancien installateur d’éditeur interdit, sans exécuter de script métier. |
+| Vérifier que catalogue, workflows, fichiers et raccourcis concordent | `pnpm run scripts:doctor` | Contrôle les contrats, l’existence des points d’entrée, les budgets déclarés des tâches de rendu, le service HyperFrames et son bail partagé, ainsi que l’absence de l’ancien installateur d’éditeur interdit, sans exécuter de script métier. |
 | Voir le budget RAM/CPU des scripts | `pnpm run scripts:resources` | Affiche la mémoire disponible, le plafond CPU et les réservations actives; lecture seule. |
 | Lister les scripts agent | `pnpm run scripts:list` | Liste les tâches, utilitaires et workflows autorisés. |
 | Lister toutes les commandes du dépôt | `pnpm run scripts:commands` | Affiche chaque commande `pnpm` déclarée dans `package.json`. |
@@ -70,7 +70,7 @@ pnpm run agent:scripts -- run video.capcut-manifest `
 - Par défaut, l’ordonnanceur garde 8192 Mio de mémoire disponible pour le système et réserve au plus la moitié des processeurs logiques. `TRACK_RESOURCE_MIN_FREE_MIB` et `TRACK_RESOURCE_CPU_THREADS` permettent un réglage local ponctuel; les plafonds sont des admissions estimées, pas des limites forcées par Windows.
 - Les commandes enfants reçoivent `TRACK_CONTENT_RESERVED_CPU_THREADS` et des limites de threads usuelles pour OpenMP, BLAS et TensorFlow; chaque outil doit également utiliser son propre paramètre de threads quand il en expose un. Ces réservations ne contrôlent pas CapCut ni les autres applications externes.
 - Les besoins RAM sont des estimations prudentes, pas des pics mesurés. Les rendus sont mis en attente si la mémoire disponible ne permet pas de garder la réserve système.
-- `scripts:doctor` détecte les identifiants en double, les entrées ou options mal déclarées, les étapes manquantes, les cycles et les alias cassés. Il vérifie aussi que les chemins statiques des commandes `pnpm` et du registre existent, que chaque rendu du registre déclare son budget, et que les points d’appel Remotion dans `tools/` utilisent l’ordonnanceur.
+- `scripts:doctor` détecte les identifiants en double, les entrées ou options mal déclarées, les étapes manquantes, les cycles et les alias cassés. Il vérifie aussi que les chemins statiques des commandes `pnpm` et du registre existent, que chaque rendu du registre déclare son budget, et que les compositions HyperFrames utilisent le service de rendu et son bail partagé.
 - Un template est consultatif : `plan` affiche sa structure, mais `run` ne lance jamais automatiquement ses étapes. Les tâches d’écriture et de rendu doivent être choisies explicitement.
 - Les tâches et commandes restent des programmes normaux; leur présence dans le registre n’en fait pas un agent autonome qui devine les valeurs ou choisit seul un workflow.
 
@@ -89,7 +89,7 @@ pnpm run agent:scripts -- run video.capcut-manifest `
 
 Les journaux restent sous `work/agent-script-runs/`, rangés par propriétaire et projet. L’interface en expose au plus 60 par projet; le code actuel ne purge pas les fichiers historiques.
 
-`tools/` contient aussi des services internes, des adaptateurs et quelques prototypes de rendu qui ne sont pas des recettes génériques du registre. Les scripts `render-stickman-demo.mjs`, `render-mocap-stickman.mjs` et `render-vectorization-test.mjs` conservent des sorties fixes de démonstration; ils restent distincts du parcours vidéo réutilisable par manifeste. Tous les exécutables Remotion prennent maintenant un bail RAM/CPU, y compris ces prototypes. Les sources sont conservées dans Git; les fichiers sous `work/` et `public/demos/` sont des sorties, pas les scripts eux-mêmes.
+`tools/` contient aussi des services internes, des adaptateurs et quelques prototypes de rendu qui ne sont pas des recettes génériques du registre. Les scripts `render-stickman-demo.mjs`, `render-mocap-stickman.mjs` et `render-vectorization-test.mjs` conservent des sorties fixes de démonstration; ils restent distincts du parcours vidéo réutilisable par manifeste. Les rendus HyperFrames passent par le service commun et prennent un bail RAM/CPU; les conversions FFmpeg prennent également un bail lorsqu’elles consomment des ressources. Les fichiers sous `work/` et `public/demos/` sont des sorties, pas les scripts eux-mêmes.
 
 ## Ajouter un script réutilisable
 

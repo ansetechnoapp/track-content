@@ -42,10 +42,12 @@ test("le service encapsule la chaîne validée avec jobs asynchrones persistés"
   assert.match(service, /job\.sourceId === sourceId && job\.profile === profile/);
   assert.match(service, /meta\.projectId !== projectId \|\| meta\.ownerId !== ownerId/);
   assert.match(service, /job\.ownerId !== ownerId/);
-  // rendu isolé + 9 poses + contrôle média
-  assert.match(renderJob, /selectComposition/);
+  // rendu HyperFrames isolé + 9 poses + contrôle média
+  assert.match(renderJob, /createHyperFramesCompositionRender/);
+  assert.match(renderJob, /buildVectorizeHyperFramesComponent/);
+  assert.doesNotMatch(renderJob, /@remotion|Remotion/);
   assert.match(renderJob, /pose-\$\{index \+ 1\}/);
-  assert.match(renderJob, /libopenh264|libx264/);
+  assert.match(renderJob, /libopenh264/);
   assert.match(routes, /requireRequestUser/);
   // le projet est validé contre le vrai magasin de production (content_production_projects),
   // pas l'ancienne table studio_projects qui provoquait un 404 systématique

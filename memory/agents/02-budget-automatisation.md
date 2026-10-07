@@ -1,0 +1,57 @@
+# Budget, espace de travail et automatisation
+
+Consignes permanentes extraites de la racine et classées par thème. Voir [l’index des consignes](./INDEX.md) pour les frontières de responsabilité.
+
+## Priorités absolues
+
+### Budget
+
+- utilisation des scripts par les agents(LLM qui sont des Larges Languages Models, ou « grand modèle de langage ») pour le montage de contenu video en manipulant tous les logiciels utilisé dans le projet via le terminal
+- Ne dépenser aucun argent pour ce projet.
+- Ne jamais ajouter de carte bancaire à un service.
+- Si un service demande un paiement, arrêter l’opération et choisir une solution gratuite vérifiée.
+
+### Dossier de travail unique
+
+- L’utilisation et la création de worktrees Git locaux sont interdites sur ce projet.
+- Toutes les interventions des agents, y compris les modifications et les validations, doivent se faire dans le dossier existant `C:\Users\kevin\Allproject\track_content`.
+- Ne pas dupliquer un dossier du projet pour créer un second espace de travail, de développement ou de test. Cette interdiction couvre aussi les clones locaux, copies du dépôt, miroirs et snapshots complets utilisés comme espaces de travail temporaires; ils ne doivent pas servir à contourner l’interdiction des worktrees.
+- Une contrainte d’isolation doit être résolue dans le dossier courant, avec les verrous et l’ordonnanceur partagés lorsque nécessaire. Si elle ne peut pas être satisfaite sans duplication, signaler précisément le blocage au lieu de créer un autre dossier de travail.
+
+### Chemins canoniques du contenu
+
+- `C:\Users\kevin\Allproject\track_content\project` est le chemin le plus important du projet : c’est la base canonique des identités de production (dossiers-projets numériques, `Info.md`, typologie éditoriale) et le registre partagé entre les projets de production de l’application, CapCut et l’application native. Aucun catalogue concurrent ne peut s’y substituer.
+- `C:\Users\kevin\Allproject\track_content\project\Index.md` est l’entrée de lecture obligatoire de ce registre : état, parité, identifiants `projectId`/`draftId` et répertoire par type. Avant toute tâche qui consulte, crée ou modifie un projet, lire `project\Index.md` (ainsi que `project\AGENTS.md`), puis lancer `pnpm run project:registry-audit`; les règles opérationnelles détaillées figurent dans la section « Automatisation » ci-dessous.
+- Cette priorité ne remplace pas la lecture de `memory/index.md` (la section « Mémoire opérationnelle » de `memory/agents/05-memoire-et-notes.md`) : les deux entrées sont complémentaires — `project\Index.md` pour l’identité des projets, `memory\index.md` pour l’expérience et les incidents.
+
+### Périmètre de l’application
+
+- Dans l’application web existante, la route `/tools` reste la surface de maintenance prioritaire pour les outils, l’automatisation vidéo et CapCut. Elle devient aussi l’interface web à intégrer au logiciel de bureau selon le `memory/agents/07-logiciel-de-bureau.md`; conserver ses parcours et ses autorités de persistance pendant la progression native.
+- La route `/studio` est déclarée en échec pour la suite du projet. Ne plus y investir de temps et ne pas y ajouter de fonctionnalités. L’échec porte sur la **surface** : la route `/studio`, son API `/api/studio/projects`, sa table `studio_projects` (flux « plan Studio ») et le client Redux associé. Il ne porte pas sur le modèle de production : les projets de `content_production_projects` et leur `projectId` restent l’autorité d’identité (voir la section « Identité et liaison des projets de production / CapCut » de `memory/agents/04-identite-projets-production.md`).
+- Cette décision ne supprime pas `/studio` et ne modifie pas rétroactivement les données ou les projets CapCut existants.
+
+### Automatisation
+
+- Ne jamais utiliser le navigateur ni une automatisation de navigateur pour consulter ou piloter une interface, sauf les surfaces WebView2 du logiciel décrites au `memory/agents/07-logiciel-de-bureau.md` : Sites avec ses cinq fournisseurs déclarés, et la consultation manuelle de `/tools` local intégré. Ces exceptions n’autorisent ni navigateur externe, ni extension, ni JavaScript libre, ni shell libre. Les agents continuent de lire le code et d’utiliser les scripts, CLI et API contrôlés; ouvrir `/tools` ne crée pas une permission d’automatiser son interface. Si un chemin manque, diagnostiquer le code et créer ou corriger un script adapté; signaler précisément le blocage si aucun chemin sûr n’existe.
+- Toujours rechercher une possibilité d’automatisation avant d’effectuer une tâche répétitive.
+- Utiliser des scripts, macros, outils de montage ou autres outils appropriés pour automatiser les processus.
+- Quand Desktop expose une session locale vérifiée, le gestionnaire CLI lit son `owner_key` et partage le journal du profil Desktop. Les runs et sorties doivent ainsi apparaître dans **Outils web → Vue d’ensemble → Opérations** pendant que la fenêtre reste ouverte; vérifier ce partage par l’API, pas seulement par l’identifiant du projet. Sans session vérifiée, garder le run isolé au terminal et ne pas reprendre un propriétaire Desktop depuis une variable d’environnement (notamment `TRACK_AGENT_SCRIPT_OWNER`).
+- Pour tout précontrôle d’un script lancé par Desktop, reprendre les variables d’environnement injectées par `native/track-content-desktop/src/script_bridge.rs`; un lancement direct sans ce contexte ne prouve pas que le même moteur, navigateur ou chemin de sortie sera résolu.
+- L’agent prend lui-même en charge les opérations que les scripts, CLI et API du projet permettent d’exécuter. Ne demande pas à l’utilisateur de préparer, lancer ou importer à sa place une opération automatisable; réserve son intervention aux décisions et validations qui lui appartiennent.
+- Pour chaque nouvelle production vidéo, réutiliser d’abord les scripts et modèles disponibles. Concevoir les nouveaux scripts en fonction d’un manifeste et de paramètres projet; ne pas figer le titre, l’identifiant, le nombre de scènes ou la durée d’un seul projet dans un outil générique.
+- Tout nouveau script vidéo réutilisable doit être ajouté à `package.json`, au registre `tools/agent-script-registry.mjs` et au guide `tools/video-production/README.md`. Après chaque production, transformer les étapes répétables en commande réutilisable et garder les détails créatifs dans le dossier du projet.
+- Pour toute tâche de création, d’audit ou de réparation d’un dossier de production, lire `project/AGENTS.md`, `project/Index.md` et la mémoire indiquée dans `memory/index.md` avant d’agir.
+- Les procédures du registre des projets — cycle de vie complet (création via `tools/project-dossier-manager.mjs`, reprise après interruption), liaison, renommage, archivage, audit `pnpm run project:registry-audit`, projection Desktop (`projects sync` puis vérification par `projects list`) et interdiction d’écrire directement dans D1, SQLite native ou CapCut — tiennent en un seul endroit : `project/AGENTS.md`. Les appliquer passe par la lecture de ce fichier; ne jamais reconstituer leur détail depuis cette section.
+- Deux contraintes restent transversales et s’appliquent même sans lecture de `project/AGENTS.md` : aucune mutation d’identité (création, liaison, renommage, archivage) tant qu’une source requise est hors ligne ou qu’un précontrôle bloque; et une copie locale Desktop est un cache de consultation, jamais une autorité concurrente du registre.
+- En cas d’échec ou d’incohérence, diagnostiquer le script et ses contrats, puis corriger le script, son entrée de registre et les consignes concernées avant de reprendre. Ne jamais contourner une garde, forcer un identifiant ou masquer un écart.
+- Les tâches agent indépendantes peuvent tourner en parallèle uniquement via l’ordonnanceur partagé `tools/resource-scheduler.mjs`. Déclarer une estimation de RAM, un budget CPU et les verrous requis dans le registre; tout point d’entrée direct qui lance un rendu ou un modèle lourd doit prendre le même type de bail et transmettre celui-ci à ses processus enfants.
+- Avant tout calcul ou génération coûteuse, vérifier par API/CLI la disponibilité et les capacités de chaque service dépendant, la destination où le résultat doit être enregistré et les verrous détenus par les processus enfants. Faire échouer le précontrôle avant le travail coûteux si une dépendance est arrêtée, ancienne ou incompatible; ne pas découvrir ce problème après un rendu.
+- Pour expliquer une durée, utiliser les horodatages `startedAt` et `completedAt` du gestionnaire de scripts, calculer l’écart et indiquer la plage utilisée. Si le début réel n’est pas enregistré, dire que la durée totale est inconnue; ne pas reprendre un chiffre proposé dans la conversation comme mesure vérifiée.
+- Garder par défaut au moins 8192 Mio disponibles pour le système et plafonner le budget CPU à la moitié des processeurs logiques. Les valeurs peuvent être ajustées localement par `TRACK_RESOURCE_MIN_FREE_MIB` et `TRACK_RESOURCE_CPU_THREADS`. Ce sont des gardes d’admission à partir d’estimations, pas des limites matérielles imposées au processus; ne pas annoncer de pics mémoire sans mesure.
+
+### Gestion des dépendances
+
+- Pour l’application web React/Node actuelle, `pnpm@10.25.0` est le gestionnaire et le point d’entrée canoniques (`package.json` et `pnpm-lock.yaml`). Ne jamais utiliser `npm`; `bun` reste réservé aux commandes existantes qui le déclarent.
+- Le registre `tools/agent-script-registry.mjs` et `tools/agent-script-manager.mjs` pilotent les tâches agent de l’application existante. `pnpm` lance ces commandes; il ne remplace pas les runtimes spécialisés Node, Python ou PowerShell appelés par les scripts.
+- Pour les dépendances et validations de l’application web, utiliser `pnpm` ou `bun`. Ne pas ajouter un autre gestionnaire Python au workflow actuel sans mettre à jour cette règle et les consignes d’installation correspondantes.
+- Cette règle de l’application web ne s’applique pas au futur produit natif : suivre la cible Rust avec eframe/egui et son catalogue d’outils définis au `memory/agents/07-logiciel-de-bureau.md`, sans envelopper artificiellement ses commandes dans `package.json`.

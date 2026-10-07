@@ -1,0 +1,4 @@
+@import "tailwindcss" source(none);
+@source "../app/domain/motion-hyperframes";
+@source "../app/domain/dynamic-text-hyperframes";
+@source "../app/domain/quiz-video-hyperframes";

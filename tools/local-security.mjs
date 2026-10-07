@@ -4,6 +4,12 @@ const DEFAULT_ORIGINS = [
   "http://[::1]:3100",
 ];
 
+/**
+ * Local Node/Rust callers omit Origin. This gate preserves those clients and
+ * rejects explicit browser origins outside the allowlist; it is not process
+ * authentication and must not be used as proof of user identity.
+ */
+
 function configuredOrigins() {
   const configured = String(process.env.TRACK_ALLOWED_ORIGINS || "")
     .split(",")

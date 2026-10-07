@@ -1,8 +1,10 @@
 "use client";
 
+import { useScopedToolRun, useToolsOwnerScope } from "../features/studio/use-tools-owner-scope";
+
 import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
-import { createToolRun, type ToolRun } from "../domain/tools-workspace";
+import type { ToolRun } from "../domain/tools-workspace";
 import { readableErrorMessage } from "../domain/errors";
 import { useAppDispatch } from "../store/hooks";
 import { mediaAssetUpserted, toolRunUpserted } from "../store/tools-slice";
@@ -87,6 +89,9 @@ const MAX_FILE_SIZE = 250 * 1024 * 1024;
 const AI_BATCH_LIMIT = 9;
 
 export default function VideoCapture({ sourceFile = null, sourceUrl = null, sourceName = null, projectId = "", linkedDraftId = "", initialCapcutMediaId = "", embedded = false, onNavigateCapcutMedia }: VideoCaptureProps = {}) {
+  const createScopedToolRun = useScopedToolRun();
+  const toolOwnerScope = useToolsOwnerScope();
+
   const dispatch = useAppDispatch();
   const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const {
@@ -192,7 +197,7 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
       const fingerprint = capcutMode && selectedMediaId
         ? `capcut:${linkedDraftId}:${selectedMediaId}:${selectedMedia ? selectedMedia.duration : "unknown"}`
         : sourceFingerprint(file);
-      operation = createToolRun(
+      operation = createScopedToolRun(
         "captures",
         { projectId, draftId: linkedDraftId },
         [fingerprint],
@@ -202,6 +207,7 @@ export default function VideoCapture({ sourceFile = null, sourceUrl = null, sour
       const now = new Date().toISOString();
       const asset = {
         assetId,
+        ...toolOwnerScope,
         projectId,
         name: file.name,
         kind: "video" as const,

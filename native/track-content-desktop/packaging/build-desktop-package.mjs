@@ -34,7 +34,6 @@ export function assertSafePackageOutputRoot(outputRoot, sourceRoot = REPO_ROOT, 
   const runtime = path.resolve(runtimeRoot || path.join(source, "native", "track-content-desktop", "runtime"));
   const recursiveCopyRoots = [
     ["tools", path.join(source, "tools")],
-    ["remotion", path.join(source, "remotion")],
     ["app/domain", path.join(source, "app", "domain")],
     ["resources", path.join(source, "native", "track-content-desktop", "resources")],
     ["runtime", runtime],

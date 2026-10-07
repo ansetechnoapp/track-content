@@ -40,7 +40,7 @@ test("le template explainer modulaire expose la chaîne complète et attend des 
   assert.equal(template?.pipeline?.stages.length, 14);
   assert.deepEqual(template?.pipeline?.stages.map((stage) => stage.label), [
     "GIMP", "Krita", "Inkscape", "ImageMagick", "Blender", "Manim", "Motion Canvas",
-    "Whisper.cpp", "Audacity", "FFsubsync", "Subtitle Edit", "Remotion", "FFmpeg", "FFprobe",
+    "Whisper.cpp", "Audacity", "FFsubsync", "Subtitle Edit", "HyperFrames", "FFmpeg", "FFprobe",
   ]);
   const draft = createTemplateVideoDraft("explainer-vertical-modular", 60);
   assert.equal(draft.imageMode, "provided-images");
@@ -57,7 +57,7 @@ test("le template audio est classé par sa chaîne d’outils et accepte les deu
   assert.equal(template?.categoryId, "audio-card-pipeline");
   assert.equal(template?.categoryName, "Audio & cartes animées");
   assert.equal(template?.pipeline?.id, "audio-centered-card-chain");
-  assert.deepEqual(template?.pipeline?.stages.map((stage) => stage.label), ["Audacity", "Whisper.cpp", "ImageMagick", "Remotion", "FFmpeg", "FFprobe"]);
+  assert.deepEqual(template?.pipeline?.stages.map((stage) => stage.label), ["Audacity", "Whisper.cpp", "ImageMagick", "HyperFrames", "FFmpeg", "FFprobe"]);
   const draft = createTemplateVideoDraft("audio-centered-cards", 10);
   assert.equal(draft.format, "9:16");
   assert.equal(draft.backgroundMode, "image-series");

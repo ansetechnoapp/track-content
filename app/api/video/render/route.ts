@@ -1,5 +1,6 @@
-import { isUnauthorized, requireRequestUser } from "../../../server/request-user";
-import { assertProductionOrigin } from "../../../server/production-http";
+import { ProductionError } from "../../../domain/production-workflow";
+import { assertProductionOrigin, productionFailure } from "../../../server/production-http";
+import { requireRequestUser } from "../../../server/request-user";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -10,11 +11,20 @@ export async function POST(request: Request) {
   try {
     assertProductionOrigin(request);
     await requireRequestUser();
-    const formData = await request.formData();
-    const response = await fetch(LOCAL_RENDERER_URL, { method: "POST", body: formData });
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      throw new ProductionError("Le formulaire de rendu vidéo est invalide.", 400);
+    }
+    let response: Response;
+    try {
+      response = await fetch(LOCAL_RENDERER_URL, { method: "POST", body: formData });
+    } catch {
+      throw new ProductionError("Le moteur vidéo local n’est pas démarré. Lancez le projet avec pnpm run dev.", 503);
+    }
     return new Response(response.body, { status: response.status, headers: response.headers });
   } catch (error) {
-    if (isUnauthorized(error)) return Response.json({ error: "Authentification requise pour accéder à cet espace." }, { status: 401 });
-    return Response.json({ error: "Le moteur vidéo local n’est pas démarré. Lancez le projet avec pnpm run dev." }, { status: 503 });
+    return productionFailure(error, { unavailableMessage: "Le moteur vidéo local n’est pas démarré. Lancez le projet avec pnpm run dev." });
   }
 }

@@ -1,0 +1,864 @@
+//! Settings, projects, imports, references, and stickman screens.
+
+use super::{
+    Command, Database, ProjectRegistrySyncUiState, RightPanelTab, STICKMAN_PREVIEW_DURATION_MS,
+    Screen, TrackContentApp, egui, mpsc,
+};
+
+impl TrackContentApp {
+    fn save_ui_density(&mut self, density: crate::ui_theme::Density) {
+        if density == self.shell.ui_density {
+            return;
+        }
+        match Database::open().and_then(|mut database| {
+            database.set_setting_text("ui_density", density.setting_value())
+        }) {
+            Ok(()) => {
+                self.shell.ui_density = density;
+                self.shell.settings_feedback = Some(match density {
+                    crate::ui_theme::Density::Compact => {
+                        "Densité compacte enregistrée sur ce profil Desktop.".to_owned()
+                    }
+                    crate::ui_theme::Density::Standard => {
+                        "Densité standard enregistrée sur ce profil Desktop.".to_owned()
+                    }
+                });
+            }
+            Err(error) => {
+                self.shell.settings_feedback = Some(format!(
+                    "La préférence n’a pas été enregistrée; le réglage précédent reste actif : {error}"
+                ));
+            }
+        }
+    }
+
+    fn save_ui_appearance(&mut self, appearance: crate::ui_theme::Appearance) {
+        if appearance == self.shell.ui_appearance {
+            return;
+        }
+        match Database::open().and_then(|mut database| {
+            database.set_setting_text("ui_appearance", appearance.setting_value())
+        }) {
+            Ok(()) => {
+                self.shell.ui_appearance = appearance;
+                self.shell.settings_feedback = Some(match appearance {
+                    crate::ui_theme::Appearance::Light => {
+                        "Thème clair enregistré sur ce profil Desktop.".to_owned()
+                    }
+                    crate::ui_theme::Appearance::Dark => {
+                        "Thème sombre enregistré sur ce profil Desktop.".to_owned()
+                    }
+                    crate::ui_theme::Appearance::Auto => {
+                        "Thème automatique enregistré; l’application suit Windows.".to_owned()
+                    }
+                });
+            }
+            Err(error) => {
+                self.shell.settings_feedback = Some(format!(
+                    "La préférence d’apparence n’a pas été enregistrée; le réglage précédent reste actif : {error}"
+                ));
+            }
+        }
+    }
+
+    pub(super) fn settings_screen(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.heading("Paramètres et informations");
+                ui.label("Préférences propres à ce profil Windows; le projet actif et les règles CapCut ne sont pas modifiés ici.");
+                ui.add_space(8.0);
+
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Thème de l’application").strong());
+                    ui.small("Automatique suit le thème des applications défini dans Windows.");
+                    let mut selected_appearance = None;
+                    ui.horizontal_wrapped(|ui| {
+                        for (appearance, label) in [
+                            (crate::ui_theme::Appearance::Light, "Clair"),
+                            (crate::ui_theme::Appearance::Dark, "Sombre"),
+                            (crate::ui_theme::Appearance::Auto, "Automatique"),
+                        ] {
+                            if ui
+                                .selectable_label(self.shell.ui_appearance == appearance, label)
+                                .clicked()
+                            {
+                                selected_appearance = Some(appearance);
+                            }
+                        }
+                    });
+                    if self.shell.ui_appearance == crate::ui_theme::Appearance::Auto {
+                        let system_theme = ui.ctx().input(|input| input.raw.system_theme);
+                        ui.small(match system_theme {
+                            Some(egui::Theme::Dark) => "Thème Windows détecté : sombre.",
+                            Some(egui::Theme::Light) => "Thème Windows détecté : clair.",
+                            None => "Thème Windows non détecté pour le moment.",
+                        });
+                    }
+                    if let Some(appearance) = selected_appearance {
+                        self.save_ui_appearance(appearance);
+                    }
+                });
+
+                ui.add_space(8.0);
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Densité de l’interface").strong());
+                    ui.small("Compact réduit l’espacement des contrôles. Standard conserve la présentation actuelle.");
+                    let mut selected_density = None;
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_label(
+                                self.shell.ui_density == crate::ui_theme::Density::Standard,
+                                "Standard",
+                            )
+                            .clicked()
+                        {
+                            selected_density = Some(crate::ui_theme::Density::Standard);
+                        }
+                        if ui
+                            .selectable_label(
+                                self.shell.ui_density == crate::ui_theme::Density::Compact,
+                                "Compact",
+                            )
+                            .clicked()
+                        {
+                            selected_density = Some(crate::ui_theme::Density::Compact);
+                        }
+                    });
+                    if let Some(density) = selected_density {
+                        self.save_ui_density(density);
+                    }
+                });
+
+                ui.add_space(8.0);
+                let mut navigation_visible = self.shell.layout_preferences.navigation_visible;
+                let mut context_visible = self.shell.layout_preferences.context_visible;
+                let mut right_panel_visible = self.shell.layout_preferences.right_panel_visible;
+                let mut terminal_visible = self.workspaces.terminal_workspace.is_open();
+                let mut terminal_dock = self.workspaces.terminal_workspace.position();
+                let mut reset_layout = false;
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Disposition des panneaux").strong());
+                    ui.small("Ces préférences sont propres à l’application. Masquer le terminal ne ferme pas sa session.");
+                    ui.checkbox(&mut navigation_visible, "Navigation textuelle à gauche");
+                    ui.checkbox(&mut context_visible, "Contexte inspecteur à droite");
+                    ui.checkbox(&mut right_panel_visible, "Panneau latéral droit visible");
+                    ui.checkbox(&mut terminal_visible, "Panneau Terminal visible");
+                    ui.horizontal(|ui| {
+                        ui.label("Position du terminal");
+                        ui.selectable_value(
+                            &mut terminal_dock,
+                            crate::layout::DockPosition::Bottom,
+                            "En bas",
+                        );
+                        ui.selectable_value(
+                            &mut terminal_dock,
+                            crate::layout::DockPosition::Right,
+                            "À droite",
+                        );
+                    });
+                    if ui.button("Réinitialiser la disposition").clicked() {
+                        reset_layout = true;
+                    }
+                });
+                if reset_layout {
+                    self.reset_layout_preferences();
+                } else if navigation_visible != self.shell.layout_preferences.navigation_visible
+                    || context_visible != self.shell.layout_preferences.context_visible
+                    || right_panel_visible != self.shell.layout_preferences.right_panel_visible
+                    || terminal_visible != self.shell.layout_preferences.terminal_visible
+                    || terminal_dock != self.shell.layout_preferences.terminal_dock
+                {
+                    let opening_empty_right_panel = right_panel_visible
+                        && !self.shell.layout_preferences.right_panel_visible
+                        && !context_visible
+                        && !(terminal_visible
+                            && terminal_dock == crate::layout::DockPosition::Right)
+                        && !self.shell.right_panel_browser_open
+                        && self.shell.pending_right_panel_tab != Some(RightPanelTab::Browser);
+                    if opening_empty_right_panel {
+                        context_visible = true;
+                        self.shell.right_panel_tab = RightPanelTab::Context;
+                    }
+                    self.shell.layout_preferences.navigation_visible = navigation_visible;
+                    self.shell.layout_preferences.context_visible = context_visible;
+                    self.shell.layout_preferences.right_panel_visible = right_panel_visible;
+                    self.shell.layout_preferences.terminal_visible = terminal_visible;
+                    self.shell.layout_preferences.terminal_dock = terminal_dock;
+                    self.workspaces.terminal_workspace.set_visible(terminal_visible);
+                    self.workspaces.terminal_workspace.set_position(terminal_dock);
+                    self.mark_layout_preferences_dirty();
+                }
+
+                ui.add_space(8.0);
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Projet actif").strong());
+                    if self.shell.project_id.is_empty() {
+                        ui.label("Aucun projet sélectionné. Choisis un projet dans Projets.");
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.monospace(format!("projectId · {}", self.shell.project_id));
+                            if ui.small_button("Copier").clicked() {
+                                ui.ctx().copy_text(self.shell.project_id.clone());
+                            }
+                        });
+                        if !self.shell.draft_id.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.monospace(format!("draftId lié · {}", self.shell.draft_id));
+                                if ui.small_button("Copier").clicked() {
+                                    ui.ctx().copy_text(self.shell.draft_id.clone());
+                                }
+                            });
+                        }
+                    }
+                });
+
+                ui.add_space(8.0);
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Dossier des données locales").strong());
+                    match crate::desktop_data::local_root_os().map(std::path::PathBuf::from) {
+                        Some(local_app_data) => {
+                            let data_directory = local_app_data.join("TrackContent").join("Desktop");
+                            ui.monospace(data_directory.display().to_string());
+                            ui.horizontal(|ui| {
+                                if ui.button("Copier le chemin").clicked() {
+                                    ui.ctx().copy_text(data_directory.display().to_string());
+                                    self.shell.settings_feedback = Some(
+                                        "Chemin du dossier local copié.".to_owned(),
+                                    );
+                                }
+                                if ui.button("Ouvrir le dossier").clicked() {
+                                    match Command::new("explorer.exe").arg(&data_directory).spawn() {
+                                        Ok(_) => {
+                                            self.shell.settings_feedback = None;
+                                        }
+                                        Err(error) => {
+                                            self.shell.settings_feedback = Some(format!(
+                                                "Impossible d’ouvrir le dossier local : {error}"
+                                            ));
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        None => {
+                            ui.colored_label(
+                                crate::ui_theme::error(ui),
+                                "LOCALAPPDATA est absent; le chemin des données ne peut pas être déterminé.",
+                            );
+                        }
+                    }
+                });
+
+                ui.add_space(8.0);
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("À propos").strong());
+                    ui.label(format!("Track Content Desktop · version {}", env!("CARGO_PKG_VERSION")));
+                    ui.small("Les projets et artefacts restent dans le dossier local après désinstallation.");
+                });
+
+                if let Some(message) = &self.shell.settings_feedback {
+                    ui.add_space(8.0);
+                    ui.colored_label(crate::ui_theme::success(ui), message);
+                }
+                if let Some(result) = &self.shell.layout_feedback {
+                    ui.add_space(4.0);
+                    match result {
+                        Ok(message) => {
+                            ui.colored_label(crate::ui_theme::success(ui), message);
+                        }
+                        Err(message) => {
+                            ui.colored_label(crate::ui_theme::error(ui), message);
+                        }
+                    }
+                }
+            });
+    }
+
+    pub(super) fn projects_screen(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Projets");
+        ui.label("Les projets sont lus directement depuis le registre project/. Leur synchronisation est vérifiée automatiquement.");
+        if let Ok(root) = crate::project_root::discover_canonical_project_root() {
+            ui.small(format!("Registre canonique : {}", root.display()));
+        }
+        let sync_color = match self.project_catalog.registry_sync_state {
+            ProjectRegistrySyncUiState::Pending => ui.visuals().weak_text_color(),
+            ProjectRegistrySyncUiState::Running | ProjectRegistrySyncUiState::Succeeded => {
+                crate::ui_theme::success(ui)
+            }
+            ProjectRegistrySyncUiState::Failed => crate::ui_theme::error(ui),
+        };
+        ui.colored_label(sync_color, &self.project_catalog.registry_sync_status);
+        ui.small(format!(
+            "{} actifs · {} archivés dans le registre canonique",
+            self.project_catalog.registry_projects.len(),
+            self.project_catalog.archived_registry_projects.len()
+        ));
+        if self.project_catalog.registry_sync_state != ProjectRegistrySyncUiState::Succeeded {
+            ui.colored_label(
+                sync_color,
+                "Projets du registre local affichés; la correspondance avec Studio/D1 et CapCut n’est pas encore vérifiée.",
+            );
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            let create = egui::Button::new(
+                egui::RichText::new("＋  Créer un projet")
+                    .strong()
+                    .color(egui::Color32::WHITE),
+            )
+            .fill(egui::Color32::from_rgb(37, 99, 235))
+            .min_size(egui::vec2(190.0, 40.0));
+            if ui.add(create).clicked() {
+                self.project_catalog.creation_open = true;
+                self.shell.error = None;
+            }
+        });
+        if self.project_catalog.creation_open {
+            ui.group(|ui| {
+                ui.label("Titre exact du nouveau projet");
+                if ui
+                    .text_edit_singleline(&mut self.project_catalog.creation_title)
+                    .changed()
+                {
+                    self.project_catalog.creation_preview = None;
+                }
+                let busy = self.project_catalog.creation_rx.is_some();
+                let preview_current =
+                    self.project_catalog
+                        .creation_preview
+                        .as_ref()
+                        .is_some_and(|value| {
+                            value["title"].as_str()
+                                == Some(self.project_catalog.creation_title.as_str())
+                        });
+                let preview = ui
+                    .add_enabled(
+                        !busy && !self.project_catalog.creation_title.is_empty(),
+                        egui::Button::new("Vérifier le projet"),
+                    )
+                    .clicked();
+                if let Some(value) = &self.project_catalog.creation_preview {
+                    ui.label(format!(
+                        "Dossier prévu : {}",
+                        value["localId"].as_str().unwrap_or_default()
+                    ));
+                    ui.label(value["action"].as_str().unwrap_or_default());
+                }
+                let create = ui
+                    .add_enabled(
+                        !busy && preview_current,
+                        egui::Button::new("Confirmer la création"),
+                    )
+                    .clicked();
+                if preview || create {
+                    let title = self.project_catalog.creation_title.clone();
+                    let (sender, receiver) = mpsc::channel();
+                    self.project_catalog.creation_rx = Some(receiver);
+                    self.shell.error = None;
+                    std::thread::spawn(move || {
+                        let _ = sender.send(crate::project_coordinator::run(&title, preview));
+                    });
+                }
+                if busy {
+                    ui.spinner();
+                    ui.label("Vérification des services et du registre commun en cours…");
+                }
+            });
+        }
+        ui.add_space(12.0);
+        ui.heading(format!(
+            "Projets actifs ({})",
+            self.project_catalog.registry_projects.len()
+        ));
+        if self.project_catalog.registry_projects.is_empty() {
+            match self.project_catalog.registry_sync_state {
+                ProjectRegistrySyncUiState::Pending => {
+                    ui.label("La première synchronisation automatique est en attente.");
+                }
+                ProjectRegistrySyncUiState::Running => {
+                    ui.label("La première synchronisation automatique est en cours.");
+                }
+                ProjectRegistrySyncUiState::Succeeded => {
+                    ui.label("La synchronisation a réussi; le registre canonique ne contient aucun projet actif.");
+                }
+                ProjectRegistrySyncUiState::Failed => {
+                    ui.colored_label(crate::ui_theme::error(ui), "Les projets n’ont pas été chargés. Une nouvelle tentative automatique est prévue dans 30 secondes.");
+                }
+            }
+        }
+        let project_rows = self.project_catalog.registry_projects.clone();
+        let archived_rows = self.project_catalog.archived_registry_projects.clone();
+        ui.small("Fais défiler cette page pour voir tous les projets et les archives.");
+        for project in &project_rows {
+            ui.group(|ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(&project.title);
+                    if ui.button("Ouvrir le dossier").clicked() {
+                        self.open_dossier(&project.folder_id);
+                        self.shell.screen = Screen::Module;
+                        self.shell.selected_tool_id = "dossiers".to_owned();
+                    }
+                    if project.project_id == self.shell.project_id {
+                        ui.colored_label(crate::ui_theme::success(ui), "ACTIF");
+                    }
+                    if self.project_catalog.projects.iter().any(|native| native.project_id == project.project_id) {
+                        if ui.button("Activer").clicked() {
+                            if let Some(native) = self.project_catalog.projects.iter().find(|native| native.project_id == project.project_id).cloned() {
+                                self.activate_project(&native);
+                            }
+                        }
+                    }
+                });
+                ui.small(format!(
+                    "Dossier {} · projectId {}",
+                    project.folder_id, project.project_id
+                ));
+                ui.small(format!(
+                    "draftId CapCut : {} · titre observé : {}",
+                    project.draft_id.as_deref().unwrap_or("absent"),
+                    project.observed_capcut_title.as_deref().unwrap_or("absent de l’inventaire")
+                ));
+                ui.colored_label(
+                    if project.link_status != "verified" {
+                        crate::ui_theme::error(ui)
+                    } else if self.project_catalog.registry_sync_state == ProjectRegistrySyncUiState::Succeeded {
+                        crate::ui_theme::success(ui)
+                    } else {
+                        ui.visuals().weak_text_color()
+                    },
+                    match project.link_status.as_str() {
+                        "verified"
+                            if self.project_catalog.registry_sync_state
+                                != ProjectRegistrySyncUiState::Succeeded =>
+                        {
+                            "Liaison exacte observée lors de la dernière synchronisation"
+                        }
+                        "verified" => "Liaison CapCut vérifiée par identifiant et titre exact",
+                        "unverified" => "Vérification de la liaison CapCut en attente",
+                        "missing" => "Liaison CapCut absente de l’inventaire",
+                        "archived_unavailable" => "Brouillon CapCut indisponible pour ce projet archivé",
+                        _ => "Liaison CapCut bloquée; identité conservée sans la modifier",
+                    },
+                );
+                if let Some(issue) = &project.link_issue {
+                    ui.small(issue);
+                }
+                if !self.project_catalog.projects.iter().any(|native| native.project_id == project.project_id) {
+                    ui.small("L’identité et le dossier sont disponibles; les révisions métier natives ne sont pas importées automatiquement.");
+                }
+            });
+        }
+        if !archived_rows.is_empty() {
+            ui.add_space(8.0);
+            ui.heading(format!("Projets archivés ({})", archived_rows.len()));
+            for project in &archived_rows {
+                ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong(&project.title);
+                        ui.colored_label(ui.visuals().weak_text_color(), "ARCHIVÉ");
+                    });
+                    ui.small(format!(
+                        "Dossier {} · projectId {}",
+                        project.folder_id, project.project_id
+                    ));
+                    ui.small(format!(
+                        "draftId CapCut : {} · titre observé : {}",
+                        project.draft_id.as_deref().unwrap_or("absent"),
+                        project
+                            .observed_capcut_title
+                            .as_deref()
+                            .unwrap_or("absent de l’inventaire")
+                    ));
+                    ui.colored_label(
+                        if project.link_status == "verified" {
+                            crate::ui_theme::success(ui)
+                        } else {
+                            crate::ui_theme::error(ui)
+                        },
+                        if project.link_status == "verified" {
+                            "Liaison CapCut vérifiée par identifiant et titre exact"
+                        } else {
+                            "Liaison CapCut indisponible ou bloquée"
+                        },
+                    );
+                    if let Some(issue) = &project.link_issue {
+                        ui.small(issue);
+                    }
+                });
+            }
+        }
+        if let Some(error) = &self.shell.error {
+            ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+        if let Some(notice) = &self.shell.notice {
+            ui.colored_label(crate::ui_theme::success(ui), notice);
+        }
+    }
+
+    pub(super) fn import_screen(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Prévisualiser l’import de la base D1");
+        ui.label("La source est ouverte en lecture seule. Rien n’est copié dans Desktop avant ta confirmation dans cette fenêtre.");
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label("Fichier SQLite");
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.project_catalog.d1_source_path)
+                    .desired_width(ui.available_width() - 155.0)
+                    .hint_text("Chemin vers la base locale Wrangler · *.sqlite"),
+            );
+            if response.changed() {
+                self.project_catalog.d1_preview = None;
+                self.project_catalog.d1_report = None;
+            }
+            if ui.button("Prévisualiser").clicked() {
+                self.preview_d1_import();
+            }
+        });
+        ui.small("La confirmation relit l’empreinte affichée et s’arrête si la source a changé depuis cet aperçu.");
+        if let Some(preview) = self.project_catalog.d1_preview.clone() {
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{} projets", preview.project_count));
+                ui.label(format!("{} nouveaux", preview.new_projects));
+                ui.label(format!("{} identiques", preview.unchanged_projects));
+                ui.label(format!(
+                    "{} nouvelles révisions D1 courantes",
+                    preview.new_d1_revisions
+                ));
+                ui.label(format!(
+                    "{} checkpoints historiques",
+                    preview.history_revisions_found
+                ));
+                ui.label(format!(
+                    "{} conflits locaux conservés",
+                    preview.local_conflicts
+                ));
+                ui.label(format!("{} liaisons sûres", preview.safe_links));
+                ui.label(format!("{} liaisons bloquées", preview.blocked_links));
+            });
+            ui.small(format!("Source : {}", preview.source));
+            ui.monospace(format!("Empreinte : {}", preview.source_fingerprint));
+            egui::Grid::new("native-d1-import-preview")
+                .striped(true)
+                .num_columns(5)
+                .show(ui, |ui| {
+                    ui.strong("projectId");
+                    ui.strong("Titre");
+                    ui.strong("Import");
+                    ui.strong("Liaison CapCut");
+                    ui.strong("Détail");
+                    ui.end_row();
+                    for project in &preview.projects {
+                        ui.label(&project.project_id);
+                        ui.label(&project.title);
+                        ui.label(&project.import_action);
+                        ui.label(&project.link_status);
+                        ui.label(project.issue.as_deref().unwrap_or("—"));
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(8.0);
+            let label = if preview.local_conflicts > 0 || preview.blocked_links > 0 {
+                "Importer en gardant visibles les conflits et liaisons bloquées"
+            } else {
+                "Confirmer l’import dans Desktop"
+            };
+            if ui.button(label).clicked() {
+                self.apply_d1_import();
+            }
+            if ui.button("Effacer l’aperçu").clicked() {
+                self.project_catalog.d1_preview = None;
+            }
+        }
+        if let Some(report) = &self.project_catalog.d1_report {
+            ui.add_space(10.0);
+            ui.group(|ui| {
+                ui.heading("Reçu d’import");
+                ui.label(format!("{} projets · {} révisions au total dont {} checkpoints historiques · {} liaisons · {} conflits conservés · {} liaisons bloquées", report.projects_imported, report.revisions_added, report.history_revisions_added, report.links_added, report.conflicts_preserved, report.blocked_links));
+                if report.idempotent_replay { ui.label("Cette source avait déjà été importée; aucune donnée n’a été réécrite."); }
+                if ui.button("Copier le reçu JSON").clicked() {
+                    if let Ok(json) = serde_json::to_string_pretty(report) { ui.ctx().copy_text(json); }
+                }
+            });
+        }
+        ui.add_space(18.0);
+        ui.separator();
+        ui.heading("Importer l’export localStorage / IndexedDB");
+        ui.label("Dans l’ancien /tools, utilise « Exporter les données locales pour Desktop », puis sélectionne le JSON téléchargé. Les clés et enregistrements sont conservés dans SQLite; les blobs sont écrits sur disque avec leur empreinte.");
+        ui.horizontal(|ui| {
+            ui.label("Export JSON");
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.project_catalog.browser_export_path)
+                    .desired_width(ui.available_width() - 150.0)
+                    .hint_text("track-content-browser-export-….json"),
+            );
+            if response.changed() {
+                self.project_catalog.browser_preview = None;
+                self.project_catalog.browser_report = None;
+            }
+            if ui.button("Prévisualiser").clicked() {
+                self.preview_browser_import();
+            }
+        });
+        ui.small("Limite actuelle de l’archive importable : 512 Mio. La copie navigateur source n’est jamais supprimée; l’empreinte doit être identique au moment de la confirmation.");
+        if let Some(preview) = self.project_catalog.browser_preview.clone() {
+            ui.add_space(8.0);
+            ui.group(|ui| {
+                ui.heading("Aperçu de l’archive navigateur");
+                ui.label(format!("{} clés localStorage · {} bases IndexedDB · {} magasins IndexedDB · {} enregistrements · {} exécutions historiques · {} versions de projet · {:.1} Mio de données binaires · {} conflits locaux · {} liaisons bloquées",
+                    preview.local_storage_key_count, preview.indexed_database_count, preview.indexed_store_count, preview.indexed_record_count, preview.tool_runs_found, preview.project_versions_found,
+                    preview.embedded_binary_bytes as f64 / 1_048_576.0, preview.local_conflicts, preview.blocked_links));
+                ui.small(format!("Empreinte : {}", preview.source_fingerprint));
+                if ui.button("Confirmer l’import navigateur").clicked() { self.apply_browser_import(); }
+                if ui.button("Effacer cet aperçu").clicked() { self.project_catalog.browser_preview = None; }
+            });
+        }
+        if let Some(report) = &self.project_catalog.browser_report {
+            ui.add_space(8.0);
+            ui.group(|ui| {
+                ui.heading("Reçu d’import navigateur");
+                ui.label(format!("{} entrées de stockage navigateur · {} bases IndexedDB · {} magasins IndexedDB · {} exécutions intégrées · {} rejeux idempotents · {} versions d’exécution en conflit conservées · {} exécutions à vérifier · {} projets · {} révisions · {} conflits conservés · {} liaisons · {} fichiers · {} octets{}",
+                    report.storage_entries_imported, report.indexed_databases_imported, report.indexed_stores_imported, report.tool_runs_imported, report.tool_runs_replayed, report.tool_run_conflicts_preserved,
+                    report.blocked_tool_runs, report.projects_imported, report.project_revisions_added, report.conflicts_preserved,
+                    report.links_added, report.binary_files_imported, report.binary_bytes_imported,
+                    if report.idempotent_replay { " · déjà importé" } else { "" }));
+                if ui.button("Copier le reçu navigateur JSON").clicked() {
+                    if let Ok(json) = serde_json::to_string_pretty(report) { ui.ctx().copy_text(json); }
+                }
+            });
+        }
+        if let Some(error) = &self.shell.error {
+            ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+        if let Some(notice) = &self.shell.notice {
+            ui.colored_label(crate::ui_theme::success(ui), notice);
+        }
+    }
+
+    pub(super) fn reference_screen(&mut self, ui: &mut egui::Ui) {
+        let Some(page) = crate::tool_catalog::REFERENCE_PAGES
+            .iter()
+            .find(|page| page.id == self.shell.selected_reference_id)
+        else {
+            ui.colored_label(
+                crate::ui_theme::error(ui),
+                "Ressource absente du catalogue.",
+            );
+            return;
+        };
+        ui.heading(page.title);
+        ui.label(page.summary);
+        ui.colored_label(crate::ui_theme::warning(ui), page.native_status);
+        if !page.source_reference.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Source : {}", page.source_reference));
+                if ui.button("Copier l’URL source").clicked() {
+                    ui.ctx().copy_text(page.source_url.to_owned());
+                    self.shell.notice =
+                        Some("URL source copiée; aucun navigateur n’a été ouvert.".to_owned());
+                }
+            });
+        }
+        ui.collapsing("Commandes natives disponibles pour les agents", |ui| {
+            for command in page.native_commands {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(*command).monospace());
+                    if ui.button("Copier").clicked() {
+                        ui.ctx().copy_text((*command).to_owned());
+                        self.shell.notice = Some("Commande Stickman copiée.".to_owned());
+                    }
+                });
+            }
+        });
+        ui.add_space(10.0);
+        if page.id == "stickman-mocap" {
+            self.stickman_mocap_page(ui);
+        } else {
+            self.stickman_template_page(ui);
+        }
+    }
+
+    fn stickman_mocap_page(&mut self, ui: &mut egui::Ui) {
+        self.stickman_video_player(ui);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("5,00 s");
+            ui.label("150 images rendues");
+            ui.label("120 i/s source mocap");
+            ui.label("1080 × 1920");
+        });
+        ui.add_space(10.0);
+        ui.heading("Prompt complet de continuité");
+        ui.label(egui::RichText::new(crate::stickman::MASTER_PROMPT).monospace());
+        ui.horizontal(|ui| {
+            if ui.button("Copier le prompt maître").clicked() {
+                ui.ctx()
+                    .copy_text(crate::stickman::MASTER_PROMPT.to_owned());
+                self.shell.notice = Some("Prompt maître copié.".to_owned());
+            }
+            if ui.button("Exporter le MP4").clicked() {
+                self.export_stickman_video();
+            }
+            if ui.button("Exporter le manifeste JSON").clicked() {
+                self.export_stickman_manifest();
+            }
+            if ui.button("Créer une scène avec ce personnage >").clicked() {
+                self.shell.selected_reference_id = "stickman-template".to_owned();
+                self.shell.screen = Screen::Reference;
+            }
+        });
+        ui.separator();
+        ui.heading("Neuf positions de contrôle");
+        ui.horizontal_wrapped(|ui| {
+            for pose in crate::stickman::POSES {
+                if ui
+                    .selectable_label(
+                        self.stickman.selected_pose_index == pose.index,
+                        format!("{} · {}", pose.index, pose.time),
+                    )
+                    .clicked()
+                {
+                    self.stickman.selected_pose_index = pose.index;
+                    self.stickman.pose_texture = None;
+                }
+            }
+        });
+        let pose = &crate::stickman::POSES[usize::from(
+            self.stickman.selected_pose_index.saturating_sub(1),
+        )
+        .min(crate::stickman::POSES.len() - 1)];
+        let texture = self.load_pose_texture(ui.ctx(), pose.index);
+        ui.add_space(6.0);
+        ui.horizontal_top(|ui| {
+            if let Some(texture) = texture {
+                ui.add(
+                    egui::Image::new((texture.id(), texture.size_vec2()))
+                        .fit_to_exact_size(egui::vec2(270.0, 480.0)),
+                );
+            }
+            ui.vertical(|ui| {
+                ui.heading(format!("Pose {:02} · {}", pose.index, pose.time));
+                ui.label(egui::RichText::new(pose.name).strong());
+                ui.add_space(6.0);
+                ui.label(pose.prompt);
+                ui.horizontal(|ui| {
+                    if ui.button("Copier la consigne").clicked() {
+                        ui.ctx().copy_text(pose.prompt.to_owned());
+                        self.shell.notice =
+                            Some(format!("Consigne de la pose {:02} copiée.", pose.index));
+                    }
+                    if ui.button("Exporter cette image").clicked() {
+                        self.export_stickman_pose(pose.index);
+                    }
+                });
+                ui.add_space(8.0);
+                ui.label("Toutes les autres positions et consignes restent consultables ici :");
+                for other in crate::stickman::POSES {
+                    egui::CollapsingHeader::new(format!(
+                        "Pose {:02} · {} · {}",
+                        other.index, other.time, other.name
+                    ))
+                    .id_salt(("mocap-pose", other.index))
+                    .show(ui, |ui| {
+                        ui.label(other.prompt);
+                        ui.horizontal(|ui| {
+                            if ui.button("Copier cette consigne").clicked() {
+                                ui.ctx().copy_text(other.prompt.to_owned());
+                                self.shell.notice =
+                                    Some(format!("Consigne de la pose {:02} copiée.", other.index));
+                            }
+                            if ui.button("Exporter cette pose").clicked() {
+                                self.export_stickman_pose(other.index);
+                            }
+                        });
+                    });
+                }
+            });
+        });
+        self.show_stickman_export_location(ui);
+    }
+
+    fn stickman_template_page(&mut self, ui: &mut egui::Ui) {
+        self.stickman_video_player(ui);
+        ui.heading("Choisir l’identité visuelle");
+        for (index, preset) in crate::stickman::PRESETS.iter().enumerate() {
+            ui.group(|ui| {
+                ui.horizontal(|ui| {
+                    let color = egui::Color32::from_rgb(
+                        preset.accent[0],
+                        preset.accent[1],
+                        preset.accent[2],
+                    );
+                    ui.colored_label(color, "●");
+                    if ui
+                        .selectable_label(
+                            self.stickman.selected_stickman_preset == index,
+                            preset.label,
+                        )
+                        .clicked()
+                    {
+                        self.stickman.selected_stickman_preset = index;
+                    }
+                    ui.label(format!("Accent : {}", preset.accessory));
+                });
+                ui.label(preset.description);
+            });
+        }
+        let preset = &crate::stickman::PRESETS[self
+            .stickman
+            .selected_stickman_preset
+            .min(crate::stickman::PRESETS.len() - 1)];
+        ui.label(format!(
+            "Preset sélectionné : {} · {}",
+            preset.label, preset.id
+        ));
+        ui.small("Le preset ajuste le prompt de cohérence. Le MP4 affiché et exporté reste le clip source commun aux trois variantes.");
+        let prompt = crate::stickman::reuse_prompt(self.stickman.selected_stickman_preset);
+        ui.heading("Prompt de cohérence pour ce preset");
+        ui.label(egui::RichText::new(&prompt).monospace());
+        ui.horizontal(|ui| {
+            if ui.button("Copier le prompt de cohérence").clicked() {
+                ui.ctx().copy_text(prompt.clone());
+                self.shell.notice = Some(format!("Prompt du preset « {} » copié.", preset.label));
+            }
+            if ui.button("Exporter le test MP4").clicked() {
+                self.export_stickman_video();
+            }
+            if ui.button("Exporter le manifeste JSON").clicked() {
+                self.export_stickman_manifest();
+            }
+            if ui.button("Exporter tous les fichiers du test").clicked() {
+                self.export_stickman_bundle();
+            }
+        });
+        let preview_pose = &crate::stickman::POSES[4];
+        let texture = self.load_pose_texture(ui.ctx(), preview_pose.index);
+        if let Some(texture) = texture {
+            ui.add(
+                egui::Image::new((texture.id(), texture.size_vec2()))
+                    .fit_to_exact_size(egui::vec2(270.0, 480.0)),
+            );
+            ui.label(format!(
+                "Image de référence : {} · {}",
+                preview_pose.name, preset.label
+            ));
+        }
+        self.show_stickman_export_location(ui);
+    }
+
+    fn stickman_video_player(&mut self, ui: &mut egui::Ui) {
+        if self
+            .stickman
+            .stickman_player
+            .external_video_path
+            .take()
+            .is_some()
+        {
+            self.stop_stickman_player();
+            self.stickman.stickman_player.playhead_ms = 0;
+            self.stickman.stickman_player.texture = None;
+        }
+        self.stickman.stickman_player.external_duration_ms = None;
+        self.video_preview_controls(ui, "Aperçu vidéo intégré", STICKMAN_PREVIEW_DURATION_MS);
+    }
+}

@@ -1,5 +1,7 @@
 "use client";
 
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import {
   canonicalizeTikTokUrl,
@@ -25,7 +27,6 @@ import {
   type VideoComparisonProject,
 } from "../domain/video-comparison";
 import { type CapCutDraftLink, type ContentProductionProject } from "../domain/content-production";
-import { createToolRun } from "../domain/tools-workspace";
 import { failureMessage } from "../features/production/failure-message";
 import { downloadTextFile } from "../features/production/workspace-store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
@@ -50,7 +51,7 @@ type CapcutAutomationResult = {
   launched: boolean;
 };
 
-const CAPCUT_API_ROOT = "http://127.0.0.1:8789";
+const CAPCUT_API_ROOT = "/api/capcut";
 const CAPCUT_CREATE_TIMEOUT_MS = 120_000;
 const CAPCUT_REQUEST_TIMEOUT_MS = 120_000;
 const EMPTY_CAPTIONS_TRACK = "data:text/vtt,WEBVTT%0A";
@@ -100,7 +101,7 @@ function capcutFailureMessage(cause: unknown): string {
     return "Le service local CapCut n’a pas répondu après 120 secondes. Vérifie qu’il est démarré et que CapCut est fermé, puis réessaie.";
   }
   if (cause instanceof TypeError && /fetch|network/i.test(cause.message)) {
-    return "Impossible de contacter le service local CapCut (127.0.0.1:8789). Vérifie que le serveur vidéo est démarré, puis réessaie.";
+    return "Impossible de contacter le service local CapCut depuis l’interface. Vérifie que le serveur vidéo est démarré, puis réessaie.";
   }
   return failureMessage(cause, "La création du brouillon CapCut a échoué sans message exploitable. Consulte le journal du service local, puis réessaie.");
 }
@@ -166,6 +167,8 @@ function comparisonTimelinesEqual(
 }
 
 export default function VideoComparisonBuilder({ projectId = "", onCreateStudioProject, embedded = false }: { projectId?: string; onCreateStudioProject?: (title: string) => void; embedded?: boolean } = {}) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const workspace = useAppSelector((state) => state.workspace);
@@ -305,7 +308,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     void Promise.all(missingSources.map(async (role) => {
       const source = role === "a" ? hydratedDraft.sourceA : hydratedDraft.sourceB;
       try {
-        const response = await fetchCapcut(`${CAPCUT_API_ROOT}/api/capcut/comparison/source?role=${role}&fileName=${encodeURIComponent(source.fileName)}`, { cache: "no-store" });
+        const response = await fetchCapcut(`${CAPCUT_API_ROOT}/comparison/source?role=${role}&fileName=${encodeURIComponent(source.fileName)}`, { cache: "no-store" });
         if (!response.ok) return null;
         const payload = await response.json().catch(() => ({})) as { source?: { fileName?: string; path?: string; durationSeconds?: number; width?: number; height?: number } };
         const imported = payload.source;
@@ -729,7 +732,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
       const form = new FormData();
       form.set("role", role);
       form.set("file", file);
-      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/api/capcut/comparison/source`, { method: "POST", body: form });
+      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/comparison/source`, { method: "POST", body: form });
       const payload = await response.json().catch(() => ({})) as { error?: string; source?: { fileName?: string; path?: string; durationSeconds?: number; width?: number; height?: number } };
       if (!response.ok) throw new Error(payload.error || "La copie locale de la source a échoué.");
       const source = payload.source || {};
@@ -768,7 +771,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     try {
       const form = new FormData();
       form.set("file", file);
-      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/api/capcut/comparison/audio`, { method: "POST", body: form });
+      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/comparison/audio`, { method: "POST", body: form });
       const payload = await response.json().catch(() => ({})) as { error?: string; audio?: { fileName?: string; path?: string; durationSeconds?: number } };
       if (!response.ok) throw new Error(payload.error || "La copie locale de l’audio a échoué.");
       const audio = payload.audio || {};
@@ -796,7 +799,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     try {
       const form = new FormData();
       form.set("file", file);
-      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/api/capcut/comparison/intro-motion`, { method: "POST", body: form });
+      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/comparison/intro-motion`, { method: "POST", body: form });
       const payload = await response.json().catch(() => ({})) as { error?: string; introMotion?: { fileName?: string; path?: string; durationSeconds?: number; width?: number; height?: number } };
       if (!response.ok) throw new Error(payload.error || "La copie locale de l’intro motion a échoué.");
       const introMotion = payload.introMotion || {};
@@ -835,7 +838,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     setAutoSaveBlocked(false);
     setLocalPersistenceFailed(false);
     setPersistenceError("");
-    const operation = createToolRun(
+    const operation = createScopedToolRun(
       "comparison",
       { projectId, draftId: saved.capcutDraftId || activeProject.capcutDrafts[0]?.draftId || "" },
       [saved.sourceA.fileName, saved.sourceB.fileName, saved.updatedAt],
@@ -1012,7 +1015,7 @@ export default function VideoComparisonBuilder({ projectId = "", onCreateStudioP
     capcutCreationRequestId.current = requestId;
     let createdResult: CapcutAutomationResult | null = null;
     try {
-      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/api/capcut/comparison/create`, {
+      const response = await fetchCapcut(`${CAPCUT_API_ROOT}/comparison/create`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: activeProject.title, comparison: currentDraft, launch: true, requestId }),

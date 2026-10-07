@@ -418,9 +418,9 @@
             "activation": "toujours"
           },
           {
-            "id": "remotion",
-            "label": "Remotion",
-            "role": "Assemblage du template et rendu",
+            "id": "hyperframes",
+            "label": "HyperFrames",
+            "role": "Assemblage HTML/CSS/GSAP et rendu",
             "output": "Composition verticale",
             "activation": "toujours"
           },
@@ -444,7 +444,7 @@
     },
     {
       "id": "audio-centered-cards",
-      "name": "Audio -> cartes centrées",
+      "name": "Audio → cartes centrées",
       "categoryId": "audio-card-pipeline",
       "categoryName": "Audio & cartes animées",
       "layout": "annotated-card",
@@ -515,7 +515,7 @@
       },
       "pipeline": {
         "id": "audio-centered-card-chain",
-        "label": "Chaîne audio -> cartes centrées",
+        "label": "Chaîne audio → cartes centrées",
         "description": "Le son est intégré au rendu, les textes saisis deviennent des cartes centrales et le fond accepte une série d’images ou une vidéo fournie. Les repères Whisper.cpp peuvent enrichir le timing lorsqu’ils sont disponibles.",
         "stages": [
           {
@@ -540,8 +540,8 @@
             "activation": "si-module"
           },
           {
-            "id": "remotion",
-            "label": "Remotion",
+            "id": "hyperframes",
+            "label": "HyperFrames",
             "role": "Cartes centrées, entrées et variations par scène",
             "output": "Composition 9:16 ou 16:9",
             "activation": "toujours"

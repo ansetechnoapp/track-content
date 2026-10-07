@@ -38,7 +38,7 @@ Les constats suivants portent sur le code et les documents consultés. Les rappo
 | Persistance native | SQLite `%LOCALAPPDATA%\TrackContent\Desktop\track-content.db`, révisions et reçus | Conserver cette autorité; ne pas y écrire les données web directement |
 | Import navigateur | Conservation brute et extraction partielle, selon l’audit d’import | Un import n’est pas une synchronisation continue entre les interfaces |
 | Runtimes natifs | Les résolveurs de worker/pont cherchent `runtime/node.exe` près de la racine; certains replis PATH sont limités au debug | Un binaire Release dans le dépôt ne trouve pas forcément `native/track-content-desktop/runtime`; un résolveur explicite est requis |
-| Distribution | Le packager copie `tools`, `remotion`, `app/domain`, les sources natives et les runtimes dans un staging; il ne copie pas toute l’application web | Le paquet historique ne peut pas être déclaré compatible `/tools` par simple ajout d’une URL |
+| Distribution | Le packager copie `tools`, `app/domain`, les sources natives et les runtimes dans un staging; il ne copie pas toute l’application web | Le paquet historique ne peut pas être déclaré compatible `/tools` par simple ajout d’une URL |
 | Validation native | La matrice du 3 octobre conserve 0/18 parités complètes démontrées | Garder les preuves existantes; mesurer séparément intégration web et parité native |
 
 ### Sources locales de référence
@@ -334,7 +334,7 @@ Les lots sont exécutés dans cet ordre pour les dépendances. Aucun agent paral
 - Vérifier copier et télécharger plan, prompts, mémoire, JSON/SRT/VTT et un export archive déjà proposé, ainsi qu’un résultat média disponible.
 - Implémenter la politique Tools des téléchargements et la protection des brouillons lors de la destruction/rechargement.
 
-**Acceptation :** données serveur relues après redémarrage, brouillon local non perdu sur l’interruption couverte, absence de faux succès durable, copies/exports récupérables depuis l’application. Si Redux est migré, couvrir les sept familles de tests imposées par `AGENTS.md`.
+**Acceptation :** données serveur relues après redémarrage, brouillon local non perdu sur l’interruption couverte, absence de faux succès durable, copies/exports récupérables depuis l’application. Si Redux est migré, couvrir les familles de tests définies dans [`memory/agents/06-application-web.md`](../../../memory/agents/06-application-web.md).
 
 ### L4 — Identité et écritures
 
@@ -409,7 +409,7 @@ Le retour après erreur conserve sources, logs et données. Si le nouveau binair
 | Document | Rôle |
 |---|---|
 | Ce plan | Décisions, dépendances, lots et acceptation |
-| `AGENTS.md` §2/§11 | Dossier unique, exceptions WebView, mode quotidien, contrats agents |
+| [`02-budget-automatisation.md`](../../../memory/agents/02-budget-automatisation.md) / [`07-logiciel-de-bureau.md`](../../../memory/agents/07-logiciel-de-bureau.md) | Dossier unique, exceptions WebView, mode quotidien, contrats agents |
 | [README Desktop](../README.md) | Entrée lisible, statut réel et lancement disponible |
 | [Référence UI/UX](interface-ui-ux-reference.md) | Destinations et états; séparer cible et captures observées |
 | [Guide agent-first](agent-first-cli.md) et [index](agent-first/INDEX.md) | Binaire/commandes réellement disponibles et accès au plan |

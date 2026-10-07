@@ -13,7 +13,7 @@ import type { QuizVideoProjectSnapshot } from "./quiz-slice";
 import { capcutTemplatesChanged, compilationTemplatesChanged, frameAnimationTemplatesChanged, preferencesHydrateRequested, preferencesHydrated, preferencesReducer, productionLibrariesChanged } from "./preferences-slice";
 import type { FrameAnimationTemplate } from "../domain/frame-animation";
 import type { CompilationTemplate } from "../domain/compilation";
-import { mediaAssetRemoved, mediaAssetUpserted, toolRunRemoved, toolRunUpserted, toolsHydrateRequested, toolsHydrated, toolsReducer, toolsReset, toolsSnapshotRemoveRequested, toolsSnapshotWriteRequested, TOOLS_STATE_STORAGE_KEY, toolsStorageReadConfirmed } from "./tools-slice";
+import { mediaAssetRemoved, mediaAssetUpserted, parseToolsSnapshot, toolRunInterruptionAcknowledged, toolRunRemoved, toolRunUpserted, toolsHydrateRequested, toolsHydrated, toolsReducer, toolsReset, toolsSnapshotRemoveRequested, toolsSnapshotWriteRequested, toolsStorageKey, toolsStorageReadConfirmed } from "./tools-slice";
 import type { MediaAsset, ToolRun } from "../domain/tools-workspace";
 import { localPersistenceReducer, type LocalPersistenceRecord } from "./local-persistence-slice";
 import {
@@ -204,51 +204,61 @@ persistenceMiddleware.startListening({
 
 persistenceMiddleware.startListening({
   actionCreator: toolsHydrateRequested,
-  effect: async (_action, listenerApi) => {
-    const saved = readLocalStorageValue<unknown>(TOOLS_STATE_STORAGE_KEY, listenerApi);
+  effect: async (action, listenerApi) => {
+    const ownerKey = action.payload.ownerKey.trim();
+    const storageKey = toolsStorageKey(ownerKey);
+    if (!storageKey) return;
+    const ownerGeneration = (listenerApi.getState() as { tools: { ownerGeneration: number } }).tools.ownerGeneration;
+    const saved = readLocalStorageValue<unknown>(storageKey, listenerApi);
     const persistence = listenerApi.getState() as { localPersistence: { byKey: Record<string, LocalPersistenceRecord> } };
-    const read = persistence.localPersistence.byKey[TOOLS_STATE_STORAGE_KEY];
+    const read = persistence.localPersistence.byKey[storageKey];
     if (!toolsStorageReadConfirmed(read)) return;
-    if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
-      listenerApi.dispatch(toolsHydrated({ assets: [], runs: [] }));
-      return;
-    }
-    const value = saved as { assets?: unknown; runs?: unknown };
-    const assets = Array.isArray(value.assets)
-      ? value.assets.filter((asset): asset is MediaAsset => Boolean(asset && typeof asset === "object" && typeof (asset as { assetId?: unknown }).assetId === "string" && typeof (asset as { name?: unknown }).name === "string" && typeof (asset as { fingerprint?: unknown }).fingerprint === "string"))
-      : [];
-    const runs = Array.isArray(value.runs)
-      ? value.runs.filter((run): run is ToolRun => Boolean(run && typeof run === "object" && typeof (run as { operationId?: unknown }).operationId === "string" && typeof (run as { toolId?: unknown }).toolId === "string" && typeof (run as { status?: unknown }).status === "string"))
-      : [];
-    listenerApi.dispatch(toolsHydrated({ assets, runs }));
+    const toolsState = (listenerApi.getState() as { tools: { pendingAssetChanges: Record<string, unknown>; pendingRunChanges: Record<string, unknown> } }).tools;
+    const hasQueuedChanges = Object.keys(toolsState.pendingAssetChanges).length > 0
+      || Object.keys(toolsState.pendingRunChanges).length > 0;
+    listenerApi.dispatch(toolsHydrated({ ownerKey, ownerGeneration, ...parseToolsSnapshot(saved, ownerKey, ownerGeneration) }));
+    if (hasQueuedChanges) writeToolsSnapshot(listenerApi, ownerKey, ownerGeneration);
   },
 });
 
-function writeToolsSnapshot(listenerApi: PersistenceListenerApi) {
-  const state = listenerApi.getState() as { tools: { assets: MediaAsset[]; runs: ToolRun[] } };
-  writeLocalStorageValue(TOOLS_STATE_STORAGE_KEY, { assets: state.tools.assets.slice(0, 200), runs: state.tools.runs.slice(0, 100) }, listenerApi);
+function writeToolsSnapshot(listenerApi: PersistenceListenerApi, expectedOwnerKey?: string, expectedOwnerGeneration?: number) {
+  const state = listenerApi.getState() as { tools: { assets: MediaAsset[]; runs: ToolRun[]; hydrated: boolean; ownerKey: string; ownerGeneration: number } };
+  if (!state.tools.hydrated || !state.tools.ownerKey || (expectedOwnerKey && expectedOwnerKey !== state.tools.ownerKey) || (expectedOwnerGeneration !== undefined && expectedOwnerGeneration !== state.tools.ownerGeneration)) return;
+  const storageKey = toolsStorageKey(state.tools.ownerKey);
+  if (!storageKey) return;
+  writeLocalStorageValue(storageKey, {
+    schemaVersion: 2,
+    ownerKey: state.tools.ownerKey,
+    assets: state.tools.assets.slice(0, 200),
+    runs: state.tools.runs.slice(0, 100),
+  }, listenerApi);
 }
 
-for (const actionCreator of [toolRunUpserted, toolRunRemoved, mediaAssetUpserted, mediaAssetRemoved] as const) {
+for (const actionCreator of [toolRunUpserted, toolRunRemoved, toolRunInterruptionAcknowledged, mediaAssetUpserted, mediaAssetRemoved] as const) {
   persistenceMiddleware.startListening({
     actionCreator,
-    effect: async (_action, listenerApi) => writeToolsSnapshot(listenerApi),
+    effect: async (action, listenerApi) => writeToolsSnapshot(listenerApi, action.payload.ownerKey, action.payload.ownerGeneration),
   });
 }
 persistenceMiddleware.startListening({
   actionCreator: toolsSnapshotWriteRequested,
-  effect: async (_action, listenerApi) => writeToolsSnapshot(listenerApi),
+  effect: async (action, listenerApi) => writeToolsSnapshot(listenerApi, action.payload.ownerKey, action.payload.ownerGeneration),
 });
 persistenceMiddleware.startListening({
   actionCreator: toolsReset,
   effect: async (_action, listenerApi) => {
-    removeLocalStorageValue(TOOLS_STATE_STORAGE_KEY, listenerApi);
+    const state = listenerApi.getState() as { tools: { ownerKey: string } };
+    const storageKey = toolsStorageKey(state.tools.ownerKey);
+    if (storageKey) removeLocalStorageValue(storageKey, listenerApi);
   },
 });
 persistenceMiddleware.startListening({
   actionCreator: toolsSnapshotRemoveRequested,
-  effect: async (_action, listenerApi) => {
-    removeLocalStorageValue(TOOLS_STATE_STORAGE_KEY, listenerApi);
+  effect: async (action, listenerApi) => {
+    const state = listenerApi.getState() as { tools: { ownerKey: string; ownerGeneration: number } };
+    if (state.tools.ownerKey !== action.payload.ownerKey || state.tools.ownerGeneration !== action.payload.ownerGeneration) return;
+    const storageKey = toolsStorageKey(action.payload.ownerKey);
+    if (storageKey) removeLocalStorageValue(storageKey, listenerApi);
   },
 });
 

@@ -1,118 +1,129 @@
 #!/usr/bin/env node
-// Processus de rendu isolé d'un job vectorize : bundle Remotion (le SVG du job
-// est servi via un composant de données), rendu 540×960, upscale 1080×1920 avec
-// l'encodeur disponible, extraction des 9 poses de référence et rapport JSON.
-import { bundle } from "@remotion/bundler";
-import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
-import { mkdir, writeFile } from "node:fs/promises";
+// Render a Vectorize job through the shared HyperFrames service, then extract
+// the nine deterministic reference poses from the finished MP4.
+import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
-import { resolveRemotionBrowserOptions } from "./remotion-runtime.mjs";
+import { buildVectorizeHyperFramesComponent } from "../app/domain/vectorization-hyperframes/component.ts";
 
-const PROJECT_ROOT = process.cwd();
-const jobId = process.argv[2];
-if (!jobId) throw new Error("jobId requis");
+const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
+const jobId = String(process.argv[2] || "");
+if (!/^[0-9a-f-]{36}$/iu.test(jobId)) throw new Error("jobId UUID requis");
 
 const ROOT = path.resolve(process.env.TRACK_VECTORIZE_ROOT || path.join(PROJECT_ROOT, "work", "vectorize-jobs"));
 const jobDirectory = path.join(ROOT, jobId);
 const optimizedSvg = path.join(jobDirectory, "optimized.svg");
-const entryPoint = path.join(PROJECT_ROOT, "remotion", "vectorize-index.tsx");
-const posesDir = path.join(jobDirectory, "poses");
-const bundleDir = path.join(jobDirectory, "bundle");
-
+const outputPath = path.join(jobDirectory, "output.mp4");
+const previewPath = path.join(jobDirectory, "preview-540x960.mp4");
+const posesDirectory = path.join(jobDirectory, "poses");
+const PYTHON = path.resolve(process.env.TRACK_VECTORIZE_PYTHON || path.join(PROJECT_ROOT, ".venv-video-tools", "Scripts", "python.exe"));
+const SVG_CONVERTER = path.join(PROJECT_ROOT, "tools", "svg_to_json.py");
 const POSE_SECONDS = [0, 0.625, 1.25, 1.875, 2.5, 3.125, 3.75, 4.375, 4.95];
+const RESOURCE_REQUEST = Object.freeze({ profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] });
 
-function run(command, args) {
-  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, env: resourceLeaseEnvironment() });
+function run(command, args, { timeout = 10 * 60 * 1000 } = {}) {
+  const result = spawnSync(command, args, {
+    encoding: "utf8", windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024,
+    env: resourceLeaseEnvironment(),
+  });
   if (result.error) throw result.error;
   if (result.status !== 0) {
-    throw new Error(`${path.basename(command)} a échoué (${result.status}). ${(result.stderr || result.stdout || "").slice(-2000)}`);
+    throw new Error(`${path.basename(command)} a échoué (${result.status}). ${(result.stderr || result.stdout || "").slice(-2400)}`);
   }
   return result;
 }
 
-// Le bundle Remotion doit lire un arbre SVG JSON (contrat SvgNode du test validé),
-// pas la chaîne brute : on convertit via tools/svg_to_json.py puis on écrit le
-// module de données (l'exécution des jobs est sérialisée, donc pas de course).
-const PYTHON = path.resolve(process.env.TRACK_VECTORIZE_PYTHON || path.join(PROJECT_ROOT, ".venv-video-tools", "Scripts", "python.exe"));
+async function renderWithHyperFrames() {
+  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
+  const { resolveRuntime } = await import("./hyperframes-native-runner.mjs");
+  const runtime = resolveRuntime();
+  const ffprobe = process.env.TRACK_CONTENT_DESKTOP_FFPROBE_PATH
+    || path.join(path.dirname(runtime.ffmpeg), process.platform === "win32" ? "ffprobe.exe" : "ffprobe");
+  await Promise.all([access(runtime.ffmpeg), access(ffprobe)]);
 
-async function prepareDataModule() {
-  const converted = run(PYTHON, [path.join(PROJECT_ROOT, "tools", "svg_to_json.py"), optimizedSvg]);
-  const payload = converted.stdout.trim() || "null";
-  const target = path.join(PROJECT_ROOT, "remotion", "data", "vectorize-job-svg.ts");
-  await writeFile(
-    target,
-    `// Généré par tools/vectorize-render-job.mjs — ne pas éditer.\n` +
-    `export type SvgNode = { tag: string; attrs: Record<string, string>; children: SvgNode[] };\n` +
-    `export const SVG_TREE: SvgNode | null = ${payload};\n`,
-    "utf8",
-  );
-}
-
-function chooseEncoder() {
-  const output = run("ffmpeg", ["-hide_banner", "-encoders"]);
-  const encoders = `${output.stdout}\n${output.stderr}`;
-  if (/\blibx264\b/.test(encoders)) return { name: "libx264", args: ["-preset", "medium", "-crf", "18"] };
-  if (/\blibopenh264\b/.test(encoders)) return { name: "libopenh264", args: ["-b:v", "10M"] };
-  if (/\bh264_qsv\b/.test(encoders)) return { name: "h264_qsv", args: ["-global_quality", 20] };
-  if (/\bh264_mf\b/.test(encoders)) return { name: "h264_mf", args: ["-b:v", "10M"] };
-  return { name: "mpeg4", args: ["-q:v", "2"] };
-}
-
-async function main() {
-await prepareDataModule();
-await mkdir(posesDir, { recursive: true });
-
-console.log(`[vectorize:${jobId}] bundle Remotion...`);
-const serveUrl = await bundle({
-  entryPoint,
-  outDir: bundleDir,
-  webpackOverride: (config) => config,
-});
-
-const browserOptions = resolveRemotionBrowserOptions();
-const composition = await selectComposition({ serveUrl, id: "Vectorize5s", inputProps: {}, ...browserOptions });
-
-console.log(`[vectorize:${jobId}] rendu 540×960 (150 frames)...`);
-await renderMedia({
-  composition, serveUrl, codec: "h264",
-  outputLocation: path.join(jobDirectory, "preview-540x960.mp4"),
-  inputProps: {}, scale: 0.5, overwrite: true,
-  concurrency: Math.max(1, Math.min(2, Number.parseInt(process.env.REMOTION_RENDER_CONCURRENCY || "2", 10) || 2)),
-  chromiumOptions: { gl: "angle" }, videoBitrate: "6M",
-  ...browserOptions,
-});
-
-console.log(`[vectorize:${jobId}] upscale 1080×1920...`);
-const encoder = chooseEncoder();
-run("ffmpeg", [
-  "-hide_banner", "-loglevel", "error", "-y", "-i", path.join(jobDirectory, "preview-540x960.mp4"),
-  "-vf", "scale=1080:1920:flags=lanczos,setsar=1", "-r", "30", "-fps_mode", "cfr",
-  "-threads", "2", "-c:v", encoder.name, ...encoder.args, "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart",
-  path.join(jobDirectory, "output.mp4"),
-]);
-
-console.log(`[vectorize:${jobId}] 9 poses de référence...`);
-for (let index = 0; index < POSE_SECONDS.length; index += 1) {
-  const frame = Math.round(POSE_SECONDS[index] * 30);
-  await renderStill({
-    composition, serveUrl, inputProps: {},
-    output: path.join(posesDir, `pose-${index + 1}.png`),
-    frame, imageFormat: "png", scale: 1,
-    chromiumOptions: { gl: "angle" }, overwrite: true,
-    ...browserOptions,
+  const converter = run(PYTHON, [SVG_CONVERTER, optimizedSvg]);
+  const tree = JSON.parse(converter.stdout.trim());
+  if (!tree || tree.tag !== "svg") throw new Error("Le SVG optimisé n’a pas produit un arbre SVG exploitable.");
+  const compositionHtml = buildVectorizeHyperFramesComponent(tree, {
+    compositionId: "vectorize-job",
+    durationFrames: 150,
+    fps: 30,
+    width: 1080,
+    height: 1920,
+    stylesheetHref: "vendor/tailwind.css",
+    gsapHref: "vendor/gsap.min.js",
   });
+
+  const ownerId = `vectorize-${jobId}`;
+  const queued = await createHyperFramesCompositionRender({
+    projectId: `vectorize-${jobId}`,
+    ownerId,
+    quality: "final",
+    compositionHtml,
+    compositionId: "vectorize-job",
+    outputName: "vectorize-job",
+    durationSeconds: 5,
+    width: 1080,
+    height: 1920,
+    outputWidth: 1080,
+    outputHeight: 1920,
+    fps: 30,
+    includeAudio: false,
+    includeMp4: true,
+  });
+
+  let job = queued;
+  const deadline = Date.now() + 30 * 60 * 1000;
+  try {
+    while (job.status === "queued" || job.status === "running") {
+      if (Date.now() >= deadline) throw new Error("Le rendu HyperFrames Vectorize a dépassé le délai de 30 minutes.");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      job = await getHyperFramesRender(queued.jobId, ownerId);
+      if (!job) throw new Error("Le service HyperFrames a perdu le rendu Vectorize.");
+    }
+    if (job.status !== "completed" || !job.output) throw new Error(job.error || "Le rendu HyperFrames Vectorize a échoué.");
+    const mp4 = await getHyperFramesRenderFile(queued.jobId, "mp4", ownerId);
+    if (!mp4) throw new Error("Le MP4 HyperFrames terminé est absent.");
+    await copyFile(mp4.filePath, outputPath);
+
+    run(runtime.ffmpeg, [
+      "-hide_banner", "-loglevel", "error", "-y", "-i", outputPath,
+      "-vf", "scale=540:960:flags=lanczos,setsar=1", "-r", "30", "-fps_mode", "cfr",
+      "-threads", "2", "-c:v", "libopenh264", "-b:v", "4M", "-pix_fmt", "yuv420p", "-an", previewPath,
+    ]);
+
+    await mkdir(posesDirectory, { recursive: true });
+    for (let index = 0; index < POSE_SECONDS.length; index += 1) {
+      const frame = Math.round(POSE_SECONDS[index] * 30);
+      run(runtime.ffmpeg, [
+        "-hide_banner", "-loglevel", "error", "-y", "-i", outputPath,
+        "-vf", `select=eq(n\\,${frame})`, "-frames:v", "1", "-fps_mode", "vfr",
+        path.join(posesDirectory, `pose-${index + 1}.png`),
+      ], { timeout: 60_000 });
+    }
+
+    const probe = JSON.parse(run(ffprobe, [
+      "-v", "error", "-show_entries", "format=duration:stream=codec_name,width,height,r_frame_rate",
+      "-of", "json", outputPath,
+    ]).stdout);
+    const video = probe.streams?.find((stream) => stream.width && stream.height);
+    if (video?.width !== 1080 || video?.height !== 1920 || video.r_frame_rate !== "30/1" || Math.abs(Number(probe.format?.duration) - 5) > 1 / 30) {
+      throw new Error("Le MP4 HyperFrames ne respecte pas le contrat 1080×1920, 30 i/s, 5 s.");
+    }
+    run(runtime.ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", outputPath, "-map", "0:v:0", "-f", "null", "-"]);
+    for (let index = 1; index <= POSE_SECONDS.length; index += 1) await access(path.join(posesDirectory, `pose-${index}.png`));
+
+    await writeFile(path.join(jobDirectory, "render.json"), JSON.stringify({
+      jobId, renderer: "HyperFrames 0.8.41", codec: video.codec_name, poses: POSE_SECONDS.length,
+      completedAt: new Date().toISOString(),
+    }, null, 2), "utf8");
+  } finally {
+    if (job.status !== "queued" && job.status !== "running") await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
+  }
 }
 
-// rapport de rendu local au processus
-await writeFile(path.join(jobDirectory, "render.json"), JSON.stringify({
-  jobId, encoder: encoder.name, poses: POSE_SECONDS.length,
-  completedAt: new Date().toISOString(),
-}, null, 2), "utf8");
-console.log(`[vectorize:${jobId}] rendu terminé.`);
-}
-
-await withResourceLease({ profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] }, main, {
-  onWaiting: () => console.log("En attente du budget RAM/CPU partagé…"),
+await withResourceLease(RESOURCE_REQUEST, renderWithHyperFrames, {
+  onWaiting: () => process.stdout.write("En attente du budget RAM/CPU partagé…\n"),
 });

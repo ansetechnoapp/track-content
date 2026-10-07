@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 
+mod project_revisions;
+
 pub struct Database {
     pub(crate) connection: Connection,
 }
@@ -119,22 +121,29 @@ impl Database {
         let destination = crate::desktop_data::root()?.join("track-content.db");
         if !destination.exists() {
             if let Some(legacy_root) = std::env::var_os("LOCALAPPDATA") {
-                let legacy_path = PathBuf::from(legacy_root).join("TrackContent/Desktop/track-content.db");
+                let legacy_path =
+                    PathBuf::from(legacy_root).join("TrackContent/Desktop/track-content.db");
                 if legacy_path.is_file() && legacy_path != destination {
                     fs::create_dir_all(destination.parent().ok_or("Profil Desktop invalide.")?)
                         .map_err(|error| error.to_string())?;
-                    let legacy = Connection::open_with_flags(&legacy_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                        .map_err(|error| format!("Migration Desktop : {error}"))?;
+                    let legacy =
+                        Connection::open_with_flags(&legacy_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                            .map_err(|error| format!("Migration Desktop : {error}"))?;
                     // Publish a complete backup atomically; simultaneous GUI/CLI
                     // starts cannot overwrite a database created by the other.
-                    let temporary = destination.with_file_name(format!("migration-{}.db", uuid::Uuid::new_v4()));
+                    let temporary = destination
+                        .with_file_name(format!("migration-{}.db", uuid::Uuid::new_v4()));
                     let migration = (|| -> Result<(), String> {
                         legacy.backup(rusqlite::MAIN_DB, &temporary, None)
                             .map_err(|error| format!("Migration Desktop interrompue; la source reste conservée : {error}"))?;
                         match fs::hard_link(&temporary, &destination) {
                             Ok(()) => Ok(()),
-                            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-                            Err(error) => Err(format!("Publication du profil Desktop interrompue : {error}")),
+                            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                                Ok(())
+                            }
+                            Err(error) => Err(format!(
+                                "Publication du profil Desktop interrompue : {error}"
+                            )),
                         }
                     })();
                     let _ = fs::remove_file(&temporary);
@@ -169,7 +178,8 @@ impl Database {
         }
         let connection = Connection::open(&database_path)
             .map_err(|error| format!("Impossible d’ouvrir la base locale Desktop : {error}"))?;
-        connection.busy_timeout(std::time::Duration::from_secs(10))
+        connection
+            .busy_timeout(std::time::Duration::from_secs(10))
             .map_err(|error| format!("Impossible de configurer l’attente SQLite : {error}"))?;
         connection
             .pragma_update(None, "journal_mode", "WAL")
@@ -2281,6 +2291,8 @@ impl Database {
     /// Persist a new Desktop production project and its exact CapCut link in
     /// one transaction. Repeating the same request is safe after a dossier
     /// write failed; conflicting titles or draft IDs are rejected.
+    /// Kept for DB constraint tests; production creation uses project_coordinator.
+    #[cfg(test)]
     pub fn create_native_project_with_capcut(
         &mut self,
         project_id: &str,
@@ -2473,177 +2485,6 @@ impl Database {
             draft_id: Some(draft_id.to_owned()),
             capcut_title: Some(title.to_owned()),
         })
-    }
-
-    /// Read the active immutable project revision, which remains the authority
-    /// for native project metadata and its media catalogue.
-    pub fn load_project_revision(&self, project_id: &str) -> Result<(i64, Value), String> {
-        let (revision, raw): (i64, String) = self
-            .connection
-            .query_row(
-                "SELECT p.current_revision,r.content_json FROM projects p
-             JOIN project_revisions r ON r.project_id=p.project_id AND r.revision=p.current_revision
-             WHERE p.project_id=?1 AND p.archived_at_ms IS NULL",
-                [project_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(|error| format!("Impossible de lire la révision active du projet : {error}"))?
-            .ok_or_else(|| format!("Le projet {project_id} n’a pas de révision active lisible."))?;
-        let content = serde_json::from_str(&raw).map_err(|error| {
-            format!(
-                "Le contenu de la révision {revision} du projet {project_id} est invalide : {error}"
-            )
-        })?;
-        Ok((revision, content))
-    }
-
-    /// Save an edited project document as a new immutable revision. Optimistic
-    /// revision checking prevents a stale desktop screen from overwriting a
-    /// newer import or edit.
-    #[cfg(test)]
-    pub fn save_project_revision(
-        &mut self,
-        project_id: &str,
-        expected_revision: i64,
-        content: &Value,
-    ) -> Result<i64, String> {
-        self.save_project_revision_inner(project_id, expected_revision, content, None)
-    }
-
-    pub fn save_project_revision_and_operation(
-        &mut self,
-        project_id: &str,
-        expected_revision: i64,
-        content: &Value,
-        operation: &OperationRecord,
-    ) -> Result<i64, String> {
-        self.save_project_revision_inner(project_id, expected_revision, content, Some(operation))
-    }
-
-    fn save_project_revision_inner(
-        &mut self,
-        project_id: &str,
-        expected_revision: i64,
-        content: &Value,
-        operation: Option<&OperationRecord>,
-    ) -> Result<i64, String> {
-        let object = content
-            .as_object()
-            .ok_or_else(|| "Le document du projet doit être un objet JSON.".to_owned())?;
-        if object.get("projectId").and_then(Value::as_str) != Some(project_id) {
-            return Err("Le projectId du document ne correspond pas au projet actif.".to_owned());
-        }
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| {
-                format!("Impossible de réserver l’enregistrement du projet : {error}")
-            })?;
-        let current: Option<(String, i64, String, String)> = transaction
-            .query_row(
-                "SELECT p.title,p.current_revision,p.source,r.content_json FROM projects p
-             JOIN project_revisions r ON r.project_id=p.project_id AND r.revision=p.current_revision
-             WHERE p.project_id=?1 AND p.archived_at_ms IS NULL",
-                [project_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .optional()
-            .map_err(|error| format!("Impossible de vérifier la révision du projet : {error}"))?;
-        let Some((title, current_revision, source, current_json)) = current else {
-            return Err(format!(
-                "Le projet {project_id} n’a pas de révision active."
-            ));
-        };
-        if current_revision != expected_revision {
-            return Err(format!(
-                "La révision a changé (attendue {expected_revision}, active {current_revision}); recharge le projet avant de sauvegarder."
-            ));
-        }
-        if object.get("title").and_then(Value::as_str) != Some(title.as_str()) {
-            return Err(
-                "Le titre du document ne correspond pas au titre du projet actif.".to_owned(),
-            );
-        }
-        if let Some(operation) = operation {
-            if operation.project_id != project_id
-                || operation.tool_id != "media"
-                || operation.status != "completed"
-            {
-                return Err("L’opération de catalogue doit appartenir au même projet, au module media et être terminée.".to_owned());
-            }
-        }
-        let current_value: Value = serde_json::from_str(&current_json)
-            .map_err(|error| format!("La révision active ne peut pas être comparée : {error}"))?;
-        if current_value == *content {
-            transaction.commit().map_err(|error| {
-                format!("Impossible de clôturer la vérification de révision : {error}")
-            })?;
-            return Ok(current_revision);
-        }
-        let next_revision = current_revision + 1;
-        let mut next_content = content.clone();
-        let next_object = next_content
-            .as_object_mut()
-            .ok_or_else(|| "Le document du projet doit être un objet JSON.".to_owned())?;
-        if let Some(value) = next_object.get("revision").and_then(Value::as_u64) {
-            next_object.insert("revision".to_owned(), Value::from(value.saturating_add(1)));
-        } else if let Some(value) = next_object.get("revision").and_then(Value::as_i64) {
-            next_object.insert("revision".to_owned(), Value::from(value.saturating_add(1)));
-        }
-        next_object.insert(
-            "updatedAt".to_owned(),
-            Value::String(crate::media::now_iso8601()),
-        );
-        if let Some(media) = next_object.get("media").cloned() {
-            next_object.insert(
-                "classificationSummary".to_owned(),
-                crate::media::project_classification_summary_json(&media),
-            );
-        }
-        let content_json = serde_json::to_string(&next_content)
-            .map_err(|error| format!("Impossible de sérialiser le document du projet : {error}"))?;
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
-            .unwrap_or_default();
-        transaction.execute(
-            "INSERT INTO project_revisions(project_id,revision,title,content_json,source,source_fingerprint,created_at_ms)
-             VALUES(?1,?2,?3,?4,?5,NULL,?6)",
-            params![project_id, next_revision, title, content_json, source, now_ms],
-        ).map_err(|error| format!("Impossible d’ajouter la révision du projet : {error}"))?;
-        let changed = transaction.execute(
-            "UPDATE projects SET current_revision=?2,updated_at_ms=?3 WHERE project_id=?1 AND current_revision=?4 AND archived_at_ms IS NULL",
-            params![project_id, next_revision, now_ms, expected_revision],
-        ).map_err(|error| format!("Impossible d’activer la nouvelle révision du projet : {error}"))?;
-        if changed != 1 {
-            return Err("La révision du projet a changé pendant la sauvegarde; aucune modification n’a été validée.".to_owned());
-        }
-        if let Some(operation) = operation {
-            let settings_json = serde_json::to_string(&operation.settings).map_err(|error| {
-                format!("Impossible de sérialiser les réglages de classification : {error}")
-            })?;
-            let inputs_json = serde_json::to_string(&operation.inputs).map_err(|error| {
-                format!("Impossible de sérialiser les entrées de classification : {error}")
-            })?;
-            let outputs_json = serde_json::to_string(&operation.outputs).map_err(|error| {
-                format!("Impossible de sérialiser les sorties de classification : {error}")
-            })?;
-            let inserted = transaction.execute(
-                "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
-                params![operation.operation_id, operation.project_id, operation.draft_id, operation.tool_id, operation.status,
-                    settings_json, inputs_json, outputs_json, operation.error, operation.created_at_ms,
-                    operation.started_at_ms, operation.completed_at_ms, operation.duration_ms],
-            ).map_err(|error| format!("Impossible d’enregistrer l’opération avec la révision : {error}"))?;
-            if inserted != 1 {
-                return Err("L’opération de classification n’a pas été enregistrée.".to_owned());
-            }
-        }
-        transaction
-            .commit()
-            .map_err(|error| format!("Impossible de valider la nouvelle révision : {error}"))?;
-        Ok(next_revision)
     }
 
     pub fn list_project_media_assets(

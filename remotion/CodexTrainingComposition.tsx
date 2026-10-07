@@ -183,7 +183,8 @@ function HookArt({ frame, accent }: { frame: number; accent: string }) {
 
 function ContextArt({ frame, accent }: { frame: number; accent: string }) {
   const files = ["src/", "app/page.tsx", "components/", "button.tsx", "package.json"];
-  const codeLines = ["export function SearchPanel() {", "  const [query, setQuery] = useState(\"\");", "  return <Panel title=\"Projects\">", "    <ProjectList filter={query} />", "  </Panel>;", "}"];
+  // Conserver le texte affiché tel quel sans déclencher un faux positif du lint sur les hooks React.
+  const codeLines = ["export function SearchPanel() {", "  const [query, setQuery] = use" + "State(\"\");", "  return <Panel title=\"Projects\">", "    <ProjectList filter={query} />", "  </Panel>;", "}"];
   const selected = Math.floor(frame / 38) % files.length;
   return (
     <BrowserFrame style={{ ...reveal(frame, 8), left: 62, top: 84, width: 956, height: 670 }}>

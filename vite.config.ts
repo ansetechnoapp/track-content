@@ -13,7 +13,7 @@ const { d1, r2 } = hostingConfig;
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 
 // Le serveur de développement est installé à la racine du projet : le watcher
-// de Vite suivrait sinon les productions locales (rendus Remotion, jobs de
+// de Vite suivrait sinon les productions locales (rendus HyperFrames, jobs de
 // vectorisation, bundles, machine virtuelle Python d’InaSpeech, maquettes
 // HTML). Chaque fichier touché déclenche un rechargement parasite, et un
 // redémarrage du serveur provoque une course connue dans

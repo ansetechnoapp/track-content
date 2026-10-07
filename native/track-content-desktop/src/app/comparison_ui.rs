@@ -3,11 +3,20 @@
 //! The parent app retains global navigation, project selection, and shared artifact playback;
 //! this module owns the Comparison-specific workflow layered on those shared facilities.
 
-use super::*;
+use super::{
+    Arc, ArtifactAction, ArtifactRecord, AtomicBool, ComparisonImportMessage,
+    ComparisonProbeMessage, ComparisonProbeTarget, Database, OperationRecord, Ordering, PathBuf,
+    Screen, SystemTime, TrackContentApp, TryRecvError, UNIX_EPOCH, Value, comparison_pick_file,
+    egui, json, local_desktop_artifact_path, mpsc, project_tool_artifacts, worker,
+};
 
 #[derive(Debug)]
 pub(super) enum ComparisonTaskError {
     MediaProbe(String),
+    MediaInspection {
+        kind: worker::MediaInspectionErrorKind,
+        message: String,
+    },
     MediaImport(String),
     CancelledProbe(String),
     CancelledImport(String),
@@ -22,20 +31,39 @@ impl ComparisonTaskError {
         }
     }
 
+    fn from_media_inspection_error(
+        error: worker::MediaInspectionError,
+        cancellation_requested: bool,
+    ) -> Self {
+        if cancellation_requested {
+            Self::CancelledProbe(error.to_string())
+        } else {
+            Self::MediaInspection {
+                kind: error.kind(),
+                message: error.to_string(),
+            }
+        }
+    }
+
+    fn from_media_import_error(
+        error: worker::MediaInspectionError,
+        cancellation_requested: bool,
+    ) -> Self {
+        if cancellation_requested {
+            Self::CancelledImport(error.to_string())
+        } else {
+            Self::MediaInspection {
+                kind: error.kind(),
+                message: error.to_string(),
+            }
+        }
+    }
+
     fn from_import_message(message: String, cancellation_requested: bool) -> Self {
         if cancellation_requested {
             Self::CancelledImport(message)
         } else {
             Self::MediaImport(message)
-        }
-    }
-
-    fn message(&self) -> &str {
-        match self {
-            Self::MediaProbe(message)
-            | Self::MediaImport(message)
-            | Self::CancelledProbe(message)
-            | Self::CancelledImport(message) => message,
         }
     }
 
@@ -46,7 +74,15 @@ impl ComparisonTaskError {
 
 impl std::fmt::Display for ComparisonTaskError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.message())
+        match self {
+            Self::MediaProbe(message)
+            | Self::MediaImport(message)
+            | Self::CancelledProbe(message)
+            | Self::CancelledImport(message) => formatter.write_str(message),
+            Self::MediaInspection { kind, message } => {
+                write!(formatter, "{} : {message}", kind.label())
+            }
+        }
     }
 }
 
@@ -60,6 +96,7 @@ pub(super) type ComparisonImportResult =
 #[cfg(test)]
 mod task_error_tests {
     use super::ComparisonTaskError;
+    use crate::worker;
 
     #[test]
     fn probe_error_classification_uses_cancellation_state_not_message_text() {
@@ -74,6 +111,31 @@ mod task_error_tests {
         );
 
         let cancelled = ComparisonTaskError::from_probe_message("probe stopped".to_owned(), true);
+        assert!(matches!(cancelled, ComparisonTaskError::CancelledProbe(_)));
+    }
+
+    #[test]
+    fn media_inspection_keeps_its_error_kind_until_the_ui_boundary() {
+        let failure = ComparisonTaskError::from_media_inspection_error(
+            worker::MediaInspectionError::invalid_output("sortie JSON illisible"),
+            false,
+        );
+        assert!(matches!(
+            &failure,
+            ComparisonTaskError::MediaInspection {
+                kind: worker::MediaInspectionErrorKind::InvalidOutput,
+                ..
+            }
+        ));
+        assert_eq!(
+            failure.to_string(),
+            "Sortie FFprobe invalide : sortie JSON illisible"
+        );
+
+        let cancelled = ComparisonTaskError::from_media_inspection_error(
+            worker::MediaInspectionError::invalid_output("sortie stoppée"),
+            true,
+        );
         assert!(matches!(cancelled, ComparisonTaskError::CancelledProbe(_)));
     }
 
@@ -554,55 +616,63 @@ pub(super) fn assign_comparison_registry_media(
 impl TrackContentApp {
     pub(super) fn comparison_audio_preview_is_current(&self) -> bool {
         let (Some(storage_ref), Some(sha256)) = (
-            self.comparison_tasks.audio_preview_ref.as_deref(),
-            self.comparison_tasks.audio_preview_sha256.as_deref(),
+            self.workspaces
+                .comparison_tasks
+                .audio_preview_ref
+                .as_deref(),
+            self.workspaces
+                .comparison_tasks
+                .audio_preview_sha256
+                .as_deref(),
         ) else {
             return false;
         };
         comparison_audio_preview_matches(
-            &self.project_id,
-            &self.comparison.loaded_project_id,
-            &self.comparison.draft.audio.local_path,
-            &self.comparison.draft.audio.sha256,
-            &self.comparison_tasks.audio_preview_project_id,
+            &self.shell.project_id,
+            &self.workspaces.comparison.loaded_project_id,
+            &self.workspaces.comparison.draft.audio.local_path,
+            &self.workspaces.comparison.draft.audio.sha256,
+            &self.workspaces.comparison_tasks.audio_preview_project_id,
             storage_ref,
             sha256,
         )
     }
 
     fn invalidate_stale_comparison_audio_preview(&mut self) {
-        if self.comparison_tasks.audio_preview_ref.is_some()
+        if self.workspaces.comparison_tasks.audio_preview_ref.is_some()
             && !self.comparison_audio_preview_is_current()
         {
-            self.close_artifact_audio_preview();
+            if let Err(error) = self.close_artifact_audio_preview() {
+                self.workspaces.comparison.error = Some(error);
+            }
         }
     }
 
     fn start_comparison_audio_preview(&mut self) {
-        let project_id = self.comparison.loaded_project_id.clone();
-        if project_id.is_empty() || project_id != self.project_id {
-            self.comparison.error = Some(
+        let project_id = self.workspaces.comparison.loaded_project_id.clone();
+        if project_id.is_empty() || project_id != self.shell.project_id {
+            self.workspaces.comparison.error = Some(
                 "Charge le projet actif avant de préécouter l’audio de comparaison.".to_owned(),
             );
             return;
         }
-        let storage_ref = self.comparison.draft.audio.local_path.clone();
-        let sha256 = self.comparison.draft.audio.sha256.clone();
+        let storage_ref = self.workspaces.comparison.draft.audio.local_path.clone();
+        let sha256 = self.workspaces.comparison.draft.audio.sha256.clone();
         let audio = match comparison_audio_preview_artifact_record(
             &project_id,
-            &self.comparison.draft.audio.file_name,
+            &self.workspaces.comparison.draft.audio.file_name,
             &storage_ref,
             &sha256,
-            self.comparison.draft.audio.duration_seconds,
+            self.workspaces.comparison.draft.audio.duration_seconds,
         ) {
             Ok(audio) => audio,
             Err(error) => {
-                self.comparison.error = Some(error);
+                self.workspaces.comparison.error = Some(error);
                 return;
             }
         };
         if let Err(error) = local_desktop_artifact_path(&audio.storage_ref) {
-            self.comparison.error = Some(format!(
+            self.workspaces.comparison.error = Some(format!(
                 "L’écoute intégrée exige une copie audio gérée par Desktop : {error}"
             ));
             return;
@@ -612,33 +682,35 @@ impl TrackContentApp {
             audio.storage_ref.clone(),
             audio.sha256.clone(),
         );
-        if self.artifact_audio_preview_loading {
-            self.comparison_tasks.audio_preview_project_id = project_id;
-            self.comparison_tasks.audio_preview_ref = Some(storage_ref);
-            self.comparison_tasks.audio_preview_sha256 = Some(sha256);
-            self.comparison.notice =
+        if self.artifacts.audio_preview_loading {
+            self.workspaces.comparison_tasks.audio_preview_project_id = project_id;
+            self.workspaces.comparison_tasks.audio_preview_ref = Some(storage_ref);
+            self.workspaces.comparison_tasks.audio_preview_sha256 = Some(sha256);
+            self.workspaces.comparison.notice =
                 Some("Vérification SHA-256 puis préparation de l’écoute audio…".to_owned());
-            self.comparison.error = None;
+            self.workspaces.comparison.error = None;
         }
     }
 
     fn ensure_comparison_loaded(&mut self) {
-        if self.project_id.trim().is_empty() {
-            self.comparison.error =
+        if self.shell.project_id.trim().is_empty() {
+            self.workspaces.comparison.error =
                 Some("Sélectionne un projet natif pour préparer une comparaison.".to_owned());
             return;
         }
-        if self.comparison.loaded_project_id == self.project_id {
+        if self.workspaces.comparison.loaded_project_id == self.shell.project_id {
             return;
         }
-        if self.comparison.dirty && !self.comparison.loaded_project_id.is_empty() {
-            self.comparison.error = Some(format!(
+        if self.workspaces.comparison.dirty
+            && !self.workspaces.comparison.loaded_project_id.is_empty()
+        {
+            self.workspaces.comparison.error = Some(format!(
                 "La comparaison non enregistrée appartient à {}; enregistre-la ou recharge explicitement le projet actif.",
-                self.comparison.loaded_project_id
+                self.workspaces.comparison.loaded_project_id
             ));
             return;
         }
-        let project_id = self.project_id.clone();
+        let project_id = self.shell.project_id.clone();
         let loaded = Database::open().and_then(|database| {
             let (revision, content) = database.load_project_revision(&project_id)?;
             let artifacts = database.list_artifacts(&project_id)?;
@@ -651,7 +723,7 @@ impl TrackContentApp {
                         match serde_json::from_value::<crate::comparison::Draft>(value.clone()) {
                             Ok(draft) => draft,
                             Err(error) => {
-                                self.comparison.error = Some(format!(
+                                self.workspaces.comparison.error = Some(format!(
                                     "La fiche de comparaison existante est illisible et reste intacte : {error}"
                                 ));
                                 return;
@@ -660,7 +732,7 @@ impl TrackContentApp {
                     }
                     _ => crate::comparison::Draft::default(),
                 };
-                self.comparison = crate::comparison::Workspace {
+                self.workspaces.comparison = crate::comparison::Workspace {
                     draft,
                     loaded_project_id: project_id,
                     loaded_revision: revision,
@@ -674,46 +746,75 @@ impl TrackContentApp {
                     preview: None,
                 };
             }
-            Err(error) => self.comparison.error = Some(error),
+            Err(error) => self.workspaces.comparison.error = Some(error),
         }
     }
 
     fn start_comparison_preview(&mut self, target: ComparisonProbeTarget) {
-        if self.comparison.loaded_project_id.is_empty()
-            || self.comparison.loaded_project_id != self.project_id
+        if self.workspaces.comparison.loaded_project_id.is_empty()
+            || self.workspaces.comparison.loaded_project_id != self.shell.project_id
         {
-            self.comparison.error = Some(
+            self.workspaces.comparison.error = Some(
                 "Charge le projet actif avant de prévisualiser une source comparative.".into(),
             );
             return;
         }
         let (file_name, local_path, sha256, duration_seconds) = match target {
             ComparisonProbeTarget::SourceA => (
-                self.comparison.draft.source_a.file_name.as_str(),
-                self.comparison.draft.source_a.local_path.as_str(),
-                self.comparison.draft.source_a.sha256.as_str(),
-                self.comparison.draft.source_a.duration_seconds,
+                self.workspaces.comparison.draft.source_a.file_name.as_str(),
+                self.workspaces
+                    .comparison
+                    .draft
+                    .source_a
+                    .local_path
+                    .as_str(),
+                self.workspaces.comparison.draft.source_a.sha256.as_str(),
+                self.workspaces.comparison.draft.source_a.duration_seconds,
             ),
             ComparisonProbeTarget::SourceB => (
-                self.comparison.draft.source_b.file_name.as_str(),
-                self.comparison.draft.source_b.local_path.as_str(),
-                self.comparison.draft.source_b.sha256.as_str(),
-                self.comparison.draft.source_b.duration_seconds,
+                self.workspaces.comparison.draft.source_b.file_name.as_str(),
+                self.workspaces
+                    .comparison
+                    .draft
+                    .source_b
+                    .local_path
+                    .as_str(),
+                self.workspaces.comparison.draft.source_b.sha256.as_str(),
+                self.workspaces.comparison.draft.source_b.duration_seconds,
             ),
             ComparisonProbeTarget::Intro => (
-                self.comparison.draft.intro_motion.file_name.as_str(),
-                self.comparison.draft.intro_motion.local_path.as_str(),
-                self.comparison.draft.intro_motion.sha256.as_str(),
-                self.comparison.draft.intro_motion.duration_seconds,
+                self.workspaces
+                    .comparison
+                    .draft
+                    .intro_motion
+                    .file_name
+                    .as_str(),
+                self.workspaces
+                    .comparison
+                    .draft
+                    .intro_motion
+                    .local_path
+                    .as_str(),
+                self.workspaces
+                    .comparison
+                    .draft
+                    .intro_motion
+                    .sha256
+                    .as_str(),
+                self.workspaces
+                    .comparison
+                    .draft
+                    .intro_motion
+                    .duration_seconds,
             ),
             ComparisonProbeTarget::Audio => {
-                self.comparison.error =
+                self.workspaces.comparison.error =
                     Some("L’aperçu vidéo ne peut pas ouvrir une piste audio.".into());
                 return;
             }
         };
         let artifact = match comparison_preview_artifact_record(
-            &self.project_id,
+            &self.shell.project_id,
             target,
             file_name,
             local_path,
@@ -722,25 +823,28 @@ impl TrackContentApp {
         ) {
             Ok(artifact) => artifact,
             Err(error) => {
-                self.comparison.error = Some(error);
+                self.workspaces.comparison.error = Some(error);
                 return;
             }
         };
-        self.close_artifact_audio_preview();
+        if let Err(error) = self.close_artifact_audio_preview() {
+            self.workspaces.comparison.error = Some(error);
+            return;
+        }
         self.stop_stickman_player();
-        self.comparison_tasks.preview_ref = None;
-        self.artifact_video_preview_name = None;
-        self.artifact_video_preview_project_id.clear();
+        self.workspaces.comparison_tasks.preview_ref = None;
+        self.artifacts.video_preview_name = None;
+        self.artifacts.video_preview_project_id.clear();
         if self.start_artifact_job(&artifact, ArtifactAction::Video) {
-            self.comparison_tasks.preview_pending =
-                Some((self.project_id.clone(), target, artifact.storage_ref));
-            self.comparison.notice = Some(format!(
+            self.workspaces.comparison_tasks.preview_pending =
+                Some((self.shell.project_id.clone(), target, artifact.storage_ref));
+            self.workspaces.comparison.notice = Some(format!(
                 "Vérification SHA-256 puis préparation de l’aperçu de la {}…",
                 target.label()
             ));
-            self.comparison.error = None;
-        } else if let Some(Err(reason)) = &self.artifact_job_status {
-            self.comparison.error = Some(format!(
+            self.workspaces.comparison.error = None;
+        } else if let Some(Err(reason)) = &self.artifacts.job_status {
+            self.workspaces.comparison.error = Some(format!(
                 "Aperçu de la {} impossible : {reason}",
                 target.label()
             ));
@@ -753,63 +857,87 @@ impl TrackContentApp {
         target: ComparisonProbeTarget,
         storage_ref: &str,
     ) -> bool {
-        if self.project_id != project_id || self.comparison.loaded_project_id != project_id {
+        if self.shell.project_id != project_id
+            || self.workspaces.comparison.loaded_project_id != project_id
+        {
             return false;
         }
         let current_path = match target {
-            ComparisonProbeTarget::SourceA => self.comparison.draft.source_a.local_path.as_str(),
-            ComparisonProbeTarget::SourceB => self.comparison.draft.source_b.local_path.as_str(),
-            ComparisonProbeTarget::Intro => self.comparison.draft.intro_motion.local_path.as_str(),
+            ComparisonProbeTarget::SourceA => self
+                .workspaces
+                .comparison
+                .draft
+                .source_a
+                .local_path
+                .as_str(),
+            ComparisonProbeTarget::SourceB => self
+                .workspaces
+                .comparison
+                .draft
+                .source_b
+                .local_path
+                .as_str(),
+            ComparisonProbeTarget::Intro => self
+                .workspaces
+                .comparison
+                .draft
+                .intro_motion
+                .local_path
+                .as_str(),
             ComparisonProbeTarget::Audio => return false,
         };
         current_path == storage_ref
     }
 
     fn invalidate_stale_comparison_preview(&mut self) {
-        let pending_is_stale = self.comparison_tasks.preview_pending.as_ref().is_some_and(
-            |(project_id, target, storage_ref)| {
+        let pending_is_stale = self
+            .workspaces
+            .comparison_tasks
+            .preview_pending
+            .as_ref()
+            .is_some_and(|(project_id, target, storage_ref)| {
                 !self.comparison_preview_is_current(project_id, *target, storage_ref)
-            },
-        );
+            });
         if pending_is_stale {
-            self.artifact_jobs.cancel();
-            self.comparison_tasks.preview_pending = None;
+            self.artifacts.jobs.cancel();
+            self.workspaces.comparison_tasks.preview_pending = None;
         }
-        let loaded_is_stale =
-            self.comparison_tasks
-                .preview_ref
-                .as_ref()
-                .is_some_and(|storage_ref| {
-                    self.comparison.loaded_project_id != self.project_id
-                        || self.comparison.draft.source_a.local_path != *storage_ref
-                            && self.comparison.draft.source_b.local_path != *storage_ref
-                            && self.comparison.draft.intro_motion.local_path != *storage_ref
-                });
+        let loaded_is_stale = self
+            .workspaces
+            .comparison_tasks
+            .preview_ref
+            .as_ref()
+            .is_some_and(|storage_ref| {
+                self.workspaces.comparison.loaded_project_id != self.shell.project_id
+                    || self.workspaces.comparison.draft.source_a.local_path != *storage_ref
+                        && self.workspaces.comparison.draft.source_b.local_path != *storage_ref
+                        && self.workspaces.comparison.draft.intro_motion.local_path != *storage_ref
+            });
         if loaded_is_stale {
             self.stop_stickman_player();
-            self.comparison_tasks.preview_ref = None;
-            self.artifact_video_preview_name = None;
-            self.artifact_video_preview_project_id.clear();
+            self.workspaces.comparison_tasks.preview_ref = None;
+            self.artifacts.video_preview_name = None;
+            self.artifacts.video_preview_project_id.clear();
         }
     }
 
     fn start_comparison_probe(&mut self, target: ComparisonProbeTarget, path: String) {
-        if self.comparison_tasks.probe_running.is_some()
-            || self.comparison_tasks.import_running.is_some()
+        if self.workspaces.comparison_tasks.probe_running.is_some()
+            || self.workspaces.comparison_tasks.import_running.is_some()
         {
             return;
         }
         let path = path.trim().to_owned();
         if path.is_empty() {
-            self.comparison.error = Some(format!(
+            self.workspaces.comparison.error = Some(format!(
                 "Sélectionne le fichier de {} avant de mesurer ses médias.",
                 target.label()
             ));
             return;
         }
-        let project_id = self.comparison.loaded_project_id.clone();
-        if project_id.is_empty() || project_id != self.project_id {
-            self.comparison.error = Some(
+        let project_id = self.workspaces.comparison.loaded_project_id.clone();
+        if project_id.is_empty() || project_id != self.shell.project_id {
+            self.workspaces.comparison.error = Some(
                 "Charge le projet actif avant d’inspecter un média de comparaison.".to_owned(),
             );
             return;
@@ -822,27 +950,27 @@ impl TrackContentApp {
         let (sender, receiver) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
-        self.comparison_tasks.probe_running = Some((
+        self.workspaces.comparison_tasks.probe_running = Some((
             project_id.clone(),
             target,
             path.clone(),
             path_buf.clone(),
             started_at_ms,
         ));
-        self.comparison_tasks.probe_rx = Some(receiver);
-        self.comparison_tasks.probe_cancel = Some(cancelled);
-        self.comparison_tasks.probe_progress = Some((0, 0));
-        self.comparison.notice = Some(format!(
+        self.workspaces.comparison_tasks.probe_rx = Some(receiver);
+        self.workspaces.comparison_tasks.probe_cancel = Some(cancelled);
+        self.workspaces.comparison_tasks.probe_progress = Some((0, 0));
+        self.workspaces.comparison.notice = Some(format!(
             "FFprobe mesure {}, puis calcule SHA-256 en arrière-plan…",
             target.label()
         ));
-        self.comparison.error = None;
+        self.workspaces.comparison.error = None;
         std::thread::spawn(move || {
             let progress_sender = sender.clone();
             let result = (|| {
-                let probe = worker::inspect_media_file(&path_buf).map_err(|message| {
-                    ComparisonTaskError::from_probe_message(
-                        message,
+                let probe = worker::inspect_media_file(&path_buf).map_err(|error| {
+                    ComparisonTaskError::from_media_inspection_error(
+                        error,
                         worker_cancelled.load(Ordering::Relaxed),
                     )
                 })?;
@@ -899,32 +1027,34 @@ impl TrackContentApp {
 
     fn comparison_target_path(&self, target: ComparisonProbeTarget) -> &str {
         match target {
-            ComparisonProbeTarget::SourceA => &self.comparison.draft.source_a.local_path,
-            ComparisonProbeTarget::SourceB => &self.comparison.draft.source_b.local_path,
-            ComparisonProbeTarget::Audio => &self.comparison.draft.audio.local_path,
-            ComparisonProbeTarget::Intro => &self.comparison.draft.intro_motion.local_path,
+            ComparisonProbeTarget::SourceA => &self.workspaces.comparison.draft.source_a.local_path,
+            ComparisonProbeTarget::SourceB => &self.workspaces.comparison.draft.source_b.local_path,
+            ComparisonProbeTarget::Audio => &self.workspaces.comparison.draft.audio.local_path,
+            ComparisonProbeTarget::Intro => {
+                &self.workspaces.comparison.draft.intro_motion.local_path
+            }
         }
     }
 
     fn start_comparison_import(&mut self, target: ComparisonProbeTarget, source: PathBuf) {
-        if self.comparison_tasks.import_running.is_some()
-            || self.comparison_tasks.probe_running.is_some()
+        if self.workspaces.comparison_tasks.import_running.is_some()
+            || self.workspaces.comparison_tasks.probe_running.is_some()
         {
             return;
         }
-        let project_id = self.comparison.loaded_project_id.clone();
+        let project_id = self.workspaces.comparison.loaded_project_id.clone();
         if project_id.is_empty()
-            || project_id != self.project_id
-            || self.comparison.loaded_revision < 1
+            || project_id != self.shell.project_id
+            || self.workspaces.comparison.loaded_revision < 1
         {
-            self.comparison.error =
+            self.workspaces.comparison.error =
                 Some("Charge une fiche du projet actif avant d’importer ses médias.".to_owned());
             return;
         }
         let desktop_root = match crate::desktop_data::root() {
             Ok(root) => root,
             Err(error) => {
-                self.comparison.error = Some(format!(
+                self.workspaces.comparison.error = Some(format!(
                     "Impossible de localiser le profil Desktop partagé : {error}"
                 ));
                 return;
@@ -933,13 +1063,13 @@ impl TrackContentApp {
         let source = match source.canonicalize() {
             Ok(path) => path,
             Err(error) => {
-                self.comparison.error =
+                self.workspaces.comparison.error =
                     Some(format!("Impossible de résoudre le média choisi : {error}"));
                 return;
             }
         };
         let expected_selected_path = self.comparison_target_path(target).to_owned();
-        let expected_revision = self.comparison.loaded_revision;
+        let expected_revision = self.workspaces.comparison.loaded_revision;
         let started_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
@@ -947,7 +1077,7 @@ impl TrackContentApp {
         let (sender, receiver) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
-        self.comparison_tasks.import_running = Some((
+        self.workspaces.comparison_tasks.import_running = Some((
             project_id.clone(),
             target,
             source.clone(),
@@ -955,14 +1085,14 @@ impl TrackContentApp {
             expected_revision,
             started_at_ms,
         ));
-        self.comparison_tasks.import_rx = Some(receiver);
-        self.comparison_tasks.import_cancel = Some(cancelled);
-        self.comparison_tasks.import_progress = Some((0, 0));
-        self.comparison.notice = Some(format!(
+        self.workspaces.comparison_tasks.import_rx = Some(receiver);
+        self.workspaces.comparison_tasks.import_cancel = Some(cancelled);
+        self.workspaces.comparison_tasks.import_progress = Some((0, 0));
+        self.workspaces.comparison.notice = Some(format!(
             "Copie de {} dans le stockage Desktop, puis vérification FFprobe et SHA-256…",
             target.label()
         ));
-        self.comparison.error = None;
+        self.workspaces.comparison.error = None;
         std::thread::spawn(move || {
             let progress_sender = sender.clone();
             let result = crate::comparison::import_media_to_desktop(
@@ -1037,12 +1167,17 @@ impl TrackContentApp {
                             &desktop_root,
                         )
                         .err();
-                        Err(ComparisonTaskError::MediaProbe(format!(
-                            "Inspection FFprobe du média importé échouée : {error}{}",
-                            cleanup
-                                .map(|error| format!(" Nettoyage incomplet : {error}"))
-                                .unwrap_or_default()
-                        )))
+                        let error =
+                            error.with_context("Inspection FFprobe du média importé échouée : ");
+                        let error = match cleanup {
+                            Some(cleanup_error) => error
+                                .with_suffix(&format!(" Nettoyage incomplet : {cleanup_error}")),
+                            None => error,
+                        };
+                        Err(ComparisonTaskError::from_media_import_error(
+                            error,
+                            worker_cancelled.load(Ordering::Relaxed),
+                        ))
                     }
                 }
             });
@@ -1080,6 +1215,7 @@ impl TrackContentApp {
             Err(error) => json!({"ready":false,"error":error.to_string()}),
         };
         let project = self
+            .project_catalog
             .projects
             .iter()
             .find(|project| project.project_id == project_id);
@@ -1115,7 +1251,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn poll_comparison_import(&mut self) {
-        let Some(receiver) = self.comparison_tasks.import_rx.take() else {
+        let Some(receiver) = self.workspaces.comparison_tasks.import_rx.take() else {
             return;
         };
         match receiver.try_recv() {
@@ -1123,8 +1259,9 @@ impl TrackContentApp {
                 copied_bytes,
                 total_bytes,
             }) => {
-                self.comparison_tasks.import_progress = Some((copied_bytes, total_bytes));
-                self.comparison_tasks.import_rx = Some(receiver);
+                self.workspaces.comparison_tasks.import_progress =
+                    Some((copied_bytes, total_bytes));
+                self.workspaces.comparison_tasks.import_rx = Some(receiver);
             }
             Ok(ComparisonImportMessage::Finished((
                 project_id,
@@ -1135,9 +1272,9 @@ impl TrackContentApp {
                 started_at_ms,
                 result,
             ))) => {
-                self.comparison_tasks.import_running = None;
-                self.comparison_tasks.import_cancel = None;
-                self.comparison_tasks.import_progress = None;
+                self.workspaces.comparison_tasks.import_running = None;
+                self.workspaces.comparison_tasks.import_cancel = None;
+                self.workspaces.comparison_tasks.import_progress = None;
                 let history_error = self
                     .record_comparison_import(
                         &project_id,
@@ -1148,10 +1285,10 @@ impl TrackContentApp {
                         &result,
                     )
                     .err();
-                if self.comparison.loaded_project_id != project_id
-                    || self.comparison.loaded_project_id != self.project_id
+                if self.workspaces.comparison.loaded_project_id != project_id
+                    || self.workspaces.comparison.loaded_project_id != self.shell.project_id
                 {
-                    self.comparison.error = Some(format!(
+                    self.workspaces.comparison.error = Some(format!(
                         "L’import est terminé pour un ancien projet; la fiche active n’a pas été modifiée.{}",
                         history_error
                             .map(|error| format!(
@@ -1161,10 +1298,10 @@ impl TrackContentApp {
                     ));
                     return;
                 }
-                if self.comparison.loaded_revision != expected_revision
+                if self.workspaces.comparison.loaded_revision != expected_revision
                     || self.comparison_target_path(target) != expected_selected_path
                 {
-                    self.comparison.error = Some(format!(
+                    self.workspaces.comparison.error = Some(format!(
                         "La révision ou le chemin de {} a changé pendant l’import; le résultat n’a pas été attaché à la fiche.{}",
                         target.label(),
                         history_error
@@ -1183,7 +1320,7 @@ impl TrackContentApp {
                                 .map(|(revision, _)| revision)
                         });
                         if current_revision.as_ref().ok() != Some(&expected_revision) {
-                            self.comparison.error = Some(format!(
+                            self.workspaces.comparison.error = Some(format!(
                                 "La révision SQLite a changé pendant l’import; le résultat est conservé sous Desktop, mais n’a pas été attaché.{}",
                                 current_revision
                                     .err()
@@ -1199,10 +1336,10 @@ impl TrackContentApp {
                         let media_hash_for_notice = media.sha256.clone();
                         match target {
                             ComparisonProbeTarget::SourceA => {
-                                self.comparison.draft.source_a.local_path =
+                                self.workspaces.comparison.draft.source_a.local_path =
                                     media.path.display().to_string();
                                 apply_probe_to_source(
-                                    &mut self.comparison.draft.source_a,
+                                    &mut self.workspaces.comparison.draft.source_a,
                                     &probe,
                                     details,
                                     &media.sha256,
@@ -1210,10 +1347,10 @@ impl TrackContentApp {
                                 );
                             }
                             ComparisonProbeTarget::SourceB => {
-                                self.comparison.draft.source_b.local_path =
+                                self.workspaces.comparison.draft.source_b.local_path =
                                     media.path.display().to_string();
                                 apply_probe_to_source(
-                                    &mut self.comparison.draft.source_b,
+                                    &mut self.workspaces.comparison.draft.source_b,
                                     &probe,
                                     details,
                                     &media.sha256,
@@ -1221,7 +1358,7 @@ impl TrackContentApp {
                                 );
                             }
                             ComparisonProbeTarget::Audio => {
-                                let audio = &mut self.comparison.draft.audio;
+                                let audio = &mut self.workspaces.comparison.draft.audio;
                                 audio.local_path = media.path.display().to_string();
                                 audio.file_name = media.name;
                                 audio.duration_seconds = probe.duration_seconds;
@@ -1233,7 +1370,7 @@ impl TrackContentApp {
                                 audio.enabled = true;
                             }
                             ComparisonProbeTarget::Intro => {
-                                let intro = &mut self.comparison.draft.intro_motion;
+                                let intro = &mut self.workspaces.comparison.draft.intro_motion;
                                 intro.local_path = media.path.display().to_string();
                                 intro.file_name = media.name;
                                 intro.duration_seconds = probe.duration_seconds;
@@ -1248,20 +1385,25 @@ impl TrackContentApp {
                                 intro.enabled = true;
                             }
                         }
-                        self.comparison.draft.updated_at = crate::media::now_iso8601();
-                        self.comparison.draft.plan_status = "brouillon".to_owned();
+                        self.workspaces.comparison.draft.updated_at = crate::media::now_iso8601();
+                        self.workspaces.comparison.draft.plan_status = "brouillon".to_owned();
                         if matches!(
                             target,
                             ComparisonProbeTarget::SourceA | ComparisonProbeTarget::SourceB
-                        ) && self.comparison.draft.comparison_template_id.as_deref()
+                        ) && self
+                            .workspaces
+                            .comparison
+                            .draft
+                            .comparison_template_id
+                            .as_deref()
                             != Some("custom")
                         {
-                            self.comparison.draft.regenerate_timeline();
+                            self.workspaces.comparison.draft.regenerate_timeline();
                         }
-                        self.comparison.dirty = true;
-                        self.comparison.preview = None;
-                        self.comparison.error = history_error.map(|error| format!("Média importé et attaché, mais l’opération n’a pas pu être inscrite dans l’historique : {error}"));
-                        self.comparison.notice = Some(format!(
+                        self.workspaces.comparison.dirty = true;
+                        self.workspaces.comparison.preview = None;
+                        self.workspaces.comparison.error = history_error.map(|error| format!("Média importé et attaché, mais l’opération n’a pas pu être inscrite dans l’historique : {error}"));
+                        self.workspaces.comparison.notice = Some(format!(
                             "{} importé dans Desktop : {} · SHA-256 {} · {:.2} Mio. Enregistre la fiche pour valider la nouvelle révision.",
                             target.label(),
                             media_name_for_notice,
@@ -1275,7 +1417,7 @@ impl TrackContentApp {
                         } else {
                             "échoué"
                         };
-                        self.comparison.error = Some(format!(
+                        self.workspaces.comparison.error = Some(format!(
                             "Import de {} {status} : {error}{}",
                             target.label(),
                             history_error
@@ -1287,12 +1429,12 @@ impl TrackContentApp {
                     }
                 }
             }
-            Err(TryRecvError::Empty) => self.comparison_tasks.import_rx = Some(receiver),
+            Err(TryRecvError::Empty) => self.workspaces.comparison_tasks.import_rx = Some(receiver),
             Err(TryRecvError::Disconnected) => {
-                self.comparison_tasks.import_running = None;
-                self.comparison_tasks.import_cancel = None;
-                self.comparison_tasks.import_progress = None;
-                self.comparison.error =
+                self.workspaces.comparison_tasks.import_running = None;
+                self.workspaces.comparison_tasks.import_cancel = None;
+                self.workspaces.comparison_tasks.import_progress = None;
+                self.workspaces.comparison.error =
                     Some("L’import du média s’est arrêté avant de retourner son reçu.".to_owned());
             }
         }
@@ -1318,6 +1460,7 @@ impl TrackContentApp {
             Err(error) => json!({"ready":false,"error":error.to_string()}),
         };
         let project = self
+            .project_catalog
             .projects
             .iter()
             .find(|project| project.project_id == project_id);
@@ -1353,7 +1496,7 @@ impl TrackContentApp {
     }
 
     pub(super) fn poll_comparison_probe(&mut self) {
-        let Some(receiver) = self.comparison_tasks.probe_rx.take() else {
+        let Some(receiver) = self.workspaces.comparison_tasks.probe_rx.take() else {
             return;
         };
         match receiver.try_recv() {
@@ -1361,8 +1504,8 @@ impl TrackContentApp {
                 read_bytes,
                 total_bytes,
             }) => {
-                self.comparison_tasks.probe_progress = Some((read_bytes, total_bytes));
-                self.comparison_tasks.probe_rx = Some(receiver);
+                self.workspaces.comparison_tasks.probe_progress = Some((read_bytes, total_bytes));
+                self.workspaces.comparison_tasks.probe_rx = Some(receiver);
             }
             Ok(ComparisonProbeMessage::Finished((
                 project_id,
@@ -1372,9 +1515,9 @@ impl TrackContentApp {
                 started_at_ms,
                 result,
             ))) => {
-                self.comparison_tasks.probe_running = None;
-                self.comparison_tasks.probe_cancel = None;
-                self.comparison_tasks.probe_progress = None;
+                self.workspaces.comparison_tasks.probe_running = None;
+                self.workspaces.comparison_tasks.probe_cancel = None;
+                self.workspaces.comparison_tasks.probe_progress = None;
                 let history_error = self
                     .record_comparison_probe(
                         &project_id,
@@ -1384,10 +1527,10 @@ impl TrackContentApp {
                         &result,
                     )
                     .err();
-                if self.comparison.loaded_project_id != project_id
-                    || self.comparison.loaded_project_id != self.project_id
+                if self.workspaces.comparison.loaded_project_id != project_id
+                    || self.workspaces.comparison.loaded_project_id != self.shell.project_id
                 {
-                    self.comparison.error = Some(format!(
+                    self.workspaces.comparison.error = Some(format!(
                         "Inspection terminée pour un ancien projet; ses résultats n’ont pas été appliqués.{}",
                         history_error
                             .map(|error| format!(
@@ -1398,19 +1541,33 @@ impl TrackContentApp {
                     return;
                 }
                 let current_path = match target {
-                    ComparisonProbeTarget::SourceA => {
-                        self.comparison.draft.source_a.local_path.as_str()
+                    ComparisonProbeTarget::SourceA => self
+                        .workspaces
+                        .comparison
+                        .draft
+                        .source_a
+                        .local_path
+                        .as_str(),
+                    ComparisonProbeTarget::SourceB => self
+                        .workspaces
+                        .comparison
+                        .draft
+                        .source_b
+                        .local_path
+                        .as_str(),
+                    ComparisonProbeTarget::Audio => {
+                        self.workspaces.comparison.draft.audio.local_path.as_str()
                     }
-                    ComparisonProbeTarget::SourceB => {
-                        self.comparison.draft.source_b.local_path.as_str()
-                    }
-                    ComparisonProbeTarget::Audio => self.comparison.draft.audio.local_path.as_str(),
-                    ComparisonProbeTarget::Intro => {
-                        self.comparison.draft.intro_motion.local_path.as_str()
-                    }
+                    ComparisonProbeTarget::Intro => self
+                        .workspaces
+                        .comparison
+                        .draft
+                        .intro_motion
+                        .local_path
+                        .as_str(),
                 };
                 if current_path != original_path || path.to_string_lossy() != original_path {
-                    self.comparison.error = Some(format!(
+                    self.workspaces.comparison.error = Some(format!(
                         "Le chemin du média a changé pendant l’inspection; les résultats périmés ont été ignorés.{}",
                         history_error
                             .map(|error| format!(
@@ -1425,21 +1582,21 @@ impl TrackContentApp {
                         let details = serde_json::to_value(&probe).unwrap_or(Value::Null);
                         match target {
                             ComparisonProbeTarget::SourceA => apply_probe_to_source(
-                                &mut self.comparison.draft.source_a,
+                                &mut self.workspaces.comparison.draft.source_a,
                                 &probe,
                                 details,
                                 &sha256,
                                 file_size_bytes,
                             ),
                             ComparisonProbeTarget::SourceB => apply_probe_to_source(
-                                &mut self.comparison.draft.source_b,
+                                &mut self.workspaces.comparison.draft.source_b,
                                 &probe,
                                 details,
                                 &sha256,
                                 file_size_bytes,
                             ),
                             ComparisonProbeTarget::Audio => {
-                                let audio = &mut self.comparison.draft.audio;
+                                let audio = &mut self.workspaces.comparison.draft.audio;
                                 if let Some(duration) = probe.duration_seconds {
                                     audio.duration_seconds = Some(duration);
                                 }
@@ -1450,7 +1607,7 @@ impl TrackContentApp {
                                 audio.extra.insert("desktopMediaProbe".to_owned(), details);
                             }
                             ComparisonProbeTarget::Intro => {
-                                let intro = &mut self.comparison.draft.intro_motion;
+                                let intro = &mut self.workspaces.comparison.draft.intro_motion;
                                 if let Some(duration) = probe.duration_seconds {
                                     intro.duration_seconds = Some(duration);
                                 }
@@ -1468,20 +1625,25 @@ impl TrackContentApp {
                                 intro.extra.insert("desktopMediaProbe".to_owned(), details);
                             }
                         }
-                        self.comparison.draft.updated_at = crate::media::now_iso8601();
-                        self.comparison.draft.plan_status = "brouillon".to_owned();
-                        self.comparison.dirty = true;
-                        self.comparison.preview = None;
+                        self.workspaces.comparison.draft.updated_at = crate::media::now_iso8601();
+                        self.workspaces.comparison.draft.plan_status = "brouillon".to_owned();
+                        self.workspaces.comparison.dirty = true;
+                        self.workspaces.comparison.preview = None;
                         if matches!(
                             target,
                             ComparisonProbeTarget::SourceA | ComparisonProbeTarget::SourceB
-                        ) && self.comparison.draft.comparison_template_id.as_deref()
+                        ) && self
+                            .workspaces
+                            .comparison
+                            .draft
+                            .comparison_template_id
+                            .as_deref()
                             != Some("custom")
                         {
-                            self.comparison.draft.regenerate_timeline();
+                            self.workspaces.comparison.draft.regenerate_timeline();
                         }
-                        self.comparison.error = None;
-                        self.comparison.notice = Some(format!(
+                        self.workspaces.comparison.error = None;
+                        self.workspaces.comparison.notice = Some(format!(
                             "{} inspecté : {}{}{}{} · SHA-256 {} · {:.2} Mio.",
                             target.label(),
                             probe
@@ -1510,7 +1672,7 @@ impl TrackContentApp {
                             file_size_bytes as f64 / 1_048_576.0
                         ));
                         if let Some(error) = history_error {
-                            self.comparison.error = Some(format!(
+                            self.workspaces.comparison.error = Some(format!(
                                 "Métadonnées appliquées, mais l’opération n’a pas pu être inscrite dans l’historique : {error}"
                             ));
                         }
@@ -1521,7 +1683,7 @@ impl TrackContentApp {
                         } else {
                             "échouée"
                         };
-                        self.comparison.error = Some(format!(
+                        self.workspaces.comparison.error = Some(format!(
                             "Inspection de {} {status} : {error}{}",
                             target.label(),
                             history_error
@@ -1533,12 +1695,12 @@ impl TrackContentApp {
                     }
                 }
             }
-            Err(TryRecvError::Empty) => self.comparison_tasks.probe_rx = Some(receiver),
+            Err(TryRecvError::Empty) => self.workspaces.comparison_tasks.probe_rx = Some(receiver),
             Err(TryRecvError::Disconnected) => {
-                self.comparison_tasks.probe_running = None;
-                self.comparison_tasks.probe_cancel = None;
-                self.comparison_tasks.probe_progress = None;
-                self.comparison.error = Some(
+                self.workspaces.comparison_tasks.probe_running = None;
+                self.workspaces.comparison_tasks.probe_cancel = None;
+                self.workspaces.comparison_tasks.probe_progress = None;
+                self.workspaces.comparison.error = Some(
                     "FFprobe s’est arrêté avant de retourner les métadonnées du média.".to_owned(),
                 );
             }
@@ -1546,20 +1708,22 @@ impl TrackContentApp {
     }
 
     fn save_comparison_draft(&mut self) {
-        if self.comparison.loaded_project_id.is_empty() || self.comparison.loaded_revision < 1 {
-            self.comparison.error =
+        if self.workspaces.comparison.loaded_project_id.is_empty()
+            || self.workspaces.comparison.loaded_revision < 1
+        {
+            self.workspaces.comparison.error =
                 Some("Charge un projet actif avant d’enregistrer la comparaison.".to_owned());
             return;
         }
-        if !self.comparison.dirty {
-            self.comparison.notice = Some(format!(
+        if !self.workspaces.comparison.dirty {
+            self.workspaces.comparison.notice = Some(format!(
                 "Aucune modification à enregistrer · révision {}.",
-                self.comparison.loaded_revision
+                self.workspaces.comparison.loaded_revision
             ));
             return;
         }
-        let project_id = self.comparison.loaded_project_id.clone();
-        let expected_revision = self.comparison.loaded_revision;
+        let project_id = self.workspaces.comparison.loaded_project_id.clone();
+        let expected_revision = self.workspaces.comparison.loaded_revision;
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
@@ -1568,14 +1732,15 @@ impl TrackContentApp {
             operation_id: format!("comparison-draft-{}", uuid::Uuid::new_v4().simple()),
             project_id: project_id.clone(),
             draft_id: self
+                .project_catalog
                 .projects
                 .iter()
                 .find(|project| project.project_id == project_id)
                 .and_then(|project| project.draft_id.clone()),
             tool_id: "comparison".to_owned(),
             status: "completed".to_owned(),
-            settings: json!({"templateId":self.comparison.draft.comparison_template_id,"timelineMode":self.comparison.draft.timeline_mode}),
-            inputs: json!({"expectedRevision":expected_revision,"segmentCount":self.comparison.draft.timeline.len()}),
+            settings: json!({"templateId":self.workspaces.comparison.draft.comparison_template_id,"timelineMode":self.workspaces.comparison.draft.timeline_mode}),
+            inputs: json!({"expectedRevision":expected_revision,"segmentCount":self.workspaces.comparison.draft.timeline.len()}),
             outputs: json!({"localRevision":expected_revision+1}),
             error: None,
             created_at_ms: timestamp,
@@ -1583,10 +1748,10 @@ impl TrackContentApp {
             completed_at_ms: Some(timestamp),
             duration_ms: Some(0),
         };
-        let serialized = match serde_json::to_value(&self.comparison.draft) {
+        let serialized = match serde_json::to_value(&self.workspaces.comparison.draft) {
             Ok(value) => value,
             Err(error) => {
-                self.comparison.error = Some(format!(
+                self.workspaces.comparison.error = Some(format!(
                     "Impossible de sérialiser la fiche comparaison : {error}"
                 ));
                 return;
@@ -1603,10 +1768,10 @@ impl TrackContentApp {
         });
         match save_result {
             Ok(revision) => {
-                self.comparison.loaded_revision = revision;
-                self.comparison.dirty = false;
-                self.comparison.error = None;
-                self.comparison.notice = Some(format!(
+                self.workspaces.comparison.loaded_revision = revision;
+                self.workspaces.comparison.dirty = false;
+                self.workspaces.comparison.error = None;
+                self.workspaces.comparison.notice = Some(format!(
                     "Fiche comparaison sauvegardée dans la révision locale {revision}."
                 ));
                 self.refresh_projects();
@@ -1625,93 +1790,100 @@ impl TrackContentApp {
                 let journal_error = Database::open()
                     .and_then(|mut database| database.save_operation_record(&failed))
                     .err();
-                self.comparison.error = Some(if let Some(journal_error) = journal_error {
-                    format!(
-                        "{error} · l’échec du journal local est aussi visible : {journal_error}"
-                    )
-                } else {
-                    error
-                });
+                self.workspaces.comparison.error =
+                    Some(if let Some(journal_error) = journal_error {
+                        format!(
+                            "{error} · l’échec du journal local est aussi visible : {journal_error}"
+                        )
+                    } else {
+                        error
+                    });
                 self.refresh_operations();
             }
         }
     }
 
     fn export_comparison_plan(&mut self) {
-        if self.comparison.dirty {
-            self.comparison.error = Some(
+        if self.workspaces.comparison.dirty {
+            self.workspaces.comparison.error = Some(
                 "Enregistre la fiche dans la révision du projet avant d’exporter son manifeste."
                     .to_owned(),
             );
             return;
         }
-        if self.comparison.loaded_project_id != self.project_id {
-            self.comparison.error =
+        if self.workspaces.comparison.loaded_project_id != self.shell.project_id {
+            self.workspaces.comparison.error =
                 Some("Le projet comparaison chargé ne correspond plus au projet actif.".to_owned());
             return;
         }
-        let project_id = self.comparison.loaded_project_id.clone();
+        let project_id = self.workspaces.comparison.loaded_project_id.clone();
         match crate::comparison::save_outputs(
             &project_id,
-            self.comparison.loaded_revision,
-            &self.comparison.draft,
+            self.workspaces.comparison.loaded_revision,
+            &self.workspaces.comparison.draft,
         ) {
             Ok(saved) => {
-                self.comparison.artifacts = saved.artifacts;
-                self.comparison.notice = Some(format!(
+                self.workspaces.comparison.artifacts = saved.artifacts;
+                self.workspaces.comparison.notice = Some(format!(
                     "Plan exporté : {} · {} segment(s).",
                     saved.result_dir.display(),
-                    self.comparison.draft.timeline.len()
+                    self.workspaces.comparison.draft.timeline.len()
                 ));
-                self.comparison.error = None;
+                self.workspaces.comparison.error = None;
                 self.refresh_operations();
             }
-            Err(error) => self.comparison.error = Some(error),
+            Err(error) => self.workspaces.comparison.error = Some(error),
         }
     }
 
     pub(super) fn comparison_module_screen(&mut self, ui: &mut egui::Ui) {
         self.ensure_comparison_loaded();
-        if self.artifact_audio_preview_name.is_some()
-            && self.comparison_tasks.audio_preview_ref.is_none()
+        if self.artifacts.audio_preview_name.is_some()
+            && self.workspaces.comparison_tasks.audio_preview_ref.is_none()
         {
-            self.close_artifact_audio_preview();
+            if let Err(error) = self.close_artifact_audio_preview() {
+                self.workspaces.comparison.error = Some(error);
+            }
         }
         self.invalidate_stale_comparison_audio_preview();
         ui.heading("Comparaison vidéo A + vidéo B");
         ui.label("Prépare la timeline comparative. Le précontrôle et l’ajout CapCut sont des actions séparées : seules les sources déjà présentes dans le brouillon lié peuvent être réutilisées, sans importer de nouveaux médias vidéo.");
         ui.group(|ui| {
             ui.label(egui::RichText::new("Contexte projet").strong());
-            ui.label(format!("projectId : {} · révision comparaison : {}", if self.comparison.loaded_project_id.is_empty() { "aucun" } else { &self.comparison.loaded_project_id }, self.comparison.loaded_revision));
-            let loaded = self.projects.iter().find(|project| project.project_id == self.comparison.loaded_project_id);
+            ui.label(format!("projectId : {} · révision comparaison : {}", if self.workspaces.comparison.loaded_project_id.is_empty() { "aucun" } else { &self.workspaces.comparison.loaded_project_id }, self.workspaces.comparison.loaded_revision));
+            let loaded = self.project_catalog.projects.iter().find(|project| project.project_id == self.workspaces.comparison.loaded_project_id);
             if let Some(project) = loaded {
                 ui.label(format!("{} · draftId CapCut lié : {}", project.title, project.draft_id.as_deref().unwrap_or("aucune liaison")));
             }
-            if self.comparison.loaded_project_id != self.project_id && !self.comparison.loaded_project_id.is_empty() {
+            if self.workspaces.comparison.loaded_project_id != self.shell.project_id && !self.workspaces.comparison.loaded_project_id.is_empty() {
                 ui.colored_label(crate::ui_theme::warning(ui), "Le projet actif a changé. Enregistre l’ancien brouillon ou recharge explicitement le projet actif.");
             }
-            if ui.button("Changer de projet actif…").clicked() { self.screen = Screen::Projects; }
+            if ui.button("Changer de projet actif…").clicked() { self.shell.screen = Screen::Projects; }
         });
-        if self.comparison.loaded_project_id.is_empty() {
+        if self.workspaces.comparison.loaded_project_id.is_empty() {
             return;
         }
 
         let project_title = self
+            .project_catalog
             .projects
             .iter()
-            .find(|project| project.project_id == self.comparison.loaded_project_id)
+            .find(|project| project.project_id == self.workspaces.comparison.loaded_project_id)
             .map(|project| project.title.clone())
             .unwrap_or_default();
-        let active_matches = self.comparison.loaded_project_id == self.project_id;
-        if active_matches && self.media_loaded_project_id != self.project_id && !self.media_dirty {
+        let active_matches = self.workspaces.comparison.loaded_project_id == self.shell.project_id;
+        if active_matches
+            && self.media.loaded_project_id != self.shell.project_id
+            && !self.media.dirty
+        {
             self.ensure_media_catalog_loaded();
         }
         let comparison_registry_ready =
-            self.media_loaded_project_id == self.comparison.loaded_project_id;
+            self.media.loaded_project_id == self.workspaces.comparison.loaded_project_id;
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
-                    self.comparison.dirty,
+                    self.workspaces.comparison.dirty,
                     egui::Button::new("Enregistrer le brouillon dans le projet"),
                 )
                 .clicked()
@@ -1720,7 +1892,7 @@ impl TrackContentApp {
             }
             if ui
                 .add_enabled(
-                    !self.comparison.dirty && active_matches,
+                    !self.workspaces.comparison.dirty && active_matches,
                     egui::Button::new("Exporter manifeste et plan"),
                 )
                 .clicked()
@@ -1729,38 +1901,39 @@ impl TrackContentApp {
             }
             if ui
                 .add_enabled(
-                    !self.comparison.dirty,
+                    !self.workspaces.comparison.dirty,
                     egui::Button::new("Recharger explicitement le projet actif"),
                 )
                 .clicked()
             {
-                self.comparison = crate::comparison::Workspace::default();
+                self.workspaces.comparison = crate::comparison::Workspace::default();
                 self.ensure_comparison_loaded();
             }
             ui.label(format!(
                 "{}{}",
-                if self.comparison.dirty {
+                if self.workspaces.comparison.dirty {
                     "Modifications non enregistrées"
                 } else {
                     "Fiche enregistrée"
                 },
-                if self.comparison.loaded_revision > 0 {
-                    format!(" · révision {}", self.comparison.loaded_revision)
+                if self.workspaces.comparison.loaded_revision > 0 {
+                    format!(" · révision {}", self.workspaces.comparison.loaded_revision)
                 } else {
                     String::new()
                 }
             ));
         });
-        if let Some(error) = &self.comparison.error {
+        if let Some(error) = &self.workspaces.comparison.error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
-        if let Some(notice) = &self.comparison.notice {
+        if let Some(notice) = &self.workspaces.comparison.notice {
             ui.colored_label(crate::ui_theme::success(ui), notice);
         }
 
         ui.add_space(8.0);
         ui.heading("Modèle et format");
         let mut template_id = self
+            .workspaces
             .comparison
             .draft
             .comparison_template_id
@@ -1769,7 +1942,8 @@ impl TrackContentApp {
         let mut template_changed = false;
         egui::ComboBox::from_id_salt("comparison-template-selector")
             .selected_text(
-                self.comparison
+                self.workspaces
+                    .comparison
                     .draft
                     .selected_template()
                     .map(|template| template.label)
@@ -1790,21 +1964,29 @@ impl TrackContentApp {
                     .changed();
             });
         if template_changed {
-            self.comparison.draft.comparison_template_id = Some(template_id);
-            if self.comparison.draft.comparison_template_id.as_deref() != Some("custom") {
-                self.comparison.draft.regenerate_timeline();
+            self.workspaces.comparison.draft.comparison_template_id = Some(template_id);
+            if self
+                .workspaces
+                .comparison
+                .draft
+                .comparison_template_id
+                .as_deref()
+                != Some("custom")
+            {
+                self.workspaces.comparison.draft.regenerate_timeline();
             } else {
-                self.comparison.draft.timeline_mode = None;
+                self.workspaces.comparison.draft.timeline_mode = None;
             }
-            self.comparison.draft.plan_status = "brouillon".to_owned();
-            self.comparison.dirty = true;
+            self.workspaces.comparison.draft.plan_status = "brouillon".to_owned();
+            self.workspaces.comparison.dirty = true;
         }
-        if let Some(template) = self.comparison.draft.selected_template() {
+        if let Some(template) = self.workspaces.comparison.draft.selected_template() {
             ui.label(template.description);
             ui.small(format!(
                 "Séquence : {} · profil CapCut historique : {}",
                 template.sequence_label,
-                self.comparison
+                self.workspaces
+                    .comparison
                     .draft
                     .capcut_timeline_profile
                     .as_deref()
@@ -1814,7 +1996,7 @@ impl TrackContentApp {
         let mut changed = false;
         changed |= ui
             .checkbox(
-                &mut self.comparison.draft.enabled,
+                &mut self.workspaces.comparison.draft.enabled,
                 "Comparateur actif dans la fiche",
             )
             .changed();
@@ -1823,7 +2005,7 @@ impl TrackContentApp {
             changed |= ui
                 .add_enabled(
                     false,
-                    egui::DragValue::new(&mut self.comparison.draft.width)
+                    egui::DragValue::new(&mut self.workspaces.comparison.draft.width)
                         .prefix("L ")
                         .range(1..=3840),
                 )
@@ -1831,7 +2013,7 @@ impl TrackContentApp {
             changed |= ui
                 .add_enabled(
                     false,
-                    egui::DragValue::new(&mut self.comparison.draft.height)
+                    egui::DragValue::new(&mut self.workspaces.comparison.draft.height)
                         .prefix("H ")
                         .range(1..=3840),
                 )
@@ -1839,7 +2021,7 @@ impl TrackContentApp {
             changed |= ui
                 .add_enabled(
                     false,
-                    egui::DragValue::new(&mut self.comparison.draft.frame_rate)
+                    egui::DragValue::new(&mut self.workspaces.comparison.draft.frame_rate)
                         .prefix("i/s ")
                         .range(1..=120),
                 )
@@ -1850,19 +2032,34 @@ impl TrackContentApp {
             ui.label("Options appliquées aux nouvelles pistes CapCut");
             changed |= ui
                 .checkbox(
-                    &mut self.comparison.draft.capcut_settings.source_audio_muted,
+                    &mut self
+                        .workspaces
+                        .comparison
+                        .draft
+                        .capcut_settings
+                        .source_audio_muted,
                     "Couper l’audio des sources",
                 )
                 .changed();
             changed |= ui
                 .checkbox(
-                    &mut self.comparison.draft.capcut_settings.add_text_overlays,
+                    &mut self
+                        .workspaces
+                        .comparison
+                        .draft
+                        .capcut_settings
+                        .add_text_overlays,
                     "Ajouter les textes",
                 )
                 .changed();
             changed |= ui
                 .checkbox(
-                    &mut self.comparison.draft.capcut_settings.open_after_create,
+                    &mut self
+                        .workspaces
+                        .comparison
+                        .draft
+                        .capcut_settings
+                        .open_after_create,
                     "Ouvrir le brouillon lié après l’ajout",
                 )
                 .changed();
@@ -1877,13 +2074,12 @@ impl TrackContentApp {
             ui.label(egui::RichText::new("Registre média du projet actif").strong());
             if comparison_registry_ready {
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.comparison_tasks.media_search)
+                    egui::TextEdit::singleline(&mut self.workspaces.comparison_tasks.media_search)
                         .hint_text("Rechercher une vidéo par nom, identifiant ou chemin")
                         .desired_width(f32::INFINITY),
                 );
-                let query = self.comparison_tasks.media_search.trim().to_lowercase();
-                let mut matches = self
-                    .media_records
+                let query = self.workspaces.comparison_tasks.media_search.trim().to_lowercase();
+                let mut matches = self.media.records
                     .iter()
                     .filter(|media| media.kind == "video")
                     .filter(|media| {
@@ -1904,17 +2100,17 @@ impl TrackContentApp {
                 });
                 ui.horizontal_wrapped(|ui| {
                     egui::ComboBox::from_id_salt("comparison-registry-source-a")
-                        .selected_text(if self.comparison.draft.source_a.source_id.starts_with("comparison-source-") {
+                        .selected_text(if self.workspaces.comparison.draft.source_a.source_id.starts_with("comparison-source-") {
                             "Choisir la source A du registre…"
                         } else {
-                            &self.comparison.draft.source_a.label
+                            &self.workspaces.comparison.draft.source_a.label
                         })
                         .show_ui(ui, |ui| {
                             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                                 for media in &matches {
                                     let label = format!("{} · {}", media.label, media.media_id);
                                     if ui.selectable_label(
-                                        self.comparison.draft.source_a.source_id == media.media_id,
+                                        self.workspaces.comparison.draft.source_a.source_id == media.media_id,
                                         label,
                                     ).clicked() {
                                         selected_registry_source_a = Some(media.clone());
@@ -1923,17 +2119,17 @@ impl TrackContentApp {
                             });
                         });
                     egui::ComboBox::from_id_salt("comparison-registry-source-b")
-                        .selected_text(if self.comparison.draft.source_b.source_id.starts_with("comparison-source-") {
+                        .selected_text(if self.workspaces.comparison.draft.source_b.source_id.starts_with("comparison-source-") {
                             "Choisir la source B du registre…"
                         } else {
-                            &self.comparison.draft.source_b.label
+                            &self.workspaces.comparison.draft.source_b.label
                         })
                         .show_ui(ui, |ui| {
                             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                                 for media in &matches {
                                     let label = format!("{} · {}", media.label, media.media_id);
                                     if ui.selectable_label(
-                                        self.comparison.draft.source_b.source_id == media.media_id,
+                                        self.workspaces.comparison.draft.source_b.source_id == media.media_id,
                                         label,
                                     ).clicked() {
                                         selected_registry_source_b = Some(media.clone());
@@ -1945,7 +2141,7 @@ impl TrackContentApp {
                 if matches.is_empty() {
                     ui.small("Aucune vidéo correspondante dans le registre. Tu peux choisir un fichier Windows ci-dessous.");
                 }
-            } else if self.media_dirty {
+            } else if self.media.dirty {
                 ui.colored_label(
                     crate::ui_theme::warning(ui),
                     "Le registre chargé appartient à un autre projet et contient des changements non enregistrés; enregistre-les ou recharge ce projet avant de choisir une source.",
@@ -1953,7 +2149,7 @@ impl TrackContentApp {
             } else {
                 ui.colored_label(
                     crate::ui_theme::warning(ui),
-                    self.media_error.as_deref().unwrap_or("Le registre média du projet n’est pas disponible."),
+                    self.media.error.as_deref().unwrap_or("Le registre média du projet n’est pas disponible."),
                 );
                 if ui.add_enabled(active_matches, egui::Button::new("Recharger le registre média")).clicked() {
                     self.ensure_media_catalog_loaded();
@@ -1961,70 +2157,80 @@ impl TrackContentApp {
             }
         });
         if let Some(media) = selected_registry_source_a {
-            assign_comparison_registry_media(&mut self.comparison.draft.source_a, &media);
+            assign_comparison_registry_media(
+                &mut self.workspaces.comparison.draft.source_a,
+                &media,
+            );
             changed = true;
         }
         if let Some(media) = selected_registry_source_b {
-            assign_comparison_registry_media(&mut self.comparison.draft.source_b, &media);
+            assign_comparison_registry_media(
+                &mut self.workspaces.comparison.draft.source_b,
+                &media,
+            );
             changed = true;
         }
-        let source_a_path_before = self.comparison.draft.source_a.local_path.clone();
+        let source_a_path_before = self.workspaces.comparison.draft.source_a.local_path.clone();
         let (source_a_changed, duration_a_changed) =
-            comparison_source_editor(ui, "A", &mut self.comparison.draft.source_a);
-        if source_a_path_before != self.comparison.draft.source_a.local_path {
-            self.comparison.draft.source_a.source_id =
+            comparison_source_editor(ui, "A", &mut self.workspaces.comparison.draft.source_a);
+        if source_a_path_before != self.workspaces.comparison.draft.source_a.local_path {
+            self.workspaces.comparison.draft.source_a.source_id =
                 format!("comparison-source-a-{}", uuid::Uuid::new_v4().simple());
-            self.comparison.draft.source_a.file_name =
-                std::path::Path::new(&self.comparison.draft.source_a.local_path)
+            self.workspaces.comparison.draft.source_a.file_name =
+                std::path::Path::new(&self.workspaces.comparison.draft.source_a.local_path)
                     .file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or_default()
                     .to_owned();
-            self.comparison.draft.source_a.sha256.clear();
-            self.comparison.draft.source_a.duration_seconds = None;
-            self.comparison.draft.source_a.width = None;
-            self.comparison.draft.source_a.height = None;
-            self.comparison.draft.source_a.frame_rate = None;
-            self.comparison.draft.source_a.file_size_bytes = None;
-            self.comparison.draft.source_a.container_format = None;
-            self.comparison.draft.source_a.video_codec = None;
-            self.comparison
+            self.workspaces.comparison.draft.source_a.sha256.clear();
+            self.workspaces.comparison.draft.source_a.duration_seconds = None;
+            self.workspaces.comparison.draft.source_a.width = None;
+            self.workspaces.comparison.draft.source_a.height = None;
+            self.workspaces.comparison.draft.source_a.frame_rate = None;
+            self.workspaces.comparison.draft.source_a.file_size_bytes = None;
+            self.workspaces.comparison.draft.source_a.container_format = None;
+            self.workspaces.comparison.draft.source_a.video_codec = None;
+            self.workspaces
+                .comparison
                 .draft
                 .source_a
                 .extra
                 .remove("desktopMediaProbe");
-            self.comparison
+            self.workspaces
+                .comparison
                 .draft
                 .source_a
                 .extra
                 .remove("mediaRegistryId");
         }
-        let source_b_path_before = self.comparison.draft.source_b.local_path.clone();
+        let source_b_path_before = self.workspaces.comparison.draft.source_b.local_path.clone();
         let (source_b_changed, duration_b_changed) =
-            comparison_source_editor(ui, "B", &mut self.comparison.draft.source_b);
-        if source_b_path_before != self.comparison.draft.source_b.local_path {
-            self.comparison.draft.source_b.source_id =
+            comparison_source_editor(ui, "B", &mut self.workspaces.comparison.draft.source_b);
+        if source_b_path_before != self.workspaces.comparison.draft.source_b.local_path {
+            self.workspaces.comparison.draft.source_b.source_id =
                 format!("comparison-source-b-{}", uuid::Uuid::new_v4().simple());
-            self.comparison.draft.source_b.file_name =
-                std::path::Path::new(&self.comparison.draft.source_b.local_path)
+            self.workspaces.comparison.draft.source_b.file_name =
+                std::path::Path::new(&self.workspaces.comparison.draft.source_b.local_path)
                     .file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or_default()
                     .to_owned();
-            self.comparison.draft.source_b.sha256.clear();
-            self.comparison.draft.source_b.duration_seconds = None;
-            self.comparison.draft.source_b.width = None;
-            self.comparison.draft.source_b.height = None;
-            self.comparison.draft.source_b.frame_rate = None;
-            self.comparison.draft.source_b.file_size_bytes = None;
-            self.comparison.draft.source_b.container_format = None;
-            self.comparison.draft.source_b.video_codec = None;
-            self.comparison
+            self.workspaces.comparison.draft.source_b.sha256.clear();
+            self.workspaces.comparison.draft.source_b.duration_seconds = None;
+            self.workspaces.comparison.draft.source_b.width = None;
+            self.workspaces.comparison.draft.source_b.height = None;
+            self.workspaces.comparison.draft.source_b.frame_rate = None;
+            self.workspaces.comparison.draft.source_b.file_size_bytes = None;
+            self.workspaces.comparison.draft.source_b.container_format = None;
+            self.workspaces.comparison.draft.source_b.video_codec = None;
+            self.workspaces
+                .comparison
                 .draft
                 .source_b
                 .extra
                 .remove("desktopMediaProbe");
-            self.comparison
+            self.workspaces
+                .comparison
                 .draft
                 .source_b
                 .extra
@@ -2052,8 +2258,8 @@ impl TrackContentApp {
                     &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
                 );
             }
-            let can_import = self.comparison_tasks.import_running.is_none()
-                && self.comparison_tasks.probe_running.is_none()
+            let can_import = self.workspaces.comparison_tasks.import_running.is_none()
+                && self.workspaces.comparison_tasks.probe_running.is_none()
                 && active_matches;
             if ui
                 .add_enabled(can_import, egui::Button::new("Importer A dans Desktop…"))
@@ -2075,8 +2281,8 @@ impl TrackContentApp {
                     &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
                 );
             }
-            let can_probe = self.comparison_tasks.probe_running.is_none()
-                && self.comparison_tasks.import_running.is_none();
+            let can_probe = self.workspaces.comparison_tasks.probe_running.is_none()
+                && self.workspaces.comparison_tasks.import_running.is_none();
             inspect_source_a = ui
                 .add_enabled(can_probe, egui::Button::new("Mesurer A avec FFprobe"))
                 .clicked();
@@ -2089,9 +2295,9 @@ impl TrackContentApp {
                 match std::fs::metadata(&path) {
                     Ok(metadata) if metadata.is_file() => {
                         let source = if role == 'A' {
-                            &mut self.comparison.draft.source_a
+                            &mut self.workspaces.comparison.draft.source_a
                         } else {
-                            &mut self.comparison.draft.source_b
+                            &mut self.workspaces.comparison.draft.source_b
                         };
                         source.local_path = path.display().to_string();
                         source.file_name = path
@@ -2111,12 +2317,12 @@ impl TrackContentApp {
                         changed = true;
                     }
                     Ok(_) => {
-                        self.comparison.error = Some(format!(
+                        self.workspaces.comparison.error = Some(format!(
                             "Le chemin choisi pour la source {role} n’est pas un fichier."
                         ))
                     }
                     Err(error) => {
-                        self.comparison.error = Some(format!(
+                        self.workspaces.comparison.error = Some(format!(
                             "Impossible de lire la source {role} choisie : {error}"
                         ))
                     }
@@ -2131,27 +2337,33 @@ impl TrackContentApp {
         if inspect_source_a {
             self.start_comparison_probe(
                 ComparisonProbeTarget::SourceA,
-                self.comparison.draft.source_a.local_path.clone(),
+                self.workspaces.comparison.draft.source_a.local_path.clone(),
             );
         } else if inspect_source_b {
             self.start_comparison_probe(
                 ComparisonProbeTarget::SourceB,
-                self.comparison.draft.source_b.local_path.clone(),
+                self.workspaces.comparison.draft.source_b.local_path.clone(),
             );
         }
         if (duration_a_changed || duration_b_changed)
-            && self.comparison.draft.comparison_template_id.as_deref() != Some("custom")
+            && self
+                .workspaces
+                .comparison
+                .draft
+                .comparison_template_id
+                .as_deref()
+                != Some("custom")
         {
-            self.comparison.draft.regenerate_timeline();
+            self.workspaces.comparison.draft.regenerate_timeline();
         }
         for (label, path) in [
             (
                 "Ouvrir la source A",
-                self.comparison.draft.source_a.local_path.clone(),
+                self.workspaces.comparison.draft.source_a.local_path.clone(),
             ),
             (
                 "Ouvrir la source B",
-                self.comparison.draft.source_b.local_path.clone(),
+                self.workspaces.comparison.draft.source_b.local_path.clone(),
             ),
         ] {
             if !path.trim().is_empty() && ui.small_button(label).clicked() {
@@ -2163,7 +2375,7 @@ impl TrackContentApp {
         ui.group(|ui| {
             ui.label(egui::RichText::new("Aperçu des vidéos importées").strong());
             ui.small("L’aperçu intégré vérifie à nouveau le SHA-256 et n’ouvre que les copies gérées dans Track Content Desktop. Importe d’abord le média s’il est encore référencé à son emplacement d’origine.");
-            let can_preview = active_matches && !self.artifact_jobs.busy();
+            let can_preview = active_matches && !self.artifacts.jobs.busy();
             ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(can_preview, egui::Button::new("Prévisualiser A dans Desktop")).clicked() {
                     preview_target = Some(ComparisonProbeTarget::SourceA);
@@ -2174,68 +2386,92 @@ impl TrackContentApp {
                 if ui.add_enabled(can_preview, egui::Button::new("Prévisualiser l’intro dans Desktop")).clicked() {
                     preview_target = Some(ComparisonProbeTarget::Intro);
                 }
-                if self.comparison_tasks.preview_pending.is_some() && ui.button("Annuler l’aperçu").clicked() {
-                    self.artifact_jobs.cancel();
-                    self.comparison_tasks.preview_pending = None;
-                    self.comparison.notice = Some("Préparation de l’aperçu annulée.".to_owned());
+                if self.workspaces.comparison_tasks.preview_pending.is_some() && ui.button("Annuler l’aperçu").clicked() {
+                    self.artifacts.jobs.cancel();
+                    self.workspaces.comparison_tasks.preview_pending = None;
+                    self.workspaces.comparison.notice = Some("Préparation de l’aperçu annulée.".to_owned());
                 }
             });
-            if let Some((_, target, _)) = &self.comparison_tasks.preview_pending {
+            if let Some((_, target, _)) = &self.workspaces.comparison_tasks.preview_pending {
                 ui.small(format!("Vérification et décodage de la {} en arrière-plan…", target.label()));
             }
         });
         if let Some(target) = preview_target {
             self.start_comparison_preview(target);
         }
-        let show_comparison_preview =
-            self.comparison_tasks
-                .preview_ref
-                .as_ref()
-                .is_some_and(|storage_ref| {
-                    self.artifact_video_preview_project_id == self.comparison.loaded_project_id
-                        && self.comparison_preview_is_current(
-                            &self.comparison.loaded_project_id,
-                            if self.comparison.draft.source_a.local_path == *storage_ref {
-                                ComparisonProbeTarget::SourceA
-                            } else if self.comparison.draft.source_b.local_path == *storage_ref {
-                                ComparisonProbeTarget::SourceB
-                            } else {
-                                ComparisonProbeTarget::Intro
-                            },
-                            storage_ref,
-                        )
-                });
+        let show_comparison_preview = self
+            .workspaces
+            .comparison_tasks
+            .preview_ref
+            .as_ref()
+            .is_some_and(|storage_ref| {
+                self.artifacts.video_preview_project_id
+                    == self.workspaces.comparison.loaded_project_id
+                    && self.comparison_preview_is_current(
+                        &self.workspaces.comparison.loaded_project_id,
+                        if self.workspaces.comparison.draft.source_a.local_path == *storage_ref {
+                            ComparisonProbeTarget::SourceA
+                        } else if self.workspaces.comparison.draft.source_b.local_path
+                            == *storage_ref
+                        {
+                            ComparisonProbeTarget::SourceB
+                        } else {
+                            ComparisonProbeTarget::Intro
+                        },
+                        storage_ref,
+                    )
+            });
         if show_comparison_preview {
             self.artifact_video_preview_screen(ui);
         }
 
         ui.add_space(8.0);
         ui.heading("Données comparatives");
-        changed |= comparison_price_editor(ui, "A", &mut self.comparison.draft.price_a);
-        changed |= comparison_price_editor(ui, "B", &mut self.comparison.draft.price_b);
+        changed |= comparison_price_editor(ui, "A", &mut self.workspaces.comparison.draft.price_a);
+        changed |= comparison_price_editor(ui, "B", &mut self.workspaces.comparison.draft.price_b);
 
         ui.add_space(8.0);
         ui.heading("Textes et son");
-        changed |= comparison_text_area(ui, "Accroche", &mut self.comparison.draft.hook, 65.0);
-        changed |= comparison_text_area(ui, "Révélation", &mut self.comparison.draft.reveal, 65.0);
-        changed |=
-            comparison_text_area(ui, "Appel à l’action", &mut self.comparison.draft.cta, 65.0);
+        changed |= comparison_text_area(
+            ui,
+            "Accroche",
+            &mut self.workspaces.comparison.draft.hook,
+            65.0,
+        );
+        changed |= comparison_text_area(
+            ui,
+            "Révélation",
+            &mut self.workspaces.comparison.draft.reveal,
+            65.0,
+        );
+        changed |= comparison_text_area(
+            ui,
+            "Appel à l’action",
+            &mut self.workspaces.comparison.draft.cta,
+            65.0,
+        );
         changed |= comparison_text_area(
             ui,
             "Note de voix off",
-            &mut self.comparison.draft.voice_over_note,
+            &mut self.workspaces.comparison.draft.voice_over_note,
             55.0,
         );
         changed |= comparison_text_area(
             ui,
             "Note musique",
-            &mut self.comparison.draft.music_note,
+            &mut self.workspaces.comparison.draft.music_note,
             55.0,
         );
-        let audio_path_before = self.comparison.draft.audio.local_path.clone();
-        let intro_path_before = self.comparison.draft.intro_motion.local_path.clone();
+        let audio_path_before = self.workspaces.comparison.draft.audio.local_path.clone();
+        let intro_path_before = self
+            .workspaces
+            .comparison
+            .draft
+            .intro_motion
+            .local_path
+            .clone();
         let audio_changed = {
-            let audio = &mut self.comparison.draft.audio;
+            let audio = &mut self.workspaces.comparison.draft.audio;
             comparison_audio_editor(
                 ui,
                 "Audio optionnel",
@@ -2251,7 +2487,7 @@ impl TrackContentApp {
             )
         };
         let intro_changed = {
-            let intro = &mut self.comparison.draft.intro_motion;
+            let intro = &mut self.workspaces.comparison.draft.intro_motion;
             comparison_audio_editor(
                 ui,
                 "Intro motion optionnelle",
@@ -2266,49 +2502,71 @@ impl TrackContentApp {
                 &mut intro.notes,
             )
         };
-        if audio_path_before != self.comparison.draft.audio.local_path {
-            self.comparison.draft.audio.duration_seconds = None;
-            self.comparison.draft.audio.sha256.clear();
-            self.comparison.draft.audio.file_size_bytes = None;
-            self.comparison.draft.audio.container_format = None;
-            self.comparison.draft.audio.audio_codecs.clear();
-            self.comparison
+        if audio_path_before != self.workspaces.comparison.draft.audio.local_path {
+            self.workspaces.comparison.draft.audio.duration_seconds = None;
+            self.workspaces.comparison.draft.audio.sha256.clear();
+            self.workspaces.comparison.draft.audio.file_size_bytes = None;
+            self.workspaces.comparison.draft.audio.container_format = None;
+            self.workspaces.comparison.draft.audio.audio_codecs.clear();
+            self.workspaces
+                .comparison
                 .draft
                 .audio
                 .extra
                 .remove("desktopMediaProbe");
         }
-        if intro_path_before != self.comparison.draft.intro_motion.local_path {
-            self.comparison.draft.intro_motion.duration_seconds = None;
-            self.comparison.draft.intro_motion.width = None;
-            self.comparison.draft.intro_motion.height = None;
-            self.comparison.draft.intro_motion.frame_rate = None;
-            self.comparison.draft.intro_motion.sha256.clear();
-            self.comparison.draft.intro_motion.file_size_bytes = None;
-            self.comparison.draft.intro_motion.container_format = None;
-            self.comparison.draft.intro_motion.video_codec = None;
-            self.comparison
+        if intro_path_before != self.workspaces.comparison.draft.intro_motion.local_path {
+            self.workspaces
+                .comparison
+                .draft
+                .intro_motion
+                .duration_seconds = None;
+            self.workspaces.comparison.draft.intro_motion.width = None;
+            self.workspaces.comparison.draft.intro_motion.height = None;
+            self.workspaces.comparison.draft.intro_motion.frame_rate = None;
+            self.workspaces.comparison.draft.intro_motion.sha256.clear();
+            self.workspaces
+                .comparison
+                .draft
+                .intro_motion
+                .file_size_bytes = None;
+            self.workspaces
+                .comparison
+                .draft
+                .intro_motion
+                .container_format = None;
+            self.workspaces.comparison.draft.intro_motion.video_codec = None;
+            self.workspaces
+                .comparison
                 .draft
                 .intro_motion
                 .extra
                 .remove("desktopMediaProbe");
         }
         changed |= audio_changed || intro_changed;
-        if let Some(details) = self.comparison.draft.audio.extra.get("desktopMediaProbe") {
+        if let Some(details) = self
+            .workspaces
+            .comparison
+            .draft
+            .audio
+            .extra
+            .get("desktopMediaProbe")
+        {
             ui.small(format!(
                 "Mesure FFprobe audio : {}",
                 comparison_probe_summary(details)
             ));
         }
-        if let Some(bytes) = self.comparison.draft.audio.file_size_bytes {
+        if let Some(bytes) = self.workspaces.comparison.draft.audio.file_size_bytes {
             ui.small(format!(
                 "SHA-256 audio {} · {:.2} Mio",
-                &self.comparison.draft.audio.sha256
-                    [..self.comparison.draft.audio.sha256.len().min(12)],
+                &self.workspaces.comparison.draft.audio.sha256
+                    [..self.workspaces.comparison.draft.audio.sha256.len().min(12)],
                 bytes as f64 / 1_048_576.0
             ));
         }
         if let Some(details) = self
+            .workspaces
             .comparison
             .draft
             .intro_motion
@@ -2320,11 +2578,23 @@ impl TrackContentApp {
                 comparison_probe_summary(details)
             ));
         }
-        if let Some(bytes) = self.comparison.draft.intro_motion.file_size_bytes {
+        if let Some(bytes) = self
+            .workspaces
+            .comparison
+            .draft
+            .intro_motion
+            .file_size_bytes
+        {
             ui.small(format!(
                 "SHA-256 intro {} · {:.2} Mio",
-                &self.comparison.draft.intro_motion.sha256
-                    [..self.comparison.draft.intro_motion.sha256.len().min(12)],
+                &self.workspaces.comparison.draft.intro_motion.sha256[..self
+                    .workspaces
+                    .comparison
+                    .draft
+                    .intro_motion
+                    .sha256
+                    .len()
+                    .min(12)],
                 bytes as f64 / 1_048_576.0
             ));
         }
@@ -2347,8 +2617,8 @@ impl TrackContentApp {
                     &["mp4", "mov", "m4v", "mkv", "webm", "avi"],
                 );
             }
-            let can_import = self.comparison_tasks.import_running.is_none()
-                && self.comparison_tasks.probe_running.is_none()
+            let can_import = self.workspaces.comparison_tasks.import_running.is_none()
+                && self.workspaces.comparison_tasks.probe_running.is_none()
                 && active_matches;
             if ui
                 .add_enabled(
@@ -2380,31 +2650,32 @@ impl TrackContentApp {
         if let Some(path) = selected_audio {
             match std::fs::metadata(&path) {
                 Ok(metadata) if metadata.is_file() => {
-                    self.comparison.draft.audio.local_path = path.display().to_string();
-                    self.comparison.draft.audio.file_name = path
+                    self.workspaces.comparison.draft.audio.local_path = path.display().to_string();
+                    self.workspaces.comparison.draft.audio.file_name = path
                         .file_name()
                         .and_then(|name| name.to_str())
                         .unwrap_or_default()
                         .to_owned();
-                    self.comparison.draft.audio.duration_seconds = None;
-                    self.comparison.draft.audio.sha256.clear();
-                    self.comparison.draft.audio.file_size_bytes = None;
-                    self.comparison.draft.audio.container_format = None;
-                    self.comparison.draft.audio.audio_codecs.clear();
-                    self.comparison
+                    self.workspaces.comparison.draft.audio.duration_seconds = None;
+                    self.workspaces.comparison.draft.audio.sha256.clear();
+                    self.workspaces.comparison.draft.audio.file_size_bytes = None;
+                    self.workspaces.comparison.draft.audio.container_format = None;
+                    self.workspaces.comparison.draft.audio.audio_codecs.clear();
+                    self.workspaces
+                        .comparison
                         .draft
                         .audio
                         .extra
                         .remove("desktopMediaProbe");
-                    self.comparison.draft.audio.enabled = true;
+                    self.workspaces.comparison.draft.audio.enabled = true;
                     changed = true;
                 }
                 Ok(_) => {
-                    self.comparison.error =
+                    self.workspaces.comparison.error =
                         Some("Le chemin audio choisi n’est pas un fichier.".to_owned())
                 }
                 Err(error) => {
-                    self.comparison.error = Some(format!(
+                    self.workspaces.comparison.error = Some(format!(
                         "Impossible de lire le fichier audio choisi : {error}"
                     ))
                 }
@@ -2413,34 +2684,48 @@ impl TrackContentApp {
         if let Some(path) = selected_intro {
             match std::fs::metadata(&path) {
                 Ok(metadata) if metadata.is_file() => {
-                    self.comparison.draft.intro_motion.local_path = path.display().to_string();
-                    self.comparison.draft.intro_motion.file_name = path
+                    self.workspaces.comparison.draft.intro_motion.local_path =
+                        path.display().to_string();
+                    self.workspaces.comparison.draft.intro_motion.file_name = path
                         .file_name()
                         .and_then(|name| name.to_str())
                         .unwrap_or_default()
                         .to_owned();
-                    self.comparison.draft.intro_motion.duration_seconds = None;
-                    self.comparison.draft.intro_motion.width = None;
-                    self.comparison.draft.intro_motion.height = None;
-                    self.comparison.draft.intro_motion.frame_rate = None;
-                    self.comparison.draft.intro_motion.sha256.clear();
-                    self.comparison.draft.intro_motion.file_size_bytes = None;
-                    self.comparison.draft.intro_motion.container_format = None;
-                    self.comparison.draft.intro_motion.video_codec = None;
-                    self.comparison
+                    self.workspaces
+                        .comparison
+                        .draft
+                        .intro_motion
+                        .duration_seconds = None;
+                    self.workspaces.comparison.draft.intro_motion.width = None;
+                    self.workspaces.comparison.draft.intro_motion.height = None;
+                    self.workspaces.comparison.draft.intro_motion.frame_rate = None;
+                    self.workspaces.comparison.draft.intro_motion.sha256.clear();
+                    self.workspaces
+                        .comparison
+                        .draft
+                        .intro_motion
+                        .file_size_bytes = None;
+                    self.workspaces
+                        .comparison
+                        .draft
+                        .intro_motion
+                        .container_format = None;
+                    self.workspaces.comparison.draft.intro_motion.video_codec = None;
+                    self.workspaces
+                        .comparison
                         .draft
                         .intro_motion
                         .extra
                         .remove("desktopMediaProbe");
-                    self.comparison.draft.intro_motion.enabled = true;
+                    self.workspaces.comparison.draft.intro_motion.enabled = true;
                     changed = true;
                 }
                 Ok(_) => {
-                    self.comparison.error =
+                    self.workspaces.comparison.error =
                         Some("Le chemin d’intro motion choisi n’est pas un fichier.".to_owned())
                 }
                 Err(error) => {
-                    self.comparison.error = Some(format!(
+                    self.workspaces.comparison.error = Some(format!(
                         "Impossible de lire l’intro motion choisie : {error}"
                     ))
                 }
@@ -2454,8 +2739,8 @@ impl TrackContentApp {
         let mut inspect_audio = false;
         let mut inspect_intro = false;
         ui.horizontal_wrapped(|ui| {
-            let can_probe = self.comparison_tasks.probe_running.is_none()
-                && self.comparison_tasks.import_running.is_none();
+            let can_probe = self.workspaces.comparison_tasks.probe_running.is_none()
+                && self.workspaces.comparison_tasks.import_running.is_none();
             inspect_audio = ui
                 .add_enabled(can_probe, egui::Button::new("Mesurer l’audio avec FFprobe"))
                 .clicked();
@@ -2466,24 +2751,31 @@ impl TrackContentApp {
         if inspect_audio {
             self.start_comparison_probe(
                 ComparisonProbeTarget::Audio,
-                self.comparison.draft.audio.local_path.clone(),
+                self.workspaces.comparison.draft.audio.local_path.clone(),
             );
         } else if inspect_intro {
             self.start_comparison_probe(
                 ComparisonProbeTarget::Intro,
-                self.comparison.draft.intro_motion.local_path.clone(),
+                self.workspaces
+                    .comparison
+                    .draft
+                    .intro_motion
+                    .local_path
+                    .clone(),
             );
         }
         let audio_preview_ready = active_matches
-            && self.comparison.draft.audio.sha256.len() == 64
+            && self.workspaces.comparison.draft.audio.sha256.len() == 64
             && self
+                .workspaces
                 .comparison
                 .draft
                 .audio
                 .sha256
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit())
-            && local_desktop_artifact_path(&self.comparison.draft.audio.local_path).is_ok();
+            && local_desktop_artifact_path(&self.workspaces.comparison.draft.audio.local_path)
+                .is_ok();
         if ui
             .add_enabled(
                 audio_preview_ready,
@@ -2496,11 +2788,16 @@ impl TrackContentApp {
         for (label, path) in [
             (
                 "Ouvrir l’audio",
-                self.comparison.draft.audio.local_path.clone(),
+                self.workspaces.comparison.draft.audio.local_path.clone(),
             ),
             (
                 "Ouvrir l’intro motion",
-                self.comparison.draft.intro_motion.local_path.clone(),
+                self.workspaces
+                    .comparison
+                    .draft
+                    .intro_motion
+                    .local_path
+                    .clone(),
             ),
         ] {
             if !path.trim().is_empty() && ui.small_button(label).clicked() {
@@ -2508,20 +2805,21 @@ impl TrackContentApp {
             }
         }
         if changed {
-            self.comparison.draft.updated_at = crate::media::now_iso8601();
-            self.comparison.draft.plan_status = "brouillon".to_owned();
-            self.comparison.dirty = true;
-            self.comparison.preview = None;
+            self.workspaces.comparison.draft.updated_at = crate::media::now_iso8601();
+            self.workspaces.comparison.draft.plan_status = "brouillon".to_owned();
+            self.workspaces.comparison.dirty = true;
+            self.workspaces.comparison.preview = None;
         }
-        if let Some((_, target, source, _, _, _)) = &self.comparison_tasks.import_running {
+        if let Some((_, target, source, _, _, _)) = &self.workspaces.comparison_tasks.import_running
+        {
             ui.group(|ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!("Import Desktop · {} · {}", target.label(), source.file_name().and_then(|name| name.to_str()).unwrap_or("média")));
                     if ui.button("Annuler l’import").clicked() {
-                        if let Some(cancelled) = &self.comparison_tasks.import_cancel { cancelled.store(true, Ordering::Relaxed); }
+                        if let Some(cancelled) = &self.workspaces.comparison_tasks.import_cancel { cancelled.store(true, Ordering::Relaxed); }
                     }
                 });
-                if let Some((copied, total)) = self.comparison_tasks.import_progress {
+                if let Some((copied, total)) = self.workspaces.comparison_tasks.import_progress {
                     if total > 0 {
                         let fraction = (copied as f32 / total as f32).clamp(0.0, 1.0);
                         ui.add(egui::ProgressBar::new(fraction).show_percentage().text(format!("{:.2}/{:.2} Mio · copie et SHA-256",
@@ -2531,22 +2829,22 @@ impl TrackContentApp {
                 ui.small("Après la copie, FFprobe vérifie la piste attendue. Une annulation pendant FFprobe est appliquée à sa fin, au plus tard après le contrôle borné.");
             });
         }
-        if let Some((_, target, _, path, _)) = &self.comparison_tasks.probe_running {
+        if let Some((_, target, _, path, _)) = &self.workspaces.comparison_tasks.probe_running {
             ui.group(|ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!("Inspection de {} : FFprobe, puis empreinte complète SHA-256", target.label()));
                     if ui.button("Annuler le calcul d’empreinte").clicked() {
-                        if let Some(cancelled) = &self.comparison_tasks.probe_cancel { cancelled.store(true, Ordering::Relaxed); }
+                        if let Some(cancelled) = &self.workspaces.comparison_tasks.probe_cancel { cancelled.store(true, Ordering::Relaxed); }
                     }
                 });
-                if let Some((read, total)) = self.comparison_tasks.probe_progress {
+                if let Some((read, total)) = self.workspaces.comparison_tasks.probe_progress {
                     if total > 0 {
                         let fraction = (read as f32 / total as f32).clamp(0.0, 1.0);
                         ui.add(egui::ProgressBar::new(fraction).show_percentage().text(format!("{} · {:.2}/{:.2} Mio",
                             path.file_name().and_then(|name| name.to_str()).unwrap_or("média"), read as f64 / 1_048_576.0, total as f64 / 1_048_576.0)));
                     } else { ui.small("Lecture du fichier en cours…"); }
                 }
-                if self.comparison_tasks.probe_cancel.as_ref().is_some_and(|cancelled| cancelled.load(Ordering::Relaxed)) {
+                if self.workspaces.comparison_tasks.probe_cancel.as_ref().is_some_and(|cancelled| cancelled.load(Ordering::Relaxed)) {
                     ui.small("Annulation demandée; FFprobe termine son contrôle borné avant l’arrêt du calcul SHA-256.");
                 }
             });
@@ -2554,7 +2852,7 @@ impl TrackContentApp {
 
         ui.add_space(10.0);
         ui.heading("Précontrôle et plan de timeline");
-        let preflight = self.comparison.draft.preflight();
+        let preflight = self.workspaces.comparison.draft.preflight();
         if preflight.ready {
             ui.colored_label(
                 crate::ui_theme::success(ui),
@@ -2573,9 +2871,10 @@ impl TrackContentApp {
         }
         ui.label(format!(
             "{} segment(s) · {:.3} secondes · mode {}",
-            self.comparison.draft.timeline.len(),
-            self.comparison.draft.target_duration_seconds,
-            self.comparison
+            self.workspaces.comparison.draft.timeline.len(),
+            self.workspaces.comparison.draft.target_duration_seconds,
+            self.workspaces
+                .comparison
                 .draft
                 .timeline_mode
                 .as_deref()
@@ -2587,18 +2886,26 @@ impl TrackContentApp {
         let mut cursor_a = 0.0;
         let mut cursor_b = 0.0;
         let before_outro = self
+            .workspaces
             .comparison
             .draft
             .timeline
             .last()
             .is_some_and(|segment| segment.layout == crate::comparison::Layout::TextOnly)
-            && self.comparison.draft.timeline.len() > 1;
+            && self.workspaces.comparison.draft.timeline.len() > 1;
         let insert_at = if before_outro {
-            self.comparison.draft.timeline.len() - 1
+            self.workspaces.comparison.draft.timeline.len() - 1
         } else {
-            self.comparison.draft.timeline.len()
+            self.workspaces.comparison.draft.timeline.len()
         };
-        for segment in self.comparison.draft.timeline.iter().take(insert_at) {
+        for segment in self
+            .workspaces
+            .comparison
+            .draft
+            .timeline
+            .iter()
+            .take(insert_at)
+        {
             if segment.layout == crate::comparison::Layout::TextOnly {
                 continue;
             }
@@ -2615,6 +2922,7 @@ impl TrackContentApp {
             };
         }
         let remaining_a = self
+            .workspaces
             .comparison
             .draft
             .source_a
@@ -2622,6 +2930,7 @@ impl TrackContentApp {
             .map(|duration| (duration - cursor_a).max(0.0))
             .unwrap_or(0.0);
         let remaining_b = self
+            .workspaces
             .comparison
             .draft
             .source_b
@@ -2651,11 +2960,18 @@ impl TrackContentApp {
             add_segment = ui.add_enabled(add_duration > 0.000001, egui::Button::new("+ Ajouter le prochain plan source")).clicked();
             if add_duration <= 0.000001 { ui.small("Les deux sources sont déjà entièrement couvertes."); }
         });
-        let timeline_count = self.comparison.draft.timeline.len();
+        let timeline_count = self.workspaces.comparison.draft.timeline.len();
         egui::ScrollArea::vertical()
             .max_height(460.0)
             .show(ui, |ui| {
-                for (index, segment) in self.comparison.draft.timeline.iter_mut().enumerate() {
+                for (index, segment) in self
+                    .workspaces
+                    .comparison
+                    .draft
+                    .timeline
+                    .iter_mut()
+                    .enumerate()
+                {
                     ui.group(|ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(&segment.id);
@@ -2729,17 +3045,25 @@ impl TrackContentApp {
             });
         if let Some(segment_id) = remove_segment {
             if let Some(index) = self
+                .workspaces
                 .comparison
                 .draft
                 .timeline
                 .iter()
                 .position(|segment| segment.id == segment_id)
             {
-                if index > 0 && index + 1 < self.comparison.draft.timeline.len() {
-                    let removed = self.comparison.draft.timeline[index].clone();
+                if index > 0 && index + 1 < self.workspaces.comparison.draft.timeline.len() {
+                    let removed = self.workspaces.comparison.draft.timeline[index].clone();
                     let duration = removed.end_seconds - removed.start_seconds;
-                    self.comparison.draft.timeline.remove(index);
-                    for segment in self.comparison.draft.timeline.iter_mut().skip(index) {
+                    self.workspaces.comparison.draft.timeline.remove(index);
+                    for segment in self
+                        .workspaces
+                        .comparison
+                        .draft
+                        .timeline
+                        .iter_mut()
+                        .skip(index)
+                    {
                         segment.start_seconds -= duration;
                         segment.end_seconds -= duration;
                         if segment.layout != crate::comparison::Layout::TextOnly {
@@ -2756,7 +3080,7 @@ impl TrackContentApp {
             }
         }
         if add_segment {
-            let timeline = &mut self.comparison.draft.timeline;
+            let timeline = &mut self.workspaces.comparison.draft.timeline;
             let before_outro = timeline
                 .last()
                 .is_some_and(|segment| segment.layout == crate::comparison::Layout::TextOnly);
@@ -2799,39 +3123,40 @@ impl TrackContentApp {
             }
         }
         if timeline_changed {
-            self.comparison.draft.comparison_template_id = Some("custom".to_owned());
-            self.comparison.draft.timeline_mode = None;
-            self.comparison.draft.target_duration_seconds = self
+            self.workspaces.comparison.draft.comparison_template_id = Some("custom".to_owned());
+            self.workspaces.comparison.draft.timeline_mode = None;
+            self.workspaces.comparison.draft.target_duration_seconds = self
+                .workspaces
                 .comparison
                 .draft
                 .timeline
                 .last()
                 .map(|segment| segment.end_seconds)
                 .unwrap_or(0.0);
-            self.comparison.draft.updated_at = crate::media::now_iso8601();
-            self.comparison.draft.plan_status = "brouillon".to_owned();
-            self.comparison.dirty = true;
+            self.workspaces.comparison.draft.updated_at = crate::media::now_iso8601();
+            self.workspaces.comparison.draft.plan_status = "brouillon".to_owned();
+            self.workspaces.comparison.dirty = true;
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Copier le manifeste JSON").clicked() {
-                let manifest = self
-                    .comparison
-                    .draft
-                    .manifest(&self.comparison.loaded_project_id, &project_title);
+                let manifest = self.workspaces.comparison.draft.manifest(
+                    &self.workspaces.comparison.loaded_project_id,
+                    &project_title,
+                );
                 ui.ctx()
                     .copy_text(serde_json::to_string_pretty(&manifest).unwrap_or_default());
             }
             if ui.button("Copier le plan Markdown").clicked() {
                 ui.ctx()
-                    .copy_text(self.comparison.draft.markdown(&project_title));
+                    .copy_text(self.workspaces.comparison.draft.markdown(&project_title));
             }
         });
 
         ui.add_space(10.0);
         ui.heading("Résultats récupérables");
         let comparison_artifacts = project_tool_artifacts(
-            &self.comparison.artifacts,
-            &self.comparison.loaded_project_id,
+            &self.workspaces.comparison.artifacts,
+            &self.workspaces.comparison.loaded_project_id,
             "comparison",
         );
         if comparison_artifacts.is_empty() {
@@ -2844,10 +3169,11 @@ impl TrackContentApp {
             }
         }
         let operations: Vec<_> = self
+            .shell
             .operations
             .iter()
             .filter(|operation| {
-                operation.project_id == self.comparison.loaded_project_id
+                operation.project_id == self.workspaces.comparison.loaded_project_id
                     && operation.tool_id == "comparison"
             })
             .cloned()

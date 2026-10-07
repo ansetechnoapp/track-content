@@ -12,7 +12,6 @@ test("une vidéo de session temporaire peut être analysée sans brouillon CapCu
   };
 
   const result = await requestSpeechAnalysis({
-    serverUrl: "http://127.0.0.1:8789",
     sessionId: "analysis session/1",
     sensitivity: "normal",
     keepAmbiguous: false,
@@ -21,7 +20,7 @@ test("une vidéo de session temporaire peut être analysée sans brouillon CapCu
   }, fetcher);
 
   assert.equal(result, response);
-  assert.equal(request.url, "http://127.0.0.1:8789/api/capcut/control/analysis-sessions/analysis%20session%2F1/analyze");
+  assert.equal(request.url, "/api/capcut/control/analysis-sessions/analysis%20session%2F1/analyze");
   assert.equal(request.init.method, "POST");
   assert.equal(request.init.headers["Content-Type"], "application/json");
   assert.deepEqual(JSON.parse(request.init.body), { sensitivity: "normal", keepAmbiguous: false, mergeShortGaps: true });
@@ -48,7 +47,6 @@ test("une analyse CapCut exige le média source et conserve les assistants", asy
     return new Response(null, { status: 200 });
   };
   const options = {
-    serverUrl: "http://127.0.0.1:8789",
     draftId: "draft-1",
     sensitivity: "normal",
     keepAmbiguous: false,
@@ -60,7 +58,7 @@ test("une analyse CapCut exige le média source et conserve les assistants", asy
   assert.equal(request, undefined);
 
   await requestSpeechAnalysis({ ...options, sourceMediaId: "media-1" }, fetcher);
-  assert.equal(request.url, "http://127.0.0.1:8789/api/speech/analyze");
+  assert.equal(request.url, "/api/speech/analyze");
   assert.equal(request.init.method, "POST");
   assert.equal(request.init.body.get("draftId"), "draft-1");
   assert.equal(request.init.body.get("sourceMediaId"), "media-1");
@@ -94,7 +92,7 @@ test("la migration radicale conserve la preuve et ne supprime que les espaces sp
 });
 
 test("v2 exposes local CapCut discovery, preflight and separated modules", async () => {
-  const [page, speechPage, component, capturesPage, voicePage, sidebar, studioShell, captureComponent, voicePanel, server, service, comparisonService, decisions, adapter] = await Promise.all([
+  const [page, speechPage, component, capturesPage, voicePage, sidebar, studioShell, toolWorkspace, captureComponent, voicePanel, server, service, comparisonService, decisions, adapter] = await Promise.all([
     readFile(new URL("../app/v2/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/v2/speech/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/capcut-speech-studio.tsx", import.meta.url), "utf8"),
@@ -102,6 +100,7 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
     readFile(new URL("../app/v2/voice/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/v2-sidebar.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-tool-workspace.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/video-capture.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
@@ -114,13 +113,14 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.match(speechPage, /redirectLegacy\("tools"/);
   assert.match(capturesPage, /redirectLegacy\("tools"/);
   assert.match(voicePage, /redirectLegacy\("tools"/);
-  assert.match(studioShell, /CapCutSpeechStudio/);
-  assert.match(studioShell, /linkedCapcutDraftId|explicitStudioTitle/);
+  assert.match(toolWorkspace, /CapCutSpeechStudio/);
+  assert.match(toolWorkspace, /linkedCapcutDraftId|explicitStudioTitle/);
   assert.match(studioShell, /capcutProject\.name !== targetTitle/);
-  assert.match(studioShell, /pendingStudioProjectsRef/);
-  assert.match(studioShell, /VideoCapture/);
-  assert.match(studioShell, /VoicePolishPanel/);
-  assert.match(component, /api\/capcut\/control\/projects/);
+  assert.match(studioShell, /linkCapcutDraftAtomically/);
+  assert.match(toolWorkspace, /VideoCapture/);
+  assert.match(toolWorkspace, /VoicePolishPanel/);
+  assert.match(component, /CAPCUT_API_ROOT = "\/api\/capcut"/);
+  assert.match(component, /\$\{CAPCUT_API_ROOT\}\/control\/projects/);
   assert.match(component, /Source et résultat CapCut/);
   assert.match(component, /RÉSULTAT DU PROJET ACTIF/);
   assert.match(component, /TRAITÉ PAR PAROLES/);
@@ -175,7 +175,8 @@ test("v2 exposes local CapCut discovery, preflight and separated modules", async
   assert.match(voicePanel, /voice-polish/);
   assert.match(voicePanel, /Voix générée/);
   assert.match(voicePanel, /Ma voix/);
-  assert.match(voicePanel, /api\/speech\/tts/);
+  assert.match(voicePanel, /SPEECH_API_ROOT = "\/api\/speech"/);
+  assert.match(voicePanel, /\$\{SPEECH_API_ROOT\}\/tts/);
   assert.match(voicePanel, /voix féminine/);
   assert.match(voicePanel, /Texte de la narration/);
   assert.match(voicePanel, /Détection automatique/);

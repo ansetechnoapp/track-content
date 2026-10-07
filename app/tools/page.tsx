@@ -33,10 +33,10 @@ function toolsReturnPath(searchParams: SearchParams): string {
 
 export default async function ToolsPage({ searchParams }: { searchParams?: Promise<SearchParams> }) {
   const resolvedSearchParams = searchParams ? await searchParams : {};
-  await requireChatGPTUser(toolsReturnPath(resolvedSearchParams));
+  const user = await requireChatGPTUser(toolsReturnPath(resolvedSearchParams));
   return (
     <Suspense fallback={<ToolsLoading />}>
-      <UnifiedStudioShell workspace="tools" />
+      <UnifiedStudioShell workspace="tools" authenticatedOwnerKey={user.userId} />
     </Suspense>
   );
 }

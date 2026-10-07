@@ -3,13 +3,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { constants as fsConstants } from "node:fs";
-import { access, lstat, mkdir, readFile, realpath, rename, rm, stat, statfs } from "node:fs/promises";
+import { access, copyFile, lstat, mkdir, readFile, realpath, stat, statfs } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import ffmpegStatic from "ffmpeg-static";
-import { resolveRemotionBrowserOptions } from "./remotion-runtime.mjs";
-import { Readable } from "node:stream";
+import { resolveDesktopDataRoot, resolveRuntime } from "./hyperframes-native-runner.mjs";
+import { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile } from "./hyperframes-render-service.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const MAX_REQUEST_BYTES = 1024 * 1024;
@@ -19,11 +18,9 @@ const TEMPLATE_IDS = new Set(["clean-captions", "karaoke-highlight", "hook-impac
 const COLOR = /^#[0-9a-f]{6}$/i;
 
 function appDataRoot() {
-  const configured = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR;
-  if (configured) return path.resolve(configured);
-  const localAppData = process.env.LOCALAPPDATA;
-  if (!localAppData) throw new Error("LOCALAPPDATA ou TRACK_CONTENT_DESKTOP_DATA_DIR est requis pour le moteur natif.");
-  return path.join(path.resolve(localAppData), "TrackContent", "Desktop");
+  const result = resolveDesktopDataRoot();
+  if (!result.ready) throw new Error(result.reason || "Le profil Desktop partagé est introuvable.");
+  return result.path;
 }
 
 function strictKeys(value, allowed, label) {
@@ -121,40 +118,36 @@ async function checkDirectoryChain(dataRoot, segments, { create = false } = {}) 
 }
 
 async function rendererCapabilities(dataRoot) {
-  const packageJson = JSON.parse(await readFile(path.join(PROJECT_ROOT, "package.json"), "utf8"));
-  const requiredPackages = ["@remotion/bundler", "@remotion/renderer", "remotion"];
-  const versions = {};
-  for (const name of requiredPackages) {
-    const expected = packageJson.dependencies?.[name];
-    const installedPath = path.join(PROJECT_ROOT, "node_modules", ...name.split("/"), "package.json");
-    const installed = JSON.parse(await readFile(installedPath, "utf8"));
-    if (!expected || installed.version !== expected) throw new Error(`${name} doit être ${expected || "déclaré"}; version trouvée : ${installed.version || "inconnue"}.`);
-    versions[name] = installed.version;
+  const runtime = resolveRuntime();
+  const manifest = JSON.parse(await readFile(runtime.enginePackage, "utf8"));
+  if (manifest.version !== "0.8.41") throw new Error("HyperFrames Desktop 0.8.41 requis; version détectée : " + (manifest.version || "inconnue") + ".");
+  await Promise.all([
+    runtime.engineEntry, runtime.browser, runtime.ffmpeg,
+    path.join(PROJECT_ROOT, "app", "domain", "dynamic-text-hyperframes", "component.ts"),
+  ].map((file) => access(file)));
+  const browserCheck = spawnSync(runtime.browser, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 15_000, maxBuffer: 1024 * 1024 });
+  if (browserCheck.error || browserCheck.status !== 0 || !/(?:Chrome|Chromium)/iu.test((browserCheck.stdout || "") + (browserCheck.stderr || ""))) {
+    throw new Error("Chrome Headless Shell HyperFrames absent ou incompatible : " + (browserCheck.error?.message || (browserCheck.stderr || "").slice(0, 400)));
   }
-  const compositionSource = await readFile(path.join(PROJECT_ROOT, "remotion", "Root.tsx"), "utf8");
-  if (!/id=["']DynamicText["']/.test(compositionSource) || !/component=\{DynamicTextComposition\}/.test(compositionSource)) {
-    throw new Error("La composition Remotion DynamicText est absente de remotion/Root.tsx.");
-  }
-  const ffmpeg = ffmpegStatic || "ffmpeg";
+  const ffmpeg = runtime.ffmpeg;
   const ffmpegCheck = spawnSync(ffmpeg, ["-version"], { encoding: "utf8", windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 });
-  if (ffmpegCheck.error || ffmpegCheck.status !== 0) throw new Error(`FFmpeg est absent ou incompatible : ${ffmpegCheck.error?.message || (ffmpegCheck.stderr || "").slice(0, 400)}`);
-  const browserOptions = resolveRemotionBrowserOptions();
-  if (browserOptions.browserExecutable) {
-    await access(browserOptions.browserExecutable).catch(() => {
-      throw new Error(`Chromium headless embarqué introuvable : ${browserOptions.browserExecutable}`);
-    });
+  if (ffmpegCheck.error || ffmpegCheck.status !== 0) throw new Error("FFmpeg HyperFrames absent ou incompatible : " + (ffmpegCheck.error?.message || (ffmpegCheck.stderr || "").slice(0, 400)));
+  const encoderCheck = spawnSync(ffmpeg, ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true, timeout: 20_000, maxBuffer: 2 * 1024 * 1024 });
+  if (encoderCheck.error || encoderCheck.status !== 0 || !/\blibopenh264\b/u.test((encoderCheck.stdout || "") + (encoderCheck.stderr || ""))) {
+    throw new Error("FFmpeg HyperFrames doit exposer l’encodeur logiciel libopenh264.");
   }
   const free = await statfs(dataRoot);
   return {
     node: process.versions.node,
-    packages: versions,
+    packages: { hyperframes: manifest.version },
     ffmpeg: String(ffmpegCheck.stdout || ffmpegCheck.stderr || "").split(/\r?\n/, 1)[0].trim(),
-    ...(browserOptions.browserExecutable ? { browserExecutable: browserOptions.browserExecutable } : {}),
+    browserExecutable: runtime.browser,
+    ffmpegPath: runtime.ffmpeg,
+    engineEntry: runtime.engineEntry,
     dataRoot,
     availableSpaceBytes: Number(free.bavail) * Number(free.bsize),
   };
 }
-
 export function outputEstimate(quality, durationSeconds) {
   const bitsPerSecond = quality === "preview" ? 4_000_000 : 10_000_000;
   const encodedMiB = (bitsPerSecond * durationSeconds / 8 / (1024 * 1024)) * 1.3;
@@ -205,33 +198,41 @@ async function sha256File(filePath) {
 
 async function render(request, preflight, dataRoot) {
   process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = dataRoot;
-  const { renderDynamicTextRequest, getMotionRenderPath, getMotionRenderMetadataPath } = await import("./remotion-render-service.mjs");
+  const [{ buildDynamicTextHyperFramesComponent }, { dynamicTextDuration }, { getDynamicTextTemplate }] = await Promise.all([
+    import("../app/domain/dynamic-text-hyperframes/component.ts"),
+    import("../app/domain/dynamic-text-hyperframes/timing.ts"),
+    import("../app/domain/dynamic-text.ts"),
+  ]);
+  const template = getDynamicTextTemplate(request.draft.templateId);
+  const compositionHtml = buildDynamicTextHyperFramesComponent({
+    draft: request.draft, template, width: 1080, height: 1920, fps: 30,
+    stylesheetHref: "vendor/tailwind.css", gsapHref: "vendor/gsap.min.js",
+  });
   const renderStartedAt = new Date().toISOString();
   const projectHash = createHash("sha256").update(request.project_id).digest("hex").slice(0, 24);
   const resultParent = await checkDirectoryChain(dataRoot, ["artifacts", "dynamic-text", projectHash], { create: true });
   if (path.dirname(preflight.outputDir) !== resultParent) throw new Error("Le dossier de rendu a changé depuis le précontrôle.");
+  const queued = await createHyperFramesCompositionRender({
+    projectId: request.project_id, ownerId: "desktop-dynamic-text", quality: request.quality,
+    compositionHtml, compositionId: "dynamic-text", outputName: "dynamic-text",
+    durationSeconds: dynamicTextDuration(request.draft, 30), width: 1080, height: 1920,
+    outputWidth: request.quality === "preview" ? 540 : 1080,
+    outputHeight: request.quality === "preview" ? 960 : 1920, fps: 30,
+  });
+  const deadline = Date.now() + 30 * 60 * 1000;
+  let render = queued;
+  while (render.status === "queued" || render.status === "running") {
+    if (Date.now() >= deadline) throw new Error("Le rendu HyperFrames Texte dynamique a dépassé le délai de 30 minutes.");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    render = await getHyperFramesRender(queued.jobId, "desktop-dynamic-text");
+    if (!render) throw new Error("Le service HyperFrames a perdu l’identifiant du rendu Texte dynamique.");
+  }
+  if (render.status !== "completed" || !render.output) throw new Error(render.error || "Le rendu HyperFrames Texte dynamique n’a pas abouti.");
+  const source = await getHyperFramesRenderFile(queued.jobId, "mp4", "desktop-dynamic-text");
+  if (!source) throw new Error("Le MP4 HyperFrames terminé est absent du registre des rendus.");
   await mkdir(preflight.outputDir, { recursive: false });
-  const requestId = `dynamic-text-${randomUUID()}`;
-  const body = {
-    projectId: request.project_id,
-    quality: request.quality,
-    draft: request.draft,
-    template: request.template,
-  };
-  const input = Readable.from([Buffer.from(JSON.stringify(body), "utf8")]);
-  input.url = "/api/dynamic-text/render";
-  input.method = "POST";
-  input.headers = { "x-track-request-id": requestId };
-  const result = await renderDynamicTextRequest(input);
-  if (result.status !== 200) throw new Error(result.body?.error || `Le moteur Remotion a répondu ${result.status}.`);
-  const renderId = result.body.renderId;
-  const sourcePath = getMotionRenderPath(renderId);
-  const metadataPath = getMotionRenderMetadataPath(renderId);
-  const sourceInfo = await stat(sourcePath);
-  if (!sourceInfo.isFile() || sourceInfo.size < 1) throw new Error("Le fichier MP4 du moteur est absent ou vide.");
-  const outputPath = path.join(preflight.outputDir, result.body.fileName);
-  await rename(sourcePath, outputPath);
-  await rm(metadataPath, { force: true });
+  const outputPath = path.join(preflight.outputDir, source.fileName);
+  await copyFile(source.filePath, outputPath);
   const outputInfo = await stat(outputPath);
   const sha256 = await sha256File(outputPath);
   const completedAt = new Date().toISOString();
@@ -241,22 +242,21 @@ async function render(request, preflight, dataRoot) {
     requestId: request.request_id,
     projectId: request.project_id,
     quality: request.quality,
-    renderId,
-    fileName: result.body.fileName,
+    renderId: queued.jobId,
+    fileName: source.fileName,
     outputPath,
     sizeBytes: outputInfo.size,
     sha256,
-    width: result.body.width,
-    height: result.body.height,
-    durationSeconds: result.body.durationSeconds,
-    rendererRequestId: result.body.requestId,
+    width: request.quality === "preview" ? 540 : 1080,
+    height: request.quality === "preview" ? 960 : 1920,
+    durationSeconds: dynamicTextDuration(request.draft, 30),
+    rendererRequestId: queued.jobId,
     renderStartedAt,
     completedAt,
     outputDirectory: preflight.outputDir,
     estimatedDisk: preflight.disk,
   };
 }
-
 export async function runCli(argv = process.argv.slice(2)) {
   const preflightOnly = argv[0] === "--preflight-only";
   const offset = preflightOnly ? 1 : 0;

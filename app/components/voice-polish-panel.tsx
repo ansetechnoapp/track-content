@@ -1,7 +1,8 @@
 "use client";
 
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { createToolRun } from "../domain/tools-workspace";
 import { readableErrorMessage } from "../domain/errors";
 import { AUDIO_PIPELINE_STATE_LABELS } from "../domain/audacity-pipeline";
 import { useAudioPipelineStatusQuery, useCreateToolsArtifactMutation } from "../store/api";
@@ -110,7 +111,8 @@ type VoicePolishPanelProps = {
   onOpenAudioCockpit?: () => void;
 };
 
-const SPEECH_SERVER = "http://127.0.0.1:8789";
+const SPEECH_API_ROOT = "/api/speech";
+const CAPCUT_API_ROOT = "/api/capcut";
 const MAX_INPUT_BYTES = 100 * 1024 * 1024;
 const MAX_TTS_CHARACTERS = 20000;
 const LOCAL_HEALTH_TIMEOUT_MS = 8000;
@@ -153,6 +155,8 @@ function formatTtsSetting(value: number, unit: string) {
 }
 
 export default function VoicePolishPanel({ embedded = false, studioProjectId = "", studioProjectTitle = "", linkedCapcutDraftId = "", onReplaceCapcutDraft, onOpenAudioCockpit }: VoicePolishPanelProps = {}) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const [createToolsArtifact] = useCreateToolsArtifactMutation();
   const [flow, setFlow] = useState<VoiceFlow>("choose");
@@ -191,7 +195,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
 
   useEffect(() => {
     let cancelled = false;
-    fetchLocalHealth<{ ready?: boolean }>(`${SPEECH_SERVER}/api/speech/voice-polish/health`)
+    fetchLocalHealth<{ ready?: boolean }>(`${SPEECH_API_ROOT}/voice-polish/health`)
       .then(({ ok, payload }) => { if (!cancelled) setVoiceServerState(ok && payload?.ready ? "ready" : "offline"); })
       .catch(() => { if (!cancelled) setVoiceServerState("offline"); });
     return () => { cancelled = true; };
@@ -199,7 +203,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
 
   useEffect(() => {
     let cancelled = false;
-    fetchLocalHealth<{ ready?: boolean; supportsFullTextAudit?: boolean; supportsWordTiming?: boolean }>(`${SPEECH_SERVER}/api/speech/tts/health`)
+    fetchLocalHealth<{ ready?: boolean; supportsFullTextAudit?: boolean; supportsWordTiming?: boolean }>(`${SPEECH_API_ROOT}/tts/health`)
       .then(({ ok, payload }) => { if (!cancelled) setTtsEngineState(ok && payload?.ready ? payload.supportsFullTextAudit && payload.supportsWordTiming ? "ready" : "outdated" : "offline"); })
       .catch(() => { if (!cancelled) setTtsEngineState("offline"); });
     return () => { cancelled = true; };
@@ -209,7 +213,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
     if (inputUrl?.startsWith("blob:")) URL.revokeObjectURL(inputUrl);
   }, [inputUrl]);
 
-  const outputUrl = result ? `${SPEECH_SERVER}${result.audioUrl}` : null;
+  const outputUrl = result?.audioUrl || null;
   // Le serveur normalise \r\n en \n avant ses audits ; le client doit compter et
   // hacher exactement la même chaîne ou l’audit complet rejette les quatre profils.
   const ttsCharacterCount = [...ttsText.replace(/\r\n/g, "\n")].length;
@@ -299,7 +303,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
     setCapcutSyncResult(null);
     setCapcutSyncStatus("idle");
     setCapcutSyncMessage(null);
-    const operation = createToolRun(
+    const operation = createScopedToolRun(
       "voice",
       { projectId: studioProjectId, draftId: linkedCapcutDraftId },
       [`${file.name}:${file.size}:${file.lastModified}`],
@@ -314,7 +318,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
       formData.set("hum", source === "recorded" ? hum : "off");
       formData.set("declip", String(declip));
       if (source === "generated" && polishedSource?.jobId) formData.set("ttsJobId", polishedSource.jobId);
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/voice-polish`, { method: "POST", body: formData });
+      const response = await fetch(`${SPEECH_API_ROOT}/voice-polish`, { method: "POST", body: formData });
       const payload = await response.json().catch(() => null) as Partial<VoiceResult> & { error?: string } | null;
       if (!response.ok || !payload?.jobId || !payload.audioUrl || !payload.reportUrl || !payload.report) throw new Error(payload?.error || "Le traitement vocal a échoué.");
       setResult(payload as VoiceResult);
@@ -354,7 +358,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(`${SPEECH_SERVER}/api/speech/tts`, {
+      const response = await fetch(`${SPEECH_API_ROOT}/tts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, voice: ttsVoice, language: ttsLanguage, settings }),
@@ -433,7 +437,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
   }
 
   function ttsEntryAudioUrl(entry: TtsBatchEntry): string {
-    return entry.result ? `${SPEECH_SERVER}${entry.result.audioUrl}` : "";
+    return entry.result?.audioUrl || "";
   }
 
   function isStaleEntry(entry: TtsBatchEntry): boolean {
@@ -464,7 +468,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
   async function downloadBatchSubtitles(entry: TtsBatchEntry) {
     if (!entry.result) return;
     try {
-      await downloadAudioFile(`${SPEECH_SERVER}${entry.result.subtitleUrl}`, profiledSubtitleName(entry));
+      await downloadAudioFile(entry.result.subtitleUrl, profiledSubtitleName(entry));
       setTtsMessage(`Les sous-titres mot par mot de « ${entry.profileLabel} » ont été exportés.`);
     } catch (reason) {
       setTtsStatus("error");
@@ -552,7 +556,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
   async function downloadPolishedSubtitles() {
     if (!result?.subtitleUrl) return;
     try {
-      await downloadAudioFile(`${SPEECH_SERVER}${result.subtitleUrl}`, result.subtitleDownloadName || "narration-mot-par-mot.srt");
+      await downloadAudioFile(result.subtitleUrl, result.subtitleDownloadName || "narration-mot-par-mot.srt");
       setMessage("Les sous-titres mot par mot ont été exportés.");
     } catch (reason) {
       setStatus("error");
@@ -570,11 +574,11 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
     setCapcutSyncMessage(null);
     try {
       const body = JSON.stringify({ title: studioProjectTitle, voiceJobId: result.jobId, offsetSeconds: capcutOffsetSeconds, audioDurationSeconds: result.sync?.audioDurationSeconds || 0, ...(capcutOperationId ? { operationId: capcutOperationId } : {}) });
-      const preflightResponse = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(linkedCapcutDraftId)}/voice-sync/preflight`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+      const preflightResponse = await fetch(`${CAPCUT_API_ROOT}/control/projects/${encodeURIComponent(linkedCapcutDraftId)}/voice-sync/preflight`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
       const preflight = await preflightResponse.json().catch(() => null) as { operationId?: string; error?: string } | null;
       if (!preflightResponse.ok || !preflight?.operationId) throw new Error(preflight?.error || "La préparation CapCut a échoué.");
       setCapcutOperationId(preflight.operationId);
-      const applyResponse = await fetch(`${SPEECH_SERVER}/api/capcut/control/projects/${encodeURIComponent(linkedCapcutDraftId)}/voice-sync/apply`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: studioProjectTitle, voiceJobId: result.jobId, offsetSeconds: capcutOffsetSeconds, audioDurationSeconds: result.sync?.audioDurationSeconds || 0, operationId: preflight.operationId }) });
+      const applyResponse = await fetch(`${CAPCUT_API_ROOT}/control/projects/${encodeURIComponent(linkedCapcutDraftId)}/voice-sync/apply`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: studioProjectTitle, voiceJobId: result.jobId, offsetSeconds: capcutOffsetSeconds, audioDurationSeconds: result.sync?.audioDurationSeconds || 0, operationId: preflight.operationId }) });
       const applied = await applyResponse.json().catch(() => null) as { result?: { draftId?: string; projectPath?: string; audit?: { ok?: boolean; timelineCount?: number; textSegmentCount?: number } }; error?: string } | null;
       if (!applyResponse.ok || !applied?.result?.draftId || !applied.result.projectPath || applied.result.audit?.ok !== true) throw new Error(applied?.error || "L’audit CapCut n’a pas validé la copie créée.");
       setCapcutSyncResult({ draftId: applied.result.draftId, projectPath: applied.result.projectPath, timelineCount: applied.result.audit.timelineCount || 0, textSegmentCount: applied.result.audit.textSegmentCount || 0 });
@@ -632,7 +636,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
     setTtsBatches((previous) => [...entries, ...previous]);
     const failures: string[] = [];
     await Promise.all(entries.map(async (entry) => {
-      const operation = createToolRun(
+      const operation = createScopedToolRun(
         "voice",
         { projectId: studioProjectId, draftId: linkedCapcutDraftId },
         [textFingerprint],
@@ -789,7 +793,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
 
       <div className="ccs-voice-result" aria-live="polite">
         <div className="ccs-voice-result-heading"><div><span className="ccs-card-kicker">AVANT / APRÈS</span><h3>{result ? "Résultat à contrôler" : "Nettoyage avant rendu final"}</h3></div><span>{result?.report.hum?.applied && result.report.hum.applied !== "off" ? `hum ${result.report.hum.applied} Hz` : "local"}</span></div>
-            {result && inputUrl && outputUrl ? <div className="ccs-voice-players"><label htmlFor="ccs-voice-source-preview"><span>Source</span><audio id="ccs-voice-source-preview" controls src={inputUrl}><track kind="captions" srcLang="fr" label="Pas de sous-titres audio" src="data:text/vtt,WEBVTT%0A" />Ton navigateur ne peut pas lire cet audio.</audio></label><label htmlFor="ccs-voice-result-preview"><span>Voix traitée</span><audio id="ccs-voice-result-preview" controls src={outputUrl}><track kind="captions" srcLang="fr" label={result.subtitleUrl ? "Sous-titres mot par mot" : "Pas de sous-titres audio"} src={result.subtitleUrl ? `${SPEECH_SERVER}${result.subtitleUrl}` : "data:text/vtt,WEBVTT%0A"} />Ton navigateur ne peut pas lire cet audio.</audio></label><button className="ccs-voice-download" type="button" onClick={() => void downloadPolishedAudio()} disabled={downloadingAudio}>{downloadingAudio ? "Export en cours…" : "Télécharger la voix propre"}<span>↓</span></button>{result.subtitleUrl ? <button className="ccs-voice-download" type="button" onClick={() => void downloadPolishedSubtitles()} disabled={downloadingAudio}>Télécharger les sous-titres <span>↓</span></button> : null}</div> : <div className="ccs-voice-empty"><strong>Étape de nettoyage à faire · Écoute obligatoire</strong><p>{file ? "Lance le nettoyage puis compare la source et la version propre avant de l’ajouter au rendu final." : "Sélectionne une voix pour lancer le nettoyage local avant le rendu final."}</p></div>}
+            {result && inputUrl && outputUrl ? <div className="ccs-voice-players"><label htmlFor="ccs-voice-source-preview"><span>Source</span><audio id="ccs-voice-source-preview" controls src={inputUrl}><track kind="captions" srcLang="fr" label="Pas de sous-titres audio" src="data:text/vtt,WEBVTT%0A" />Ton navigateur ne peut pas lire cet audio.</audio></label><label htmlFor="ccs-voice-result-preview"><span>Voix traitée</span><audio id="ccs-voice-result-preview" controls src={outputUrl}><track kind="captions" srcLang="fr" label={result.subtitleUrl ? "Sous-titres mot par mot" : "Pas de sous-titres audio"} src={result.subtitleUrl || "data:text/vtt,WEBVTT%0A"} />Ton navigateur ne peut pas lire cet audio.</audio></label><button className="ccs-voice-download" type="button" onClick={() => void downloadPolishedAudio()} disabled={downloadingAudio}>{downloadingAudio ? "Export en cours…" : "Télécharger la voix propre"}<span>↓</span></button>{result.subtitleUrl ? <button className="ccs-voice-download" type="button" onClick={() => void downloadPolishedSubtitles()} disabled={downloadingAudio}>Télécharger les sous-titres <span>↓</span></button> : null}</div> : <div className="ccs-voice-empty"><strong>Étape de nettoyage à faire · Écoute obligatoire</strong><p>{file ? "Lance le nettoyage puis compare la source et la version propre avant de l’ajouter au rendu final." : "Sélectionne une voix pour lancer le nettoyage local avant le rendu final."}</p></div>}
         {result ? <div className="ccs-voice-report"><div><strong>{formatDb(result.report.analysis?.before?.meanVolumeDb)}</strong><small>niveau moyen avant</small></div><div><strong>{formatDb(result.report.analysis?.after?.meanVolumeDb)}</strong><small>niveau moyen après</small></div><div><strong>{result.report.hum?.applied === "off" ? "—" : `${result.report.hum?.applied} Hz`}</strong><small>ronflette traitée</small></div></div> : null}
         {result?.report.notes?.length ? <p className="ccs-voice-note">{result.report.notes[0]}</p> : null}
         {result?.report.coverage?.deReverb ? <p className="ccs-voice-note muted">Limite actuelle : la dés-réverbération avancée n’est pas activée dans ce profil.</p> : null}
@@ -938,7 +942,7 @@ function ProfileResultCard({ entry, busy, stale, downloadingAudio, loadingGenera
     <small className="ccs-profile-card-settings">Vitesse {formatTtsSetting(settings.rate, "%")} · hauteur {formatTtsSetting(settings.pitch, "Hz")} · volume {formatTtsSetting(settings.volume, "%")} · graves {formatTtsSetting(settings.bass, "dB")} · présence {formatTtsSetting(settings.presence, "dB")} · brillance {formatTtsSetting(settings.brilliance, "dB")}</small>
     {stale ? <small className="ccs-profile-card-stale">Version générée avec un texte ou une voix antérieurs ; elle reste écoutable et téléchargeable, mais « Nettoyer cette version » rechargera l’audio d’origine, pas le texte affiché.</small> : null}
     {entry.status === "ready" && entry.result ? <>
-      <audio controls preload="metadata" src={`${SPEECH_SERVER}${entry.result.audioUrl}`} onTimeUpdate={onSyncWord} onPlay={onPlayAudio} onPause={onStopAudio} onEnded={onEndedAudio} ref={onRegisterAudio}><track kind="captions" srcLang={entry.result.language} label={`Sous-titres mot par mot · ${entry.profileLabel}`} src={`${SPEECH_SERVER}${entry.result.subtitleUrl}`} />Ton navigateur ne peut pas lire cet audio.</audio>
+      <audio controls preload="metadata" src={entry.result.audioUrl} onTimeUpdate={onSyncWord} onPlay={onPlayAudio} onPause={onStopAudio} onEnded={onEndedAudio} ref={onRegisterAudio}><track kind="captions" srcLang={entry.result.language} label={`Sous-titres mot par mot · ${entry.profileLabel}`} src={entry.result.subtitleUrl} />Ton navigateur ne peut pas lire cet audio.</audio>
       <small className="ccs-profile-card-voice">{entry.result.languageLabel} · {entry.result.voiceLabel} · {entry.result.languageSource === "auto" ? `détection ${entry.result.languageConfidence}` : "langue choisie manuellement"}</small>
       <div className="ccs-profile-card-word" aria-live="polite">{wordIndex >= 0 ? entry.result.wordCues[wordIndex]?.text : " "}</div>
       <div className="ccs-tts-text-audit"><span className="sr-only">TEXTE INTÉGRAL CONTRÔLÉ</span><strong>✓ {entry.result.textAudit.characterCount.toLocaleString("fr-FR")} caractères · {entry.result.textAudit.wordCount.toLocaleString("fr-FR")} mots · {entry.result.wordTimingAudit.cueCount.toLocaleString("fr-FR")} mots horodatés · {formatAudioDuration(entry.result.audioAudit.durationSeconds)} · {formatAudioSize(entry.result.audioAudit.byteCount)}</strong></div>

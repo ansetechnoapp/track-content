@@ -4,6 +4,8 @@ import { after, test } from "node:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { parseToolArtifactListResponse, parseToolArtifactResponse } from "../app/domain/tools-workspace.ts";
+import { TOOL_IDS } from "../app/domain/tool-catalog.ts";
 
 const artifactRoot = await mkdtemp(path.join(os.tmpdir(), "track-content-artifacts-"));
 const originalRoot = process.env.TRACK_TOOLS_ARTIFACT_ROOT;
@@ -25,6 +27,14 @@ function request(method, pathname, body) {
   return stream;
 }
 
+function rawRequest(method, pathname, body) {
+  const stream = Readable.from([Buffer.from(body, "utf8")]);
+  stream.method = method;
+  stream.url = pathname;
+  stream.headers = { "x-track-internal": "tools-v1", "x-track-owner": "artifact-catalog-test" };
+  return stream;
+}
+
 function response() {
   return {
     status: 0,
@@ -35,22 +45,31 @@ function response() {
   };
 }
 
-test("artifact API accepts all 18 native tool module IDs", async () => {
-  const toolIds = [
+test("artifact API accepts every web tool origin while the native catalog remains a separate 18-module inventory", async () => {
+  const nativeToolIds = [
     "speech", "captures", "voice", "audio", "capcut", "reuse", "comparison", "motion",
     "dynamic-text", "quiz-video", "frame-animation", "visual-variation", "compilation",
     "hyperframes", "vectorize", "scripts", "dossiers", "media",
   ];
-  assert.equal(new Set(toolIds).size, 18, "the API parity list must contain 18 unique modules");
+  assert.equal(new Set(nativeToolIds).size, 18, "the native catalog must contain 18 unique modules");
   const nativeCatalog = await readFile(new URL("../native/track-content-desktop/src/tool_catalog.rs", import.meta.url), "utf8");
   const catalogIds = [...nativeCatalog.matchAll(/module!\(\s*"([^"]+)"/g)].map((match) => match[1]);
   assert.equal(catalogIds.length, 18, "the native catalog must expose 18 modules through module! invocations");
-  assert.deepEqual(new Set(toolIds), new Set(catalogIds), "artifact persistence and the native catalog must cover the same modules");
+  assert.deepEqual(new Set(nativeToolIds), new Set(catalogIds), "the declared native inventory must match its Rust catalog");
 
   const domainSource = await readFile(new URL("../app/domain/tools-workspace.ts", import.meta.url), "utf8");
-  const domainToolIdBlock = domainSource.match(/export type ToolId =([\s\S]*?);/)?.[1] || "";
-  const domainIds = [...domainToolIdBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(new Set(toolIds), new Set(domainIds), "the shared web domain must type every registered result module");
+  assert.match(domainSource, /\(TOOL_IDS as readonly string\[\]\)\.includes/);
+  const webToolIds = [...TOOL_IDS];
+  assert.equal(new Set(webToolIds).size, 19, "the shared web catalog must contain 19 unique tool origins");
+  assert.deepEqual(new Set(webToolIds.filter((toolId) => toolId !== "motion-hyperframes")), new Set(nativeToolIds));
+  const artifactService = await readFile(new URL("../tools/tool-artifact-service.mjs", import.meta.url), "utf8");
+  const serviceIdsBlock = artifactService.match(/const TOOL_IDS = new Set\(\[([^\]]+)\]\)/)?.[1] || "";
+  const serviceIds = [...serviceIdsBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(new Set(webToolIds), new Set(serviceIds), "service allowlist and typed web catalog must stay aligned");
+
+  const sessionSource = await readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8");
+  assert.match(sessionSource, /export type StudioTool = ToolId/);
+  assert.match(sessionSource, /new Set<StudioTool>\(TOOL_IDS\)/);
 
   for (const [fileName, declaration] of [
     ["tools-result-center.tsx", "ARTIFACT_LABELS"],
@@ -60,10 +79,10 @@ test("artifact API accepts all 18 native tool module IDs", async () => {
     const block = source.match(new RegExp(`const ${declaration}:[\\s\\S]*?= \\{([\\s\\S]*?)\\n\\};`))?.[1] || "";
     const labelIds = [...block.matchAll(/^\s*(?:"([^"]+)"|([a-z][a-z-]*))\s*:/gm)]
       .map((match) => match[1] || match[2]);
-    assert.deepEqual(new Set(toolIds), new Set(labelIds), `${fileName} must label every registered result module`);
+    assert.deepEqual(new Set(webToolIds), new Set(labelIds), `${fileName} must label every registered result module`);
   }
 
-  for (const [index, toolId] of toolIds.entries()) {
+  for (const [index, toolId] of webToolIds.entries()) {
     const res = response();
     const handled = await handleToolArtifacts(request("POST", "/api/tools/artifacts?projectId=parity-check", {
       artifactId: `catalog-${index}`,
@@ -81,7 +100,7 @@ test("artifact API accepts all 18 native tool module IDs", async () => {
   const list = response();
   await handleToolArtifacts(request("GET", "/api/tools/artifacts?projectId=parity-check"), list);
   assert.equal(list.status, 200);
-  assert.deepEqual(new Set(JSON.parse(list.body).artifacts.map((artifact) => artifact.toolId)), new Set(toolIds));
+  assert.deepEqual(new Set(JSON.parse(list.body).artifacts.map((artifact) => artifact.toolId)), new Set(webToolIds));
 });
 
 test("artifact API continues to reject unknown tool module IDs", async () => {
@@ -97,6 +116,36 @@ test("artifact API continues to reject unknown tool module IDs", async () => {
   assert.equal(handled, true);
   assert.equal(res.status, 422);
   assert.match(JSON.parse(res.body).error, /Outil d’origine invalide/);
+});
+
+test("artifact API returns a client error for invalid JSON", async () => {
+  const res = response();
+  const handled = await handleToolArtifacts(rawRequest("POST", "/api/tools/artifacts?projectId=invalid-json", "{"), res);
+  assert.equal(handled, true);
+  assert.equal(res.status, 400);
+  assert.match(JSON.parse(res.body).error, /JSON valide/);
+});
+
+test("artifact service responses satisfy the client runtime contract", async () => {
+  const created = response();
+  await handleToolArtifacts(request("POST", "/api/tools/artifacts?projectId=response-contract", {
+    artifactId: "response-contract-item",
+    toolId: "voice",
+    kind: "json",
+    name: "résultat.json",
+    mimeType: "application/json",
+    data: { values: [1, "ok", null] },
+    metadata: { nested: { source: "local" } },
+  }), created);
+  assert.equal(created.status, 201);
+  assert.equal(parseToolArtifactResponse(JSON.parse(created.body)).downloadUrl, "/api/tools/artifacts/response-contract-item?projectId=response-contract");
+
+  const listed = response();
+  await handleToolArtifacts(request("GET", "/api/tools/artifacts?projectId=response-contract"), listed);
+  assert.deepEqual(
+    parseToolArtifactListResponse(JSON.parse(listed.body)).map((artifact) => artifact.artifactId),
+    ["response-contract-item"],
+  );
 });
 
 test("voice review decisions share one validated and serialized approval event", async () => {

@@ -5,12 +5,13 @@ import { auditCapcutExportPlan, buildCapcutCaptionSrt, buildCapcutExportPlan, bu
 import { appendCapcutCaptionTrackData } from "../tools/capcut-caption-conversion-service.mjs";
 
 test("the CapCut reuse tool is wired through the local service and RTK Query", async () => {
-  const [service, server, api, component, shell, session] = await Promise.all([
+  const [service, server, api, component, shellModules, configuration, session] = await Promise.all([
     readFile(new URL("../tools/capcut-export-service.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/components/capcut-reuse-studio.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-shell-modules.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8"),
   ]);
 
@@ -30,10 +31,9 @@ test("the CapCut reuse tool is wired through the local service and RTK Query", a
   assert.match(component, /Ajouter la piste de textes standards/);
   assert.match(component, /useConvertCapcutCaptionsMutation/);
   assert.match(component, /Aucun nouveau projet CapCut/);
-  assert.match(shell, /CapCutReuseStudio/);
-  assert.match(shell, /Convertir les légendes CapCut/);
-  assert.match(shell, /rawTool === "export" \? "reuse"/);
-  assert.match(session, /\| "reuse"/);
+  assert.match(shellModules, /CapCutReuseStudio/);
+  assert.match(configuration, /Convertir les légendes CapCut/);
+  assert.match(session, /export type StudioTool = ToolId/);
   assert.match(session, /requestedTool === "export" \? "reuse"/);
 });
 

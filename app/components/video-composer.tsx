@@ -48,7 +48,7 @@ export default function VideoComposer() {
       formData.set("video", file);
       formData.set("duration", duration);
       formData.set("hook", hook);
-      const response = await fetch("http://127.0.0.1:8788/api/video/render", { method: "POST", body: formData });
+      const response = await fetch("/api/video/render", { method: "POST", body: formData });
       if (!response.ok) {
         const payload = await response.json().catch(() => null) as { error?: string } | null;
         throw new Error(payload?.error || "Le rendu vidéo a échoué.");

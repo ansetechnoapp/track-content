@@ -23,7 +23,6 @@ travailler les paramètre de la voix
 
 background trouvé sur YouTube
 
-Template pour les quiz avec remotion
 
 flou au niveau des videos assemblé A/B
 

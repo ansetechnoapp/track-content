@@ -7,6 +7,7 @@ import type { AtlasProjectState } from "../store/atlas-slice";
 import type { MotionProjectSnapshot } from "../store/motion-slice";
 import type { DynamicTextProjectSnapshot } from "../store/dynamic-text-slice";
 import type { QuizVideoProjectSnapshot } from "../store/quiz-slice";
+import { toolsStorageOwner, TOOLS_STATE_STORAGE_PREFIX } from "../store/tools-slice.ts";
 
 export type LocalPersistenceRetryState = {
   theme: "light" | "dark";
@@ -16,6 +17,8 @@ export type LocalPersistenceRetryState = {
   frameAnimationTemplates: FrameAnimationTemplate[];
   compilationTemplates: CompilationTemplate[];
   preferencesByKey: Record<string, LocalPersistenceRecord>;
+  ownerKey: string;
+  ownerGeneration: number;
   assets: MediaAsset[];
   runs: ToolRun[];
   quizVideoByProjectId: Record<string, QuizVideoProjectSnapshot>;
@@ -31,7 +34,7 @@ export const LOCAL_PERSISTENCE_KEYS = {
   capcutTemplates: "track-content-capcut-transition-templates",
   frameAnimationTemplates: "track-content-frame-animation-templates-v1",
   compilationTemplates: "track-content-compilation-templates-v1",
-  tools: "track-content:tools-state:v1",
+  tools: TOOLS_STATE_STORAGE_PREFIX,
   quizVideo: "track-content:quiz-video:v1",
   motion: "track-content:motion-studio:v2",
   dynamicText: "track-content:dynamic-text:v1",
@@ -46,9 +49,9 @@ export type LocalPersistenceRetry =
   | { kind: "template-write"; library: "frameAnimationTemplates"; values: FrameAnimationTemplate[] }
   | { kind: "template-write"; library: "compilationTemplates"; values: CompilationTemplate[] }
   | { kind: "preferences-read" }
-  | { kind: "tools-snapshot-write" }
-  | { kind: "tools-snapshot-remove" }
-  | { kind: "tools-read" }
+  | { kind: "tools-snapshot-write"; ownerKey: string; ownerGeneration: number }
+  | { kind: "tools-snapshot-remove"; ownerKey: string; ownerGeneration: number }
+  | { kind: "tools-read"; ownerKey: string }
   | { kind: "quiz-video-write"; projectId: string; snapshot: QuizVideoProjectSnapshot }
   | { kind: "quiz-video-read" | "quiz-video-remove"; projectId: string }
   | { kind: "motion-write"; projectId: string; snapshot: MotionProjectSnapshot }
@@ -94,6 +97,13 @@ export function getLocalPersistenceRetryAction(
 ): LocalPersistenceRetry | null {
   if (record.status !== "failed") return null;
 
+  const toolsOwnerKey = toolsStorageOwner(key);
+  if (toolsOwnerKey && toolsOwnerKey === state.ownerKey) {
+    if (record.operation === "write") return { kind: "tools-snapshot-write", ownerKey: toolsOwnerKey, ownerGeneration: state.ownerGeneration };
+    if (record.operation === "read") return { kind: "tools-read", ownerKey: toolsOwnerKey };
+    if (record.operation === "remove") return { kind: "tools-snapshot-remove", ownerKey: toolsOwnerKey, ownerGeneration: state.ownerGeneration };
+  }
+
   if (record.operation === "write") {
     if (key === LOCAL_PERSISTENCE_KEYS.theme) return { kind: "theme-write", value: state.theme };
     if (key === LOCAL_PERSISTENCE_KEYS.niches) return { kind: "production-library-write", library: "niches", values: state.customProductionNiches };
@@ -101,7 +111,6 @@ export function getLocalPersistenceRetryAction(
     if (key === LOCAL_PERSISTENCE_KEYS.capcutTemplates) return { kind: "template-write", library: "capcutTemplates", values: state.capcutTemplates };
     if (key === LOCAL_PERSISTENCE_KEYS.frameAnimationTemplates) return { kind: "template-write", library: "frameAnimationTemplates", values: state.frameAnimationTemplates };
     if (key === LOCAL_PERSISTENCE_KEYS.compilationTemplates) return { kind: "template-write", library: "compilationTemplates", values: state.compilationTemplates };
-    if (key === LOCAL_PERSISTENCE_KEYS.tools) return { kind: "tools-snapshot-write" };
     const quizVideoProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.quizVideo);
     if (quizVideoProjectId !== null) {
       const snapshot = state.quizVideoByProjectId[projectStateKey(quizVideoProjectId)];
@@ -126,7 +135,6 @@ export function getLocalPersistenceRetryAction(
 
   if (record.operation === "read") {
     if (key === LOCAL_PERSISTENCE_KEYS.theme) return { kind: "theme-read" };
-    if (key === LOCAL_PERSISTENCE_KEYS.tools) return { kind: "tools-read" };
     if (preferencesReadIsSafe(key, state)) return { kind: "preferences-read" };
     const quizVideoProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.quizVideo);
     if (quizVideoProjectId !== null) return { kind: "quiz-video-read", projectId: quizVideoProjectId };
@@ -139,7 +147,6 @@ export function getLocalPersistenceRetryAction(
   }
 
   if (record.operation === "remove") {
-    if (key === LOCAL_PERSISTENCE_KEYS.tools) return { kind: "tools-snapshot-remove" };
     const quizVideoProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.quizVideo);
     if (quizVideoProjectId !== null) return { kind: "quiz-video-remove", projectId: quizVideoProjectId };
     const motionProjectId = projectIdFromKey(key, LOCAL_PERSISTENCE_KEYS.motion);

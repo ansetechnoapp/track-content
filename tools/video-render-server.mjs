@@ -16,7 +16,7 @@ import { handleToolArtifacts } from "./tool-artifact-service.mjs";
 import { handleAgentScripts } from "./agent-script-runner.mjs";
 import { runLocalCommand } from "./local-process.mjs";
 import { applyLocalCors, isAllowedOrigin, localCorsHeaders } from "./local-security.mjs";
-import { handleMotionRender, logMotionRenderRejection, motionRequestId } from "./remotion-render-service.mjs";
+import { handleMotionMedia } from "./motion-media-service.mjs";
 import { withResourceLease } from "./resource-scheduler.mjs";
 import { readVideoMultipart } from "./stream-multipart-video.mjs";
 
@@ -179,20 +179,6 @@ function createRequestSignal(request, response) {
   return controller.signal;
 }
 
-async function withVideoRenderLease(request, response, callback) {
-  try {
-    return await withResourceLease(VIDEO_RENDER_RESOURCES, callback, { signal: createRequestSignal(request, response) });
-  } catch (error) {
-    if (response.headersSent) {
-      response.destroy();
-      return true;
-    }
-    response.writeHead(error?.code === "ABORT_ERR" ? 499 : 503, { "Content-Type": "application/json; charset=utf-8", ...localCorsHeaders(request.headers, "POST, OPTIONS") });
-    response.end(JSON.stringify({ error: error instanceof Error ? error.message : "Rendu vidéo en attente des ressources locales." }));
-    return true;
-  }
-}
-
 async function serveLocalComparisonSource(request, response) {
   const url = new URL(request.url || "/", "http://127.0.0.1");
   if (url.pathname !== "/api/video/local-source") return false;
@@ -291,54 +277,7 @@ const server = createServer(async (request, response) => {
     response.end(Buffer.from(await result.arrayBuffer()));
     return;
   }
-  // Motion has its own hardened renderer and media/file routes. Keep its
-  // render work inside the same one-job guard as the legacy video endpoint.
-      if (pathname === "/api/motion/render") {
-        if (activeJobs >= 1) {
-          const requestId = motionRequestId(request);
-          await logMotionRenderRejection({ requestId, reason: "video-render-job-active" });
-      response.writeHead(429, { "Content-Type": "application/json; charset=utf-8", "X-Track-Request-Id": requestId, ...localCorsHeaders(request.headers, "POST, OPTIONS") });
-      response.end(JSON.stringify({ error: "Un autre rendu vidéo est déjà en cours. Réessayez après sa fin.", requestId }));
-      return;
-    }
-    activeJobs += 1;
-    try {
-      if (await withVideoRenderLease(request, response, () => handleMotionRender(request, response))) return;
-    } finally {
-          activeJobs -= 1;
-        }
-      }
-      if (pathname === "/api/dynamic-text/render") {
-        if (activeJobs >= 1) {
-          const requestId = motionRequestId(request);
-          await logMotionRenderRejection({ requestId, reason: "video-render-job-active" });
-          response.writeHead(429, { "Content-Type": "application/json; charset=utf-8", "X-Track-Request-Id": requestId, ...localCorsHeaders(request.headers, "POST, OPTIONS") });
-          response.end(JSON.stringify({ error: "Un autre rendu vidéo est déjà en cours. Réessayez après sa fin.", requestId }));
-          return;
-        }
-        activeJobs += 1;
-        try {
-          if (await withVideoRenderLease(request, response, () => handleMotionRender(request, response))) return;
-        } finally {
-          activeJobs -= 1;
-        }
-      }
-      if (pathname === "/api/quiz-video/render") {
-        if (activeJobs >= 1) {
-          const requestId = motionRequestId(request);
-          await logMotionRenderRejection({ requestId, reason: "video-render-job-active" });
-          response.writeHead(429, { "Content-Type": "application/json; charset=utf-8", "X-Track-Request-Id": requestId, ...localCorsHeaders(request.headers, "POST, OPTIONS") });
-          response.end(JSON.stringify({ error: "Un autre rendu vidéo est déjà en cours. Réessayez après sa fin.", requestId }));
-          return;
-        }
-        activeJobs += 1;
-        try {
-          if (await withVideoRenderLease(request, response, () => handleMotionRender(request, response))) return;
-        } finally {
-          activeJobs -= 1;
-        }
-      }
-  if (pathname.startsWith("/api/motion/") && await withVideoRenderLease(request, response, () => handleMotionRender(request, response))) return;
+  if (pathname.startsWith("/api/motion/media") && await handleMotionMedia(request, response)) return;
   if (request.method !== "POST" || !["/api/video/render", "/api/video/contact-sheet"].includes(pathname)) {
     response.writeHead(404, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ error: "Route vidéo introuvable." }));

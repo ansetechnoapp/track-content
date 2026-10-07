@@ -24,25 +24,31 @@ test("legacy environment URLs redirect into the unified studio", async () => {
 });
 
 test("tools have a dedicated authenticated dashboard and shell", async () => {
-  const [page, shell, legacy] = await Promise.all([
+  const [page, shell, configuration, dashboard, navigation, legacy, lifecycle] = await Promise.all([
     readFile(new URL("../app/tools/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-tools-dashboard.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-shell-navigation.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/studio/legacy-redirect.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/features/studio/use-studio-route-lifecycle.ts", import.meta.url), "utf8"),
   ]);
   assert.match(page, /requireChatGPTUser\(toolsReturnPath\(resolvedSearchParams\)\)/);
-  assert.match(page, /UnifiedStudioShell workspace="tools"/);
+  assert.match(page, /UnifiedStudioShell workspace="tools" authenticatedOwnerKey=\{user\.userId\}/);
   assert.match(shell, /renderToolsDashboard/);
-  assert.match(shell, /ESPACE OUTILS/);
+  assert.match(shell, /<StudioToolsDashboard/);
+  assert.match(dashboard, /ESPACE OUTILS/);
   for (const label of ["Paroles et transcription", "Capture vidéo source", "Nettoyage voix off", "Transitions CapCut", "Convertir les légendes CapCut", "Assembler Vidéo A + Vidéo B", "Motion"]) {
-    assert.match(shell, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.match(configuration, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   assert.match(shell, /routeReady/);
   assert.match(shell, /aria-busy="true"/);
   assert.match(shell, /mobileMenuToggleRef/);
-  assert.match(shell, /toolsHref\(initialRoute, true\)/);
-  assert.match(shell, /requestedTool === "analyse-cto"/);
-  assert.match(shell, /aria-label=\{\(usable \? "Ouvrir " : "Configurer "\) \+ item\.label\}/);
-  assert.match(shell, /Local · sans projet/);
+  assert.match(lifecycle, /toolsHref\(initialRoute, true\)/);
+  assert.match(lifecycle, /requestedTool === "analyse-cto"/);
+  assert.match(dashboard, /aria-label=\{\(usable \? "Ouvrir " : "Configurer "\) \+ item\.label\}/);
+  assert.match(navigation, /StudioMobileNavigation/);
+  assert.match(configuration, /Local · sans projet/);
   assert.match(legacy, /environment === "tools" \? toolsHref\(route\)/);
 });
 
@@ -77,66 +83,82 @@ test("the production guide page is retired from the studio", async () => {
 });
 
 test("the unified shell owns every environment and keeps the existing tools mounted", async () => {
-  const source = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const [source, modules, workspace] = await Promise.all([
+    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-shell-modules.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-tool-workspace.tsx", import.meta.url), "utf8"),
+  ]);
   for (const marker of ["IdeaDraftsInbox", "ContentThoughtTreeV3", "ContentProductionStudio", "DolaOperationsDeck", "MotionStudio", "ContentAtlasV4", "CapCutSpeechStudio", "VideoCapture", "VoicePolishPanel", "CapCutControlRoom"]) {
-    assert.match(source, new RegExp(marker));
+    assert.match(`${source}\n${modules}\n${workspace}`, new RegExp(marker));
   }
   assert.match(source, /history\[replace \? "replaceState" : "pushState"\]/);
   assert.match(source, /features\/studio\/studio-session/);
   assert.match(source, /mountedEnvironments/);
   assert.match(source, /studio-tool-environments/);
-  assert.match(source, /key=\{activeProjectId\}/);
+  assert.match(source, /<StudioToolWorkspace/);
 });
 
 test("studio navigation fallback is scoped to the current browser tab", async () => {
   const session = await readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8");
   const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const lifecycle = await readFile(new URL("../app/features/studio/use-studio-route-lifecycle.ts", import.meta.url), "utf8");
   assert.match(session, /window\.sessionStorage\.getItem/);
   assert.match(session, /window\.sessionStorage\.setItem/);
   assert.doesNotMatch(session, /window\.localStorage\.(?:getItem|setItem|removeItem)/);
   assert.match(shell, /sessionBootstrapReadyRef/);
-  assert.match(shell, /!hydrated \|\| !sessionBootstrapReadyRef\.current/);
+  assert.match(lifecycle, /!workspaceHydrated \|\|\s*!sessionBootstrapReadyRef\.current/);
 });
 
 test("legacy redirects preserve CapCut identity and project-scoped tool isolation", async () => {
-  const legacy = await readFile(new URL("../app/studio/legacy-redirect.ts", import.meta.url), "utf8");
-  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const [legacy, shell, workspace, lifecycle] = await Promise.all([
+    readFile(new URL("../app/studio/legacy-redirect.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-tool-workspace.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/features/studio/use-studio-route-lifecycle.ts", import.meta.url), "utf8"),
+  ]);
   assert.match(legacy, /source\.capcutDraftId/);
   assert.match(legacy, /source\.capcutMediaId/);
   for (const scope of ["captures", "voice", "comparison", "motion", "atlas"]) {
-    assert.match(shell, new RegExp(`${scope}[^\\n]*activeProjectId`));
+    assert.match(`${workspace}\n${shell}`, new RegExp(`${scope}[^\\n]*activeProjectId`));
   }
   assert.match(shell, /requestedProjectMissing/);
   assert.match(shell, /Aucun autre projet ne sera ouvert automatiquement/);
   assert.match(shell, /workspace !== "tools" && Boolean\(route\.projectId\) && !activeProject/);
   assert.match(shell, /staleToolsProject = workspace === "tools" && Boolean\(route\.projectId\) && !toolsProject/);
-  assert.match(shell, /nextCapcutDraftId = staleToolsProject/);
-  assert.match(shell, /canonicalToolsDraftId/);
-  assert.match(shell, /workspace === "tools"\s*\? canonicalToolsDraftId/);
-  assert.match(shell, /nextCapcutMediaId = staleToolsProject \? ""/);
+  assert.match(lifecycle, /nextCapcutDraftId = staleToolsProject/);
+  assert.match(lifecycle, /canonicalToolsDraftId/);
+  assert.match(lifecycle, /workspace === "tools"\s*\? canonicalToolsDraftId/);
+  assert.match(lifecycle, /nextCapcutMediaId = staleToolsProject \? ""/);
 });
 
 test("the draft inbox is registered before the angle environment", async () => {
-  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const [shell, configuration] = await Promise.all([
+    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8"),
+  ]);
   const session = await readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8");
-  const inboxIndex = shell.indexOf('key: "inbox"');
-  const ideaIndex = shell.indexOf('key: "idea"');
+  const inboxIndex = configuration.indexOf('key: "inbox"');
+  const ideaIndex = configuration.indexOf('key: "idea"');
   assert.ok(inboxIndex >= 0 && inboxIndex < ideaIndex);
   assert.match(session, /draftId/);
   assert.match(shell, /surface="inbox"/);
 });
 
 test("the unified shell keeps one compact project context and no duplicate journey header", async () => {
-  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const [shell, configuration, header] = await Promise.all([
+    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/studio-shell-header.tsx", import.meta.url), "utf8"),
+  ]);
   const sync = await readFile(new URL("../app/components/production-sync-status.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(shell, /studio-journey/);
   assert.doesNotMatch(shell, /studio-project-card/);
   assert.doesNotMatch(shell, /Les outils du studio/);
-  assert.match(shell, /ProductionSyncStatus compact inline/);
-  assert.match(shell, /PROGRESSION DU PROJET/);
+  assert.match(header, /ProductionSyncStatus compact inline/);
+  assert.match(configuration, /PROGRESSION DU PROJET/);
   assert.match(shell, /activeProject\?\.stages\.filter/);
-  assert.match(shell, /Médias locaux · projet actif/);
-  assert.match(shell, /Médias traités localement/);
+  assert.match(configuration, /Médias locaux · projet actif/);
+  assert.match(configuration, /Médias traités localement/);
   assert.match(sync, /inline\?: boolean/);
   assert.match(sync, /Données D1 synchronisées/);
 });
@@ -191,12 +213,16 @@ test("the project manager fills the viewport and lays projects out responsively"
 });
 
 test("the global project selector exposes enriched accessible project switching", async () => {
-  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const [shell, unifiedShell] = await Promise.all([
+    readFile(new URL("../app/components/studio-shell-header.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
+  ]);
   const selector = await readFile(new URL("../app/components/studio-project-selector.tsx", import.meta.url), "utf8");
   const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
   assert.match(shell, /<StudioProjectSelector/);
   assert.match(shell, /capcutInventory=\{capcutInventory\}/);
-  assert.match(shell, /onManage=\{\(\) => setProjectManagerOpen\(true\)\}/);
+  assert.match(shell, /onManage=\{onManageProjects\}/);
+  assert.match(unifiedShell, /onManageProjects=\{\(\) => \{/);
   assert.doesNotMatch(shell, /studio-project-launcher/);
   assert.match(selector, /role="combobox"/);
   assert.match(selector, /aria-haspopup="listbox"/);
@@ -242,16 +268,18 @@ test("mobile studio navigation uses a compact grid without a horizontal scroller
 });
 
 test("the tools global bar owns the new project action", async () => {
-  const [shell, manager, styles] = await Promise.all([
+  const [shell, unifiedShell, manager, styles] = await Promise.all([
+    readFile(new URL("../app/components/studio-shell-header.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/studio-project-manager.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
-  assert.match(shell, /workspace === "tools" \? <button/);
+  assert.match(shell, /workspace === "tools" && projectActionsEnabled \? <button/);
   assert.match(shell, /className="studio-new-project-button"/);
-  assert.match(shell, /onClick=\{\(\) => openNewProjectManager\(\)\}/);
-  assert.match(shell, /startInCreateMode=\{projectManagerCreateMode\}/);
-  assert.match(shell, /initialTitle=\{projectManagerInitialTitle\}/);
+  assert.match(shell, /onClick=\{onCreateProject\}/);
+  assert.match(unifiedShell, /onCreateProject=\{\(\) => openNewProjectManager\(\)\}/);
+  assert.match(unifiedShell, /startInCreateMode=\{projectManagerCreateMode\}/);
+  assert.match(unifiedShell, /initialTitle=\{projectManagerInitialTitle\}/);
   assert.match(manager, /startInCreateMode\?: boolean/);
   assert.match(manager, /useState\(startInCreateMode\)/);
   assert.doesNotMatch(manager, /className="studio-project-create-button"/);
@@ -260,10 +288,11 @@ test("the tools global bar owns the new project action", async () => {
 
 test("mobile studio shell exposes a compact accessible menu", async () => {
   const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const navigation = await readFile(new URL("../app/components/studio-shell-navigation.tsx", import.meta.url), "utf8");
   const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
   assert.match(shell, /mobileNavigationOpen/);
-  assert.match(shell, /id="studio-mobile-nav"/);
-  assert.match(shell, /aria-expanded=\{mobileNavigationOpen\}/);
+  assert.match(navigation, /id="studio-mobile-nav"/);
+  assert.match(navigation, /aria-expanded=\{open\}/);
   assert.match(shell, /setMobileNavigationOpen\(false\)/);
   assert.match(styles, /\.studio-mobilebar/);
   assert.match(styles, /\.studio-mobile-nav/);
@@ -421,7 +450,8 @@ test("comparison exposes CapCut failures, allows retry and times out a stuck loc
   assert.match(component, /Réessayer dans CapCut/);
   assert.match(component, /Les 7 contrôles indiquent que le plan est prêt/);
   assert.match(component, /await persistCapcutLink\(/);
-  assert.match(component, /flushWorkspaceDocument\(\{ kind: "project", id: nextProject\.projectId \}\)/);
+  assert.match(component, /await dispatch\(patchProject\(\{ projectId, patch \}\)\)\.unwrap\(\)/);
+  assert.match(component, /await dispatch\(flushWorkspaceDocument\(\{ kind: "project", id: projectId \}\)\)\.unwrap\(\)/);
   assert.match(component, /async function retryCapcutLink\(\)/);
   assert.match(component, /Réessayer la liaison Studio/);
   assert.match(component, /capcutPersistencePending && capcutResult\?\.draftId && capcutAutomation !== "saving"/);
@@ -435,7 +465,6 @@ test("comparison exposes CapCut failures, allows retry and times out a stuck loc
   assert.match(component, /const requestId = capcutCreationRequestId\.current \|\| newCapcutRequestId\(\)/);
   assert.match(component, /requestId \}/);
   assert.match(component, /const persistProjectDocument = useCallback/);
-  assert.match(component, /await dispatch\(flushWorkspaceDocument\(\{ kind: "project", id: nextProject\.projectId \}\)\)\.unwrap\(\)/);
   assert.doesNotMatch(component, /workspace\.projects\.find\(\(item\) => item\.projectId === projectId\) \|\| workspace\.projects\.find/);
 });
 
@@ -453,10 +482,10 @@ test("the retired CTO analysis is no longer exposed by navigation", async () => 
 });
 
 test("the CapCut tool is explicitly scoped to transitions", async () => {
-  const shell = await readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8");
+  const configuration = await readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8");
   const controlRoom = await readFile(new URL("../app/components/capcut-control-room.tsx", import.meta.url), "utf8");
-  assert.match(shell, /label: "Transitions CapCut"/);
-  assert.match(shell, /detail: "Auditer et appliquer les transitions"/);
+  assert.match(configuration, /label: "Transitions CapCut"/);
+  assert.match(configuration, /detail: "Auditer et appliquer les transitions"/);
   assert.match(controlRoom, /TRANSITIONS CAPCUT \/ LOCAL/);
   assert.match(controlRoom, /Analyser les transitions/);
   assert.doesNotMatch(controlRoom, /Piloter le montage/);

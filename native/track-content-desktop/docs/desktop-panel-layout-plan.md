@@ -20,7 +20,9 @@ En mode `/tools`, le statut et les détails de session/téléchargement s’affi
 
 ## Décision utilisateur du 7 octobre 2026 — agrandir le panneau actif
 
-La vidéo de référence montre que le panneau de droite peut prendre toute la zone de travail située à droite de la navigation : le panneau central disparaît temporairement, mais son onglet reste ouvert. Un second clic rend la disposition côte à côte et le panneau droit conserve son onglet actif. Track Content Desktop reprend ce cycle avec une commande **Agrandir / Restaurer** dans la barre de disposition et dans **Affichage**.
+La vidéo de référence montre que le panneau de droite peut prendre toute la zone de travail située à droite de la navigation : le panneau central disparaît temporairement, mais son onglet reste ouvert. Un second clic rend la disposition côte à côte et le panneau droit conserve son onglet actif. Track Content Desktop reprend ce cycle avec une commande **Agrandir / Restaurer** placée dans la rangée d’onglets du panneau droit, après le bouton `+`, et reprise en texte dans **Affichage**.
+
+La commande vit dans le panneau qu’elle agrandit : elle n’est dessinée que lorsque l’agrandissement est possible (panneau droit visible avec du contenu, hors mode `/tools`). Quand le panneau est masqué, seul le chemin **Affichage → Afficher le panneau droit** puis l’agrandissement reste disponible ; la barre supérieure ne conserve que la bascule de visibilité.
 
 Ce mode est temporaire et distinct de la visibilité des panneaux. Il ne change pas la largeur enregistrée pour la disposition côte à côte et ne ferme pas les sessions. Le panneau inférieur et son contenu sont masqués pendant l’agrandissement, puis réapparaissent à la restauration. La navigation gauche reste visible lorsqu’il y a assez de place; à très faible largeur, son panneau textuel peut se replier temporairement tandis que le rail reste accessible. Le mode `/tools` retrouve toujours sa WebView pleine largeur.
 

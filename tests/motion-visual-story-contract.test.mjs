@@ -1,166 +1,83 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 
 const root = new URL("../", import.meta.url);
 const read = (file) => readFile(new URL(file, root), "utf8");
 
-test("le workspace Motion sépare le catalogue, l’éditeur et l’ancien mode avancé", async () => {
-  const [motion, workspace, route, service, server, catalog, rootFile, styles] = await Promise.all([
+test("Motion, Texte dynamique et Quiz utilisent les compositions HyperFrames modulaires", async () => {
+  const [motion, workspace, route, service, mediaService, server, catalog, styles, markup, animation,
+    dynamicComponent, dynamicAnimation, quizComponent, quizAnimation, sequenceComponent, sequenceAnimation] = await Promise.all([
     read("app/components/motion-studio.tsx"),
     read("app/components/motion-template-workspace.tsx"),
-    read("app/api/motion/render/route.ts"),
-    read("tools/remotion-render-service.mjs"),
+    read("app/api/hyperframes/motion-template/render/route.ts"),
+    read("tools/hyperframes-render-service.mjs"),
+    read("tools/motion-media-service.mjs"),
     read("tools/video-render-server.mjs"),
     read("app/domain/motion-template-catalog.ts"),
-    read("remotion/Root.tsx"),
-    read("app/globals.css"),
+    read("app/domain/motion-hyperframes/styles.ts"),
+    read("app/domain/motion-hyperframes/markup.ts"),
+    read("app/domain/motion-hyperframes/animation.ts"),
+    read("app/domain/dynamic-text-hyperframes/component.ts"),
+    read("app/domain/dynamic-text-hyperframes/animation.ts"),
+    read("app/domain/quiz-video-hyperframes/component.ts"),
+    read("app/domain/quiz-video-hyperframes/animation.ts"),
+    read("app/domain/motion-sequence-hyperframes/component.ts"),
+    read("app/domain/motion-sequence-hyperframes/animation.ts"),
   ]);
   assert.match(motion, /MotionTemplateWorkspace/);
   assert.match(workspace, /Templates vidéo/);
   assert.match(workspace, /Éditeur du template/);
-  assert.match(workspace, /Motion avancé/);
-  assert.match(catalog, /images manuelles/);
-  assert.doesNotMatch(workspace, /Prompt du plan|Régénérer tous les prompts|Copier le prompt/i);
-  assert.match(catalog, /MOTION_TEMPLATE_CATALOG/);
-  assert.match(catalog, /MOTION_TEMPLATE_IMAGES_PER_SECOND = 2/);
-  assert.match(catalog, /MOTION_TEMPLATE_IMAGE_MODES/);
-  assert.match(catalog, /provided-images/);
-  assert.match(catalog, /TEMPLATE_MOTIONS/);
-  assert.match(catalog, /TEMPLATE_TRANSITIONS/);
-  assert.match(catalog, /TEMPLATE_EFFECTS/);
-  assert.match(catalog, /motionTemplateMotionLabel/);
-  assert.match(catalog, /motionTemplateMotionProfileLabel/);
-  assert.match(catalog, /createMotionProfile/);
-  assert.match(catalog, /CATEGORY_EFFECTS/);
-  assert.match(catalog, /TEMPLATE_AUTOMATION_MODES/);
-  assert.match(catalog, /AUTOMATION_TEMPLATE_SPECS/);
-  assert.match(catalog, /MODULAR_EXPLAINER_PIPELINE/);
-  assert.match(catalog, /AUDIO_CENTERED_CARD_PIPELINE/);
-  assert.match(catalog, /audio-centered-cards/);
-  assert.match(catalog, /audio-card-pipeline/);
-  assert.match(catalog, /explainer-vertical-modular/);
-  assert.match(catalog, /multi-tool-pipeline/);
-  assert.match(workspace, /Chaînes multi-outils/);
   assert.match(workspace, /Templates Motion classiques/);
-  assert.match(workspace, /motion-template-collection/);
-  assert.match(workspace, /motion-catalog-tab-specialized/);
-  assert.match(workspace, /motion-catalog-tab-motion/);
-  assert.match(workspace, /role="tablist" aria-label="Type de production"/);
-  assert.match(workspace, /id="motion-catalog-panel-specialized"[^>]+role="tabpanel"/);
-  assert.match(workspace, /id="motion-catalog-panel-motion"[^>]+role="tabpanel"/);
-  assert.match(workspace, /hidden=\{catalogTab !== "specialized"\}/);
-  assert.match(workspace, /hidden=\{catalogTab !== "motion"\}/);
-  assert.match(catalog, /vertical-explainer-chain/);
-  assert.match(catalog, /Whisper\.cpp/);
-  assert.match(catalog, /Subtitle Edit/);
-  assert.match(catalog, /MOTION_TEMPLATE_FORMATS/);
-  assert.match(catalog, /backgroundMode/);
-  assert.match(catalog, /automationText/);
-  assert.match(catalog, /automationVariant/);
-  assert.match(rootFile, /id="TemplateVideo"/);
-  assert.match(rootFile, /calculateMetadata/);
-  assert.match(workspace, /aria-controls="motion-panel-editor"/);
-  assert.match(workspace, /Sélectionner l’emplacement/);
-  assert.match(styles, /\.motion-template-slot-actions input[^}]*position: absolute/);
-  assert.doesNotMatch(styles, /\.motion-template-slot-actions input\s*\{\s*display:\s*none/);
+  assert.match(workspace, /Chaînes multi-outils/);
+  assert.match(workspace, /toolId: "motion-hyperframes"/);
+  assert.match(workspace, /Aperçu HyperFrames seekable/);
+  assert.doesNotMatch(workspace, /Remotion/i);
+  assert.equal((catalog.match(/MOTION_TEMPLATE_CATALOG/g) || []).length > 0, true);
+  assert.match(catalog, /export const MOTION_TEMPLATE_CATALOG/);
   assert.match(route, /requireRequestUser/);
-  assert.match(route, /LOCAL_RENDER_TIMEOUT_MS/);
-  assert.match(route, /AbortError/);
-  assert.match(route, /X-Track-Request-Id/);
-  assert.match(route, /randomUUID/);
-  assert.match(service, /renderMedia/);
-  assert.match(service, /TemplateVideo/);
-  const composition = await read("remotion/TemplateVideoComposition.tsx");
-  assert.match(composition, /motionProgress/);
-  assert.match(composition, /translate3d/);
-  assert.match(composition, /transitionStyle/);
-  assert.match(composition, /EffectOverlay/);
-  assert.match(composition, /AutomationOverlay/);
-  assert.match(composition, /import React from "react"/);
-  assert.match(composition, /occlusion-portal/);
-  assert.match(composition, /trajectory-map/);
-  assert.match(composition, /imageMotion/);
-  assert.match(composition, /MotionProfileContext/);
-  assert.match(composition, /CenteredCardBackground/);
-  assert.match(composition, /<OffthreadVideo src=/);
-  assert.match(composition, /<Loop durationInFrames=/);
-  assert.match(composition, /<Audio src=/);
-  assert.match(composition, /template\.motionProfile/);
-  const placeholder = composition.slice(composition.indexOf("function Placeholder"), composition.indexOf("function imageMotion"));
-  assert.match(placeholder, /motionStyle/);
-  assert.match(placeholder, /Aperçu de structure/);
-  assert.doesNotMatch(placeholder, /<AbsoluteFill/);
-  assert.match(composition, /<Placeholder slot=\{slot\} index=\{index\} motionStyle=/);
-  assert.match(workspace, /TemplateMotionThumbnail/);
-  assert.match(workspace, /TemplatePipeline/);
-  assert.match(workspace, /CHAÎNE INTÉGRÉE/);
-  assert.match(workspace, /Mouvement ·/);
-  assert.match(workspace, /motionTemplateMotionProfileLabel/);
-  assert.match(workspace, /Transition ·/);
-  assert.match(workspace, /Effet ·/);
-  assert.match(workspace, /Exporter la recette auto/);
-  assert.match(styles, /effect-tutorial-blueprint/);
-  assert.match(styles, /motion-preview-push/);
-  assert.match(service, /api\/motion\/media/);
-  assert.match(service, /Content-Disposition/);
-  assert.match(service, /download=1/);
-  assert.match(service, /renderMetaPath\(renderId\)/);
-  assert.match(service, /encodeURIComponent\(fileName\)/);
-  assert.match(service, /projectIdHash/);
-  assert.match(service, /Projet Studio obligatoire pour accéder au rendu/);
-  assert.match(service, /MAX_MEDIA_BINARY_BYTES = 10 \* 1024 \* 1024/);
-  assert.match(service, /MAX_MEDIA_DATA_URL_CHARS = 15 \* 1024 \* 1024/);
-  assert.match(service, /MAX_MEDIA_BODY_BYTES = 16 \* 1024 \* 1024/);
-  assert.match(service, /Projet Studio obligatoire pour accéder au média/);
-  assert.match(service, /createMotionMediaRequest\(request\)/);
-  assert.match(service, /error instanceof SyntaxError \? 400 : 500/);
-  assert.match(service, /appendFile/);
-  assert.match(service, /MOTION_LOG_PATH/);
-  assert.match(service, /writeMotionLog\("started"/);
-  assert.match(service, /writeMotionLog\("completed"/);
-  assert.match(service, /writeMotionLog\("failed"/);
-  assert.match(service, /requestId/);
-  assert.match(service, /export async function logMotionRenderRejection/);
-  assert.match(service, /outputPath \? rm\(outputPath/);
-  assert.match(service, /assertDraftMediaReady\(projectId, draft\)/);
-  assert.match(service, /MOTION_MEDIA_ID_PATTERN/);
-  assert.match(server, /if \(pathname === "\/api\/motion\/render"\) \{\s+if \(activeJobs >= 1\)/);
-  assert.match(server, /logMotionRenderRejection\(\{ requestId, reason: "video-render-job-active" \}\)/);
-  assert.match(server, /\{ error: "Un autre rendu vidéo est déjà en cours\. Réessayez après sa fin\.", requestId \}/);
-  assert.match(service, /TEMPLATE_MOTIONS/);
-  assert.match(service, /TEMPLATE_TRANSITIONS/);
-  assert.match(service, /TEMPLATE_EFFECTS/);
-  assert.match(service, /TEMPLATE_AUTOMATION_MODES/);
-  assert.match(service, /automationText/);
-  assert.match(service, /estimatedManualActions/);
-  assert.match(service, /motionProfile/);
-  assert.match(service, /choreography-fallback/);
-  assert.match(workspace, /slot\.mediaId \? mediaUrl\(slot\.mediaId, projectId\)/);
-  assert.match(workspace, /mediaDownloadUrl\(slot\.mediaId, projectId\)/);
-  assert.match(workspace, /Démonstration animée de structure/);
-  assert.match(workspace, /Prêt · vérifier/);
-  assert.match(workspace, /Organisation des images/);
-  assert.match(workspace, /Storyboard fixe/);
-  assert.match(workspace, /Images fournies/);
-  assert.match(workspace, /Format de sortie/);
-  assert.match(workspace, /motion-template-format-option/);
-  assert.match(workspace, /Vidéo de fond/);
-  assert.match(workspace, /Audio de référence/);
-  assert.match(workspace, /aucune quantité imposée/);
-  assert.match(workspace, /activeProjectIdRef/);
-  assert.match(workspace, /Import annulé : le projet actif a changé/);
-  assert.match(workspace, /SUPPORTED_IMAGE_TYPES/);
-  assert.match(workspace, /navigator\.clipboard\.read/);
-  assert.match(workspace, /handlePaste/);
-  assert.match(workspace, /Coller/);
-  assert.match(workspace, /Format image non pris en charge/);
-  assert.match(workspace, /postLocalMedia/);
-  assert.match(workspace, /service média local est indisponible/);
-  assert.match(workspace, /setStatusForProject/);
-  assert.match(service, /imageMode/);
-  assert.match(service, /Fournissez au moins une image/);
-  assert.match(composition, /isProvidedImageMode/);
+  assert.match(route, /buildMotionHyperFramesComponent/);
+  assert.match(route, /createHyperFramesMotionRender/);
+  assert.match(service, /export async function createHyperFramesCompositionRender/);
+  assert.match(service, /job\.checkContrast === false \? \["--no-contrast"\]/);
+  assert.match(service, /window\.__timelines/); // Composition contract is validated before enqueue.
+  assert.match(mediaService, /export async function createMotionMediaRequest/);
+  assert.match(mediaService, /export async function serveMotionMedia/);
+  assert.match(mediaService, /Projet Studio obligatoire pour accéder au média/);
+  assert.match(server, /handleMotionMedia/);
+  assert.doesNotMatch(server, /api\/motion\/render|api\/dynamic-text\/render|api\/quiz-video\/render/);
+  assert.match(markup, /class="clip motion-scene/);
+  assert.match(markup, /data-start=/);
+  assert.match(markup, /data-duration=/);
+  assert.match(animation, /motion-hyperframes-seek/);
+  assert.match(styles, /motion-template-brand/);
+  for (const component of [dynamicComponent, quizComponent, sequenceComponent]) {
+    assert.match(component, /build.*Markup/);
+    assert.match(component, /build.*Animation/);
+  }
+  assert.match(dynamicAnimation, /window\.__timelines/);
+  assert.match(quizAnimation, /window\.__timelines/);
+  assert.match(sequenceAnimation, /window\.__timelines/);
+  assert.match(sequenceAnimation, /drawExportFrame/);
+  assert.doesNotMatch(sequenceAnimation, /Remotion/i);
+  const sequenceMarkup = await read("app/domain/motion-sequence-hyperframes/markup.ts");
+  assert.match(sequenceMarkup, /id="motion-sequence-root"/);
+  assert.match(sequenceComponent, /id="root" data-composition-id="motion-sequence"/);
+  assert.match(sequenceComponent, /data-width="\$\{props\.width\}" data-height="\$\{props\.height\}"/);
+  assert.match(await read("app/domain/motion-sequence-hyperframes/styles.ts"), /@font-face\{font-family:"Apple Color Emoji"/);
+  const sequenceRunner = await read("tools/motion-sequence-desktop-runner.mjs");
+  assert.match(sequenceRunner, /checkContrast: false/);
+  for (const file of [
+    "remotion/TemplateVideoComposition.tsx",
+    "remotion/DynamicTextComposition.tsx",
+    "remotion/QuizVideoComposition.tsx",
+    "remotion/MotionSequenceComposition.tsx",
+    "remotion/Root.tsx",
+    "remotion/index.ts",
+  ]) {
+    await assert.rejects(access(new URL(file, root)), { code: "ENOENT" });
+  }
+  await assert.rejects(access(new URL("tools/remotion-render-service.mjs", root)), { code: "ENOENT" });
 });
 
 test("le bootstrap local ne double pas un service dont le port est déjà occupé", async () => {

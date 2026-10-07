@@ -15,6 +15,7 @@
     "capcut:comparison": "node tools/agent-script-manager.mjs",
     "capcut:compilation": "node tools/agent-script-manager.mjs",
     "hyperframes:desktop": "node tools/agent-script-manager.mjs",
+    "hyperframes:motion-css": "node tools/generate-motion-hyperframes-css.mjs",
     "video:dynamic-text-preflight": "node tools/agent-script-manager.mjs run video.dynamic-text-preflight --project-id cli-local",
     "video:motion-template-preflight": "node tools/agent-script-manager.mjs run video.motion-template-preflight --project-id cli-local",
     "video:motion-template-render": "node tools/agent-script-manager.mjs run video.motion-template-render --project-id cli-local",
@@ -83,20 +84,11 @@
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.12.0",
-    "@remotion/bundler": "4.0.524",
-    "@remotion/cli": "4.0.524",
-    "@remotion/effects": "4.0.524",
-    "@remotion/player": "4.0.524",
-    "@remotion/renderer": "4.0.524",
-    "@remotion/shapes": "4.0.524",
-    "@remotion/transitions": "4.0.524",
-    "@remotion/zod-types": "4.0.524",
     "drizzle-orm": "0.45.2",
     "lucide-react": "^1.46.0",
     "react": "19.2.6",
     "react-dom": "19.2.6",
     "react-redux": "^9.3.0",
-    "remotion": "4.0.524",
     "zod": "4.4.3"
   },
   "devDependencies": {

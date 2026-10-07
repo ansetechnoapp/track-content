@@ -66,7 +66,7 @@ impl ScriptBridge {
                 command.env("PATH", path);
             }
             command.env(
-                "TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH",
+                "HYPERFRAMES_BROWSER_PATH",
                 root.join("runtime/hyperframes/chrome/chrome-headless-shell.exe"),
             );
             apply_bundled_ffmpeg_environment(&mut command, &root);
@@ -113,14 +113,7 @@ impl ScriptBridge {
         thread::Builder::new()
             .name("desktop-agent-script-reader".to_owned())
             .spawn(move || {
-                for line in BufReader::new(stdout).lines() {
-                    let Ok(line) = line else { break };
-                    if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                        if reader_tx.send(value).is_err() {
-                            break;
-                        }
-                    }
-                }
+                forward_json_lines(BufReader::new(stdout).lines(), &reader_tx);
             })
             .map_err(|error| format!("Impossible de démarrer la lecture du pont Node : {error}"))?;
 
@@ -233,6 +226,39 @@ impl ScriptBridge {
     }
 }
 
+fn forward_json_lines(
+    lines: impl IntoIterator<Item = std::io::Result<String>>,
+    sender: &Sender<Value>,
+) {
+    for (index, line) in lines.into_iter().enumerate() {
+        let line_number = index + 1;
+        let response = match line {
+            Ok(line) => serde_json::from_str::<Value>(&line).map_err(|error| {
+                format!(
+                    "Ligne JSON illisible sur stdout du pont Node (ligne {line_number}) : {error}"
+                )
+            }),
+            Err(error) => Err(format!(
+                "Erreur de lecture de stdout du pont Node (ligne {line_number}) : {error}"
+            )),
+        };
+        match response {
+            Ok(value) => {
+                if sender.send(value).is_err() {
+                    break;
+                }
+            }
+            Err(error) => {
+                let _ = sender.send(serde_json::json!({
+                    "id": "bridge.error",
+                    "error": error,
+                }));
+                break;
+            }
+        }
+    }
+}
+
 pub(crate) fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
     for candidate in executable.ancestors() {
         if candidate.join("tools/agent-script-registry.mjs").is_file()
@@ -292,11 +318,50 @@ fn apply_bundled_ffmpeg_environment(command: &mut Command, root: &Path) {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_bundled_ffmpeg_environment, desktop_ffmpeg_path, node_executable, runtime_search_path,
+        apply_bundled_ffmpeg_environment, desktop_ffmpeg_path, forward_json_lines, node_executable,
+        runtime_search_path,
     };
     use std::ffi::OsString;
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::mpsc;
+
+    #[test]
+    fn malformed_stdout_response_emits_bridge_error_with_line_context() {
+        let (sender, receiver) = mpsc::channel();
+        forward_json_lines([Ok("{not valid json".to_owned())], &sender);
+
+        let response = receiver.try_recv().expect("bridge.error should be emitted");
+        assert_eq!(
+            response.get("id").and_then(|value| value.as_str()),
+            Some("bridge.error")
+        );
+        let error = response
+            .get("error")
+            .and_then(|value| value.as_str())
+            .unwrap();
+        assert!(error.contains("JSON illisible"));
+        assert!(error.contains("ligne 1"));
+    }
+
+    #[test]
+    fn stdout_read_error_emits_bridge_error_with_cause() {
+        let (sender, receiver) = mpsc::channel();
+        let read_error = std::io::Error::other("synthetic read failure");
+        forward_json_lines([Err(read_error)], &sender);
+
+        let response = receiver.try_recv().expect("bridge.error should be emitted");
+        assert_eq!(
+            response.get("id").and_then(|value| value.as_str()),
+            Some("bridge.error")
+        );
+        let error = response
+            .get("error")
+            .and_then(|value| value.as_str())
+            .unwrap();
+        assert!(error.contains("Erreur de lecture"));
+        assert!(error.contains("synthetic read failure"));
+    }
 
     #[test]
     fn release_runtime_requires_bundled_node_while_development_can_use_path() {
@@ -356,11 +421,11 @@ mod tests {
         }
         let chrome = root.join("runtime/hyperframes/chrome/chrome-headless-shell.exe");
         let mut command = std::process::Command::new("node.exe");
-        command.env("TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH", &chrome);
+        command.env("HYPERFRAMES_BROWSER_PATH", &chrome);
         assert_eq!(
             command
                 .get_envs()
-                .find(|(key, _)| *key == "TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH")
+                .find(|(key, _)| *key == "HYPERFRAMES_BROWSER_PATH")
                 .and_then(|(_, value)| value),
             Some(chrome.as_os_str())
         );

@@ -15,6 +15,59 @@ const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024;
 const TOOL_ID: &str = "sites";
 const KEYRING_SERVICE: &str = "TrackContentDesktop";
 
+fn combine_secondary_error(primary: &str, context: &str, secondary: &str) -> String {
+    format!("{primary} {context} : {secondary}")
+}
+
+fn cleanup_after_failure(primary: String, context: &str, cleanup: std::io::Result<()>) -> String {
+    match cleanup {
+        Ok(()) => primary,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => primary,
+        Err(error) => combine_secondary_error(&primary, context, &error.to_string()),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SiteJobFailureCode {
+    QuotaExhausted,
+    CredentialInvalid,
+    ProviderError,
+    UnavailableAdapterNotVerified,
+    DownloadInterrupted,
+    DownloadFailed,
+    GenerationFailed,
+}
+
+impl SiteJobFailureCode {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::QuotaExhausted => "quota_exhausted",
+            Self::CredentialInvalid => "credential_invalid",
+            Self::ProviderError => "provider_error",
+            Self::UnavailableAdapterNotVerified => "unavailable_adapter_not_verified",
+            Self::DownloadInterrupted => "download_interrupted",
+            Self::DownloadFailed => "download_failed",
+            Self::GenerationFailed => "generation_failed",
+        }
+    }
+
+    fn from_error_message(error: &str) -> Self {
+        let Some((prefix, _)) = error.split_once(':') else {
+            return Self::GenerationFailed;
+        };
+
+        match prefix {
+            "quota_exhausted" => Self::QuotaExhausted,
+            "credential_invalid" => Self::CredentialInvalid,
+            "provider_error" => Self::ProviderError,
+            "unavailable_adapter_not_verified" => Self::UnavailableAdapterNotVerified,
+            "download_interrupted" => Self::DownloadInterrupted,
+            "download_failed" => Self::DownloadFailed,
+            _ => Self::GenerationFailed,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Provider {
     pub id: &'static str,
@@ -806,7 +859,7 @@ fn client() -> Result<reqwest::blocking::Client, String> {
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("TrackContentDesktop/0.1 SitesMedia/1")
         .build()
-        .map_err(|_| "Client réseau Sites impossible à initialiser.".to_owned())
+        .map_err(|error| format!("Client réseau Sites impossible à initialiser : {error}"))
 }
 
 fn api_key(provider_id: &str) -> Result<String, String> {
@@ -843,9 +896,12 @@ fn check_media_response(
 fn api_request(
     request: reqwest::blocking::RequestBuilder,
 ) -> Result<reqwest::blocking::Response, String> {
-    let response = request
-        .send()
-        .map_err(|_| "Échec réseau pendant l’appel à l’API du fournisseur.".to_owned())?;
+    let response = request.send().map_err(|error| {
+        format!(
+            "Échec réseau pendant l’appel à l’API du fournisseur : {}",
+            error.without_url()
+        )
+    })?;
     check_response(response)
 }
 
@@ -895,7 +951,7 @@ fn search_media(provider_id: &str, params: &SearchParams) -> Result<Value, Strin
     };
     let payload: Value = response
         .json()
-        .map_err(|_| "Réponse JSON de recherche illisible.".to_owned())?;
+        .map_err(|error| format!("Réponse JSON de recherche illisible : {error}"))?;
     let normalized = if provider_id == "pexels" {
         normalize_pexels(&payload, &params.media_type)
     } else {
@@ -1079,8 +1135,11 @@ fn response_for_media(
 ) -> Result<reqwest::blocking::Response, String> {
     let mut current = url;
     for redirect_count in 0..=5 {
-        let response = client.get(current.clone()).send().map_err(|_| {
-            "download_interrupted: le téléchargement réseau du média a échoué.".to_owned()
+        let response = client.get(current.clone()).send().map_err(|error| {
+            format!(
+                "download_interrupted: le téléchargement réseau du média a échoué : {}",
+                error.without_url()
+            )
         })?;
         if response.status().is_redirection() {
             if redirect_count == 5 {
@@ -1118,7 +1177,9 @@ fn download_to_staging(
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("TrackContentDesktop/0.1 SitesMedia/1")
         .build()
-        .map_err(|_| "Client de téléchargement média impossible à initialiser.".to_owned())?;
+        .map_err(|error| {
+            format!("Client de téléchargement média impossible à initialiser : {error}")
+        })?;
     let response = response_for_media(&client, provider_id, validated_url)?;
     let declared_size = response.content_length().unwrap_or_default();
     if declared_size > MAX_DOWNLOAD_BYTES {
@@ -1152,7 +1213,11 @@ fn write_stream_to_staging<R: Read>(
     let result = (|| -> Result<(), String> {
         loop {
             check_control(count, declared_size)?;
-            let read = reader.read(&mut buffer).map_err(|_| "download_interrupted: le téléchargement du média a été interrompu pendant la lecture.".to_owned())?;
+            let read = reader.read(&mut buffer).map_err(|error| {
+                format!(
+                    "download_interrupted: le téléchargement du média a été interrompu pendant la lecture : {error}"
+                )
+            })?;
             if read == 0 {
                 break;
             }
@@ -1163,15 +1228,18 @@ fn write_stream_to_staging<R: Read>(
                         .to_owned(),
                 );
             }
-            file.write_all(&buffer[..read]).map_err(|_| {
-                "download_interrupted: écriture du téléchargement média interrompue.".to_owned()
+            file.write_all(&buffer[..read]).map_err(|error| {
+                format!(
+                    "download_interrupted: écriture du téléchargement média interrompue : {error}"
+                )
             })?;
             sha.update(&buffer[..read]);
             check_control(count, declared_size)?;
         }
-        file.sync_all().map_err(|_| {
-            "download_interrupted: synchronisation du fichier temporaire média impossible."
-                .to_owned()
+        file.sync_all().map_err(|error| {
+            format!(
+                "download_interrupted: synchronisation du fichier temporaire média impossible : {error}"
+            )
         })?;
         if count == 0 || (declared_size > 0 && count != declared_size) {
             return Err(
@@ -1183,8 +1251,11 @@ fn write_stream_to_staging<R: Read>(
     })();
     if let Err(error) = result {
         drop(file);
-        let _ = fs::remove_file(staging);
-        return Err(error);
+        return Err(cleanup_after_failure(
+            error,
+            "Nettoyage du fichier temporaire impossible.",
+            fs::remove_file(staging),
+        ));
     }
     Ok((count, format!("{:x}", sha.finalize())))
 }
@@ -1230,9 +1301,9 @@ fn hash_existing_download(path: &Path) -> Result<(u64, String), String> {
     let mut count = 0_u64;
     let mut buffer = [0_u8; 1024 * 1024];
     loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|_| "download_failed: relecture du média finalisé interrompue.".to_owned())?;
+        let read = file.read(&mut buffer).map_err(|error| {
+            format!("download_failed: relecture du média finalisé interrompue : {error}")
+        })?;
         if read == 0 {
             break;
         }
@@ -1428,12 +1499,18 @@ fn execute_download(
         )?;
         let extension = extension_for(&mime)?;
         if extension != ext_hint {
-            let _ = fs::remove_file(&staging);
-            return Err("download_failed: type MIME reçu différent du type annoncé dans le résultat de recherche.".to_owned());
+            return Err(cleanup_after_failure(
+                "download_failed: type MIME reçu différent du type annoncé dans le résultat de recherche.".to_owned(),
+                "Nettoyage du téléchargement temporaire impossible.",
+                fs::remove_file(&staging),
+            ));
         }
         fs::rename(&staging, &destination).map_err(|error| {
-            let _ = fs::remove_file(&staging);
-            format!("Finalisation du téléchargement média impossible : {error}")
+            cleanup_after_failure(
+                format!("Finalisation du téléchargement média impossible : {error}"),
+                "Nettoyage du téléchargement temporaire impossible.",
+                fs::remove_file(&staging),
+            )
         })?;
         (size, sha256, mime)
     };
@@ -1472,8 +1549,11 @@ fn execute_download(
         "Fichier original vérifié et inscrit aux artefacts du projet.",
         None,
     ) {
-        let _ = fs::remove_file(&destination);
-        return Err(error);
+        return Err(cleanup_after_failure(
+            error,
+            "Retrait du fichier média non inscrit impossible.",
+            fs::remove_file(&destination),
+        ));
     }
     Ok(())
 }
@@ -1503,14 +1583,27 @@ pub fn run_job(job_id: &str) -> Result<(), String> {
     match execution {
         Ok(()) => Ok(()),
         Err(error) => {
-            let (pause, cancel) = request_flags(&database, job_id)?;
+            let (pause, cancel) = request_flags(&database, job_id).map_err(|secondary| {
+                combine_secondary_error(
+                    &error,
+                    "Lecture des indicateurs pause/annulation impossible.",
+                    &secondary,
+                )
+            })?;
             if cancel {
                 stop_job(
                     &mut database,
                     job_id,
                     "cancelled",
                     "Tâche annulée après la fin du bloc réseau courant.",
-                )?;
+                )
+                .map_err(|secondary| {
+                    combine_secondary_error(
+                        &error,
+                        "Enregistrement de l’annulation impossible.",
+                        &secondary,
+                    )
+                })?;
                 return Ok(());
             }
             if pause {
@@ -1519,26 +1612,19 @@ pub fn run_job(job_id: &str) -> Result<(), String> {
                     job_id,
                     "paused",
                     "Tâche mise en pause après la fin du bloc réseau courant; elle peut reprendre sans double soumission.",
-                )?;
+                )
+                .map_err(|secondary| {
+                    combine_secondary_error(
+                        &error,
+                        "Enregistrement de la pause impossible.",
+                        &secondary,
+                    )
+                })?;
                 return Ok(());
             }
-            let code = error
-                .split_once(':')
-                .map(|(prefix, _)| prefix)
-                .filter(|prefix| {
-                    matches!(
-                        *prefix,
-                        "quota_exhausted"
-                            | "credential_invalid"
-                            | "provider_error"
-                            | "unavailable_adapter_not_verified"
-                            | "download_interrupted"
-                            | "download_failed"
-                    )
-                })
-                .unwrap_or("generation_failed");
+            let code = SiteJobFailureCode::from_error_message(&error);
             let completed = now_ms();
-            let outputs = json!({"schema_version":1,"failure_code":code,"message":error});
+            let outputs = json!({"schema_version":1,"failure_code":code.as_str(),"message":error});
             let operation = operation_for_job(
                 &job,
                 &request,
@@ -1554,7 +1640,7 @@ pub fn run_job(job_id: &str) -> Result<(), String> {
                 &outputs,
                 "failed",
                 &error,
-                Some(code),
+                Some(code.as_str()),
             );
             save.map_err(|save_error| {
                 format!("{error} Enregistrement du statut en échec impossible : {save_error}")
@@ -2645,18 +2731,104 @@ fn browser_bounds(rect: egui::Rect) -> wry::Rect {
 #[cfg(test)]
 mod tests {
     use super::{
-        SiteRequest, ValidatedAction, blocked_navigation_message, claim_next_job,
-        cleanup_partial_downloads, enqueue_validated, existing_request_response, get_job,
-        hash_existing_download, host_allowed, provider_navigation_url, read_search_result,
-        recover_interrupted, runtime_status, safe_media_url, safe_url_label,
-        transition_job_in_database, validate_action, write_stream_to_staging,
+        SiteJobFailureCode, SiteRequest, ValidatedAction, blocked_navigation_message,
+        claim_next_job, cleanup_after_failure, cleanup_partial_downloads, combine_secondary_error,
+        enqueue_validated, existing_request_response, get_job, hash_existing_download,
+        host_allowed, provider_navigation_url, read_search_result, recover_interrupted,
+        runtime_status, safe_media_url, safe_url_label, transition_job_in_database,
+        validate_action, write_stream_to_staging,
     };
     use crate::storage::Database;
     use serde_json::json;
     use sha2::{Digest, Sha256};
-    use std::io::Cursor;
+    use std::io::{Cursor, Read};
     use std::sync::{Arc, Barrier};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct FailingReader;
+
+    impl Read for FailingReader {
+        fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected read failure",
+            ))
+        }
+    }
+
+    #[test]
+    fn site_job_failure_codes_preserve_known_prefixes_and_fallback() {
+        let cases = [
+            ("quota_exhausted: details", "quota_exhausted"),
+            ("credential_invalid: details", "credential_invalid"),
+            ("provider_error: details", "provider_error"),
+            (
+                "unavailable_adapter_not_verified: details",
+                "unavailable_adapter_not_verified",
+            ),
+            ("download_interrupted: details", "download_interrupted"),
+            ("download_failed: details", "download_failed"),
+            ("an unprefixed failure", "generation_failed"),
+            ("unknown_code: details", "generation_failed"),
+        ];
+
+        for (message, expected_code) in cases {
+            assert_eq!(
+                SiteJobFailureCode::from_error_message(message).as_str(),
+                expected_code,
+                "message: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn secondary_error_details_are_appended_without_replacing_the_primary_failure() {
+        assert_eq!(
+            combine_secondary_error(
+                "download_interrupted: réseau arrêté",
+                "Nettoyage du fichier temporaire impossible.",
+                "accès refusé"
+            ),
+            "download_interrupted: réseau arrêté Nettoyage du fichier temporaire impossible. : accès refusé"
+        );
+
+        let missing_is_already_clean = cleanup_after_failure(
+            "échec primaire".to_owned(),
+            "nettoyage impossible",
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "déjà supprimé",
+            )),
+        );
+        assert_eq!(missing_is_already_clean, "échec primaire");
+
+        let cleanup_failure = cleanup_after_failure(
+            "échec primaire".to_owned(),
+            "nettoyage impossible",
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "accès refusé",
+            )),
+        );
+        assert_eq!(
+            cleanup_failure,
+            "échec primaire nettoyage impossible : accès refusé"
+        );
+    }
+
+    #[test]
+    fn failed_download_read_keeps_the_io_cause_and_removes_its_partial_file() {
+        let root = test_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let staging = root.join("media.part");
+
+        let error = write_stream_to_staging(FailingReader, 0, &staging, |_, _| Ok(())).unwrap_err();
+
+        assert!(error.contains("download_interrupted"));
+        assert!(error.contains("injected read failure"));
+        assert!(!staging.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn request(provider: &str, action: &str, params: serde_json::Value) -> SiteRequest {
         SiteRequest {

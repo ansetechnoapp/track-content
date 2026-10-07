@@ -125,13 +125,13 @@ async function readHealth() {
   return health;
 }
 
-async function requestNarration({ text, voiceKey, language, settings }) {
+async function requestNarration({ text, voiceKey, language, settings, owner }) {
   // This full text is being auditioned for user review. The service's audition
   // mode permits partial WordBoundary coverage; it does not make the SRT final.
   const body = JSON.stringify({ text, voice: voiceKey, language, settings, purpose: "voice-audition" });
   const send = async () => requiredJson(await fetch(`${SPEECH_SERVER}/api/speech/tts`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Track-Owner": owner },
     body,
     signal: AbortSignal.timeout(6 * 60 * 1_000),
   }), "Génération Edge TTS");
@@ -190,8 +190,8 @@ export function validateGeneratedResult(generated, expected, voice) {
   };
 }
 
-async function downloadBytes(url, label) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+async function downloadBytes(url, label, owner) {
+  const response = await fetch(url, { headers: { "X-Track-Owner": owner }, signal: AbortSignal.timeout(30_000) });
   if (!response.ok) throw new Error(`${label} introuvable (HTTP ${response.status}).`);
   return Buffer.from(await response.arrayBuffer());
 }
@@ -225,6 +225,7 @@ async function main() {
   ]);
   const studioProjectId = infoText.match(/^- Identifiant Studio \(`projectId`\) : `([^`]+)`/m)?.[1] || "";
   if (studioProjectId !== projectId) throw new Error("Le texte et le projet Studio actif ne partagent pas le même projectId.");
+  if (String(artifactState.session?.owner_key || "").trim() !== runnerOwner) throw new Error("Le propriétaire du gestionnaire de scripts ne correspond pas à la session Desktop; aucune voix ne sera générée.");
   const text = textRaw.replace(/\r\n/g, "\n").trim();
   const expected = textAudit(text);
   if (!text || expected.characterCount > MAX_NARRATION_CHARACTERS) {
@@ -240,11 +241,11 @@ async function main() {
 
   const requestId = randomUUID();
   const startedAt = new Date().toISOString();
-  const generated = await requestNarration({ text, voiceKey: approval.voiceKey, language: approval.language, settings: approval.settings });
+  const generated = await requestNarration({ text, voiceKey: approval.voiceKey, language: approval.language, settings: approval.settings, owner: runnerOwner });
   const generatedAudit = validateGeneratedResult(generated, { ...approval, text }, voice);
   const [audioBytes, subtitleBytes] = await Promise.all([
-    downloadBytes(new URL(generated.audioUrl, SPEECH_SERVER), "MP3 Edge TTS"),
-    downloadBytes(new URL(generated.subtitleUrl, SPEECH_SERVER), "SRT Edge TTS"),
+    downloadBytes(new URL(generated.audioUrl, SPEECH_SERVER), "MP3 Edge TTS", runnerOwner),
+    downloadBytes(new URL(generated.subtitleUrl, SPEECH_SERVER), "SRT Edge TTS", runnerOwner),
   ]);
   if (audioBytes.byteLength !== generated.audioAudit.byteCount) throw new Error("La taille du MP3 téléchargé ne correspond pas à l’audit du serveur.");
   if (!subtitleBytes.length || !subtitleBytes.toString("utf8").includes("-->")) throw new Error("Le SRT Edge TTS est vide ou mal formé.");

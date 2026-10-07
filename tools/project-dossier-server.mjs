@@ -125,6 +125,8 @@ async function listDossiers() {
     const info = await readDocument(folderPath, "Info.md");
     projects.push({
       folderId: entry.name,
+      projectId: info.match(/^- Identifiant Studio \(`projectId`\)\s*:\s*`([^`]+)`/m)?.[1] || "",
+      draftId: info.match(/^- Identifiant CapCut \(`draftId`\)\s*:\s*`([^`]+)`/m)?.[1] || "",
       title: info.match(/^- Titre exact du projet\s*:\s*`([^`]+)`/m)?.[1] || "Titre à renseigner",
       contentType: dossierType(info),
     });

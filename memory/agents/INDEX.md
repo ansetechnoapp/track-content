@@ -1,0 +1,25 @@
+# Consignes permanentes classées par thème
+
+Ce dossier rassemble les consignes transversales qui étaient développées dans le `AGENTS.md` de la racine. Les comptes rendus datés restent dans les dossiers `memory/YYYY-MM-DD/`; ils documentent des faits et des incidents, pas les règles en vigueur.
+
+## Répartition des sujets
+
+| Sujet | Fichier de référence | À consulter pour |
+|---|---|---|
+| Conduite et communication | [01-conduite-communication.md](./01-conduite-communication.md) | Apprentissage, honnêteté, faits observés et communication |
+| Budget, espace de travail et automatisation | [02-budget-automatisation.md](./02-budget-automatisation.md) | Coûts, dépôt unique, portée des surfaces, scripts et dépendances |
+| Modularité du code, tous langages | [09-modularite.md](./09-modularite.md) | Toute modification de code, découpage des responsabilités et suivi des grandes zones restantes |
+| CapCut, vidéo et médias | [03-video-capcut-medias.md](./03-video-capcut-medias.md) | Montage, voix, ressources, prompts, chemins exécutables et accès aux livrables |
+| Identité et liaison des projets de production | [04-identite-projets-production.md](./04-identite-projets-production.md) | Vocabulaire, unicité et titre exact pour la liaison CapCut |
+| Mémoire et notes | [05-memoire-et-notes.md](./05-memoire-et-notes.md) | Lecture de mémoire, rapports, propriété des règles et notes éditoriales |
+| Application web | [06-application-web.md](./06-application-web.md) | React, Redux Toolkit, RTK Query et persistance |
+| Logiciel de bureau | [07-logiciel-de-bureau.md](./07-logiciel-de-bureau.md) | Cible hybride native/WebView2, outils autorisés, flux agents et mesures |
+| Remotion vers HyperFrames | [08-remotion-hyperframes.md](./08-remotion-hyperframes.md) | Port progressif, critères de comparaison et retrait des dépendances |
+
+## Autres autorités du dépôt
+
+- Le registre des projets de production, ses audits et ses procédures sont définis dans [project/AGENTS.md](../../project/AGENTS.md) et [project/Index.md](../../project/Index.md).
+- Les commandes et options des scripts sont définies dans `tools/agent-script-registry.mjs` et `tools/video-production/README.md`; les consignes native/Desktop et leurs validations restent dans `native/track-content-desktop/docs/`.
+- L’analyse de la machine et le catalogue d’outils open source restent dans `OUTILS_VIDEO_OPEN_SOURCE.md`.
+
+Pour chaque tâche, lire les pages « Conduite et communication » et « Budget, espace de travail et automatisation », puis la page thématique applicable. Pour toute tâche de code, appliquer aussi « Modularité du code, tous langages »; suivre les renvois vers les propriétaires spécialisés. Quand une règle doit changer, modifier son fichier de référence et ses pointeurs, sans copier la règle dans un second document.

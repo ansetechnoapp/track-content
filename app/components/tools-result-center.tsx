@@ -25,6 +25,7 @@ const ARTIFACT_LABELS: Record<ToolArtifact["toolId"], string> = {
   "frame-animation": "Animation captures",
   "visual-variation": "Variations visuelles",
   hyperframes: "HyperFrames",
+  "motion-hyperframes": "Motion HyperFrames",
   vectorize: "Vectoriser",
   scripts: "Scripts agents",
   dossiers: "Dossiers et prompts",

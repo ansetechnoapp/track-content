@@ -10,7 +10,7 @@ const MAX_SLOTS: usize = 360;
 
 pub fn catalog() -> Result<Value, String> {
     serde_json::from_str(CATALOG_JSON)
-        .map_err(|error| format!("Catalogue Motion Remotion invalide : {error}"))
+        .map_err(|error| format!("Catalogue Motion HyperFrames invalide : {error}"))
 }
 
 pub fn templates() -> Result<Vec<Value>, String> {
@@ -18,7 +18,7 @@ pub fn templates() -> Result<Vec<Value>, String> {
         .get("templates")
         .and_then(Value::as_array)
         .cloned()
-        .ok_or_else(|| "Le catalogue Motion Remotion ne contient pas de templates.".to_owned())
+        .ok_or_else(|| "Le catalogue Motion HyperFrames ne contient pas de templates.".to_owned())
 }
 
 pub fn template(template_id: &str) -> Result<Value, String> {
@@ -613,7 +613,7 @@ pub fn load_draft(project_id: &str) -> Result<(NativeProjectSummary, Draft), Str
         .ok_or_else(|| format!("Le project_id natif {project_id} n’existe pas."))?;
     let draft = match database.setting_text(&format!("motion-template-draft:{project_id}"))? {
         Some(raw) => serde_json::from_str::<Draft>(&raw)
-            .map_err(|error| format!("Brouillon Motion Remotion invalide : {error}"))?,
+            .map_err(|error| format!("Brouillon Motion HyperFrames invalide : {error}"))?,
         None => {
             let first = templates()?
                 .first()
@@ -635,7 +635,7 @@ pub fn validate_export_request(
     request: &ExportRequest,
 ) -> Result<(NativeProjectSummary, Preflight), String> {
     if request.schema_version != 1 {
-        return Err("schema_version Motion Remotion doit être égal à 1.".to_owned());
+        return Err("schema_version Motion HyperFrames doit être égal à 1.".to_owned());
     }
     if request.project_id.trim().is_empty() || request.project_id == "desktop-global" {
         return Err("project_id doit désigner un projet natif existant.".to_owned());
@@ -654,18 +654,18 @@ pub fn validate_export_request(
 
 pub fn read_export_request(path: &str) -> Result<ExportRequest, String> {
     let metadata = std::fs::symlink_metadata(path)
-        .map_err(|error| format!("Impossible de lire la demande Motion Remotion : {error}"))?;
+        .map_err(|error| format!("Impossible de lire la demande Motion HyperFrames : {error}"))?;
     if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 4 * 1024 * 1024
     {
         return Err(
-            "La demande Motion Remotion doit être un fichier JSON ordinaire de 4 Mio au plus."
+            "La demande Motion HyperFrames doit être un fichier JSON ordinaire de 4 Mio au plus."
                 .to_owned(),
         );
     }
     let raw = std::fs::read(path)
-        .map_err(|error| format!("Impossible d’ouvrir la demande Motion Remotion : {error}"))?;
+        .map_err(|error| format!("Impossible d’ouvrir la demande Motion HyperFrames : {error}"))?;
     let request: ExportRequest = serde_json::from_slice(&raw)
-        .map_err(|error| format!("Demande Motion Remotion JSON invalide : {error}"))?;
+        .map_err(|error| format!("Demande Motion HyperFrames JSON invalide : {error}"))?;
     validate_export_request(&request)?;
     Ok(request)
 }
@@ -687,7 +687,7 @@ pub fn save_outputs(request: &ExportRequest) -> Result<SavedOutputs, String> {
         .join(&project_hash[..24])
         .join(&operation_id);
     std::fs::create_dir_all(&result_dir).map_err(|error| {
-        format!("Impossible de préparer les résultats Motion Remotion : {error}")
+        format!("Impossible de préparer les résultats Motion HyperFrames : {error}")
     })?;
     let manifest = request.draft.manifest()?;
     let bytes = serde_json::to_vec_pretty(&manifest)
@@ -767,7 +767,7 @@ pub fn save_automation_recipe(request: &ExportRequest) -> Result<SavedOutputs, S
         .join(&project_hash[..24])
         .join(&operation_id);
     std::fs::create_dir_all(&result_dir)
-        .map_err(|error| format!("Impossible de préparer la recette Motion Remotion : {error}"))?;
+        .map_err(|error| format!("Impossible de préparer la recette Motion HyperFrames : {error}"))?;
     let recipe = request.draft.automation_recipe()?;
     let bytes = serde_json::to_vec_pretty(&recipe)
         .map_err(|error| format!("Recette Motion invalide : {error}"))?;
@@ -851,7 +851,7 @@ pub fn save_render_receipt(
         || receipt.get("expectedRevision").and_then(Value::as_i64) != Some(expected_revision)
     {
         return Err(
-            "Le reçu Remotion ne correspond pas à la demande, au projet ou à la révision active."
+            "Le reçu HyperFrames ne correspond pas à la demande, au projet ou à la révision active."
                 .to_owned(),
         );
     }
@@ -878,10 +878,10 @@ pub fn save_render_receipt(
     let raw_draft = database
         .setting_text(&format!("motion-template-draft:{project_id}"))?
         .ok_or_else(|| {
-            "Le brouillon Motion Remotion a disparu avant l’enregistrement du MP4.".to_owned()
+            "Le brouillon Motion HyperFrames a disparu avant l’enregistrement du MP4.".to_owned()
         })?;
     let draft: Draft = serde_json::from_str(&raw_draft)
-        .map_err(|error| format!("Brouillon Motion Remotion invalide : {error}"))?;
+        .map_err(|error| format!("Brouillon Motion HyperFrames invalide : {error}"))?;
     draft.validate()?;
     let canonical_draft = serde_json::to_value(&draft).map_err(|error| error.to_string())?;
     let actual_draft_hash = format!(

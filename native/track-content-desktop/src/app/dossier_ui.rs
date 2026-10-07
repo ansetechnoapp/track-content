@@ -11,69 +11,71 @@ use std::sync::mpsc::{self, TryRecvError};
 
 impl TrackContentApp {
     fn refresh_dossier_list(&mut self) {
-        self.dossier_error = None;
-        if self.dossier_store.is_none() {
+        self.dossier.error = None;
+        if self.dossier.store.is_none() {
             match crate::dossiers::DossierStore::discover() {
-                Ok(store) => self.dossier_store = Some(store),
+                Ok(store) => self.dossier.store = Some(store),
                 Err(error) => {
-                    self.dossier_error = Some(error);
-                    self.dossier_initialized = true;
+                    self.dossier.error = Some(error);
+                    self.dossier.initialized = true;
                     return;
                 }
             }
         }
-        if self.dossier_import_path.is_empty() {
+        if self.dossier.import_path.is_empty() {
             if let Ok(current) = std::env::current_dir() {
                 let candidate = current.join("project");
                 if candidate.is_dir() {
-                    self.dossier_import_path = candidate.to_string_lossy().into_owned();
+                    self.dossier.import_path = candidate.to_string_lossy().into_owned();
                 }
             }
         }
-        self.dossier_initialized = true;
+        self.dossier.initialized = true;
         let result = self
-            .dossier_store
+            .dossier
+            .store
             .as_ref()
             .expect("store initialized")
             .list();
         match result {
             Ok(entries) => {
-                self.dossier_entries = entries;
-                self.dossier_error = None;
-                if !self.dossier_selected_id.is_empty()
+                self.dossier.entries = entries;
+                self.dossier.error = None;
+                if !self.dossier.selected_id.is_empty()
                     && !self
-                        .dossier_entries
+                        .dossier
+                        .entries
                         .iter()
-                        .any(|entry| entry.folder_id == self.dossier_selected_id)
+                        .any(|entry| entry.folder_id == self.dossier.selected_id)
                 {
-                    self.dossier_selected_id.clear();
-                    self.dossier_view = None;
+                    self.dossier.selected_id.clear();
+                    self.dossier.view = None;
                 }
             }
-            Err(error) => self.dossier_error = Some(error),
+            Err(error) => self.dossier.error = Some(error),
         }
     }
 
     fn preview_dossier_import(&mut self) {
-        if self.dossier_import_busy {
+        if self.dossier.import_busy {
             return;
         }
-        self.dossier_error = None;
-        self.dossier_notice = None;
-        self.dossier_import_report = None;
-        self.dossier_import_preview = None;
-        let source = std::path::PathBuf::from(self.dossier_import_path.trim());
-        let Some(store) = self.dossier_store.clone() else {
-            self.dossier_error =
+        self.dossier.error = None;
+        self.dossier.notice = None;
+        self.dossier.import_report = None;
+        self.dossier.import_preview = None;
+        let source = std::path::PathBuf::from(self.dossier.import_path.trim());
+        let Some(store) = self.dossier.store.clone() else {
+            self.dossier.error =
                 Some("Le stockage local des dossiers n'est pas initialisé.".to_owned());
             return;
         };
         let (sender, receiver) = mpsc::channel();
-        self.dossier_import_rx = Some(receiver);
+        self.dossier.import_rx = Some(receiver);
         let control = Arc::new(crate::dossiers::DossierImportControl::new());
-        self.dossier_import_control = Some(control.clone());
-        self.dossier_import_busy = true;
-        self.dossier_import_status =
+        self.dossier.import_control = Some(control.clone());
+        self.dossier.import_busy = true;
+        self.dossier.import_status =
             Some("Analyse des dossiers, empreintes et historiques en arrière-plan…".to_owned());
         std::thread::spawn(move || {
             let result = store.preview_import_controlled(&source, &control);
@@ -82,26 +84,26 @@ impl TrackContentApp {
     }
 
     fn apply_dossier_import(&mut self) {
-        if self.dossier_import_busy {
+        if self.dossier.import_busy {
             return;
         }
-        let Some(preview) = self.dossier_import_preview.clone() else {
+        let Some(preview) = self.dossier.import_preview.clone() else {
             return;
         };
-        self.dossier_error = None;
-        self.dossier_notice = None;
-        let source = std::path::PathBuf::from(self.dossier_import_path.trim());
-        let Some(store) = self.dossier_store.clone() else {
-            self.dossier_error =
+        self.dossier.error = None;
+        self.dossier.notice = None;
+        let source = std::path::PathBuf::from(self.dossier.import_path.trim());
+        let Some(store) = self.dossier.store.clone() else {
+            self.dossier.error =
                 Some("Le stockage local des dossiers n'est pas initialisé.".to_owned());
             return;
         };
         let (sender, receiver) = mpsc::channel();
-        self.dossier_import_rx = Some(receiver);
+        self.dossier.import_rx = Some(receiver);
         let control = Arc::new(crate::dossiers::DossierImportControl::new());
-        self.dossier_import_control = Some(control.clone());
-        self.dossier_import_busy = true;
-        self.dossier_import_status = Some(
+        self.dossier.import_control = Some(control.clone());
+        self.dossier.import_busy = true;
+        self.dossier.import_status = Some(
             "Vérification de l’aperçu, puis copie et contrôle des fichiers en arrière-plan…"
                 .to_owned(),
         );
@@ -113,8 +115,8 @@ impl TrackContentApp {
     }
 
     pub(super) fn poll_dossier_import(&mut self) {
-        if self.dossier_import_busy {
-            if let Some(control) = &self.dossier_import_control {
+        if self.dossier.import_busy {
+            if let Some(control) = &self.dossier.import_control {
                 let progress = control.progress();
                 let byte_status = if progress.total_bytes > 0 {
                     format!(
@@ -141,23 +143,24 @@ impl TrackContentApp {
                 } else {
                     ""
                 };
-                self.dossier_import_status = Some(format!(
+                self.dossier.import_status = Some(format!(
                     "{} · {}{}{}",
                     progress.phase, byte_status, file_status, cancel_status
                 ));
             }
         }
         let received = self
-            .dossier_import_rx
+            .dossier
+            .import_rx
             .as_ref()
             .map(|receiver| receiver.try_recv());
         match received {
             Some(Ok(DossierImportMessage::Preview(Ok(preview)))) => {
-                self.dossier_import_rx = None;
-                self.dossier_import_control = None;
-                self.dossier_import_busy = false;
-                self.dossier_import_status = None;
-                self.dossier_notice = Some(format!(
+                self.dossier.import_rx = None;
+                self.dossier.import_control = None;
+                self.dossier.import_busy = false;
+                self.dossier.import_status = None;
+                self.dossier.notice = Some(format!(
                     "Aperçu : {} projets, {} fichiers dont {} artefacts de production, {} nouveaux projets et {} projets divergents.",
                     preview.project_count,
                     preview.file_count,
@@ -165,68 +168,70 @@ impl TrackContentApp {
                     preview.new_projects,
                     preview.divergent_projects,
                 ));
-                self.dossier_import_preview = Some(preview);
+                self.dossier.import_preview = Some(preview);
             }
             Some(Ok(DossierImportMessage::Preview(Err(error)))) => {
-                self.dossier_import_rx = None;
+                self.dossier.import_rx = None;
                 let cancelled = self
-                    .dossier_import_control
+                    .dossier
+                    .import_control
                     .as_ref()
                     .is_some_and(|control| control.cancellation_requested())
                     && error.contains("Import annulé par l’utilisateur");
-                self.dossier_import_control = None;
-                self.dossier_import_busy = false;
-                self.dossier_import_status = None;
-                self.dossier_import_preview = None;
+                self.dossier.import_control = None;
+                self.dossier.import_busy = false;
+                self.dossier.import_status = None;
+                self.dossier.import_preview = None;
                 if cancelled {
-                    self.dossier_notice = Some("Aperçu interrompu à la demande. La source n’a pas été modifiée; tu peux relancer l’aperçu.".to_owned());
+                    self.dossier.notice = Some("Aperçu interrompu à la demande. La source n’a pas été modifiée; tu peux relancer l’aperçu.".to_owned());
                 } else {
-                    self.dossier_error = Some(error);
+                    self.dossier.error = Some(error);
                 }
             }
             Some(Ok(DossierImportMessage::Applied(Ok(report)))) => {
-                self.dossier_import_rx = None;
-                self.dossier_import_control = None;
-                self.dossier_import_busy = false;
-                self.dossier_import_status = None;
-                self.dossier_import_preview = None;
-                self.dossier_create_preview = None;
-                self.dossier_notice = Some(format!(
+                self.dossier.import_rx = None;
+                self.dossier.import_control = None;
+                self.dossier.import_busy = false;
+                self.dossier.import_status = None;
+                self.dossier.import_preview = None;
+                self.dossier.create_preview = None;
+                self.dossier.notice = Some(format!(
                     "Import confirmé : {} projets ajoutés, {} fichiers copiés, {} artefacts inscrits dans les résultats, {} versions divergentes conservées.",
                     report.projects_added,
                     report.files_added,
                     report.artifact_count,
                     report.divergent_projects_preserved,
                 ));
-                self.dossier_import_report = Some(report);
+                self.dossier.import_report = Some(report);
                 self.refresh_dossier_list();
                 self.refresh_operations();
             }
             Some(Ok(DossierImportMessage::Applied(Err(error)))) => {
-                self.dossier_import_rx = None;
+                self.dossier.import_rx = None;
                 let cancelled = self
-                    .dossier_import_control
+                    .dossier
+                    .import_control
                     .as_ref()
                     .is_some_and(|control| control.cancellation_requested())
                     && error.contains("Import annulé par l’utilisateur");
-                self.dossier_import_control = None;
-                self.dossier_import_busy = false;
-                self.dossier_import_status = None;
+                self.dossier.import_control = None;
+                self.dossier.import_busy = false;
+                self.dossier.import_status = None;
                 if cancelled {
-                    self.dossier_notice = Some("Import interrompu à la demande. Les fichiers déjà vérifiés sont conservés; confirme à nouveau l’import pour le reprendre.".to_owned());
+                    self.dossier.notice = Some("Import interrompu à la demande. Les fichiers déjà vérifiés sont conservés; confirme à nouveau l’import pour le reprendre.".to_owned());
                 } else {
-                    self.dossier_import_preview = None;
-                    self.dossier_error = Some(error);
+                    self.dossier.import_preview = None;
+                    self.dossier.error = Some(error);
                 }
             }
             Some(Err(TryRecvError::Empty)) | None => {}
             Some(Err(TryRecvError::Disconnected)) => {
-                self.dossier_import_rx = None;
-                self.dossier_import_control = None;
-                self.dossier_import_busy = false;
-                self.dossier_import_status = None;
-                self.dossier_import_preview = None;
-                self.dossier_error = Some(
+                self.dossier.import_rx = None;
+                self.dossier.import_control = None;
+                self.dossier.import_busy = false;
+                self.dossier.import_status = None;
+                self.dossier.import_preview = None;
+                self.dossier.error = Some(
                     "L’import des dossiers s’est arrêté avant de transmettre son résultat."
                         .to_owned(),
                 );
@@ -235,55 +240,59 @@ impl TrackContentApp {
     }
 
     fn preview_project_dossier_creation(&mut self) {
-        self.dossier_error = None;
-        self.dossier_notice = None;
-        self.dossier_create_preview = None;
+        self.dossier.error = None;
+        self.dossier.notice = None;
+        self.dossier.create_preview = None;
         let Some(project) = self
+            .project_catalog
             .projects
             .iter()
-            .find(|project| project.project_id == self.project_id)
+            .find(|project| project.project_id == self.shell.project_id)
             .cloned()
         else {
-            self.dossier_error =
+            self.dossier.error =
                 Some("Choisis un projet Desktop actif avant de préparer son dossier.".to_owned());
             return;
         };
         let result = self
-            .dossier_store
+            .dossier
+            .store
             .as_ref()
             .ok_or_else(|| "Le stockage local des dossiers n'est pas initialisé.".to_owned())
             .and_then(|store| store.preview_project_dossier(&project));
         match result {
             Ok(preview) => {
-                self.dossier_notice = Some(format!(
+                self.dossier.notice = Some(format!(
                     "Aperçu prêt : dossier {} pour « {} », lié à {}. Aucun fichier n’a encore été écrit.",
                     preview.folder_id, preview.title, preview.draft_id,
                 ));
-                self.dossier_create_preview = Some(preview);
+                self.dossier.create_preview = Some(preview);
             }
-            Err(error) => self.dossier_error = Some(error),
+            Err(error) => self.dossier.error = Some(error),
         }
     }
 
     fn create_project_dossier(&mut self) {
-        let Some(preview) = self.dossier_create_preview.clone() else {
+        let Some(preview) = self.dossier.create_preview.clone() else {
             return;
         };
         let Some(project) = self
+            .project_catalog
             .projects
             .iter()
             .find(|project| project.project_id == preview.project_id)
             .cloned()
         else {
-            self.dossier_error = Some(
+            self.dossier.error = Some(
                 "Le projet n’est plus dans la bibliothèque. Actualise-la puis refais l’aperçu."
                     .to_owned(),
             );
-            self.dossier_create_preview = None;
+            self.dossier.create_preview = None;
             return;
         };
         let result = self
-            .dossier_store
+            .dossier
+            .store
             .as_ref()
             .ok_or_else(|| "Le stockage local des dossiers n'est pas initialisé.".to_owned())
             .and_then(|store| {
@@ -295,8 +304,8 @@ impl TrackContentApp {
             });
         match result {
             Ok(report) => {
-                self.dossier_create_preview = None;
-                self.dossier_notice = Some(format!(
+                self.dossier.create_preview = None;
+                self.dossier.notice = Some(format!(
                     "Dossier {} créé. La confirmation est enregistrée sous l’opération {}.",
                     report.folder_id, report.operation_id,
                 ));
@@ -304,26 +313,27 @@ impl TrackContentApp {
                 self.open_dossier(&report.folder_id);
             }
             Err(error) => {
-                self.dossier_create_preview = None;
+                self.dossier.create_preview = None;
                 self.refresh_dossier_list();
-                self.dossier_error = Some(error);
+                self.dossier.error = Some(error);
             }
         }
     }
 
     fn open_dossier_reference(&mut self, name: &str) {
-        self.dossier_error = None;
+        self.dossier.error = None;
         let result = self
-            .dossier_store
+            .dossier
+            .store
             .as_ref()
             .ok_or_else(|| "Le stockage local des dossiers n'est pas initialisé.".to_owned())
             .and_then(|store| store.load_registry_document(name));
         match result {
             Ok(content) => {
-                self.dossier_reference_name = name.to_owned();
-                self.dossier_reference_content = content;
+                self.dossier.reference_name = name.to_owned();
+                self.dossier.reference_content = content;
             }
-            Err(error) => self.dossier_error = Some(error),
+            Err(error) => self.dossier.error = Some(error),
         }
     }
 
@@ -360,7 +370,7 @@ impl TrackContentApp {
     }
 
     fn request_dossier_notes_reload(&mut self) {
-        let Some(view) = self.dossier_view.as_ref() else {
+        let Some(view) = self.dossier.view.as_ref() else {
             return;
         };
         let folder_id = view.summary.folder_id.clone();
@@ -369,26 +379,27 @@ impl TrackContentApp {
             .get("users.md")
             .map(String::as_str)
             .unwrap_or("");
-        if Self::dossier_user_draft_is_dirty(&self.dossier_users_draft, saved_content) {
-            self.dossier_reload_confirmation = true;
+        if Self::dossier_user_draft_is_dirty(&self.dossier.users_draft, saved_content) {
+            self.dossier.reload_confirmation = true;
         } else {
             self.load_dossier(&folder_id, true);
         }
     }
 
     fn confirm_dossier_notes_reload(&mut self) {
-        let folder_id = self.dossier_selected_id.clone();
+        let folder_id = self.dossier.selected_id.clone();
         if !folder_id.is_empty() {
             self.load_dossier(&folder_id, true);
         }
     }
 
     fn load_dossier(&mut self, folder_id: &str, discard_target_draft: bool) {
-        self.dossier_error = None;
-        let current_folder_id = self.dossier_selected_id.clone();
-        let current_draft = self.dossier_users_draft.clone();
+        self.dossier.error = None;
+        let current_folder_id = self.dossier.selected_id.clone();
+        let current_draft = self.dossier.users_draft.clone();
         let result = self
-            .dossier_store
+            .dossier
+            .store
             .as_ref()
             .ok_or_else(|| "Le registre des dossiers n'est pas initialisé.".to_owned())
             .and_then(|store| store.load(folder_id));
@@ -401,90 +412,92 @@ impl TrackContentApp {
                     .get("users.md")
                     .map(String::as_str)
                     .unwrap_or("");
-                self.dossier_users_draft = Self::transition_dossier_user_draft(
-                    &mut self.dossier_users_drafts,
+                self.dossier.users_draft = Self::transition_dossier_user_draft(
+                    &mut self.dossier.users_drafts,
                     &current_folder_id,
                     &current_draft,
                     &loaded_folder_id,
                     saved_content,
                     discard_target_draft,
                 );
-                self.dossier_selected_id = loaded_folder_id;
+                self.dossier.selected_id = loaded_folder_id;
                 if !same_dossier {
-                    self.dossier_active_document = "Info.md".to_owned();
+                    self.dossier.active_document = "Info.md".to_owned();
                 }
-                self.dossier_conflict = None;
-                self.dossier_reload_confirmation = false;
-                self.dossier_view = Some(std::sync::Arc::new(view));
+                self.dossier.conflict = None;
+                self.dossier.reload_confirmation = false;
+                self.dossier.view = Some(std::sync::Arc::new(view));
             }
-            Err(error) => self.dossier_error = Some(error),
+            Err(error) => self.dossier.error = Some(error),
         }
     }
 
     fn save_dossier_notes(&mut self) {
-        let Some(view) = self.dossier_view.as_ref() else {
+        let Some(view) = self.dossier.view.as_ref() else {
             return;
         };
-        self.dossier_error = None;
-        self.dossier_notice = None;
+        self.dossier.error = None;
+        self.dossier.notice = None;
         let folder_id = view.summary.folder_id.clone();
         let expected = view.users_sha256.clone();
         let result = self
-            .dossier_store
+            .dossier
+            .store
             .as_ref()
             .ok_or_else(|| "Le registre des dossiers n'est pas initialisé.".to_owned())
             .and_then(|store| {
-                store.save_user_notes(&folder_id, &self.dossier_users_draft, &expected)
+                store.save_user_notes(&folder_id, &self.dossier.users_draft, &expected)
             });
         match result {
             Ok(crate::dossiers::SaveUserNotesResult::Saved { .. }) => {
-                self.dossier_notice =
+                self.dossier.notice =
                     Some("users.md enregistré sans reformuler tes remarques.".to_owned());
                 self.open_dossier(&folder_id);
-                self.dossier_active_document = "users.md".to_owned();
+                self.dossier.active_document = "users.md".to_owned();
             }
             Ok(crate::dossiers::SaveUserNotesResult::Conflict {
                 current_content,
                 current_sha256,
             }) => {
-                self.dossier_conflict = Some((current_content, current_sha256));
-                self.dossier_error = Some("users.md a changé depuis son ouverture. Le texte local est conservé; compare les deux versions avant de recharger.".to_owned());
+                self.dossier.conflict = Some((current_content, current_sha256));
+                self.dossier.error = Some("users.md a changé depuis son ouverture. Le texte local est conservé; compare les deux versions avant de recharger.".to_owned());
             }
-            Err(error) => self.dossier_error = Some(error),
+            Err(error) => self.dossier.error = Some(error),
         }
     }
 
     fn export_dossier_copy(&mut self, file_name: &str, content: &str) {
-        let destination = self.dossier_export_path.trim();
+        let destination = self.dossier.export_path.trim();
         if destination.is_empty() {
-            self.dossier_error =
+            self.dossier.error =
                 Some("Indique un nouveau chemin de fichier pour enregistrer une copie.".to_owned());
             return;
         }
         let result = self
-            .dossier_store
+            .dossier
+            .store
             .as_ref()
             .ok_or_else(|| "Le registre des dossiers n'est pas initialisé.".to_owned())
             .and_then(|store| store.export_copy(std::path::Path::new(destination), content));
         match result {
             Ok(()) => {
-                self.dossier_error = None;
-                self.dossier_notice =
+                self.dossier.error = None;
+                self.dossier.notice =
                     Some(format!("Copie de {file_name} enregistrée : {destination}"));
             }
-            Err(error) => self.dossier_error = Some(error),
+            Err(error) => self.dossier.error = Some(error),
         }
     }
 
     pub(super) fn dossiers_module_screen(&mut self, ui: &mut egui::Ui) {
-        if !self.dossier_initialized {
+        if !self.dossier.initialized {
             self.refresh_dossier_list();
         }
         ui.heading("Dossiers et prompts");
         ui.label("Consulte les documents importés; la création prépare un dossier local pour un projet Desktop déjà lié.");
         ui.group(|ui| {
             ui.heading("Dossier du projet actif");
-            let active_project = self.projects.iter().find(|project| project.project_id == self.project_id).cloned();
+            let active_project = self.project_catalog.projects.iter().find(|project| project.project_id == self.shell.project_id).cloned();
             let link_is_exact = active_project.as_ref().is_some_and(|project| {
                 project.draft_id.as_ref().is_some_and(|draft_id| !draft_id.trim().is_empty())
                     && project.capcut_title.as_deref() == Some(project.title.as_str())
@@ -503,7 +516,7 @@ impl TrackContentApp {
             if ui.add_enabled(link_is_exact, egui::Button::new("Prévisualiser le prochain dossier")).clicked() {
                 self.preview_project_dossier_creation();
             }
-            if let Some(preview) = self.dossier_create_preview.clone() {
+            if let Some(preview) = self.dossier.create_preview.clone() {
                 ui.separator();
                 ui.strong(format!("Dossier proposé : {}", preview.folder_id));
                 ui.label(format!("Titre exact : {}", preview.title));
@@ -512,7 +525,7 @@ impl TrackContentApp {
                 ui.small("La confirmation écrit les fichiers locaux et journalise ton approbation dans Opérations. Elle ne crée ni ne modifie un projet Studio ou CapCut.");
                 ui.horizontal(|ui| {
                     if ui.button("Confirmer la création locale").clicked() { self.create_project_dossier(); }
-                    if ui.button("Annuler l’aperçu").clicked() { self.dossier_create_preview = None; }
+                    if ui.button("Annuler l’aperçu").clicked() { self.dossier.create_preview = None; }
                 });
             }
         });
@@ -520,15 +533,15 @@ impl TrackContentApp {
             ui.label(egui::RichText::new("Importer les dossiers et productions de project/").strong());
             ui.label("La source reste en lecture seule. Les artefacts de production sont copiés en flux continu et ajoutés aux résultats du projet après contrôle de son identifiant et de son titre exact.");
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.dossier_import_path)
-                    .hint_text("C:\\Users\\...\\track_content\\project").desired_width(540.0).interactive(!self.dossier_import_busy));
-                if ui.add_enabled(!self.dossier_import_busy, egui::Button::new("Prévisualiser l’import")).clicked() { self.preview_dossier_import(); }
+                ui.add(egui::TextEdit::singleline(&mut self.dossier.import_path)
+                    .hint_text("C:\\Users\\...\\track_content\\project").desired_width(540.0).interactive(!self.dossier.import_busy));
+                if ui.add_enabled(!self.dossier.import_busy, egui::Button::new("Prévisualiser l’import")).clicked() { self.preview_dossier_import(); }
             });
-            if let Some(status) = &self.dossier_import_status {
+            if let Some(status) = &self.dossier.import_status {
                 ui.horizontal(|ui| { ui.spinner(); ui.label(status); });
             }
-            if let Some(preview) = self.dossier_import_preview.clone() {
-                let same_source = preview.source_path == self.dossier_import_path.trim();
+            if let Some(preview) = self.dossier.import_preview.clone() {
+                let same_source = preview.source_path == self.dossier.import_path.trim();
                 ui.small(format!("Source en lecture seule : {}", preview.source_path));
                 ui.small(format!(
                     "Empreinte {} · {} projets · {} fichiers · {} productions · {} résultats historiques · {} exécutions · {} historiques non liés · {} octets · {} nouveaux · {} divergents{}",
@@ -539,13 +552,13 @@ impl TrackContentApp {
                 ));
                 if !same_source { ui.colored_label(crate::ui_theme::warning(ui), "Le chemin a changé. Recrée l’aperçu avant de confirmer."); }
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!self.dossier_import_busy && !preview.already_imported && same_source, egui::Button::new("Confirmer l’import")).clicked() {
+                    if ui.add_enabled(!self.dossier.import_busy && !preview.already_imported && same_source, egui::Button::new("Confirmer l’import")).clicked() {
                         self.apply_dossier_import();
                     }
-                    if ui.add_enabled(!self.dossier_import_busy, egui::Button::new("Effacer l’aperçu")).clicked() { self.dossier_import_preview = None; }
+                    if ui.add_enabled(!self.dossier.import_busy, egui::Button::new("Effacer l’aperçu")).clicked() { self.dossier.import_preview = None; }
                 });
             }
-            if let Some(report) = self.dossier_import_report.clone() {
+            if let Some(report) = self.dossier.import_report.clone() {
                 ui.small(format!("Dernier reçu {} · {} projets · {} fichiers copiés · {} productions · {} résultats historiques · {} exécutions · {} historiques non liés · {} versions à comparer{}",
                     &report.source_fingerprint[..16], report.projects_added, report.files_added, report.artifact_count,
                     report.legacy_artifact_count, report.legacy_execution_count, report.unlinked_history_count, report.divergent_projects_preserved,
@@ -564,9 +577,9 @@ impl TrackContentApp {
                 }
             }
         });
-        if !self.dossier_reference_name.is_empty() {
-            let name = self.dossier_reference_name.clone();
-            let content = self.dossier_reference_content.clone();
+        if !self.dossier.reference_name.is_empty() {
+            let name = self.dossier.reference_name.clone();
+            let content = self.dossier.reference_content.clone();
             ui.group(|ui| {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&name).strong());
@@ -577,7 +590,7 @@ impl TrackContentApp {
                         self.export_dossier_copy(&name, &content);
                     }
                     if ui.button("Fermer").clicked() {
-                        self.dossier_reference_name.clear();
+                        self.dossier.reference_name.clear();
                     }
                 });
                 egui::ScrollArea::vertical()
@@ -595,18 +608,19 @@ impl TrackContentApp {
         ui.horizontal(|ui| {
             ui.label("Rechercher");
             ui.add(
-                egui::TextEdit::singleline(&mut self.dossier_search)
+                egui::TextEdit::singleline(&mut self.dossier.search)
                     .hint_text("identifiant, titre, type")
                     .desired_width(300.0),
             );
-            ui.checkbox(&mut self.dossier_group_by_type, "Trier par type");
+            ui.checkbox(&mut self.dossier.group_by_type, "Trier par type");
             if ui.button("Actualiser les dossiers").clicked() {
                 self.refresh_dossier_list();
             }
         });
-        let query = self.dossier_search.trim().to_lowercase();
+        let query = self.dossier.search.trim().to_lowercase();
         let mut entries: Vec<_> = self
-            .dossier_entries
+            .dossier
+            .entries
             .iter()
             .filter(|entry| {
                 query.is_empty()
@@ -616,7 +630,7 @@ impl TrackContentApp {
             })
             .cloned()
             .collect();
-        if self.dossier_group_by_type {
+        if self.dossier.group_by_type {
             entries.sort_by(|left, right| {
                 left.content_type
                     .to_lowercase()
@@ -638,13 +652,13 @@ impl TrackContentApp {
                         };
                         if ui
                             .selectable_label(
-                                self.dossier_selected_id == entry.folder_id,
+                                self.dossier.selected_id == entry.folder_id,
                                 format!(
                                     "{} · {} · {} · {}",
                                     entry.folder_id,
                                     entry.title,
                                     kind,
-                                    if self.dossier_group_by_type {
+                                    if self.dossier.group_by_type {
                                         "type"
                                     } else {
                                         "identifiant"
@@ -659,14 +673,14 @@ impl TrackContentApp {
                 });
         });
 
-        if let Some(error) = &self.dossier_error {
+        if let Some(error) = &self.dossier.error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
-        if let Some(notice) = &self.dossier_notice {
+        if let Some(notice) = &self.dossier.notice {
             ui.colored_label(crate::ui_theme::success(ui), notice);
         }
-        let Some(view) = self.dossier_view.clone() else {
-            if entries.is_empty() && self.dossier_error.is_none() {
+        let Some(view) = self.dossier.view.clone() else {
+            if entries.is_empty() && self.dossier.error.is_none() {
                 ui.label("Aucun dossier numérique n'est disponible dans project/.");
             } else {
                 ui.label("Sélectionne un dossier pour consulter ses documents.");
@@ -689,19 +703,19 @@ impl TrackContentApp {
         ui.horizontal_wrapped(|ui| {
             for name in ["Info.md", "plan.md", "Prompts.md", "users.md"] {
                 if ui
-                    .selectable_label(self.dossier_active_document == name, name)
+                    .selectable_label(self.dossier.active_document == name, name)
                     .clicked()
                 {
-                    self.dossier_active_document = name.to_owned();
-                    self.dossier_conflict = None;
-                    self.dossier_reload_confirmation = false;
+                    self.dossier.active_document = name.to_owned();
+                    self.dossier.conflict = None;
+                    self.dossier.reload_confirmation = false;
                 }
             }
             for prompt in &view.prompt_files {
                 let id = format!("prompt:{}", prompt.file_name);
                 if ui
                     .selectable_label(
-                        self.dossier_active_document == id,
+                        self.dossier.active_document == id,
                         format!(
                             "{} · {}",
                             if prompt.is_scene { "Scène" } else { "Prompt" },
@@ -710,27 +724,28 @@ impl TrackContentApp {
                     )
                     .clicked()
                 {
-                    self.dossier_active_document = id;
-                    self.dossier_conflict = None;
-                    self.dossier_reload_confirmation = false;
+                    self.dossier.active_document = id;
+                    self.dossier.conflict = None;
+                    self.dossier.reload_confirmation = false;
                 }
             }
         });
 
         let prompt = self
-            .dossier_active_document
+            .dossier
+            .active_document
             .strip_prefix("prompt:")
             .and_then(|name| view.prompt_files.iter().find(|file| file.file_name == name));
         let file_name = prompt
             .map(|file| file.file_name.clone())
-            .unwrap_or_else(|| self.dossier_active_document.clone());
-        let mut content = if self.dossier_active_document == "users.md" {
-            self.dossier_users_draft.clone()
+            .unwrap_or_else(|| self.dossier.active_document.clone());
+        let mut content = if self.dossier.active_document == "users.md" {
+            self.dossier.users_draft.clone()
         } else if let Some(prompt) = prompt {
             prompt.content.clone()
         } else {
             view.documents
-                .get(&self.dossier_active_document)
+                .get(&self.dossier.active_document)
                 .cloned()
                 .unwrap_or_default()
         };
@@ -740,7 +755,7 @@ impl TrackContentApp {
             }
             ui.label("Copie locale");
             ui.add(
-                egui::TextEdit::singleline(&mut self.dossier_export_path)
+                egui::TextEdit::singleline(&mut self.dossier.export_path)
                     .hint_text("C:\\Users\\...\\Desktop\\nom-du-fichier.md")
                     .desired_width(390.0),
             );
@@ -748,10 +763,10 @@ impl TrackContentApp {
                 self.export_dossier_copy(&file_name, &content);
             }
         });
-        if self.dossier_active_document == "users.md" {
+        if self.dossier.active_document == "users.md" {
             ui.label("Écris tes remarques avec tes mots. L'application les conserve telles quelles et vérifie l'empreinte avant la sauvegarde.");
             ui.add(
-                egui::TextEdit::multiline(&mut self.dossier_users_draft)
+                egui::TextEdit::multiline(&mut self.dossier.users_draft)
                     .desired_rows(16)
                     .desired_width(f32::INFINITY),
             );
@@ -764,10 +779,10 @@ impl TrackContentApp {
                 }
                 ui.label(format!(
                     "{} / 100 000 octets",
-                    self.dossier_users_draft.len()
+                    self.dossier.users_draft.len()
                 ));
             });
-            if self.dossier_reload_confirmation {
+            if self.dossier.reload_confirmation {
                 let mut confirm_reload = false;
                 let mut keep_editing = false;
                 ui.group(|ui| {
@@ -783,12 +798,12 @@ impl TrackContentApp {
                     });
                 });
                 if keep_editing {
-                    self.dossier_reload_confirmation = false;
+                    self.dossier.reload_confirmation = false;
                 } else if confirm_reload {
                     self.confirm_dossier_notes_reload();
                 }
             }
-            if let Some((remote, _)) = &self.dossier_conflict {
+            if let Some((remote, _)) = &self.dossier.conflict {
                 ui.group(|ui| {
                     ui.colored_label(
                         crate::ui_theme::warning(ui),
@@ -800,12 +815,12 @@ impl TrackContentApp {
                             ui.monospace(remote);
                         });
                     if ui.button("Copier ma saisie locale").clicked() {
-                        ui.ctx().copy_text(self.dossier_users_draft.clone());
+                        ui.ctx().copy_text(self.dossier.users_draft.clone());
                     }
                 });
             }
         } else {
-            if self.dossier_active_document == "plan.md" {
+            if self.dossier.active_document == "plan.md" {
                 let steps = content
                     .lines()
                     .filter(|line| line.trim_start().starts_with("- ["))
@@ -834,7 +849,8 @@ impl TrackContentApp {
         }
         for revision in &view.revisions {
             let alternate = self
-                .dossier_active_document
+                .dossier
+                .active_document
                 .strip_prefix("prompt:")
                 .and_then(|name| {
                     revision
@@ -846,7 +862,7 @@ impl TrackContentApp {
                 .or_else(|| {
                     revision
                         .documents
-                        .get(&self.dossier_active_document)
+                        .get(&self.dossier.active_document)
                         .cloned()
                 });
             let Some(alternate) = alternate else {

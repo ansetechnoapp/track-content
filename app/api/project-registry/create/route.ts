@@ -2,6 +2,7 @@ import { isLocalDesktopHost } from "../../../../tools/desktop-session-protocol.m
 import { requireRequestUser } from "../../../server/request-user";
 import { getContentProductionProject } from "../../../server/content-production-project-service";
 import { createProductionIntent } from "../../../domain/production-intent";
+import { assertProductionOrigin, productionFailure } from "../../../server/production-http";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -9,6 +10,11 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   if (process.env.NODE_ENV !== "development" || !isLocalDesktopHost(request.headers.get("host"))) {
     return Response.json({ error: "Session locale Desktop requise." }, { status: 404 });
+  }
+  try {
+    assertProductionOrigin(request);
+  } catch (error) {
+    return productionFailure(error);
   }
   try {
     const user = await requireRequestUser();

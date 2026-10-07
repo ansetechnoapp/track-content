@@ -118,7 +118,6 @@ $outputFull = [IO.Path]::GetFullPath($OutputRoot)
 $runtimeFull = [IO.Path]::GetFullPath($runtime)
 $recursiveCopyRoots = @(
     [IO.Path]::GetFullPath((Join-Path $repoRoot 'tools')),
-    [IO.Path]::GetFullPath((Join-Path $repoRoot 'remotion')),
     [IO.Path]::GetFullPath((Join-Path $repoRoot 'app/domain')),
     [IO.Path]::GetFullPath((Join-Path $desktopRoot 'resources')),
     [IO.Path]::GetFullPath((Join-Path $runtime 'python')),
@@ -207,7 +206,6 @@ try {
         Copy-Item -LiteralPath (Join-Path $repoRoot $asset) -Destination $assetDestination
     }
     Copy-Tree (Join-Path $repoRoot 'tools') (Join-Path $stage 'tools')
-    Copy-Tree (Join-Path $repoRoot 'remotion') (Join-Path $stage 'remotion')
     Copy-Tree (Join-Path $repoRoot 'app/domain') (Join-Path $stage 'app/domain')
     New-Item -ItemType Directory -Path (Join-Path $stage 'models') -Force | Out-Null
     foreach ($model in $modelFiles) {
@@ -281,14 +279,16 @@ try {
 
     $manifestModules = @(
         @{ path = 'node_modules/svgo/package.json'; expected = '^4\.' },
-        @{ path = 'node_modules/@remotion/bundler/package.json'; expected = '^4\.0\.524$' },
-        @{ path = 'node_modules/@remotion/renderer/package.json'; expected = '^4\.0\.524$' }
+        @{ path = 'node_modules/hyperframes/package.json'; expected = '^0\.8\.41$' }
     )
     foreach ($module in $manifestModules) {
         $modulePath = Join-Path $stage $module.path
         if (-not (Test-Path -LiteralPath $modulePath -PathType Leaf)) { throw "Dépendance Node absente après pnpm install : $($module.path)" }
         $moduleInfo = Get-Content -LiteralPath $modulePath -Raw | ConvertFrom-Json
         if ($moduleInfo.version -notmatch $module.expected) { throw "Version incompatible pour $($module.path) : $($moduleInfo.version)" }
+    }
+    foreach ($legacyPath in @('node_modules/remotion', 'node_modules/@remotion')) {
+        if (Test-Path -LiteralPath (Join-Path $stage $legacyPath)) { throw "Le paquet contient encore la dépendance Remotion supprimée : $legacyPath" }
     }
 
     $buildTargetRoot = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR) } else { Join-Path $desktopRoot 'target' }

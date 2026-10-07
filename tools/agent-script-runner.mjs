@@ -11,7 +11,12 @@ const MAX_LOG_LINES = 500;
 const MAX_RUNS = 60;
 const runs = new Map();
 const activeRunIds = new Set();
+const runPersistenceQueues = new Map();
 let activeRunId = "";
+
+function httpError(message, status) {
+  return Object.assign(new Error(message), { status });
+}
 
 function runCacheScope(owner, projectId) {
   return `${ownerFolder(owner)}:${safeId(projectId)}:`;
@@ -35,7 +40,7 @@ function scopedActiveRunIds(owner, projectId) {
 function safeId(value, fallback = "") {
   const normalized = String(value || "").trim();
   if (!normalized) return fallback;
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,149}$/.test(normalized)) throw new Error("Identifiant de script invalide.");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,149}$/.test(normalized)) throw httpError("Identifiant de script invalide.", 400);
   return normalized;
 }
 
@@ -61,7 +66,7 @@ async function readBody(request) {
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 512 * 1024) throw new Error("La demande de script dépasse 512 Ko.");
+    if (size > 512 * 1024) throw httpError("La demande de script dépasse 512 Ko.", 413);
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
@@ -103,13 +108,42 @@ export function scriptDesktopApprovalEnvironment(script, approval, projectId) {
   return environment;
 }
 
+class RunPersistenceError extends Error {
+  constructor(runId, cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    super(`Échec de persistance du run ${runId} : ${reason}`, { cause });
+    this.name = "RunPersistenceError";
+    this.code = "AGENT_RUN_PERSISTENCE";
+  }
+}
+
 async function persistRun(run, owner) {
-  const directory = scopeFolder(owner, run.projectId);
-  await mkdir(directory, { recursive: true });
   const target = runFile(owner, run.projectId, run.runId);
-  const temporary = target + "." + randomUUID() + ".pending";
-  await writeFile(temporary, JSON.stringify(publicRun(run), null, 2), { flag: "wx" });
-  await rename(temporary, target);
+  let snapshot;
+  try {
+    snapshot = JSON.stringify(publicRun(run), null, 2);
+  } catch (error) {
+    throw new RunPersistenceError(run.runId, error);
+  }
+  const previous = runPersistenceQueues.get(target) || Promise.resolve();
+  const operation = previous.catch(() => undefined).then(async () => {
+    const directory = path.dirname(target);
+    const temporary = target + "." + randomUUID() + ".pending";
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(temporary, snapshot, { flag: "wx" });
+      await rename(temporary, target);
+    } catch (error) {
+      await unlink(temporary).catch(() => undefined);
+      throw new RunPersistenceError(run.runId, error);
+    }
+  });
+  runPersistenceQueues.set(target, operation);
+  try {
+    await operation;
+  } finally {
+    if (runPersistenceQueues.get(target) === operation) runPersistenceQueues.delete(target);
+  }
 }
 
 function log(run, stream, message) {
@@ -247,43 +281,57 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
   if (result.code !== 0) throw new Error(`${script.name} a échoué avec le code ${result.code}.`);
 }
 
-async function executeRun(run, owner, script) {
+export async function executeRun(run, owner, script, { persist = persistRun } = {}) {
   const controller = new AbortController();
   let checkingCancellation = false;
-  const cancellationTimer = setInterval(async () => {
-    if (checkingCancellation || controller.signal.aborted) return;
-    checkingCancellation = true;
-    try {
-      const marker = cancelFile(owner, run.projectId, run.runId);
-      await readFile(marker);
-      await unlink(marker).catch(() => undefined);
-      controller.abort();
-      log(run, "system", "Annulation reçue du canal de contrôle partagé.");
-      await persistRun(run, owner);
-    } catch (error) {
-      if (error?.code !== "ENOENT") log(run, "system", `Échec de lecture du signal d’annulation : ${error.message || error}`);
-    } finally {
-      checkingCancellation = false;
-    }
-  }, 200);
-  cancellationTimer.unref?.();
-  run.controller = controller;
-  activeRunIds.add(run.runId);
-  updateActiveRunId();
-  run.status = "running";
-  run.startedAt = new Date().toISOString();
-  run.updatedAt = run.startedAt;
-  const maintenanceSync = script.id === "project.registry-sync" && script.automaticMaintenance === true;
-  const reviewGatedNarration = hasApprovedVoiceReviewGate(script);
-  log(run, "system", allScriptsAreReadOnly(script)
-    ? "Mode lecture seule confirmé."
-    : maintenanceSync
-      ? "Projection d’identités dérivée autorisée automatiquement; sources précontrôlées et verrouillées par le scheduler."
-      : reviewGatedNarration
-        ? "La génération est autorisée après validation vocale enregistrée; le résultat audio restera en attente de votre revue."
-        : "Le script demande une écriture ou un rendu : confirmation dans Track Content Desktop requise.");
-  await persistRun(run, owner);
+  let cancellationTimer = null;
   try {
+    run.controller = controller;
+    activeRunIds.add(run.runId);
+    updateActiveRunId();
+    run.status = "running";
+    run.startedAt = new Date().toISOString();
+    run.updatedAt = run.startedAt;
+    cancellationTimer = setInterval(async () => {
+      if (checkingCancellation || controller.signal.aborted || ["completed", "failed", "cancelled"].includes(run.status)) return;
+      checkingCancellation = true;
+      try {
+        const marker = cancelFile(owner, run.projectId, run.runId);
+        try {
+          await readFile(marker);
+        } catch (error) {
+          if (error?.code !== "ENOENT") log(run, "system", `Échec de lecture du signal d’annulation : ${error.message || error}`);
+          return;
+        }
+        await unlink(marker).catch(() => undefined);
+        if (["completed", "failed", "cancelled"].includes(run.status)) return;
+        controller.abort();
+        log(run, "system", "Annulation reçue du canal de contrôle partagé.");
+        try {
+          await persistRun(run, owner);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          log(run, "system", `État d’annulation non sauvegardé : ${message}`);
+          process.stderr.write(`[agent-script-runner] run ${run.runId}: ${message}\n`);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        log(run, "system", `Échec du contrôle d’annulation : ${message}`);
+      } finally {
+        checkingCancellation = false;
+      }
+    }, 200);
+    cancellationTimer.unref?.();
+    const maintenanceSync = script.id === "project.registry-sync" && script.automaticMaintenance === true;
+    const reviewGatedNarration = hasApprovedVoiceReviewGate(script);
+    log(run, "system", allScriptsAreReadOnly(script)
+      ? "Mode lecture seule confirmé."
+      : maintenanceSync
+        ? "Projection d’identités dérivée autorisée automatiquement; sources précontrôlées et verrouillées par le scheduler."
+        : reviewGatedNarration
+          ? "La génération est autorisée après validation vocale enregistrée; le résultat audio restera en attente de votre revue."
+          : "Le script demande une écriture ou un rendu : confirmation dans Track Content Desktop requise.");
+    await persist(run, owner);
     if (run.dryRun) {
       log(run, "system", "Prévisualisation uniquement : aucune commande n’est exécutée.");
     } else {
@@ -298,13 +346,29 @@ async function executeRun(run, owner, script) {
     run.completedAt = new Date().toISOString();
     log(run, "system", run.error);
   } finally {
-    clearInterval(cancellationTimer);
+    if (cancellationTimer) clearInterval(cancellationTimer);
     run.controller = null;
     activeRunIds.delete(run.runId);
     updateActiveRunId();
     run.updatedAt = new Date().toISOString();
-    await persistRun(run, owner);
+    try {
+      await persist(run, owner);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      run.status = "failed";
+      run.error = run.error ? `${run.error} · ${message}` : message;
+      run.completedAt = new Date().toISOString();
+      log(run, "system", `Le statut terminal n’a pas pu être sauvegardé : ${message}`);
+      try {
+        await persist(run, owner);
+      } catch (retryError) {
+        const retryMessage = retryError instanceof Error ? retryError.message : String(retryError);
+        log(run, "system", `Nouvel échec de sauvegarde du statut terminal : ${retryMessage}`);
+        process.stderr.write(`[agent-script-runner] run ${run.runId}: ${retryMessage}\n`);
+      }
+    }
   }
+  return publicRun(run);
 }
 
 function hydrateRun(snapshot) {
@@ -348,12 +412,12 @@ export function preferCachedRun(cached, snapshot) {
   return hydrateRun(snapshot);
 }
 
-async function loadRun(owner, projectId, runId) {
+async function loadRun(owner, projectId, runId, { signal } = {}) {
   const key = runCacheKey(owner, projectId, runId);
   const cached = runs.get(key);
   if (cached && cached.projectId === projectId) return cached;
   try {
-    const snapshot = JSON.parse(await readFile(runFile(owner, projectId, runId), "utf8"));
+    const snapshot = JSON.parse(await readFile(runFile(owner, projectId, runId), { encoding: "utf8", signal }));
     const run = hydrateRun(snapshot);
     if (run) runs.set(key, run);
     return run;
@@ -389,10 +453,16 @@ export async function listAgentScriptRuns({ owner, projectId, limit = MAX_RUNS }
 
 export async function startAgentScript({ owner, projectId, scriptId, inputs = {}, dryRun = false, humanApproval = null }) {
   const script = getAgentScript(scriptId);
-  if (!script) throw new Error("Script agent inconnu.");
-  if (script.type === "template" && !dryRun) throw new Error("Un template est un plan consultatif. Utilise « plan » ou l’option de prévisualisation; il ne peut pas exécuter ses étapes automatiquement.");
+  if (!script) throw httpError("Script agent inconnu.", 404);
+  if (script.type === "template" && !dryRun) throw httpError("Un template est un plan consultatif. Utilise « plan » ou l’option de prévisualisation; il ne peut pas exécuter ses étapes automatiquement.", 422);
   const normalizedProjectId = safeId(projectId);
-  const normalizedInputs = validateAgentScriptInputs(script, inputs);
+  let normalizedInputs;
+  try {
+    normalizedInputs = validateAgentScriptInputs(script, inputs);
+  } catch (error) {
+    error.status = error.status || 422;
+    throw error;
+  }
   if (script.desktopApprovalOnly && !dryRun) {
     const approvedAt = Date.parse(humanApproval?.approvedAt || "");
     const expectedFingerprint = createHash("sha256").update(JSON.stringify(normalizedInputs)).digest("hex");
@@ -400,7 +470,7 @@ export async function startAgentScript({ owner, projectId, scriptId, inputs = {}
     if (owner !== "desktop" || humanApproval?.approvedBy !== "desktop-user" || humanApproval?.scriptId !== script.id
       || humanApproval?.projectId !== normalizedProjectId || !humanApproval?.approvalId || !approvalIsFresh
       || humanApproval?.inputsFingerprint !== expectedFingerprint) {
-      throw new Error("Cette action exige une confirmation récente dans Track Content Desktop correspondant au projet et aux paramètres.");
+      throw httpError("Cette action exige une confirmation récente dans Track Content Desktop correspondant au projet et aux paramètres.", 403);
     }
   }
   const commandPreview = allCommandPreviews(script, normalizedInputs);
@@ -423,15 +493,37 @@ export async function startAgentScript({ owner, projectId, scriptId, inputs = {}
     updatedAt: now,
     controller: null,
   };
-  runs.set(runCacheKey(owner, normalizedProjectId, run.runId), run);
-  await persistRun(run, owner);
-  void executeRun(run, owner, script);
+  const key = runCacheKey(owner, normalizedProjectId, run.runId);
+  runs.set(key, run);
+  try {
+    await persistRun(run, owner);
+  } catch (error) {
+    runs.delete(key);
+    throw error;
+  }
+  void executeRun(run, owner, script).catch((error) => {
+    const failedAt = new Date().toISOString();
+    const message = error instanceof Error ? error.message : String(error);
+    run.controller?.abort();
+    run.controller = null;
+    run.status = "failed";
+    run.error = message;
+    run.completedAt = failedAt;
+    run.updatedAt = failedAt;
+    log(run, "system", `Erreur inattendue du cycle de vie : ${message}`);
+    activeRunIds.delete(run.runId);
+    updateActiveRunId();
+    void persistRun(run, owner).catch((persistError) => {
+      const persistMessage = persistError instanceof Error ? persistError.message : String(persistError);
+      process.stderr.write(`[agent-script-runner] run ${run.runId}: ${persistMessage}\n`);
+    });
+  });
   return publicRun(run);
 }
 
 export async function cancelAgentScript({ owner, projectId, runId }) {
   const run = await loadRun(owner, projectId, runId);
-  if (!run) throw new Error("Exécution de script introuvable.");
+  if (!run) throw httpError("Exécution de script introuvable.", 404);
   if (run.controller && ["queued", "running"].includes(run.status)) {
     run.controller.abort();
     log(run, "system", "Annulation demandée par l’utilisateur.");
@@ -444,8 +536,8 @@ export async function cancelAgentScript({ owner, projectId, runId }) {
   return publicRun(run);
 }
 
-export async function getAgentScriptRun({ owner, projectId, runId }) {
-  const run = await loadRun(owner, projectId, runId);
+export async function getAgentScriptRun({ owner, projectId, runId, signal }) {
+  const run = await loadRun(owner, projectId, runId, { signal });
   return run ? publicRun(run) : null;
 }
 
@@ -458,9 +550,10 @@ export async function handleAgentScripts(request, response) {
   }
 
   try {
-    const owner = request.headers["x-track-owner"];
+    const owner = String(request.headers["x-track-owner"] || "").trim();
+    if (!owner) throw httpError("Compte requis pour accéder aux exécutions.", 401);
     const projectId = String(url.searchParams.get("projectId") || "").trim();
-    if (!projectId) throw new Error("Un projet Studio est obligatoire pour exécuter un script agent.");
+    if (!projectId) throw httpError("Un projet Studio est obligatoire pour exécuter un script agent.", 400);
     const segments = url.pathname.split("/").filter(Boolean);
     const runId = segments[2] === "runs" && segments[3] ? decodeURIComponent(segments[3]) : "";
 
@@ -476,7 +569,15 @@ export async function handleAgentScripts(request, response) {
       return true;
     }
     if (request.method === "POST" && !runId) {
-      const body = JSON.parse(await readBody(request) || "{}");
+      let body;
+      try {
+        body = JSON.parse(await readBody(request) || "{}");
+      } catch (error) {
+        if (error?.status) throw error;
+        if (error instanceof SyntaxError) throw httpError("La demande de script n’est pas un JSON valide.", 400);
+        throw error;
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw httpError("La demande de script doit former un objet JSON.", 400);
       const run = await startAgentScript({ owner, projectId, scriptId: body.scriptId, inputs: body.inputs, dryRun: body.dryRun });
       json(response, 202, { run });
       return true;
@@ -486,10 +587,17 @@ export async function handleAgentScripts(request, response) {
       json(response, 200, { run });
       return true;
     }
-    throw new Error("Opération de script agent non prise en charge.");
+    throw httpError("Opération de script agent non prise en charge.", 405);
   } catch (error) {
-    const status = error?.code === "ENOENT" ? 404 : error?.message?.includes("déjà en cours") ? 409 : 422;
-    json(response, status, { error: error instanceof Error ? error.message : "Script agent indisponible." });
+    const status = Number.isInteger(error?.status)
+      ? error.status
+      : error?.code === "ENOENT" ? 404
+        : error?.message?.includes("déjà en cours") ? 409
+          : 500;
+    const message = status >= 500
+      ? "Le gestionnaire local de scripts est indisponible. Consulte les journaux du projet."
+      : error instanceof Error ? error.message : "Script agent indisponible.";
+    json(response, status, { error: message });
     return true;
   }
 }

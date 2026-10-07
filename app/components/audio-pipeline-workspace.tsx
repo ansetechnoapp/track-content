@@ -19,7 +19,7 @@ import {
 } from "../domain/audacity-selection";
 import { StudioContextBarSurface } from "./studio-context-bar";
 
-type AudioPipelineWorkspaceProps = {
+export type AudioPipelineWorkspaceProps = {
   studioProjectId: string;
   studioProjectTitle: string;
   linkedCapcutDraftId: string;

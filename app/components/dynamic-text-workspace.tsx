@@ -1,15 +1,18 @@
 "use client";
 
-import { Player } from "@remotion/player";
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useEffect, useMemo, useState } from "react";
 import { buildDynamicTextSrt, createDynamicTextCues, createDynamicTextDraft, dynamicTextManifest, DYNAMIC_TEXT_FPS, DYNAMIC_TEXT_MAX_DURATION_SECONDS, DYNAMIC_TEXT_MIN_DURATION_SECONDS, DYNAMIC_TEXT_TEMPLATES, getDynamicTextTemplate, normalizeDynamicTextDraft, runDynamicTextPreflight, switchDynamicTextTemplate, updateDynamicTextDuration, type DynamicTextDraft } from "../domain/dynamic-text";
-import { createToolRun } from "../domain/tools-workspace";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { useCreateToolsArtifactMutation, useRenderDynamicTextMutation } from "../store/api";
 import { dynamicTextSnapshotChanged, dynamicTextSnapshotHydrateRequested, selectDynamicTextHydrated, selectDynamicTextSnapshot } from "../store/dynamic-text-slice";
 import { toolRunUpserted } from "../store/tools-slice";
 import { failureMessage } from "../features/production/failure-message";
-import { DynamicTextComposition } from "../../remotion/DynamicTextComposition";
+import HyperFramesInlinePreview from "./hyperframes-inline-preview";
+import { buildDynamicTextHyperFramesComponent } from "../domain/dynamic-text-hyperframes/component";
+import { dynamicTextDuration } from "../domain/dynamic-text-hyperframes/timing";
+import type { HyperFramesRender } from "../store/api";
 
 type Props = {
   projectId: string;
@@ -17,6 +20,20 @@ type Props = {
 };
 
 const EMPTY_DYNAMIC_TEXT_DRAFT = createDynamicTextDraft();
+const HYPERFRAMES_STYLES = "/demos/motion-hyperframes/tailwind.css";
+const HYPERFRAMES_GSAP = "/demos/motion-hyperframes/gsap.min.js";
+
+async function waitForHyperFramesRender(jobId: string): Promise<HyperFramesRender> {
+  const deadline = Date.now() + 15 * 60 * 1000;
+  while (Date.now() < deadline) {
+    const response = await fetch("/api/hyperframes/render/" + encodeURIComponent(jobId), { cache: "no-store" });
+    const payload = await response.json().catch(() => null) as { render?: HyperFramesRender; error?: string } | null;
+    if (!response.ok || !payload?.render) throw new Error(payload?.error || "Le statut HyperFrames est indisponible.");
+    if (payload.render.status === "completed" || payload.render.status === "failed") return payload.render;
+    await new Promise((resolve) => window.setTimeout(resolve, 1800));
+  }
+  throw new Error("Le rendu HyperFrames dépasse le délai de 15 minutes.");
+}
 
 function downloadText(text: string, name: string, mimeType: string): void {
   const blob = new Blob([text], { type: mimeType + ";charset=utf-8" });
@@ -32,6 +49,8 @@ function downloadText(text: string, name: string, mimeType: string): void {
 }
 
 export default function DynamicTextWorkspace({ projectId, linkedDraftId = "" }: Props) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const storedSnapshot = useAppSelector((state) => selectDynamicTextSnapshot(state, projectId));
   const projectHydrated = useAppSelector((state) => selectDynamicTextHydrated(state, projectId));
@@ -44,6 +63,11 @@ export default function DynamicTextWorkspace({ projectId, linkedDraftId = "" }: 
   const draft = storedSnapshot?.draft || EMPTY_DYNAMIC_TEXT_DRAFT;
   const template = getDynamicTextTemplate(draft.templateId);
   const preflight = useMemo(() => runDynamicTextPreflight(draft), [draft]);
+  const previewHtml = useMemo(() => buildDynamicTextHyperFramesComponent({
+    draft, template, width: 1080, height: 1920, fps: DYNAMIC_TEXT_FPS,
+    stylesheetHref: HYPERFRAMES_STYLES, gsapHref: HYPERFRAMES_GSAP,
+  }), [draft, template]);
+  const previewDuration = dynamicTextDuration(draft, DYNAMIC_TEXT_FPS);
 
   useEffect(() => {
     if (!projectId) return;
@@ -114,23 +138,26 @@ export default function DynamicTextWorkspace({ projectId, linkedDraftId = "" }: 
   async function render(quality: "preview" | "final") {
     if (!projectId) return setNotice("Sélectionnez d’abord un projet Studio actif");
     if (!preflight.ready) return setNotice("Rendu bloqué · " + preflight.blockers[0]);
-    const operation = createToolRun("dynamic-text", { projectId, draftId: linkedDraftId }, [draft.templateId, draft.text], { action: "render-dynamic-text", quality, durationSeconds: draft.durationSeconds, wordCount: preflight.wordCount });
+    const operation = createScopedToolRun("dynamic-text", { projectId, draftId: linkedDraftId }, [draft.templateId, draft.text], { action: "render-dynamic-text", quality, durationSeconds: draft.durationSeconds, wordCount: preflight.wordCount });
     dispatch(toolRunUpserted({ ...operation, status: "running", updatedAt: new Date().toISOString() }));
     setRendering(true);
-    setNotice("Rendu Remotion " + (quality === "preview" ? "540p" : "1080p") + " local en cours…");
+    setNotice("Rendu HyperFrames " + (quality === "preview" ? "540p" : "1080p") + " local en cours…");
     try {
-      const result = await renderDynamicText({ projectId, quality, draft, template }).unwrap();
+      const queued = await renderDynamicText({ projectId, quality, draft, template }).unwrap();
+      const result = await waitForHyperFramesRender(queued.jobId);
+      if (result.status !== "completed" || !result.output) throw new Error(result.error || "Le rendu HyperFrames n’a pas abouti.");
+      const fileUrl = "/api/hyperframes/render/" + encodeURIComponent(result.jobId) + "/file?format=mp4";
       const artifact = await createToolsArtifact({
         projectId,
         toolId: "dynamic-text",
         kind: "video",
-        name: result.fileName,
+        name: result.output.fileName,
         mimeType: "video/mp4",
-        data: { downloadUrl: result.downloadUrl, previewUrl: result.previewUrl, renderId: result.renderId, size: result.size },
-        metadata: { templateId: draft.templateId, format: "9:16", width: result.width, height: result.height, fps: DYNAMIC_TEXT_FPS, durationSeconds: draft.durationSeconds, wordCount: preflight.wordCount, quality },
+        data: { downloadUrl: fileUrl, previewUrl: fileUrl, renderId: result.jobId, quality },
+        metadata: { templateId: draft.templateId, format: "9:16", width: quality === "preview" ? 540 : 1080, height: quality === "preview" ? 960 : 1920, fps: DYNAMIC_TEXT_FPS, durationSeconds: draft.durationSeconds, wordCount: preflight.wordCount, quality },
         artifactId: operation.operationId + "-video",
       }).unwrap();
-      dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true, renderId: result.renderId, requestId: result.requestId }, updatedAt: new Date().toISOString() }));
+      dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { persisted: true, renderId: result.jobId }, updatedAt: new Date().toISOString() }));
       setNotice("MP4 " + (quality === "preview" ? "540p" : "1080p") + " terminé · prêt à télécharger");
     } catch (error) {
       const message = failureMessage(error, "Rendu du texte impossible");
@@ -172,11 +199,11 @@ export default function DynamicTextWorkspace({ projectId, linkedDraftId = "" }: 
       </section>
       <section className="dynamic-text-panel dynamic-text-templates">
         <div className="dynamic-text-panel-heading"><span>02 · RECETTES</span><strong>Choisir un template</strong></div>
-        <div className="dynamic-text-template-list">{DYNAMIC_TEXT_TEMPLATES.map((item) => <button type="button" key={item.id} className={"dynamic-text-template-card " + (item.id === draft.templateId ? "selected" : "")} disabled={!ready} onClick={() => selectTemplate(item.id)}><span className="dynamic-text-template-swatch" style={{ background: "linear-gradient(135deg, " + item.backgroundColor + ", " + item.accentColor + ")" }} /><strong>{item.name}</strong><small>{item.description}</small><em>{item.useCase}</em><b>{item.capcutEditable ? "Paramètres compatibles CapCut" : "Effet Remotion · manifest requis"}</b></button>)}</div>
+        <div className="dynamic-text-template-list">{DYNAMIC_TEXT_TEMPLATES.map((item) => <button type="button" key={item.id} className={"dynamic-text-template-card " + (item.id === draft.templateId ? "selected" : "")} disabled={!ready} onClick={() => selectTemplate(item.id)}><span className="dynamic-text-template-swatch" style={{ background: "linear-gradient(135deg, " + item.backgroundColor + ", " + item.accentColor + ")" }} /><strong>{item.name}</strong><small>{item.description}</small><em>{item.useCase}</em><b>{item.capcutEditable ? "Paramètres compatibles CapCut" : "Effet HyperFrames · manifest requis"}</b></button>)}</div>
       </section>
       <section className="dynamic-text-panel dynamic-text-preview">
         <div className="dynamic-text-panel-heading"><span>03 · APERÇU</span><strong>{template.name}</strong></div>
-        <Player component={DynamicTextComposition} inputProps={{ draft, template }} durationInFrames={Math.max(1, Math.round(draft.durationSeconds * DYNAMIC_TEXT_FPS))} fps={DYNAMIC_TEXT_FPS} compositionWidth={1080} compositionHeight={1920} controls loop style={{ width: "min(100%, 310px)", aspectRatio: "9 / 16", margin: "0 auto", background: draft.backgroundColor }} />
+        <HyperFramesInlinePreview html={previewHtml} compositionId="dynamic-text" title={"Aperçu HyperFrames · " + template.name} width={1080} height={1920} duration={previewDuration} />
         <p className="dynamic-text-preview-note">Le preview montre la position, le rythme, la zone sûre et l’effet actif du template.</p>
       </section>
       <section className="dynamic-text-panel dynamic-text-quality">

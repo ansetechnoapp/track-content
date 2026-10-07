@@ -207,15 +207,6 @@ pub struct DossierCreatePreview {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct DossierNextFolderPreview {
-    pub folder_id: String,
-    pub existing_dossier_count: usize,
-    pub registry_fingerprint: String,
-    pub index_fingerprint: String,
-    pub native_index_exists: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DossierCreateReport {
     pub folder_id: String,
     pub project_id: String,
@@ -322,9 +313,10 @@ impl DossierStore {
     /// Opens the canonical project/ register directly; it never creates a
     /// second copy whose contents could become stale.
     pub fn discover() -> Result<Self, String> {
-        let local_app_data = PathBuf::from(crate::desktop_data::local_root_os().ok_or_else(|| {
-            "Windows n'a pas fourni LOCALAPPDATA pour le stockage des dossiers.".to_owned()
-        })?);
+        let local_app_data =
+            PathBuf::from(crate::desktop_data::local_root_os().ok_or_else(|| {
+                "Windows n'a pas fourni LOCALAPPDATA pour le stockage des dossiers.".to_owned()
+            })?);
         let project_root = crate::project_root::discover_canonical_project_root()?;
         Ok(Self {
             project_root,
@@ -485,98 +477,6 @@ impl DossierStore {
             index_fingerprint: sha256(index.as_bytes()),
             native_index_exists: index_path == self.project_root.join("Index.md"),
         })
-    }
-
-    /// Read-only allocation preview used before CapCut project creation. It
-    /// checks the imported registry and reserves no ID until the project is
-    /// linked and the final creation command revalidates the same fingerprints.
-    pub fn preview_next_project_folder(
-        &self,
-        title: &str,
-    ) -> Result<DossierNextFolderPreview, String> {
-        if self.canonical_source {
-            return Err("L’attribution du prochain dossier canonique doit passer par tools/project-dossier-manager.mjs.".to_owned());
-        }
-        if title.trim().is_empty() || title != title.trim() || title.chars().count() > 120 {
-            return Err("Le titre exact doit contenir de 1 à 120 caractères, sans espace au début ni à la fin.".to_owned());
-        }
-        let index_path = self.active_index_path()?;
-        let index = read_regular_file(&index_path, false)?;
-        let counter = parse_last_assigned_id(&index)?;
-        let entries = self.list()?;
-        let mut highest = counter;
-        let mut digest = Sha256::new();
-        digest.update(index.as_bytes());
-        for entry in &entries {
-            let info_path = self.folder_path(&entry.folder_id)?.join("Info.md");
-            let info = read_regular_file(&info_path, true)?;
-            digest.update(entry.folder_id.as_bytes());
-            digest.update([0]);
-            digest.update(info.as_bytes());
-            digest.update([0xff]);
-            let id = entry
-                .folder_id
-                .parse::<u128>()
-                .map_err(|_| format!("Identifiant local invalide : {}.", entry.folder_id))?;
-            highest = highest.max(id);
-            let existing_title = dossier_field(&info, "Titre exact du projet");
-            if existing_title == title {
-                return Err(format!(
-                    "Le titre exact existe déjà dans le dossier local {}. Vérifie ce dossier avant de poursuivre.",
-                    entry.folder_id
-                ));
-            }
-        }
-        let next = highest.checked_add(1).ok_or_else(|| {
-            "La suite des identifiants de dossier a atteint sa limite.".to_owned()
-        })?;
-        let folder_id = format!("{next:08}");
-        let folder_path = self.project_root.join(&folder_id);
-        if folder_path.exists() {
-            return Err(format!(
-                "Le prochain identifiant {folder_id} est déjà utilisé; l’index doit être audité."
-            ));
-        }
-        Ok(DossierNextFolderPreview {
-            folder_id,
-            existing_dossier_count: entries.len(),
-            registry_fingerprint: digest
-                .finalize()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
-            index_fingerprint: sha256(index.as_bytes()),
-            native_index_exists: index_path == self.project_root.join("Index.md"),
-        })
-    }
-
-    pub fn find_project_dossier(
-        &self,
-        project: &NativeProjectSummary,
-    ) -> Result<Option<String>, String> {
-        validate_project_dossier_identity(project)?;
-        for entry in self.list()? {
-            let info =
-                read_regular_file(&self.folder_path(&entry.folder_id)?.join("Info.md"), true)?;
-            let project_id = dossier_field(&info, "Identifiant Studio (`projectId`)");
-            let draft_id = dossier_field(&info, "Identifiant CapCut (`draftId`)");
-            if project_id == project.project_id
-                || draft_id == project.draft_id.as_deref().unwrap_or_default()
-            {
-                let exact_title = dossier_field(&info, "Titre exact du projet");
-                if project_id != project.project_id
-                    || draft_id != project.draft_id.as_deref().unwrap_or_default()
-                    || exact_title != project.title
-                {
-                    return Err(format!(
-                        "Le dossier {} contient une identité partielle ou contradictoire; aucune reprise automatique.",
-                        entry.folder_id
-                    ));
-                }
-                return Ok(Some(entry.folder_id));
-            }
-        }
-        Ok(None)
     }
 
     /// Creates only a local dossier for an already imported, persistently linked project.

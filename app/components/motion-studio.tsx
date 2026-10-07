@@ -1,8 +1,9 @@
 "use client";
 
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
-import { createToolRun } from "../domain/tools-workspace";
 import { failureMessage } from "../features/production/failure-message";
 import { useCreateToolsArtifactMutation } from "../store/api";
 import { StudioContextBarSurface } from "./studio-context-bar";
@@ -279,6 +280,9 @@ function normalizeProjectSnapshot(value: unknown): MotionProjectSnapshot | null 
     workspaceTab: value.workspaceTab === "editor" || value.workspaceTab === "advanced" ? value.workspaceTab : "templates",
     selectedTemplateId: typeof value.selectedTemplateId === "string" ? value.selectedTemplateId.slice(0, 160) : undefined,
     templateVideo: value.templateVideo ? normalizeTemplateVideoDraft(value.templateVideo) : undefined,
+    hyperframesTemplateVideo: value.hyperframesTemplateVideo ? normalizeTemplateVideoDraft(value.hyperframesTemplateVideo) : undefined,
+    hyperframesSelectedTemplateId: typeof value.hyperframesSelectedTemplateId === "string" ? value.hyperframesSelectedTemplateId.slice(0, 160) : undefined,
+    hyperframesWorkspaceTab: value.hyperframesWorkspaceTab === "editor" || value.hyperframesWorkspaceTab === "advanced" ? value.hyperframesWorkspaceTab : "templates",
   };
 }
 
@@ -356,6 +360,8 @@ export default function MotionStudio({
   projectId?: string;
   linkedDraftId?: string;
 } = {}) {
+  const createScopedToolRun = useScopedToolRun();
+
   const [selectedKey, setSelectedKey] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
@@ -481,9 +487,9 @@ export default function MotionStudio({
   useEffect(() => {
     if (!storageReadyRef.current || !projectId || !selectedKey) return;
     const drafts = { ...sceneDrafts, [selectedKey]: { values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent } };
-    const snapshot: MotionProjectSnapshot = { version: 2, selectedKey, montage, format, drafts, workspaceTab, templateVideo: storedSnapshot?.templateVideo, selectedTemplateId: storedSnapshot?.selectedTemplateId };
+    const snapshot: MotionProjectSnapshot = { version: 2, selectedKey, montage, format, drafts, workspaceTab, templateVideo: storedSnapshot?.templateVideo, selectedTemplateId: storedSnapshot?.selectedTemplateId, hyperframesTemplateVideo: storedSnapshot?.hyperframesTemplateVideo, hyperframesSelectedTemplateId: storedSnapshot?.hyperframesSelectedTemplateId, hyperframesWorkspaceTab: storedSnapshot?.hyperframesWorkspaceTab };
     dispatch(motionSnapshotChanged({ projectId, snapshot }));
-  }, [selectedKey, montage, format, values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent, sceneDrafts, dispatch, projectId, storedSnapshot?.templateVideo, storedSnapshot?.selectedTemplateId, workspaceTab]);
+  }, [selectedKey, montage, format, values, duration, styleVariant, paletteIndex, font, backgroundMode, backgroundColor, accentColor, secondaryColor, animationMode, intensity, transparent, sceneDrafts, dispatch, projectId, storedSnapshot?.templateVideo, storedSnapshot?.selectedTemplateId, storedSnapshot?.hyperframesTemplateVideo, storedSnapshot?.hyperframesSelectedTemplateId, storedSnapshot?.hyperframesWorkspaceTab, workspaceTab]);
 
   useEffect(() => () => {
     if (imageUrl) URL.revokeObjectURL(imageUrl);
@@ -665,7 +671,7 @@ export default function MotionStudio({
       exportedAt: new Date().toISOString(),
     };
     downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), "motion-studio-projet.json");
-    const operation = createToolRun(
+    const operation = createScopedToolRun(
       "motion",
       { projectId, draftId: linkedDraftId },
       [selectedKey, videoName || "", audioName || ""],
@@ -824,7 +830,7 @@ export default function MotionStudio({
   }
 
   return <section className={`motion-studio ${embedded ? "motion-studio-embedded" : ""}`} aria-label="Motion Studio" style={{ "--motion-font": `'${font}', Arial, sans-serif` } as CSSProperties}>
-    {embedded ? <MotionTemplateWorkspace projectId={projectId} linkedDraftId={linkedDraftId} activeTab={workspaceTab} onTabChange={setWorkspaceTab} onStatus={setMessage} /> : null}
+    {embedded ? <MotionTemplateWorkspace toolId="motion-hyperframes" projectId={projectId} linkedDraftId={linkedDraftId} activeTab={workspaceTab} onTabChange={setWorkspaceTab} onStatus={setMessage} /> : null}
     {!embedded || workspaceTab === "advanced" ? <>
     {embedded ? (
       <StudioContextBarSurface surface="tool:motion">

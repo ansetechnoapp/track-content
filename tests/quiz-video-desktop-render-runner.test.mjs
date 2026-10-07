@@ -69,12 +69,12 @@ test("preflight rejects an invalid draft before checking render dependencies", a
   assert.match(result.blockers[0], /champs inconnus ou manquants/);
 });
 
-test("Desktop output stays aligned with SQLite and rejects a mismatched data-root override", () => {
-  const localAppData = "C:\\Users\\Test\\AppData\\Local";
-  const expected = "C:\\Users\\Test\\AppData\\Local\\TrackContent\\Desktop";
-  assert.deepEqual(resolveDesktopDataRoot({ LOCALAPPDATA: localAppData }), { path: expected, ready: true, reason: expected });
-  assert.equal(resolveDesktopDataRoot({ LOCALAPPDATA: localAppData, TRACK_CONTENT_DESKTOP_DATA_DIR: expected }).ready, true);
-  assert.equal(resolveDesktopDataRoot({ LOCALAPPDATA: localAppData, TRACK_CONTENT_DESKTOP_DATA_DIR: "C:\\Temp\\Other" }).ready, false);
+test("Desktop output uses the shared USERPROFILE root and rejects a mismatched override", () => {
+  const userProfile = "C:\\Users\\Test";
+  const expected = "C:\\Users\\Test\\.track-content\\TrackContent\\Desktop";
+  assert.deepEqual(resolveDesktopDataRoot({ USERPROFILE: userProfile }), { path: expected, ready: true, reason: expected });
+  assert.equal(resolveDesktopDataRoot({ USERPROFILE: userProfile, TRACK_CONTENT_DESKTOP_DATA_DIR: expected }).ready, true);
+  assert.equal(resolveDesktopDataRoot({ USERPROFILE: userProfile, TRACK_CONTENT_DESKTOP_DATA_DIR: "C:\\Temp\\Other" }).ready, false);
   assert.equal(resolveDesktopDataRoot({}).ready, false);
 });
 

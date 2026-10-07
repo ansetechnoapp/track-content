@@ -6,7 +6,7 @@ import { UnauthorizedError } from "../app/server/request-errors.ts";
 import { normalizeChannelUrl, normalizeVideoUrl } from "../app/domain/youtube-url.ts";
 import { normalizeTikTokProfileUrl, normalizeTikTokVideoUrl } from "../app/domain/tiktok-url.ts";
 import { parseAlertReadRequest } from "../app/server/alert-request.ts";
-import { productionFailure, readPlatform, readProductionJsonObject, optionalStringArray } from "../app/server/production-http.ts";
+import { assertSameOriginProductionRequest, productionFailure, readPlatform, readProductionJsonObject, readProductionRequestText, optionalStringArray } from "../app/server/production-http.ts";
 import { ProductionError } from "../app/domain/production-workflow.ts";
 import { RevisionConflict } from "../app/server/production-database.ts";
 
@@ -87,6 +87,44 @@ test("readProductionJsonObject borne et valide les corps JSON entrants", async (
   });
 });
 
+test("readProductionRequestText rejette un flux trop grand sans Content-Length déclaré", async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+      controller.close();
+    },
+  });
+  const request = new Request("https://track.test/api/write", {
+    method: "POST",
+    headers: { origin: "https://track.test" },
+    body,
+    duplex: "half",
+  });
+  assert.equal(request.headers.has("content-length"), false);
+  await assert.rejects(readProductionRequestText(request, { maxBytes: 3, tooLargeMessage: "Flux trop grand." }), (error) => {
+    assert.ok(error instanceof ProductionError);
+    assert.equal(productionFailure(error).status, 413);
+    return true;
+  });
+});
+
+test("les mutations sensibles exigent une origine même origine explicite", () => {
+  const sameOrigin = new Request("https://track.test/api/write", {
+    method: "POST",
+    headers: { origin: "https://track.test" },
+  });
+  assert.doesNotThrow(() => assertSameOriginProductionRequest(sameOrigin));
+
+  const missingOrigin = new Request("https://track.test/api/write", { method: "POST" });
+  assert.throws(() => assertSameOriginProductionRequest(missingOrigin), (error) => productionFailure(error).status === 403);
+
+  const foreignOrigin = new Request("https://track.test/api/write", {
+    method: "POST",
+    headers: { origin: "https://attacker.test" },
+  });
+  assert.throws(() => assertSameOriginProductionRequest(foreignOrigin), (error) => productionFailure(error).status === 403);
+});
+
 test("les champs plateforme et channelIds rejettent les formes invalides sans élargir la sélection", () => {
   assert.equal(readPlatform(undefined), "youtube");
   assert.equal(readPlatform("tiktok"), "tiktok");
@@ -148,6 +186,15 @@ test("les sept handlers de mutation utilisent un parsing borné et le mapping HT
   const alertsRoute = await readFile(new URL("../app/api/alerts/route.ts", import.meta.url), "utf8");
   assert.match(alertsRoute, /parseAlertReadRequest\(body\)/);
   assert.match(alertsRoute, /markChangeEventsRead\(user\.userId, ids\)/);
+});
+
+test("le proxy de création locale applique le contrôle d’origine partagé avant l’authentification", async () => {
+  const route = await readFile(new URL("../app/api/project-registry/create/route.ts", import.meta.url), "utf8");
+  const originCheck = route.indexOf("assertProductionOrigin(request)");
+  const authentication = route.indexOf("requireRequestUser()");
+  assert.notEqual(originCheck, -1);
+  assert.ok(originCheck < authentication, "l’origine doit être contrôlée avant d’authentifier et de créer");
+  assert.match(route, /return productionFailure\(error\)/);
 });
 
 test("les GET alertes et idées masquent les détails internes avec un 503 contextualisé", async () => {

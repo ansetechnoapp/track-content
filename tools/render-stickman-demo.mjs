@@ -1,109 +1,152 @@
 #!/usr/bin/env node
 
-import { bundle } from "@remotion/bundler";
-import { renderMedia, selectComposition } from "@remotion/renderer";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+// Render the fixed Stickman Demo from its seekable HyperFrames HTML/CSS/GSAP source.
+import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
-import ffmpegStatic from "ffmpeg-static";
+import { buildStickmanDemoHyperFramesComponent } from "../app/domain/stickman-demo-hyperframes/component.ts";
+import { STICKMAN_DEMO_HYPERFRAMES } from "../app/domain/stickman-demo-hyperframes/types.ts";
 import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 
-const projectRoot = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const entryPoint = path.join(projectRoot, "remotion", "stickman-index.tsx");
-const outputDirectory = path.join(projectRoot, "public", "demos");
-const workDirectory = path.join(projectRoot, "work", "stickman-demo");
-const lowResolutionPath = path.join(workDirectory, "stickman-productivite-60s-v2-540p.mp4");
-const outputPath = path.join(outputDirectory, "stickman-productivite-60s-v2.mp4");
-const manifestPath = path.join(outputDirectory, "stickman-productivite-60s-v2.json");
-const bundleDirectory = path.join(workDirectory, "bundle");
+const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
+const DEMO_DIRECTORY = path.join(PROJECT_ROOT, "public", "demos");
+const WORK_DIRECTORY = path.join(PROJECT_ROOT, "work", "stickman-demo");
+const RESOURCE_REQUEST = Object.freeze({ profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] });
+const FFMPEG_TIMEOUT_MS = 30 * 60 * 1000;
+const args = process.argv.slice(2);
 
-function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, ...options, env: resourceLeaseEnvironment(options.env || process.env) });
+function argValue(name) {
+  const index = args.indexOf(name);
+  return index >= 0 ? String(args[index + 1] || "").trim() : "";
+}
+
+function run(command, commandArgs, { timeout = FFMPEG_TIMEOUT_MS } = {}) {
+  const result = spawnSync(command, commandArgs, { encoding: "utf8", windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024, env: resourceLeaseEnvironment() });
   if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`${command} a échoué (${result.status}). ${(result.stderr || result.stdout || "").slice(-4000)}`);
+  if (result.status !== 0) throw new Error(`${path.basename(command)} a échoué (${result.status}). ${(result.stderr || result.stdout || "").slice(-4000)}`);
   return result;
 }
 
-function resolveFfmpeg() {
-  if (ffmpegStatic) return ffmpegStatic;
-  return "ffmpeg";
-}
-
 function chooseCodec(ffmpeg) {
-  const probe = run(ffmpeg, ["-hide_banner", "-encoders"]);
-  const encoders = `${probe.stdout}\n${probe.stderr}`;
-  return /\blibx264\b/.test(encoders) ? "libx264" : "mpeg4";
+  const output = run(ffmpeg, ["-hide_banner", "-encoders"]).stdout;
+  if (/\blibx264\b/u.test(output)) return { name: "libx264", args: ["-preset", "medium", "-crf", "18"] };
+  if (/\bh264_mf\b/u.test(output)) return { name: "h264_mf", args: ["-b:v", "8M"] };
+  throw new Error("Aucun encodeur H.264 compatible n’a été trouvé pour le rendu stickman.");
 }
 
-function inspectVideo(ffmpeg, filePath) {
-  const probe = spawnSync(ffmpeg, ["-hide_banner", "-i", filePath], { encoding: "utf8", windowsHide: true });
-  const output = `${probe.stdout || ""}\n${probe.stderr || ""}`;
-  const dimensions = output.match(/Video:[^\r\n]*?(\d{3,5})x(\d{3,5})/i);
-  const duration = output.match(/Duration:\s+(\d+):(\d+):(\d+(?:\.\d+)?)/i);
-  if (!dimensions || Number(dimensions[1]) !== 1080 || Number(dimensions[2]) !== 1920) throw new Error("Le prototype n’est pas en 1080×1920.");
-  if (!duration) throw new Error("La durée du prototype est introuvable.");
-  const seconds = Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]);
-  if (Math.abs(seconds - 60) > 0.15) throw new Error(`La durée produite est ${seconds.toFixed(3)} s au lieu de 60 s.`);
-  run(ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", filePath, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"]);
-  return { width: Number(dimensions[1]), height: Number(dimensions[2]), durationSeconds: Number(seconds.toFixed(3)) };
+function inspectVideo(ffprobe, ffmpeg, filePath) {
+  const metadata = JSON.parse(run(ffprobe, ["-v", "error", "-count_frames", "-show_entries", "format=duration,size:stream=codec_name,width,height,r_frame_rate,pix_fmt,nb_read_frames", "-of", "json", filePath]).stdout);
+  const video = metadata.streams?.find((stream) => stream.width && stream.height);
+  const durationSeconds = Number(metadata.format?.duration);
+  const frameCount = Number(video?.nb_read_frames);
+  if (video?.width !== 1080 || video?.height !== 1920 || video.r_frame_rate !== "30/1" || Math.abs(durationSeconds - STICKMAN_DEMO_HYPERFRAMES.durationSeconds) > 1 / 30 || frameCount !== STICKMAN_DEMO_HYPERFRAMES.frameCount) {
+    throw new Error(`Le MP4 stickman ne respecte pas le contrat 1080×1920, 30 i/s, 1 800 images et 60 s (reçu ${video?.width}×${video?.height}, ${video?.r_frame_rate}, ${frameCount} images, ${durationSeconds} s).`);
+  }
+  run(ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", filePath, "-map", "0:v:0", "-f", "null", "-"]);
+  return { width: video.width, height: video.height, fps: 30, durationSeconds: Number(durationSeconds.toFixed(3)), frameCount, codec: video.codec_name, pixFmt: video.pix_fmt };
 }
 
-async function main() {
-await mkdir(outputDirectory, { recursive: true });
-await mkdir(workDirectory, { recursive: true });
-
-console.log("[stickman] bundle Remotion...");
-const serveUrl = await bundle({ entryPoint, outDir: bundleDirectory, webpackOverride: (config) => config });
-console.log("[stickman] rendu vectoriel 540×960...");
-const composition = await selectComposition({ serveUrl, id: "StickmanDemo", inputProps: {} });
-await renderMedia({
-  composition,
-  serveUrl,
-  codec: "h264",
-  outputLocation: lowResolutionPath,
-  inputProps: {},
-  scale: 0.5,
-  overwrite: true,
-  chromiumOptions: { gl: "angle" },
-  videoBitrate: "5M",
-});
-
-const ffmpeg = resolveFfmpeg();
-const codec = chooseCodec(ffmpeg);
-console.log(`[stickman] mise à l’échelle 1080×1920 avec ${codec}...`);
-run(ffmpeg, [
-  "-hide_banner", "-loglevel", "error", "-y", "-i", lowResolutionPath,
-  "-vf", "scale=1080:1920:flags=lanczos,setsar=1",
-  "-r", "30", "-fps_mode", "cfr", "-c:v", codec,
-  ...(codec === "libx264" ? ["-preset", "medium", "-crf", "18"] : ["-b:v", "8M"]),
-  "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart", outputPath,
-]);
-
-const info = inspectVideo(ffmpeg, outputPath);
-const outputStats = await stat(outputPath);
-const manifest = {
-  title: "Le stickman qui voulait devenir productif · V2 mouvement",
-  type: "animation-vectorielle-stickman",
-  durationSeconds: info.durationSeconds,
-  format: "9:16",
-  width: info.width,
-  height: info.height,
-  fps: 30,
-  audio: "none",
-  renderer: "Remotion + React + SVG",
-  scenes: [
-    [0, 6, "Objectif du jour"], [6, 14, "Planifier"], [14, 23, "Optimiser"], [23, 32, "Pause stratégique"],
-    [32, 41, "Dans sa tête"], [41, 49, "Retour à la réalité"], [49, 57, "Ranger le bureau"], [57, 60, "Bilan"],
-  ].map(([start, end, name]) => ({ startSeconds: start, endSeconds: end, name })),
-  file: path.relative(projectRoot, outputPath).replaceAll("\\", "/"),
-  sizeBytes: outputStats.size,
-  generatedAt: new Date().toISOString(),
-};
-await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-console.log(JSON.stringify({ outputPath, manifestPath, ...info, sizeBytes: outputStats.size }, null, 2));
+function resolveOutputDirectory() {
+  const override = argValue("--output-dir");
+  if (!override) return DEMO_DIRECTORY;
+  const target = path.resolve(PROJECT_ROOT, override);
+  const relative = path.relative(path.join(PROJECT_ROOT, "work"), target);
+  if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error("--output-dir doit être situé dans work/ pour les rendus de validation.");
+  }
+  return target;
 }
 
-await withResourceLease({ profile: "render", memoryMiB: 6144, cpuThreads: 3, locks: ["heavy-render"] }, main, {
-  onWaiting: () => console.log("En attente du budget RAM/CPU partagé…"),
-});
+async function render() {
+  const outputDirectory = resolveOutputDirectory();
+  const validationRun = Boolean(argValue("--output-dir"));
+  const outputPath = path.join(outputDirectory, "stickman-productivite-60s-v2.mp4");
+  const manifestPath = path.join(outputDirectory, "stickman-productivite-60s-v2.json");
+  const webmPath = path.join(WORK_DIRECTORY, "stickman-productivite-60s-hyperframes.webm");
+  await Promise.all([mkdir(outputDirectory, { recursive: true }), mkdir(WORK_DIRECTORY, { recursive: true })]);
+
+  const { resolveRuntime } = await import("./hyperframes-native-runner.mjs");
+  const runtime = resolveRuntime();
+  const ffprobe = process.env.TRACK_CONTENT_DESKTOP_FFPROBE_PATH || path.join(path.dirname(runtime.ffmpeg), process.platform === "win32" ? "ffprobe.exe" : "ffprobe");
+  await Promise.all([stat(runtime.ffmpeg), stat(runtime.browser), stat(ffprobe)]);
+
+  const compositionHtml = buildStickmanDemoHyperFramesComponent({ stylesheetHref: "vendor/tailwind.css", gsapHref: "vendor/gsap.min.js" });
+  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
+  const ownerId = "stickman-demo-hyperframes";
+  const queued = await createHyperFramesCompositionRender({
+    projectId: ownerId,
+    ownerId,
+    quality: "final",
+    compositionHtml,
+    compositionId: STICKMAN_DEMO_HYPERFRAMES.compositionId,
+    outputName: "stickman-productivite-60s",
+    outputFormat: "webm",
+    durationSeconds: STICKMAN_DEMO_HYPERFRAMES.durationSeconds,
+    width: STICKMAN_DEMO_HYPERFRAMES.width,
+    height: STICKMAN_DEMO_HYPERFRAMES.height,
+    outputWidth: STICKMAN_DEMO_HYPERFRAMES.width,
+    outputHeight: STICKMAN_DEMO_HYPERFRAMES.height,
+    fps: STICKMAN_DEMO_HYPERFRAMES.fps,
+    includeAudio: false,
+    includeMp4: false,
+  });
+  let job = queued;
+  const queueDeadline = Date.now() + 35 * 60 * 1000;
+  let renderStarted = null;
+  let renderDeadline = null;
+  try {
+    while (job.status === "queued" || job.status === "running") {
+      const now = Date.now();
+      if (job.status === "queued" && now >= queueDeadline) throw new Error("Le rendu HyperFrames Stickman a attendu plus de 35 minutes le bail de ressources partagé.");
+      if (job.status === "running" && renderDeadline && now >= renderDeadline) throw new Error("Le rendu HyperFrames Stickman a dépassé le délai de 45 minutes après son démarrage.");
+      if (job.status === "running" && renderStarted === null) {
+        renderStarted = now;
+        renderDeadline = now + 45 * 60 * 1000;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      job = await getHyperFramesRender(queued.jobId, ownerId);
+      if (!job) throw new Error("Le service HyperFrames a perdu le rendu Stickman.");
+    }
+    if (job.status !== "completed") throw new Error(job.error || "Le rendu HyperFrames Stickman a échoué.");
+    const rendered = await getHyperFramesRenderFile(queued.jobId, "webm", ownerId);
+    if (!rendered) throw new Error("Le WebM HyperFrames Stickman terminé est absent.");
+    await copyFile(rendered.filePath, webmPath);
+
+    const encoder = chooseCodec(runtime.ffmpeg);
+    await withResourceLease(RESOURCE_REQUEST, () => run(runtime.ffmpeg, [
+      "-hide_banner", "-loglevel", "error", "-y", "-i", webmPath,
+      "-vf", "scale=1080:1920:flags=lanczos,setsar=1",
+      "-r", "30", "-fps_mode", "cfr", "-threads", "2", "-c:v", encoder.name,
+      ...encoder.args, "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart", outputPath,
+    ]), { onWaiting: () => process.stdout.write("En attente du budget RAM/CPU partagé…\n") });
+
+    const info = inspectVideo(ffprobe, runtime.ffmpeg, outputPath);
+    const outputStats = await stat(outputPath);
+    const manifest = {
+      title: "Le stickman qui voulait devenir productif · V2 mouvement",
+      type: "animation-vectorielle-stickman",
+      durationSeconds: info.durationSeconds,
+      format: "9:16",
+      width: info.width,
+      height: info.height,
+      fps: info.fps,
+      audio: "none",
+      renderer: "HyperFrames 0.8.41 + HTML/CSS/GSAP",
+      scenes: [
+        [0, 6, "Objectif du jour"], [6, 14, "Planifier"], [14, 23, "Optimiser"], [23, 32, "Pause stratégique"],
+        [32, 41, "Dans sa tête"], [41, 49, "Retour à la réalité"], [49, 57, "Ranger le bureau"], [57, 60, "Bilan"],
+      ].map(([start, end, name]) => ({ startSeconds: start, endSeconds: end, name })),
+      file: path.relative(PROJECT_ROOT, outputPath).replaceAll("\\", "/"),
+      sizeBytes: outputStats.size,
+      generatedAt: new Date().toISOString(),
+      renderSeconds: renderStarted === null ? null : Number(((Date.now() - renderStarted) / 1000).toFixed(1)),
+    };
+    await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+    process.stdout.write(`${JSON.stringify({ outputPath, manifestPath, ...info, sizeBytes: outputStats.size, validationRun }, null, 2)}\n`);
+  } finally {
+    if (job.status !== "queued" && job.status !== "running") await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
+  }
+}
+
+await render();

@@ -49,7 +49,7 @@ Track Content sert d’abord à préparer, produire et contrôler du contenu. Le
 | `tools/` | Scripts vidéo, passerelles locales, services CapCut et utilitaires agents |
 | `tools/agent-script-registry.mjs` | Registre des scripts réutilisables disponibles aux agents |
 | `scripts/` | Guide et alias rapides qui pointent vers le registre et les commandes pnpm |
-| `remotion/` | Compositions et entrées de rendu Remotion |
+| `app/domain/*-hyperframes/` | Compositions HyperFrames modulaires: props, timing, markup, styles et animation |
 | `tests/` | Contrats et tests automatisés existants |
 
 ## Zones de contenu et données
@@ -71,6 +71,6 @@ Track Content sert d’abord à préparer, produire et contrôler du contenu. Le
 1. Lire `AGENTS.md`, `memory/index.md`, puis `project/AGENTS.md` et `project/Index.md`.
 2. Prévisualiser le titre exact et le prochain identifiant avec `pnpm run project:dossiers -- preview --title "Titre exact"`.
 3. Créer ou reprendre le projet avec `pnpm run project:dossiers -- create --title "Titre exact"`, puis compléter `Info.md`, `plan.md` et les documents créatifs.
-4. Réutiliser les scripts du registre et les modèles du guide vidéo; inscrire tout nouveau script réutilisable aux trois emplacements prescrits par `AGENTS.md`.
+4. Réutiliser les scripts du registre et les modèles du guide vidéo; suivre les obligations de contribution de [`memory/agents/02-budget-automatisation.md`](../memory/agents/02-budget-automatisation.md).
 5. Monter dans CapCut et rendre les images, prompts, aperçus ou téléchargements nécessaires disponibles depuis `/tools`.
 6. Relancer l’audit du dossier quand les services locaux sont disponibles et consigner toute résolution importante dans `memory/`.

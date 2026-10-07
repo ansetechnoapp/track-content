@@ -4,11 +4,36 @@ import {
   defaultStudioRoute,
   normalizeStudioRoute,
   parseStudioSearch,
+  readStudioSession,
   studioHref,
   studioSearch,
   toolsHref,
   toolsSearch,
+  writeStudioSession,
 } from "../app/features/studio/studio-session.ts";
+
+function installWindow(sessionStorage: {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}): () => void {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { sessionStorage },
+  });
+  return () => {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  };
+}
+
+function memoryStorage() {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  };
+}
 
 test("studio route keeps the shared project while changing environments", () => {
   const route = parseStudioSearch("?environment=operations&projectId=maison-renovee-verticale&ideaId=renovation-thought&view=matrix");
@@ -76,4 +101,59 @@ test("Motion belongs to the tools workspace and legacy environment URLs are cano
   assert.equal(route.environment, "tools");
   assert.equal(route.tool, "motion");
   assert.equal(toolsHref(route), "/tools?projectId=motion-project&tool=motion");
+});
+
+test("content and tools sessions restore independently within the same tab", (t) => {
+  t.after(installWindow(memoryStorage()));
+  const contentRoute = {
+    ...defaultStudioRoute,
+    environment: "production" as const,
+    projectId: "content-project",
+  };
+  const toolsRoute = {
+    ...defaultStudioRoute,
+    environment: "tools" as const,
+    projectId: "tools-project",
+    tool: "speech" as const,
+  };
+
+  writeStudioSession(contentRoute, "content");
+  writeStudioSession({ ...toolsRoute, toolsDashboard: true }, "tools");
+
+  assert.equal(readStudioSession("content")?.environment, "production");
+  assert.equal(readStudioSession("content")?.projectId, "content-project");
+  assert.equal(readStudioSession("tools")?.environment, "tools");
+  assert.equal(readStudioSession("tools")?.projectId, "tools-project");
+  assert.equal(readStudioSession("tools")?.toolsDashboard, true);
+});
+
+test("session restoration rejects malformed JSON and normalizes stored route values", (t) => {
+  const storage = memoryStorage();
+  t.after(installWindow(storage));
+
+  storage.setItem("track-content:studio-session:v3", "{");
+  assert.equal(readStudioSession("content"), null);
+
+  storage.setItem("track-content:studio-session:v3", JSON.stringify({
+    environment: "tools",
+    projectId: 42,
+    tool: "unknown",
+    view: "unknown",
+  }));
+  const restored = readStudioSession("content");
+  assert.equal(restored?.environment, "inbox");
+  assert.equal(restored?.projectId, "");
+  assert.equal(restored?.tool, "speech");
+  assert.equal(restored?.view, "cockpit");
+});
+
+test("session storage failures do not prevent reading or writing a route", (t) => {
+  t.after(installWindow({
+    getItem() { throw new Error("storage unavailable"); },
+    setItem() { throw new Error("storage unavailable"); },
+  }));
+  const route = { ...defaultStudioRoute, environment: "tools" as const };
+
+  assert.equal(readStudioSession("tools"), null);
+  assert.doesNotThrow(() => writeStudioSession(route, "tools"));
 });

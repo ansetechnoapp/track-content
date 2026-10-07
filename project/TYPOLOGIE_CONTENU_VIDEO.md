@@ -78,23 +78,25 @@ Source : `MOTION_TEMPLATE_CATEGORIES` (`app/domain/motion-template-catalog.ts`, 
 14. Audio & cartes animées — narration ou son fourni, texte en cartes centrées, fond image ou vidéo assemblé automatiquement
 15. Effets automatisés — mécaniques visuelles originales, paramètres, production en série
 
-## 6. Compositions Remotion (cas d'usage concrets, `remotion/`)
+## 6. Compositions HyperFrames (cas d'usage concrets)
 
-Prototypes de formats produits par le pipeline non-CapCut :
+Formats animés produits par le pipeline HyperFrames, avec données, markup, styles et animation séparés :
 
-1. Quiz vidéo — `QuizVideoComposition.tsx`
-2. Homme-ponction / mocap — `MocapStickmanComposition.tsx`, `StickmanDemoComposition.tsx`, `StickmanCharacter.tsx`
-3. Texte dynamique — `DynamicTextComposition.tsx`
-4. Illustrations en surimpression — `OverlayIllustrationsComposition.tsx`
-5. Formation Codex 60 s — `CodexTrainingComposition.tsx`
-6. Template générique — `TemplateVideoComposition.tsx`
-7. Tests de vectorisation — `VectorizeComposition.tsx`, `VectorizationTestComposition.tsx`
+1. Quiz vidéo — `app/domain/quiz-video-hyperframes/`
+2. Mocap Stickman — `app/domain/mocap-stickman-hyperframes/`
+3. Démonstration Stickman — `app/domain/stickman-demo-hyperframes/`
+4. Texte dynamique — `app/domain/dynamic-text-hyperframes/`
+5. Illustrations en surimpression — `app/domain/overlay-illustrations-hyperframes/`
+6. Formation Codex 60 s — `app/domain/codex-training-hyperframes/`
+7. Templates Motion — `app/domain/motion-hyperframes/`
+8. Séquences Motion — `app/domain/motion-sequence-hyperframes/`
+9. Vectorization Test et Vectorize — `app/domain/vectorization-hyperframes/`
 
 ## Synthèse
 
 Un projet Studio = **Type éditorial** (§1) × **Format** (§2) × **Niche** (§3).
 Chaque média du projet = **Origine** (segments + résumé) × **Surface** × **Pipeline de traitements** (§4).
-Les rendus automatiques HyperFrames suivent leur propre catalogue de **catégories × layouts** (§5) ; les compositions Remotion (§6) sont les prototypes de ces formats.
+Les rendus automatiques HyperFrames suivent leur propre catalogue de **catégories × layouts** (§5) ; les compositions HyperFrames (§6) sont les formats animés correspondants.
 Le montage final reste exclusivement dans CapCut, lié 1:1 au projet Studio (`projectId` ↔ `draftId`, titres exactement identiques).
 
 ## 7. Classification opérationnelle avant production

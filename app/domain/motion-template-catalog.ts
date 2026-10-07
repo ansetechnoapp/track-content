@@ -176,7 +176,7 @@ export type MotionTemplatePipelineToolId =
   | "audacity"
   | "ffsubsync"
   | "subtitle-edit"
-  | "remotion"
+  | "hyperframes"
   | "ffmpeg"
   | "ffprobe";
 
@@ -470,7 +470,7 @@ export const MODULAR_EXPLAINER_PIPELINE: MotionTemplatePipeline = {
     { id: "audacity", label: "Audacity", role: "Nettoyage et contrôle audio", output: "Narration nettoyée", activation: "toujours" },
     { id: "ffsubsync", label: "FFsubsync", role: "Recalage automatique des sous-titres", output: "Sous-titres recalés", activation: "toujours" },
     { id: "subtitle-edit", label: "Subtitle Edit", role: "Correction visuelle et manuelle", output: "SRT vérifié", activation: "toujours" },
-    { id: "remotion", label: "Remotion", role: "Assemblage du template et rendu", output: "Composition verticale", activation: "toujours" },
+    { id: "hyperframes", label: "HyperFrames", role: "Assemblage HTML/CSS/GSAP et rendu", output: "Composition verticale", activation: "toujours" },
     { id: "ffmpeg", label: "FFmpeg", role: "Encodage H.264/AAC", output: "MP4 final", activation: "toujours" },
     { id: "ffprobe", label: "FFprobe", role: "Contrôle technique du fichier", output: "Rapport de validation", activation: "toujours" },
   ],
@@ -489,7 +489,7 @@ export const AUDIO_CENTERED_CARD_PIPELINE: MotionTemplatePipeline = {
     { id: "audacity", label: "Audacity", role: "Nettoyage et contrôle du son fourni", output: "Audio propre", activation: "si-module" },
     { id: "whisper-cpp", label: "Whisper.cpp", role: "Transcription locale et repères temporels", output: "Cues audio horodatés", activation: "si-module" },
     { id: "imagemagick", label: "ImageMagick", role: "Normalisation des images de fond", output: "Série d’images cadrée", activation: "si-module" },
-    { id: "remotion", label: "Remotion", role: "Cartes centrées, entrées et variations par scène", output: "Composition 9:16 ou 16:9", activation: "toujours" },
+    { id: "hyperframes", label: "HyperFrames", role: "Cartes centrées, entrées et variations par scène", output: "Composition 9:16 ou 16:9", activation: "toujours" },
     { id: "ffmpeg", label: "FFmpeg", role: "Fond vidéo, mixage et encodage H.264/AAC", output: "MP4 final", activation: "toujours" },
     { id: "ffprobe", label: "FFprobe", role: "Contrôle de durée, format et pistes", output: "Rapport technique", activation: "toujours" },
   ],

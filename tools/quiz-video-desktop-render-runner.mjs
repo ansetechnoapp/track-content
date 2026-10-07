@@ -7,10 +7,9 @@ import { createReadStream } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import ffmpegStatic from "ffmpeg-static";
-import { ensureBrowser } from "@remotion/renderer";
 import { getResourceSchedulerStatus } from "./resource-scheduler.mjs";
-import { resolveRemotionBrowserOptions } from "./remotion-runtime.mjs";
+import { resolveDesktopDataRoot as resolveCanonicalDesktopDataRoot, resolveRuntime } from "./hyperframes-native-runner.mjs";
+import { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile } from "./hyperframes-render-service.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const MAX_JSON_CHARS = 10_000;
@@ -99,20 +98,10 @@ export function validateRequest(raw, projectId) {
 }
 
 export function resolveDesktopDataRoot(env = process.env) {
-  const localAppData = typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim() ? path.resolve(env.LOCALAPPDATA) : "";
-  if (!localAppData) return { path: "", ready: false, reason: "LOCALAPPDATA est absent; la base SQLite Desktop ne peut pas être ouverte." };
-  const expected = path.join(localAppData, "TrackContent", "Desktop");
-  const configured = typeof env.TRACK_CONTENT_DESKTOP_DATA_DIR === "string" && env.TRACK_CONTENT_DESKTOP_DATA_DIR.trim()
-    ? path.resolve(env.TRACK_CONTENT_DESKTOP_DATA_DIR)
-    : "";
-  if (configured && (path.relative(expected, configured) !== "" || path.relative(configured, expected) !== "")) {
-    return { path: expected, ready: false, reason: `TRACK_CONTENT_DESKTOP_DATA_DIR doit désigner la même bibliothèque que SQLite Desktop : ${expected}` };
-  }
-  return { path: expected, ready: true, reason: expected };
+  return resolveCanonicalDesktopDataRoot(env);
 }
-
 export async function readDesktopDraftJson(filePath, dataRoot = resolveDesktopDataRoot().path) {
-  if (!dataRoot) throw new Error("LOCALAPPDATA est requis pour lire un JSON de rendu Desktop.");
+  if (!dataRoot) throw new Error("Le profil USERPROFILE est requis pour lire un JSON de rendu Desktop.");
   const inputRoot = path.join(dataRoot, "agent-inputs");
   const requestedPath = path.resolve(filePath);
   const inputRootInfo = await lstat(inputRoot);
@@ -155,32 +144,35 @@ export async function preflightDesktopQuiz(options, { requireRenderLease = false
   const dataRootReady = dataRoot.ready && path.isAbsolute(destinationRoot);
   check("data-root", "Données Desktop", dataRootReady, dataRoot.reason);
   if (!dataRootReady) return { schemaVersion: 1, toolId: "quiz-video", projectId, quality: options.quality, ready: false, blockers, checks };
-  const remotionEntry = path.join(ROOT, "remotion", "index.ts");
-  const remotionAvailable = await access(remotionEntry).then(() => true, () => false);
-  check("remotion", "Entrée Remotion", remotionAvailable, remotionAvailable ? remotionEntry : `Entrée Remotion introuvable : ${remotionEntry}`);
-  const rootPath = path.join(ROOT, "remotion", "Root.tsx");
-  const rootSource = await readFile(rootPath, "utf8").catch(() => "");
-  const compositionReady = /id=["']QuizVideo["']/.test(rootSource) && /component=\{QuizVideoComposition\}/.test(rootSource);
-  check("composition", "Composition Quiz vidéo", compositionReady, compositionReady ? "Composition QuizVideo liée à QuizVideoComposition." : `Composition QuizVideo absente : ${rootPath}`);
-  let packageJson;
-  try { packageJson = JSON.parse(await readFile(path.join(ROOT, "package.json"), "utf8")); }
-  catch { packageJson = null; }
-  const packageVersions = {};
-  let packagesReady = Boolean(packageJson);
-  for (const name of ["@remotion/bundler", "@remotion/renderer", "remotion"]) {
-    const expected = packageJson?.dependencies?.[name];
-    const installedPath = path.join(ROOT, "node_modules", ...name.split("/"), "package.json");
-    let installed;
-    try { installed = JSON.parse(await readFile(installedPath, "utf8")); }
-    catch { installed = null; }
-    packageVersions[name] = { expected: expected || null, installed: installed?.version || null };
-    if (!expected || installed?.version !== expected) packagesReady = false;
+  const runtime = resolveRuntime();
+  let manifest = null;
+  let hyperFramesReady = false;
+  let hyperFramesDetail = "Runtime HyperFrames absent.";
+  try {
+    manifest = JSON.parse(await readFile(runtime.enginePackage, "utf8"));
+    await Promise.all([
+      runtime.engineEntry, runtime.browser, runtime.ffmpeg,
+      path.join(ROOT, "app", "domain", "quiz-video-hyperframes", "component.ts"),
+    ].map((file) => access(file)));
+    hyperFramesReady = manifest.version === "0.8.41";
+    hyperFramesDetail = hyperFramesReady ? "HyperFrames Desktop " + manifest.version + " et composition .ts présents."
+      : "HyperFrames Desktop 0.8.41 requis; détecté : " + (manifest.version || "inconnue") + ".";
+  } catch (error) {
+    hyperFramesDetail = error instanceof Error ? error.message : String(error);
   }
-  check("remotion-packages", "Dépendances Remotion", packagesReady, packagesReady
-    ? Object.entries(packageVersions).map(([name, versions]) => `${name} ${versions.installed}`).join(" · ")
-    : `Versions demandées et installées : ${JSON.stringify(packageVersions)}.`);
-  if (!packagesReady || !remotionAvailable || !compositionReady) return { schemaVersion: 1, toolId: "quiz-video", projectId, quality: options.quality, ready: false, blockers, checks };
-  const renderCache = path.join(destinationRoot, "motion-renders");
+  check("hyperframes", "HyperFrames", hyperFramesReady, hyperFramesDetail);
+  const browserCheck = spawnSync(runtime.browser, ["--version"], { encoding: "utf8", timeout: 15_000, windowsHide: true });
+  const browserReady = !browserCheck.error && browserCheck.status === 0 && /(?:Chrome|Chromium)/iu.test((browserCheck.stdout || "") + (browserCheck.stderr || ""));
+  check("browser", "Chrome Headless Shell", browserReady, browserReady ? String(browserCheck.stdout || browserCheck.stderr).trim() : (browserCheck.error?.message || "Chrome Headless Shell HyperFrames absent ou incompatible."));
+  const ffmpeg = runtime.ffmpeg;
+  const ffmpegCheck = spawnSync(ffmpeg, ["-version"], { encoding: "utf8", timeout: 15_000, windowsHide: true });
+  const ffmpegReady = !ffmpegCheck.error && ffmpegCheck.status === 0;
+  check("ffmpeg", "FFmpeg", ffmpegReady, ffmpegReady ? String(ffmpegCheck.stdout || ffmpegCheck.stderr).split(/\r?\n/, 1)[0].trim() : (ffmpegCheck.error?.message || "FFmpeg HyperFrames absent ou incompatible."));
+  const encoderCheck = spawnSync(ffmpeg, ["-hide_banner", "-encoders"], { encoding: "utf8", timeout: 20_000, windowsHide: true });
+  const encoderReady = !encoderCheck.error && encoderCheck.status === 0 && /\blibopenh264\b/u.test((encoderCheck.stdout || "") + (encoderCheck.stderr || ""));
+  check("ffmpeg-encoder", "Encodeur H.264 logiciel", encoderReady, encoderReady ? "libopenh264 disponible." : "FFmpeg HyperFrames doit exposer libopenh264.");
+  if (!hyperFramesReady || !browserReady || !ffmpegReady || !encoderReady) return { schemaVersion: 1, toolId: "quiz-video", projectId, quality: options.quality, ready: false, blockers, checks };
+
   const outputDirectory = path.join(destinationRoot, "artifacts", "quiz-video-renders", createHash("sha256").update(projectId).digest("hex").slice(0, 24));
   let destinationReady = false;
   let destinationDetail = "Dossier Desktop absent ou non accessible en écriture.";
@@ -189,34 +181,18 @@ export async function preflightDesktopQuiz(options, { requireRenderLease = false
     const rootInfo = await stat(destinationRoot);
     if (!rootInfo.isDirectory()) throw new Error("La racine des données Desktop n’est pas un dossier.");
     await access(destinationRoot, fsConstants.W_OK);
-    await ensureContainedDirectory(destinationRoot, renderCache, { create: false });
     await ensureContainedDirectory(destinationRoot, outputDirectory, { create: false });
     const capacity = await statfs(destinationRoot);
     freeBytes = Number(capacity.bavail) * Number(capacity.bsize);
     destinationReady = true;
-    destinationDetail = `Dossier MP4 planifié sous la racine accessible : ${outputDirectory}; les répertoires manquants seront créés uniquement au lancement du rendu.`;
+    destinationDetail = "Dossier MP4 planifié sous la racine accessible : " + outputDirectory + "; les répertoires manquants seront créés au lancement.";
   } catch (error) { destinationDetail = error instanceof Error ? error.message : String(error); }
   const requiredBytes = options.quality === "final" ? 1024 ** 3 : 512 * 1024 ** 2;
   check("destination", "Destination", destinationReady, destinationDetail);
   const enoughDisk = destinationReady && freeBytes >= requiredBytes;
   check("disk", "Espace disque", enoughDisk, enoughDisk
-    ? `${Math.floor(freeBytes / 1024 ** 2)} Mio disponibles; seuil indicatif ${Math.floor(requiredBytes / 1024 ** 2)} Mio.`
-    : `${Math.floor(freeBytes / 1024 ** 2)} Mio disponibles; ${Math.floor(requiredBytes / 1024 ** 2)} Mio requis avant rendu.`);
-  const ffmpeg = ffmpegStatic || "ffmpeg";
-  const ffmpegCheck = spawnSync(ffmpeg, ["-version"], { encoding: "utf8", timeout: 10_000, windowsHide: true });
-  check("ffmpeg", "FFmpeg", !ffmpegCheck.error && ffmpegCheck.status === 0, ffmpegCheck.error || (ffmpegCheck.status === 0 ? "Version locale disponible." : "FFmpeg requis par Remotion n’est pas disponible."));
-  let browserStatus;
-  let browserError = "";
-  try {
-    browserStatus = await ensureBrowser({
-      ...resolveRemotionBrowserOptions(),
-      logLevel: "error",
-      onBrowserDownload: () => { throw new Error("Chromium absent ou incompatible; aucun téléchargement automatique n’est autorisé."); },
-    });
-  } catch (error) { browserError = error instanceof Error ? error.message : String(error); }
-  const browserReady = new Set(["user-defined-path", "local-puppeteer-browser"]).has(browserStatus?.type);
-  check("chromium", "Chromium headless", browserReady, browserReady ? `${browserStatus.type}: ${browserStatus.path}` : browserError || "Chromium headless compatible introuvable.");
-  const scheduler = await getResourceSchedulerStatus();
+    ? Math.floor(freeBytes / 1024 ** 2) + " Mio disponibles; seuil indicatif " + Math.floor(requiredBytes / 1024 ** 2) + " Mio."
+    : Math.floor(freeBytes / 1024 ** 2) + " Mio disponibles; " + Math.floor(requiredBytes / 1024 ** 2) + " Mio requis avant rendu.");  const scheduler = await getResourceSchedulerStatus();
   const ownLease = scheduler.active.find((lease) => (lease.pids || []).includes(process.pid));
   const otherLeases = scheduler.active.filter((lease) => lease.id !== ownLease?.id);
   const reservedMemory = otherLeases.reduce((total, lease) => total + Number(lease.resources?.memoryMiB || 0), 0);
@@ -240,65 +216,80 @@ export async function preflightDesktopQuiz(options, { requireRenderLease = false
     ? "Un bail parent actif doit inclure ce processus, heavy-render, 6 144 Mio et 3 threads."
     : "Les budgets observés permettent une réservation de rendu; l’état sera revérifié au lancement.");
   return { schemaVersion: 1, toolId: "quiz-video", projectId, quality: options.quality, ready: blockers.length === 0,
-    checks, blockers, dataRoot: destinationRoot, destination: outputDirectory, renderCache };
+    checks, blockers, dataRoot: destinationRoot, destination: outputDirectory };
 }
 
 export async function renderDesktopQuiz(options) {
   const preflight = await preflightDesktopQuiz(options, { requireRenderLease: true });
-  if (!preflight.ready) throw new Error(`Précontrôle Quiz vidéo bloqué : ${preflight.blockers.join(" ")}`);
+  if (!preflight.ready) throw new Error("Précontrôle Quiz vidéo bloqué : " + preflight.blockers.join(" "));
   process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = preflight.dataRoot;
   const { projectId, draft, template } = validateRequest(options.draftJson, options.projectId);
-  const renderCache = preflight.renderCache;
-  const outputDirectory = preflight.destination;
-  await ensureContainedDirectory(preflight.dataRoot, renderCache);
-  await ensureContainedDirectory(preflight.dataRoot, outputDirectory);
-  const { renderQuizVideoRequest } = await import("./remotion-render-service.mjs");
-  const startedAt = Date.now();
-  const request = {
-    url: "/api/quiz-video/render",
-    method: "POST",
-    headers: { "x-track-request-id": `desktop-quiz-${randomUUID()}` },
-    async text() { return JSON.stringify({ projectId, draft, template, quality: options.quality }); },
-  };
-  const result = await renderQuizVideoRequest(request);
-  if (result.status !== 200) throw new Error(result.body?.error || `Le moteur Remotion a répondu ${result.status}.`);
-  const renderId = result.body.renderId;
-  if (typeof renderId !== "string" || !/^quiz-video-[a-z0-9-]+$/.test(renderId)) throw new Error("Le moteur Remotion a renvoyé un identifiant de rendu invalide.");
-  const sourcePath = path.join(renderCache, `${renderId}.mp4`);
-  const name = draft.title.replace(/[^a-z0-9-_]+/gi, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "quiz-video";
-  const fileName = `${name}-${draft.durationSeconds}s-${options.quality}.mp4`;
-  const outputPath = path.join(outputDirectory, `${renderId}-${randomUUID().slice(0, 8)}.mp4`);
-  await copyFile(sourcePath, outputPath, 1).catch((error) => { throw new Error(`Le MP4 temporaire ne peut pas être enregistré dans la bibliothèque Desktop : ${error.message}`); });
+  const outputDirectory = await ensureContainedDirectory(preflight.dataRoot, preflight.destination);
+  const [{ buildQuizVideoHyperFramesComponent }, { quizVideoTiming }] = await Promise.all([
+    import("../app/domain/quiz-video-hyperframes/component.ts"),
+    import("../app/domain/quiz-video-hyperframes/timing.ts"),
+  ]);
+  const compositionHtml = buildQuizVideoHyperFramesComponent({
+    draft, template, width: 1080, height: 1920, fps: 30,
+    stylesheetHref: "vendor/tailwind.css", gsapHref: "vendor/gsap.min.js",
+  });
+  const renderStartedAt = new Date().toISOString();
+  const startedMs = Date.now();
+  const queued = await createHyperFramesCompositionRender({
+    projectId, ownerId: "desktop-quiz-video", quality: options.quality,
+    compositionHtml, compositionId: "quiz-video", outputName: "quiz-video",
+    durationSeconds: quizVideoTiming(draft.durationSeconds, 30).duration,
+    width: 1080, height: 1920,
+    outputWidth: options.quality === "preview" ? 540 : 1080,
+    outputHeight: options.quality === "preview" ? 960 : 1920, fps: 30,
+  });
+  const deadline = Date.now() + 30 * 60 * 1000;
+  let render = queued;
+  while (render.status === "queued" || render.status === "running") {
+    if (Date.now() >= deadline) throw new Error("Le rendu HyperFrames Quiz vidéo a dépassé le délai de 30 minutes.");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    render = await getHyperFramesRender(queued.jobId, "desktop-quiz-video");
+    if (!render) throw new Error("Le service HyperFrames a perdu l’identifiant du rendu Quiz vidéo.");
+  }
+  if (render.status !== "completed" || !render.output) throw new Error(render.error || "Le rendu HyperFrames Quiz vidéo n’a pas abouti.");
+  const source = await getHyperFramesRenderFile(queued.jobId, "mp4", "desktop-quiz-video");
+  if (!source) throw new Error("Le MP4 HyperFrames terminé est absent du registre des rendus.");
+  const safeTitle = draft.title.replace(/[^a-z0-9-_]+/gi, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "quiz-video";
+  const fileName = safeTitle + "-" + draft.durationSeconds + "s-" + options.quality + ".mp4";
+  const outputPath = path.join(outputDirectory, queued.jobId + "-" + randomUUID().slice(0, 8) + ".mp4");
+  await copyFile(source.filePath, outputPath).catch((error) => {
+    throw new Error("Le MP4 temporaire ne peut pas être enregistré dans la bibliothèque Desktop : " + error.message);
+  });
   const info = await stat(outputPath);
   if (!info.isFile() || info.size < 1024) {
     await unlink(outputPath).catch(() => undefined);
-    throw new Error("Le renderer a produit un MP4 vide ou trop petit.");
+    throw new Error("Le renderer HyperFrames a produit un MP4 vide ou trop petit.");
   }
   const digest = createHash("sha256");
   for await (const chunk of createReadStream(outputPath)) digest.update(chunk);
   const sha256 = digest.digest("hex");
-  await unlink(sourcePath).catch(() => undefined);
-  const receipt = {
+  const completedAt = new Date().toISOString();
+  return {
     format: "track-content-quiz-video-render",
     schemaVersion: 1,
     projectId,
-    renderId,
+    renderId: queued.jobId,
     quality: options.quality,
     fileName,
     filePath: outputPath,
     mimeType: "video/mp4",
     size: info.size,
-    width: result.body.width,
-    height: result.body.height,
-    durationSeconds: result.body.durationSeconds,
+    width: options.quality === "preview" ? 540 : 1080,
+    height: options.quality === "preview" ? 960 : 1920,
+    durationSeconds: quizVideoTiming(draft.durationSeconds, 30).duration,
     sha256,
-    durationMs: Date.now() - startedAt,
+    startedAt: renderStartedAt,
+    completedAt,
+    durationMs: Date.now() - startedMs,
     templateId: draft.templateId,
     countryId: draft.countryId,
   };
-  return receipt;
 }
-
 async function ensureContainedDirectory(dataRoot, targetDirectory, { create = true } = {}) {
   const rootRealPath = await realpath(dataRoot);
   const relative = path.relative(dataRoot, targetDirectory);

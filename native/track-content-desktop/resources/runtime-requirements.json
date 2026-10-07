@@ -10,7 +10,7 @@
     "hyperframesEntry": "runtime/hyperframes/node_modules/hyperframes/bin/hyperframes.mjs",
     "offlineFontPatch": "TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1",
     "chromiumHeadlessShell": "runtime/hyperframes/chrome/chrome-headless-shell.exe",
-    "remotionBrowserEnvironmentVariable": "TRACK_CONTENT_DESKTOP_REMOTION_CHROME_PATH",
+    "hyperframesBrowserEnvironmentVariable": "HYPERFRAMES_BROWSER_PATH",
     "ffmpeg": "runtime/ffmpeg.exe",
     "h264SoftwareEncoders": ["libopenh264", "libx264"]
   },

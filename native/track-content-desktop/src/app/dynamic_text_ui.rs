@@ -10,29 +10,29 @@ use std::path::PathBuf;
 
 impl TrackContentApp {
     fn ensure_dynamic_text_draft_loaded(&mut self) {
-        let project_id = if self.project_id.trim().is_empty() {
+        let project_id = if self.shell.project_id.trim().is_empty() {
             "desktop-global"
         } else {
-            self.project_id.as_str()
+            self.shell.project_id.as_str()
         }
         .to_owned();
-        if self.dynamic_text_loaded_project_id == project_id {
+        if self.dynamic_text.loaded_project_id == project_id {
             return;
         }
-        self.dynamic_text_error = None;
-        self.dynamic_text_notice = None;
-        self.dynamic_text_request_path = None;
-        self.dynamic_text_request_id.clear();
-        self.dynamic_text_preflight = None;
+        self.dynamic_text.error = None;
+        self.dynamic_text.notice = None;
+        self.dynamic_text.request_path = None;
+        self.dynamic_text.request_id.clear();
+        self.dynamic_text.preflight = None;
         if matches!(
-            self.module_action_id.as_str(),
+            self.shell.module_action_id.as_str(),
             "video.dynamic-text-preflight" | "video.dynamic-text-render"
         ) {
-            self.module_action_id.clear();
-            self.script_inputs.clear();
-            self.script_plan = None;
+            self.shell.module_action_id.clear();
+            self.scripts.inputs.clear();
+            self.scripts.plan = None;
         }
-        self.dynamic_text_draft = match Database::open()
+        self.dynamic_text.draft = match Database::open()
             .and_then(|database| database.setting_text(&format!("dynamic-text-draft:{project_id}")))
         {
             Ok(Some(serialized)) => {
@@ -42,7 +42,7 @@ impl TrackContentApp {
                         draft
                     }
                     Err(error) => {
-                        self.dynamic_text_error = Some(format!(
+                        self.dynamic_text.error = Some(format!(
                             "Le brouillon dynamique du projet ne peut pas être lu : {error}"
                         ));
                         crate::dynamic_text::Draft::default()
@@ -51,12 +51,12 @@ impl TrackContentApp {
             }
             Ok(None) => crate::dynamic_text::Draft::default(),
             Err(error) => {
-                self.dynamic_text_error = Some(error);
+                self.dynamic_text.error = Some(error);
                 crate::dynamic_text::Draft::default()
             }
         };
-        self.dynamic_text_loaded_project_id = project_id.clone();
-        self.dynamic_text_artifacts = if project_id == "desktop-global" {
+        self.dynamic_text.loaded_project_id = project_id.clone();
+        self.dynamic_text.artifacts = if project_id == "desktop-global" {
             Vec::new()
         } else {
             match Database::open().and_then(|database| database.list_artifacts(&project_id)) {
@@ -65,7 +65,7 @@ impl TrackContentApp {
                     .filter(|artifact| artifact.tool_id == "dynamic-text")
                     .collect(),
                 Err(error) => {
-                    self.dynamic_text_error = Some(error);
+                    self.dynamic_text.error = Some(error);
                     Vec::new()
                 }
             }
@@ -73,20 +73,21 @@ impl TrackContentApp {
     }
 
     fn prepare_dynamic_text_render_request(&mut self) {
-        self.dynamic_text_error = None;
-        self.dynamic_text_notice = None;
+        self.dynamic_text.error = None;
+        self.dynamic_text.notice = None;
         let request = match self
-            .dynamic_text_draft
-            .render_request(&self.project_id, &self.dynamic_text_quality)
+            .dynamic_text
+            .draft
+            .render_request(&self.shell.project_id, &self.dynamic_text.quality)
         {
             Ok(request) => request,
             Err(error) => {
-                self.dynamic_text_error = Some(error);
+                self.dynamic_text.error = Some(error);
                 return;
             }
         };
         let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
-            self.dynamic_text_error = Some(
+            self.dynamic_text.error = Some(
                 "LOCALAPPDATA est absent; la demande de rendu Desktop ne peut pas être créée."
                     .to_owned(),
             );
@@ -122,57 +123,58 @@ impl TrackContentApp {
         match result {
             Ok(request_path) => {
                 let script_id = "video.dynamic-text-preflight";
-                self.dynamic_text_request_path = Some(request_path.clone());
-                self.dynamic_text_request_id = request_id;
-                self.dynamic_text_preflight = None;
-                self.module_action_id = script_id.to_owned();
-                self.script_selected_id = script_id.to_owned();
-                self.script_inputs.clear();
-                self.script_inputs
+                self.dynamic_text.request_path = Some(request_path.clone());
+                self.dynamic_text.request_id = request_id;
+                self.dynamic_text.preflight = None;
+                self.shell.module_action_id = script_id.to_owned();
+                self.scripts.selected_id = script_id.to_owned();
+                self.scripts.inputs.clear();
+                self.scripts
+                    .inputs
                     .insert("requestPath".to_owned(), request_path.display().to_string());
-                self.script_plan = None;
-                self.script_write_confirmed = false;
-                self.dynamic_text_notice = Some("Demande versionnée créée pour le projet actif. Le précontrôle du moteur est maintenant disponible dans les actions allowlistées ci-dessous.".to_owned());
+                self.scripts.plan = None;
+                self.dynamic_text.notice = Some("Demande versionnée créée pour le projet actif. Le précontrôle du moteur est maintenant disponible dans les actions allowlistées ci-dessous.".to_owned());
             }
-            Err(error) => self.dynamic_text_error = Some(error),
+            Err(error) => self.dynamic_text.error = Some(error),
         }
     }
 
     fn prepare_dynamic_text_render_action(&mut self) {
-        let Some(request_path) = self.dynamic_text_request_path.clone() else {
-            self.dynamic_text_error = Some(
+        let Some(request_path) = self.dynamic_text.request_path.clone() else {
+            self.dynamic_text.error = Some(
                 "Crée une demande de rendu et termine son précontrôle avant de préparer le MP4."
                     .to_owned(),
             );
             return;
         };
         let ready = self
-            .dynamic_text_preflight
+            .dynamic_text
+            .preflight
             .as_ref()
             .is_some_and(|preflight| {
                 preflight.get("ready").and_then(Value::as_bool) == Some(true)
                     && preflight.get("projectId").and_then(Value::as_str)
-                        == Some(self.project_id.as_str())
+                        == Some(self.shell.project_id.as_str())
                     && preflight.get("quality").and_then(Value::as_str)
-                        == Some(self.dynamic_text_quality.as_str())
+                        == Some(self.dynamic_text.quality.as_str())
                     && preflight.get("requestId").and_then(Value::as_str)
-                        == Some(self.dynamic_text_request_id.as_str())
+                        == Some(self.dynamic_text.request_id.as_str())
             });
         if !ready {
-            self.dynamic_text_error = Some(
+            self.dynamic_text.error = Some(
                 "Le précontrôle exécuté ne correspond pas au projet et à la qualité sélectionnés."
                     .to_owned(),
             );
             return;
         }
         let script_id = "video.dynamic-text-render";
-        self.module_action_id = script_id.to_owned();
-        self.script_selected_id = script_id.to_owned();
-        self.script_inputs.clear();
-        self.script_inputs
+        self.shell.module_action_id = script_id.to_owned();
+        self.scripts.selected_id = script_id.to_owned();
+        self.scripts.inputs.clear();
+        self.scripts
+            .inputs
             .insert("requestPath".to_owned(), request_path.display().to_string());
-        self.script_plan = None;
-        self.script_write_confirmed = false;
+        self.scripts.plan = None;
         let inputs = json!({ "requestPath": request_path.display().to_string() });
         self.send_script_request(
             "module-action.plan",
@@ -208,8 +210,8 @@ impl TrackContentApp {
             });
         if script_id == "video.dynamic-text-preflight" {
             if status != "completed" {
-                self.dynamic_text_preflight = None;
-                self.dynamic_text_error = Some(
+                self.dynamic_text.preflight = None;
+                self.dynamic_text.error = Some(
                     run.get("error")
                         .and_then(Value::as_str)
                         .unwrap_or("Le précontrôle du rendu a échoué.")
@@ -218,14 +220,15 @@ impl TrackContentApp {
                 return;
             }
             let Some(preflight) = receipt else {
-                self.dynamic_text_preflight = None;
-                self.dynamic_text_error =
+                self.dynamic_text.preflight = None;
+                self.dynamic_text.error =
                     Some("Le précontrôle s’est terminé sans reçu JSON vérifiable.".to_owned());
                 return;
             };
             let request_path_matches = run.pointer("/inputs/requestPath").and_then(Value::as_str)
                 == self
-                    .dynamic_text_request_path
+                    .dynamic_text
+                    .request_path
                     .as_ref()
                     .map(|path| path.to_string_lossy().to_string())
                     .as_deref();
@@ -234,19 +237,19 @@ impl TrackContentApp {
                 && preflight.get("schemaVersion").and_then(Value::as_u64) == Some(1)
                 && preflight.get("ready").and_then(Value::as_bool) == Some(true)
                 && preflight.get("projectId").and_then(Value::as_str)
-                    == Some(self.project_id.as_str())
+                    == Some(self.shell.project_id.as_str())
                 && preflight.get("quality").and_then(Value::as_str)
-                    == Some(self.dynamic_text_quality.as_str())
+                    == Some(self.dynamic_text.quality.as_str())
                 && preflight.get("requestId").and_then(Value::as_str)
-                    == Some(self.dynamic_text_request_id.as_str())
+                    == Some(self.dynamic_text.request_id.as_str())
                 && request_path_matches;
             if valid {
-                self.dynamic_text_preflight = Some(preflight);
-                self.dynamic_text_error = None;
-                self.dynamic_text_notice = Some("Précontrôle moteur réussi. Les versions et la destination sont vérifiées; la taille disque est une estimation d’admission.".to_owned());
+                self.dynamic_text.preflight = Some(preflight);
+                self.dynamic_text.error = None;
+                self.dynamic_text.notice = Some("Précontrôle moteur réussi. Les versions et la destination sont vérifiées; la taille disque est une estimation d’admission.".to_owned());
             } else {
-                self.dynamic_text_preflight = None;
-                self.dynamic_text_error = Some("Le reçu du précontrôle ne correspond pas à la demande, au projet ou à la qualité active.".to_owned());
+                self.dynamic_text.preflight = None;
+                self.dynamic_text.error = Some("Le reçu du précontrôle ne correspond pas à la demande, au projet ou à la qualité active.".to_owned());
             }
             return;
         }
@@ -254,10 +257,10 @@ impl TrackContentApp {
             return;
         }
         let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
-        if run_id.is_empty() || self.dynamic_text_registered_run_id == run_id {
+        if run_id.is_empty() || self.dynamic_text.registered_run_id == run_id {
             return;
         }
-        self.dynamic_text_registered_run_id = run_id.to_owned();
+        self.dynamic_text.registered_run_id = run_id.to_owned();
         let expected_project_id = run
             .get("projectId")
             .and_then(Value::as_str)
@@ -283,35 +286,34 @@ impl TrackContentApp {
         };
         match registration {
             Ok(operation_id) => {
-                self.dynamic_text_error = None;
-                self.dynamic_text_notice = Some(format!(
+                self.dynamic_text.error = None;
+                self.dynamic_text.notice = Some(format!(
                     "MP4 vérifié et inscrit dans l’opération {operation_id}."
                 ));
                 if let Ok(database) = Database::open() {
                     if let Ok(artifacts) = database.list_artifacts(expected_project_id) {
-                        self.dynamic_text_artifacts = artifacts
+                        self.dynamic_text.artifacts = artifacts
                             .iter()
                             .filter(|artifact| artifact.tool_id == "dynamic-text")
                             .cloned()
                             .collect();
-                        self.artifacts = artifacts;
+                        self.shell.artifacts = artifacts;
                     }
                     self.refresh_operations();
                 }
             }
             Err(error) => {
-                self.dynamic_text_error = Some(format!("Enregistrement du rendu : {error}"));
+                self.dynamic_text.error = Some(format!("Enregistrement du rendu : {error}"));
                 self.record_dynamic_text_failed_operation(run, &error);
             }
         }
-        self.dynamic_text_request_path = None;
-        self.dynamic_text_request_id.clear();
-        self.dynamic_text_preflight = None;
-        if self.module_action_id == "video.dynamic-text-render" {
-            self.module_action_id.clear();
-            self.script_inputs.clear();
-            self.script_plan = None;
-            self.script_write_confirmed = false;
+        self.dynamic_text.request_path = None;
+        self.dynamic_text.request_id.clear();
+        self.dynamic_text.preflight = None;
+        if self.shell.module_action_id == "video.dynamic-text-render" {
+            self.shell.module_action_id.clear();
+            self.scripts.inputs.clear();
+            self.scripts.plan = None;
         }
     }
 
@@ -333,7 +335,7 @@ impl TrackContentApp {
             .get("runId")
             .and_then(Value::as_str)
             .unwrap_or("run-inconnu");
-        let quality = self.dynamic_text_quality.clone();
+        let quality = self.dynamic_text.quality.clone();
         let operation = OperationRecord {
             operation_id: format!("dynamic-text-agent-{run_id}"),
             project_id: project_id.to_owned(),
@@ -361,7 +363,7 @@ impl TrackContentApp {
                 self.refresh_operations();
             }
             Err(error) => {
-                self.dynamic_text_error = Some(format!(
+                self.dynamic_text.error = Some(format!(
                     "{reason} · et la consignation de cet échec a aussi échoué : {error}"
                 ))
             }
@@ -369,61 +371,66 @@ impl TrackContentApp {
     }
 
     fn persist_dynamic_text_draft(&mut self) {
-        let project_id = if self.project_id.trim().is_empty() {
+        let project_id = if self.shell.project_id.trim().is_empty() {
             "desktop-global"
         } else {
-            self.project_id.as_str()
+            self.shell.project_id.as_str()
         }
         .to_owned();
-        match serde_json::to_string(&self.dynamic_text_draft)
+        match serde_json::to_string(&self.dynamic_text.draft)
             .map_err(|error| format!("Impossible de préparer le brouillon dynamique : {error}"))
             .and_then(|serialized| {
                 Database::open()?
                     .set_setting_text(&format!("dynamic-text-draft:{project_id}"), &serialized)
             }) {
             Ok(()) => {
-                self.dynamic_text_error = None;
+                self.dynamic_text.error = None;
             }
-            Err(error) => self.dynamic_text_error = Some(error),
+            Err(error) => self.dynamic_text.error = Some(error),
         }
     }
 
     fn save_dynamic_text_outputs(&mut self) {
-        self.dynamic_text_error = None;
-        self.dynamic_text_notice = None;
-        if self.project_id.trim().is_empty() {
-            self.dynamic_text_error = Some(
+        self.dynamic_text.error = None;
+        self.dynamic_text.notice = None;
+        if self.shell.project_id.trim().is_empty() {
+            self.dynamic_text.error = Some(
             "Sélectionne un projet natif avant d’enregistrer les résultats dans son historique."
                 .to_owned(),
         );
             return;
         }
-        match crate::dynamic_text::save_outputs(&self.project_id, None, &self.dynamic_text_draft)
-            .and_then(|saved| {
-                Database::open().and_then(|database| {
-                    Ok((
-                        saved,
-                        database.list_operations(&self.project_id)?,
-                        database.list_artifacts(&self.project_id)?,
-                    ))
-                })
-            }) {
+        match crate::dynamic_text::save_outputs(
+            &self.shell.project_id,
+            None,
+            &self.dynamic_text.draft,
+        )
+        .and_then(|saved| {
+            Database::open().and_then(|database| {
+                Ok((
+                    saved,
+                    database.list_operations(&self.shell.project_id)?,
+                    database.list_artifacts(&self.shell.project_id)?,
+                ))
+            })
+        }) {
             Ok((saved, operations, all_artifacts)) => {
-                self.operations = operations;
-                self.artifacts = all_artifacts;
-                self.dynamic_text_artifacts = self
+                self.shell.operations = operations;
+                self.shell.artifacts = all_artifacts;
+                self.dynamic_text.artifacts = self
+                    .shell
                     .artifacts
                     .iter()
                     .filter(|artifact| artifact.tool_id == "dynamic-text")
                     .cloned()
                     .collect();
-                self.dynamic_text_notice = Some(format!(
+                self.dynamic_text.notice = Some(format!(
                     "{} opération enregistrée avec le SRT et le manifeste dans le centre de résultats.",
                     saved.operation.operation_id
                 ));
-                self.error = None;
+                self.shell.error = None;
             }
-            Err(error) => self.dynamic_text_error = Some(error),
+            Err(error) => self.dynamic_text.error = Some(error),
         }
     }
 
@@ -434,26 +441,27 @@ impl TrackContentApp {
             "Cues synchronisés, vérification de la zone sûre, sous-titres SRT et manifeste JSON.",
         );
         let active_project = self
+            .project_catalog
             .projects
             .iter()
-            .find(|project| project.project_id == self.project_id)
+            .find(|project| project.project_id == self.shell.project_id)
             .cloned();
         ui.group(|ui| {
             ui.label(egui::RichText::new("Contexte du projet").strong());
             ui.label(format!(
                 "projectId : {}",
-                if self.project_id.is_empty() {
+                if self.shell.project_id.is_empty() {
                     "aucun"
                 } else {
-                    self.project_id.as_str()
+                    self.shell.project_id.as_str()
                 }
             ));
             ui.label(format!(
                 "draftId CapCut : {}",
-                if self.draft_id.is_empty() {
+                if self.shell.draft_id.is_empty() {
                     "aucune liaison"
                 } else {
-                    self.draft_id.as_str()
+                    self.shell.draft_id.as_str()
                 }
             ));
             if let Some(project) = &active_project {
@@ -463,11 +471,11 @@ impl TrackContentApp {
                 ));
             }
             if ui.button("Changer le projet actif…").clicked() {
-                self.screen = Screen::Projects;
+                self.shell.screen = Screen::Projects;
             }
         });
 
-        let render_active = self.script_run.as_ref().is_some_and(|run| {
+        let render_active = self.scripts.run.as_ref().is_some_and(|run| {
             run.get("scriptId").and_then(Value::as_str) == Some("video.dynamic-text-render")
                 && run
                     .get("status")
@@ -478,7 +486,7 @@ impl TrackContentApp {
         ui.horizontal(|ui| {
             ui.label("Qualité du MP4");
             egui::ComboBox::from_id_salt("native-dynamic-text-quality")
-                .selected_text(if self.dynamic_text_quality == "final" {
+                .selected_text(if self.dynamic_text.quality == "final" {
                     "Rendu final · 1080 × 1920"
                 } else {
                     "Aperçu · 540 × 960"
@@ -486,14 +494,14 @@ impl TrackContentApp {
                 .show_ui(ui, |ui| {
                     quality_changed |= ui
                         .selectable_value(
-                            &mut self.dynamic_text_quality,
+                            &mut self.dynamic_text.quality,
                             "preview".to_owned(),
                             "Aperçu · 540 × 960",
                         )
                         .changed();
                     quality_changed |= ui
                         .selectable_value(
-                            &mut self.dynamic_text_quality,
+                            &mut self.dynamic_text.quality,
                             "final".to_owned(),
                             "Rendu final · 1080 × 1920",
                         )
@@ -502,17 +510,17 @@ impl TrackContentApp {
             ui.label("30 fps · 9:16");
         });
         if quality_changed {
-            self.dynamic_text_request_path = None;
-            self.dynamic_text_request_id.clear();
-            self.dynamic_text_preflight = None;
-            self.dynamic_text_error = None;
+            self.dynamic_text.request_path = None;
+            self.dynamic_text.request_id.clear();
+            self.dynamic_text.preflight = None;
+            self.dynamic_text.error = None;
             if matches!(
-                self.module_action_id.as_str(),
+                self.shell.module_action_id.as_str(),
                 "video.dynamic-text-preflight" | "video.dynamic-text-render"
             ) {
-                self.module_action_id.clear();
-                self.script_inputs.clear();
-                self.script_plan = None;
+                self.shell.module_action_id.clear();
+                self.scripts.inputs.clear();
+                self.scripts.plan = None;
             }
         }
 
@@ -521,28 +529,28 @@ impl TrackContentApp {
         ui.horizontal(|ui| {
             ui.label("Template");
             egui::ComboBox::from_id_salt("native-dynamic-text-template")
-                .selected_text(self.dynamic_text_draft.template().name)
+                .selected_text(self.dynamic_text.draft.template().name)
                 .show_ui(ui, |ui| {
                     for template in crate::dynamic_text::TEMPLATES {
                         if ui
                             .selectable_label(
-                                self.dynamic_text_draft.template_id == template.id,
+                                self.dynamic_text.draft.template_id == template.id,
                                 template.name,
                             )
                             .clicked()
                         {
-                            self.dynamic_text_draft.set_template(template.id);
+                            self.dynamic_text.draft.set_template(template.id);
                             changed = true;
                         }
                     }
                 });
-            ui.small(self.dynamic_text_draft.template().description);
+            ui.small(self.dynamic_text.draft.template().description);
         });
         ui.horizontal(|ui| {
             ui.label("Titre du résultat");
             changed |= ui
                 .add(
-                    egui::TextEdit::singleline(&mut self.dynamic_text_draft.title)
+                    egui::TextEdit::singleline(&mut self.dynamic_text.draft.title)
                         .desired_width(400.0),
                 )
                 .changed();
@@ -550,20 +558,20 @@ impl TrackContentApp {
         ui.label("Texte à animer (maximum 5 000 caractères; jusqu’à 400 cues)");
         changed |= ui
             .add(
-                egui::TextEdit::multiline(&mut self.dynamic_text_draft.text)
+                egui::TextEdit::multiline(&mut self.dynamic_text.draft.text)
                     .desired_rows(5)
                     .desired_width(f32::INFINITY),
             )
             .changed();
         ui.small(format!(
             "{} / 5 000 caractères",
-            self.dynamic_text_draft.text.chars().count()
+            self.dynamic_text.draft.text.chars().count()
         ));
         ui.horizontal(|ui| {
             changed |= ui
                 .add(
                     egui::Slider::new(
-                        &mut self.dynamic_text_draft.duration_seconds,
+                        &mut self.dynamic_text.draft.duration_seconds,
                         crate::dynamic_text::MIN_DURATION_SECONDS
                             ..=crate::dynamic_text::MAX_DURATION_SECONDS,
                     )
@@ -572,62 +580,62 @@ impl TrackContentApp {
                 .changed();
             changed |= ui
                 .checkbox(
-                    &mut self.dynamic_text_draft.show_progress,
+                    &mut self.dynamic_text.draft.show_progress,
                     "Afficher la barre de progression",
                 )
                 .changed();
         });
         ui.horizontal(|ui| {
             ui.label("Couleur accent");
-            let mut accent = parse_hex_color(&self.dynamic_text_draft.accent_color)
+            let mut accent = parse_hex_color(&self.dynamic_text.draft.accent_color)
                 .unwrap_or(egui::Color32::WHITE);
             if ui.color_edit_button_srgba(&mut accent).changed() {
-                self.dynamic_text_draft.accent_color =
+                self.dynamic_text.draft.accent_color =
                     format!("#{:02x}{:02x}{:02x}", accent.r(), accent.g(), accent.b());
                 changed = true;
             }
-            ui.monospace(&self.dynamic_text_draft.accent_color);
+            ui.monospace(&self.dynamic_text.draft.accent_color);
             ui.label(format!(
                 "Zone sûre : {} · maximum {} ligne(s)",
-                self.dynamic_text_draft.template().safe_zone,
-                self.dynamic_text_draft.template().max_lines
+                self.dynamic_text.draft.template().safe_zone,
+                self.dynamic_text.draft.template().max_lines
             ));
         });
         if changed {
-            self.dynamic_text_draft.title =
-                self.dynamic_text_draft.title.chars().take(160).collect();
-            self.dynamic_text_draft.refresh_cues();
+            self.dynamic_text.draft.title =
+                self.dynamic_text.draft.title.chars().take(160).collect();
+            self.dynamic_text.draft.refresh_cues();
             self.persist_dynamic_text_draft();
-            self.dynamic_text_request_path = None;
-            self.dynamic_text_request_id.clear();
-            self.dynamic_text_preflight = None;
-            self.dynamic_text_error = None;
+            self.dynamic_text.request_path = None;
+            self.dynamic_text.request_id.clear();
+            self.dynamic_text.preflight = None;
+            self.dynamic_text.error = None;
             if matches!(
-                self.module_action_id.as_str(),
+                self.shell.module_action_id.as_str(),
                 "video.dynamic-text-preflight" | "video.dynamic-text-render"
             ) {
-                self.module_action_id.clear();
-                self.script_inputs.clear();
-                self.script_plan = None;
+                self.shell.module_action_id.clear();
+                self.scripts.inputs.clear();
+                self.scripts.plan = None;
             }
         }
 
-        let preflight = self.dynamic_text_draft.preflight();
+        let preflight = self.dynamic_text.draft.preflight();
         ui.add_space(8.0);
         ui.columns(2, |columns| {
             crate::ui_theme::media_preview(&mut columns[0], |ui| {
                 ui.label(egui::RichText::new("Aperçu natif").strong());
-                let template = self.dynamic_text_draft.template();
+                let template = self.dynamic_text.draft.template();
                 let foreground = parse_hex_color(template.primary_color).unwrap_or(egui::Color32::WHITE);
-                let accent = parse_hex_color(&self.dynamic_text_draft.accent_color).unwrap_or(crate::ui_theme::success(ui));
+                let accent = parse_hex_color(&self.dynamic_text.draft.accent_color).unwrap_or(crate::ui_theme::success(ui));
                 ui.colored_label(accent, format!("{} · 1080 × 1920 · 30 fps · {}", template.name, if template.capcut_editable { "CapCut éditable" } else { "effet MP4" }));
-                ui.colored_label(foreground, self.dynamic_text_draft.cues.first().map(|cue| cue.text.as_str()).unwrap_or("Le texte apparaîtra ici."));
-                if self.dynamic_text_draft.show_progress { ui.add(egui::ProgressBar::new(0.35).desired_width(230.0).text("Progression")); }
-                ui.small("Aperçu des réglages; après le rendu Remotion confirmé, le MP4 enregistré apparaît dans le lecteur des résultats ci-dessous.");
+                ui.colored_label(foreground, self.dynamic_text.draft.cues.first().map(|cue| cue.text.as_str()).unwrap_or("Le texte apparaîtra ici."));
+                if self.dynamic_text.draft.show_progress { ui.add(egui::ProgressBar::new(0.35).desired_width(230.0).text("Progression")); }
+                ui.small("Aperçu des réglages; après le rendu HyperFrames confirmé, le MP4 enregistré apparaît dans le lecteur des résultats ci-dessous.");
             });
             columns[1].group(|ui| {
                 ui.label(egui::RichText::new(if preflight.ready { "Précontrôle prêt" } else { "Précontrôle bloquant" }).strong());
-                ui.label(format!("{} mot(s) · environ {} ligne(s) · {} seconde(s)", preflight.word_count, preflight.estimated_lines, self.dynamic_text_draft.duration_seconds));
+                ui.label(format!("{} mot(s) · environ {} ligne(s) · {} seconde(s)", preflight.word_count, preflight.estimated_lines, self.dynamic_text.draft.duration_seconds));
                 for blocker in &preflight.blockers { ui.colored_label(crate::ui_theme::error(ui), blocker); }
                 for warning in &preflight.warnings { ui.colored_label(crate::ui_theme::warning(ui), warning); }
                 ui.small("Le domaine garde la limite de durée et la distribution des mots du module web.");
@@ -636,7 +644,7 @@ impl TrackContentApp {
         ui.collapsing(
             format!(
                 "Cues synchronisés · {} mot(s)",
-                self.dynamic_text_draft.cues.len()
+                self.dynamic_text.draft.cues.len()
             ),
             |ui| {
                 egui::ScrollArea::vertical()
@@ -650,7 +658,7 @@ impl TrackContentApp {
                                 ui.strong("Rôle");
                                 ui.strong("Texte");
                                 ui.end_row();
-                                for cue in &self.dynamic_text_draft.cues {
+                                for cue in &self.dynamic_text.draft.cues {
                                     ui.monospace(format!(
                                         "{:.2} s",
                                         cue.start_us as f64 / 1_000_000.0
@@ -670,17 +678,17 @@ impl TrackContentApp {
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             if ui.button("Copier le SRT").clicked() {
-                ui.ctx().copy_text(self.dynamic_text_draft.srt());
+                ui.ctx().copy_text(self.dynamic_text.draft.srt());
             }
             if ui.button("Copier le manifeste JSON").clicked() {
                 ui.ctx().copy_text(
-                    serde_json::to_string_pretty(&self.dynamic_text_draft.manifest())
+                    serde_json::to_string_pretty(&self.dynamic_text.draft.manifest())
                         .unwrap_or_default(),
                 );
             }
             if ui
                 .add_enabled(
-                    preflight.ready && !self.project_id.is_empty(),
+                    preflight.ready && !self.shell.project_id.is_empty(),
                     egui::Button::new("Enregistrer SRT + manifeste dans les résultats"),
                 )
                 .clicked()
@@ -689,7 +697,7 @@ impl TrackContentApp {
             }
             if ui
                 .add_enabled(
-                    preflight.ready && !self.project_id.is_empty() && !render_active,
+                    preflight.ready && !self.shell.project_id.is_empty() && !render_active,
                     egui::Button::new("Créer la demande et préparer le précontrôle du MP4"),
                 )
                 .clicked()
@@ -699,7 +707,7 @@ impl TrackContentApp {
         });
         ui.group(|ui| {
             ui.label(egui::RichText::new("Rendu MP4").strong());
-            if let Some(path) = &self.dynamic_text_request_path {
+            if let Some(path) = &self.dynamic_text.request_path {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Demande liée au draft affiché :");
                     ui.monospace(path.display().to_string());
@@ -708,7 +716,7 @@ impl TrackContentApp {
             } else {
                 ui.label("La demande de rendu sera créée depuis le draft courant et son projectId natif.");
             }
-            if let Some(preflight) = &self.dynamic_text_preflight {
+            if let Some(preflight) = &self.dynamic_text.preflight {
                 ui.horizontal(|ui| {
                     ui.colored_label(crate::ui_theme::success(ui), "Précontrôle moteur réussi");
                     if let Some(disk) = preflight.get("disk") {
@@ -718,25 +726,25 @@ impl TrackContentApp {
                     }
                 });
                 if ui.button("Préparer le plan de rendu allowlisté…").clicked() { self.prepare_dynamic_text_render_action(); }
-            } else if self.dynamic_text_request_path.is_some() {
+            } else if self.dynamic_text.request_path.is_some() {
                 ui.colored_label(crate::ui_theme::warning(ui), "Termine le précontrôle de l’action ci-dessous avant de préparer le rendu.");
             }
             ui.small("Le rendu final demande une confirmation Desktop et le bail partagé heavy-render. Les seuils de disque et de ressources sont des estimations; aucun pic matériel n’est encore mesuré.");
         });
-        if !self.dynamic_text_artifacts.is_empty() {
+        if !self.dynamic_text.artifacts.is_empty() {
             ui.add_space(8.0);
             ui.group(|ui| {
                 ui.label(egui::RichText::new("Résultats enregistrés").strong());
-                for artifact in self.dynamic_text_artifacts.clone() {
+                for artifact in self.dynamic_text.artifacts.clone() {
                     self.module_artifact_actions(ui, &artifact);
                 }
             });
         }
         self.artifact_video_preview_screen(ui);
-        if let Some(error) = &self.dynamic_text_error {
+        if let Some(error) = &self.dynamic_text.error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
-        if let Some(notice) = &self.dynamic_text_notice {
+        if let Some(notice) = &self.dynamic_text.notice {
             ui.colored_label(crate::ui_theme::success(ui), notice);
         }
         self.render_module_action_form(ui, "dynamic-text");

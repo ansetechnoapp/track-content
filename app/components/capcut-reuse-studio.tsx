@@ -1,8 +1,9 @@
 "use client";
 
+import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
+
 import { useMemo, useState } from "react";
 import { readableErrorMessage } from "../domain/errors";
-import { createToolRun } from "../domain/tools-workspace";
 import {
   type CapCutCaptionConversionResult,
   type CapCutReuseReport,
@@ -42,6 +43,8 @@ function statusLabel(report: CapCutReuseReport): string {
 }
 
 export default function CapCutReuseStudio({ embedded = false, projectId = "", initialDraftId = "", linkedDraftId = "", lockedDraftId = "", onDraftChange }: CapCutReuseStudioProps) {
+  const createScopedToolRun = useScopedToolRun();
+
   const dispatch = useAppDispatch();
   const [draftId, setDraftId] = useState(initialDraftId || linkedDraftId);
   const [conversionResult, setConversionResult] = useState<CapCutCaptionConversionResult | null>(null);
@@ -143,7 +146,7 @@ export default function CapCutReuseStudio({ embedded = false, projectId = "", in
     setPersistenceErrorContextKey("");
     setRecoveryError("");
     setOperationError("");
-    const operation = createToolRun(
+    const operation = createScopedToolRun(
       "reuse",
       { projectId, draftId: activeDraftId },
       [activeDraftId, String(automaticCaptions.length), standardTrackNeedsRepair ? "repair-simple-text" : "append-simple-text"],
