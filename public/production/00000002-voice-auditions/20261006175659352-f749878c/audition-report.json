@@ -1,0 +1,61 @@
+{
+  "batchId": "20261006175659352-f749878c",
+  "projectFolderId": "00000002",
+  "projectId": "projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952",
+  "profile": "natural",
+  "voices": [
+    "male",
+    "female",
+    "henri"
+  ],
+  "results": [
+    {
+      "artifactId": "voice-audition-d45e9294-f393-4c1b-8d7d-27fbca880506",
+      "sample": "Accroche — attente avant l’entraînement",
+      "voice": "Voix masculine · Rémy",
+      "profile": "natural",
+      "durationSeconds": 4.32,
+      "audioUrl": "/production/00000002-voice-auditions/20261006175659352-f749878c/ouverture-male-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-18ac0c72-ccb1-48f5-ade5-14760e217812",
+      "sample": "Accroche — attente avant l’entraînement",
+      "voice": "Voix féminine · Vivienne",
+      "profile": "natural",
+      "durationSeconds": 3.96,
+      "audioUrl": "/production/00000002-voice-auditions/20261006175659352-f749878c/ouverture-female-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-c079fedf-b32b-404a-8aef-396d6eed2c58",
+      "sample": "Accroche — attente avant l’entraînement",
+      "voice": "Voix masculine · Henri",
+      "profile": "natural",
+      "durationSeconds": 5.14,
+      "audioUrl": "/production/00000002-voice-auditions/20261006175659352-f749878c/ouverture-henri-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-9ffa1cb4-d847-447b-bb1d-7e657ec606a5",
+      "sample": "Premier pas et répétition",
+      "voice": "Voix masculine · Rémy",
+      "profile": "natural",
+      "durationSeconds": 6.05,
+      "audioUrl": "/production/00000002-voice-auditions/20261006175659352-f749878c/premier-pas-male-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-22849145-37ef-485a-8d1e-0239d0935b10",
+      "sample": "Premier pas et répétition",
+      "voice": "Voix féminine · Vivienne",
+      "profile": "natural",
+      "durationSeconds": 5.35,
+      "audioUrl": "/production/00000002-voice-auditions/20261006175659352-f749878c/premier-pas-female-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-a33c78cc-18fa-4da6-8a68-066e13849793",
+      "sample": "Premier pas et répétition",
+      "voice": "Voix masculine · Henri",
+      "profile": "natural",
+      "durationSeconds": 6.91,
+      "audioUrl": "/production/00000002-voice-auditions/20261006175659352-f749878c/premier-pas-henri-natural.mp3"
+    }
+  ]
+}

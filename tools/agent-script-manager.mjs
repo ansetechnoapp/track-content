@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
 import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { desktopDataRoot } from "./desktop-data-root.mjs";
 import {
   buildAgentScriptCommandPlan,
   getAgentScript,
@@ -8,7 +10,33 @@ import {
   serializeAgentScript,
   validateAgentScriptInputs,
 } from "./agent-script-registry.mjs";
-import { agentScriptNeedsHumanApproval, getAgentScriptRun, startAgentScript } from "./agent-script-runner.mjs";
+
+const DESKTOP_SESSION_URL = `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`;
+
+async function resolveRunContext() {
+  try {
+    const response = await fetch(DESKTOP_SESSION_URL, { signal: AbortSignal.timeout(2500), cache: "no-store" });
+    const session = await response.json();
+    if (response.ok
+      && session?.service_id === "track-content-web-dev"
+      && session?.environment === "development"
+      && session?.persistence?.kind === "cloudflare-d1"
+      && session?.persistence?.mode === "local-development"
+      && session?.persistence?.ready === true
+      && typeof session?.owner_key === "string"
+      && session.owner_key.trim()) return { owner: session.owner_key, sharedDesktop: true };
+  } catch {
+    // Standalone/offline CLI runs retain their isolated terminal history below.
+  }
+  return { owner: "terminal", sharedDesktop: false };
+}
+
+async function loadRunner({ sharedDesktop }) {
+  if (sharedDesktop) {
+    process.env.TRACK_AGENT_SCRIPT_RUNS_DIR = path.join(desktopDataRoot(), "agent-script-runs");
+  }
+  return import("./agent-script-runner.mjs");
+}
 
 function usage() {
   console.log(`Gestionnaire de scripts agent · Track Content
@@ -27,7 +55,7 @@ Raccourcis package.json : pnpm run scripts:list | scripts:commands | scripts:fin
 
 Les exécutables sont allowlistés dans tools/agent-script-registry.mjs.
 Les workflows s’exécutent dans l’ordre déclaré, sans shell arbitraire.`);
-  console.log("Le terminal peut consulter un plan et exécuter les actions en lecture seule. Les rendus et écritures doivent être confirmés dans Track Content Desktop.");
+  console.log("Le terminal peut consulter les plans et exécuter les actions en lecture seule. Les écritures et rendus protégés exigent une confirmation Desktop; la narration Edge TTS exige d’abord une décision vocale approuvée dans « À écouter et valider » et sera elle-même publiée en attente de validation.");
 }
 
 function parseArgs(argv) {
@@ -86,7 +114,7 @@ async function search(term) {
   else for (const { name, command } of commands) console.log(`  pnpm run ${name} | ${command}`);
 }
 
-async function waitForRun(owner, projectId, runId) {
+async function waitForRun(owner, projectId, runId, getAgentScriptRun) {
   for (;;) {
     const run = await getAgentScriptRun({ owner, projectId, runId });
     if (!run) throw new Error("Le journal d’exécution est introuvable.");
@@ -128,11 +156,13 @@ async function main() {
     return;
   }
   if (options.command !== "run" && options.command !== "quick") throw new Error(`Commande inconnue : ${options.command}`);
+  const runContext = await resolveRunContext();
+  const runOwner = runContext.owner;
+  const { agentScriptNeedsHumanApproval, getAgentScriptRun, startAgentScript } = await loadRunner(runContext);
   if (!options.dryRun && agentScriptNeedsHumanApproval(script.id)) {
     throw new Error("Les actions qui écrivent ou rendent exigent une approbation dans Track Content Desktop. Utilise « plan » pour consulter les commandes sans les exécuter.");
   }
 
-  const runOwner = process.env.TRACK_AGENT_SCRIPT_OWNER?.trim() || "terminal";
   const run = await startAgentScript({
     owner: runOwner,
     projectId: options.projectId,
@@ -141,7 +171,7 @@ async function main() {
     dryRun: options.dryRun,
   });
   console.log(`Run ${run.runId} · ${options.dryRun ? "plan" : "exécution"} de ${script.id} démarré.`);
-  const result = await waitForRun(runOwner, options.projectId, run.runId);
+  const result = await waitForRun(runOwner, options.projectId, run.runId, getAgentScriptRun);
   console.log(JSON.stringify(result, null, 2));
   if (result.status !== "completed") process.exitCode = 1;
 }

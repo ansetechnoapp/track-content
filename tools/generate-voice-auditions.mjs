@@ -2,10 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { countTtsWords } from "./tts-text-audit.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const SPEECH_SERVER = "http://127.0.0.1:8789";
 const ARTIFACT_SERVER = "http://127.0.0.1:8788/api/tools/artifacts";
+const DESKTOP_SESSION_URL = `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`;
 const MAX_SAMPLE_CHARACTERS = 20_000;
 const VOICES = ["male", "female", "henri"];
 const PROFILES = {
@@ -61,6 +63,23 @@ async function registerArtifact(owner, projectId, artifact) {
   return payload.artifact;
 }
 
+async function resolveArtifactOwner(expectedProjectId) {
+  const response = await fetch(DESKTOP_SESSION_URL, { signal: AbortSignal.timeout(5000) });
+  const session = await requiredJson(response, "Session locale Track Content Desktop indisponible");
+  if (session.service_id !== "track-content-web-dev"
+    || session.environment !== "development"
+    || session.persistence?.ready !== true
+    || typeof session.owner_key !== "string"
+    || !session.owner_key.trim()) {
+    throw new Error("La session Desktop n’a pas confirmé le propriétaire et la persistance attendus; aucun audio ne sera généré.");
+  }
+  if (session.persistence?.kind !== "cloudflare-d1" || session.persistence?.mode !== "local-development") {
+    throw new Error("La persistance Desktop n’est pas celle du profil local attendu; aucun audio ne sera généré.");
+  }
+  if (!expectedProjectId) throw new Error("Le projet Studio actif est absent de la demande d’audition.");
+  return session.owner_key;
+}
+
 async function main() {
   const args = argumentsFrom(process.argv.slice(2));
   const manifestInput = args.get("--manifest");
@@ -70,9 +89,10 @@ async function main() {
     throw new Error("Usage: --manifest <manifest.json> --voices <all|male|female|henri> --profile <natural|warm|clear|dynamic>");
   }
 
-  const owner = String(process.env.TRACK_AGENT_ARTIFACT_OWNER || "").trim();
+  const runnerOwner = String(process.env.TRACK_AGENT_ARTIFACT_OWNER || "").trim();
   const activeProjectId = String(process.env.TRACK_AGENT_ARTIFACT_PROJECT_ID || "").trim();
-  if (!owner || !activeProjectId) throw new Error("Contexte utilisateur/projet absent; lancez l’audition depuis le gestionnaire de scripts du projet.");
+  if (!runnerOwner || !activeProjectId) throw new Error("Contexte utilisateur/projet absent; lancez l’audition depuis le gestionnaire de scripts du projet.");
+  const owner = await resolveArtifactOwner(activeProjectId);
 
   const manifestPath = path.resolve(ROOT, manifestInput);
   const relativeManifest = path.relative(ROOT, manifestPath);
@@ -138,7 +158,7 @@ async function main() {
         body: JSON.stringify({ text: sample.text, voice, language: "fr", settings: PROFILES[profile], purpose: "voice-audition" }),
       });
       const generated = await requiredJson(ttsResponse, `Synthèse ${sample.id}/${voice} impossible`);
-      const expectedWordCount = sample.text.match(/\S+/gu)?.length || 0;
+      const expectedWordCount = countTtsWords(sample.text);
       if (generated.textAudit?.characterCount !== textCount(sample.text)
         || generated.textAudit?.wordCount !== expectedWordCount
         || generated.engine !== "edge-tts"
@@ -176,9 +196,13 @@ async function main() {
           wordTimingAudit: generated.wordTimingAudit,
         },
         prompt: sample.text,
+        review: { status: "pending", groupId: batchId, choiceId: voice },
         metadata: {
           action: "voice-audition",
           batchId,
+          reviewStatus: "pending",
+          reviewGroupId: batchId,
+          reviewChoiceId: voice,
           sampleId: sample.id,
           sampleLabel: sample.label,
           voice: voiceLabel,

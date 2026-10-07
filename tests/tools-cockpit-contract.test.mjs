@@ -52,6 +52,32 @@ test("the tools home groups every module card exactly once, including audio and 
   assert.ok(grouped.includes("media"));
 });
 
+test("voice auditions have a shared approval workspace and CLI-visible decisions", async () => {
+  const [review, shell, operations, api, status] = await Promise.all([
+    source("app/components/tools-review-center.tsx"),
+    source("app/components/unified-studio-shell.tsx"),
+    source("app/components/tools-operations-panel.tsx"),
+    source("app/store/api.ts"),
+    source("tools/voice-review-status.mjs"),
+  ]);
+
+  const reviewPosition = shell.indexOf("<ToolsReviewCenter projectId={activeProjectId} />");
+  const servicesPosition = shell.indexOf("<ToolsHealthPanel />", reviewPosition);
+  const operationsPosition = shell.indexOf("<ToolsOperationsPanel projectId={activeProjectId} />", reviewPosition);
+  assert.ok(reviewPosition >= 0 && servicesPosition > reviewPosition && operationsPosition > servicesPosition);
+  assert.match(review, /useToolsArtifactsQuery\(\{ projectId \}, \{ pollingInterval: 2500/);
+  assert.match(review, /ESPACE DE VALIDATION/);
+  assert.match(review, /L’agent attend votre choix/);
+  assert.match(review, /Je valide cette voix/);
+  assert.match(review, /action: "voice-review-decision"/);
+  assert.match(review, /<audio controls/);
+  assert.match(api, /createToolsArtifact: builder\.mutation/);
+  assert.match(api, /invalidatesTags: \(_result, _error, arg\) => \[\{ type: "ToolsArtifacts", id: "LIST:" \+ arg\.projectId \}\]/);
+  assert.match(operations, /useAgentScriptsQuery\([\s\S]*?pollingInterval: 2500/);
+  assert.match(operations, /SUIVI PARTAGÉ · OUTILS ET CLI/);
+  assert.match(status, /continue_allowed: state === "approved"/);
+});
+
 test("CapCut tools require the active Studio project and linked draft while HyperFrames only requires Studio", async () => {
   const [shell, comparison, reuse, control] = await Promise.all([
     source("app/components/unified-studio-shell.tsx"),

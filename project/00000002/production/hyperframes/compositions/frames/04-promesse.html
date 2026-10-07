@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="fr">
+  <head><meta charset="UTF-8" /><title>La promesse tenue</title></head>
+  <body>
+    <template>
+      <style>
+        #s4-root { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; color: #f0ebdd; }
+        #s4-art { width: 100%; height: 100%; overflow: visible; }
+        #s4-loop { fill: none; stroke: #9aac95; stroke-width: 5; stroke-dasharray: 7 16; opacity: .48; }
+        #s4-forward { fill: none; stroke: #d7f36a; stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
+        #s4-arrowhead { fill: none; stroke: #d7f36a; stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
+        #s4-title { position: absolute; left: 94px; right: 82px; top: 1040px; color: #f0ebdd; font-family: "Oswald", sans-serif; font-size: 108px; font-weight: 400; line-height: 1.02; letter-spacing: -.035em; text-transform: uppercase; }
+        #s4-title-first, #s4-title-second { display: block; width: 100%; white-space: nowrap; }
+        #s4-title-second { margin-top: 22px; color: #d7f36a; font-size: 82px; line-height: 1.02; }
+        #s4-small-loop { fill: none; stroke: #d7f36a; stroke-width: 6; }
+      </style>
+      <div id="s4-root" data-composition-id="scene-04-promise" data-width="1080" data-height="1920" data-duration="8.71">
+        <svg id="s4-art" viewBox="0 0 1080 1920" aria-hidden="true">
+          <g id="s4-scene-content">
+            <ellipse id="s4-loop" cx="330" cy="780" rx="164" ry="130" transform="rotate(-18 330 780)" />
+            <path id="s4-forward" d="M210 845 C370 947 483 796 605 804 S782 779 871 694" />
+            <path id="s4-arrowhead" d="M825 691 L879 689 L877 745" />
+            <circle id="s4-anchor" cx="210" cy="845" r="20" fill="#d7f36a" />
+            <circle id="s4-small-loop" cx="330" cy="780" r="22" />
+          </g>
+        </svg>
+        <div id="s4-title" aria-hidden="true">
+          <span id="s4-title-first">La discipline</span>
+          <span id="s4-title-second">bat la motivation.</span>
+        </div>
+      </div>
+      <script>
+        (() => {
+          const paths = ["s4-forward", "s4-arrowhead"];
+          for (const id of paths) {
+            const path = document.getElementById(id);
+            const length = path.getTotalLength();
+            path.style.strokeDasharray = `${length}`;
+            path.style.strokeDashoffset = `${length}`;
+          }
+          const tl = gsap.timeline({ paused: true });
+          tl.fromTo("#s4-scene-content", { opacity: 0, scale: 0.97 }, { opacity: 1, scale: 1, duration: 0.42, ease: "power2.out", transformOrigin: "540px 790px" }, 0);
+          tl.to("#s4-forward", { strokeDashoffset: 0, duration: 1.42, ease: "power2.out" }, 0.22);
+          tl.to("#s4-arrowhead", { strokeDashoffset: 0, duration: 0.34, ease: "power2.out" }, 1.33);
+          tl.fromTo("#s4-anchor", { scale: 0.35, opacity: 0.5 }, { scale: 1, opacity: 1, duration: 0.4, ease: "back.out(1.8)", transformOrigin: "center" }, 0.18);
+          tl.to("#s4-small-loop", { rotation: 360, scale: 1.22, duration: 1.4, ease: "power2.out", transformOrigin: "center" }, 0.22);
+          tl.fromTo("#s4-title-first", { x: -88, opacity: 0, scale: 0.94 }, { x: 0, opacity: 1, scale: 1, duration: 0.34, ease: "power3.out" }, 6.617);
+          tl.fromTo("#s4-title-second", { x: 96, opacity: 0, scale: 0.96 }, { x: 0, opacity: 1, scale: 1, duration: 0.38, ease: "back.out(1.35)" }, 6.78);
+          window.__timelines["scene-04-promise"] = tl;
+        })();
+      </script>
+    </template>
+  </body>
+</html>

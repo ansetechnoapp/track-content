@@ -59,6 +59,14 @@ export type ToolRun = {
 
 export type ToolArtifactKind = "image" | "audio" | "video" | "subtitle" | "text" | "json" | "report";
 
+export type ToolArtifactReview = {
+  status: "pending" | "approved" | "rejected";
+  groupId: string;
+  choiceId: string;
+  requestedAt: string;
+  decidedAt?: string;
+};
+
 export type ToolArtifact = {
   artifactId: string;
   projectId: string;
@@ -68,6 +76,7 @@ export type ToolArtifact = {
   mimeType: string;
   data: unknown;
   prompt?: string;
+  review?: ToolArtifactReview;
   metadata: Record<string, string | number | boolean | null>;
   createdAt: string;
   updatedAt: string;

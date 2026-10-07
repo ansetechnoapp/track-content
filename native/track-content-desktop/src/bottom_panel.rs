@@ -276,6 +276,7 @@ impl Workspace {
         ctx: &egui::Context,
         tools: &mut crate::tools_web_workspace::Workspace,
         selected_script_run: Option<&Value>,
+        show_tools_status: bool,
     ) -> bool {
         if !self.open {
             return false;
@@ -356,6 +357,9 @@ impl Workspace {
                     });
                 });
                 ui.separator();
+                if show_tools_status {
+                    tools.show_panel_status_ui(ui);
+                }
                 match self.selected {
                     PanelTab::Terminal => {
                         if self.open {

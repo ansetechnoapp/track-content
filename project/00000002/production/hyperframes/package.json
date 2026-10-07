@@ -1,0 +1,10 @@
+{
+  "name": "la-discipline-bat-la-motivation",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.25.0",
+  "scripts": {
+    "check": "pnpm dlx hyperframes@0.8.41 check",
+    "lint": "pnpm dlx hyperframes@0.8.41 lint --json"
+  }
+}

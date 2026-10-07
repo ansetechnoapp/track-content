@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "source": "narration-v1.srt",
+  "timebase": "seconds from start of approved narration",
+  "cues": [
+    { "id": "opening-question", "firstWordCue": 1, "lastWordCue": 6, "start": 0.098, "end": 1.655, "text": "Tu attends d’avoir envie de t’entraîner ?", "emphasis": "envie de t’entraîner ?" },
+    { "id": "postponing", "firstWordCue": 7, "lastWordCue": 13, "start": 1.986, "end": 3.555, "text": "C’est souvent là qu’on repousse à demain.", "emphasis": "repousse à demain." },
+    { "id": "first-step", "firstWordCue": 14, "lastWordCue": 25, "start": 3.933, "end": 7.636, "text": "Pourtant, tu n’as pas besoin d’une journée parfaite. Juste d’un premier pas.", "emphasis": "premier pas." },
+    { "id": "shoes-and-start", "firstWordCue": 26, "lastWordCue": 30, "start": 7.636, "end": 9.756, "text": "Lace tes chaussures. Commence doucement.", "emphasis": "Commence doucement." },
+    { "id": "repetition", "firstWordCue": 31, "lastWordCue": 34, "start": 10.086, "end": 11.717, "text": "Une répétition après l’autre.", "emphasis": "répétition" },
+    { "id": "keep-pace", "firstWordCue": 35, "lastWordCue": 44, "start": 12.095, "end": 14.841, "text": "Quand l’envie baisse, garde le cap et respecte ton rythme.", "emphasis": "garde le cap et respecte ton rythme." },
+    { "id": "no-podium", "firstWordCue": 45, "lastWordCue": 52, "start": 15.220, "end": 17.084, "text": "Tu n’as pas besoin d’être le meilleur aujourd’hui.", "emphasis": "le meilleur" },
+    { "id": "promise", "firstWordCue": 53, "lastWordCue": 62, "start": 17.414, "end": 19.866, "text": "Tiens la promesse que tu t’es faite, puis reviens demain.", "emphasis": "reviens demain." },
+    { "id": "motivation", "firstWordCue": 63, "lastWordCue": 67, "start": 20.196, "end": 21.704, "text": "La motivation peut te lancer.", "emphasis": "lancer." },
+    { "id": "discipline", "firstWordCue": 68, "lastWordCue": 72, "start": 22.046, "end": 23.652, "text": "La discipline te fait continuer.", "emphasis": "continuer." },
+    { "id": "closing-thesis", "firstWordCue": 73, "lastWordCue": 77, "start": 24.031, "end": 25.662, "text": "La discipline bat la motivation.", "emphasis": "La discipline bat la motivation.", "treatment": "closing-title" }
+  ]
+}

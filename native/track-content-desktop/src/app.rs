@@ -1,7 +1,7 @@
-#[path = "app/dossier_ui.rs"]
-mod dossier_ui;
 #[path = "app/comparison_ui.rs"]
 mod comparison_ui;
+#[path = "app/dossier_ui.rs"]
+mod dossier_ui;
 #[path = "app/dynamic_text_ui.rs"]
 mod dynamic_text_ui;
 #[path = "app/motion_ui.rs"]
@@ -212,13 +212,13 @@ impl Drop for StickmanPlayer {
 
 #[cfg(test)]
 mod stickman_frame_reader_tests {
-    use super::{
-        ComparisonProbeTarget, STICKMAN_PREVIEW_DURATION_MS, STICKMAN_PREVIEW_LAST_FRAME_MS,
-        StickmanPlayer, read_stickman_rgba_frame,
-    };
     use super::comparison_ui::{
         comparison_audio_preview_artifact_record, comparison_audio_preview_matches,
         comparison_preview_artifact_record,
+    };
+    use super::{
+        ComparisonProbeTarget, STICKMAN_PREVIEW_DURATION_MS, STICKMAN_PREVIEW_LAST_FRAME_MS,
+        StickmanPlayer, read_stickman_rgba_frame,
     };
     use crate::comparison::Source;
     use std::io::{Cursor, ErrorKind};
@@ -563,6 +563,7 @@ enum RightPanelTab {
     Context,
     Terminal,
     Browser,
+    ArtifactPreview,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -651,6 +652,7 @@ pub struct TrackContentApp {
     layout_save_attempts: u8,
     layout_save_retry_at: Option<Instant>,
     right_panel_tab: RightPanelTab,
+    right_panel_focused: bool,
     right_panel_browser_open: bool,
     pending_right_panel_tab: Option<RightPanelTab>,
     open_tabs: Vec<WorkspaceTab>,
@@ -711,6 +713,8 @@ pub struct TrackContentApp {
     stickman_player: StickmanPlayer,
     artifact_video_preview_name: Option<String>,
     artifact_video_preview_project_id: String,
+    artifact_video_preview_loading: bool,
+    artifact_video_preview_error: Option<String>,
     artifact_jobs: ArtifactJobs,
     artifact_job_project: String,
     artifact_image_project: String,
@@ -891,6 +895,17 @@ pub struct TrackContentApp {
     voice_tts_error: Option<String>,
     voice_tts_notice: Option<String>,
     voice_tts_export_path: String,
+    voice_review_choices: Vec<crate::voice_review::ReviewChoice>,
+    voice_review_loaded_project_id: String,
+    voice_review_poll: Option<(
+        String,
+        Receiver<Result<Vec<crate::voice_review::ReviewChoice>, String>>,
+    )>,
+    voice_review_decision: Option<(String, String, Receiver<Result<(), String>>)>,
+    voice_review_deciding: Option<(String, String)>,
+    voice_review_error: Option<String>,
+    voice_review_notice: Option<String>,
+    voice_review_next_poll: Instant,
     voice_polish_input_path: String,
     voice_polish_output_directory: String,
     voice_polish_output_path: String,
@@ -2669,719 +2684,742 @@ fn audacity_approval_values(
 
 impl TrackContentApp {
     pub fn new() -> Self {
-        let mut app =
-            match catalog::load_recipes() {
-                Ok(recipes) => Self {
-                    recipes,
-                    selected_recipe: 0,
-                    screen: Screen::Home,
-                    last_native_screen: Screen::Home,
-                    ui_density: crate::ui_theme::Density::Standard,
-                    ui_appearance: crate::ui_theme::Appearance::Auto,
-                    settings_feedback: None,
-                    layout_feedback: None,
-                    layout_preferences: crate::layout::LayoutPreferences::default(),
-                    layout_preferences_dirty: false,
-                    layout_save_attempts: 0,
-                    layout_save_retry_at: None,
-                    right_panel_tab: RightPanelTab::Context,
-                    right_panel_browser_open: false,
-                    pending_right_panel_tab: None,
-                    open_tabs: vec![
-                        WorkspaceTab::for_screen(Screen::Home),
-                        WorkspaceTab::for_screen(Screen::Projects),
-                        WorkspaceTab::for_screen(Screen::Production),
-                    ],
-                    active_tab_index: 0,
-                    selected_tool_id: "speech".to_owned(),
-                    selected_reference_id: "stickman-mocap".to_owned(),
-                    module_search: String::new(),
-                    module_action_id: String::new(),
-                    project_id: String::new(),
-                    draft_id: String::new(),
-                    dossier_store: None,
-                    dossier_initialized: false,
-                    dossier_entries: Vec::new(),
-                    dossier_selected_id: String::new(),
-                    dossier_view: None,
-                    dossier_active_document: "Info.md".to_owned(),
-                    dossier_users_draft: String::new(),
-                    dossier_users_drafts: std::collections::HashMap::new(),
-                    dossier_reload_confirmation: false,
-                    dossier_export_path: String::new(),
-                    dossier_conflict: None,
-                    dossier_search: String::new(),
-                    dossier_group_by_type: false,
-                    dossier_import_path: String::new(),
-                    dossier_import_preview: None,
-                    dossier_import_report: None,
-                    dossier_import_rx: None,
-                    dossier_import_control: None,
-                    dossier_import_busy: false,
-                    dossier_import_status: None,
-                    dossier_create_preview: None,
-                    dossier_reference_name: String::new(),
-                    dossier_reference_content: String::new(),
-                    dossier_error: None,
-                    dossier_notice: None,
-                    projects: Vec::new(),
-                    archived_projects: Vec::new(),
-                    registry_projects: Vec::new(),
-                    archived_registry_projects: Vec::new(),
-                    project_creation_open: false,
-                    project_creation_title: String::new(),
-                    project_creation_preview: None,
-                    project_creation_rx: None,
-                    project_registry_sync_run_id: None,
-                    project_registry_sync_starting: false,
-                    project_registry_sync_state: ProjectRegistrySyncUiState::Pending,
-                    project_registry_sync_status: "Synchronisation automatique en attente.".to_owned(),
-                    next_project_registry_sync: Instant::now(),
-                    d1_source_path: String::new(),
-                    d1_preview: None,
-                    d1_report: None,
-                    browser_export_path: String::new(),
-                    browser_preview: None,
-                    browser_report: None,
-                    selected_pose_index: 1,
-                    selected_stickman_preset: 0,
-                    pose_texture: None,
-                    stickman_player: StickmanPlayer::default(),
-                    artifact_video_preview_name: None,
-                    artifact_video_preview_project_id: String::new(),
-                    artifact_jobs: ArtifactJobs::default(),
-                    artifact_job_project: String::new(),
-                    artifact_image_project: String::new(),
-                    artifact_image_preview_artifact_id: String::new(),
-                    artifact_image_preview_tool_id: String::new(),
-                    artifact_job_status: None,
-                    artifact_text: None,
-                    artifact_image_preview: None,
-                    artifact_audio_preview_name: None,
-                    artifact_audio_preview_loading: false,
-                    artifact_audio_preview_receiver: None,
-                    artifact_audio_preview_wav_path: None,
-                    artifact_audio_preview_error: None,
-                    artifact_audio_preview_notice: None,
-                    artifact_audio_player: crate::audio_preview::AudioPlayer::default(),
-                    exported_resource_path: None,
-                    project_title: String::new(),
-                    brief: String::new(),
-                    input_values: BTreeMap::new(),
-                    review_notes: BTreeMap::new(),
-                    current_plan: None,
-                    history: Vec::new(),
-                    home_snapshot_project_id: "<unloaded>".to_owned(),
-                    home_snapshot_refreshed_at: None,
-                    home_latest_plan: None,
-                    operations_search: String::new(),
-                    operations_status: "Tous".to_owned(),
-                    operations: Vec::new(),
-                    artifacts: Vec::new(),
-                    error: None,
-                    notice: None,
-                    worker_rx: None,
-                    worker_active: false,
-                    script_bridge: None,
-                    script_catalog: Vec::new(),
-                    script_history: Vec::new(),
-                    script_search: String::new(),
-                    script_selected_id: String::new(),
-                    script_inputs: BTreeMap::new(),
-                    script_plan: None,
-                    script_run: None,
-                    script_pending_approval: None,
-                    script_write_confirmed: false,
-                    script_catalog_requested: false,
-                    script_next_status_poll: Instant::now(),
-                    capture_sources_report: None,
-                    capture_sources_loaded_project_id: String::new(),
-                    capture_sources_selected_media_id: String::new(),
-                    capture_sources_loading: false,
-                    capcut_audit_report: None,
-                    capcut_audit_report_path: None,
-                    capcut_audit_loading: false,
-                    capcut_audit_started_at: None,
-                    capcut_audit_requested_context: None,
-                    capcut_audit_error: None,
-                    capcut_audit_notice: None,
-                    capcut_history_search: String::new(),
-                    capcut_templates: Vec::new(),
-                    capcut_templates_loaded: false,
-                    capcut_template_name: String::new(),
-                    capcut_template_steps: vec!["fondu-panneau".to_owned()],
-                    capcut_editing_template_id: String::new(),
-                    capcut_pending_template_delete: String::new(),
-                    capcut_cut_selected: 1,
-                    capcut_cut_note: String::new(),
-                    capcut_cut_notes: BTreeMap::new(),
-                    capcut_notes_scope: String::new(),
-                    capcut_preview_loading: false,
-                    capcut_preview_started_at: None,
-                    capcut_preview_context: None,
-                    capcut_preview_paths: None,
-                    capcut_preview_textures: None,
-                    capcut_preview_error: None,
-                    capture_report: None,
-                    capture_report_path: None,
-                    capture_loaded_run_id: String::new(),
-                    capture_selected_sheet: 0,
-                    capture_preview: None,
-                    capture_result_error: None,
-                    capture_result_notice: None,
-                    caption_conversion_result: None,
-                    caption_conversion_report_path: None,
-                    caption_conversion_backup_path: None,
-                    caption_conversion_loaded_run_id: String::new(),
-                    caption_conversion_result_error: None,
-                    dynamic_text_draft: crate::dynamic_text::Draft::default(),
-                    dynamic_text_loaded_project_id: String::new(),
-                    dynamic_text_error: None,
-                    dynamic_text_notice: None,
-                    dynamic_text_artifacts: Vec::new(),
-                    dynamic_text_quality: "preview".to_owned(),
-                    dynamic_text_request_path: None,
-                    dynamic_text_request_id: String::new(),
-                    dynamic_text_preflight: None,
-                    dynamic_text_registered_run_id: String::new(),
-                    quiz_video_draft: crate::quiz_video::Draft::default(),
-                    quiz_video_loaded_project_id: String::new(),
-                    quiz_video_error: None,
-                    quiz_video_notice: None,
-                    quiz_video_artifacts: Vec::new(),
-                    quiz_video_render_loaded_run_id: String::new(),
-                    visual_variation_report: None,
-                    visual_variation_preflight: None,
-                    visual_variation_selected_ids: BTreeSet::new(),
-                    visual_variation_loaded_project_id: String::new(),
-                    visual_variation_watcher_receipt: None,
-                    visual_variation_registered_run_id: String::new(),
-                    visual_variation_error: None,
-                    visual_variation_notice: None,
-                    frame_animation_loaded_project_id: String::new(),
-                    frame_animation_report: None,
-                    frame_animation_preflight: None,
-                    frame_animation_selected_ids: BTreeSet::new(),
-                    frame_animation_session: None,
-                    frame_animation_render: None,
-                    frame_animation_insert_result: None,
-                    frame_animation_templates:
-                        crate::frame_animation::FrameAnimationTemplate::builtins(),
-                    frame_animation_template:
-                        crate::frame_animation::FrameAnimationTemplate::builtins()[0].clone(),
-                    frame_animation_mode: "single".to_owned(),
-                    frame_animation_capture_density: "auto".to_owned(),
-                    frame_animation_capture_count: 30,
-                    frame_animation_duration: 5,
-                    frame_animation_audio: false,
-                    frame_animation_insert_at: "end".to_owned(),
-                    frame_animation_insert_time: 0.0,
-                    frame_animation_output_title: String::new(),
-                    frame_animation_selected_capture: 0,
-                    frame_animation_capture_artifacts: Vec::new(),
-                    frame_animation_registered_run_id: String::new(),
-                    frame_animation_error: None,
-                    frame_animation_notice: None,
-                    frame_animation_import_path: String::new(),
-                    frame_animation_export_path: String::new(),
-                    frame_animation_save_path: String::new(),
-                    frame_animation_preview: None,
-                    frame_animation_preview_pending_ref: None,
-                    compilation_loaded_project_id: String::new(),
-                    compilation_report: None,
-                    compilation_preflight: None,
-                    compilation_selected_ids: Vec::new(),
-                    compilation_templates: builtin_compilation_templates(),
-                    compilation_template: builtin_compilation_templates()[0].clone(),
-                    compilation_duration: 30,
-                    compilation_output_title: String::new(),
-                    compilation_job: None,
-                    compilation_job_poll_at: Instant::now(),
-                    compilation_registered_run_id: String::new(),
-                    compilation_result: None,
-                    compilation_error: None,
-                    compilation_notice: None,
-                    hyperframes_registered_run_id: String::new(),
-                    hyperframes_error: None,
-                    hyperframes_notice: None,
-                    hyperframes_progress: None,
-                    hyperframes_progress_poll_at: Instant::now(),
-                    voice_tts_text: String::new(),
-                    voice_tts_purpose: "audition".to_owned(),
-                    voice_tts_approved_audition_request_id: None,
-                    voice_tts_language: "auto".to_owned(),
-                    voice_tts_voice: "male".to_owned(),
-                    voice_tts_profile: "natural".to_owned(),
-                    voice_tts_settings: voice_tts_default_settings(),
-                    voice_tts_batch_mode: false,
-                    voice_tts_batch_settings: voice_tts_default_batch_settings(),
-                    voice_tts_loaded_project_id: String::new(),
-                    voice_tts_request_path: None,
-                    voice_tts_request_id: String::new(),
-                    voice_tts_request_sha256: String::new(),
-                    voice_tts_request_stale: false,
-                    voice_tts_preflight: None,
-                    voice_tts_result: None,
-                    voice_tts_audition_result: None,
-                    voice_tts_audition_history: Vec::new(),
-                    voice_tts_audition_opened_request_id: None,
-                    voice_tts_approved_signature: None,
-                    voice_tts_registered_runs: BTreeSet::new(),
-                    voice_tts_artifacts: Vec::new(),
-                    voice_tts_error: None,
-                    voice_tts_notice: None,
-                    voice_tts_export_path: String::new(),
-                    voice_polish_input_path: String::new(),
-                    voice_polish_output_directory: String::new(),
-                    voice_polish_output_path: String::new(),
-                    voice_polish_report_path: String::new(),
-                    voice_polish_error: None,
-                    voice_sync_offset_seconds: 0.0,
-                    voice_sync_request_path: None,
-                    voice_sync_request_sha256: String::new(),
-                    voice_sync_preflight: None,
-                    voice_comparison_selection: BTreeSet::new(),
-                    voice_comparison_players: Vec::new(),
-                    voice_comparison_receiver: None,
-                    voice_comparison_loading: false,
-                    voice_comparison_error: None,
-                    audacity_comparison_run_id: String::new(),
-                    audacity_comparison_selection: BTreeSet::new(),
-                    audacity_comparison_players: Vec::new(),
-                    audacity_comparison_receiver: None,
-                    audacity_comparison_loading: false,
-                    audacity_comparison_error: None,
-                    audacity_loaded_project_id: String::new(),
-                    audacity_project_path: String::new(),
-                    audacity_app_version: "3.7.x".to_owned(),
-                    audacity_project_info: None,
-                    audacity_link_preflight: None,
-                    audacity_link_status: None,
-                    audacity_watch_status: None,
-                    audacity_run_files_result: None,
-                    audacity_capcut_preflight: None,
-                    audacity_selected_track_id: String::new(),
-                    audacity_selected_run_id: String::new(),
-                    audacity_variant_profile: String::new(),
-                    audacity_approved_variant_profile: String::new(),
-                    audacity_audio_approved: false,
-                    audacity_transcription_approved: false,
-                    audacity_replace_existing: false,
-                    audacity_last_workflow_run_signature: String::new(),
-                    audacity_watch_poll_plan_pending: None,
-                    audacity_next_watch_poll: Instant::now(),
-                    speech_review: crate::speech::ReviewRequest::empty(),
-                    speech_import_path: String::new(),
-                    speech_search: String::new(),
-                    speech_error: None,
-                    speech_notice: None,
-                    speech_sources: Vec::new(),
-                    speech_selected_media_id: String::new(),
-                    speech_preview_timestamp: 0.0,
-                    speech_preview_image: None,
-                    speech_preview_texture: None,
-                    speech_preview_error: None,
-                    speech_loaded_context: String::new(),
-                    speech_preflight: None,
-                    speech_registered_runs: BTreeSet::new(),
-                    speech_action_request_sha256: String::new(),
-                    media_records: Vec::new(),
-                    media_loaded_project_id: String::new(),
-                    media_loaded_revision: 0,
-                    media_dirty: false,
-                    media_error: None,
-                    media_notice: None,
-                    media_origin_filter: "all".to_owned(),
-                    media_classification_filter: "all".to_owned(),
-                    media_detail_filter: "all".to_owned(),
-                    media_surface_filter: "all".to_owned(),
-                    media_treatment_filter: "all".to_owned(),
-                    media_search_query: String::new(),
-                    vectorize_sources_report: None,
-                    vectorize_loaded_project_id: String::new(),
-                    vectorize_selected_media_id: String::new(),
-                    vectorize_profile: "illustration-couleur".to_owned(),
-                    vectorize_prompt: String::new(),
-                    vectorize_preview: None,
-                    vectorize_error: None,
-                    vectorize_notice: None,
-                    vectorize_loading: false,
-                    vectorize_request_started_at: None,
-                    vectorize_preflight: None,
-                    vectorize_job_id: String::new(),
-                    vectorize_result: None,
-                    vectorize_registered_runs: BTreeSet::new(),
-                    vectorize_progress: None,
-                    vectorize_progress_poll_at: Instant::now(),
-                    comparison: crate::comparison::Workspace::default(),
-                    comparison_tasks: ComparisonTaskState::default(),
-                    motion_workspace: crate::motion::Workspace::default(),
-                    motion_template_workspace: crate::motion_templates::Workspace::default(),
-                    sites_workspace: crate::sites::Workspace::default(),
-                    webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
-                    tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
-                    pending_screen_after_tools: None,
-                    pending_tab_after_tools: None,
-                    pending_close_tab_after_tools: None,
-                    terminal_workspace: crate::terminal::Workspace::default(),
-                    bottom_panel: crate::bottom_panel::Workspace::default(),
-                },
-                Err(error) => Self {
-                    recipes: Vec::new(),
-                    selected_recipe: 0,
-                    screen: Screen::Home,
-                    last_native_screen: Screen::Home,
-                    ui_density: crate::ui_theme::Density::Standard,
-                    ui_appearance: crate::ui_theme::Appearance::Auto,
-                    settings_feedback: None,
-                    layout_feedback: None,
-                    layout_preferences: crate::layout::LayoutPreferences::default(),
-                    layout_preferences_dirty: false,
-                    layout_save_attempts: 0,
-                    layout_save_retry_at: None,
-                    right_panel_tab: RightPanelTab::Context,
-                    right_panel_browser_open: false,
-                    pending_right_panel_tab: None,
-                    open_tabs: vec![
-                        WorkspaceTab::for_screen(Screen::Home),
-                        WorkspaceTab::for_screen(Screen::Projects),
-                        WorkspaceTab::for_screen(Screen::Production),
-                    ],
-                    active_tab_index: 0,
-                    selected_tool_id: "speech".to_owned(),
-                    selected_reference_id: "stickman-mocap".to_owned(),
-                    module_search: String::new(),
-                    module_action_id: String::new(),
-                    project_id: String::new(),
-                    draft_id: String::new(),
-                    dossier_store: None,
-                    dossier_initialized: false,
-                    dossier_entries: Vec::new(),
-                    dossier_selected_id: String::new(),
-                    dossier_view: None,
-                    dossier_active_document: "Info.md".to_owned(),
-                    dossier_users_draft: String::new(),
-                    dossier_users_drafts: std::collections::HashMap::new(),
-                    dossier_reload_confirmation: false,
-                    dossier_export_path: String::new(),
-                    dossier_conflict: None,
-                    dossier_search: String::new(),
-                    dossier_group_by_type: false,
-                    dossier_import_path: String::new(),
-                    dossier_import_preview: None,
-                    dossier_import_report: None,
-                    dossier_import_rx: None,
-                    dossier_import_control: None,
-                    dossier_import_busy: false,
-                    dossier_import_status: None,
-                    dossier_create_preview: None,
-                    dossier_reference_name: String::new(),
-                    dossier_reference_content: String::new(),
-                    dossier_error: None,
-                    dossier_notice: None,
-                    projects: Vec::new(),
-                    archived_projects: Vec::new(),
-                    registry_projects: Vec::new(),
-                    archived_registry_projects: Vec::new(),
-                    project_creation_open: false,
-                    project_creation_title: String::new(),
-                    project_creation_preview: None,
-                    project_creation_rx: None,
-                    project_registry_sync_run_id: None,
-                    project_registry_sync_starting: false,
-                    project_registry_sync_state: ProjectRegistrySyncUiState::Pending,
-                    project_registry_sync_status: "Synchronisation automatique en attente.".to_owned(),
-                    next_project_registry_sync: Instant::now(),
-                    d1_source_path: String::new(),
-                    d1_preview: None,
-                    d1_report: None,
-                    browser_export_path: String::new(),
-                    browser_preview: None,
-                    browser_report: None,
-                    selected_pose_index: 1,
-                    selected_stickman_preset: 0,
-                    pose_texture: None,
-                    stickman_player: StickmanPlayer::default(),
-                    artifact_video_preview_name: None,
-                    artifact_video_preview_project_id: String::new(),
-                    artifact_jobs: ArtifactJobs::default(),
-                    artifact_job_project: String::new(),
-                    artifact_image_project: String::new(),
-                    artifact_image_preview_artifact_id: String::new(),
-                    artifact_image_preview_tool_id: String::new(),
-                    artifact_job_status: None,
-                    artifact_text: None,
-                    artifact_image_preview: None,
-                    artifact_audio_preview_name: None,
-                    artifact_audio_preview_loading: false,
-                    artifact_audio_preview_receiver: None,
-                    artifact_audio_preview_wav_path: None,
-                    artifact_audio_preview_error: None,
-                    artifact_audio_preview_notice: None,
-                    artifact_audio_player: crate::audio_preview::AudioPlayer::default(),
-                    exported_resource_path: None,
-                    project_title: String::new(),
-                    brief: String::new(),
-                    input_values: BTreeMap::new(),
-                    review_notes: BTreeMap::new(),
-                    current_plan: None,
-                    history: Vec::new(),
-                    home_snapshot_project_id: "<unloaded>".to_owned(),
-                    home_snapshot_refreshed_at: None,
-                    home_latest_plan: None,
-                    operations_search: String::new(),
-                    operations_status: "Tous".to_owned(),
-                    operations: Vec::new(),
-                    artifacts: Vec::new(),
-                    error: Some(error),
-                    notice: None,
-                    worker_rx: None,
-                    worker_active: false,
-                    script_bridge: None,
-                    script_catalog: Vec::new(),
-                    script_history: Vec::new(),
-                    script_search: String::new(),
-                    script_selected_id: String::new(),
-                    script_inputs: BTreeMap::new(),
-                    script_plan: None,
-                    script_run: None,
-                    script_pending_approval: None,
-                    script_write_confirmed: false,
-                    script_catalog_requested: false,
-                    script_next_status_poll: Instant::now(),
-                    capture_sources_report: None,
-                    capture_sources_loaded_project_id: String::new(),
-                    capture_sources_selected_media_id: String::new(),
-                    capture_sources_loading: false,
-                    capcut_audit_report: None,
-                    capcut_audit_report_path: None,
-                    capcut_audit_loading: false,
-                    capcut_audit_started_at: None,
-                    capcut_audit_requested_context: None,
-                    capcut_audit_error: None,
-                    capcut_audit_notice: None,
-                    capcut_history_search: String::new(),
-                    capcut_templates: Vec::new(),
-                    capcut_templates_loaded: false,
-                    capcut_template_name: String::new(),
-                    capcut_template_steps: vec!["fondu-panneau".to_owned()],
-                    capcut_editing_template_id: String::new(),
-                    capcut_pending_template_delete: String::new(),
-                    capcut_cut_selected: 1,
-                    capcut_cut_note: String::new(),
-                    capcut_cut_notes: BTreeMap::new(),
-                    capcut_notes_scope: String::new(),
-                    capcut_preview_loading: false,
-                    capcut_preview_started_at: None,
-                    capcut_preview_context: None,
-                    capcut_preview_paths: None,
-                    capcut_preview_textures: None,
-                    capcut_preview_error: None,
-                    capture_report: None,
-                    capture_report_path: None,
-                    capture_loaded_run_id: String::new(),
-                    capture_selected_sheet: 0,
-                    capture_preview: None,
-                    capture_result_error: None,
-                    capture_result_notice: None,
-                    caption_conversion_result: None,
-                    caption_conversion_report_path: None,
-                    caption_conversion_backup_path: None,
-                    caption_conversion_loaded_run_id: String::new(),
-                    caption_conversion_result_error: None,
-                    dynamic_text_draft: crate::dynamic_text::Draft::default(),
-                    dynamic_text_loaded_project_id: String::new(),
-                    dynamic_text_error: None,
-                    dynamic_text_notice: None,
-                    dynamic_text_artifacts: Vec::new(),
-                    dynamic_text_quality: "preview".to_owned(),
-                    dynamic_text_request_path: None,
-                    dynamic_text_request_id: String::new(),
-                    dynamic_text_preflight: None,
-                    dynamic_text_registered_run_id: String::new(),
-                    quiz_video_draft: crate::quiz_video::Draft::default(),
-                    quiz_video_loaded_project_id: String::new(),
-                    quiz_video_error: None,
-                    quiz_video_notice: None,
-                    quiz_video_artifacts: Vec::new(),
-                    quiz_video_render_loaded_run_id: String::new(),
-                    visual_variation_report: None,
-                    visual_variation_preflight: None,
-                    visual_variation_selected_ids: BTreeSet::new(),
-                    visual_variation_loaded_project_id: String::new(),
-                    visual_variation_watcher_receipt: None,
-                    visual_variation_registered_run_id: String::new(),
-                    visual_variation_error: None,
-                    visual_variation_notice: None,
-                    frame_animation_loaded_project_id: String::new(),
-                    frame_animation_report: None,
-                    frame_animation_preflight: None,
-                    frame_animation_selected_ids: BTreeSet::new(),
-                    frame_animation_session: None,
-                    frame_animation_render: None,
-                    frame_animation_insert_result: None,
-                    frame_animation_templates:
-                        crate::frame_animation::FrameAnimationTemplate::builtins(),
-                    frame_animation_template:
-                        crate::frame_animation::FrameAnimationTemplate::builtins()[0].clone(),
-                    frame_animation_mode: "single".to_owned(),
-                    frame_animation_capture_density: "auto".to_owned(),
-                    frame_animation_capture_count: 30,
-                    frame_animation_duration: 5,
-                    frame_animation_audio: false,
-                    frame_animation_insert_at: "end".to_owned(),
-                    frame_animation_insert_time: 0.0,
-                    frame_animation_output_title: String::new(),
-                    frame_animation_selected_capture: 0,
-                    frame_animation_capture_artifacts: Vec::new(),
-                    frame_animation_registered_run_id: String::new(),
-                    frame_animation_error: None,
-                    frame_animation_notice: None,
-                    frame_animation_import_path: String::new(),
-                    frame_animation_export_path: String::new(),
-                    frame_animation_save_path: String::new(),
-                    frame_animation_preview: None,
-                    frame_animation_preview_pending_ref: None,
-                    compilation_loaded_project_id: String::new(),
-                    compilation_report: None,
-                    compilation_preflight: None,
-                    compilation_selected_ids: Vec::new(),
-                    compilation_templates: builtin_compilation_templates(),
-                    compilation_template: builtin_compilation_templates()[0].clone(),
-                    compilation_duration: 30,
-                    compilation_output_title: String::new(),
-                    compilation_job: None,
-                    compilation_job_poll_at: Instant::now(),
-                    compilation_registered_run_id: String::new(),
-                    compilation_result: None,
-                    compilation_error: None,
-                    compilation_notice: None,
-                    hyperframes_registered_run_id: String::new(),
-                    hyperframes_error: None,
-                    hyperframes_notice: None,
-                    hyperframes_progress: None,
-                    hyperframes_progress_poll_at: Instant::now(),
-                    voice_tts_text: String::new(),
-                    voice_tts_purpose: "audition".to_owned(),
-                    voice_tts_approved_audition_request_id: None,
-                    voice_tts_language: "auto".to_owned(),
-                    voice_tts_voice: "male".to_owned(),
-                    voice_tts_profile: "natural".to_owned(),
-                    voice_tts_settings: voice_tts_default_settings(),
-                    voice_tts_batch_mode: false,
-                    voice_tts_batch_settings: voice_tts_default_batch_settings(),
-                    voice_tts_loaded_project_id: String::new(),
-                    voice_tts_request_path: None,
-                    voice_tts_request_id: String::new(),
-                    voice_tts_request_sha256: String::new(),
-                    voice_tts_request_stale: false,
-                    voice_tts_preflight: None,
-                    voice_tts_result: None,
-                    voice_tts_audition_result: None,
-                    voice_tts_audition_history: Vec::new(),
-                    voice_tts_audition_opened_request_id: None,
-                    voice_tts_approved_signature: None,
-                    voice_tts_registered_runs: BTreeSet::new(),
-                    voice_tts_artifacts: Vec::new(),
-                    voice_tts_error: None,
-                    voice_tts_notice: None,
-                    voice_tts_export_path: String::new(),
-                    voice_polish_input_path: String::new(),
-                    voice_polish_output_directory: String::new(),
-                    voice_polish_output_path: String::new(),
-                    voice_polish_report_path: String::new(),
-                    voice_polish_error: None,
-                    voice_sync_offset_seconds: 0.0,
-                    voice_sync_request_path: None,
-                    voice_sync_request_sha256: String::new(),
-                    voice_sync_preflight: None,
-                    voice_comparison_selection: BTreeSet::new(),
-                    voice_comparison_players: Vec::new(),
-                    voice_comparison_receiver: None,
-                    voice_comparison_loading: false,
-                    voice_comparison_error: None,
-                    audacity_comparison_run_id: String::new(),
-                    audacity_comparison_selection: BTreeSet::new(),
-                    audacity_comparison_players: Vec::new(),
-                    audacity_comparison_receiver: None,
-                    audacity_comparison_loading: false,
-                    audacity_comparison_error: None,
-                    audacity_loaded_project_id: String::new(),
-                    audacity_project_path: String::new(),
-                    audacity_app_version: "3.7.x".to_owned(),
-                    audacity_project_info: None,
-                    audacity_link_preflight: None,
-                    audacity_link_status: None,
-                    audacity_watch_status: None,
-                    audacity_run_files_result: None,
-                    audacity_capcut_preflight: None,
-                    audacity_selected_track_id: String::new(),
-                    audacity_selected_run_id: String::new(),
-                    audacity_variant_profile: String::new(),
-                    audacity_approved_variant_profile: String::new(),
-                    audacity_audio_approved: false,
-                    audacity_transcription_approved: false,
-                    audacity_replace_existing: false,
-                    audacity_last_workflow_run_signature: String::new(),
-                    audacity_watch_poll_plan_pending: None,
-                    audacity_next_watch_poll: Instant::now(),
-                    speech_review: crate::speech::ReviewRequest::empty(),
-                    speech_import_path: String::new(),
-                    speech_search: String::new(),
-                    speech_error: None,
-                    speech_notice: None,
-                    speech_sources: Vec::new(),
-                    speech_selected_media_id: String::new(),
-                    speech_preview_timestamp: 0.0,
-                    speech_preview_image: None,
-                    speech_preview_texture: None,
-                    speech_preview_error: None,
-                    speech_loaded_context: String::new(),
-                    speech_preflight: None,
-                    speech_registered_runs: BTreeSet::new(),
-                    speech_action_request_sha256: String::new(),
-                    media_records: Vec::new(),
-                    media_loaded_project_id: String::new(),
-                    media_loaded_revision: 0,
-                    media_dirty: false,
-                    media_error: None,
-                    media_notice: None,
-                    media_origin_filter: "all".to_owned(),
-                    media_classification_filter: "all".to_owned(),
-                    media_detail_filter: "all".to_owned(),
-                    media_surface_filter: "all".to_owned(),
-                    media_treatment_filter: "all".to_owned(),
-                    media_search_query: String::new(),
-                    vectorize_sources_report: None,
-                    vectorize_loaded_project_id: String::new(),
-                    vectorize_selected_media_id: String::new(),
-                    vectorize_profile: "illustration-couleur".to_owned(),
-                    vectorize_prompt: String::new(),
-                    vectorize_preview: None,
-                    vectorize_error: None,
-                    vectorize_notice: None,
-                    vectorize_loading: false,
-                    vectorize_request_started_at: None,
-                    vectorize_preflight: None,
-                    vectorize_job_id: String::new(),
-                    vectorize_result: None,
-                    vectorize_registered_runs: BTreeSet::new(),
-                    vectorize_progress: None,
-                    vectorize_progress_poll_at: Instant::now(),
-                    comparison: crate::comparison::Workspace::default(),
-                    comparison_tasks: ComparisonTaskState::default(),
-                    motion_workspace: crate::motion::Workspace::default(),
-                    motion_template_workspace: crate::motion_templates::Workspace::default(),
-                    sites_workspace: crate::sites::Workspace::default(),
-                    webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
-                    tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
-                    pending_screen_after_tools: None,
-                    pending_tab_after_tools: None,
-                    pending_close_tab_after_tools: None,
-                    terminal_workspace: crate::terminal::Workspace::default(),
-                    bottom_panel: crate::bottom_panel::Workspace::default(),
-                },
-            };
+        let mut app = match catalog::load_recipes() {
+            Ok(recipes) => Self {
+                recipes,
+                selected_recipe: 0,
+                screen: Screen::Home,
+                last_native_screen: Screen::Home,
+                ui_density: crate::ui_theme::Density::Standard,
+                ui_appearance: crate::ui_theme::Appearance::Auto,
+                settings_feedback: None,
+                layout_feedback: None,
+                layout_preferences: crate::layout::LayoutPreferences::default(),
+                layout_preferences_dirty: false,
+                layout_save_attempts: 0,
+                layout_save_retry_at: None,
+                right_panel_tab: RightPanelTab::Context,
+                right_panel_focused: false,
+                right_panel_browser_open: false,
+                pending_right_panel_tab: None,
+                open_tabs: vec![
+                    WorkspaceTab::for_screen(Screen::Home),
+                    WorkspaceTab::for_screen(Screen::Projects),
+                    WorkspaceTab::for_screen(Screen::Production),
+                ],
+                active_tab_index: 0,
+                selected_tool_id: "speech".to_owned(),
+                selected_reference_id: "stickman-mocap".to_owned(),
+                module_search: String::new(),
+                module_action_id: String::new(),
+                project_id: String::new(),
+                draft_id: String::new(),
+                dossier_store: None,
+                dossier_initialized: false,
+                dossier_entries: Vec::new(),
+                dossier_selected_id: String::new(),
+                dossier_view: None,
+                dossier_active_document: "Info.md".to_owned(),
+                dossier_users_draft: String::new(),
+                dossier_users_drafts: std::collections::HashMap::new(),
+                dossier_reload_confirmation: false,
+                dossier_export_path: String::new(),
+                dossier_conflict: None,
+                dossier_search: String::new(),
+                dossier_group_by_type: false,
+                dossier_import_path: String::new(),
+                dossier_import_preview: None,
+                dossier_import_report: None,
+                dossier_import_rx: None,
+                dossier_import_control: None,
+                dossier_import_busy: false,
+                dossier_import_status: None,
+                dossier_create_preview: None,
+                dossier_reference_name: String::new(),
+                dossier_reference_content: String::new(),
+                dossier_error: None,
+                dossier_notice: None,
+                projects: Vec::new(),
+                archived_projects: Vec::new(),
+                registry_projects: Vec::new(),
+                archived_registry_projects: Vec::new(),
+                project_creation_open: false,
+                project_creation_title: String::new(),
+                project_creation_preview: None,
+                project_creation_rx: None,
+                project_registry_sync_run_id: None,
+                project_registry_sync_starting: false,
+                project_registry_sync_state: ProjectRegistrySyncUiState::Pending,
+                project_registry_sync_status: "Synchronisation automatique en attente.".to_owned(),
+                next_project_registry_sync: Instant::now(),
+                d1_source_path: String::new(),
+                d1_preview: None,
+                d1_report: None,
+                browser_export_path: String::new(),
+                browser_preview: None,
+                browser_report: None,
+                selected_pose_index: 1,
+                selected_stickman_preset: 0,
+                pose_texture: None,
+                stickman_player: StickmanPlayer::default(),
+                artifact_video_preview_name: None,
+                artifact_video_preview_project_id: String::new(),
+                artifact_video_preview_loading: false,
+                artifact_video_preview_error: None,
+                artifact_jobs: ArtifactJobs::default(),
+                artifact_job_project: String::new(),
+                artifact_image_project: String::new(),
+                artifact_image_preview_artifact_id: String::new(),
+                artifact_image_preview_tool_id: String::new(),
+                artifact_job_status: None,
+                artifact_text: None,
+                artifact_image_preview: None,
+                artifact_audio_preview_name: None,
+                artifact_audio_preview_loading: false,
+                artifact_audio_preview_receiver: None,
+                artifact_audio_preview_wav_path: None,
+                artifact_audio_preview_error: None,
+                artifact_audio_preview_notice: None,
+                artifact_audio_player: crate::audio_preview::AudioPlayer::default(),
+                exported_resource_path: None,
+                project_title: String::new(),
+                brief: String::new(),
+                input_values: BTreeMap::new(),
+                review_notes: BTreeMap::new(),
+                current_plan: None,
+                history: Vec::new(),
+                home_snapshot_project_id: "<unloaded>".to_owned(),
+                home_snapshot_refreshed_at: None,
+                home_latest_plan: None,
+                operations_search: String::new(),
+                operations_status: "Tous".to_owned(),
+                operations: Vec::new(),
+                artifacts: Vec::new(),
+                error: None,
+                notice: None,
+                worker_rx: None,
+                worker_active: false,
+                script_bridge: None,
+                script_catalog: Vec::new(),
+                script_history: Vec::new(),
+                script_search: String::new(),
+                script_selected_id: String::new(),
+                script_inputs: BTreeMap::new(),
+                script_plan: None,
+                script_run: None,
+                script_pending_approval: None,
+                script_write_confirmed: false,
+                script_catalog_requested: false,
+                script_next_status_poll: Instant::now(),
+                capture_sources_report: None,
+                capture_sources_loaded_project_id: String::new(),
+                capture_sources_selected_media_id: String::new(),
+                capture_sources_loading: false,
+                capcut_audit_report: None,
+                capcut_audit_report_path: None,
+                capcut_audit_loading: false,
+                capcut_audit_started_at: None,
+                capcut_audit_requested_context: None,
+                capcut_audit_error: None,
+                capcut_audit_notice: None,
+                capcut_history_search: String::new(),
+                capcut_templates: Vec::new(),
+                capcut_templates_loaded: false,
+                capcut_template_name: String::new(),
+                capcut_template_steps: vec!["fondu-panneau".to_owned()],
+                capcut_editing_template_id: String::new(),
+                capcut_pending_template_delete: String::new(),
+                capcut_cut_selected: 1,
+                capcut_cut_note: String::new(),
+                capcut_cut_notes: BTreeMap::new(),
+                capcut_notes_scope: String::new(),
+                capcut_preview_loading: false,
+                capcut_preview_started_at: None,
+                capcut_preview_context: None,
+                capcut_preview_paths: None,
+                capcut_preview_textures: None,
+                capcut_preview_error: None,
+                capture_report: None,
+                capture_report_path: None,
+                capture_loaded_run_id: String::new(),
+                capture_selected_sheet: 0,
+                capture_preview: None,
+                capture_result_error: None,
+                capture_result_notice: None,
+                caption_conversion_result: None,
+                caption_conversion_report_path: None,
+                caption_conversion_backup_path: None,
+                caption_conversion_loaded_run_id: String::new(),
+                caption_conversion_result_error: None,
+                dynamic_text_draft: crate::dynamic_text::Draft::default(),
+                dynamic_text_loaded_project_id: String::new(),
+                dynamic_text_error: None,
+                dynamic_text_notice: None,
+                dynamic_text_artifacts: Vec::new(),
+                dynamic_text_quality: "preview".to_owned(),
+                dynamic_text_request_path: None,
+                dynamic_text_request_id: String::new(),
+                dynamic_text_preflight: None,
+                dynamic_text_registered_run_id: String::new(),
+                quiz_video_draft: crate::quiz_video::Draft::default(),
+                quiz_video_loaded_project_id: String::new(),
+                quiz_video_error: None,
+                quiz_video_notice: None,
+                quiz_video_artifacts: Vec::new(),
+                quiz_video_render_loaded_run_id: String::new(),
+                visual_variation_report: None,
+                visual_variation_preflight: None,
+                visual_variation_selected_ids: BTreeSet::new(),
+                visual_variation_loaded_project_id: String::new(),
+                visual_variation_watcher_receipt: None,
+                visual_variation_registered_run_id: String::new(),
+                visual_variation_error: None,
+                visual_variation_notice: None,
+                frame_animation_loaded_project_id: String::new(),
+                frame_animation_report: None,
+                frame_animation_preflight: None,
+                frame_animation_selected_ids: BTreeSet::new(),
+                frame_animation_session: None,
+                frame_animation_render: None,
+                frame_animation_insert_result: None,
+                frame_animation_templates: crate::frame_animation::FrameAnimationTemplate::builtins(
+                ),
+                frame_animation_template: crate::frame_animation::FrameAnimationTemplate::builtins(
+                )[0]
+                .clone(),
+                frame_animation_mode: "single".to_owned(),
+                frame_animation_capture_density: "auto".to_owned(),
+                frame_animation_capture_count: 30,
+                frame_animation_duration: 5,
+                frame_animation_audio: false,
+                frame_animation_insert_at: "end".to_owned(),
+                frame_animation_insert_time: 0.0,
+                frame_animation_output_title: String::new(),
+                frame_animation_selected_capture: 0,
+                frame_animation_capture_artifacts: Vec::new(),
+                frame_animation_registered_run_id: String::new(),
+                frame_animation_error: None,
+                frame_animation_notice: None,
+                frame_animation_import_path: String::new(),
+                frame_animation_export_path: String::new(),
+                frame_animation_save_path: String::new(),
+                frame_animation_preview: None,
+                frame_animation_preview_pending_ref: None,
+                compilation_loaded_project_id: String::new(),
+                compilation_report: None,
+                compilation_preflight: None,
+                compilation_selected_ids: Vec::new(),
+                compilation_templates: builtin_compilation_templates(),
+                compilation_template: builtin_compilation_templates()[0].clone(),
+                compilation_duration: 30,
+                compilation_output_title: String::new(),
+                compilation_job: None,
+                compilation_job_poll_at: Instant::now(),
+                compilation_registered_run_id: String::new(),
+                compilation_result: None,
+                compilation_error: None,
+                compilation_notice: None,
+                hyperframes_registered_run_id: String::new(),
+                hyperframes_error: None,
+                hyperframes_notice: None,
+                hyperframes_progress: None,
+                hyperframes_progress_poll_at: Instant::now(),
+                voice_tts_text: String::new(),
+                voice_tts_purpose: "audition".to_owned(),
+                voice_tts_approved_audition_request_id: None,
+                voice_tts_language: "auto".to_owned(),
+                voice_tts_voice: "male".to_owned(),
+                voice_tts_profile: "natural".to_owned(),
+                voice_tts_settings: voice_tts_default_settings(),
+                voice_tts_batch_mode: false,
+                voice_tts_batch_settings: voice_tts_default_batch_settings(),
+                voice_tts_loaded_project_id: String::new(),
+                voice_tts_request_path: None,
+                voice_tts_request_id: String::new(),
+                voice_tts_request_sha256: String::new(),
+                voice_tts_request_stale: false,
+                voice_tts_preflight: None,
+                voice_tts_result: None,
+                voice_tts_audition_result: None,
+                voice_tts_audition_history: Vec::new(),
+                voice_tts_audition_opened_request_id: None,
+                voice_tts_approved_signature: None,
+                voice_tts_registered_runs: BTreeSet::new(),
+                voice_tts_artifacts: Vec::new(),
+                voice_tts_error: None,
+                voice_tts_notice: None,
+                voice_tts_export_path: String::new(),
+                voice_review_choices: Vec::new(),
+                voice_review_loaded_project_id: String::new(),
+                voice_review_poll: None,
+                voice_review_decision: None,
+                voice_review_deciding: None,
+                voice_review_error: None,
+                voice_review_notice: None,
+                voice_review_next_poll: Instant::now(),
+                voice_polish_input_path: String::new(),
+                voice_polish_output_directory: String::new(),
+                voice_polish_output_path: String::new(),
+                voice_polish_report_path: String::new(),
+                voice_polish_error: None,
+                voice_sync_offset_seconds: 0.0,
+                voice_sync_request_path: None,
+                voice_sync_request_sha256: String::new(),
+                voice_sync_preflight: None,
+                voice_comparison_selection: BTreeSet::new(),
+                voice_comparison_players: Vec::new(),
+                voice_comparison_receiver: None,
+                voice_comparison_loading: false,
+                voice_comparison_error: None,
+                audacity_comparison_run_id: String::new(),
+                audacity_comparison_selection: BTreeSet::new(),
+                audacity_comparison_players: Vec::new(),
+                audacity_comparison_receiver: None,
+                audacity_comparison_loading: false,
+                audacity_comparison_error: None,
+                audacity_loaded_project_id: String::new(),
+                audacity_project_path: String::new(),
+                audacity_app_version: "3.7.x".to_owned(),
+                audacity_project_info: None,
+                audacity_link_preflight: None,
+                audacity_link_status: None,
+                audacity_watch_status: None,
+                audacity_run_files_result: None,
+                audacity_capcut_preflight: None,
+                audacity_selected_track_id: String::new(),
+                audacity_selected_run_id: String::new(),
+                audacity_variant_profile: String::new(),
+                audacity_approved_variant_profile: String::new(),
+                audacity_audio_approved: false,
+                audacity_transcription_approved: false,
+                audacity_replace_existing: false,
+                audacity_last_workflow_run_signature: String::new(),
+                audacity_watch_poll_plan_pending: None,
+                audacity_next_watch_poll: Instant::now(),
+                speech_review: crate::speech::ReviewRequest::empty(),
+                speech_import_path: String::new(),
+                speech_search: String::new(),
+                speech_error: None,
+                speech_notice: None,
+                speech_sources: Vec::new(),
+                speech_selected_media_id: String::new(),
+                speech_preview_timestamp: 0.0,
+                speech_preview_image: None,
+                speech_preview_texture: None,
+                speech_preview_error: None,
+                speech_loaded_context: String::new(),
+                speech_preflight: None,
+                speech_registered_runs: BTreeSet::new(),
+                speech_action_request_sha256: String::new(),
+                media_records: Vec::new(),
+                media_loaded_project_id: String::new(),
+                media_loaded_revision: 0,
+                media_dirty: false,
+                media_error: None,
+                media_notice: None,
+                media_origin_filter: "all".to_owned(),
+                media_classification_filter: "all".to_owned(),
+                media_detail_filter: "all".to_owned(),
+                media_surface_filter: "all".to_owned(),
+                media_treatment_filter: "all".to_owned(),
+                media_search_query: String::new(),
+                vectorize_sources_report: None,
+                vectorize_loaded_project_id: String::new(),
+                vectorize_selected_media_id: String::new(),
+                vectorize_profile: "illustration-couleur".to_owned(),
+                vectorize_prompt: String::new(),
+                vectorize_preview: None,
+                vectorize_error: None,
+                vectorize_notice: None,
+                vectorize_loading: false,
+                vectorize_request_started_at: None,
+                vectorize_preflight: None,
+                vectorize_job_id: String::new(),
+                vectorize_result: None,
+                vectorize_registered_runs: BTreeSet::new(),
+                vectorize_progress: None,
+                vectorize_progress_poll_at: Instant::now(),
+                comparison: crate::comparison::Workspace::default(),
+                comparison_tasks: ComparisonTaskState::default(),
+                motion_workspace: crate::motion::Workspace::default(),
+                motion_template_workspace: crate::motion_templates::Workspace::default(),
+                sites_workspace: crate::sites::Workspace::default(),
+                webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
+                tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
+                pending_screen_after_tools: None,
+                pending_tab_after_tools: None,
+                pending_close_tab_after_tools: None,
+                terminal_workspace: crate::terminal::Workspace::default(),
+                bottom_panel: crate::bottom_panel::Workspace::default(),
+            },
+            Err(error) => Self {
+                recipes: Vec::new(),
+                selected_recipe: 0,
+                screen: Screen::Home,
+                last_native_screen: Screen::Home,
+                ui_density: crate::ui_theme::Density::Standard,
+                ui_appearance: crate::ui_theme::Appearance::Auto,
+                settings_feedback: None,
+                layout_feedback: None,
+                layout_preferences: crate::layout::LayoutPreferences::default(),
+                layout_preferences_dirty: false,
+                layout_save_attempts: 0,
+                layout_save_retry_at: None,
+                right_panel_tab: RightPanelTab::Context,
+                right_panel_focused: false,
+                right_panel_browser_open: false,
+                pending_right_panel_tab: None,
+                open_tabs: vec![
+                    WorkspaceTab::for_screen(Screen::Home),
+                    WorkspaceTab::for_screen(Screen::Projects),
+                    WorkspaceTab::for_screen(Screen::Production),
+                ],
+                active_tab_index: 0,
+                selected_tool_id: "speech".to_owned(),
+                selected_reference_id: "stickman-mocap".to_owned(),
+                module_search: String::new(),
+                module_action_id: String::new(),
+                project_id: String::new(),
+                draft_id: String::new(),
+                dossier_store: None,
+                dossier_initialized: false,
+                dossier_entries: Vec::new(),
+                dossier_selected_id: String::new(),
+                dossier_view: None,
+                dossier_active_document: "Info.md".to_owned(),
+                dossier_users_draft: String::new(),
+                dossier_users_drafts: std::collections::HashMap::new(),
+                dossier_reload_confirmation: false,
+                dossier_export_path: String::new(),
+                dossier_conflict: None,
+                dossier_search: String::new(),
+                dossier_group_by_type: false,
+                dossier_import_path: String::new(),
+                dossier_import_preview: None,
+                dossier_import_report: None,
+                dossier_import_rx: None,
+                dossier_import_control: None,
+                dossier_import_busy: false,
+                dossier_import_status: None,
+                dossier_create_preview: None,
+                dossier_reference_name: String::new(),
+                dossier_reference_content: String::new(),
+                dossier_error: None,
+                dossier_notice: None,
+                projects: Vec::new(),
+                archived_projects: Vec::new(),
+                registry_projects: Vec::new(),
+                archived_registry_projects: Vec::new(),
+                project_creation_open: false,
+                project_creation_title: String::new(),
+                project_creation_preview: None,
+                project_creation_rx: None,
+                project_registry_sync_run_id: None,
+                project_registry_sync_starting: false,
+                project_registry_sync_state: ProjectRegistrySyncUiState::Pending,
+                project_registry_sync_status: "Synchronisation automatique en attente.".to_owned(),
+                next_project_registry_sync: Instant::now(),
+                d1_source_path: String::new(),
+                d1_preview: None,
+                d1_report: None,
+                browser_export_path: String::new(),
+                browser_preview: None,
+                browser_report: None,
+                selected_pose_index: 1,
+                selected_stickman_preset: 0,
+                pose_texture: None,
+                stickman_player: StickmanPlayer::default(),
+                artifact_video_preview_name: None,
+                artifact_video_preview_project_id: String::new(),
+                artifact_video_preview_loading: false,
+                artifact_video_preview_error: None,
+                artifact_jobs: ArtifactJobs::default(),
+                artifact_job_project: String::new(),
+                artifact_image_project: String::new(),
+                artifact_image_preview_artifact_id: String::new(),
+                artifact_image_preview_tool_id: String::new(),
+                artifact_job_status: None,
+                artifact_text: None,
+                artifact_image_preview: None,
+                artifact_audio_preview_name: None,
+                artifact_audio_preview_loading: false,
+                artifact_audio_preview_receiver: None,
+                artifact_audio_preview_wav_path: None,
+                artifact_audio_preview_error: None,
+                artifact_audio_preview_notice: None,
+                artifact_audio_player: crate::audio_preview::AudioPlayer::default(),
+                exported_resource_path: None,
+                project_title: String::new(),
+                brief: String::new(),
+                input_values: BTreeMap::new(),
+                review_notes: BTreeMap::new(),
+                current_plan: None,
+                history: Vec::new(),
+                home_snapshot_project_id: "<unloaded>".to_owned(),
+                home_snapshot_refreshed_at: None,
+                home_latest_plan: None,
+                operations_search: String::new(),
+                operations_status: "Tous".to_owned(),
+                operations: Vec::new(),
+                artifacts: Vec::new(),
+                error: Some(error),
+                notice: None,
+                worker_rx: None,
+                worker_active: false,
+                script_bridge: None,
+                script_catalog: Vec::new(),
+                script_history: Vec::new(),
+                script_search: String::new(),
+                script_selected_id: String::new(),
+                script_inputs: BTreeMap::new(),
+                script_plan: None,
+                script_run: None,
+                script_pending_approval: None,
+                script_write_confirmed: false,
+                script_catalog_requested: false,
+                script_next_status_poll: Instant::now(),
+                capture_sources_report: None,
+                capture_sources_loaded_project_id: String::new(),
+                capture_sources_selected_media_id: String::new(),
+                capture_sources_loading: false,
+                capcut_audit_report: None,
+                capcut_audit_report_path: None,
+                capcut_audit_loading: false,
+                capcut_audit_started_at: None,
+                capcut_audit_requested_context: None,
+                capcut_audit_error: None,
+                capcut_audit_notice: None,
+                capcut_history_search: String::new(),
+                capcut_templates: Vec::new(),
+                capcut_templates_loaded: false,
+                capcut_template_name: String::new(),
+                capcut_template_steps: vec!["fondu-panneau".to_owned()],
+                capcut_editing_template_id: String::new(),
+                capcut_pending_template_delete: String::new(),
+                capcut_cut_selected: 1,
+                capcut_cut_note: String::new(),
+                capcut_cut_notes: BTreeMap::new(),
+                capcut_notes_scope: String::new(),
+                capcut_preview_loading: false,
+                capcut_preview_started_at: None,
+                capcut_preview_context: None,
+                capcut_preview_paths: None,
+                capcut_preview_textures: None,
+                capcut_preview_error: None,
+                capture_report: None,
+                capture_report_path: None,
+                capture_loaded_run_id: String::new(),
+                capture_selected_sheet: 0,
+                capture_preview: None,
+                capture_result_error: None,
+                capture_result_notice: None,
+                caption_conversion_result: None,
+                caption_conversion_report_path: None,
+                caption_conversion_backup_path: None,
+                caption_conversion_loaded_run_id: String::new(),
+                caption_conversion_result_error: None,
+                dynamic_text_draft: crate::dynamic_text::Draft::default(),
+                dynamic_text_loaded_project_id: String::new(),
+                dynamic_text_error: None,
+                dynamic_text_notice: None,
+                dynamic_text_artifacts: Vec::new(),
+                dynamic_text_quality: "preview".to_owned(),
+                dynamic_text_request_path: None,
+                dynamic_text_request_id: String::new(),
+                dynamic_text_preflight: None,
+                dynamic_text_registered_run_id: String::new(),
+                quiz_video_draft: crate::quiz_video::Draft::default(),
+                quiz_video_loaded_project_id: String::new(),
+                quiz_video_error: None,
+                quiz_video_notice: None,
+                quiz_video_artifacts: Vec::new(),
+                quiz_video_render_loaded_run_id: String::new(),
+                visual_variation_report: None,
+                visual_variation_preflight: None,
+                visual_variation_selected_ids: BTreeSet::new(),
+                visual_variation_loaded_project_id: String::new(),
+                visual_variation_watcher_receipt: None,
+                visual_variation_registered_run_id: String::new(),
+                visual_variation_error: None,
+                visual_variation_notice: None,
+                frame_animation_loaded_project_id: String::new(),
+                frame_animation_report: None,
+                frame_animation_preflight: None,
+                frame_animation_selected_ids: BTreeSet::new(),
+                frame_animation_session: None,
+                frame_animation_render: None,
+                frame_animation_insert_result: None,
+                frame_animation_templates: crate::frame_animation::FrameAnimationTemplate::builtins(
+                ),
+                frame_animation_template: crate::frame_animation::FrameAnimationTemplate::builtins(
+                )[0]
+                .clone(),
+                frame_animation_mode: "single".to_owned(),
+                frame_animation_capture_density: "auto".to_owned(),
+                frame_animation_capture_count: 30,
+                frame_animation_duration: 5,
+                frame_animation_audio: false,
+                frame_animation_insert_at: "end".to_owned(),
+                frame_animation_insert_time: 0.0,
+                frame_animation_output_title: String::new(),
+                frame_animation_selected_capture: 0,
+                frame_animation_capture_artifacts: Vec::new(),
+                frame_animation_registered_run_id: String::new(),
+                frame_animation_error: None,
+                frame_animation_notice: None,
+                frame_animation_import_path: String::new(),
+                frame_animation_export_path: String::new(),
+                frame_animation_save_path: String::new(),
+                frame_animation_preview: None,
+                frame_animation_preview_pending_ref: None,
+                compilation_loaded_project_id: String::new(),
+                compilation_report: None,
+                compilation_preflight: None,
+                compilation_selected_ids: Vec::new(),
+                compilation_templates: builtin_compilation_templates(),
+                compilation_template: builtin_compilation_templates()[0].clone(),
+                compilation_duration: 30,
+                compilation_output_title: String::new(),
+                compilation_job: None,
+                compilation_job_poll_at: Instant::now(),
+                compilation_registered_run_id: String::new(),
+                compilation_result: None,
+                compilation_error: None,
+                compilation_notice: None,
+                hyperframes_registered_run_id: String::new(),
+                hyperframes_error: None,
+                hyperframes_notice: None,
+                hyperframes_progress: None,
+                hyperframes_progress_poll_at: Instant::now(),
+                voice_tts_text: String::new(),
+                voice_tts_purpose: "audition".to_owned(),
+                voice_tts_approved_audition_request_id: None,
+                voice_tts_language: "auto".to_owned(),
+                voice_tts_voice: "male".to_owned(),
+                voice_tts_profile: "natural".to_owned(),
+                voice_tts_settings: voice_tts_default_settings(),
+                voice_tts_batch_mode: false,
+                voice_tts_batch_settings: voice_tts_default_batch_settings(),
+                voice_tts_loaded_project_id: String::new(),
+                voice_tts_request_path: None,
+                voice_tts_request_id: String::new(),
+                voice_tts_request_sha256: String::new(),
+                voice_tts_request_stale: false,
+                voice_tts_preflight: None,
+                voice_tts_result: None,
+                voice_tts_audition_result: None,
+                voice_tts_audition_history: Vec::new(),
+                voice_tts_audition_opened_request_id: None,
+                voice_tts_approved_signature: None,
+                voice_tts_registered_runs: BTreeSet::new(),
+                voice_tts_artifacts: Vec::new(),
+                voice_tts_error: None,
+                voice_tts_notice: None,
+                voice_tts_export_path: String::new(),
+                voice_review_choices: Vec::new(),
+                voice_review_loaded_project_id: String::new(),
+                voice_review_poll: None,
+                voice_review_decision: None,
+                voice_review_deciding: None,
+                voice_review_error: None,
+                voice_review_notice: None,
+                voice_review_next_poll: Instant::now(),
+                voice_polish_input_path: String::new(),
+                voice_polish_output_directory: String::new(),
+                voice_polish_output_path: String::new(),
+                voice_polish_report_path: String::new(),
+                voice_polish_error: None,
+                voice_sync_offset_seconds: 0.0,
+                voice_sync_request_path: None,
+                voice_sync_request_sha256: String::new(),
+                voice_sync_preflight: None,
+                voice_comparison_selection: BTreeSet::new(),
+                voice_comparison_players: Vec::new(),
+                voice_comparison_receiver: None,
+                voice_comparison_loading: false,
+                voice_comparison_error: None,
+                audacity_comparison_run_id: String::new(),
+                audacity_comparison_selection: BTreeSet::new(),
+                audacity_comparison_players: Vec::new(),
+                audacity_comparison_receiver: None,
+                audacity_comparison_loading: false,
+                audacity_comparison_error: None,
+                audacity_loaded_project_id: String::new(),
+                audacity_project_path: String::new(),
+                audacity_app_version: "3.7.x".to_owned(),
+                audacity_project_info: None,
+                audacity_link_preflight: None,
+                audacity_link_status: None,
+                audacity_watch_status: None,
+                audacity_run_files_result: None,
+                audacity_capcut_preflight: None,
+                audacity_selected_track_id: String::new(),
+                audacity_selected_run_id: String::new(),
+                audacity_variant_profile: String::new(),
+                audacity_approved_variant_profile: String::new(),
+                audacity_audio_approved: false,
+                audacity_transcription_approved: false,
+                audacity_replace_existing: false,
+                audacity_last_workflow_run_signature: String::new(),
+                audacity_watch_poll_plan_pending: None,
+                audacity_next_watch_poll: Instant::now(),
+                speech_review: crate::speech::ReviewRequest::empty(),
+                speech_import_path: String::new(),
+                speech_search: String::new(),
+                speech_error: None,
+                speech_notice: None,
+                speech_sources: Vec::new(),
+                speech_selected_media_id: String::new(),
+                speech_preview_timestamp: 0.0,
+                speech_preview_image: None,
+                speech_preview_texture: None,
+                speech_preview_error: None,
+                speech_loaded_context: String::new(),
+                speech_preflight: None,
+                speech_registered_runs: BTreeSet::new(),
+                speech_action_request_sha256: String::new(),
+                media_records: Vec::new(),
+                media_loaded_project_id: String::new(),
+                media_loaded_revision: 0,
+                media_dirty: false,
+                media_error: None,
+                media_notice: None,
+                media_origin_filter: "all".to_owned(),
+                media_classification_filter: "all".to_owned(),
+                media_detail_filter: "all".to_owned(),
+                media_surface_filter: "all".to_owned(),
+                media_treatment_filter: "all".to_owned(),
+                media_search_query: String::new(),
+                vectorize_sources_report: None,
+                vectorize_loaded_project_id: String::new(),
+                vectorize_selected_media_id: String::new(),
+                vectorize_profile: "illustration-couleur".to_owned(),
+                vectorize_prompt: String::new(),
+                vectorize_preview: None,
+                vectorize_error: None,
+                vectorize_notice: None,
+                vectorize_loading: false,
+                vectorize_request_started_at: None,
+                vectorize_preflight: None,
+                vectorize_job_id: String::new(),
+                vectorize_result: None,
+                vectorize_registered_runs: BTreeSet::new(),
+                vectorize_progress: None,
+                vectorize_progress_poll_at: Instant::now(),
+                comparison: crate::comparison::Workspace::default(),
+                comparison_tasks: ComparisonTaskState::default(),
+                motion_workspace: crate::motion::Workspace::default(),
+                motion_template_workspace: crate::motion_templates::Workspace::default(),
+                sites_workspace: crate::sites::Workspace::default(),
+                webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
+                tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
+                pending_screen_after_tools: None,
+                pending_tab_after_tools: None,
+                pending_close_tab_after_tools: None,
+                terminal_workspace: crate::terminal::Workspace::default(),
+                bottom_panel: crate::bottom_panel::Workspace::default(),
+            },
+        };
         match Database::open().and_then(|mut database| database.recover_interrupted()) {
             Ok(0) => {}
             Ok(count) => {
@@ -3430,9 +3468,8 @@ impl TrackContentApp {
                 }
                 match database.setting_text("ui_appearance") {
                     Ok(appearance) => {
-                        app.ui_appearance = crate::ui_theme::Appearance::from_setting(
-                            appearance.as_deref(),
-                        );
+                        app.ui_appearance =
+                            crate::ui_theme::Appearance::from_setting(appearance.as_deref());
                     }
                     Err(error) => {
                         app.settings_feedback = Some(format!(
@@ -3722,10 +3759,16 @@ impl TrackContentApp {
                 self.error = Some(error);
             }
         }
-        let cached = self.registry_projects.iter().chain(self.archived_registry_projects.iter()).cloned().collect::<Vec<_>>();
+        let cached = self
+            .registry_projects
+            .iter()
+            .chain(self.archived_registry_projects.iter())
+            .cloned()
+            .collect::<Vec<_>>();
         match crate::project_registry_sync::read_canonical_projects(&cached) {
             Ok(rows) => {
-                (self.archived_registry_projects, self.registry_projects) = rows.into_iter().partition(|row| row.archived);
+                (self.archived_registry_projects, self.registry_projects) =
+                    rows.into_iter().partition(|row| row.archived);
             }
             Err(error) => self.error = Some(error),
         }
@@ -3775,13 +3818,15 @@ impl TrackContentApp {
         self.refresh_projects();
         if self.script_bridge.is_none() {
             self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
-            self.project_registry_sync_status = "Synchronisation indisponible : moteur d’agents absent.".to_owned();
+            self.project_registry_sync_status =
+                "Synchronisation indisponible : moteur d’agents absent.".to_owned();
             self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
             return;
         }
         self.project_registry_sync_starting = true;
         self.project_registry_sync_state = ProjectRegistrySyncUiState::Running;
-        self.project_registry_sync_status = "Précontrôle et synchronisation automatiques en cours…".to_owned();
+        self.project_registry_sync_status =
+            "Précontrôle et synchronisation automatiques en cours…".to_owned();
         self.next_project_registry_sync = Instant::now() + Duration::from_secs(5);
         self.send_script_request(
             "project.registry-sync.run",
@@ -4127,6 +4172,9 @@ impl TrackContentApp {
         };
         self.active_tab_index = index;
         self.screen = tab.screen;
+        if self.screen == Screen::Tools {
+            self.right_panel_focused = false;
+        }
         if let Some(tool_id) = tab.selected_tool_id {
             self.selected_tool_id = tool_id;
         }
@@ -4313,6 +4361,7 @@ impl TrackContentApp {
         if Self::is_native_mode_screen(self.screen) {
             self.last_native_screen = self.screen;
         }
+        self.right_panel_focused = false;
         self.pending_screen_after_tools = None;
         self.pending_tab_after_tools = None;
         self.pending_close_tab_after_tools = None;
@@ -4365,14 +4414,42 @@ impl TrackContentApp {
         let browser_right_panel = (self.right_panel_browser_open
             && self.right_panel_tab == RightPanelTab::Browser)
             || self.pending_right_panel_tab == Some(RightPanelTab::Browser);
+        let artifact_preview_right_panel = self.right_panel_tab == RightPanelTab::ArtifactPreview
+            && self.artifact_video_preview_available();
         let surface = self.layout_surface();
         let available_width = ctx.viewport_rect().width();
-        if browser_right_panel {
+        let mut effective = if browser_right_panel || artifact_preview_right_panel {
             self.layout_preferences
                 .effective_with_auxiliary_right_panel(surface, available_width, true)
         } else {
             self.layout_preferences.effective(surface, available_width)
+        };
+        if self.right_panel_focused
+            && surface != crate::layout::LayoutSurface::Tools
+            && self.layout_preferences.right_panel_visible
+            && self.right_panel_has_content()
+        {
+            let rail_width = 76.0;
+            let mut navigation_visible = self.layout_preferences.navigation_visible;
+            let mut navigation_width = if navigation_visible {
+                self.layout_preferences.navigation_width
+            } else {
+                0.0
+            };
+            if available_width - rail_width - navigation_width < 260.0 {
+                navigation_visible = false;
+                navigation_width = 0.0;
+            }
+            effective.navigation_visible = navigation_visible;
+            effective.navigation_compacted =
+                self.layout_preferences.navigation_visible && !navigation_visible;
+            effective.context_visible = surface != crate::layout::LayoutSurface::Sites
+                && self.layout_preferences.context_visible;
+            effective.context_compacted = false;
+            effective.right_panel_width =
+                (available_width - rail_width - navigation_width).max(0.0);
         }
+        effective
     }
 
     fn toggle_navigation_panel(&mut self) {
@@ -4382,10 +4459,113 @@ impl TrackContentApp {
 
     fn toggle_context_panel(&mut self) {
         self.layout_preferences.context_visible = !self.layout_preferences.context_visible;
+        if self.layout_preferences.context_visible {
+            self.layout_preferences.right_panel_visible = true;
+        }
         self.mark_layout_preferences_dirty();
         if self.layout_preferences.context_visible {
             self.right_panel_tab = RightPanelTab::Context;
         }
+    }
+
+    fn toggle_tools_status_panel(&mut self) {
+        let show_status = !self.tools_web_workspace.header_visible();
+        self.tools_web_workspace.toggle_header();
+        if show_status {
+            self.bottom_panel.set_open(true);
+        }
+    }
+
+    fn artifact_video_preview_available(&self) -> bool {
+        self.artifact_video_preview_project_id == self.project_id
+            && self.artifact_video_preview_name.is_some()
+            && (self.artifact_video_preview_loading
+                || self.artifact_video_preview_error.is_some()
+                || self
+                    .stickman_player
+                    .external_video_path
+                    .as_ref()
+                    .is_some_and(|path| path.is_file()))
+    }
+
+    fn hyperframes_mp4_artifact_for_run(
+        &self,
+        project_id: &str,
+        run_id: &str,
+    ) -> Option<ArtifactRecord> {
+        self.artifacts
+            .iter()
+            .find(|artifact| {
+                artifact.project_id == project_id
+                    && artifact.tool_id == "hyperframes"
+                    && artifact.metadata.get("agentRunId").and_then(Value::as_str) == Some(run_id)
+                    && Path::new(&artifact.storage_ref)
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+            })
+            .cloned()
+    }
+
+    fn right_panel_has_content(&self) -> bool {
+        let show_context = self.screen != Screen::Sites && self.layout_preferences.context_visible;
+        let show_terminal = self.terminal_workspace.is_open()
+            && self.terminal_workspace.position() == crate::layout::DockPosition::Right;
+        let show_browser = self.right_panel_browser_open
+            && self.right_panel_tab == RightPanelTab::Browser
+            && self.screen != Screen::Tools;
+        let pending_browser = self.pending_right_panel_tab == Some(RightPanelTab::Browser);
+        let show_artifact_preview = self.right_panel_tab == RightPanelTab::ArtifactPreview
+            && self.artifact_video_preview_available();
+        show_context || show_terminal || show_browser || pending_browser || show_artifact_preview
+    }
+
+    fn right_panel_control_enabled(&self) -> bool {
+        self.layout_surface() != crate::layout::LayoutSurface::Sites
+            || self.right_panel_has_content()
+    }
+
+    fn right_panel_control_active(&self) -> bool {
+        self.layout_preferences.right_panel_visible && self.right_panel_has_content()
+    }
+
+    fn toggle_right_panel_visibility(&mut self, ctx: &egui::Context) {
+        if !self.right_panel_control_enabled() {
+            return;
+        }
+        if self.right_panel_control_active() {
+            self.layout_preferences.right_panel_visible = false;
+            self.right_panel_focused = false;
+        } else {
+            self.layout_preferences.right_panel_visible = true;
+            if !self.right_panel_has_content() {
+                self.layout_preferences.context_visible = true;
+                self.right_panel_tab = RightPanelTab::Context;
+            }
+        }
+        self.mark_layout_preferences_dirty();
+        ctx.request_repaint();
+    }
+
+    fn right_panel_focus_control_enabled(&self) -> bool {
+        self.right_panel_focused
+            || (self.screen != Screen::Tools
+                && self.layout_preferences.right_panel_visible
+                && self.right_panel_has_content())
+    }
+
+    fn toggle_right_panel_focus(&mut self, ctx: &egui::Context) {
+        if self.screen == Screen::Tools {
+            return;
+        }
+        if self.right_panel_focused {
+            self.right_panel_focused = false;
+        } else if self.layout_preferences.right_panel_visible && self.right_panel_has_content() {
+            self.right_panel_focused = true;
+        } else {
+            return;
+        }
+        ctx.request_repaint();
     }
 
     fn toggle_terminal_panel_visibility(&mut self, ctx: &egui::Context) {
@@ -4397,6 +4577,7 @@ impl TrackContentApp {
             true
         };
         if visible && self.terminal_workspace.position() == crate::layout::DockPosition::Right {
+            self.layout_preferences.right_panel_visible = true;
             self.right_panel_tab = RightPanelTab::Terminal;
         } else if !visible && self.right_panel_tab == RightPanelTab::Terminal {
             self.right_panel_tab = RightPanelTab::Context;
@@ -4408,11 +4589,14 @@ impl TrackContentApp {
     fn activate_right_panel_tab(&mut self, tab: RightPanelTab, ctx: &egui::Context) {
         match tab {
             RightPanelTab::Context => {
+                self.layout_preferences.right_panel_visible = true;
                 self.layout_preferences.context_visible = true;
                 self.mark_layout_preferences_dirty();
                 self.right_panel_tab = RightPanelTab::Context;
             }
             RightPanelTab::Terminal => {
+                self.layout_preferences.right_panel_visible = true;
+                self.mark_layout_preferences_dirty();
                 self.terminal_workspace
                     .set_position(crate::layout::DockPosition::Right);
                 self.terminal_workspace.open_and_start(ctx);
@@ -4420,6 +4604,8 @@ impl TrackContentApp {
                 self.sync_terminal_layout_preferences();
             }
             RightPanelTab::Browser => {
+                self.layout_preferences.right_panel_visible = true;
+                self.mark_layout_preferences_dirty();
                 self.right_panel_browser_open = true;
                 if self.screen == Screen::Tools {
                     self.pending_right_panel_tab = Some(RightPanelTab::Browser);
@@ -4436,12 +4622,21 @@ impl TrackContentApp {
                     self.right_panel_tab = RightPanelTab::Browser;
                 }
             }
+            RightPanelTab::ArtifactPreview => {
+                if !self.artifact_video_preview_available() {
+                    return;
+                }
+                self.layout_preferences.right_panel_visible = true;
+                self.mark_layout_preferences_dirty();
+                self.right_panel_tab = RightPanelTab::ArtifactPreview;
+            }
         }
         ctx.request_repaint();
     }
 
     fn reset_layout_preferences(&mut self) {
         self.layout_preferences = crate::layout::LayoutPreferences::default();
+        self.right_panel_focused = false;
         self.terminal_workspace.set_visible(false);
         self.terminal_workspace
             .set_position(crate::layout::DockPosition::Bottom);
@@ -4527,6 +4722,7 @@ impl TrackContentApp {
     fn tools_mode_bar(&mut self, ctx: &egui::Context) -> bool {
         let mut return_to_native = false;
         let mut toggle_terminal = false;
+        let mut toggle_right_panel = false;
         let mut toggle_bottom_panel = false;
         let mut start_tools_session = false;
         let mut open_tools_downloads = false;
@@ -4535,6 +4731,8 @@ impl TrackContentApp {
         let mut navigate_tools_forward = false;
         let mut reload_tools = false;
         let terminal_open = self.terminal_workspace.is_open();
+        let right_panel_active = self.right_panel_control_active();
+        let right_panel_enabled = self.right_panel_control_enabled();
         let tools_view_ready = self
             .webview_host
             .view(crate::webview_host::Surface::Tools)
@@ -4586,13 +4784,13 @@ impl TrackContentApp {
             let tooltip = alert
                 .as_ref()
                 .map(|(_, message)| {
-                    format!("Avertissement /tools : {message} Cliquez pour réafficher le bandeau.")
+                    format!("Avertissement /tools : {message} Cliquez pour le réafficher dans le panneau inférieur.")
                 })
                 .unwrap_or_else(|| {
                     if header_visible {
-                        "Masquer le bandeau d’état et les détails de /tools."
+                        "Masquer l’état /tools et ses détails dans le panneau inférieur."
                     } else {
-                        "Afficher le bandeau d’état et les détails de /tools."
+                        "Afficher l’état /tools et ses détails dans le panneau inférieur."
                     }
                     .to_owned()
                 });
@@ -4629,6 +4827,25 @@ impl TrackContentApp {
             .clicked()
             {
                 toggle_terminal = true;
+            }
+            if crate::shell_icons::icon_button(
+                ui,
+                crate::shell_icons::Icon::RightPanel,
+                right_panel_active,
+                right_panel_enabled,
+                if !right_panel_enabled {
+                    "Le panneau d’informations du projet n’est pas disponible dans Sites et médias."
+                } else if right_panel_active {
+                    "Masquer tout le panneau latéral droit (Infos projet, Terminal et Navigateur)."
+                } else {
+                    "Afficher le panneau latéral droit. Le Terminal et ses sessions restent conservés."
+                },
+                egui::vec2(36.0, 34.0),
+                None,
+            )
+            .clicked()
+            {
+                toggle_right_panel = true;
             }
             if crate::shell_icons::text_icon_button(
                 ui,
@@ -4784,10 +5001,13 @@ impl TrackContentApp {
             self.tools_web_workspace.reload(&mut self.webview_host);
         }
         if toggle_tools_workspace_header {
-            self.tools_web_workspace.toggle_header();
+            self.toggle_tools_status_panel();
         }
         if toggle_terminal {
             self.toggle_terminal_panel_visibility(ctx);
+        }
+        if toggle_right_panel {
+            self.toggle_right_panel_visibility(ctx);
         }
         if toggle_bottom_panel {
             self.bottom_panel.toggle();
@@ -4811,9 +5031,14 @@ impl TrackContentApp {
         }
         let mut requested_mode = None;
         let mut toggle_terminal = false;
+        let mut toggle_right_panel = false;
+        let mut toggle_right_panel_focus = false;
         let mut toggle_bottom_panel = false;
         let terminal_open = self.terminal_workspace.is_open();
         let effective_layout = self.effective_layout(ctx);
+        let right_panel_active = self.right_panel_control_active();
+        let right_panel_enabled = self.right_panel_control_enabled();
+        let right_panel_focus_enabled = self.right_panel_focus_control_enabled();
         egui::TopBottomPanel::top("application-menu")
             .frame(
                 egui::Frame::new()
@@ -4877,6 +5102,44 @@ impl TrackContentApp {
                         }
                     });
                     ui.menu_button("Affichage", |ui| {
+                        if ui
+                            .add_enabled(
+                                right_panel_enabled,
+                                egui::Button::new(if right_panel_active {
+                                    "Masquer le panneau droit"
+                                } else {
+                                    "Afficher le panneau droit"
+                                }),
+                            )
+                            .on_hover_text(if right_panel_enabled {
+                                "Masquer ou réafficher le panneau latéral droit."
+                            } else {
+                                "Le panneau d’informations du projet n’est pas disponible dans Sites et médias."
+                            })
+                            .clicked()
+                        {
+                            toggle_right_panel = true;
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(
+                                right_panel_focus_enabled,
+                                egui::Button::new(if self.right_panel_focused {
+                                    "Restaurer la disposition côte à côte"
+                                } else {
+                                    "Agrandir le panneau droit"
+                                }),
+                            )
+                            .on_hover_text(if self.right_panel_focused {
+                                "Rétablir la vue côte à côte et réafficher les panneaux inférieurs; les sessions restent ouvertes."
+                            } else {
+                                "Étendre le contenu actif à la zone de travail. La navigation reste visible; les panneaux inférieurs et leurs sessions sont conservés."
+                            })
+                            .clicked()
+                        {
+                            toggle_right_panel_focus = true;
+                            ui.close();
+                        }
                         if ui.button(if terminal_open { "Masquer le terminal  Ctrl+J" } else { "Afficher le terminal  Ctrl+J" }).clicked() {
                             toggle_terminal = true;
                             ui.close();
@@ -4957,6 +5220,46 @@ impl TrackContentApp {
                             };
                             if crate::shell_icons::icon_button(
                                 ui,
+                                crate::shell_icons::Icon::RightPanel,
+                                right_panel_active,
+                                right_panel_enabled,
+                                if !right_panel_enabled {
+                                    "Le panneau d’informations du projet n’est pas disponible dans Sites et médias."
+                                } else if right_panel_active {
+                                    "Masquer tout le panneau latéral droit (Infos projet, Terminal et Navigateur)."
+                                } else {
+                                    "Afficher le panneau latéral droit. Le Terminal et ses sessions restent conservés."
+                                },
+                                egui::vec2(32.0, 30.0),
+                                None,
+                            )
+                            .clicked()
+                            {
+                                toggle_right_panel = true;
+                            }
+                            if crate::shell_icons::icon_button(
+                                ui,
+                                if self.right_panel_focused {
+                                    crate::shell_icons::Icon::RestorePanel
+                                } else {
+                                    crate::shell_icons::Icon::FocusPanel
+                                },
+                                self.right_panel_focused,
+                                right_panel_focus_enabled,
+                                if self.right_panel_focused {
+                                    "Restaurer la disposition côte à côte et réafficher les panneaux inférieurs; les sessions restent ouvertes."
+                                } else {
+                                    "Agrandir le panneau droit sur la zone de travail; la navigation reste visible. Les panneaux inférieurs sont temporairement masqués, sans fermer leurs sessions."
+                                },
+                                egui::vec2(32.0, 30.0),
+                                None,
+                            )
+                            .clicked()
+                            {
+                                toggle_right_panel_focus = true;
+                            }
+                            if crate::shell_icons::icon_button(
+                                ui,
                                 crate::shell_icons::Icon::Context,
                                 self.layout_preferences.context_visible,
                                 self.screen != Screen::Sites,
@@ -5035,6 +5338,12 @@ impl TrackContentApp {
             });
         if toggle_terminal {
             self.toggle_terminal_panel_visibility(ctx);
+        }
+        if toggle_right_panel {
+            self.toggle_right_panel_visibility(ctx);
+        }
+        if toggle_right_panel_focus {
+            self.toggle_right_panel_focus(ctx);
         }
         if toggle_bottom_panel {
             self.bottom_panel.toggle();
@@ -5461,8 +5770,16 @@ impl TrackContentApp {
         let show_browser = self.right_panel_browser_open
             && self.right_panel_tab == RightPanelTab::Browser
             && self.screen != Screen::Tools;
+        let show_artifact_preview = self.right_panel_tab == RightPanelTab::ArtifactPreview
+            && self.artifact_video_preview_available();
         let pending_browser = self.pending_right_panel_tab == Some(RightPanelTab::Browser);
-        if !show_context && !show_terminal && !show_browser && !pending_browser {
+        if !effective.right_panel_visible
+            || (!show_context
+                && !show_terminal
+                && !show_browser
+                && !show_artifact_preview
+                && !pending_browser)
+        {
             return None;
         }
 
@@ -5483,15 +5800,28 @@ impl TrackContentApp {
                 ctx.style().visuals.weak_text_color()
             }
         };
-        let output = egui::SidePanel::right("workbench-right-panel")
+        let panel_id = if self.right_panel_focused {
+            "workbench-right-panel-focused"
+        } else {
+            "workbench-right-panel"
+        };
+        let output = egui::SidePanel::right(panel_id)
             .default_width(width)
-            .min_width(if terminal_tab_selected { 330.0 } else { 260.0 })
-            .max_width(if terminal_tab_selected || browser_tab_selected {
+            .min_width(if self.right_panel_focused {
+                width
+            } else if terminal_tab_selected {
+                330.0
+            } else {
+                260.0
+            })
+            .max_width(if self.right_panel_focused {
+                width
+            } else if terminal_tab_selected || browser_tab_selected {
                 840.0
             } else {
                 420.0
             })
-            .resizable(true)
+            .resizable(!self.right_panel_focused)
             .frame(egui::Frame::new().fill(if terminal_tab_selected {
                 egui::Color32::from_rgb(15, 23, 42)
             } else {
@@ -5544,6 +5874,20 @@ impl TrackContentApp {
                             close_browser = true;
                         }
                     }
+                    if self.artifact_video_preview_available()
+                        && ui
+                            .selectable_label(
+                                self.right_panel_tab == RightPanelTab::ArtifactPreview,
+                                egui::RichText::new("Aperçu vidéo")
+                                    .color(tab_text(
+                                        self.right_panel_tab == RightPanelTab::ArtifactPreview,
+                                    )),
+                            )
+                            .on_hover_text("Prévisualiser le résultat vidéo dans ce panneau")
+                            .clicked()
+                    {
+                        requested_tab = Some(RightPanelTab::ArtifactPreview);
+                    }
                     ui.menu_button(egui::RichText::new("+").color(tab_text(false)), |ui| {
                         if ui.button("Nouveau terminal").clicked() {
                             add_terminal = true;
@@ -5571,6 +5915,11 @@ impl TrackContentApp {
                     *sites_browser_rect = self
                         .sites_workspace
                         .compact_browser_ui(ui, &mut self.webview_host);
+                } else if show_artifact_preview {
+                    egui::ScrollArea::vertical()
+                        .id_salt("right-panel-artifact-video-preview")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.render_artifact_video_preview(ui));
                 } else if show_context || effective.context_visible {
                     self.render_context_panel(ui);
                 } else {
@@ -5632,6 +5981,7 @@ impl TrackContentApp {
             return None;
         }
         let max_height = (ctx.available_rect().height() * 0.45).clamp(145.0, 380.0);
+        let show_tools_status = self.screen == Screen::Tools;
         let panel = &mut self.bottom_panel;
         let tools = &mut self.tools_web_workspace;
         let selected_script_run = self.script_run.as_ref();
@@ -5643,7 +5993,7 @@ impl TrackContentApp {
             .frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill))
             .show(ctx, |ui| {
                 ui.take_available_space();
-                panel.show(ui, ctx, tools, selected_script_run)
+                panel.show(ui, ctx, tools, selected_script_run, show_tools_status)
             });
         Some((output.response.rect.height(), max_height, output.inner))
     }
@@ -5766,10 +6116,9 @@ impl TrackContentApp {
             if ui.available_width() >= PROJECT_CARD_INLINE_MIN_WIDTH {
                 ui.columns(2, |columns| {
                     show_project_summary(&mut columns[0]);
-                    columns[1].with_layout(
-                        egui::Layout::top_down(egui::Align::Max),
-                        |ui| show_project_action(ui),
-                    );
+                    columns[1].with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                        show_project_action(ui)
+                    });
                 });
             } else {
                 ui.vertical(|ui| {
@@ -5995,14 +6344,14 @@ impl TrackContentApp {
                 .script_history
                 .iter()
                 .filter(|run| {
-                    let is_failed = run.get("status")
+                    let is_failed = run
+                        .get("status")
                         .and_then(Value::as_str)
                         .is_some_and(|status| matches!(status, "failed" | "blocked"));
                     if !is_failed {
                         return false;
                     }
-                    if run.get("scriptId").and_then(Value::as_str)
-                        != Some("project.registry-sync")
+                    if run.get("scriptId").and_then(Value::as_str) != Some("project.registry-sync")
                     {
                         return true;
                     }
@@ -6017,9 +6366,10 @@ impl TrackContentApp {
                             == Some("project.registry-sync")
                             && candidate.get("projectId").and_then(Value::as_str)
                                 == Some(project_id)
-                            && candidate.get("status").and_then(Value::as_str)
-                                == Some("completed")
-                            && candidate.get("completedAt").and_then(Value::as_str)
+                            && candidate.get("status").and_then(Value::as_str) == Some("completed")
+                            && candidate
+                                .get("completedAt")
+                                .and_then(Value::as_str)
                                 .is_some_and(|completed_at| completed_at > failed_started_at)
                     })
                 })
@@ -6229,10 +6579,8 @@ impl TrackContentApp {
                 return;
             }
         }
-        let project_registry_sync = payload
-            .get("script_id")
-            .and_then(Value::as_str)
-            == Some("project.registry-sync");
+        let project_registry_sync =
+            payload.get("script_id").and_then(Value::as_str) == Some("project.registry-sync");
         let object = payload.as_object_mut().expect("objet JSON créé ci-dessus");
         object.insert("id".to_owned(), json!(id));
         object.insert("command".to_owned(), json!(command));
@@ -6262,13 +6610,16 @@ impl TrackContentApp {
             if id == "project.registry-sync.run" {
                 self.project_registry_sync_starting = false;
                 self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
-                self.project_registry_sync_status = format!("Synchronisation indisponible : {error}");
+                self.project_registry_sync_status =
+                    format!("Synchronisation indisponible : {error}");
                 self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
             }
             if id == "project.registry-sync.status" {
                 self.project_registry_sync_run_id = None;
                 self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
-                self.project_registry_sync_status = format!("Pont de synchronisation fermé : {error}. Nouvelle tentative automatique dans 30 s.");
+                self.project_registry_sync_status = format!(
+                    "Pont de synchronisation fermé : {error}. Nouvelle tentative automatique dans 30 s."
+                );
                 self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
             }
             self.error = Some(error);
@@ -6283,12 +6634,17 @@ impl TrackContentApp {
                     Ok(Some(response)) => responses.push(response),
                     Ok(None) => break,
                     Err(error) => {
-                        if self.project_registry_sync_starting || self.project_registry_sync_run_id.is_some() {
+                        if self.project_registry_sync_starting
+                            || self.project_registry_sync_run_id.is_some()
+                        {
                             self.project_registry_sync_starting = false;
                             self.project_registry_sync_run_id = None;
                             self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
-                            self.project_registry_sync_status = format!("Pont de synchronisation fermé : {error}. Nouvelle tentative automatique dans 30 s.");
-                            self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+                            self.project_registry_sync_status = format!(
+                                "Pont de synchronisation fermé : {error}. Nouvelle tentative automatique dans 30 s."
+                            );
+                            self.next_project_registry_sync =
+                                Instant::now() + Duration::from_secs(30);
                         }
                         self.error = Some(error);
                         break;
@@ -6365,10 +6721,14 @@ impl TrackContentApp {
             };
             if id == "project.registry-sync.run" {
                 self.project_registry_sync_starting = false;
-                self.project_registry_sync_run_id = result.get("runId").and_then(Value::as_str).map(str::to_owned);
+                self.project_registry_sync_run_id = result
+                    .get("runId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 if self.project_registry_sync_run_id.is_some() {
                     self.project_registry_sync_state = ProjectRegistrySyncUiState::Running;
-                    self.project_registry_sync_status = "Synchronisation des projets en cours…".to_owned();
+                    self.project_registry_sync_status =
+                        "Synchronisation des projets en cours…".to_owned();
                     self.next_project_registry_sync = Instant::now();
                 } else {
                     self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
@@ -6378,35 +6738,68 @@ impl TrackContentApp {
                 continue;
             }
             if id == "project.registry-sync.status" {
-                match result.get("status").and_then(Value::as_str).unwrap_or_default() {
+                match result
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                {
                     "completed" => {
-                        let receipt = result.get("logs").and_then(Value::as_array).into_iter().flatten().rev()
-                            .find(|entry| entry.get("stream").and_then(Value::as_str) == Some("stdout"))
-                            .and_then(|entry| entry.get("message")).and_then(Value::as_str)
+                        let receipt = result
+                            .get("logs")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .rev()
+                            .find(|entry| {
+                                entry.get("stream").and_then(Value::as_str) == Some("stdout")
+                            })
+                            .and_then(|entry| entry.get("message"))
+                            .and_then(Value::as_str)
                             .and_then(|message| serde_json::from_str::<Value>(message.trim()).ok());
                         self.project_registry_sync_run_id = None;
                         if let Some(receipt) = receipt {
                             self.refresh_projects();
-                            let projected_count = self.registry_projects.len() + self.archived_registry_projects.len();
-                            let expected_count = receipt.get("project_count").and_then(Value::as_u64).unwrap_or_default() as usize;
+                            let projected_count = self.registry_projects.len()
+                                + self.archived_registry_projects.len();
+                            let expected_count = receipt
+                                .get("project_count")
+                                .and_then(Value::as_u64)
+                                .unwrap_or_default()
+                                as usize;
                             if projected_count != expected_count {
-                                self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
-                                self.project_registry_sync_status = format!("Échec de la relecture : {projected_count}/{expected_count} projets visibles; nouvelle tentative automatique dans 30 s.");
-                                self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+                                self.project_registry_sync_state =
+                                    ProjectRegistrySyncUiState::Failed;
+                                self.project_registry_sync_status = format!(
+                                    "Échec de la relecture : {projected_count}/{expected_count} projets visibles; nouvelle tentative automatique dans 30 s."
+                                );
+                                self.next_project_registry_sync =
+                                    Instant::now() + Duration::from_secs(30);
                             } else {
-                                self.project_registry_sync_state = ProjectRegistrySyncUiState::Succeeded;
+                                self.project_registry_sync_state =
+                                    ProjectRegistrySyncUiState::Succeeded;
                                 self.project_registry_sync_status = format!(
                                     "Synchronisé : {expected_count} projets · {} actifs · {} archivés · {} liaisons à vérifier.",
-                                    receipt.get("active_projects").and_then(Value::as_u64).unwrap_or_default(),
-                                    receipt.get("archived_projects").and_then(Value::as_u64).unwrap_or_default(),
-                                    receipt.get("blocked_links").and_then(Value::as_u64).unwrap_or_default(),
+                                    receipt
+                                        .get("active_projects")
+                                        .and_then(Value::as_u64)
+                                        .unwrap_or_default(),
+                                    receipt
+                                        .get("archived_projects")
+                                        .and_then(Value::as_u64)
+                                        .unwrap_or_default(),
+                                    receipt
+                                        .get("blocked_links")
+                                        .and_then(Value::as_u64)
+                                        .unwrap_or_default(),
                                 );
-                                self.next_project_registry_sync = Instant::now() + Duration::from_secs(60);
+                                self.next_project_registry_sync =
+                                    Instant::now() + Duration::from_secs(60);
                             }
                         } else {
                             self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
                             self.project_registry_sync_status = "Synchronisation terminée sans reçu; nouvelle tentative automatique dans 30 s.".to_owned();
-                            self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
+                            self.next_project_registry_sync =
+                                Instant::now() + Duration::from_secs(30);
                         }
                     }
                     "failed" | "cancelled" => {
@@ -6436,12 +6829,15 @@ impl TrackContentApp {
                     }
                     "queued" | "running" => {
                         self.project_registry_sync_state = ProjectRegistrySyncUiState::Running;
-                        self.project_registry_sync_status = "Synchronisation des projets en cours…".to_owned();
+                        self.project_registry_sync_status =
+                            "Synchronisation des projets en cours…".to_owned();
                         self.next_project_registry_sync = Instant::now() + Duration::from_secs(2);
                     }
                     other => {
                         self.project_registry_sync_state = ProjectRegistrySyncUiState::Failed;
-                        self.project_registry_sync_status = format!("État de synchronisation invalide ({other}); nouvelle tentative automatique dans 30 s.");
+                        self.project_registry_sync_status = format!(
+                            "État de synchronisation invalide ({other}); nouvelle tentative automatique dans 30 s."
+                        );
                         self.project_registry_sync_run_id = None;
                         self.next_project_registry_sync = Instant::now() + Duration::from_secs(30);
                     }
@@ -6765,7 +7161,7 @@ impl TrackContentApp {
 
     fn script_module_screen(&mut self, ui: &mut egui::Ui) {
         ui.heading("Scripts agents");
-        ui.label("Catalogue allowlisté, paramètres déclarés et même ordonnanceur partagé que les commandes du projet.");
+        ui.label("Choisis une action à gauche, vérifie ses paramètres à droite, puis précontrôle-la avant tout démarrage.");
         ui.small(format!(
             "projectId actif : {} · aucun shell libre",
             if self.project_id.is_empty() {
@@ -6805,347 +7201,363 @@ impl TrackContentApp {
             .take(100)
             .cloned()
             .collect();
-        ui.group(|ui| {
-            ui.label(
-                egui::RichText::new(format!("Registre · {} résultat(s)", filtered.len())).strong(),
-            );
+        ui.add_space(8.0);
+        let available_size = ui.available_size();
+        let separator_width = ui.spacing().item_spacing.x;
+        let catalog_width = (available_size.x * 0.36)
+            .clamp(280.0, 420.0)
+            .min(available_size.x * 0.45);
+        let details_width = (available_size.x - catalog_width - separator_width).max(0.0);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(catalog_width, available_size.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |catalog_ui| {
+            catalog_ui.heading(format!("Catalogue · {} résultat(s)", filtered.len()));
             egui::ScrollArea::vertical()
-                .max_height(210.0)
-                .show(ui, |ui| {
+                .id_salt("agent-scripts-catalog")
+                .auto_shrink([false, false])
+                .show(catalog_ui, |ui| {
                     for script in &filtered {
                         let id = script.get("id").and_then(Value::as_str).unwrap_or_default();
                         let name = script.get("name").and_then(Value::as_str).unwrap_or(id);
-                        let family = script.get("family").and_then(Value::as_str).unwrap_or("");
-                        let risk = script
-                            .get("risk")
-                            .and_then(Value::as_str)
-                            .unwrap_or("unknown");
-                        if ui
-                            .selectable_label(
-                                self.script_selected_id == id,
-                                format!("{name}  ·  {family}  ·  {risk}  ·  {id}"),
-                            )
+                        let family = script.get("family").and_then(Value::as_str).unwrap_or("Autre");
+                        let risk = script.get("risk").and_then(Value::as_str).unwrap_or("inconnu");
+                        ui.push_id(("agent-script-catalog-row", id), |ui| {
+                            let selected = ui.selectable_label(self.script_selected_id == id, name);
+                            if selected.clicked() && self.script_selected_id != id {
+                                self.script_selected_id = id.to_owned();
+                                self.script_inputs.clear();
+                                self.script_plan = None;
+                                self.script_write_confirmed = false;
+                            }
+                            ui.small(format!("{family} · risque {risk}"));
+                            ui.small(id);
+                            ui.separator();
+                        });
+                    }
+                    if filtered.is_empty() {
+                        ui.label("Aucune action ne correspond à cette recherche.");
+                    }
+                });
+                },
+            );
+            ui.separator();
+            ui.allocate_ui_with_layout(
+                egui::vec2(details_width, available_size.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |details_ui| {
+
+            details_ui.heading("Détails et validation");
+            egui::ScrollArea::vertical()
+                .id_salt("agent-scripts-details")
+                .auto_shrink([false, false])
+                .show(details_ui, |ui| {
+                    let selected = self.script_catalog.iter().find(|script| {
+                        script.get("id").and_then(Value::as_str)
+                            == Some(self.script_selected_id.as_str())
+                    }).cloned();
+
+                    if let Some(script) = selected {
+                        let script_id = self.script_selected_id.clone();
+                        let name = script.get("name").and_then(Value::as_str)
+                            .unwrap_or(&script_id).to_owned();
+                        let risk = script.get("risk").and_then(Value::as_str)
+                            .unwrap_or("inconnu").to_owned();
+                        ui.heading(name);
+                        ui.label(script.get("description").and_then(Value::as_str)
+                            .unwrap_or("Aucune description fournie par le registre."));
+                        ui.small(format!(
+                            "{} · risque {} · durée estimée {} s · réversible : {}",
+                            script.get("language").and_then(Value::as_str).unwrap_or("runtime"),
+                            risk,
+                            script.get("estimatedDurationSeconds").and_then(Value::as_u64).unwrap_or(0),
+                            script.get("reversible").and_then(Value::as_bool).unwrap_or(false)
+                        ));
+                        if let Some(resources) = script.get("resources") {
+                            ui.small(format!("Ressources demandées : {resources}"));
+                        }
+                        ui.separator();
+
+                        if let Some(inputs) = script.get("inputs").and_then(Value::as_array) {
+                            ui.label(egui::RichText::new("Paramètres").strong());
+                            for definition in inputs {
+                                let id = definition.get("id").and_then(Value::as_str)
+                                    .unwrap_or_default().to_owned();
+                                if id.is_empty() { continue; }
+                                let label = definition.get("label").and_then(Value::as_str)
+                                    .unwrap_or(&id).to_owned();
+                                let required = definition.get("required").and_then(Value::as_bool)
+                                    .unwrap_or(false);
+                                let placeholder = definition.get("placeholder").and_then(Value::as_str)
+                                    .unwrap_or("").to_owned();
+                                let input_type = definition.get("type").and_then(Value::as_str)
+                                    .unwrap_or("text").to_owned();
+                                let locked_input = if id == "draftId" && matches!(
+                                    script_id.as_str(),
+                                    "capcut.caption-conversion-preflight" | "capcut.caption-conversion-apply"
+                                ) {
+                                    Some(self.draft_id.clone())
+                                } else if id == "requestPath" && matches!(
+                                    script_id.as_str(),
+                                    "video.motion-template-preflight" | "video.motion-template-render"
+                                ) {
+                                    self.motion_template_workspace.request_path.as_ref()
+                                        .map(|path| path.display().to_string())
+                                } else { None };
+                                let initial_value = locked_input.clone().unwrap_or_else(|| {
+                                    if input_type == "choice" { placeholder.clone() } else { String::new() }
+                                });
+                                let value = self.script_inputs.entry(id.clone()).or_insert(initial_value);
+                                ui.push_id(("agent-script-input", script_id.as_str(), id.as_str()), |ui| {
+                                    ui.label(format!("{}{}", label, if required { " *" } else { "" }));
+                                    if let Some(locked_input) = locked_input {
+                                        *value = locked_input.clone();
+                                        ui.monospace(if id == "draftId" && locked_input.is_empty() {
+                                            "Aucune liaison CapCut".to_owned()
+                                        } else { locked_input });
+                                        ui.small(if id == "draftId" {
+                                            "Cible verrouillée sur le draftId CapCut lié au projet actif."
+                                        } else {
+                                            "Demande verrouillée sur le brouillon Motion actif."
+                                        });
+                                    } else if let Some(choices) = definition.get("choices").and_then(Value::as_array) {
+                                        let choices: Vec<String> = choices.iter().filter_map(Value::as_str)
+                                            .map(str::to_owned).collect();
+                                        egui::ComboBox::from_id_salt(("agent-script-choice", id.as_str()))
+                                            .selected_text(if value.is_empty() { "Choisir une valeur…" } else { value.as_str() })
+                                            .show_ui(ui, |ui| {
+                                                for choice in choices {
+                                                    ui.selectable_value(value, choice.clone(), choice);
+                                                }
+                                            });
+                                    } else if input_type == "textarea" || input_type == "multiline" {
+                                        ui.add(egui::TextEdit::multiline(value)
+                                            .hint_text(&placeholder).desired_rows(3)
+                                            .desired_width(ui.available_width()));
+                                    } else {
+                                        ui.add(egui::TextEdit::singleline(value)
+                                            .hint_text(&placeholder)
+                                            .desired_width(ui.available_width()));
+                                    }
+                                    if let Some(minimum) = definition.get("minimum") {
+                                        ui.small(format!("Minimum : {minimum}"));
+                                    }
+                                    if let Some(maximum) = definition.get("maximum") {
+                                        ui.small(format!("Maximum : {maximum}"));
+                                    }
+                                    ui.add_space(5.0);
+                                });
+                            }
+                            if inputs.is_empty() { ui.small("Aucun paramètre à renseigner."); }
+                        }
+                        if let Some(outputs) = script.get("outputs").and_then(Value::as_array) {
+                            ui.label(egui::RichText::new("Résultats prévus").strong());
+                            for output in outputs.iter().filter_map(Value::as_str) {
+                                ui.label(format!("• {output}"));
+                            }
+                        }
+
+                        let current_inputs = json!(self.script_inputs);
+                        let plan_matches_inputs = self.script_plan.as_ref()
+                            .is_some_and(|plan| plan.get("resolved_inputs") == Some(&current_inputs));
+                        let requires_approval = self.script_plan.as_ref()
+                            .and_then(|plan| plan.get("requires_human_approval"))
+                            .and_then(Value::as_bool).unwrap_or(risk != "read");
+                        if !plan_matches_inputs { self.script_write_confirmed = false; }
+
+                        ui.separator();
+                        if ui.button("1 · Précontrôler et afficher le plan").clicked() {
+                            let values = self.script_inputs.iter()
+                                .map(|(key, value)| (key.clone(), json!(value)))
+                                .collect::<serde_json::Map<_, _>>();
+                            self.send_script_request("scripts.plan", "plan", json!({
+                                "script_id": script_id, "inputs": values
+                            }));
+                        }
+                        if let Some(plan) = &self.script_plan {
+                            ui.group(|ui| {
+                                ui.label(egui::RichText::new("Résultat du précontrôle").strong());
+                                if !plan_matches_inputs {
+                                    ui.colored_label(crate::ui_theme::warning(ui),
+                                        "Les paramètres ont changé. Recommence le précontrôle.");
+                                } else {
+                                    ui.label("Paramètres identiques à ceux précontrôlés.");
+                                }
+                                if let Some(commands) = plan.get("resolved_commands") {
+                                    let mut command_text = serde_json::to_string_pretty(commands)
+                                        .unwrap_or_else(|_| commands.to_string());
+                                    ui.horizontal(|ui| {
+                                        ui.label("Commande autorisée");
+                                        if ui.small_button("Copier").clicked() {
+                                            ui.ctx().copy_text(command_text.clone());
+                                        }
+                                    });
+                                    ui.add(egui::TextEdit::multiline(&mut command_text)
+                                        .font(egui::TextStyle::Monospace)
+                                        .desired_rows(5)
+                                        .desired_width(ui.available_width())
+                                        .interactive(false));
+                                }
+                            });
+                        }
+                        if requires_approval {
+                            ui.checkbox(&mut self.script_write_confirmed,
+                                "J’autorise cette écriture ou ce rendu dans Track Content Desktop");
+                        }
+                        let active = self.script_run.as_ref()
+                            .and_then(|run| run.get("status")).and_then(Value::as_str)
+                            .is_some_and(|status| matches!(status, "queued" | "running"));
+                        let can_run = !active && plan_matches_inputs
+                            && (!requires_approval || self.script_write_confirmed);
+                        if ui.add_enabled(can_run, egui::Button::new("2 · Confirmer et démarrer"))
                             .clicked()
-                            && self.script_selected_id != id
                         {
-                            self.script_selected_id = id.to_owned();
-                            self.script_inputs.clear();
-                            self.script_plan = None;
+                            let values = self.script_inputs.iter()
+                                .map(|(key, value)| (key.clone(), json!(value)))
+                                .collect::<serde_json::Map<_, _>>();
+                            let payload = json!({
+                                "script_id": script_id,
+                                "project_id": if self.project_id.is_empty() { "desktop-global" } else { self.project_id.as_str() },
+                                "inputs": values
+                            });
+                            if requires_approval {
+                                self.script_pending_approval = Some(payload.clone());
+                                self.send_script_request("scripts.approve", "approve", payload);
+                            } else {
+                                self.send_script_request("scripts.run", "run", payload);
+                            }
                             self.script_write_confirmed = false;
                         }
-                    }
-                });
-        });
-
-        let selected = self
-            .script_catalog
-            .iter()
-            .find(|script| {
-                script.get("id").and_then(Value::as_str) == Some(self.script_selected_id.as_str())
-            })
-            .cloned();
-        if let Some(script) = selected {
-            let name = script
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(&self.script_selected_id)
-                .to_owned();
-            let risk = script
-                .get("risk")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-                .to_owned();
-            ui.add_space(8.0);
-            ui.heading(name);
-            if let Some(description) = script.get("description").and_then(Value::as_str) {
-                ui.label(description);
-            }
-            ui.small(format!(
-                "{} · risque {} · durée estimée {} s · réversible : {}",
-                script
-                    .get("language")
-                    .and_then(Value::as_str)
-                    .unwrap_or("runtime"),
-                risk,
-                script
-                    .get("estimatedDurationSeconds")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-                script
-                    .get("reversible")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-            ));
-            if let Some(resources) = script.get("resources") {
-                ui.small(format!("Ressources demandées : {}", resources));
-            }
-            ui.add_space(6.0);
-
-            if let Some(inputs) = script.get("inputs").and_then(Value::as_array) {
-                ui.label(egui::RichText::new("Paramètres").strong());
-                for definition in inputs {
-                    let id = definition
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                    if id.is_empty() {
-                        continue;
-                    }
-                    let label = definition
-                        .get("label")
-                        .and_then(Value::as_str)
-                        .unwrap_or(&id)
-                        .to_owned();
-                    let required = definition
-                        .get("required")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let placeholder = definition
-                        .get("placeholder")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    let input_type = definition
-                        .get("type")
-                        .and_then(Value::as_str)
-                        .unwrap_or("text")
-                        .to_owned();
-                    let locked_input = if id == "draftId"
-                        && matches!(
-                            self.script_selected_id.as_str(),
-                            "capcut.caption-conversion-preflight"
-                                | "capcut.caption-conversion-apply"
-                        ) {
-                        Some(self.draft_id.clone())
-                    } else if id == "requestPath"
-                        && matches!(
-                            self.script_selected_id.as_str(),
-                            "video.motion-template-preflight" | "video.motion-template-render"
-                        )
-                    {
-                        self.motion_template_workspace
-                            .request_path
-                            .as_ref()
-                            .map(|path| path.display().to_string())
-                    } else {
-                        None
-                    };
-                    let initial_value = locked_input.clone().unwrap_or_else(|| {
-                        if input_type == "choice" {
-                            placeholder.clone()
-                        } else {
-                            String::new()
+                        if active && ui.button("Annuler l’exécution").clicked() {
+                            if let Some(run) = &self.script_run {
+                                self.send_script_request("scripts.cancel", "cancel", json!({
+                                    "run_id": run.get("runId"), "project_id": run.get("projectId")
+                                }));
+                            }
                         }
-                    });
-                    let value = self
-                        .script_inputs
-                        .entry(id.clone())
-                        .or_insert(initial_value);
-                    if let Some(locked_input) = locked_input {
-                        *value = locked_input.clone();
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{}{}", label, if required { " *" } else { "" }));
-                            ui.monospace(if id == "draftId" && locked_input.is_empty() {
-                                "Aucune liaison CapCut".to_owned()
-                            } else {
-                                locked_input
-                            });
-                        });
-                        ui.small(if id == "draftId" { "Cette cible est verrouillée sur le draftId CapCut lié au projet natif actif." } else { "Cette demande est verrouillée sur le brouillon Motion Remotion actif." });
-                    } else if let Some(choices) =
-                        definition.get("choices").and_then(Value::as_array)
-                    {
-                        let choices: Vec<String> = choices
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect();
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{}{}", label, if required { " *" } else { "" }));
-                            egui::ComboBox::from_id_salt(("script-choice", id.clone()))
-                                .selected_text(if value.is_empty() {
-                                    "Choisir une valeur…"
-                                } else {
-                                    value.as_str()
-                                })
-                                .show_ui(ui, |ui| {
-                                    for choice in choices {
-                                        ui.selectable_value(value, choice.clone(), choice);
-                                    }
-                                });
-                        });
                     } else {
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{}{}", label, if required { " *" } else { "" }));
-                            if input_type == "textarea" || input_type == "multiline" {
-                                ui.add(
-                                    egui::TextEdit::multiline(value)
-                                        .hint_text(&placeholder)
-                                        .desired_rows(3)
-                                        .desired_width(380.0),
-                                );
-                            } else {
-                                ui.add(
-                                    egui::TextEdit::singleline(value)
-                                        .hint_text(&placeholder)
-                                        .desired_width(380.0),
-                                );
-                            }
-                        });
+                        ui.label("Sélectionne une action dans le catalogue à gauche.");
                     }
-                    if let Some(minimum) = definition.get("minimum") {
-                        ui.small(format!("Minimum déclaré : {minimum}"));
-                    }
-                    if let Some(maximum) = definition.get("maximum") {
-                        ui.small(format!("Maximum déclaré : {maximum}"));
-                    }
-                }
-                if inputs.is_empty() {
-                    ui.small("Aucun paramètre à renseigner.");
-                }
-            }
-            if let Some(outputs) = script.get("outputs").and_then(Value::as_array) {
-                ui.label(egui::RichText::new("Sorties annoncées").strong());
-                for output in outputs.iter().filter_map(Value::as_str) {
-                    ui.label(format!("• {output}"));
-                }
-            }
-            let current_inputs = json!(self.script_inputs);
-            let plan_matches_inputs = self
-                .script_plan
-                .as_ref()
-                .is_some_and(|plan| plan.get("resolved_inputs") == Some(&current_inputs));
-            let requires_approval = self
-                .script_plan
-                .as_ref()
-                .and_then(|plan| plan.get("requires_human_approval"))
-                .and_then(Value::as_bool)
-                .unwrap_or(risk != "read");
-            if !plan_matches_inputs {
-                self.script_write_confirmed = false;
-            }
-            ui.horizontal(|ui| {
-                if ui.button("Précontrôler et afficher le plan").clicked() {
-                    let values = self.script_inputs.iter().map(|(key, value)| (key.clone(), json!(value))).collect::<serde_json::Map<_, _>>();
-                    self.send_script_request("scripts.plan", "plan", json!({"script_id": self.script_selected_id, "inputs": values}));
-                }
-                let active = self.script_run.as_ref().and_then(|run| run.get("status")).and_then(Value::as_str).is_some_and(|status| matches!(status, "queued" | "running"));
-                if requires_approval {
-                    ui.checkbox(&mut self.script_write_confirmed, "Confirmer l’action avec écriture ou rendu");
-                }
-                let can_run = !active && (requires_approval == false || self.script_write_confirmed) && plan_matches_inputs;
-                if ui.add_enabled(can_run, egui::Button::new(if requires_approval { "Confirmer et démarrer" } else { "Démarrer le script" })).clicked() {
-                    let values = self.script_inputs.iter().map(|(key, value)| (key.clone(), json!(value))).collect::<serde_json::Map<_, _>>();
-                    let payload = json!({"script_id": self.script_selected_id, "project_id": if self.project_id.is_empty() { "desktop-global" } else { self.project_id.as_str() }, "inputs": values});
-                    if requires_approval {
-                        self.script_pending_approval = Some(payload.clone());
-                        self.send_script_request("scripts.approve", "approve", payload);
-                    } else {
-                        self.send_script_request("scripts.run", "run", payload);
-                    }
-                    self.script_write_confirmed = false;
-                }
-                if active && ui.button("Annuler l’exécution").clicked() {
-                    if let Some(run) = &self.script_run {
-                        self.send_script_request("scripts.cancel", "cancel", json!({"run_id": run.get("runId"), "project_id": run.get("projectId")}));
-                    }
-                }
-            });
-            if let Some(plan) = &self.script_plan {
-                ui.group(|ui| {
-                    ui.label(egui::RichText::new("Précontrôle et commandes résolues").strong());
-                    if !plan_matches_inputs { ui.colored_label(crate::ui_theme::warning(ui), "Les paramètres ont changé depuis ce précontrôle. Relance-le avant de démarrer."); }
-                    if let Some(commands) = plan.get("resolved_commands") { ui.monospace(serde_json::to_string_pretty(commands).unwrap_or_default()); }
-                    if let Some(inputs) = plan.get("resolved_inputs") { ui.small(format!("Entrées validées : {inputs}")); }
-                });
-            }
-        }
 
-        if let Some(run) = &self.script_run {
-            ui.add_space(8.0);
-            ui.group(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Exécution récente").strong());
-                    ui.label(format!(
-                        "{} · {} · {}",
-                        run.get("runId").and_then(Value::as_str).unwrap_or("—"),
-                        run.get("status").and_then(Value::as_str).unwrap_or("—"),
-                        run.get("scriptId").and_then(Value::as_str).unwrap_or("—")
-                    ));
-                });
-                if let Some(approval) = run.get("humanApproval") {
-                    ui.small(format!(
-                        "Décision humaine enregistrée : {} · {}",
-                        approval
-                            .get("approvedBy")
+                    if let Some(run) = self.script_run.clone() {
+                        ui.separator();
+                        ui.label(egui::RichText::new("Exécution sélectionnée").strong());
+                        ui.label(format!("État : {} · action : {}",
+                            run.get("status").and_then(Value::as_str).unwrap_or("inconnu"),
+                            run.get("scriptId").and_then(Value::as_str).unwrap_or("inconnue")
+                        ));
+                        if let Some(approval) = run.get("humanApproval") {
+                            ui.small(format!("Confirmation Desktop : {} · {}",
+                                approval.get("approvedBy").and_then(Value::as_str)
+                                    .unwrap_or("utilisateur Desktop"),
+                                approval.get("approvedAt").and_then(Value::as_str)
+                                    .unwrap_or("heure inconnue")
+                            ));
+                        }
+                        if let Some(error) = run.get("error").and_then(Value::as_str) {
+                            ui.colored_label(crate::ui_theme::error(ui), error);
+                        }
+                        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
+                        let run_project_id = run
+                            .get("projectId")
                             .and_then(Value::as_str)
-                            .unwrap_or("utilisateur Desktop"),
-                        approval
-                            .get("approvedAt")
-                            .and_then(Value::as_str)
-                            .unwrap_or("heure inconnue")
-                    ));
-                }
-                if let Some(error) = run.get("error").and_then(Value::as_str) {
-                    ui.colored_label(crate::ui_theme::error(ui), error);
-                }
-                if let Some(logs) = run.get("logs").and_then(Value::as_array) {
-                    egui::ScrollArea::vertical()
-                        .max_height(190.0)
-                        .stick_to_bottom(true)
-                        .show(ui, |ui| {
-                            for entry in logs.iter().rev().take(80).rev() {
-                                let message =
-                                    entry.get("message").and_then(Value::as_str).unwrap_or("");
-                                ui.horizontal(|ui| {
-                                    ui.monospace(message);
-                                    if !message.is_empty() && ui.small_button("Copier").clicked() {
-                                        ui.ctx().copy_text(message.to_owned());
+                            .unwrap_or_default();
+                        let can_preview_hyperframes = run.get("status").and_then(Value::as_str)
+                            == Some("completed")
+                            && run.get("scriptId").and_then(Value::as_str)
+                                == Some("hyperframes.render");
+                        if can_preview_hyperframes {
+                            if let Some(artifact) = self
+                                .hyperframes_mp4_artifact_for_run(run_project_id, run_id)
+                            {
+                                if ui
+                                    .button("Prévisualiser le MP4 dans le panneau de droite")
+                                    .clicked()
+                                {
+                                    self.start_artifact_job(&artifact, ArtifactAction::Video);
+                                }
+                            } else {
+                                ui.small("Le MP4 de cette exécution n’est pas encore chargé dans les résultats Desktop.");
+                            }
+                        }
+                        if let Some(logs) = run.get("logs").and_then(Value::as_array) {
+                            ui.label("Journal de cette exécution");
+                            egui::ScrollArea::vertical()
+                                .id_salt("agent-script-run-logs")
+                                .max_height(190.0)
+                                .stick_to_bottom(true)
+                                .show(ui, |ui| {
+                                    for (index, entry) in logs.iter().rev().take(80).rev().enumerate() {
+                                        let message = entry.get("message")
+                                            .and_then(Value::as_str).unwrap_or("");
+                                        ui.push_id(("agent-script-log-row", index), |ui| {
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.label(egui::RichText::new(message).monospace());
+                                                if !message.is_empty() && ui.small_button("Copier le message").clicked() {
+                                                    ui.ctx().copy_text(message.to_owned());
+                                                }
+                                            });
+                                            ui.separator();
+                                        });
                                     }
                                 });
+                        }
+                    }
+
+                    if !self.script_history.is_empty() {
+                        let history_query = self.script_search.trim().to_lowercase();
+                        let matching_history: Vec<Value> = self.script_history.iter()
+                            .filter(|run| ["createdAt", "status", "scriptId", "runId"]
+                                .iter().filter_map(|key| run.get(*key).and_then(Value::as_str))
+                                .any(|value| history_query.is_empty()
+                                    || value.to_lowercase().contains(&history_query)))
+                            .cloned().collect();
+                        egui::CollapsingHeader::new(format!(
+                            "Historique · {} exécution(s)", matching_history.len()
+                        )).id_salt("agent-script-history-header").default_open(false).show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("agent-script-history-list")
+                                .max_height(180.0)
+                                .show(ui, |ui| {
+                                    for run in &matching_history {
+                                        let run_id = run.get("runId").and_then(Value::as_str)
+                                            .unwrap_or_default();
+                                        let date = run.get("createdAt").and_then(Value::as_str)
+                                            .unwrap_or("date inconnue");
+                                        let status = run.get("status").and_then(Value::as_str)
+                                            .unwrap_or("inconnu");
+                                        let script_id = run.get("scriptId").and_then(Value::as_str)
+                                            .unwrap_or("action inconnue");
+                                        ui.push_id(("agent-script-history-row", run_id), |ui| {
+                                            if ui.selectable_label(
+                                                self.script_run.as_ref()
+                                                    .and_then(|current| current.get("runId"))
+                                                    .and_then(Value::as_str) == Some(run_id),
+                                                format!("{date} · {status} · {script_id}"),
+                                            ).clicked() {
+                                                self.script_run = Some(run.clone());
+                                            }
+                                        });
+                                    }
+                                });
+                            if ui.button("Actualiser l’historique").clicked() {
+                                self.send_script_request("scripts.history", "runs", json!({
+                                    "project_id": if self.project_id.is_empty() { "desktop-global" } else { self.project_id.as_str() }
+                                }));
                             }
                         });
-                }
-            });
-        }
-        if !self.script_history.is_empty() {
-            let history_query = self.script_search.trim().to_lowercase();
-            let matching_history: Vec<Value> = self
-                .script_history
-                .iter()
-                .filter(|run| {
-                    history_query.is_empty()
-                        || ["createdAt", "status", "scriptId", "runId"]
-                            .iter()
-                            .filter_map(|key| run.get(*key).and_then(Value::as_str))
-                            .any(|value| value.to_lowercase().contains(&history_query))
-                })
-                .cloned()
-                .collect();
-            ui.add_space(8.0);
-            ui.group(|ui| {
-                ui.label(egui::RichText::new(format!("Historique complet · {} exécution(s) correspondante(s)", matching_history.len())).strong());
-                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-                for run in &matching_history {
-                    let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
-                    let label = format!("{} · {} · {} · {}", run.get("createdAt").and_then(Value::as_str).unwrap_or("date inconnue"), run.get("status").and_then(Value::as_str).unwrap_or("—"), run.get("scriptId").and_then(Value::as_str).unwrap_or("—"), run_id);
-                    if ui.selectable_label(self.script_run.as_ref().and_then(|current| current.get("runId")).and_then(Value::as_str) == Some(run_id), label).clicked() {
-                        self.script_run = Some(run.clone());
                     }
-                }
+                    if let Some(error) = &self.error {
+                        ui.colored_label(crate::ui_theme::error(ui), error);
+                    }
+                    if let Some(notice) = &self.notice {
+                        ui.colored_label(crate::ui_theme::success(ui), notice);
+                    }
                 });
-                if ui.button("Actualiser l’historique").clicked() {
-                    self.send_script_request("scripts.history", "runs", json!({"project_id": if self.project_id.is_empty() { "desktop-global" } else { self.project_id.as_str() }}));
-                }
-            });
-        }
-        if let Some(error) = &self.error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = &self.notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
+                },
+            );
+        });
     }
 
     fn render_module_action_form(&mut self, ui: &mut egui::Ui, module_id: &str) {
@@ -8012,15 +8424,31 @@ impl TrackContentApp {
             })
             .collect();
         ui.group(|ui| {
-            ui.label(egui::RichText::new("Actions natives déjà raccordées").strong());
-            ui.small("Les formulaires utilisent les entrées et précontrôles du registre partagé; les écritures et rendus nécessitent une confirmation Desktop.");
+            ui.label(
+                egui::RichText::new(if module_id == "hyperframes" {
+                    "Actions HyperFrames"
+                } else {
+                    "Actions natives déjà raccordées"
+                })
+                .strong(),
+            );
+            ui.small(if module_id == "hyperframes" {
+                "Choisir une action ouvre son formulaire dans Scripts agents. Rien ne démarre depuis ces boutons. Le rendu demande ensuite un précontrôle et une confirmation Desktop."
+            } else {
+                "Les formulaires utilisent les entrées et précontrôles du registre partagé; les écritures et rendus nécessitent une confirmation Desktop."
+            });
             ui.horizontal_wrapped(|ui| {
                 for script_id in &inline_scripts {
                     let title = self.script_catalog.iter()
                         .find(|script| script.get("id").and_then(Value::as_str) == Some(script_id))
                         .and_then(|script| script.get("name").and_then(Value::as_str))
                         .unwrap_or(script_id);
-                    if ui.selectable_label(self.module_action_id == *script_id, title).clicked() {
+                    let clicked = if module_id == "hyperframes" {
+                        ui.button(title).clicked()
+                    } else {
+                        ui.selectable_label(self.module_action_id == *script_id, title).clicked()
+                    };
+                    if clicked {
                         if self.module_action_id != *script_id {
                             let saved_voice_sync_inputs = if module_id == "voice" && script_id.starts_with("audio.capcut-sync-") {
                                 ["requestPath", "requestSha256", "preflightFingerprint"].into_iter()
@@ -8034,6 +8462,9 @@ impl TrackContentApp {
                         }
                         self.module_action_id = (*script_id).to_owned();
                         self.script_selected_id = (*script_id).to_owned();
+                        if module_id == "hyperframes" {
+                            self.open_or_focus_tab(WorkspaceTab::module("scripts"));
+                        }
                     }
                 }
             });
@@ -10289,7 +10720,8 @@ impl TrackContentApp {
             else {
                 return Ok(());
             };
-            let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
+            let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from)
+            else {
                 return Ok(());
             };
             let input_root = local_app_data
@@ -10513,6 +10945,331 @@ impl TrackContentApp {
         self.voice_tts_preflight = None;
         self.voice_tts_error = None;
         self.voice_tts_notice = Some("Profil d’audition validé. La voix, la langue et les réglages exacts sont chargés pour une narration individuelle.".to_owned());
+    }
+
+    fn poll_voice_review_center(&mut self, ctx: &egui::Context) {
+        if self.voice_review_loaded_project_id != self.project_id {
+            self.voice_review_loaded_project_id = self.project_id.clone();
+            self.voice_review_choices.clear();
+            self.voice_review_error = None;
+            self.voice_review_notice = None;
+            self.voice_review_next_poll = Instant::now();
+        }
+
+        let poll_result = self
+            .voice_review_poll
+            .as_ref()
+            .map(|(_, receiver)| receiver.try_recv());
+        match poll_result {
+            Some(Ok(result)) => {
+                let (project_id, _) = self.voice_review_poll.take().unwrap();
+                if project_id == self.project_id {
+                    match result {
+                        Ok(choices) => {
+                            self.voice_review_choices = choices;
+                            self.voice_review_error = None;
+                        }
+                        Err(error) => self.voice_review_error = Some(error),
+                    }
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.voice_review_poll = None;
+                self.voice_review_error =
+                    Some("La lecture du registre partagé s’est arrêtée sans réponse.".to_owned());
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+
+        let decision_result = self
+            .voice_review_decision
+            .as_ref()
+            .map(|(_, _, receiver)| receiver.try_recv());
+        match decision_result {
+            Some(Ok(result)) => {
+                let (project_id, choice_id, _) = self.voice_review_decision.take().unwrap();
+                self.voice_review_deciding = None;
+                if project_id == self.project_id {
+                    match result {
+                        Ok(()) => {
+                            self.voice_review_error = None;
+                            self.voice_review_notice = Some(
+                                "Décision enregistrée dans le registre partagé. Le Web et Desktop la relisent automatiquement.".to_owned(),
+                            );
+                            let _ = choice_id;
+                            self.voice_review_next_poll = Instant::now();
+                        }
+                        Err(error) => {
+                            self.voice_review_error = Some(error);
+                            self.voice_review_next_poll = Instant::now();
+                        }
+                    }
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.voice_review_decision = None;
+                self.voice_review_deciding = None;
+                self.voice_review_error =
+                    Some("L’enregistrement de la décision s’est arrêté sans réponse.".to_owned());
+                self.voice_review_next_poll = Instant::now();
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+
+        if self.voice_review_poll.is_none()
+            && self.voice_review_decision.is_none()
+            && !self.project_id.is_empty()
+            && Instant::now() >= self.voice_review_next_poll
+        {
+            let project_id = self.project_id.clone();
+            let request_project_id = project_id.clone();
+            let (sender, receiver) = mpsc::channel();
+            self.voice_review_poll = Some((project_id, receiver));
+            self.voice_review_next_poll = Instant::now() + Duration::from_millis(2500);
+            std::thread::Builder::new()
+                .name("desktop-voice-review-poll".to_owned())
+                .spawn(move || {
+                    let _ = sender.send(crate::voice_review::load(&request_project_id));
+                })
+                .ok();
+        }
+        if self.voice_review_poll.is_some() || self.voice_review_decision.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(180));
+        }
+    }
+
+    fn submit_voice_review_decision(
+        &mut self,
+        choice: crate::voice_review::ReviewChoice,
+        decision: &'static str,
+    ) {
+        if self.voice_review_decision.is_some()
+            || choice.status != crate::voice_review::ReviewStatus::Pending
+        {
+            return;
+        }
+        let project_id = self.project_id.clone();
+        let group_id = choice.group_id.clone();
+        let choice_id = choice.choice_id.clone();
+        let request_project_id = project_id.clone();
+        self.voice_review_deciding = Some((group_id.clone(), choice_id.clone()));
+        self.voice_review_notice = None;
+        self.voice_review_error = None;
+        let (sender, receiver) = mpsc::channel();
+        self.voice_review_decision = Some((project_id, choice_id, receiver));
+        std::thread::Builder::new()
+            .name("desktop-voice-review-decision".to_owned())
+            .spawn(move || {
+                let _ = sender.send(crate::voice_review::submit_decision(
+                    &request_project_id,
+                    &choice,
+                    decision,
+                ));
+            })
+            .ok();
+    }
+
+    fn start_voice_review_audio_preview(&mut self, artifact: crate::voice_review::ReviewArtifact) {
+        self.close_audacity_comparison();
+        self.close_artifact_audio_preview();
+        self.artifact_audio_preview_name = Some(artifact.name.clone());
+        self.artifact_audio_preview_error = None;
+        self.artifact_audio_preview_notice = None;
+        let ffmpeg = match Self::ffmpeg_executable() {
+            Ok(path) => path,
+            Err(error) => {
+                self.artifact_audio_preview_error = Some(error);
+                return;
+            }
+        };
+        let project_id = self.project_id.clone();
+        let (sender, receiver) = mpsc::channel();
+        self.artifact_audio_preview_receiver = Some(receiver);
+        self.artifact_audio_preview_loading = true;
+        std::thread::Builder::new()
+            .name("desktop-voice-review-audio".to_owned())
+            .spawn(move || {
+                let result = (|| {
+                    let source = crate::voice_review::download_audio(&project_id, &artifact)?;
+                    let expected_sha256 = (|| {
+                        let mut file =
+                            std::fs::File::open(&source).map_err(|error| error.to_string())?;
+                        let mut hasher = Sha256::new();
+                        let mut buffer = [0_u8; 64 * 1024];
+                        loop {
+                            let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+                            if read == 0 {
+                                break;
+                            }
+                            hasher.update(&buffer[..read]);
+                        }
+                        Ok::<String, String>(format!("{:x}", hasher.finalize()))
+                    })();
+                    let expected_sha256 = match expected_sha256 {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let _ = std::fs::remove_file(&source);
+                            return Err(format!(
+                                "Impossible de vérifier l’audio téléchargé : {error}"
+                            ));
+                        }
+                    };
+                    let preview =
+                        crate::audio_preview::prepare_preview(&source, &expected_sha256, &ffmpeg);
+                    let _ = std::fs::remove_file(&source);
+                    preview
+                })();
+                if let Err(std::sync::mpsc::SendError(Ok(path))) = sender.send(result) {
+                    let _ = std::fs::remove_file(path);
+                }
+            })
+            .ok();
+    }
+
+    fn render_voice_review_center(&mut self, ui: &mut egui::Ui) {
+        self.poll_voice_review_center(ui.ctx());
+        let mut refresh = false;
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.heading("À écouter et valider");
+                if ui.small_button("Actualiser").clicked() {
+                    refresh = true;
+                }
+            });
+            ui.label("Cet espace natif et l’espace Outils web partagent le même registre de décisions. Une validation dans l’un apparaît automatiquement dans l’autre.");
+            if self.voice_review_poll.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Lecture des demandes partagées…");
+                });
+            }
+            if self.voice_review_loaded_project_id.is_empty() {
+                ui.colored_label(crate::ui_theme::warning(ui), "Choisissez un projet pour consulter ses demandes de validation.");
+            }
+            if let Some(error) = &self.voice_review_error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+            if let Some(notice) = &self.voice_review_notice {
+                ui.colored_label(crate::ui_theme::success(ui), notice);
+            }
+        });
+        if refresh {
+            self.voice_review_next_poll = Instant::now();
+            self.voice_review_error = None;
+        }
+
+        let pending = self
+            .voice_review_choices
+            .iter()
+            .filter(|choice| choice.status == crate::voice_review::ReviewStatus::Pending)
+            .cloned()
+            .collect::<Vec<_>>();
+        let decided = self
+            .voice_review_choices
+            .iter()
+            .filter(|choice| choice.status != crate::voice_review::ReviewStatus::Pending)
+            .take(8)
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut audio_request = None;
+        let mut decision_request = None;
+        let decision_busy = self.voice_review_decision.is_some();
+
+        if pending.is_empty()
+            && self.voice_review_error.is_none()
+            && self.voice_review_poll.is_none()
+            && !self.project_id.is_empty()
+        {
+            ui.label("Aucune validation vocale en attente pour ce projet.");
+        }
+        for choice in pending {
+            ui.add_space(6.0);
+            ui.group(|ui| {
+                let kind = if choice.action == "voice-narration" {
+                    "Narration complète"
+                } else {
+                    "Audition de voix"
+                };
+                ui.strong(format!("{kind} · {}", choice.title));
+                ui.colored_label(crate::ui_theme::warning(ui), "L’agent attend votre choix.");
+                for artifact in &choice.artifacts {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(&artifact.name);
+                        if let Some(duration) = artifact.duration_seconds {
+                            ui.label(format!("{duration:.2} s"));
+                        }
+                        if ui.small_button("Écouter dans Desktop").clicked() {
+                            audio_request = Some(artifact.clone());
+                        }
+                    });
+                    if let Some(warning) = &artifact.timing_warning {
+                        ui.colored_label(crate::ui_theme::warning(ui), warning);
+                    }
+                    if artifact.audio_url.is_none() {
+                        ui.colored_label(
+                            crate::ui_theme::error(ui),
+                            "Le lien audio n’est pas disponible dans cet artefact.",
+                        );
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!decision_busy, egui::Button::new("Valider ce choix"))
+                        .clicked()
+                    {
+                        decision_request = Some((choice.clone(), "approved"));
+                    }
+                    if ui
+                        .add_enabled(!decision_busy, egui::Button::new("Écarter ce choix"))
+                        .clicked()
+                    {
+                        decision_request = Some((choice.clone(), "rejected"));
+                    }
+                    if self
+                        .voice_review_deciding
+                        .as_ref()
+                        .is_some_and(|(group, choice_id)| {
+                            group == &choice.group_id && choice_id == &choice.choice_id
+                        })
+                    {
+                        ui.spinner();
+                        ui.label("Enregistrement dans le registre partagé…");
+                    }
+                });
+            });
+        }
+
+        if !decided.is_empty() {
+            egui::CollapsingHeader::new(format!("Décisions synchronisées ({})", decided.len()))
+                .show(ui, |ui| {
+                    for choice in &decided {
+                        let color = match choice.status {
+                            crate::voice_review::ReviewStatus::Approved => {
+                                crate::ui_theme::success(ui)
+                            }
+                            crate::voice_review::ReviewStatus::Rejected => egui::Color32::GRAY,
+                            crate::voice_review::ReviewStatus::Inconsistent => {
+                                crate::ui_theme::error(ui)
+                            }
+                            crate::voice_review::ReviewStatus::Pending => {
+                                crate::ui_theme::warning(ui)
+                            }
+                        };
+                        ui.colored_label(
+                            color,
+                            format!("{} · {}", choice.status.label(), choice.title),
+                        );
+                    }
+                });
+        }
+
+        if let Some(artifact) = audio_request {
+            self.start_voice_review_audio_preview(artifact);
+        }
+        if let Some((choice, decision)) = decision_request {
+            self.submit_voice_review_decision(choice, decision);
+        }
+        self.artifact_audio_preview_screen(ui);
     }
 
     fn start_voice_comparison(&mut self) {
@@ -11456,6 +12213,8 @@ impl TrackContentApp {
                 self.screen = Screen::Projects;
             }
         });
+        ui.add_space(10.0);
+        self.render_voice_review_center(ui);
         ui.add_space(10.0);
         self.render_voice_polish_import(ui);
         ui.add_space(10.0);
@@ -14458,6 +15217,13 @@ impl TrackContentApp {
                     "blocked" => "Le précontrôle HyperFrames a relevé des blocages; consulte le rapport avant de continuer.".to_owned(),
                     _ => "L’exécution HyperFrames est enregistrée avec son état et son erreur.".to_owned(),
                 });
+                if script_id == "hyperframes.render" && operation_status == "completed" {
+                    if let Some(artifact) =
+                        self.hyperframes_mp4_artifact_for_run(&project_id, run_id)
+                    {
+                        self.start_artifact_job(&artifact, ArtifactAction::Video);
+                    }
+                }
             }
             Err(save_error) => {
                 let visible = format!(
@@ -15380,13 +16146,15 @@ impl TrackContentApp {
     fn hyperframes_module_screen(&mut self, ui: &mut egui::Ui) {
         self.refresh_hyperframes_progress(ui.ctx());
         ui.heading("HyperFrames");
-        ui.label("Composition verticale livrée avec Desktop · rendu HTML local · aucun téléchargement au lancement.");
-        egui::CollapsingHeader::new("Aperçu et fichiers de référence")
+        ui.label("Rend la composition du dossier canonique du projet actif · piste audio conservée quand elle existe · aucun téléchargement au lancement.");
+        egui::CollapsingHeader::new("Démo incluse et ressources de référence")
             .default_open(true)
             .show(ui, |ui| {
-                ui.label("Clip de référence inclus · 10 s · 1080 × 1920 · 30 fps");
+                ui.label(
+                    "Démo incluse, indépendante du projet actif · 10 s · 1080 × 1920 · 30 fps",
+                );
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Lire l’aperçu de référence").clicked() {
+                    if ui.button("Lire la démo de référence").clicked() {
                         let desktop = crate::desktop_data::local_root_os()
                             .map(PathBuf::from)
                             .map(|root| root.join("TrackContent/Desktop"));
@@ -15473,7 +16241,7 @@ impl TrackContentApp {
                     ui.selectable_value(&mut quality, "preview".to_owned(), "Aperçu rapide");
                     ui.selectable_value(&mut quality, "final".to_owned(), "Standard");
                 });
-            ui.label("Composition de référence · 10 s · 1080 × 1920 · 30 fps");
+            ui.label("Composition du projet actif · production/hyperframes · 1080 × 1920 · 30 fps");
         });
         let quality_changed = self
             .script_inputs
@@ -15928,17 +16696,16 @@ impl TrackContentApp {
                 .chain((1..=9).map(|index| format!("pose-{index}.png")))
                 .collect();
                 let project_key = format!("{:x}", Sha256::digest(project_id.as_bytes()));
-                let expected_directory =
-                    crate::desktop_data::local_root_os()
-                        .map(PathBuf::from)
-                        .map(|root| {
-                            root.join("TrackContent")
-                                .join("Desktop")
-                                .join("artifacts")
-                                .join("vectorize")
-                                .join(&project_key[..24])
-                                .join(job_id)
-                        });
+                let expected_directory = crate::desktop_data::local_root_os()
+                    .map(PathBuf::from)
+                    .map(|root| {
+                        root.join("TrackContent")
+                            .join("Desktop")
+                            .join("artifacts")
+                            .join("vectorize")
+                            .join(&project_key[..24])
+                            .join(job_id)
+                    });
                 let expected_directory = expected_directory
                     .as_ref()
                     .and_then(|path| path.canonicalize().ok());
@@ -24440,6 +25207,7 @@ impl TrackContentApp {
                 ui.add_space(8.0);
                 let mut navigation_visible = self.layout_preferences.navigation_visible;
                 let mut context_visible = self.layout_preferences.context_visible;
+                let mut right_panel_visible = self.layout_preferences.right_panel_visible;
                 let mut terminal_visible = self.terminal_workspace.is_open();
                 let mut terminal_dock = self.terminal_workspace.position();
                 let mut reset_layout = false;
@@ -24448,6 +25216,7 @@ impl TrackContentApp {
                     ui.small("Ces préférences sont propres à l’application. Masquer le terminal ne ferme pas sa session.");
                     ui.checkbox(&mut navigation_visible, "Navigation textuelle à gauche");
                     ui.checkbox(&mut context_visible, "Contexte inspecteur à droite");
+                    ui.checkbox(&mut right_panel_visible, "Panneau latéral droit visible");
                     ui.checkbox(&mut terminal_visible, "Panneau Terminal visible");
                     ui.horizontal(|ui| {
                         ui.label("Position du terminal");
@@ -24470,11 +25239,24 @@ impl TrackContentApp {
                     self.reset_layout_preferences();
                 } else if navigation_visible != self.layout_preferences.navigation_visible
                     || context_visible != self.layout_preferences.context_visible
+                    || right_panel_visible != self.layout_preferences.right_panel_visible
                     || terminal_visible != self.layout_preferences.terminal_visible
                     || terminal_dock != self.layout_preferences.terminal_dock
                 {
+                    let opening_empty_right_panel = right_panel_visible
+                        && !self.layout_preferences.right_panel_visible
+                        && !context_visible
+                        && !(terminal_visible
+                            && terminal_dock == crate::layout::DockPosition::Right)
+                        && !self.right_panel_browser_open
+                        && self.pending_right_panel_tab != Some(RightPanelTab::Browser);
+                    if opening_empty_right_panel {
+                        context_visible = true;
+                        self.right_panel_tab = RightPanelTab::Context;
+                    }
                     self.layout_preferences.navigation_visible = navigation_visible;
                     self.layout_preferences.context_visible = context_visible;
+                    self.layout_preferences.right_panel_visible = right_panel_visible;
                     self.layout_preferences.terminal_visible = terminal_visible;
                     self.layout_preferences.terminal_dock = terminal_dock;
                     self.terminal_workspace.set_visible(terminal_visible);
@@ -24609,33 +25391,66 @@ impl TrackContentApp {
         if self.project_creation_open {
             ui.group(|ui| {
                 ui.label("Titre exact du nouveau projet");
-                if ui.text_edit_singleline(&mut self.project_creation_title).changed() { self.project_creation_preview = None; }
+                if ui
+                    .text_edit_singleline(&mut self.project_creation_title)
+                    .changed()
+                {
+                    self.project_creation_preview = None;
+                }
                 let busy = self.project_creation_rx.is_some();
-                let preview_current = self.project_creation_preview.as_ref().is_some_and(|value| value["title"].as_str() == Some(self.project_creation_title.as_str()));
-                let preview = ui.add_enabled(!busy && !self.project_creation_title.is_empty(), egui::Button::new("Vérifier le projet" )).clicked();
+                let preview_current = self.project_creation_preview.as_ref().is_some_and(|value| {
+                    value["title"].as_str() == Some(self.project_creation_title.as_str())
+                });
+                let preview = ui
+                    .add_enabled(
+                        !busy && !self.project_creation_title.is_empty(),
+                        egui::Button::new("Vérifier le projet"),
+                    )
+                    .clicked();
                 if let Some(value) = &self.project_creation_preview {
-                    ui.label(format!("Dossier prévu : {}", value["localId"].as_str().unwrap_or_default()));
+                    ui.label(format!(
+                        "Dossier prévu : {}",
+                        value["localId"].as_str().unwrap_or_default()
+                    ));
                     ui.label(value["action"].as_str().unwrap_or_default());
                 }
-                let create = ui.add_enabled(!busy && preview_current, egui::Button::new("Confirmer la création" )).clicked();
+                let create = ui
+                    .add_enabled(
+                        !busy && preview_current,
+                        egui::Button::new("Confirmer la création"),
+                    )
+                    .clicked();
                 if preview || create {
                     let title = self.project_creation_title.clone();
                     let (sender, receiver) = mpsc::channel();
                     self.project_creation_rx = Some(receiver);
                     self.error = None;
-                    std::thread::spawn(move || { let _ = sender.send(crate::project_coordinator::run(&title, preview)); });
+                    std::thread::spawn(move || {
+                        let _ = sender.send(crate::project_coordinator::run(&title, preview));
+                    });
                 }
-                if busy { ui.spinner(); ui.label("Vérification des services et du registre commun en cours…"); }
+                if busy {
+                    ui.spinner();
+                    ui.label("Vérification des services et du registre commun en cours…");
+                }
             });
         }
         ui.add_space(12.0);
         ui.heading(format!("Projets actifs ({})", self.registry_projects.len()));
         if self.registry_projects.is_empty() {
             match self.project_registry_sync_state {
-                ProjectRegistrySyncUiState::Pending => { ui.label("La première synchronisation automatique est en attente."); }
-                ProjectRegistrySyncUiState::Running => { ui.label("La première synchronisation automatique est en cours."); }
-                ProjectRegistrySyncUiState::Succeeded => { ui.label("La synchronisation a réussi; le registre canonique ne contient aucun projet actif."); }
-                ProjectRegistrySyncUiState::Failed => { ui.colored_label(crate::ui_theme::error(ui), "Les projets n’ont pas été chargés. Une nouvelle tentative automatique est prévue dans 30 secondes."); }
+                ProjectRegistrySyncUiState::Pending => {
+                    ui.label("La première synchronisation automatique est en attente.");
+                }
+                ProjectRegistrySyncUiState::Running => {
+                    ui.label("La première synchronisation automatique est en cours.");
+                }
+                ProjectRegistrySyncUiState::Succeeded => {
+                    ui.label("La synchronisation a réussi; le registre canonique ne contient aucun projet actif.");
+                }
+                ProjectRegistrySyncUiState::Failed => {
+                    ui.colored_label(crate::ui_theme::error(ui), "Les projets n’ont pas été chargés. Une nouvelle tentative automatique est prévue dans 30 secondes.");
+                }
             }
         }
         let project_rows = self.registry_projects.clone();
@@ -24716,11 +25531,22 @@ impl TrackContentApp {
                     ui.small(format!(
                         "draftId CapCut : {} · titre observé : {}",
                         project.draft_id.as_deref().unwrap_or("absent"),
-                        project.observed_capcut_title.as_deref().unwrap_or("absent de l’inventaire")
+                        project
+                            .observed_capcut_title
+                            .as_deref()
+                            .unwrap_or("absent de l’inventaire")
                     ));
                     ui.colored_label(
-                        if project.link_status == "verified" { crate::ui_theme::success(ui) } else { crate::ui_theme::error(ui) },
-                        if project.link_status == "verified" { "Liaison CapCut vérifiée par identifiant et titre exact" } else { "Liaison CapCut indisponible ou bloquée" },
+                        if project.link_status == "verified" {
+                            crate::ui_theme::success(ui)
+                        } else {
+                            crate::ui_theme::error(ui)
+                        },
+                        if project.link_status == "verified" {
+                            "Liaison CapCut vérifiée par identifiant et titre exact"
+                        } else {
+                            "Liaison CapCut indisponible ou bloquée"
+                        },
                     );
                     if let Some(issue) = &project.link_issue {
                         ui.small(issue);
@@ -25092,6 +25918,7 @@ impl TrackContentApp {
 
     fn start_artifact_job(&mut self, artifact: &ArtifactRecord, action: ArtifactAction) -> bool {
         self.artifact_jobs.select_project(&self.project_id);
+        let is_video = matches!(&action, ArtifactAction::Video);
         if artifact.tool_id != "comparison-preview" {
             self.comparison_tasks.preview_pending = None;
             self.comparison_tasks.preview_ref = None;
@@ -25099,6 +25926,19 @@ impl TrackContentApp {
         match self.artifact_jobs.start(artifact.clone(), action) {
             Ok(()) => {
                 self.artifact_job_status = None;
+                if is_video {
+                    self.stop_stickman_player();
+                    self.stickman_player.external_video_path = None;
+                    self.stickman_player.external_duration_ms = None;
+                    self.stickman_player.texture = None;
+                    self.artifact_video_preview_name = Some(artifact.name.clone());
+                    self.artifact_video_preview_project_id = artifact.project_id.clone();
+                    self.artifact_video_preview_loading = true;
+                    self.artifact_video_preview_error = None;
+                    self.layout_preferences.right_panel_visible = true;
+                    self.mark_layout_preferences_dirty();
+                    self.right_panel_tab = RightPanelTab::ArtifactPreview;
+                }
                 true
             }
             Err(reason) => {
@@ -25138,6 +25978,10 @@ impl TrackContentApp {
             };
             self.artifact_job_status = Some(match done.result {
                 Err(reason) => {
+                    if matches!(&done.action, ArtifactAction::Video) {
+                        self.artifact_video_preview_loading = false;
+                        self.artifact_video_preview_error = Some(reason.clone());
+                    }
                     if let Some(target) = comparison_preview_target {
                         self.comparison.error = Some(format!(
                             "Aperçu de la {} impossible : {reason}",
@@ -25164,6 +26008,10 @@ impl TrackContentApp {
                     self.stickman_player.error = None;
                     self.artifact_video_preview_name = Some(done.artifact.name.clone());
                     self.artifact_video_preview_project_id = done.artifact.project_id;
+                    self.artifact_video_preview_loading = false;
+                    self.artifact_video_preview_error = None;
+                    self.activate_right_panel_tab(RightPanelTab::ArtifactPreview, ctx);
+                    self.start_stickman_player(false);
                     if done.artifact.tool_id == "comparison-preview" {
                         self.comparison_tasks.preview_ref = Some(done.artifact.storage_ref.clone());
                         self.comparison.notice = Some(format!(
@@ -25289,9 +26137,32 @@ impl TrackContentApp {
     }
 
     fn artifact_video_preview_screen(&mut self, ui: &mut egui::Ui) {
+        if self.layout_preferences.right_panel_visible
+            && self.right_panel_tab == RightPanelTab::ArtifactPreview
+        {
+            return;
+        }
+        self.render_artifact_video_preview(ui);
+    }
+
+    fn render_artifact_video_preview(&mut self, ui: &mut egui::Ui) {
         let Some(name) = self.artifact_video_preview_name.clone() else {
             return;
         };
+        if self.artifact_video_preview_loading {
+            ui.heading(format!("Aperçu vidéo · {name}"));
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Vérification du fichier et préparation du lecteur…");
+            });
+            ui.small("Le panneau affichera la vidéo dès que son empreinte aura été vérifiée.");
+            return;
+        }
+        if let Some(error) = &self.artifact_video_preview_error {
+            ui.heading(format!("Aperçu vidéo · {name}"));
+            ui.colored_label(crate::ui_theme::error(ui), error);
+            return;
+        }
         let Some(path) = self.stickman_player.external_video_path.as_ref() else {
             return;
         };
@@ -25303,7 +26174,7 @@ impl TrackContentApp {
             return;
         }
         let duration_ms = self.stickman_player.active_duration_ms();
-        ui.add_space(12.0);
+        ui.add_space(6.0);
         self.video_preview_controls(ui, &format!("Aperçu intégré · {name}"), duration_ms);
     }
 
@@ -25819,6 +26690,45 @@ impl TrackContentApp {
     fn video_preview_controls(&mut self, ui: &mut egui::Ui, title: &str, duration_ms: u64) {
         self.poll_stickman_player(ui.ctx());
         let last_seek_ms = self.stickman_player.last_seek_ms();
+        let image_width = ui
+            .available_width()
+            .max(1.0)
+            .min(STICKMAN_PREVIEW_WIDTH as f32);
+        let image_height =
+            image_width * STICKMAN_PREVIEW_HEIGHT as f32 / STICKMAN_PREVIEW_WIDTH as f32;
+        let details_side_by_side = ui.available_width() >= 430.0;
+        let texture = self
+            .stickman_player
+            .texture
+            .as_ref()
+            .map(|(_, texture)| texture.clone());
+        let error = self.stickman_player.error.clone();
+        let seconds = self.stickman_player.playhead_ms as f64 / 1000.0;
+        let render_frame = |ui: &mut egui::Ui| {
+            if let Some(texture) = &texture {
+                ui.add(
+                    egui::Image::new((texture.id(), texture.size_vec2()))
+                        .fit_to_exact_size(egui::vec2(image_width, image_height)),
+                );
+            } else {
+                ui.allocate_ui(egui::vec2(image_width, image_height), |ui| {
+                    ui.centered_and_justified(|ui| {
+                        ui.label("Préparation de l’aperçu vidéo…");
+                    });
+                });
+            }
+        };
+        let render_details = |ui: &mut egui::Ui| {
+            ui.label(format!(
+                "{seconds:.2} s / {:.2} s",
+                duration_ms as f64 / 1000.0
+            ));
+            ui.label(format!("Aperçu à {} i/s", STICKMAN_PREVIEW_FPS));
+            ui.label("Décodage local dans la fenêtre Desktop.");
+            if let Some(error) = &error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+        };
         ui.group(|ui| {
             ui.heading(title);
             ui.horizontal(|ui| {
@@ -25848,32 +26758,15 @@ impl TrackContentApp {
                         .custom_formatter(|value, _| format!("{:.2} s", value / 1000.0)),
                 );
             });
-            ui.horizontal(|ui| {
-                if let Some((_, texture)) = &self.stickman_player.texture {
-                    ui.add(
-                        egui::Image::new((texture.id(), texture.size_vec2()))
-                            .fit_to_exact_size(egui::vec2(270.0, 480.0)),
-                    );
-                } else {
-                    ui.allocate_ui(egui::vec2(270.0, 480.0), |ui| {
-                        ui.centered_and_justified(|ui| {
-                            ui.label("Lance l’aperçu pour lire la scène.");
-                        });
-                    });
-                }
-                ui.vertical(|ui| {
-                    let seconds = self.stickman_player.playhead_ms as f64 / 1000.0;
-                    ui.label(format!(
-                        "{seconds:.2} s / {:.2} s",
-                        duration_ms as f64 / 1000.0
-                    ));
-                    ui.label(format!("Aperçu à {} i/s", STICKMAN_PREVIEW_FPS));
-                    ui.label("Décodage local dans la fenêtre Desktop.");
-                    if let Some(error) = &self.stickman_player.error {
-                        ui.colored_label(crate::ui_theme::error(ui), error);
-                    }
+            if details_side_by_side {
+                ui.horizontal(|ui| {
+                    render_frame(ui);
+                    ui.vertical(|ui| render_details(ui));
                 });
-            });
+            } else {
+                ui.vertical_centered(|ui| render_frame(ui));
+                ui.horizontal_wrapped(|ui| render_details(ui));
+            }
         });
         if self.stickman_player.playing {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
@@ -27008,6 +27901,30 @@ mod desktop_mode_tests {
     }
 }
 
+#[cfg(test)]
+mod tools_status_panel_tests {
+    use super::TrackContentApp;
+
+    #[test]
+    fn re_showing_tools_status_opens_a_closed_bottom_panel() {
+        let mut app = TrackContentApp::new();
+        assert!(!app.bottom_panel.is_open());
+        assert!(app.tools_web_workspace.header_visible());
+
+        app.toggle_tools_status_panel();
+        assert!(!app.tools_web_workspace.header_visible());
+        assert!(!app.bottom_panel.is_open());
+
+        app.toggle_tools_status_panel();
+        assert!(app.tools_web_workspace.header_visible());
+        assert!(app.bottom_panel.is_open());
+
+        app.toggle_tools_status_panel();
+        assert!(!app.tools_web_workspace.header_visible());
+        assert!(app.bottom_panel.is_open());
+    }
+}
+
 fn format_timestamp(timestamp_ms: i64) -> String {
     if timestamp_ms <= 0 {
         return "date inconnue".to_owned();
@@ -27141,6 +28058,7 @@ mod speech_action_input_tests {
     fn prepared_speech_request_survives_frames_and_expires_on_project_revision_change() {
         let mut app = TrackContentApp::new();
         app.project_id = "speech-fixture".to_owned();
+        app.projects.clear();
         app.projects.push(NativeProjectSummary {
             project_id: app.project_id.clone(),
             title: "Speech fixture".to_owned(),
@@ -27696,6 +28614,11 @@ impl eframe::App for TrackContentApp {
             self.stickman_player.external_duration_ms = None;
             self.stickman_player.texture = None;
             self.artifact_video_preview_name = None;
+            if self.right_panel_tab == RightPanelTab::ArtifactPreview {
+                self.right_panel_tab = RightPanelTab::Context;
+            }
+            self.artifact_video_preview_loading = false;
+            self.artifact_video_preview_error = None;
         }
         if self.artifact_image_project != self.project_id {
             self.artifact_image_preview = None;
@@ -27781,6 +28704,13 @@ impl eframe::App for TrackContentApp {
         }
         if self.tools_web_workspace.needs_polling() || self.pending_screen_after_tools.is_some() {
             ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        if self.screen == Screen::Tools
+            || (self.right_panel_focused
+                && (!self.layout_preferences.right_panel_visible
+                    || !self.right_panel_has_content()))
+        {
+            self.right_panel_focused = false;
         }
         let effective_layout = self.effective_layout(ctx);
         let terminal_dock_at_frame_start = self.terminal_workspace.position();
@@ -27891,77 +28821,88 @@ impl eframe::App for TrackContentApp {
         {
             self.right_panel_tab = RightPanelTab::Context;
         }
-        if let Some(height) =
-            self.render_bottom_terminal(ctx, effective_layout, terminal_dock_at_frame_start)
-        {
-            if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary)) {
-                self.layout_preferences.terminal_height = height.clamp(170.0, 660.0);
-                self.mark_layout_preferences_dirty();
-            }
-        }
-        if let Some((height, max_height, open_history)) = self.render_bottom_utility_panel(ctx) {
-            let expected_height = self.layout_preferences.utility_panel_height.min(max_height);
-            if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary))
-                && (height - expected_height).abs() > 1.0
+        if !self.right_panel_focused {
+            if let Some(height) =
+                self.render_bottom_terminal(ctx, effective_layout, terminal_dock_at_frame_start)
             {
-                self.layout_preferences.utility_panel_height = height.clamp(135.0, 380.0);
-                self.mark_layout_preferences_dirty();
+                if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary)) {
+                    self.layout_preferences.terminal_height = height.clamp(170.0, 660.0);
+                    self.mark_layout_preferences_dirty();
+                }
             }
-            if open_history {
-                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::History));
+            if let Some((height, max_height, open_history)) = self.render_bottom_utility_panel(ctx)
+            {
+                let expected_height = self.layout_preferences.utility_panel_height.min(max_height);
+                if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary))
+                    && (height - expected_height).abs() > 1.0
+                {
+                    self.layout_preferences.utility_panel_height = height.clamp(135.0, 380.0);
+                    self.mark_layout_preferences_dirty();
+                }
+                if open_history {
+                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::History));
+                }
             }
         }
-        let workspace_frame = if self.screen == Screen::Tools {
-            egui::Frame::new()
-                .fill(ctx.style().visuals.panel_fill)
-                .inner_margin(egui::Margin::symmetric(16, 13))
-        } else {
-            egui::Frame::central_panel(&ctx.style())
-        };
-        egui::CentralPanel::default()
-            .frame(workspace_frame)
-            .show(ctx, |ui| match self.screen {
-                Screen::Home => {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| self.home_screen(ui));
-                }
-                Screen::Settings => self.settings_screen(ui),
-                Screen::Tools => {
-                    tools_browser_rect = self.tools_web_workspace.ui(ui, &mut self.webview_host);
-                }
-                Screen::Sites => {
-                    sites_browser_rect =
-                        self.sites_workspace
-                            .ui(ui, &self.project_id, &mut self.webview_host);
-                }
-                Screen::Projects => {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| self.projects_screen(ui));
-                }
-                Screen::Production => {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| self.production_screen(ui));
-                }
-                Screen::History => self.history_screen(ui),
-                Screen::Module => {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| self.module_screen(ui));
-                }
-                Screen::Reference => {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| self.reference_screen(ui));
-                }
-                Screen::Import => {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| self.import_screen(ui));
-                }
-            });
+        if !self.right_panel_focused {
+            let workspace_frame = if self.screen == Screen::Tools {
+                egui::Frame::new()
+                    .fill(ctx.style().visuals.panel_fill)
+                    .inner_margin(egui::Margin::symmetric(16, 13))
+            } else {
+                egui::Frame::central_panel(&ctx.style())
+            };
+            egui::CentralPanel::default()
+                .frame(workspace_frame)
+                .show(ctx, |ui| match self.screen {
+                    Screen::Home => {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.home_screen(ui));
+                    }
+                    Screen::Settings => self.settings_screen(ui),
+                    Screen::Tools => {
+                        tools_browser_rect =
+                            self.tools_web_workspace.ui(ui, &mut self.webview_host);
+                    }
+                    Screen::Sites => {
+                        sites_browser_rect =
+                            self.sites_workspace
+                                .ui(ui, &self.project_id, &mut self.webview_host);
+                    }
+                    Screen::Projects => {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.projects_screen(ui));
+                    }
+                    Screen::Production => {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.production_screen(ui));
+                    }
+                    Screen::History => self.history_screen(ui),
+                    Screen::Module => {
+                        if self.selected_tool_id == "scripts" {
+                            self.module_screen(ui);
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .id_salt("module-screen-content")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| self.module_screen(ui));
+                        }
+                    }
+                    Screen::Reference => {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.reference_screen(ui));
+                    }
+                    Screen::Import => {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.import_screen(ui));
+                    }
+                });
+        }
         if screen_at_update_start == Screen::Tools && self.screen != Screen::Tools {
             if tools_departure_authorized {
                 // The pending destination was applied only after a positive Tools lifecycle receipt.

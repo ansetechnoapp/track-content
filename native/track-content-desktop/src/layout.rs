@@ -29,6 +29,7 @@ pub struct LayoutPreferences {
     pub schema_version: u8,
     pub navigation_visible: bool,
     pub context_visible: bool,
+    pub right_panel_visible: bool,
     pub terminal_visible: bool,
     pub terminal_dock: DockPosition,
     pub navigation_width: f32,
@@ -44,6 +45,7 @@ impl Default for LayoutPreferences {
             schema_version: 1,
             navigation_visible: true,
             context_visible: false,
+            right_panel_visible: true,
             terminal_visible: false,
             terminal_dock: DockPosition::Bottom,
             navigation_width: DEFAULT_NAVIGATION_WIDTH,
@@ -95,14 +97,18 @@ impl LayoutPreferences {
         auxiliary_right_panel: bool,
     ) -> EffectiveLayout {
         let mut navigation = surface != LayoutSurface::Tools && self.navigation_visible;
-        let mut context = surface == LayoutSurface::Workspace && self.context_visible;
+        let auxiliary_right_panel = auxiliary_right_panel && self.right_panel_visible;
+        let mut context = matches!(surface, LayoutSurface::Workspace | LayoutSurface::Tools)
+            && self.right_panel_visible
+            && self.context_visible;
         let rail_width = if surface == LayoutSurface::Tools {
             0.0
         } else {
             76.0
         };
         let terminal = self.terminal_visible;
-        let terminal_right = terminal && self.terminal_dock == DockPosition::Right;
+        let terminal_right =
+            self.right_panel_visible && terminal && self.terminal_dock == DockPosition::Right;
         let requested_right_width = right_host_width(
             context || auxiliary_right_panel,
             terminal_right,
@@ -164,6 +170,7 @@ impl LayoutPreferences {
         EffectiveLayout {
             navigation_visible: navigation,
             context_visible: context,
+            right_panel_visible: self.right_panel_visible,
             terminal_visible: terminal,
             terminal_dock: self.terminal_dock,
             right_panel_width,
@@ -194,6 +201,7 @@ fn right_host_width(
 pub struct EffectiveLayout {
     pub navigation_visible: bool,
     pub context_visible: bool,
+    pub right_panel_visible: bool,
     pub terminal_visible: bool,
     pub terminal_dock: DockPosition,
     pub right_panel_width: f32,
@@ -361,6 +369,43 @@ mod tests {
     }
 
     #[test]
+    fn hiding_right_panel_releases_its_width_and_preserves_bottom_terminal_state() {
+        let preferences = LayoutPreferences {
+            context_visible: true,
+            right_panel_visible: false,
+            terminal_visible: true,
+            terminal_dock: DockPosition::Bottom,
+            ..LayoutPreferences::default()
+        };
+
+        let effective = preferences.effective(LayoutSurface::Workspace, 1280.0);
+        let with_browser = preferences.effective_with_auxiliary_right_panel(
+            LayoutSurface::Workspace,
+            1280.0,
+            true,
+        );
+
+        assert!(!effective.context_visible);
+        assert!(!effective.right_panel_visible);
+        assert!(effective.terminal_visible);
+        assert_eq!(effective.right_panel_width, 0.0);
+        assert_eq!(with_browser.right_panel_width, 0.0);
+    }
+
+    #[test]
+    fn tools_surface_can_show_project_context_in_the_right_panel() {
+        let preferences = LayoutPreferences {
+            context_visible: true,
+            ..LayoutPreferences::default()
+        };
+
+        let effective = preferences.effective(LayoutSurface::Tools, 1280.0);
+
+        assert!(effective.context_visible);
+        assert_eq!(effective.right_panel_width, preferences.context_width);
+    }
+
+    #[test]
     fn old_layout_preferences_default_the_new_utility_panel_height() {
         let preferences: LayoutPreferences =
             serde_json::from_value(serde_json::json!({ "schema_version": 1 })).unwrap();
@@ -369,6 +414,7 @@ mod tests {
             preferences.utility_panel_height,
             DEFAULT_UTILITY_PANEL_HEIGHT
         );
+        assert!(preferences.right_panel_visible);
     }
 
     #[test]

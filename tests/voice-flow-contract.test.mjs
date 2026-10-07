@@ -28,6 +28,20 @@ test("une narration générée peut devenir automatiquement l’entrée du netto
   assert.match(panel, /Nettoyer la voix avant le rendu/);
 });
 
+test("les scripts vocaux suivent le port configuré de l’application Desktop", async () => {
+  const [manager, auditions, reviewStatus, services] = await Promise.all([
+    readFile(new URL("../tools/agent-script-manager.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/generate-voice-auditions.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/voice-review-status.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/project-services.mjs", import.meta.url), "utf8"),
+  ]);
+
+  for (const source of [manager, auditions, reviewStatus, services]) {
+    assert.match(source, /process\.env\.TRACK_APP_PORT \|\| "3100"/);
+    assert.doesNotMatch(source, /http:\/\/127\.0\.0\.1:3100\/api\/desktop\/session/);
+  }
+});
+
 test("Henri est ajouté comme option sans retirer les deux voix existantes", async () => {
   const [panel, server, voiceCatalog] = await Promise.all([
     readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),

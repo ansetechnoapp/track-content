@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import ffmpegStatic from "ffmpeg-static";
 import { runLocalCommand } from "./local-process.mjs";
 import { buildTtsToneFilter, edgeTtsProsodyArgs, resolveTtsSettings } from "./tts-controls.mjs";
+import { countTtsWords } from "./tts-text-audit.mjs";
 import { resolveTtsVoice } from "./tts-voice-catalog.mjs";
 import { buildWordSrt, validateWordCues, wordTimingAudit } from "./word-subtitles.mjs";
 
@@ -319,7 +320,7 @@ function artifactReceipt(outputPath, name, kind, mimeType, bytes, metadata) {
 function textAudit(text) {
   return {
     characterCount: [...text].length,
-    wordCount: text.match(/\S+/gu)?.length || 0,
+    wordCount: countTtsWords(text),
     paragraphCount: text.split(/\n+/u).filter((paragraph) => paragraph.trim()).length,
     textHash: sha256(Buffer.from(text, "utf8")),
   };

@@ -365,7 +365,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
         throw new Error(payload?.error || "La génération de la narration a échoué.");
       }
       const expectedCharacterCount = [...text].length;
-      const expectedWordCount = text.match(/\S+/gu)?.length || 0;
+      const expectedWordCount = text.match(/\S+/gu)?.filter((token) => /[\p{L}\p{N}]/u.test(token)).length || 0;
       const expectedParagraphCount = text.split(/\n+/u).filter((paragraph) => paragraph.trim()).length;
       const expectedTextHash = await hashTtsText(text);
       const hashMismatch = expectedTextHash !== null && payload.textAudit.textHash !== expectedTextHash;

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="fr">
+  <head><meta charset="UTF-8" /><title>Garder son rythme</title></head>
+  <body>
+    <template>
+      <style>
+        #s3-root { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; color: #f0ebdd; }
+        #s3-art { width: 100%; height: 100%; overflow: visible; }
+        .s3-track { fill: none; stroke: #9aac95; stroke-width: 6; stroke-linecap: round; stroke-dasharray: 12 18; opacity: .7; }
+        .s3-ring { fill: #14261d; stroke: #d7f36a; stroke-width: 8; }
+        .s3-notch { stroke: #f0ebdd; stroke-width: 5; stroke-linecap: round; opacity: .85; }
+      </style>
+      <div id="s3-root" data-composition-id="scene-03-cadence" data-width="1080" data-height="1920" data-duration="5.474">
+        <svg id="s3-art" viewBox="0 0 1080 1920" aria-hidden="true">
+          <g id="s3-scene-content">
+            <path id="s3-track" class="s3-track" d="M196 1055 C312 1000 389 930 480 904 S646 853 725 785 S848 704 933 661" />
+            <path d="M196 1055 C312 1000 389 930 480 904 S646 853 725 785 S848 704 933 661" fill="none" stroke="#d7f36a" stroke-width="2" opacity=".35" />
+            <g id="s3-mark-1">
+              <circle class="s3-ring" cx="301" cy="999" r="48" />
+              <path class="s3-notch" d="M281 1000 L301 1017 L325 981" fill="none" />
+            </g>
+            <g id="s3-mark-2">
+              <circle class="s3-ring" cx="575" cy="877" r="48" />
+              <path class="s3-notch" d="M555 878 L575 895 L599 859" fill="none" />
+            </g>
+            <g id="s3-mark-3">
+              <circle class="s3-ring" cx="824" cy="717" r="48" />
+              <path class="s3-notch" d="M804 718 L824 735 L848 699" fill="none" />
+            </g>
+            <circle id="s3-runner" cx="196" cy="1055" r="18" fill="#d7f36a" />
+            <circle cx="196" cy="1055" r="34" fill="none" stroke="#d7f36a" stroke-width="3" opacity=".36" />
+            <path d="M186 1167 H894" fill="none" stroke="#9aac95" stroke-width="2" stroke-dasharray="3 18" opacity=".4" />
+          </g>
+        </svg>
+      </div>
+      <script>
+        (() => {
+          const path = document.getElementById("s3-track");
+          const length = path.getTotalLength();
+          path.style.strokeDasharray = `${length}`;
+          path.style.strokeDashoffset = `${length}`;
+          const tl = gsap.timeline({ paused: true });
+          tl.fromTo("#s3-scene-content", { opacity: 0, scale: 0.965 }, { opacity: 1, scale: 1, duration: 0.4, ease: "power3.out", transformOrigin: "540px 850px" }, 0);
+          tl.to("#s3-track", { strokeDashoffset: 0, duration: 1.05, ease: "power2.out" }, 0.12);
+          tl.to("#s3-runner", { x: 105, y: -56, duration: 0.82, ease: "none" }, 0.35);
+          tl.to("#s3-runner", { x: 274, y: -178, duration: 1.1, ease: "none" }, 1.17);
+          tl.to("#s3-runner", { x: 519, y: -394, duration: 1.22, ease: "none" }, 2.27);
+          tl.fromTo("#s3-mark-1", { scale: 0.45, opacity: 0.28 }, { scale: 1, opacity: 1, duration: 0.36, ease: "back.out(1.7)", transformOrigin: "center" }, 0.52);
+          tl.fromTo("#s3-mark-2", { scale: 0.45, opacity: 0.28 }, { scale: 1, opacity: 1, duration: 0.36, ease: "back.out(1.7)", transformOrigin: "center" }, 1.26);
+          tl.fromTo("#s3-mark-3", { scale: 0.45, opacity: 0.28 }, { scale: 1, opacity: 1, duration: 0.36, ease: "back.out(1.7)", transformOrigin: "center" }, 2.02);
+          tl.to("#s3-mark-1", { scale: 1.08, duration: 0.38, yoyo: true, repeat: 3, ease: "sine.inOut", transformOrigin: "center" }, 2.5);
+          tl.to("#s3-mark-2", { scale: 1.08, duration: 0.38, yoyo: true, repeat: 3, ease: "sine.inOut", transformOrigin: "center" }, 2.78);
+          tl.to("#s3-mark-3", { scale: 1.08, duration: 0.38, yoyo: true, repeat: 3, ease: "sine.inOut", transformOrigin: "center" }, 3.06);
+          tl.to("#s3-scene-content", { opacity: 0, duration: 0.18, ease: "power1.in" }, 5.28);
+          window.__timelines["scene-03-cadence"] = tl;
+        })();
+      </script>
+    </template>
+  </body>
+</html>

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+  <head><meta charset="UTF-8" /><title>Boucle de demain</title></head>
+  <body>
+    <template>
+      <style>
+        #s1-root { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; color: #f0ebdd; }
+        #s1-art { width: 100%; height: 100%; overflow: visible; }
+        #s1-loop-track { fill: none; stroke: #d7f36a; stroke-width: 8; stroke-linecap: round; stroke-dasharray: 14 22; opacity: .82; }
+        #s1-loop-ghost { fill: none; stroke: #9aac95; stroke-width: 2; stroke-dasharray: 2 16; opacity: .35; }
+        #s1-shoe { fill: #20382a; stroke: #f0ebdd; stroke-width: 7; stroke-linejoin: round; }
+        #s1-sole { fill: none; stroke: #d7f36a; stroke-width: 9; stroke-linecap: round; }
+        #s1-lace { fill: none; stroke: #9aac95; stroke-width: 5; stroke-linecap: round; }
+      </style>
+      <div id="s1-root" data-composition-id="scene-01-loop" data-width="1080" data-height="1920" data-duration="3.934">
+        <svg id="s1-art" viewBox="0 0 1080 1920" aria-hidden="true">
+          <g id="s1-scene-content">
+            <ellipse id="s1-loop-ghost" cx="540" cy="795" rx="370" ry="255" />
+            <ellipse id="s1-loop-track" cx="540" cy="795" rx="310" ry="195" />
+            <g id="s1-orbit">
+              <circle cx="540" cy="600" r="18" fill="#d7f36a" />
+              <circle cx="540" cy="600" r="34" fill="none" stroke="#d7f36a" stroke-width="3" opacity=".5" />
+            </g>
+            <g id="s1-shoe">
+              <path d="M289 861 C313 831 346 815 382 811 L455 764 C476 750 500 754 521 771 L608 832 C655 862 708 879 765 879 L797 888 Q815 898 810 921 L795 941 L350 941 Q313 940 294 920 Q278 901 289 861Z" />
+              <path id="s1-sole" d="M297 908 Q350 924 420 922 L790 922" />
+              <path id="s1-lace" d="M454 803 L511 832 M472 789 L528 818 M491 780 L546 805" />
+            </g>
+            <path d="M176 1114 H362 M718 1114 H904" fill="none" stroke="#9aac95" stroke-width="3" stroke-dasharray="3 16" opacity=".45" />
+            <circle cx="176" cy="1114" r="8" fill="#d7f36a" opacity=".65" />
+            <circle cx="904" cy="1114" r="8" fill="#d7f36a" opacity=".65" />
+          </g>
+        </svg>
+      </div>
+      <script>
+        (() => {
+          const tl = gsap.timeline({ paused: true });
+          tl.fromTo("#s1-scene-content", { opacity: 0, scale: 0.94 }, { opacity: 1, scale: 1, duration: 0.42, ease: "power3.out", transformOrigin: "540px 795px" }, 0);
+          tl.to("#s1-orbit", { rotation: 680, duration: 3.05, ease: "none", transformOrigin: "540px 795px" }, 0.28);
+          tl.fromTo("#s1-shoe", { y: 22, rotation: -2, opacity: 0.72 }, { y: 0, rotation: 0, opacity: 1, duration: 0.62, ease: "back.out(1.4)" }, 0.36);
+          tl.to("#s1-shoe", { y: -9, duration: 0.46, yoyo: true, repeat: 3, ease: "sine.inOut" }, 1.14);
+          tl.to("#s1-scene-content", { opacity: 0, duration: 0.18, ease: "power1.in" }, 3.74);
+          window.__timelines["scene-01-loop"] = tl;
+        })();
+      </script>
+    </template>
+  </body>
+</html>

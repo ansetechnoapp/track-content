@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const DEFAULT_ROOT = path.resolve(fileURLToPath(new URL("../work/tools-artifacts", import.meta.url)));
 const MAX_BODY_BYTES = 48 * 1024 * 1024;
+const reviewDecisionLocks = new Map();
 // Keep this set aligned with ToolId in app/domain/tools-workspace.ts. These
 // modules already persist results through the shared artifact API.
 const TOOL_IDS = new Set(["speech", "captures", "voice", "audio", "capcut", "reuse", "comparison", "motion", "dynamic-text", "quiz-video", "frame-animation", "visual-variation", "compilation", "hyperframes", "vectorize", "scripts", "dossiers", "media"]);
@@ -58,6 +59,86 @@ function publicArtifact(artifact) {
 
 async function readArtifact(dir, artifactId) {
   return JSON.parse(await readFile(path.join(dir, safeId(artifactId) + ".json"), "utf8"));
+}
+
+async function withReviewDecisionLock(key, action) {
+  const previous = reviewDecisionLocks.get(key) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => { release = resolve; });
+  reviewDecisionLocks.set(key, current);
+  await previous;
+  try {
+    return await action();
+  } finally {
+    release();
+    if (reviewDecisionLocks.get(key) === current) reviewDecisionLocks.delete(key);
+  }
+}
+
+async function validateVoiceReviewDecision(dir, body) {
+  const data = body.data;
+  const metadata = body.metadata;
+  if (body.toolId !== "voice"
+    || metadata?.action !== "voice-review-decision"
+    || !data || typeof data !== "object"
+    || !["approved", "rejected"].includes(data.decision)
+    || metadata.decision !== data.decision
+    || typeof data.reviewGroupId !== "string"
+    || metadata.reviewGroupId !== data.reviewGroupId
+    || typeof data.reviewChoiceId !== "string"
+    || metadata.reviewChoiceId !== data.reviewChoiceId
+    || !Array.isArray(data.artifactIds)
+    || data.artifactIds.length === 0
+    || data.artifactIds.some((id) => typeof id !== "string")) {
+    throw new Error("Décision de revue vocale invalide.");
+  }
+
+  const names = await readdir(dir).catch((error) => error?.code === "ENOENT" ? [] : Promise.reject(error));
+  const artifacts = [];
+  for (const name of names.filter((item) => item.endsWith(".json"))) {
+    try {
+      artifacts.push(JSON.parse(await readFile(path.join(dir, name), "utf8")));
+    } catch {
+      // An incomplete file cannot satisfy a review decision.
+    }
+  }
+  const matchingItems = artifacts.filter((artifact) => {
+    const action = artifact.metadata?.action;
+    const groupId = artifact.metadata?.reviewGroupId || artifact.review?.groupId;
+    const choiceId = artifact.metadata?.reviewChoiceId || artifact.review?.choiceId;
+    return ["voice-audition", "voice-narration"].includes(action)
+      && groupId === data.reviewGroupId
+      && choiceId === data.reviewChoiceId;
+  });
+  const expectedIds = matchingItems.map((artifact) => artifact.artifactId).sort();
+  const requestedIds = [...new Set(data.artifactIds)].sort();
+  if (expectedIds.length === 0 || expectedIds.length !== data.artifactIds.length
+    || expectedIds.some((id, index) => id !== requestedIds[index])) {
+    throw new Error("La décision ne correspond pas à tous les résultats de cette option vocale.");
+  }
+
+  const groupDecisions = artifacts
+    .filter((artifact) => artifact.metadata?.action === "voice-review-decision"
+      && artifact.metadata?.reviewGroupId === data.reviewGroupId)
+    .sort((left, right) => Date.parse(right.createdAt || "") - Date.parse(left.createdAt || ""));
+  const latestApproval = groupDecisions.find((artifact) => artifact.metadata?.decision === "approved");
+  const priorChoiceDecision = groupDecisions.find((artifact) => artifact.metadata?.reviewChoiceId === data.reviewChoiceId);
+  const sameDecision = (artifact) => artifact
+    && artifact.metadata?.decision === data.decision
+    && artifact.metadata?.reviewChoiceId === data.reviewChoiceId
+    && Array.isArray(artifact.data?.artifactIds)
+    && [...artifact.data.artifactIds].sort().every((id, index) => id === requestedIds[index])
+    && artifact.data.artifactIds.length === requestedIds.length;
+
+  if (latestApproval) {
+    if (sameDecision(latestApproval)) return latestApproval;
+    throw new Error("Une option de ce groupe a déjà été validée. Actualisez pour relire la décision partagée.");
+  }
+  if (priorChoiceDecision) {
+    if (sameDecision(priorChoiceDecision)) return priorChoiceDecision;
+    throw new Error("Cette option a déjà reçu une décision. Actualisez pour relire l’espace partagé.");
+  }
+  return null;
 }
 
 function withoutPromptFields(value) {
@@ -147,6 +228,29 @@ export async function handleToolArtifacts(request, response) {
     if (body.metadata !== undefined && (!body.metadata || typeof body.metadata !== "object" || Array.isArray(body.metadata))) throw new Error("Métadonnées invalides.");
     if (body.prompt !== undefined && (typeof body.prompt !== "string" || body.prompt.length > 120000)) throw new Error("Prompt trop volumineux.");
 
+    const writeArtifact = async () => {
+      const existingDecision = body.metadata?.action === "voice-review-decision"
+        ? await validateVoiceReviewDecision(dir, body)
+        : null;
+      if (existingDecision) {
+        json(response, 200, { artifact: publicArtifact(existingDecision), idempotent: true });
+        return;
+      }
+      await persistArtifact(dir, body, { projectId, toolId, kind, name, mimeType }, response);
+    };
+    if (body.metadata?.action === "voice-review-decision") {
+      await withReviewDecisionLock(`${owner}:${projectId}:${body.data?.reviewGroupId || ""}`, writeArtifact);
+      return true;
+    }
+    await writeArtifact();
+    return true;
+  } catch (error) {
+    json(response, error?.code === "ENOENT" ? 404 : error?.message?.includes("déjà") ? 409 : 422, { error: error instanceof Error ? error.message : "Résultat indisponible." });
+    return true;
+  }
+}
+
+async function persistArtifact(dir, body, { projectId, toolId, kind, name, mimeType }, response) {
     const now = new Date().toISOString();
     const artifact = {
       artifactId: safeId(body.artifactId, "artifact-" + randomUUID()),
@@ -167,9 +271,4 @@ export async function handleToolArtifacts(request, response) {
     await writeFile(temporary, JSON.stringify(artifact), { flag: "wx" });
     await rename(temporary, target);
     json(response, 201, { artifact: publicArtifact(artifact) });
-    return true;
-  } catch (error) {
-    json(response, error?.code === "ENOENT" ? 404 : 422, { error: error instanceof Error ? error.message : "Résultat indisponible." });
-    return true;
-  }
 }

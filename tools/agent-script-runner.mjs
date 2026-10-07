@@ -138,6 +138,15 @@ function allScriptsAreReadOnly(script) {
   });
 }
 
+function hasApprovedVoiceReviewGate(script) {
+  return script.id === "audio.voice-narration"
+    && script.reviewApprovalRequired === "audio.voice-review-status"
+    && script.risk === "write"
+    && script.registerProjectArtifacts === true
+    && script.resources?.locks?.includes("voice-tts")
+    && script.desktopApprovalOnly !== true;
+}
+
 export function agentScriptNeedsHumanApproval(scriptId) {
   const script = getAgentScript(scriptId);
   if (!script) throw new Error("Script agent inconnu.");
@@ -148,6 +157,13 @@ export function agentScriptNeedsHumanApproval(scriptId) {
     && script.automaticMaintenance === true
     && script.risk === "write"
     && script.resources?.locks?.includes("project-registry-write")) return false;
+  // The web narration path has two explicit user-review gates: it first
+  // validates an approved voice-audition decision inside the script, then
+  // publishes the full narration as pending in that same review center. It
+  // writes only new, unique project artifacts and never mutates CapCut or the
+  // native Desktop database. Keep this exception tied to its exact registered
+  // script, approval gate, output registration, and scheduler lock.
+  if (hasApprovedVoiceReviewGate(script)) return false;
   return !allScriptsAreReadOnly(script);
 }
 
@@ -258,11 +274,14 @@ async function executeRun(run, owner, script) {
   run.startedAt = new Date().toISOString();
   run.updatedAt = run.startedAt;
   const maintenanceSync = script.id === "project.registry-sync" && script.automaticMaintenance === true;
+  const reviewGatedNarration = hasApprovedVoiceReviewGate(script);
   log(run, "system", allScriptsAreReadOnly(script)
     ? "Mode lecture seule confirmé."
     : maintenanceSync
       ? "Projection d’identités dérivée autorisée automatiquement; sources précontrôlées et verrouillées par le scheduler."
-      : "Le script demande une écriture ou un rendu : validation humaine requise.");
+      : reviewGatedNarration
+        ? "La génération est autorisée après validation vocale enregistrée; le résultat audio restera en attente de votre revue."
+        : "Le script demande une écriture ou un rendu : confirmation dans Track Content Desktop requise.");
   await persistRun(run, owner);
   try {
     if (run.dryRun) {

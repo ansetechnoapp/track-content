@@ -263,7 +263,10 @@ fn node_executable(root: &Path, allow_path_fallback: bool) -> Result<PathBuf, St
     ))
 }
 
-pub(crate) fn runtime_search_path(root: &Path, existing: Option<OsString>) -> Result<OsString, String> {
+pub(crate) fn runtime_search_path(
+    root: &Path,
+    existing: Option<OsString>,
+) -> Result<OsString, String> {
     let mut paths = vec![root.join("runtime"), root.join("runtime/python")];
     if let Some(existing) = existing {
         paths.extend(std::env::split_paths(&existing));

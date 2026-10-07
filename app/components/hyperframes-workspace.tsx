@@ -98,9 +98,9 @@ export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDr
       if (operation) dispatch(toolRunUpserted({ ...operation, status: "completed", outputIds: [artifact.artifactId], proof: { ...(operation.proof || {}), phase: render.phase, progress: 1, jobId: render.jobId, fileName: render.output?.fileName || "", persisted: true }, updatedAt: new Date().toISOString() }));
       if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
       setError("");
-      setNotice("Rendu terminé et enregistré dans les résultats. Le MP4 est disponible ci-dessous.");
+      setNotice("La démo générique a été rendue et enregistrée dans les résultats du projet actif. Ce n’est pas le rendu de sa composition.");
     }).catch((cause) => {
-      const message = `Rendu terminé, mais résultat non enregistré : ${failureMessage(cause, "échec de persistance")}`;
+      const message = `La démo HyperFrames est terminée, mais son résultat n’a pas été enregistré : ${failureMessage(cause, "échec de persistance")}`;
       if (operation) dispatch(toolRunUpserted({ ...operation, status: "failed", error: message, proof: { ...(operation.proof || {}), phase: render.phase, progress: 1, jobId: render.jobId, persisted: false }, updatedAt: new Date().toISOString() }));
       if (runRef.current?.operationId === operation?.operationId) runRef.current = null;
       setError(message);
@@ -111,14 +111,14 @@ export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDr
   async function startRender() {
     if (renderBusy) return;
     if (!projectId) {
-      setError("Un projet Studio actif est nécessaire pour lancer le rendu.");
+      setError("Un projet Studio actif est nécessaire pour associer les résultats de cette démo.");
       return;
     }
     const run = createToolRun("hyperframes", { projectId, draftId: linkedDraftId }, [], { quality, duration: 10, width: 1080, height: 1920 });
     runRef.current = run;
     dispatch(toolRunUpserted({ ...run, status: "running", proof: { phase: "Démarrage", progress: 0 }, updatedAt: new Date().toISOString() }));
     setError("");
-    setNotice("Le rendu local démarre. Cette machine peut prendre environ 1 à 2 minutes…");
+    setNotice("Le rendu de la démo générique démarre. Cette machine peut prendre environ 1 à 2 minutes…");
     setRenderId("");
     try {
       const created = await createRender({ projectId, quality }).unwrap();
@@ -138,9 +138,9 @@ export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDr
         <div>
           <span className="studio-eyebrow">HYPERFRAMES · HTML → VIDÉO · LOCAL · 0 €</span>
           <h2 id="hyperframes-title">Créer une composition vidéo HTML contrôlable</h2>
-          <p>HyperFrames rend chaque frame depuis Chrome puis encode localement. Le résultat reste éditable et peut être téléchargé depuis cet espace.</p>
+          <p>Cette page teste une démo générique dans <code>work/hyperframes-lab</code>. Elle ne rend pas la composition du projet actif. Pour le rendu du projet, utilise le module natif HyperFrames.</p>
         </div>
-        <span className="hyperframes-status">RENDU LOCAL · 10 s · 1080×1920</span>
+        <span className="hyperframes-status">DÉMO GÉNÉRIQUE · 10 s · 1080×1920</span>
       </header>
 
       <div className="hyperframes-context" role="status">
@@ -149,32 +149,32 @@ export default function HyperFramesWorkspace({ projectId, projectTitle, linkedDr
 
       <div className="hyperframes-grid">
         <section className="hyperframes-preview-card" aria-labelledby="hyperframes-preview-title">
-          <div className="hyperframes-card-heading"><div><span>RÉSULTAT RÉCUPÉRABLE</span><h3 id="hyperframes-preview-title">Prototype HyperFrames</h3></div><a href="/demos/hyperframes-lab.mp4" download="hyperframes-lab.mp4">Télécharger MP4</a></div>
-          <video controls playsInline preload="metadata" className="hyperframes-preview" aria-label="Rendu vidéo HyperFrames de dix secondes">
+          <div className="hyperframes-card-heading"><div><span>DÉMO DE RÉFÉRENCE · PAS LE RENDU DU PROJET</span><h3 id="hyperframes-preview-title">Exemple HyperFrames</h3></div><a href="/demos/hyperframes-lab.mp4" download="hyperframes-lab.mp4">Télécharger la démo MP4</a></div>
+          <video controls playsInline preload="metadata" className="hyperframes-preview" aria-label="Démo HyperFrames générique, indépendante du projet actif">
             <source src={render?.status === "completed" && render.output ? render.output.mp4Url : "/demos/hyperframes-lab.mp4"} type="video/mp4" />
             <source src={render?.status === "completed" && render.output ? render.output.webmUrl : "/demos/hyperframes-lab.webm"} type="video/webm" />
             <track kind="captions" src="/demos/hyperframes-lab.vtt" srcLang="fr" label="Français" default />
           </video>
-          <p>{render?.status === "completed" ? "Rendu généré depuis cette interface : 30 fps, format vertical 9:16, conversion locale OpenH264." : "Aperçu de référence : 30 fps, format vertical 9:16. Le bouton ci-dessous lance maintenant un rendu local réel."}</p>
-          {render?.status === "completed" && render.output ? <div className="hyperframes-downloads"><a href={render.output.mp4Url} download={render.output.fileName}>Télécharger le rendu MP4</a><a href={render.output.webmUrl} download> Télécharger le WebM</a></div> : null}
+          <p>{render?.status === "completed" ? "Démo générique rendue depuis cette page : 30 fps, format vertical 9:16, conversion locale OpenH264. Ce fichier ne correspond pas à la composition du projet actif." : "Cette vidéo est une démo de référence, pas le rendu du projet actif. Le bouton de rendu ci-dessous ne traite que cette démo."}</p>
+          {render?.status === "completed" && render.output ? <div className="hyperframes-downloads"><a href={render.output.mp4Url} download={render.output.fileName}>Télécharger le MP4 de la démo</a><a href={render.output.webmUrl} download> Télécharger son WebM</a></div> : null}
         </section>
 
         <section className="hyperframes-info-card" aria-labelledby="hyperframes-info-title">
-          <span>CONTRAT DE COMPOSITION</span><h3 id="hyperframes-info-title">Comment l’utiliser ici</h3>
-          <ol><li>Écrire une composition dans <code>work/hyperframes-lab/index.html</code>.</li><li>Déclarer les durées avec <code>data-start</code>, <code>data-duration</code> et un timeline seekable.</li><li>Lancer le contrôle puis le rendu depuis les commandes ci-dessous.</li><li>Récupérer le MP4 dans l’interface ou l’insérer ensuite dans CapCut.</li></ol>
-          <a href="/demos/hyperframes-lab.webm" download="hyperframes-lab.webm">Télécharger aussi le WebM original</a>
+          <span>PROTOTYPE DE TEST</span><h3 id="hyperframes-info-title">Comment utiliser cette démo</h3>
+          <ol><li>La composition de démonstration se trouve dans <code>work/hyperframes-lab/index.html</code>.</li><li>Elle est indépendante du dossier HyperFrames du projet actif.</li><li>Les commandes ci-dessous contrôlent et rendent uniquement cette démo.</li><li>Pour créer le MP4 du projet actif, utilise le module natif HyperFrames.</li></ol>
+          <a href="/demos/hyperframes-lab.webm" download="hyperframes-lab.webm">Télécharger la démo WebM</a>
         </section>
       </div>
 
       <section className="hyperframes-render-panel" aria-labelledby="hyperframes-render-title">
-        <div className="hyperframes-card-heading"><div><span>RENDU DIRECT</span><h3 id="hyperframes-render-title">Générer depuis l’interface</h3></div><small>Chrome + FFmpeg locaux</small></div>
+        <div className="hyperframes-card-heading"><div><span>TEST DE RENDU · DÉMO GÉNÉRIQUE</span><h3 id="hyperframes-render-title">Rendre la démo de test</h3></div><small>Chrome + FFmpeg locaux</small></div>
         <div className="hyperframes-render-controls">
           <label htmlFor="hyperframes-quality">Qualité</label>
           <select id="hyperframes-quality" value={quality} onChange={(event) => setQuality(event.target.value as "preview" | "final")} disabled={renderBusy}>
             <option value="preview">Aperçu rapide</option>
             <option value="final">Standard</option>
           </select>
-          <button type="button" className="studio-primary-button" onClick={() => void startRender()} disabled={renderBusy || !projectId}>{renderBusy ? `${render?.phase || "Rendu"} · ${Math.round((render?.progress || 0) * 100)} %` : "Lancer le rendu local"}</button>
+          <button type="button" className="studio-primary-button" onClick={() => void startRender()} disabled={renderBusy || !projectId}>{renderBusy ? `${render?.phase || "Rendu de la démo"} · ${Math.round((render?.progress || 0) * 100)} %` : "Lancer le rendu de la démo"}</button>
         </div>
         {renderQueryLoading && !render ? <p className="workspace-hint" role="status">Lecture de l’état du rendu local…</p> : null}
         {renderQueryIsError ? <ToolsQueryError

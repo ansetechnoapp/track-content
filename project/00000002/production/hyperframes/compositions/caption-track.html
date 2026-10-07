@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+  <head><meta charset="UTF-8" /><title>Légendes de la narration</title></head>
+  <body>
+    <template>
+      <style>
+        #caption-root { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
+        .caption.clip { position: absolute; inset: auto; top: 1260px; right: 96px; bottom: auto; left: 96px; display: flex; align-items: center; width: auto; height: 340px; padding: 0; z-index: 20; }
+        .caption-copy { display: block; width: 100%; max-width: 890px; margin: 0; color: #f0ebdd; font-family: "EB Garamond", Georgia, serif; font-size: 68px; font-weight: 700; line-height: 1.02; letter-spacing: -.025em; text-wrap: pretty; }
+        .caption-copy em { color: #d7f36a; font-style: normal; }
+      </style>
+      <div id="caption-root" data-composition-id="caption-track" data-width="1080" data-height="1920" data-duration="25.97" aria-hidden="true">
+        <div id="cap-01" class="caption clip" data-start="0.098" data-duration="1.557"><p id="cap-01-copy" class="caption-copy">Tu attends d’avoir <em>envie de t’entraîner ?</em></p></div>
+        <div id="cap-02" class="caption clip" data-start="1.986" data-duration="1.569"><p id="cap-02-copy" class="caption-copy">C’est souvent là qu’on <em>repousse à demain.</em></p></div>
+        <div id="cap-03" class="caption clip" data-start="3.933" data-duration="3.703"><p id="cap-03-copy" class="caption-copy">Pourtant, tu n’as pas besoin d’une journée parfaite. Juste d’un <em>premier pas.</em></p></div>
+        <div id="cap-04" class="caption clip" data-start="7.636" data-duration="2.12"><p id="cap-04-copy" class="caption-copy">Lace tes chaussures. <em>Commence doucement.</em></p></div>
+        <div id="cap-05" class="caption clip" data-start="10.086" data-duration="1.631"><p id="cap-05-copy" class="caption-copy">Une <em>répétition</em> après l’autre.</p></div>
+        <div id="cap-06" class="caption clip" data-start="12.095" data-duration="2.746"><p id="cap-06-copy" class="caption-copy">Quand l’envie baisse, <em>garde le cap et respecte ton rythme.</em></p></div>
+        <div id="cap-07" class="caption clip" data-start="15.22" data-duration="1.864"><p id="cap-07-copy" class="caption-copy">Tu n’as pas besoin d’être <em>le meilleur</em> aujourd’hui.</p></div>
+        <div id="cap-08" class="caption clip" data-start="17.414" data-duration="2.452"><p id="cap-08-copy" class="caption-copy">Tiens la promesse que tu t’es faite, puis <em>reviens demain.</em></p></div>
+        <div id="cap-09" class="caption clip" data-start="20.196" data-duration="1.508"><p id="cap-09-copy" class="caption-copy">La motivation peut te <em>lancer.</em></p></div>
+        <div id="cap-10" class="caption clip" data-start="22.046" data-duration="1.606"><p id="cap-10-copy" class="caption-copy">La discipline te fait <em>continuer.</em></p></div>
+      </div>
+      <script>
+        (() => {
+          const tl = gsap.timeline({ paused: true });
+          const cues = [
+            ["cap-01-copy", 0.098, 1.655],
+            ["cap-02-copy", 1.986, 3.555],
+            ["cap-03-copy", 3.933, 7.636],
+            ["cap-04-copy", 7.636, 9.756],
+            ["cap-05-copy", 10.086, 11.717],
+            ["cap-06-copy", 12.095, 14.841],
+            ["cap-07-copy", 15.22, 17.084],
+            ["cap-08-copy", 17.414, 19.866],
+            ["cap-09-copy", 20.196, 21.704],
+            ["cap-10-copy", 22.046, 23.652],
+          ];
+          for (const [id, start, end] of cues) {
+            const selector = `#${id}`;
+            tl.fromTo(selector, { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: 0.22, ease: "power3.out" }, start);
+            tl.to(selector, { opacity: 0, y: -12, duration: 0.16, ease: "power1.in" }, Math.max(start + 0.28, end - 0.16));
+          }
+          window.__timelines["caption-track"] = tl;
+        })();
+      </script>
+    </template>
+  </body>
+</html>

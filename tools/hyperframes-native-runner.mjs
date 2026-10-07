@@ -8,12 +8,14 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { registerResourceProcess, resourceLeaseEnvironment, verifyResourceLease } from "./resource-scheduler.mjs";
+import { resolveCanonicalHyperFramesProject } from "./hyperframes-project.mjs";
+import { desktopDataRoot } from "./desktop-data-root.mjs";
 import { terminateProcessTree } from "./local-process.mjs";
 
 const SOURCE_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DATA_ROOT = path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR || "");
 const RESOURCE_ROOT = path.resolve(process.env.TRACK_CONTENT_DESKTOP_RESOURCES_DIR || path.join(SOURCE_ROOT, "native", "track-content-desktop", "resources"));
-const DEFAULT_PROJECT = path.join(RESOURCE_ROOT, "hyperframes-lab");
+const PACKAGED_RUNTIME_ROOT = path.join(SOURCE_ROOT, "native", "track-content-desktop", "runtime");
 const EXPECTED_HYPERFRAMES_VERSION = "0.8.41";
 const MAX_PROJECT_ID = 120;
 
@@ -42,10 +44,23 @@ async function hashFile(filePath) {
   return digest.digest("hex");
 }
 
-export function resolveRuntime({ resourcesRoot = RESOURCE_ROOT, runtimeRoot = process.env.TRACK_CONTENT_DESKTOP_RUNTIME_DIR, env = process.env, platform = process.platform } = {}) {
-  const packagedHyperFramesRoot = path.join(String(runtimeRoot || ""), "hyperframes");
+export function resolveRuntime({
+  resourcesRoot = RESOURCE_ROOT,
+  runtimeRoot = process.env.TRACK_CONTENT_DESKTOP_RUNTIME_DIR,
+  env = process.env,
+  platform = process.platform,
+  packagedRuntimeRoot = PACKAGED_RUNTIME_ROOT,
+} = {}) {
+  const configuredRuntimeRoot = String(runtimeRoot || "");
+  const hasEnginePackage = (root) => Boolean(root) && existsSync(path.join(root, "hyperframes", "node_modules", "hyperframes", "package.json"));
+  const resolvedRuntimeRoot = hasEnginePackage(configuredRuntimeRoot)
+    ? configuredRuntimeRoot
+    : hasEnginePackage(packagedRuntimeRoot)
+      ? String(packagedRuntimeRoot)
+      : configuredRuntimeRoot;
+  const packagedHyperFramesRoot = path.join(resolvedRuntimeRoot, "hyperframes");
   const resourcesHyperFramesRoot = path.join(resourcesRoot, "hyperframes");
-  const hasPackagedEngine = Boolean(runtimeRoot) && existsSync(path.join(packagedHyperFramesRoot, "node_modules", "hyperframes", "package.json"));
+  const hasPackagedEngine = hasEnginePackage(resolvedRuntimeRoot);
   const hyperFramesRoot = hasPackagedEngine ? packagedHyperFramesRoot : resourcesHyperFramesRoot;
   const engineRoot = path.join(hyperFramesRoot, "node_modules", "hyperframes");
   const enginePackage = path.join(engineRoot, "package.json");
@@ -53,25 +68,23 @@ export function resolveRuntime({ resourcesRoot = RESOURCE_ROOT, runtimeRoot = pr
   const browserName = platform === "win32" ? "chrome-headless-shell.exe" : "chrome-headless-shell";
   const browser = String(env.HYPERFRAMES_BROWSER_PATH || path.join(hyperFramesRoot, "chrome", browserName));
   const node = String(env.TRACK_CONTENT_DESKTOP_NODE || process.execPath);
-  const runtimeFfmpeg = path.join(String(runtimeRoot || ""), platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
+  const runtimeFfmpeg = path.join(resolvedRuntimeRoot, platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
   const resourcesFfmpeg = path.join(resourcesRoot, "runtime", platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
   const bundledFfmpeg = existsSync(runtimeFfmpeg) ? runtimeFfmpeg : resourcesFfmpeg;
   const ffmpeg = String(env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || (existsSync(bundledFfmpeg) ? bundledFfmpeg : (platform === "win32" ? "ffmpeg.exe" : "ffmpeg")));
   return { engineRoot, enginePackage, engineEntry, browser, node, ffmpeg };
 }
 
-function resolveProjectPath() {
-  if (process.env.TRACK_CONTENT_DESKTOP_HYPERFRAMES_PROJECT) return path.resolve(process.env.TRACK_CONTENT_DESKTOP_HYPERFRAMES_PROJECT);
-  return DEFAULT_PROJECT;
-}
-
 export function resolveDesktopDataRoot(env = process.env) {
-  const localAppData = String(env.LOCALAPPDATA || "").trim();
-  if (!localAppData) return { path: "", ready: false, reason: "LOCALAPPDATA est absent; la bibliothèque SQLite Desktop est indisponible." };
-  const expected = path.resolve(localAppData, "TrackContent", "Desktop");
-  const configured = String(env.TRACK_CONTENT_DESKTOP_DATA_DIR || "").trim();
-  if (!configured || path.resolve(configured).toLowerCase() !== expected.toLowerCase()) {
-    return { path: expected, ready: false, reason: `Le dossier de données doit être ${expected}.` };
+  let expected;
+  try {
+    expected = path.resolve(desktopDataRoot({ USERPROFILE: env.USERPROFILE }));
+  } catch (error) {
+    return { path: "", ready: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+  const configured = String(env.TRACK_CONTENT_DESKTOP_DATA_DIR || expected).trim();
+  if (!path.isAbsolute(configured) || path.resolve(configured).toLowerCase() !== expected.toLowerCase()) {
+    return { path: expected, ready: false, reason: `Le dossier de données partagé doit être ${expected}.` };
   }
   return { path: expected, ready: true, reason: expected };
 }
@@ -103,11 +116,11 @@ async function safeDirectory(root, target, create = false) {
   return current;
 }
 
-async function createProgressWriter(projectId, quality) {
+async function createProgressWriter(projectId, quality, dataRoot = DATA_ROOT) {
   const runId = String(process.env.TRACK_AGENT_SCRIPT_RUN_ID || "");
   if (!/^agent-run-[0-9a-f-]{36}$/iu.test(runId)) return async () => undefined;
-  const directory = path.join(DATA_ROOT, "agent-progress", "hyperframes");
-  await safeDirectory(DATA_ROOT, directory, true);
+  const directory = path.join(dataRoot, "agent-progress", "hyperframes");
+  await safeDirectory(dataRoot, directory, true);
   const file = path.join(directory, `${createHash("sha256").update(projectId).digest("hex").slice(0, 24)}-${runId}.json`);
   let lastKey = "";
   let chain = Promise.resolve();
@@ -138,14 +151,25 @@ function checkH264(ffmpeg) {
     : { ready: false, encoder: "", detail: "Aucun encodeur H.264 logiciel libopenh264/libx264 n’est disponible." };
 }
 
-export async function preflightHyperFrames({ projectId, quality }) {
+function probeAudioTrack(ffmpeg, filePath) {
+  const result = spawnSync(ffmpeg, ["-hide_banner", "-i", filePath], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
+  return !result.error && /\bAudio:/iu.test(`${result.stdout || ""}\n${result.stderr || ""}`);
+}
+
+export async function preflightHyperFrames({
+  projectId,
+  quality,
+  projectsRoot = path.join(SOURCE_ROOT, "project"),
+  env = process.env,
+  packagedRuntimeRoot = PACKAGED_RUNTIME_ROOT,
+} = {}) {
   const checks = [];
   const blockers = [];
   const add = (id, label, ready, detail) => {
     checks.push({ id, label, ready, detail });
     if (!ready) blockers.push(`${label} — ${detail}`);
   };
-  const data = resolveDesktopDataRoot();
+  const data = resolveDesktopDataRoot(env);
   add("data-root", "Bibliothèque Desktop", data.ready, data.reason);
   if (!data.ready) return { format: "track-content-hyperframes-preflight", schemaVersion: 1, projectId, quality, ready: false, checks, blockers };
 
@@ -154,7 +178,17 @@ export async function preflightHyperFrames({ projectId, quality }) {
   catch (error) { add("project-database", "Base du projet", false, error instanceof Error ? error.message : String(error)); }
   if (!checks.some((check) => check.id === "project-database")) add("project", "Projet natif", Boolean(project), project ? `${project.title} · ${project.projectId}` : `Le projet ${projectId} n’existe pas dans la bibliothèque Desktop.`);
 
-  const compositionRoot = resolveProjectPath();
+  let canonicalProject = null;
+  try {
+    canonicalProject = await resolveCanonicalHyperFramesProject(projectId, { projectsRoot });
+    add("canonical-project", "Identité canonique", Boolean(project) && canonicalProject.title === project.title,
+      project && canonicalProject.title === project.title
+        ? `${canonicalProject.folderId} · ${canonicalProject.title} · ${canonicalProject.projectId}`
+        : project ? `Le titre exact de project/${canonicalProject.folderId}/Info.md diffère de la bibliothèque Desktop.` : "Le projet Desktop est indisponible.");
+  } catch (error) {
+    add("canonical-project", "Identité canonique", false, error instanceof Error ? error.message : String(error));
+  }
+  const compositionRoot = canonicalProject?.compositionRoot || "";
   let compositionReady = false;
   try {
     const root = await realpath(compositionRoot);
@@ -163,9 +197,16 @@ export async function preflightHyperFrames({ projectId, quality }) {
     const gsap = await lstat(path.join(root, "vendor", "gsap.min.js"));
     compositionReady = info.isFile() && !info.isSymbolicLink() && config.isFile() && !config.isSymbolicLink() && gsap.isFile() && !gsap.isSymbolicLink();
   } catch { /* shown as one preflight blocker below */ }
-  add("composition", "Composition locale", compositionReady, compositionReady ? compositionRoot : `Composition index.html, configuration et GSAP vendorisé introuvables : ${compositionRoot}`);
+  add("composition", "Composition du projet actif", compositionReady,
+    compositionReady ? compositionRoot : `Composition du projet introuvable. Prépare index.html, hyperframes.json et vendor/gsap.min.js dans ${compositionRoot || "le dossier canonique production/hyperframes"}.`);
+  let audioTrackPresent = false;
+  try {
+    const html = await readFile(path.join(compositionRoot, "index.html"), "utf8");
+    audioTrackPresent = /<audio\b[^>]*\bsrc\s*=/iu.test(html);
+  } catch { /* the composition check above reports a missing file */ }
 
-  const runtime = resolveRuntime();
+  const resourcesRoot = String(env.TRACK_CONTENT_DESKTOP_RESOURCES_DIR || path.join(SOURCE_ROOT, "native", "track-content-desktop", "resources"));
+  const runtime = resolveRuntime({ resourcesRoot, runtimeRoot: env.TRACK_CONTENT_DESKTOP_RUNTIME_DIR, env, packagedRuntimeRoot });
   let engineInfo = null;
   try { engineInfo = JSON.parse(await readFile(runtime.enginePackage, "utf8")); } catch { /* blocked below */ }
   const engineReady = engineInfo?.version === EXPECTED_HYPERFRAMES_VERSION && await access(runtime.engineEntry).then(() => true, () => false);
@@ -218,7 +259,8 @@ export async function preflightHyperFrames({ projectId, quality }) {
 
   return {
     format: "track-content-hyperframes-preflight", schemaVersion: 1, toolId: "hyperframes", projectId, quality,
-    project: project || null, compositionRoot, resourcesRoot: RESOURCE_ROOT, outputDirectory,
+    project: project || null, projectFolderId: canonicalProject?.folderId || null, compositionRoot, audioTrackPresent,
+    resourcesRoot, dataRoot: data.path, outputDirectory,
     ready: blockers.length === 0, checks, blockers,
   };
 }
@@ -269,11 +311,11 @@ export function runHyperFramesProcess(command, args, cwd, env, { onLine = () => 
   });
 }
 
-export async function cleanupHyperFramesOutputs(outputDirectory, jobId) {
+export async function cleanupHyperFramesOutputs(outputDirectory, jobId, dataRoot = DATA_ROOT) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(jobId)) {
     throw new Error("Identifiant de rendu invalide pour le nettoyage HyperFrames.");
   }
-  const directory = await safeDirectory(DATA_ROOT, outputDirectory);
+  const directory = await safeDirectory(dataRoot, outputDirectory);
   for (const extension of ["webm", "mp4", "json"]) {
     await unlink(path.join(directory, `${jobId}.${extension}`)).catch((error) => { if (error.code !== "ENOENT") throw error; });
   }
@@ -295,7 +337,7 @@ export async function renderHyperFrames({ projectId, quality }) {
   if (!preflight.ready) throw new Error(`Précontrôle HyperFrames bloqué : ${preflight.blockers.join(" ")}`);
   const runtime = resolveRuntime();
   const jobId = randomUUID();
-  const outputDirectory = await safeDirectory(DATA_ROOT, preflight.outputDirectory, true);
+  const outputDirectory = await safeDirectory(preflight.dataRoot, preflight.outputDirectory, true);
   const webmPath = path.join(outputDirectory, `${jobId}.webm`);
   const mp4Path = path.join(outputDirectory, `${jobId}.mp4`);
   const reportPath = path.join(outputDirectory, `${jobId}.json`);
@@ -303,7 +345,7 @@ export async function renderHyperFrames({ projectId, quality }) {
   const workers = Math.max(1, Math.min(3, lease.resources.cpuThreads, Number.parseInt(process.env.HYPERFRAMES_RENDER_WORKERS || "2", 10) || 2));
   const startedAt = new Date().toISOString();
   const startedMs = Date.now();
-  const updateProgress = await createProgressWriter(projectId, quality);
+  const updateProgress = await createProgressWriter(projectId, quality, preflight.dataRoot);
   const env = {
     ...process.env,
     HYPERFRAMES_NO_TELEMETRY: "1",
@@ -327,7 +369,11 @@ export async function renderHyperFrames({ projectId, quality }) {
   await updateProgress("Conversion MP4 locale", 0.9);
   const encoder = checkH264(runtime.ffmpeg).encoder;
   if (!encoder) throw new Error("FFmpeg ne dispose plus d’un encodeur H.264 logiciel après le précontrôle.");
-  await runHyperFramesProcess(runtime.ffmpeg, ["-y", "-i", webmPath, "-threads", "2", "-c:v", encoder, "-pix_fmt", "yuv420p", "-r", "30", "-an", mp4Path], outputDirectory, env);
+  const webmHasAudio = probeAudioTrack(runtime.ffmpeg, webmPath);
+  if (preflight.audioTrackPresent && !webmHasAudio) throw new Error("La composition déclare une narration, mais le rendu HyperFrames ne contient aucune piste audio.");
+  await runHyperFramesProcess(runtime.ffmpeg, ["-y", "-i", webmPath, "-threads", "2", "-map", "0:v:0", "-map", "0:a?", "-c:v", encoder, "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", mp4Path], outputDirectory, env);
+  const mp4HasAudio = probeAudioTrack(runtime.ffmpeg, mp4Path);
+  if (webmHasAudio && !mp4HasAudio) throw new Error("La conversion MP4 a perdu la piste audio présente dans le rendu WebM.");
   await updateProgress("Vérification des fichiers", 0.97);
   const [webmStat, mp4Stat] = await Promise.all([stat(webmPath), stat(mp4Path)]);
   if (!webmStat.isFile() || webmStat.size < 1024 || !mp4Stat.isFile() || mp4Stat.size < 1024) throw new Error("HyperFrames n’a pas produit des fichiers vidéo valides de taille suffisante.");
@@ -335,8 +381,10 @@ export async function renderHyperFrames({ projectId, quality }) {
   const completedAt = new Date().toISOString();
   const report = {
     format: "track-content-hyperframes-render", schemaVersion: 1, toolId: "hyperframes", projectId,
-    projectTitle: preflight.project.title, quality, composition: "hyperframes-lab", compositionRoot: preflight.compositionRoot,
+    projectTitle: preflight.project.title, projectFolderId: preflight.projectFolderId, quality,
+    composition: path.relative(SOURCE_ROOT, preflight.compositionRoot).replaceAll(path.sep, "/"), compositionRoot: preflight.compositionRoot,
     renderEngine: `HyperFrames ${EXPECTED_HYPERFRAMES_VERSION}`, browser: path.basename(runtime.browser), ffmpegEncoder: encoder,
+    audioTrackPresent: mp4HasAudio,
     startedAt, completedAt, durationMs: Date.now() - startedMs,
     outputs: [
       { kind: "video", name: path.basename(mp4Path), mimeType: "video/mp4", storageRef: mp4Path, sizeBytes: mp4Stat.size, sha256: mp4Sha },
@@ -355,7 +403,7 @@ export async function renderHyperFrames({ projectId, quality }) {
   return summary;
   } catch (error) {
     let cleanupError;
-    try { await cleanupHyperFramesOutputs(outputDirectory, jobId); }
+    try { await cleanupHyperFramesOutputs(outputDirectory, jobId, preflight.dataRoot); }
     catch (failure) { cleanupError = failure; }
     const cancelled = error?.code === "ABORT_ERR" && !cleanupError;
     const message = `${error instanceof Error ? error.message : String(error)}${cleanupError ? ` Nettoyage des sorties incomplet : ${cleanupError.message || cleanupError}` : ""}`;

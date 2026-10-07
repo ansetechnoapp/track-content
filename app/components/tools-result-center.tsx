@@ -68,9 +68,14 @@ export default function ToolsResultCenter({ projectId }: { projectId: string }) 
     isFetching,
     isLoading,
     refetch,
-  } = useToolsArtifactsQuery({ projectId });
+  } = useToolsArtifactsQuery({ projectId }, { pollingInterval: 2500, refetchOnFocus: true, refetchOnReconnect: true, skip: !projectId });
   const [copiedId, setCopiedId] = useState("");
-  const visibleArtifacts = useMemo(() => (artifacts || []).slice(0, 8), [artifacts]);
+  const visibleArtifacts = useMemo(() => (artifacts || [])
+    .filter((artifact) => !artifact.review
+      && artifact.metadata.reviewStatus === undefined
+      && artifact.metadata.action !== "voice-audition"
+      && artifact.metadata.action !== "voice-review-decision")
+    .slice(0, 8), [artifacts]);
 
   async function copyPrompt(artifact: ToolArtifact) {
     if (!artifact.prompt) return;
@@ -131,8 +136,8 @@ export default function ToolsResultCenter({ projectId }: { projectId: string }) 
       ) : (
         artifacts !== undefined ? (
           <div className="tools-result-empty" role="status">
-            <strong>Aucun résultat enregistré</strong>
-            <span>Chaque outil peut être utilisé seul. Ses résultats apparaîtront ici après la première opération.</span>
+            <strong>{artifacts.length ? "Les résultats en attente sont dans l’espace de validation" : "Aucun résultat enregistré"}</strong>
+            <span>{artifacts.length ? "Ouvrez « À écouter et valider » pour écouter les propositions de l’agent et enregistrer votre décision." : "Chaque outil peut être utilisé seul. Ses résultats apparaîtront ici après la première opération."}</span>
           </div>
         ) : isError ? null : (
           <div className="tools-result-empty" role="status">

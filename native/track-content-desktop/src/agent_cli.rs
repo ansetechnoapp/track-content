@@ -397,7 +397,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, action, ..]
             if command == "dossiers" && action == "import-apply" =>
         {
-            Err("Import refusé : utilise dossiers import-apply <project-root> <source-fingerprint> --confirm après avoir vérifié l’aperçu.".to_owned())
+            Err("Import documentaire désactivé : Desktop lit directement le registre canonique project/ et refuse d’en créer une copie.".to_owned())
         }
         [command, action, project_id] if command == "dossiers" && action == "preview-create" => {
             preview_native_dossier_create(project_id)
@@ -428,6 +428,14 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, action, project_id, run_id] if command == "scripts" && action == "cancel" => {
             cancel_agent_script_run(project_id, run_id)
         }
+        [command, source_path, fingerprint, confirmation]
+            if command == "import-d1-apply" && confirmation == "--confirm" =>
+        {
+            apply_d1_import(source_path, fingerprint)
+        }
+        [command, ..] if command == "import-d1-apply" => Err(
+            "Import D1 refusé : utilise import-d1-preview <readonly-sqlite-file>, puis import-d1-apply <readonly-sqlite-file> <source-fingerprint> --confirm après avoir vérifié l’aperçu.".to_owned(),
+        ),
         [command, source_path] if command == "import-d1-preview" => preview_d1_import(source_path),
         [command] if command == "stickman" => print_stickman_catalog(),
         [command, action] if command == "hyperframes" && action == "resources" => {
@@ -1764,7 +1772,11 @@ fn list_native_projects(offset: usize, limit: usize) -> Result<(), String> {
         .map(|project| project.project_id)
         .collect::<std::collections::HashSet<_>>();
     let mut projects = read_canonical_registry(&database)?;
-    if synchronization["verified"] == false { for project in &mut projects { project.link_status = "unverified".to_owned(); } }
+    if synchronization["verified"] == false {
+        for project in &mut projects {
+            project.link_status = "unverified".to_owned();
+        }
+    }
     projects.sort_by(|left, right| left.folder_id.cmp(&right.folder_id));
     let total = projects.len();
     let page = projects.iter().skip(offset).take(limit).collect::<Vec<_>>();
@@ -1795,7 +1807,9 @@ fn show_native_project(project_id: &str) -> Result<(), String> {
                 "Le projectId {project_id} n’existe pas dans le registre canonique synchronisé."
             )
         })?;
-    if synchronization["verified"] == false { project.link_status = "unverified".to_owned(); }
+    if synchronization["verified"] == false {
+        project.link_status = "unverified".to_owned();
+    }
     let business_project = database
         .list_projects()?
         .into_iter()
@@ -1843,7 +1857,11 @@ fn print_agent_context(project_id: Option<&String>) -> Result<(), String> {
         .map(|project| project.project_id)
         .collect::<std::collections::HashSet<_>>();
     let mut projects = read_canonical_registry(&database)?;
-    if synchronization["verified"] == false { for project in &mut projects { project.link_status = "unverified".to_owned(); } }
+    if synchronization["verified"] == false {
+        for project in &mut projects {
+            project.link_status = "unverified".to_owned();
+        }
+    }
     projects.sort_by(|left, right| left.folder_id.cmp(&right.folder_id));
     let modules = crate::tool_catalog::MODULES
         .iter()
@@ -1968,8 +1986,12 @@ fn read_canonical_registry(database: &Database) -> Result<Vec<ProjectRegistryPro
 
 fn registry_read_synchronization() -> Value {
     match run_project_registry_sync() {
-        Ok(_) => json!({"verified": true, "error": null, "data_dir": crate::desktop_data::root().ok()}),
-        Err(error) => json!({"verified": false, "error": error, "data_dir": crate::desktop_data::root().ok()}),
+        Ok(_) => {
+            json!({"verified": true, "error": null, "data_dir": crate::desktop_data::root().ok()})
+        }
+        Err(error) => {
+            json!({"verified": false, "error": error, "data_dir": crate::desktop_data::root().ok()})
+        }
     }
 }
 
@@ -3386,6 +3408,21 @@ fn preview_d1_import(source_path: &str) -> Result<(), String> {
     print_json(&preview)
 }
 
+fn apply_d1_import(source_path: &str, expected_fingerprint: &str) -> Result<(), String> {
+    if expected_fingerprint.len() != 64
+        || !expected_fingerprint
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(
+            "Empreinte D1 invalide : indique les 64 caractères hexadécimaux retournés par import-d1-preview.".to_owned(),
+        );
+    }
+    let mut database = Database::open()?;
+    let report = database.apply_d1_import(Path::new(source_path), expected_fingerprint)?;
+    print_json(&report)
+}
+
 fn preview_browser_import(source_path: &str) -> Result<(), String> {
     let database = Database::open()?;
     let preview = database.preview_browser_import(Path::new(source_path))?;
@@ -3445,8 +3482,6 @@ fn print_help() {
          artifacts export <project-id> <artifact-id> <absolute-destination>\n\
          dossiers list\n\
          dossiers show <folder-id>\n\
-         dossiers import-preview <project-root>\n\
-         dossiers import-apply <project-root> <source-fingerprint> --confirm\n\
          dossiers preview-create <project-id>\n\
          scripts list\n\
          scripts history <project-id>\n\
@@ -3456,10 +3491,11 @@ fn print_help() {
          scripts cancel <project-id> <run-id>\n\
          task-claim release <run-id> <task-id> <agent-id>\n\
          import-d1-preview <readonly-sqlite-file>\n\
+         import-d1-apply <readonly-sqlite-file> <source-fingerprint> --confirm\n\
          stickman\n\
          stickman export bundle|manifest|mp4\n\
          stickman export pose <1-9>\n\
-         d1-preview <source.sqlite>  (read-only; confirm imports in the desktop GUI)\n\
+         d1-preview <source.sqlite>  (legacy alias for read-only D1 preview)\n\
          browser-export-preview <export.json>  (read-only; confirm imports in the desktop GUI)\n\
          recipes\n\
          validate <request.json>\n\
@@ -3482,8 +3518,8 @@ fn print_help() {
          Quiz-video requests use schema_version: 1, project_id, country_id, template_id, title, hook, question, three options, correct_index, explanation, duration_seconds.\n\
          Media requests use schema_version: 1, project_id, expected_revision, and a complete media array; save appends an immutable project revision.\n\
          Generic CLI script execution is limited to read-only entries. Captures preflight is read-only; render and other writing runs need confirmation in the Desktop GUI.\n\
-         Dossier reads are available to agents; saving users.md remains a GUI action with conflict detection. Dossier imports require a fingerprinted preview followed by import-apply --confirm; importing dossier documents does not create SQLite project identities.\n\
+         Dossier reads are available to agents directly from canonical project/; saving users.md remains a GUI action with conflict detection. Documentary imports into the canonical store are disabled; do not create a second copy.\n\
          `tools` lists the complete native migration inventory; catalogued modules are not implicitly executable.\n\
-         `import-d1-preview` only reads the source and emits a fingerprinted review report; import confirmation is done in the GUI."
+         `import-d1-preview` reads the D1 source only. `import-d1-apply` requires its exact 64-character preview fingerprint and `--confirm`; it rechecks the fingerprint, uses the transactional/idempotent importer and keeps the source read-only."
     );
 }

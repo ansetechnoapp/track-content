@@ -6378,6 +6378,34 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
   letter-spacing: .13em;
 }
 .tools-dashboard-panel-heading h2 { margin: 5px 0 0; color: #252438; font-size: 18px; letter-spacing: -.035em; }
+.tools-review-center { grid-column: 1 / -1; border-color: #d8ccef; background: linear-gradient(145deg, rgba(255, 255, 255, .96), rgba(248, 245, 255, .94)); }
+.tools-review-instructions { max-width: 900px; margin: 11px 0 0; color: #706b82; font-size: 11px; line-height: 1.5; }
+.tools-review-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(245px, 1fr)); gap: 10px; margin-top: 13px; }
+.tools-review-choice { min-width: 0; border: 1px solid #e0d9ef; border-radius: 11px; padding: 12px; background: #fff; }
+.tools-review-choice.is-approved { border-color: #aed6b8; background: #f4fbf5; }
+.tools-review-choice.is-rejected { opacity: .82; }
+.tools-review-choice-heading { display: flex; gap: 8px; justify-content: space-between; align-items: flex-start; }
+.tools-review-choice-heading span,.tools-review-choice-heading strong { display: block; }
+.tools-review-choice-heading span { color: #887ca9; font-size: 9px; font-weight: 900; letter-spacing: .07em; text-transform: uppercase; }
+.tools-review-choice-heading strong { margin-top: 3px; color: #302b49; font-size: 13px; }
+.tools-review-choice-heading time { color: #8b879b; font-size: 9px; }
+.tools-review-samples { display: grid; gap: 9px; margin-top: 11px; }
+.tools-review-sample { min-width: 0; border-radius: 8px; padding: 8px; background: #f5f3fa; }
+.tools-review-sample > strong { display: block; margin-bottom: 5px; color: #514d64; font-size: 10px; }
+.tools-review-sample audio { display: block; width: 100%; height: 36px; }
+.tools-review-sample a { display: inline-block; margin: 6px 10px 0 0; color: #6849c7; font-size: 10px; font-weight: 800; text-decoration: none; }
+.tools-review-sample a:hover { text-decoration: underline; }
+.tools-review-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 11px; }
+.tools-review-actions button { min-height: 32px; border: 1px solid #ded9eb; border-radius: 7px; padding: 7px 10px; background: #fff; color: #57536b; font: inherit; font-size: 10px; font-weight: 800; cursor: pointer; }
+.tools-review-actions .tools-review-approve { border-color: #6d4fd2; background: #6d4fd2; color: #fff; }
+.tools-review-actions button:disabled { cursor: wait; opacity: .55; }
+.tools-review-actions button:focus-visible { outline: 3px solid rgba(109, 79, 210, .22); outline-offset: 2px; }
+.tools-review-empty { display: grid; gap: 4px; margin-top: 13px; border: 1px dashed #d2cae4; border-radius: 10px; padding: 13px; color: #777286; }
+.tools-review-empty strong { color: #4a465d; font-size: 12px; }
+.tools-review-empty span { font-size: 10px; line-height: 1.45; }
+.tools-review-error { margin: 10px 0 0; color: #933f50; font-size: 10px; line-height: 1.45; }
+.tools-review-history { margin-top: 13px; border-top: 1px solid #e7e2ef; padding-top: 10px; color: #6d4fd2; font-size: 10px; font-weight: 800; }
+.tools-review-history summary { cursor: pointer; }
 .tools-dashboard-quiet-button {
   border: 1px solid #dfdce9;
   border-radius: 8px;
@@ -6492,6 +6520,20 @@ h1 { max-width: 690px; margin-bottom: 17px; font-size: clamp(42px, 4.8vw, 68px);
 .studio-shell[data-studio-theme="dark"] .tools-dashboard-secondary-action { border-color: #42533d; background: #1e2a24; color: #eef4ec; }
 .studio-shell[data-studio-theme="dark"] .tools-dashboard-secondary-action > span:first-child { background: #354b2b; color: #c7e69c; }
 .studio-shell[data-studio-theme="dark"] .tools-dashboard-panel { border-color: #353b53; background: rgba(26, 31, 47, .92); }
+.studio-shell[data-studio-theme="dark"] .tools-review-center { border-color: #4d436b; background: linear-gradient(145deg, rgba(26, 31, 47, .98), rgba(41, 33, 59, .96)); }
+.studio-shell[data-studio-theme="dark"] .tools-review-instructions { color: #b4b8c8; }
+.studio-shell[data-studio-theme="dark"] .tools-review-choice { border-color: #424962; background: #20263a; }
+.studio-shell[data-studio-theme="dark"] .tools-review-choice.is-approved { border-color: #406348; background: #1d3026; }
+.studio-shell[data-studio-theme="dark"] .tools-review-choice-heading strong,
+.studio-shell[data-studio-theme="dark"] .tools-review-empty strong { color: #edf0f8; }
+.studio-shell[data-studio-theme="dark"] .tools-review-choice-heading time { color: #a7afc1; }
+.studio-shell[data-studio-theme="dark"] .tools-review-sample { background: #171c2c; }
+.studio-shell[data-studio-theme="dark"] .tools-review-sample > strong { color: #c5c9d8; }
+.studio-shell[data-studio-theme="dark"] .tools-review-sample a { color: #c2b0ff; }
+.studio-shell[data-studio-theme="dark"] .tools-review-actions button { border-color: #424962; background: #20263a; color: #d0d3df; }
+.studio-shell[data-studio-theme="dark"] .tools-review-actions .tools-review-approve { border-color: #7d65d3; background: #6d4fd2; color: #fff; }
+.studio-shell[data-studio-theme="dark"] .tools-review-empty { border-color: #424962; color: #a7afc1; }
+.studio-shell[data-studio-theme="dark"] .tools-review-history { border-color: #353b53; }
 .studio-shell[data-studio-theme="dark"] .tools-dashboard-panel-heading h2,
 .studio-shell[data-studio-theme="dark"] .tools-dashboard-group-heading h2,
 .studio-shell[data-studio-theme="dark"] .tools-dashboard-card h3 { color: #f0f1fa; }

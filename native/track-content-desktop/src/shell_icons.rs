@@ -11,6 +11,9 @@ pub enum Icon {
     Sites,
     Settings,
     Context,
+    RightPanel,
+    FocusPanel,
+    RestorePanel,
     Terminal,
     Navigation,
     ChevronUp,
@@ -201,6 +204,54 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             );
             painter.circle_filled(point(rect, 0.5, 0.34), rect.width() * 0.045, color);
             line(painter, rect, &[(0.5, 0.48), (0.5, 0.72)], stroke);
+        }
+        Icon::RightPanel => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.10, 0.16), point(rect, 0.90, 0.84)),
+                stroke,
+            );
+            line(painter, rect, &[(0.64, 0.17), (0.64, 0.83)], stroke);
+            line(painter, rect, &[(0.73, 0.36), (0.82, 0.36)], stroke);
+            line(painter, rect, &[(0.73, 0.50), (0.82, 0.50)], stroke);
+            line(painter, rect, &[(0.73, 0.64), (0.82, 0.64)], stroke);
+        }
+        Icon::FocusPanel => {
+            line(
+                painter,
+                rect,
+                &[(0.40, 0.16), (0.16, 0.16), (0.16, 0.40)],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.60, 0.16), (0.84, 0.16), (0.84, 0.40)],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.16, 0.60), (0.16, 0.84), (0.40, 0.84)],
+                stroke,
+            );
+            line(
+                painter,
+                rect,
+                &[(0.84, 0.60), (0.84, 0.84), (0.60, 0.84)],
+                stroke,
+            );
+        }
+        Icon::RestorePanel => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.10, 0.16), point(rect, 0.90, 0.84)),
+                stroke,
+            );
+            line(painter, rect, &[(0.62, 0.17), (0.62, 0.83)], stroke);
+            line(painter, rect, &[(0.70, 0.36), (0.84, 0.36)], stroke);
+            line(painter, rect, &[(0.70, 0.50), (0.84, 0.50)], stroke);
+            line(painter, rect, &[(0.70, 0.64), (0.84, 0.64)], stroke);
         }
         Icon::Terminal => {
             outline_rect(

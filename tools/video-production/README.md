@@ -278,18 +278,34 @@ La génération passe par le module Voix de l’application Desktop : il prépar
 
 ## Préparer des auditions avec les voix de `/tools?tool=voice`
 
-`voice:audition` appelle le même moteur TTS que le parcours Voix pour les choix français Rémy, Vivienne et Henri. Il prend un manifeste propre au projet contenant autant d’extraits que nécessaire, génère les combinaisons voix/profil de façon séquentielle, copie chaque MP3 sous `public/production/` et enregistre un artefact audio par extrait dans le centre de résultats `/tools`. Chaque artefact conserve le texte d’audition comme prompt copiable. L’audition tolère des timecodes mot par mot incomplets, les signale dans ses métadonnées et ne fournit pas de sous-titres synchronisés; ces MP3 ne sont pas prêts à être insérés dans la timeline. Le parcours TTS normal garde son contrôle strict. Le script refuse un extrait de plus de 20 000 caractères et vérifie le lien entre le dossier, le projet Studio actif et l’artefact; il ne crée pas de narration complète ni n’écrit dans CapCut.
+`voice:audition` appelle le même moteur TTS que le parcours Voix pour les choix français Rémy, Vivienne et Henri. Il prend un manifeste propre au projet contenant autant d’extraits que nécessaire, génère les combinaisons voix/profil de façon séquentielle, copie chaque MP3 sous `public/production/` et enregistre un artefact audio par extrait dans le registre `/tools`. Chaque artefact conserve le texte d’audition comme prompt copiable. L’audition tolère des timecodes mot par mot incomplets, les signale dans ses métadonnées et ne fournit pas de sous-titres synchronisés; ces MP3 ne sont pas prêts à être insérés dans la timeline. Le parcours TTS normal garde son contrôle strict. Le script refuse un extrait de plus de 20 000 caractères et vérifie le lien entre le dossier, le projet Studio actif et l’artefact; il ne crée pas de narration complète ni n’écrit dans CapCut.
+
+Les résultats à choisir portent `review.status: pending` et apparaissent dans le panneau dédié **À écouter et valider** du tableau `/tools`, qui indique explicitement **L’agent attend votre choix**. Les lecteurs sont regroupés par voix; valider une voix approuve ses extraits et écarte les autres voix du batch. L’enregistrement passe par l’API locale et le même propriétaire `owner_key` que la session Desktop. Le tableau interroge ce registre toutes les 2,5 secondes, afin qu’un résultat envoyé par CLI apparaisse sans fermer Desktop. Les scripts CLI exécutés pendant une session reconnue partagent aussi le journal `agent-script-runs` du profil Desktop; leurs statuts et sorties sont visibles dans **Opérations**, mises à jour toutes les 2,5 secondes. Sans session vérifiée, le run reste dans l’historique du terminal et ne sera pas visible dans l’application. Après la décision, la CLI peut la relire avec `pnpm run voice:review-status -- --project-id <projectId> --input projectId=<projectId> --input batchId=<batchId>`; `--project-id` désigne le dossier du run et `--input projectId=...` apporte l’entrée obligatoire au script. L’agent ne poursuit que si le rapport renvoie `status: approved` et `continue_allowed: true`.
 
 Exemple PowerShell pour le dossier `00000006` :
 
 ```powershell
-$env:TRACK_AGENT_SCRIPT_OWNER = "local-dev-user"
 pnpm run voice:audition -- --project-id projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d `
   --input manifestPath=project\00000006\production\voice-audition-manifest.json `
   --input voices=all --input profile=natural
 ```
 
 Dans le gestionnaire de scripts ouvert depuis `/tools`, le contexte de compte et de projet est transmis automatiquement; ne pas renseigner `TRACK_AGENT_SCRIPT_OWNER` dans ce parcours. Utiliser deux extraits courts représentatifs, dont un passage chiffré. Une narration complète attend toujours l’écoute et la validation explicite de l’utilisateur.
+
+Après l’approbation d’une voix `/tools`, l’agent lance `audio.voice-narration` avec le texte confirmé sous `project/<id>/production/narration-v1.txt` et le `batchId` approuvé. Le script vérifie que la décision désigne exactement les artefacts vocaux, reprend la voix, le profil, la langue et les réglages, contrôle la session locale, le moteur Edge TTS, l’audit du texte et le MP3, puis publie le MP3 dans **Outils web → Vue d’ensemble → À écouter et valider** avec `pending`. Cette lecture complète sert à valider l’audio; les repères WordBoundary provisoires peuvent être partiels et, dans ce cas, le panneau le signale et ne propose pas le SRT au téléchargement. L’utilisateur écoute et approuve la narration complète depuis ce panneau; l’agent relit ensuite la décision par `audio.voice-narration-review-status` avant de préparer des timecodes complets, de minuter les légendes ou d’ajouter des pistes CapCut. Ce parcours `/tools` consomme les deux validations déjà définies (choix de voix, puis audio complet) et ne demande pas une répétition de la première dans le module natif. Le flux `audio.tts-generate` reste une voie distincte lorsqu’une génération est préparée depuis le module Voix natif.
+
+```powershell
+pnpm run voice:narration -- --project-id <projectId> `
+  --input narrationPath=project\00000002\production\narration-v1.txt `
+  --input auditionBatchId=<batchId-approuvé>
+```
+
+Le résultat renvoie son `request_id`. Pour relire la validation ultérieurement :
+
+```powershell
+pnpm run voice:narration-status -- --project-id <projectId> `
+  --input projectId=<projectId> --input requestId=<request_id>
+```
 
 ## Incruster des illustrations animées par-dessus une vidéo (overlay)
 

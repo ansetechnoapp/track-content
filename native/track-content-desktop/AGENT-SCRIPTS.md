@@ -65,22 +65,27 @@ La projection n’importe ni révisions, plans, historiques ou artefacts métier
 ```powershell
 track-content-desktop.exe dossiers list
 track-content-desktop.exe dossiers show <folder-id>
-track-content-desktop.exe dossiers import-preview <project-root>
-track-content-desktop.exe dossiers import-apply <project-root> <source-fingerprint> --confirm
 track-content-desktop.exe dossiers preview-create <project-id>
 ```
 
 La création d’identité Desktop autonome est suspendue. Dans **Projets**, le bouton **Créer un projet** ouvre le même assistant `/tools` dans la WebView de cette fenêtre; l’assistant affiche l’audit partagé et refuse la mutation tant que le coordinateur commun n’est pas prêt.
 
-L’import CLI reprend le même `DossierStore` que Desktop. `import-preview` est en lecture seule et renvoie le SHA-256 de la source, les comptes de projets/fichiers/productions/historiques, la taille et les divergences. Son périmètre est global : `project/` et ses productions, `memory/index.md`, `work/tools-artifacts/` et `work/agent-script-runs/`; il n’existe pas de filtre par projet. L’aperçu fournit `apply_args` comme tableau d’arguments JSON à reprendre sans les reconstruire dans un shell. `import-apply` exige exactement cette empreinte et `--confirm`, recalcule l’empreinte avant d’écrire, préserve la source et enregistre le reçu idempotent. Un changement depuis l’aperçu bloque l’application et demande de relancer l’aperçu.
+`DossierStore` lit le registre canonique `project/` directement : `dossiers list` et `dossiers show` ne créent pas de copie. L’import documentaire séparé n’est pas disponible pour cette source canonique; sa tentative d’application est refusée par le code. Ne pas utiliser un aperçu d’import comme étape après l’import métier D1.
 
-Cet import alimente le cache documentaire Dossiers et les artefacts/opérations Desktop; il ne crée pas les identités de projets dans SQLite et ne synchronise pas D1. Les productions exigent donc que leurs projets SQLite existent déjà avec le `projectId`, le titre exact et le `draftId` vérifiés; toute incohérence bloque le précontrôle. Utiliser l’import D1 et résoudre les divergences du registre par leur flux prévu avant de relancer l’aperçu.
+`preview-create` est en lecture seule. Il vérifie le titre exact et la liaison `projectId` / `draftId`, calcule le prochain identifiant depuis le compteur de l’Index canonique et les dossiers déjà présents, puis renvoie un aperçu JSON versionné. La création elle-même reste une décision GUI : le bouton confirme l’écriture locale de `Info.md`, `plan.md`, `Prompts.md`, `users.md` et de l’Index Desktop. L’application journalise cette approbation dans SQLite. Cette action complète un dossier pour un projet Desktop déjà importé; elle ne crée aucun nouveau projet Studio ni brouillon CapCut et ne modifie pas l’Index source.
 
-`preview-create` est en lecture seule. Il vérifie le titre exact et la liaison `projectId` / `draftId`, calcule le prochain identifiant depuis le compteur de l’Index importé et les dossiers déjà présents, puis renvoie un aperçu JSON versionné. La création elle-même reste une décision GUI : le bouton confirme l’écriture locale de `Info.md`, `plan.md`, `Prompts.md`, `users.md` et de l’Index Desktop. L’application journalise cette approbation dans SQLite. Cette action complète un dossier pour un projet Desktop déjà importé; elle ne crée aucun nouveau projet Studio ni brouillon CapCut et ne modifie pas l’Index source.
-
-Depuis la décision du 4 octobre 2026, lancer `pnpm run project:registry-audit` avant et après tout travail projet. Le résultat compare le registre source, Studio/D1, SQLite Desktop, la racine canonique Desktop et CapCut; une API ou un cache indisponible signifie « non vérifié ». L’import D1 et l’import documentaire restent des opérations distinctes. La nouvelle projection maintient la liste d’identités Desktop à jour sans importer les données métier.
+Depuis la décision du 4 octobre 2026, lancer `pnpm run project:registry-audit` avant et après tout travail projet. Le résultat compare le registre source, Studio/D1, SQLite Desktop, la racine canonique Desktop et CapCut; une API ou un cache indisponible signifie « non vérifié ». L’import D1 écrit les données métier dans Desktop; les documents de production sont lus depuis `project/` et ne nécessitent pas d’import séparé. La projection maintient la liste d’identités Desktop à jour.
 
 Les anciennes commandes `project-preview` et `project-create` sont encore reconnues uniquement pour renvoyer un refus explicite; elles ne sont plus publiées dans le catalogue ni utilisables pour écrire une identité autonome. `preview-create` reste une action différente : elle prépare seulement le dossier d’un projet Desktop déjà importé, lié et vérifié. L’audit partagé est read-only; il ne synchronise rien à lui seul. La projection d’identités est exécutée par `project.registry-sync`, distinctement des imports D1 et des dossiers.
+
+## Import métier D1
+
+```powershell
+track-content-desktop.exe import-d1-preview <readonly-sqlite-file>
+track-content-desktop.exe import-d1-apply <readonly-sqlite-file> <source-fingerprint> --confirm
+```
+
+L’aperçu est en lecture seule et décrit l’import global des identités, révisions métier, checkpoints d’historique et liaisons de la base D1 source vers la base Desktop du profil courant. Reprendre exactement `source_fingerprint` depuis le JSON d’aperçu. `--confirm` est requis; avant toute écriture, l’import relit la source en lecture seule et vérifie que son empreinte n’a pas changé. Une différence impose un nouvel aperçu. L’application est transactionnelle, conserve les conflits selon les règles du domaine, enregistre un reçu idempotent et renvoie un rapport JSON. Aucun fichier de `project/` ni projet CapCut n’est modifié. Les documents de production restent accessibles depuis le registre canonique; les imports d’archives navigateur restent distincts.
 
 ## Edge TTS
 

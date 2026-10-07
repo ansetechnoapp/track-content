@@ -28,7 +28,6 @@ async function proxy(request: Request, owner: string) {
     throw new ProductionError("Le registre local des résultats est indisponible. Relance le projet avec pnpm run dev.", 503);
   }
 }
-
 export async function GET(request: Request) {
   try {
     const user = await requireRequestUser();

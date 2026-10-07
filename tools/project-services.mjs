@@ -11,7 +11,7 @@ const LOCK = path.join(ROOT, "work", "project-services-start.lock");
 async function ready() {
   try {
     const [session, health, dossiers] = await Promise.all([
-      fetch("http://127.0.0.1:3100/api/desktop/session", { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
+      fetch(`http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`, { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
       fetch("http://127.0.0.1:8789/health", { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
       fetch("http://127.0.0.1:8790/health", { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
     ]);

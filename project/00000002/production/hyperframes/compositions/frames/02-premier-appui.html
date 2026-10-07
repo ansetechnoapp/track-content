@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+  <head><meta charset="UTF-8" /><title>Le premier appui</title></head>
+  <body>
+    <template>
+      <style>
+        #s2-root { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; color: #f0ebdd; }
+        #s2-art { width: 100%; height: 100%; overflow: visible; }
+        #s2-shoe-body { fill: #20382a; stroke: #f0ebdd; stroke-width: 8; stroke-linejoin: round; }
+        #s2-sole { fill: none; stroke: #d7f36a; stroke-width: 12; stroke-linecap: round; }
+        .s2-lace { fill: none; stroke: #d7f36a; stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; }
+        .s2-route { fill: none; stroke: #9aac95; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+        .s2-step { fill: none; stroke: #d7f36a; stroke-width: 6; opacity: .5; }
+      </style>
+      <div id="s2-root" data-composition-id="scene-02-first-step" data-width="1080" data-height="1920" data-duration="8.315">
+        <svg id="s2-art" viewBox="0 0 1080 1920" aria-hidden="true">
+          <g id="s2-scene-content">
+            <g id="s2-route-group">
+              <path id="s2-route" class="s2-route" d="M175 1180 C300 1162 357 1078 450 1062 S624 1092 700 1027 S819 956 911 963" />
+              <circle id="s2-route-dot" cx="175" cy="1180" r="15" fill="#d7f36a" />
+              <ellipse id="s2-step-1" class="s2-step" cx="463" cy="1061" rx="36" ry="19" />
+              <ellipse id="s2-step-2" class="s2-step" cx="699" cy="1027" rx="36" ry="19" />
+              <ellipse id="s2-step-3" class="s2-step" cx="910" cy="963" rx="36" ry="19" />
+            </g>
+            <g id="s2-shoe">
+              <path id="s2-shoe-body" d="M250 902 C271 865 307 839 350 820 L445 762 C473 745 503 751 526 772 L632 847 C689 886 748 914 813 922 L850 930 Q878 943 872 973 L861 1007 L332 1007 Q287 1006 264 980 Q242 954 250 902Z" />
+              <path id="s2-sole" d="M267 963 Q354 990 452 985 L858 985" />
+              <path id="s2-lace-1" class="s2-lace" d="M445 813 L558 858" />
+              <path id="s2-lace-2" class="s2-lace" d="M468 792 L581 837" />
+              <path id="s2-lace-3" class="s2-lace" d="M491 778 L604 823" />
+              <path id="s2-lace-4" class="s2-lace" d="M509 769 L621 814" />
+              <circle cx="443" cy="812" r="9" fill="#d7f36a" />
+              <circle cx="625" cy="814" r="9" fill="#d7f36a" />
+            </g>
+            <path d="M284 1080 H796" fill="none" stroke="#9aac95" stroke-width="2" stroke-dasharray="3 18" opacity=".5" />
+          </g>
+        </svg>
+      </div>
+      <script>
+        (() => {
+          const pathIds = ["s2-route", "s2-sole", "s2-lace-1", "s2-lace-2", "s2-lace-3", "s2-lace-4"];
+          for (const id of pathIds) {
+            const path = document.getElementById(id);
+            const length = path.getTotalLength();
+            path.style.strokeDasharray = `${length}`;
+            path.style.strokeDashoffset = `${length}`;
+          }
+          const tl = gsap.timeline({ paused: true });
+          tl.fromTo("#s2-scene-content", { opacity: 0, scale: 0.97 }, { opacity: 1, scale: 1, duration: 0.36, ease: "power2.out", transformOrigin: "540px 920px" }, 0);
+          tl.fromTo("#s2-shoe", { x: -92, rotation: -4, opacity: 0 }, { x: 0, rotation: 0, opacity: 1, duration: 0.55, ease: "power3.out" }, 0.34);
+          tl.to("#s2-sole", { strokeDashoffset: 0, duration: 0.58, ease: "power2.out" }, 1.85);
+          tl.to("#s2-lace-1", { strokeDashoffset: 0, duration: 0.28, ease: "power2.out" }, 3.7);
+          tl.to("#s2-lace-2", { strokeDashoffset: 0, duration: 0.28, ease: "power2.out" }, 3.83);
+          tl.to("#s2-lace-3", { strokeDashoffset: 0, duration: 0.28, ease: "power2.out" }, 3.96);
+          tl.to("#s2-lace-4", { strokeDashoffset: 0, duration: 0.28, ease: "power2.out" }, 4.09);
+          tl.to("#s2-route", { strokeDashoffset: 0, duration: 1.05, ease: "power2.out" }, 5.02);
+          tl.to("#s2-route-dot", { x: 250, y: -118, duration: 0.48, ease: "power2.out" }, 6.14);
+          tl.to("#s2-route-dot", { x: 236, y: -35, duration: 0.45, ease: "sine.inOut" }, 6.62);
+          tl.fromTo("#s2-step-1", { opacity: 0.12, scale: 0.45 }, { opacity: 0.9, scale: 1, duration: 0.32, ease: "back.out(1.8)", transformOrigin: "center" }, 6.12);
+          tl.fromTo("#s2-step-2", { opacity: 0.12, scale: 0.45 }, { opacity: 0.9, scale: 1, duration: 0.32, ease: "back.out(1.8)", transformOrigin: "center" }, 6.48);
+          tl.fromTo("#s2-step-3", { opacity: 0.12, scale: 0.45 }, { opacity: 0.9, scale: 1, duration: 0.32, ease: "back.out(1.8)", transformOrigin: "center" }, 6.84);
+          tl.to("#s2-scene-content", { opacity: 0, duration: 0.18, ease: "power1.in" }, 8.12);
+          window.__timelines["scene-02-first-step"] = tl;
+        })();
+      </script>
+    </template>
+  </body>
+</html>

@@ -624,14 +624,16 @@ pub const MODULES: &[ToolModule] = &[
         "app/components/hyperframes-workspace.tsx",
         true,
         [
-            "Composition HyperFrames locale fournie avec Desktop",
+            "Composition locale du dossier canonique project/<id>/production/hyperframes",
             "Projet natif actif",
             "Qualité preview ou final",
-            "Sortie MP4/WebM et rapport téléchargeables"
+            "Sortie MP4/WebM avec audio déclaré et rapport vérifiés dans Desktop"
         ],
         [
             "projectId existe dans SQLite Desktop",
-            "Composition, HyperFrames 0.8.41 et Chrome Headless Shell livrés",
+            "Identité et titre exacts correspondent à project/<id>/Info.md",
+            "index.html, hyperframes.json et vendor/gsap.min.js existent dans le dossier production du projet",
+            "HyperFrames 0.8.41 et Chrome Headless Shell livrés",
             "FFmpeg et encodeur logiciel H.264 présents",
             "Espace Desktop et bail heavy-render suffisants",
             "Aucun téléchargement de dépendance au lancement"
@@ -641,8 +643,8 @@ pub const MODULES: &[ToolModule] = &[
             "Précontrôler sans rendre",
             "Démarrer le rendu après confirmation Desktop",
             "Suivre l’exécution et son annulation",
-            "Lire la vidéo de référence et récupérer les MP4/WebM/VTT originaux",
-            "Prévisualiser les MP4/WebM dans le lecteur partagé Desktop",
+            "Lire la démo de référence indépendante du projet",
+            "Prévisualiser les MP4/WebM du projet actif dans le lecteur partagé Desktop",
             "Consulter et copier les rapports avec contrôle SHA-256",
             "Enregistrer une copie vérifiée des fichiers"
         ],
@@ -736,29 +738,30 @@ pub const MODULES: &[ToolModule] = &[
         "dossiers",
         "Dossiers et prompts",
         "Projets",
-        "Créer un projet par le coordinateur canonique, consulter ses documents ou importer les dossiers source après aperçu.",
+        "Créer un projet par le coordinateur canonique et consulter directement les documents de project/ sans en créer une copie.",
         "/tools?tool=dossiers",
         "app/components/project-dossier-panel.tsx",
         false,
         [
             "Projet Desktop actif, projectId et draftId liés",
             "Titre du projet et titre CapCut exacts",
-            "Chemin source project/ et reçu d’import",
+            "Registre canonique project/ consulté en place",
             "Document Info.md/plan.md/Prompts.md/users.md",
             "Éditeur du contenu users.md",
-            "Groupement identifiant/par type"
+            "Groupement identifiant/par type",
+            "Base locale D1 en lecture seule et empreinte retournée par l’aperçu"
         ],
         [
-            "Index source importé avec compteur immuable",
-            "Aperçu d’import à empreinte stable",
+            "Index source canonique avec compteur immuable",
+            "Empreinte D1 identique à l’aperçu avant application CLI",
             "Titre CapCut exactement égal au titre du projet",
             "projectId et draftId non déjà attribués à un autre dossier",
-            "Conflits copiés comme révisions sans remplacer la version active"
+            "Conflits de projet conservés sans remplacer la version active"
         ],
         [
             "Prévisualiser puis créer un projet canonique avec synchronisation Studio/D1, CapCut et Desktop",
             "Prévisualiser puis confirmer la création locale d’un dossier pour un projet Desktop déjà lié",
-            "Aperçu et confirmer l’import des documents de project/",
+            "Prévisualiser puis appliquer l’import métier D1 avec son empreinte et --confirm",
             "Parcourir/actualiser les dossiers",
             "Rechercher et trier par type ou identifiant",
             "Lire/copier/exporter Info.md, plan.md, Prompts.md, users.md et les fichiers Prompts/Scenes",
@@ -771,6 +774,7 @@ pub const MODULES: &[ToolModule] = &[
             "Index local avec prochain identifiant",
             "Prompts copiables/téléchargeables",
             "Index source, consignes project/ et mémoire opérationnelle",
+            "Reçu D1 avec projets, révisions, liaisons et statut de rejeu idempotent",
             "Opération SQLite avec approbation GUI horodatée",
             "Reçus idempotents et révisions à comparer"
         ],
@@ -779,7 +783,7 @@ pub const MODULES: &[ToolModule] = &[
             "Index des projets consultable"
         ],
         "Dossier local natif et opérations SQLite",
-        "Création disponible dans le formulaire natif et via projects preview-create puis projects create --confirm : le coordinateur partagé vérifie les sources et synchronise automatiquement Desktop. La liste lit le registre canonique; l’import des documents et révisions métier reste une opération distincte."
+        "Création disponible dans le formulaire natif et via projects preview-create puis projects create --confirm : le coordinateur partagé vérifie les sources et synchronise automatiquement Desktop. La liste et les documents lisent le registre canonique directement; aucune copie documentaire n’est créée. L’import métier D1 reste une opération distincte, accessible par commandes CLI fermées d’aperçu et d’application par empreinte avec --confirm."
     ),
     module!(
         "media",
@@ -1154,10 +1158,10 @@ pub fn available_native_commands(module_id: &str) -> &'static [&'static str] {
             "projects preview-create <title>",
             "projects create <title> --confirm",
             "projects sync",
+            "import-d1-preview <readonly-sqlite-file>",
+            "import-d1-apply <readonly-sqlite-file> <source-fingerprint> --confirm",
             "dossiers list",
             "dossiers show <folder-id>",
-            "dossiers import-preview <project-root>",
-            "dossiers import-apply <project-root> <source-fingerprint> --confirm",
             "dossiers preview-create <project-id>",
         ],
         "comparison" => &[

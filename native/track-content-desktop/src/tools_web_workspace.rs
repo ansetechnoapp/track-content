@@ -709,6 +709,71 @@ impl Workspace {
         Some((color, self.status.clone()))
     }
 
+    pub fn show_panel_status_ui(&mut self, ui: &mut egui::Ui) {
+        if !self.header_visible {
+            return;
+        }
+
+        if !self.status.is_empty() {
+            ui.add_space(5.0);
+            let (fill, border, ink, label) = match self.status_severity {
+                StatusSeverity::Info => (
+                    egui::Color32::from_rgb(239, 246, 255),
+                    egui::Color32::from_rgb(191, 219, 254),
+                    egui::Color32::from_rgb(30, 64, 110),
+                    "INFO",
+                ),
+                StatusSeverity::Success => (
+                    egui::Color32::from_rgb(240, 253, 244),
+                    egui::Color32::from_rgb(187, 247, 208),
+                    egui::Color32::from_rgb(22, 101, 52),
+                    "RÉUSSI",
+                ),
+                StatusSeverity::Warning => (
+                    egui::Color32::from_rgb(255, 251, 235),
+                    egui::Color32::from_rgb(253, 230, 138),
+                    egui::Color32::from_rgb(146, 64, 14),
+                    "À VÉRIFIER",
+                ),
+                StatusSeverity::Error => (
+                    egui::Color32::from_rgb(254, 242, 242),
+                    egui::Color32::from_rgb(254, 202, 202),
+                    egui::Color32::from_rgb(153, 27, 27),
+                    "ERREUR",
+                ),
+            };
+            egui::Frame::new()
+                .fill(fill)
+                .stroke(egui::Stroke::new(1.0, border))
+                .corner_radius(egui::CornerRadius::same(7))
+                .inner_margin(egui::Margin::symmetric(10, 7))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new(label).size(10.5).strong().color(ink));
+                        ui.separator();
+                        ui.label(egui::RichText::new(&self.status).size(12.0).color(ink));
+                    });
+                });
+        }
+
+        if self.owner_key.is_some() || self.last_download.is_some() {
+            ui.collapsing("Détails de session et de fichiers", |ui| {
+                ui.weak("La session Outils utilise un profil intégré distinct des sessions Chrome/Edge.");
+                if let Some(owner) = &self.owner_key {
+                    ui.small(format!("Session locale vérifiée · propriétaire D1 : {owner}"));
+                }
+                if let Some(download) = &self.last_download {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.small(format!("Dernier téléchargement : {}", download.display()));
+                        if ui.small_button("Copier le chemin").clicked() {
+                            ui.ctx().copy_text(download.display().to_string());
+                        }
+                    });
+                }
+            });
+        }
+    }
+
     fn set_status(&mut self, severity: StatusSeverity, message: impl Into<String>) {
         self.status = message.into();
         self.status_severity = severity;
@@ -913,67 +978,6 @@ impl Workspace {
             } else {
                 self.set_status(StatusSeverity::Error, "La vue /tools a disparu avant la reprise; utilise « Ouvrir /tools » après vérification de la session.");
             }
-        }
-        if self.header_visible {
-            if !self.status.is_empty() {
-                ui.add_space(5.0);
-                let (fill, border, ink, label) = match self.status_severity {
-                    StatusSeverity::Info => (
-                        egui::Color32::from_rgb(239, 246, 255),
-                        egui::Color32::from_rgb(191, 219, 254),
-                        egui::Color32::from_rgb(30, 64, 110),
-                        "INFO",
-                    ),
-                    StatusSeverity::Success => (
-                        egui::Color32::from_rgb(240, 253, 244),
-                        egui::Color32::from_rgb(187, 247, 208),
-                        egui::Color32::from_rgb(22, 101, 52),
-                        "RÉUSSI",
-                    ),
-                    StatusSeverity::Warning => (
-                        egui::Color32::from_rgb(255, 251, 235),
-                        egui::Color32::from_rgb(253, 230, 138),
-                        egui::Color32::from_rgb(146, 64, 14),
-                        "À VÉRIFIER",
-                    ),
-                    StatusSeverity::Error => (
-                        egui::Color32::from_rgb(254, 242, 242),
-                        egui::Color32::from_rgb(254, 202, 202),
-                        egui::Color32::from_rgb(153, 27, 27),
-                        "ERREUR",
-                    ),
-                };
-                egui::Frame::new()
-                    .fill(fill)
-                    .stroke(egui::Stroke::new(1.0, border))
-                    .corner_radius(egui::CornerRadius::same(7))
-                    .inner_margin(egui::Margin::symmetric(10, 7))
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new(label).size(10.5).strong().color(ink));
-                            ui.separator();
-                            ui.label(egui::RichText::new(&self.status).size(12.0).color(ink));
-                        });
-                    });
-            }
-            if self.owner_key.is_some() || self.last_download.is_some() {
-                ui.collapsing("Détails de session et de fichiers", |ui| {
-                ui.weak("La session Outils utilise un profil intégré distinct des sessions Chrome/Edge.");
-                if let Some(owner) = &self.owner_key {
-                    ui.small(format!("Session locale vérifiée · propriétaire D1 : {owner}"));
-                }
-                if let Some(download) = &self.last_download {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.small(format!("Dernier téléchargement : {}", download.display()));
-                        if ui.small_button("Copier le chemin").clicked() {
-                            ui.ctx().copy_text(download.display().to_string());
-                        }
-                    });
-                }
-            });
-            }
-
-            ui.add_space(9.0);
         }
         let full = ui.available_size_before_wrap();
         let response = ui.allocate_response(full, egui::Sense::hover());
@@ -2180,6 +2184,8 @@ impl Workspace {
     pub fn collapsed_header_alert(&self) -> Option<(egui::Color32, String)> {
         None
     }
+
+    pub fn show_panel_status_ui(&mut self, _ui: &mut egui::Ui) {}
 
     pub fn ui(
         &mut self,

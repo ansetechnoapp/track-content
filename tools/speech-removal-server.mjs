@@ -30,6 +30,7 @@ import { detectTtsLanguage } from "./tts-language-detection.mjs";
 import { TTS_LANGUAGE_KEYS, TTS_LANGUAGE_PROFILES, TTS_VOICE_KEYS } from "./tts-voice-catalog.mjs";
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
 import { buildWordSrt, validateWordCues, wordTimingAudit } from "./word-subtitles.mjs";
+import { countTtsWords } from "./tts-text-audit.mjs";
 import { applyCapcutVoiceSync, preflightCapcutVoiceSync } from "./capcut-voice-sync-service.mjs";
 import { applyCapcutCaptionConversion, preflightCapcutCaptionConversion } from "./capcut-caption-conversion-service.mjs";
 import { createFrameAnimationSession, createFrameAnimationRender, getFrameAnimationRender, getFrameAnimationSession, hydrateFrameAnimationJobs, inspectFrameAnimationProject, insertFrameAnimationRender, readFrameAnimationFrame, readFrameAnimationOutput } from "./capcut-frame-animation-service.mjs";
@@ -634,7 +635,7 @@ function buildTtsTextAudit(text) {
   const normalized = String(text || "");
   return {
     characterCount: [...normalized].length,
-    wordCount: normalized.match(/\S+/gu)?.length || 0,
+    wordCount: countTtsWords(normalized),
     paragraphCount: normalized.split(/\n+/u).filter((paragraph) => paragraph.trim()).length,
     textHash: createHash("sha256").update(normalized, "utf8").digest("hex"),
   };

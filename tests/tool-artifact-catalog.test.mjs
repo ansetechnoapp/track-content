@@ -98,3 +98,78 @@ test("artifact API continues to reject unknown tool module IDs", async () => {
   assert.equal(res.status, 422);
   assert.match(JSON.parse(res.body).error, /Outil d’origine invalide/);
 });
+
+test("voice review decisions share one validated and serialized approval event", async () => {
+  for (const choiceId of ["voice-a", "voice-b"]) {
+    const item = response();
+    await handleToolArtifacts(request("POST", "/api/tools/artifacts?projectId=review-sync", {
+      artifactId: `review-${choiceId}`,
+      toolId: "voice",
+      kind: "audio",
+      name: `${choiceId}.mp3`,
+      mimeType: "audio/mpeg",
+      data: { audioUrl: `/production/${choiceId}.mp3` },
+      review: { status: "pending", groupId: "review-batch", choiceId },
+      metadata: { action: "voice-audition", reviewStatus: "pending", reviewGroupId: "review-batch", reviewChoiceId: choiceId },
+    }), item);
+    assert.equal(item.status, 201);
+  }
+
+  const decide = (choiceId) => request("POST", "/api/tools/artifacts?projectId=review-sync", {
+    artifactId: `decision-${choiceId}`,
+    toolId: "voice",
+    kind: "json",
+    name: `Décision ${choiceId}`,
+    mimeType: "application/json",
+    data: { schema_version: 1, reviewGroupId: "review-batch", reviewChoiceId: choiceId, decision: "approved", artifactIds: [`review-${choiceId}`] },
+    metadata: { action: "voice-review-decision", reviewGroupId: "review-batch", reviewChoiceId: choiceId, decision: "approved" },
+  });
+  const responses = [response(), response()];
+  await Promise.all([
+    handleToolArtifacts(decide("voice-a"), responses[0]),
+    handleToolArtifacts(decide("voice-b"), responses[1]),
+  ]);
+  assert.deepEqual(responses.map((item) => item.status).sort(), [201, 409]);
+
+  const list = response();
+  await handleToolArtifacts(request("GET", "/api/tools/artifacts?projectId=review-sync"), list);
+  const artifacts = JSON.parse(list.body).artifacts;
+  assert.equal(artifacts.filter((item) => item.metadata.action === "voice-review-decision").length, 1);
+});
+
+test("voice review decision requires the exact current audio artifact set and is idempotent", async () => {
+  const audio = response();
+  await handleToolArtifacts(request("POST", "/api/tools/artifacts?projectId=narration-review", {
+    artifactId: "full-narration-audio",
+    toolId: "voice",
+    kind: "audio",
+    name: "Narration complète.mp3",
+    mimeType: "audio/mpeg",
+    data: { audioUrl: "/production/narration.mp3" },
+    review: { status: "pending", groupId: "narration-request", choiceId: "full-narration" },
+    metadata: { action: "voice-narration", reviewStatus: "pending", reviewGroupId: "narration-request", reviewChoiceId: "full-narration" },
+  }), audio);
+  assert.equal(audio.status, 201);
+
+  const decisionBody = (artifactId, ids) => ({
+    artifactId,
+    toolId: "voice",
+    kind: "json",
+    name: "Validation de narration",
+    mimeType: "application/json",
+    data: { schema_version: 1, reviewGroupId: "narration-request", reviewChoiceId: "full-narration", decision: "approved", artifactIds: ids },
+    metadata: { action: "voice-review-decision", reviewGroupId: "narration-request", reviewChoiceId: "full-narration", decision: "approved" },
+  });
+  const mismatch = response();
+  await handleToolArtifacts(request("POST", "/api/tools/artifacts?projectId=narration-review", decisionBody("wrong-decision", ["other-audio"])), mismatch);
+  assert.equal(mismatch.status, 422);
+
+  const saved = response();
+  await handleToolArtifacts(request("POST", "/api/tools/artifacts?projectId=narration-review", decisionBody("narration-approved", ["full-narration-audio"])), saved);
+  assert.equal(saved.status, 201);
+  const retry = response();
+  await handleToolArtifacts(request("POST", "/api/tools/artifacts?projectId=narration-review", decisionBody("narration-approved-retry", ["full-narration-audio"])), retry);
+  assert.equal(retry.status, 200);
+  assert.equal(JSON.parse(retry.body).idempotent, true);
+  assert.equal(JSON.parse(retry.body).artifact.artifactId, "narration-approved");
+});

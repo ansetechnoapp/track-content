@@ -49,6 +49,7 @@ import StudioProjectSelector from "./studio-project-selector";
 import ToolsHealthPanel from "./tools-health-panel";
 import ToolsOperationsPanel from "./tools-operations-panel";
 import ToolsResultCenter from "./tools-result-center";
+import ToolsReviewCenter from "./tools-review-center";
 import ToolsBrowserStorageExport from "./tools-browser-storage-export";
 import LocalPersistenceStatus from "./local-persistence-status";
 
@@ -1190,6 +1191,7 @@ export default function UnifiedStudioShell({ workspace = "content" }: UnifiedStu
             <button type="button" className="tools-dashboard-secondary-action" onClick={() => navigate({ environment: "tools", tool: "scripts" })}><span aria-hidden="true">⌘</span><span><strong>Orchestrer avec des scripts</strong><small>Tâches, workflows et templates agent</small></span><b aria-hidden="true">→</b></button>
           </div>
           <div className="tools-dashboard-panels">
+            <ToolsReviewCenter projectId={activeProjectId} />
             <ToolsHealthPanel />
             <ToolsOperationsPanel projectId={activeProjectId} />
             <ToolsResultCenter projectId={activeProjectId} />

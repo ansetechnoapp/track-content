@@ -66,8 +66,21 @@ Le contrat de sortie `next-task` est défini dans [`../schemas/agent-next-task.v
 
 Les erreurs ordinaires gardent le code stable `command_failed` et le message détaillé. Les conflits de réservation sont codés `task_claimed` avec `retryable: true`; une réservation invalide est codée `invalid_task_claim`. L’application ne prétend pas classer comme réessayables les autres erreurs tant qu’elle ne peut pas le décider avec certitude.
 
+## Import métier D1
+
+L’import D1 migre les identités, révisions métier, historique et liaisons présents dans une base SQLite D1 vers la base Desktop du profil courant. Sa portée est globale : il n’accepte pas de filtre par projet. Il lit le fichier source en lecture seule et n’écrit pas dans `project/` ni dans CapCut.
+
+```powershell
+& $TrackContentCli import-d1-preview 'C:\chemin\vers\d1-source.sqlite'
+& $TrackContentCli import-d1-apply 'C:\chemin\vers\d1-source.sqlite' '<source_fingerprint retourné par l’aperçu>' --confirm
+```
+
+Lire l’aperçu JSON avant de décider. `source_fingerprint` est le SHA-256 de l’état inspecté; la commande d’application relit la source et refuse si son empreinte a changé. `--confirm` est obligatoire. L’application passe par l’importateur transactionnel partagé avec Desktop, conserve les conflits selon ses règles, inscrit un reçu idempotent et renvoie un rapport JSON. En cas de changement de source, relancer l’aperçu puis confirmer avec la nouvelle empreinte. La commande ne lance pas l’import à elle seule : seule la seconde ligne avec l’empreinte vérifiée et `--confirm` écrit dans Desktop.
+
+L’import métier D1 est distinct des documents de production : Desktop lit ceux-ci directement depuis le registre canonique `project/`, sans créer une copie. L’application d’un import documentaire depuis cette source est désactivée. L’import des exports navigateur reste séparé et ne possède pas cette commande d’application CLI.
+
 ## Approbations et limites
 
-Les commandes de consultation, précontrôle et préparation restent accessibles selon le catalogue. Les écritures protégées, rendus et imports qui demandent une validation attendent leur reçu Desktop; aucun agent ne peut fabriquer cette approbation en modifiant une demande CLI. Une demande doit reprendre les IDs et révisions exacts retournés par l’application.
+Les commandes de consultation, précontrôle et préparation restent accessibles selon le catalogue. Les écritures protégées et rendus qui demandent une validation attendent leur reçu Desktop; aucun agent ne peut fabriquer cette approbation en modifiant une demande CLI. L’import métier D1 est l’exception explicite : il exige l’empreinte exacte de son aperçu et le drapeau `--confirm`. Une demande doit reprendre les IDs et révisions exacts retournés par l’application.
 
 Le catalogue natif continue de suivre la parité avec les 18 modules web. Les agents doivent lire `native_status` et `available_native_commands` de `tool <module-id>` plutôt que supposer qu’une action du GUI a un équivalent CLI. La parité complète et le flux de production bout en bout restent des portes de livraison ouvertes.

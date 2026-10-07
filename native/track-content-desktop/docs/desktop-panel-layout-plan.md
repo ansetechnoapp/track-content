@@ -16,6 +16,14 @@ Le panneau reste ancré en bas et son bord supérieur redimensionnable constitue
 
 Dans la barre supérieure Outils web, **Démarrer ou vérifier /tools** et **Téléchargements** remplacent leurs commandes actuelles dans le bandeau interne. Le bouton **Journal de la tâche** quitte ce bandeau; son journal reste consultable dans l’onglet inférieur **Journal**. **Panneau bas** contrôle la visibilité de la zone. Les vues **Ports** et **Sortie** lisent respectivement les ports locaux actifs et les sorties de l’exécution de script sélectionnée. À moins de 1180 points de largeur, la barre passe sur deux rangées pour garder les commandes près de Terminal sans chevaucher l’identité; les contrôles de navigation occupent la seconde rangée. Ces vues n’ajoutent aucune commande agent ni shell accessible à l’agent.
 
+En mode `/tools`, le statut et les détails de session/téléchargement s’affichent sous les onglets du panneau inférieur, au-dessus de son contenu. Le bouton de repli de la barre supérieure Outils web masque ou réaffiche aussi ce bloc; quand il le réaffiche, il ouvre le panneau inférieur s’il est fermé. Les avertissements et erreurs restent signalés par son icône. Hors du mode `/tools`, le panneau inférieur ne montre pas ce diagnostic.
+
+## Décision utilisateur du 7 octobre 2026 — agrandir le panneau actif
+
+La vidéo de référence montre que le panneau de droite peut prendre toute la zone de travail située à droite de la navigation : le panneau central disparaît temporairement, mais son onglet reste ouvert. Un second clic rend la disposition côte à côte et le panneau droit conserve son onglet actif. Track Content Desktop reprend ce cycle avec une commande **Agrandir / Restaurer** dans la barre de disposition et dans **Affichage**.
+
+Ce mode est temporaire et distinct de la visibilité des panneaux. Il ne change pas la largeur enregistrée pour la disposition côte à côte et ne ferme pas les sessions. Le panneau inférieur et son contenu sont masqués pendant l’agrandissement, puis réapparaissent à la restauration. La navigation gauche reste visible lorsqu’il y a assez de place; à très faible largeur, son panneau textuel peut se replier temporairement tandis que le rail reste accessible. Le mode `/tools` retrouve toujours sa WebView pleine largeur.
+
 ## 1. Résumé de décision
 
 Ajouter à la barre supérieure native trois commandes compactes pour contrôler les zones de travail : navigation à gauche, contexte à droite et panneau de travail en bas. Les icônes de la capture servent de référence pour ces commandes de visibilité; la capture est recadrée et ne spécifie ni leur comportement précis ni leur contenu.
@@ -31,6 +39,7 @@ Le logiciel possède déjà une barre de navigation gauche, un terminal transver
 5. Persister les préférences de disposition dans les réglages SQLite globaux de l’application. Ne pas persister l’écran natif, le mode Atelier / Outils web, la sélection d’un élément, le focus clavier ou un processus terminal.
 6. Pour `/tools`, garder la WebView pleine largeur et masquer les panneaux latéraux natifs. Le panneau inférieur et ses commandes restent accessibles; leur visibilité ne déclenche pas le protocole de sortie/sauvegarde de la page web.
 7. En fenêtre étroite, calculer une disposition effective qui protège la zone centrale et la WebView. Une réduction automatique temporaire ne modifie pas la préférence mémorisée.
+8. Le mode temporaire **Agrandir / Restaurer** du panneau droit actif remplace la vue centrale dans l’espace de travail, garde la navigation, et restitue la séparation sans changer la largeur normale mémorisée.
 
 Le contenu initial retenu pour le panneau droit est un inspecteur en lecture seule. Il présente le titre de l’écran courant, le projet actif et son état de liaison, puis le résumé du module sélectionné quand l’écran dispose de ces données. Les autres écrans reçoivent un état vide explicite. Il n’ajoute ni commande métier ni état de sélection partagé.
 
