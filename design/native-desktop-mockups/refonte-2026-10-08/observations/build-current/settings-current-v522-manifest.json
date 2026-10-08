@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-settings-current-build-and-redesign-review",
+  "capturedAt": "2026-10-08",
+  "executable": "native/track-content-desktop/target/debug/track-content-desktop.exe",
+  "executableSha256": "d5c5aa458fe9df936b15a070d3dc3c0a05f45bcdf3c34a9b4d182d695f0ce021",
+  "buildFeature": "gui-diagnostics",
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "currentBuildCapture": {
+    "state": "projectless-auto-light-standard-navigation-library-closed",
+    "path": "settings-current-v522.png",
+    "sha256": "a9ecb51ad4ae7e17797d9abdda0100d781cf8214fdb339b2aa12549ff17a4811",
+    "width": 1600,
+    "height": 1000,
+    "profile": "isolated under TEMP",
+    "projectRoot": "empty synthetic root under TEMP",
+    "projectId": "none",
+    "appearance": "Auto; Windows detected light",
+    "density": "Standard",
+    "layout": {
+      "navigationVisible": false,
+      "contextVisible": false,
+      "rightPanelVisible": true,
+      "terminalVisible": false,
+      "terminalDock": "Bottom"
+    },
+    "guiInteractionsEnabled": false
+  },
+  "mockup": {
+    "state": "redesigned-settings-same-captured-values",
+    "path": "../../v5.22-verified-preferences/native/settings-current-state-redesigned.png",
+    "sha256": "33c010ff46af30af380948ba80b4e3b7f9f2cc88e68838535de5dfc998a06046",
+    "width": 1600,
+    "height": 1000,
+    "intentionalDifferences": [
+      "Two-column information hierarchy replaces the narrow stacked form.",
+      "The persistent module drawer stays closed in this captured preference state; the separate v5 library-open composition documents its alternate state.",
+      "The native shell keeps its visible menu, tabs, mode switch, panel controls and destination rail."
+    ]
+  },
+  "safetyAndReview": {
+    "productionProjectRegistryRead": false,
+    "productionDatabaseRead": false,
+    "syntheticProjectRootOnly": true,
+    "plansCreated": 0,
+    "runsCreated": 0,
+    "tasksCreated": 0,
+    "operationsCreated": 0,
+    "mediaFilesOpened": 0,
+    "externalActionsRun": 0,
+    "visualInspectionComplete": true,
+    "visualInspectionScope": "Fresh current-build settings capture and corrected redesigned settings mockup checked at 1600×1000; controls and captured values compared against workspace_screens_ui.rs and shell_ui.rs. The correction removes illustrative-only badges/category labels and matches the captured navigation-library state.",
+    "actionParityTested": false,
+    "releasePackageTested": false
+  }
+}

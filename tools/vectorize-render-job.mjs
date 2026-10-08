@@ -36,7 +36,7 @@ function run(command, args, { timeout = 10 * 60 * 1000 } = {}) {
 }
 
 async function renderWithHyperFrames() {
-  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
+  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender, shouldCleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
   const { resolveRuntime } = await import("./hyperframes-native-runner.mjs");
   const runtime = resolveRuntime();
   const ffprobe = process.env.TRACK_CONTENT_DESKTOP_FFPROBE_PATH
@@ -120,7 +120,7 @@ async function renderWithHyperFrames() {
       completedAt: new Date().toISOString(),
     }, null, 2), "utf8");
   } finally {
-    if (job.status !== "queued" && job.status !== "running") await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
+    if (shouldCleanupHyperFramesRender(job)) await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
   }
 }
 

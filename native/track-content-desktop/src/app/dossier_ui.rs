@@ -305,10 +305,14 @@ impl TrackContentApp {
         match result {
             Ok(report) => {
                 self.dossier.create_preview = None;
-                self.dossier.notice = Some(format!(
+                let mut notice = format!(
                     "Dossier {} créé. La confirmation est enregistrée sous l’opération {}.",
                     report.folder_id, report.operation_id,
-                ));
+                );
+                if let Some(warning) = report.index_cleanup_warning {
+                    notice.push_str(&format!(" Avertissement : {warning}"));
+                }
+                self.dossier.notice = Some(notice);
                 self.refresh_dossier_list();
                 self.open_dossier(&report.folder_id);
             }
@@ -495,7 +499,8 @@ impl TrackContentApp {
         }
         ui.heading("Dossiers et prompts");
         ui.label("Consulte les documents importés; la création prépare un dossier local pour un projet Desktop déjà lié.");
-        ui.group(|ui| {
+        ui.columns(2, |columns| {
+        crate::ui_theme::workspace_panel(&mut columns[0], |ui| {
             ui.heading("Dossier du projet actif");
             let active_project = self.project_catalog.projects.iter().find(|project| project.project_id == self.shell.project_id).cloned();
             let link_is_exact = active_project.as_ref().is_some_and(|project| {
@@ -513,7 +518,7 @@ impl TrackContentApp {
             if !link_is_exact {
                 ui.colored_label(crate::ui_theme::warning(ui), "Il faut une liaison CapCut persistante et des titres strictement identiques.");
             }
-            if ui.add_enabled(link_is_exact, egui::Button::new("Prévisualiser le prochain dossier")).clicked() {
+            if ui.add_enabled(link_is_exact && !self.dossier.import_busy, egui::Button::new("Prévisualiser le prochain dossier")).clicked() {
                 self.preview_project_dossier_creation();
             }
             if let Some(preview) = self.dossier.create_preview.clone() {
@@ -524,12 +529,12 @@ impl TrackContentApp {
                 ui.label("Fichiers préparés : Info.md, plan.md, Prompts.md, users.md, Prompts/Scenes/ et Index.md.");
                 ui.small("La confirmation écrit les fichiers locaux et journalise ton approbation dans Opérations. Elle ne crée ni ne modifie un projet Studio ou CapCut.");
                 ui.horizontal(|ui| {
-                    if ui.button("Confirmer la création locale").clicked() { self.create_project_dossier(); }
+                    if ui.add_enabled(!self.dossier.import_busy, egui::Button::new("Confirmer la création locale")).clicked() { self.create_project_dossier(); }
                     if ui.button("Annuler l’aperçu").clicked() { self.dossier.create_preview = None; }
                 });
             }
         });
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(&mut columns[1], |ui| {
             ui.label(egui::RichText::new("Importer les dossiers et productions de project/").strong());
             ui.label("La source reste en lecture seule. Les artefacts de production sont copiés en flux continu et ajoutés aux résultats du projet après contrôle de son identifiant et de son titre exact.");
             ui.horizontal(|ui| {
@@ -563,7 +568,11 @@ impl TrackContentApp {
                     &report.source_fingerprint[..16], report.projects_added, report.files_added, report.artifact_count,
                     report.legacy_artifact_count, report.legacy_execution_count, report.unlinked_history_count, report.divergent_projects_preserved,
                     if report.already_imported { " · déjà enregistré" } else { "" }));
+                if let Some(warning) = &report.index_cleanup_warning {
+                    ui.colored_label(crate::ui_theme::warning(ui), warning);
+                }
             }
+        });
         });
         ui.horizontal(|ui| {
             ui.label("Références de travail :");
@@ -580,13 +589,19 @@ impl TrackContentApp {
         if !self.dossier.reference_name.is_empty() {
             let name = self.dossier.reference_name.clone();
             let content = self.dossier.reference_content.clone();
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&name).strong());
                     if ui.button("Copier").clicked() {
                         ui.ctx().copy_text(content.clone());
                     }
-                    if ui.button("Enregistrer une copie").clicked() {
+                    if ui
+                        .add_enabled(
+                            !self.dossier.import_busy,
+                            egui::Button::new("Enregistrer une copie"),
+                        )
+                        .clicked()
+                    {
                         self.export_dossier_copy(&name, &content);
                     }
                     if ui.button("Fermer").clicked() {
@@ -639,7 +654,7 @@ impl TrackContentApp {
                     .then_with(|| left.folder_id.cmp(&right.folder_id))
             });
         }
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(format!("Dossiers locaux · {} résultat(s)", entries.len()));
             egui::ScrollArea::vertical()
                 .max_height(180.0)
@@ -759,7 +774,13 @@ impl TrackContentApp {
                     .hint_text("C:\\Users\\...\\Desktop\\nom-du-fichier.md")
                     .desired_width(390.0),
             );
-            if ui.button("Enregistrer une copie").clicked() {
+            if ui
+                .add_enabled(
+                    !self.dossier.import_busy,
+                    egui::Button::new("Enregistrer une copie"),
+                )
+                .clicked()
+            {
                 self.export_dossier_copy(&file_name, &content);
             }
         });
@@ -771,10 +792,22 @@ impl TrackContentApp {
                     .desired_width(f32::INFINITY),
             );
             ui.horizontal(|ui| {
-                if ui.button("Enregistrer users.md").clicked() {
+                if ui
+                    .add_enabled(
+                        !self.dossier.import_busy,
+                        egui::Button::new("Enregistrer users.md"),
+                    )
+                    .clicked()
+                {
                     self.save_dossier_notes();
                 }
-                if ui.button("Recharger la version enregistrée").clicked() {
+                if ui
+                    .add_enabled(
+                        !self.dossier.import_busy,
+                        egui::Button::new("Recharger la version enregistrée"),
+                    )
+                    .clicked()
+                {
                     self.request_dossier_notes_reload();
                 }
                 ui.label(format!(
@@ -785,15 +818,13 @@ impl TrackContentApp {
             if self.dossier.reload_confirmation {
                 let mut confirm_reload = false;
                 let mut keep_editing = false;
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.colored_label(
                         crate::ui_theme::warning(ui),
                         "Cette saisie diffère de users.md enregistré. La recharger effacera ce brouillon.",
                     );
                     ui.horizontal(|ui| {
-                        confirm_reload = ui
-                            .button("Abandonner ma saisie et recharger")
-                            .clicked();
+                        confirm_reload = ui.button("Abandonner ma saisie et recharger").clicked();
                         keep_editing = ui.button("Garder ma saisie").clicked();
                     });
                 });
@@ -804,7 +835,7 @@ impl TrackContentApp {
                 }
             }
             if let Some((remote, _)) = &self.dossier.conflict {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.colored_label(
                         crate::ui_theme::warning(ui),
                         "Version actuellement enregistrée (lecture seule)",
@@ -868,7 +899,7 @@ impl TrackContentApp {
             let Some(alternate) = alternate else {
                 continue;
             };
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(
                     egui::RichText::new(format!(
                         "Version importée à comparer · {}",

@@ -1,0 +1,349 @@
+//! Read-only image and video viewing for user-selected local files.
+
+use super::{Duration, Path, PathBuf, RightPanelTab, TrackContentApp, TryRecvError, egui};
+use std::process::Command;
+use std::sync::mpsc;
+
+const MEDIA_VIEWER_IMAGE_MAX_BYTES: u64 = 32 * 1024 * 1024;
+const MEDIA_VIEWER_IMAGE_MAX_PIXELS: u64 = 24_000_000;
+const MEDIA_VIEWER_MAX_DURATION_MS: u64 = 86_400_000;
+const MEDIA_VIEWER_FALLBACK_DURATION_MS: u64 = 300_000;
+
+impl TrackContentApp {
+    pub(super) fn open_media_viewer(&mut self, ctx: &egui::Context) {
+        self.activate_right_panel_tab(RightPanelTab::MediaViewer, ctx);
+        self.pick_media_viewer_file(ctx);
+    }
+
+    pub(super) fn render_media_viewer(&mut self, ui: &mut egui::Ui) {
+        self.poll_media_viewer_duration(ui.ctx());
+
+        let mut pick_file = false;
+        let mut close_viewer = false;
+        ui.horizontal(|ui| {
+            ui.heading("Visionneuse média");
+            if ui.button("Ouvrir…").clicked() {
+                pick_file = true;
+            }
+            if ui
+                .small_button("×")
+                .on_hover_text("Fermer l’onglet Média")
+                .clicked()
+            {
+                close_viewer = true;
+            }
+        });
+
+        if let Some(error) = &self.media_viewer.error {
+            ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+
+        let Some(path) = self.media_viewer.path.clone() else {
+            ui.label("Choisis une image ou une vidéo à afficher dans cette fenêtre.");
+            if ui.button("Choisir un fichier…").clicked() {
+                pick_file = true;
+            }
+            if pick_file {
+                self.pick_media_viewer_file(ui.ctx());
+            }
+            if close_viewer {
+                self.close_media_viewer(ui.ctx());
+            }
+            return;
+        };
+
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        ui.small(path.display().to_string());
+
+        if is_video_path(&path) {
+            if self.media_viewer.video_duration_rx.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Lecture des informations de la vidéo…");
+                });
+            }
+            if let Some(error) = &self.media_viewer.video_duration_error {
+                ui.colored_label(
+                    crate::ui_theme::error(ui),
+                    format!("{error} La durée est estimée à cinq minutes."),
+                );
+            }
+            if self.media_viewer.video_duration_limited {
+                ui.small("La durée dépasse la limite de lecture de 24 heures.");
+            }
+            let duration_ms = self
+                .media_viewer
+                .video_duration_ms
+                .unwrap_or(MEDIA_VIEWER_FALLBACK_DURATION_MS);
+            ui.add_enabled_ui(self.media_viewer.video_duration_rx.is_none(), |ui| {
+                self.media_video_preview_controls(
+                    ui,
+                    &format!("Lecture vidéo intégrée · {name}"),
+                    duration_ms,
+                );
+            });
+        } else if let Some((texture_path, texture)) = &self.media_viewer.image_texture {
+            if texture_path == &path {
+                let image_size = texture.size_vec2();
+                let fit_width = ui.available_width().max(1.0);
+                let fit_height = 620.0;
+                let scale = (fit_width / image_size.x)
+                    .min(fit_height / image_size.y)
+                    .min(1.0);
+                ui.vertical_centered(|ui| {
+                    ui.add(
+                        egui::Image::new((texture.id(), image_size))
+                            .fit_to_exact_size(image_size * scale),
+                    );
+                });
+            }
+        }
+
+        if pick_file {
+            self.pick_media_viewer_file(ui.ctx());
+        }
+        if close_viewer {
+            self.close_media_viewer(ui.ctx());
+        }
+    }
+
+    pub(super) fn close_media_viewer(&mut self, ctx: &egui::Context) {
+        self.stop_media_viewer_playback();
+        self.media_viewer.open = false;
+        self.media_viewer.path = None;
+        self.media_viewer.image_texture = None;
+        self.media_viewer.player.external_video_path = None;
+        self.media_viewer.player.external_duration_ms = None;
+        self.media_viewer.player.duration_limit_ms = None;
+        self.media_viewer.player.texture = None;
+        self.media_viewer.player.playhead_ms = 0;
+        self.media_viewer.player.error = None;
+        self.media_viewer.video_duration_ms = None;
+        self.media_viewer.video_duration_rx = None;
+        self.media_viewer.video_duration_error = None;
+        self.media_viewer.video_duration_limited = false;
+        self.media_viewer.error = None;
+        if self.shell.right_panel_tab == RightPanelTab::MediaViewer {
+            self.shell.right_panel_tab = RightPanelTab::Context;
+        }
+        ctx.request_repaint();
+    }
+
+    pub(super) fn stop_media_viewer_playback(&mut self) {
+        if self.media_viewer.path.as_deref().is_some_and(is_video_path) {
+            self.stop_media_viewer_player();
+        }
+    }
+
+    fn pick_media_viewer_file(&mut self, ctx: &egui::Context) {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Ouvrir une image ou une vidéo")
+            .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"])
+            .add_filter(
+                "Vidéos",
+                &["mp4", "mov", "mkv", "avi", "webm", "m4v", "mpeg", "mpg"],
+            )
+            .pick_file()
+        {
+            self.load_media_viewer_file(path, ctx);
+        }
+    }
+
+    fn load_media_viewer_file(&mut self, path: PathBuf, ctx: &egui::Context) {
+        self.stop_media_viewer_player();
+        self.media_viewer.open = true;
+        self.media_viewer.path = Some(path.clone());
+        self.media_viewer.image_texture = None;
+        self.media_viewer.video_duration_ms = None;
+        self.media_viewer.video_duration_rx = None;
+        self.media_viewer.video_duration_error = None;
+        self.media_viewer.video_duration_limited = false;
+        self.media_viewer.error = None;
+        self.media_viewer.player.external_video_path = None;
+        self.media_viewer.player.external_duration_ms = None;
+        self.media_viewer.player.duration_limit_ms = Some(MEDIA_VIEWER_MAX_DURATION_MS);
+        self.media_viewer.player.playhead_ms = 0;
+        self.media_viewer.player.texture = None;
+        self.media_viewer.player.error = None;
+
+        if is_video_path(&path) {
+            self.media_viewer.player.external_video_path = Some(path.clone());
+            self.media_viewer.player.external_duration_ms = Some(MEDIA_VIEWER_FALLBACK_DURATION_MS);
+            self.start_video_duration_probe(path);
+        } else if is_image_path(&path) {
+            match load_image_texture(ctx, &path) {
+                Ok(texture) => self.media_viewer.image_texture = Some((path, texture)),
+                Err(error) => self.media_viewer.error = Some(error),
+            }
+        } else {
+            self.media_viewer.error = Some(
+                "Ce format n’est pas pris en charge. Choisis une image ou une vidéo courante."
+                    .to_owned(),
+            );
+        }
+        ctx.request_repaint();
+    }
+
+    fn start_video_duration_probe(&mut self, path: PathBuf) {
+        let executable = ffprobe_executable();
+        let (sender, receiver) = mpsc::channel();
+        self.media_viewer.video_duration_rx = Some(receiver);
+        let spawn = std::thread::Builder::new()
+            .name("desktop-media-duration-probe".to_owned())
+            .spawn(move || {
+                let result = probe_video_duration(&executable, &path);
+                let _ = sender.send(result);
+            });
+        if let Err(error) = spawn {
+            self.media_viewer.video_duration_rx = None;
+            self.media_viewer.video_duration_error = Some(format!(
+                "Impossible de démarrer la lecture des informations vidéo : {error}."
+            ));
+        }
+    }
+
+    fn poll_media_viewer_duration(&mut self, ctx: &egui::Context) {
+        let result = match self.media_viewer.video_duration_rx.as_ref() {
+            Some(receiver) => match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                    None
+                }
+                Err(TryRecvError::Disconnected) => Some(Err(
+                    "La lecture des informations vidéo s’est arrêtée sans résultat.".to_owned(),
+                )),
+            },
+            None => None,
+        };
+        let Some(result) = result else {
+            return;
+        };
+        self.media_viewer.video_duration_rx = None;
+        match result {
+            Ok(duration_ms) => {
+                let limited = duration_ms > MEDIA_VIEWER_MAX_DURATION_MS;
+                let duration_ms = duration_ms.clamp(1_000, MEDIA_VIEWER_MAX_DURATION_MS);
+                self.media_viewer.video_duration_ms = Some(duration_ms);
+                self.media_viewer.video_duration_limited = limited;
+                self.media_viewer.player.external_duration_ms = Some(duration_ms);
+                self.media_viewer.player.playhead_ms =
+                    self.media_viewer.player.playhead_ms.min(duration_ms);
+            }
+            Err(error) => self.media_viewer.video_duration_error = Some(error),
+        }
+        ctx.request_repaint();
+    }
+}
+
+fn is_image_path(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("png" | "jpg" | "jpeg" | "webp" | "bmp")
+    )
+}
+
+fn is_video_path(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("mp4" | "mov" | "mkv" | "avi" | "webm" | "m4v" | "mpeg" | "mpg")
+    )
+}
+
+fn load_image_texture(ctx: &egui::Context, path: &Path) -> Result<egui::TextureHandle, String> {
+    let metadata =
+        std::fs::metadata(path).map_err(|error| format!("Impossible de lire l’image : {error}"))?;
+    if !metadata.is_file() {
+        return Err("Le chemin choisi ne désigne pas un fichier image.".to_owned());
+    }
+    if metadata.len() > MEDIA_VIEWER_IMAGE_MAX_BYTES {
+        return Err("L’image dépasse la limite de lecture de 32 Mio.".to_owned());
+    }
+    let dimensions = image::ImageReader::open(path)
+        .map_err(|error| format!("Impossible d’ouvrir l’image : {error}"))?
+        .into_dimensions()
+        .map_err(|error| format!("Les dimensions de l’image sont illisibles : {error}"))?;
+    let pixels = u64::from(dimensions.0).saturating_mul(u64::from(dimensions.1));
+    if pixels == 0 || pixels > MEDIA_VIEWER_IMAGE_MAX_PIXELS {
+        return Err("L’image dépasse la limite de 24 millions de pixels.".to_owned());
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|error| format!("Impossible de lire les données de l’image : {error}"))?;
+    let decoded = image::load_from_memory(&bytes)
+        .map_err(|error| format!("Le format de l’image n’est pas lisible : {error}"))?
+        .to_rgba8();
+    let size = [decoded.width() as usize, decoded.height() as usize];
+    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw());
+    Ok(ctx.load_texture(
+        format!("media-viewer-{}", uuid::Uuid::new_v4()),
+        color_image,
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
+fn ffprobe_executable() -> PathBuf {
+    if let Ok(ffmpeg) = TrackContentApp::ffmpeg_executable()
+        && let Some(directory) = ffmpeg.parent()
+    {
+        let sibling = directory.join(if cfg!(windows) {
+            "ffprobe.exe"
+        } else {
+            "ffprobe"
+        });
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    PathBuf::from(if cfg!(windows) {
+        "ffprobe.exe"
+    } else {
+        "ffprobe"
+    })
+}
+
+fn probe_video_duration(executable: &Path, path: &Path) -> Result<u64, String> {
+    let mut command = Command::new(executable);
+    command
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("La durée de la vidéo n’a pas pu être lue : {error}."))?;
+    if !output.status.success() {
+        let details = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if details.is_empty() {
+            format!("FFprobe a terminé avec le code {}.", output.status)
+        } else {
+            format!("FFprobe n’a pas lu la vidéo : {details}")
+        });
+    }
+    let seconds = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<f64>()
+        .map_err(|error| format!("La durée de la vidéo est illisible : {error}."))?;
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return Err("La durée de la vidéo est absente ou invalide.".to_owned());
+    }
+    Ok((seconds * 1000.0).round() as u64)
+}

@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease, verifyResourceLease } from "./resource-scheduler.mjs";
 import { resolveRuntime, resolveDesktopDataRoot } from "./hyperframes-native-runner.mjs";
-import { cleanupHyperFramesRender, createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile } from "./hyperframes-render-service.mjs";
+import { cleanupHyperFramesRender, createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, shouldCleanupHyperFramesRender } from "./hyperframes-render-service.mjs";
 import { assertMotionRequestFingerprint, buildMotionSequenceCompositionProps, motionSnapshotSha256, normalizeMotionSequenceRequest, validateMotionSequenceSnapshot } from "./motion-sequence-render-core.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -530,7 +530,10 @@ async function render(request, preflight, requestPath, dataRoot, expectedProject
         throw error;
       } finally {
         if (mediaServer) await mediaServer.close().catch(() => undefined);
-        if (hyperFramesJobId) await cleanupHyperFramesRender(hyperFramesJobId, "desktop-motion-sequence").catch(() => undefined);
+        if (hyperFramesJobId) {
+          const hyperFramesJob = await getHyperFramesRender(hyperFramesJobId, "desktop-motion-sequence").catch(() => null);
+          if (shouldCleanupHyperFramesRender(hyperFramesJob)) await cleanupHyperFramesRender(hyperFramesJobId, "desktop-motion-sequence").catch(() => undefined);
+        }
       }
     }, { signal: cancellation.signal });
   } finally {

@@ -1,9 +1,9 @@
 //! HyperFrames rendering progress and result UI.
 
 use super::{
-    ArtifactAction, ArtifactRecord, Database, Digest, Duration, Instant, OperationRecord, PathBuf,
-    Screen, TrackContentApp, Value, egui, json, local_desktop_artifact_path,
-    parse_run_timestamp_ms,
+    egui, json, local_desktop_artifact_path, parse_run_timestamp_ms, ArtifactAction,
+    ArtifactRecord, Database, Digest, Duration, Instant, OperationRecord, PathBuf, Screen,
+    TrackContentApp, Value,
 };
 
 impl TrackContentApp {
@@ -404,19 +404,19 @@ impl TrackContentApp {
         self.refresh_hyperframes_progress(ui.ctx());
         ui.heading("HyperFrames");
         ui.label("Rend la composition du dossier canonique du projet actif · piste audio conservée quand elle existe · aucun téléchargement au lancement.");
-        egui::CollapsingHeader::new("Démo incluse et ressources de référence")
-            .default_open(true)
-            .show(ui, |ui| {
-                ui.label(
-                    "Démo incluse, indépendante du projet actif · 10 s · 1080 × 1920 · 30 fps",
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(egui::RichText::new("Démo de référence").strong());
+            ui.small("Ressource fournie avec le module · 10 s · 1080 × 1920 · 30 fps");
+            ui.label(
+                    "La démo est indépendante du projet actif. Tu peux la lire ou exporter ses fichiers d’origine.",
                 );
-                ui.horizontal_wrapped(|ui| {
+            ui.horizontal_wrapped(|ui| {
                     if ui.button("Lire la démo de référence").clicked() {
                         let desktop = crate::desktop_data::local_root_os()
                             .map(PathBuf::from)
                             .map(|root| root.join("TrackContent/Desktop"));
                         match desktop
-                            .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())
+                            .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned())
                             .and_then(|root| {
                                 crate::hyperframes_resources::preview(&self.shell.project_id, &root)
                             }) {
@@ -450,57 +450,62 @@ impl TrackContentApp {
                         }
                     }
                 });
-            });
-        ui.group(|ui| {
-            ui.label(egui::RichText::new("Contexte actif").strong());
-            ui.label(format!(
-                "projectId : {}",
-                if self.shell.project_id.is_empty() {
-                    "aucun projet"
-                } else {
-                    self.shell.project_id.as_str()
-                }
-            ));
-            if let Some(project) = self
-                .project_catalog
-                .projects
-                .iter()
-                .find(|project| project.project_id == self.shell.project_id)
-            {
-                ui.label(format!(
-                    "{} · révision {} · source {}",
-                    project.title, project.current_revision, project.source
-                ));
-            }
-            if ui.button("Changer de projet…").clicked() {
-                self.shell.screen = Screen::Projects;
-            }
         });
-        if self.shell.project_id.trim().is_empty() {
-            ui.colored_label(
-                crate::ui_theme::warning(ui),
-                "Choisis un projet Desktop avant le précontrôle HyperFrames.",
-            );
-        }
         let mut quality = self
             .scripts
             .inputs
             .get("quality")
             .cloned()
             .unwrap_or_else(|| "preview".to_owned());
-        ui.horizontal(|ui| {
-            ui.label("Qualité");
-            egui::ComboBox::from_id_salt("native-hyperframes-quality")
-                .selected_text(if quality == "final" {
-                    "Standard"
+        ui.columns(2, |columns| {
+            crate::ui_theme::workspace_panel(&mut columns[0], |ui| {
+                ui.label(egui::RichText::new("Projet Desktop actif").strong());
+                if let Some(project) = self
+                    .project_catalog
+                    .projects
+                    .iter()
+                    .find(|project| project.project_id == self.shell.project_id)
+                {
+                    ui.heading(&project.title);
+                    ui.small(format!(
+                        "projectId · {} · révision {} · source {}",
+                        project.project_id, project.current_revision, project.source
+                    ));
                 } else {
-                    "Aperçu rapide"
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut quality, "preview".to_owned(), "Aperçu rapide");
-                    ui.selectable_value(&mut quality, "final".to_owned(), "Standard");
+                    ui.label("Aucun projet sélectionné");
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        "Choisis un projet Desktop avant le précontrôle HyperFrames.",
+                    );
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Changer de projet…").clicked() {
+                        self.shell.screen = Screen::Projects;
+                    }
                 });
-            ui.label("Composition du projet actif · production/hyperframes · 1080 × 1920 · 30 fps");
+            });
+            crate::ui_theme::workspace_panel(&mut columns[1], |ui| {
+                ui.label(egui::RichText::new("Sortie du rendu").strong());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Qualité");
+                    egui::ComboBox::from_id_salt("native-hyperframes-quality")
+                        .selected_text(if quality == "final" {
+                            "Standard"
+                        } else {
+                            "Aperçu rapide"
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut quality,
+                                "preview".to_owned(),
+                                "Aperçu rapide",
+                            );
+                            ui.selectable_value(&mut quality, "final".to_owned(), "Standard");
+                        });
+                });
+                ui.small("production/hyperframes · 1080 × 1920 · 30 fps");
+                ui.small("L’audio du projet est conservé lorsqu’il existe.");
+            });
         });
         let quality_changed = self
             .scripts
@@ -543,7 +548,7 @@ impl TrackContentApp {
                 .get("scriptId")
                 .and_then(Value::as_str)
                 .unwrap_or("HyperFrames");
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Dernière exécution").strong());
                 ui.label(format!(
                     "{script} · {status} · projet {}",
@@ -584,13 +589,16 @@ impl TrackContentApp {
                 }
             });
         }
-        if let Some(notice) = &self.hyperframes.notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
+        if self.hyperframes.notice.is_some() || self.hyperframes.error.is_some() {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                if let Some(notice) = &self.hyperframes.notice {
+                    ui.colored_label(crate::ui_theme::success(ui), notice);
+                }
+                if let Some(error) = &self.hyperframes.error {
+                    ui.colored_label(crate::ui_theme::error(ui), error);
+                }
+            });
         }
-        if let Some(error) = &self.hyperframes.error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        self.render_module_action_shortcuts(ui, "hyperframes");
         let action = if self.shell.module_action_id == "hyperframes.render" {
             "hyperframes.render"
         } else {
@@ -603,13 +611,6 @@ impl TrackContentApp {
             "inputs": { "projectId": self.shell.project_id, "quality": quality },
         });
         let agent_request_text = serde_json::to_string_pretty(&agent_request).unwrap_or_default();
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(!self.shell.project_id.is_empty(), egui::Button::new("Copier la requête agent v1")).clicked() {
-                ui.ctx().copy_text(agent_request_text.clone());
-            }
-            ui.small("Le rendu conserve l’approbation humaine et ne peut pas être autorisé par cette requête CLI.");
-        });
-
         let current_artifacts: Vec<ArtifactRecord> = self
             .shell
             .artifacts
@@ -619,17 +620,36 @@ impl TrackContentApp {
             })
             .cloned()
             .collect();
-        ui.add_space(10.0);
-        ui.heading("Résultats récupérables");
-        if current_artifacts.is_empty() {
-            ui.label("Aucun rendu enregistré pour ce projet.");
-        } else {
-            for artifact in current_artifacts {
-                ui.group(|ui| {
-                    self.module_artifact_actions(ui, &artifact);
+        ui.columns(2, |columns| {
+            columns[0].heading("Actions du module");
+            self.render_module_action_shortcuts(&mut columns[0], "hyperframes");
+            columns[0].horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        !self.shell.project_id.is_empty(),
+                        egui::Button::new("Copier la requête agent v1"),
+                    )
+                    .clicked()
+                {
+                    ui.ctx().copy_text(agent_request_text.clone());
+                }
+                ui.small("Le rendu demande une approbation Desktop distincte.");
+            });
+
+            columns[1].heading("Résultats récupérables");
+            if current_artifacts.is_empty() {
+                crate::ui_theme::workspace_panel(&mut columns[1], |ui| {
+                    ui.label(egui::RichText::new("Aucun rendu pour ce projet").strong());
+                    ui.small("Après un rendu confirmé, les fichiers vérifiés apparaîtront ici.");
                 });
+            } else {
+                for artifact in &current_artifacts {
+                    crate::ui_theme::workspace_panel(&mut columns[1], |ui| {
+                        self.module_artifact_actions(ui, artifact);
+                    });
+                }
             }
-        }
+        });
         self.artifact_video_preview_screen(ui);
         let recent: Vec<OperationRecord> = self
             .shell
@@ -642,23 +662,25 @@ impl TrackContentApp {
             .collect();
         if !recent.is_empty() {
             ui.add_space(8.0);
-            ui.heading("Historique du projet");
-            for operation in recent {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!(
-                        "{} · {} · {}",
-                        operation.status,
-                        operation.operation_id,
-                        operation
-                            .duration_ms
-                            .map(|duration| format!("{duration} ms"))
-                            .unwrap_or_else(|| "durée inconnue".to_owned())
-                    ));
-                    if let Some(error) = operation.error {
-                        ui.colored_label(crate::ui_theme::error(ui), error);
-                    }
-                });
-            }
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.heading("Historique du projet");
+                for operation in recent {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!(
+                            "{} · {} · {}",
+                            operation.status,
+                            operation.operation_id,
+                            operation
+                                .duration_ms
+                                .map(|duration| format!("{duration} ms"))
+                                .unwrap_or_else(|| "durée inconnue".to_owned())
+                        ));
+                        if let Some(error) = operation.error {
+                            ui.colored_label(crate::ui_theme::error(ui), error);
+                        }
+                    });
+                }
+            });
         }
     }
 }

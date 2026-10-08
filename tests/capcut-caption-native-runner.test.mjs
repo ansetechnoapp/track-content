@@ -53,7 +53,7 @@ test("caption write cannot start from the command runner without a matching Desk
     projectId: "project-a",
     scriptId: "capcut.caption-conversion-apply",
     inputs: { draftId: "draft-123" },
-  }), /confirmation récente dans Track Content Desktop/);
+  }), /confirmation récente liée au script, au projet et aux paramètres/);
 });
 
 test("native caption backup copies every timeline mirror, verifies bytes, and never overwrites a backup", async (t) => {

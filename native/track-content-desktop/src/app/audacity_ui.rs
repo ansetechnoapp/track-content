@@ -604,7 +604,8 @@ impl TrackContentApp {
         ui.label("Parcours guidé de la prise Audacity vers une nouvelle piste CapCut, avec états et identifiants repris automatiquement.");
         ui.small("Toutes les commandes restent allowlistées; chaque écriture conserve son précontrôle et son approbation Desktop.");
         ui.add_space(8.0);
-        ui.group(|ui| {
+        ui.columns(2, |columns| {
+            crate::ui_theme::workspace_panel(&mut columns[0], |ui| {
             ui.label(egui::RichText::new("Projet Desktop actif").strong());
             if let Some(project) = &active_project {
                 ui.label(format!("{} · projectId {}", project.title, project.project_id));
@@ -618,10 +619,10 @@ impl TrackContentApp {
             if ui.button("Choisir le projet Desktop…").clicked() {
                 self.shell.screen = Screen::Projects;
             }
-        });
+            });
 
-        ui.add_space(8.0);
-        ui.group(|ui| {
+            columns[1].add_space(8.0);
+            crate::ui_theme::workspace_panel(&mut columns[1], |ui| {
             ui.label(egui::RichText::new("1 · Projet Audacity et piste").strong());
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Choisir un fichier .aup3…").clicked() {
@@ -729,10 +730,12 @@ impl TrackContentApp {
                 ui.label(egui::RichText::new("Liaison enregistrée").strong());
                 ui.small(format!("{} · piste {} · draftId {}", link.get("projectPath").and_then(Value::as_str).unwrap_or("chemin absent"), link.get("selectedTrackName").and_then(Value::as_str).unwrap_or("piste inconnue"), link.get("draftId").and_then(Value::as_str).unwrap_or("aucun")));
             }
+            });
         });
 
         ui.add_space(8.0);
-        ui.group(|ui| {
+        ui.columns(2, |columns| {
+            crate::ui_theme::workspace_panel(&mut columns[0], |ui| {
             ui.label(egui::RichText::new("2 · Surveillance et prises").strong());
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Actualiser l’état et les prises").clicked() {
@@ -880,10 +883,10 @@ impl TrackContentApp {
                     });
                 }
             }
-        });
+            });
 
-        ui.add_space(8.0);
-        ui.group(|ui| {
+            columns[1].add_space(8.0);
+            crate::ui_theme::workspace_panel(&mut columns[1], |ui| {
             ui.label(egui::RichText::new("3 · Écoute et décisions").strong());
             let ready_variants = self
                 .audacity_selected_run()
@@ -956,23 +959,37 @@ impl TrackContentApp {
             if self.audacity.run_files_result.is_some() {
                 ui.small("Les sorties du run restent disponibles ci-dessous, avec écoute séquentielle et comparaison A/B.");
             }
+            });
         });
 
         ui.add_space(8.0);
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("4 · Ajouter à CapCut").strong());
             if !capcut_target_ready {
                 ui.colored_label(crate::ui_theme::warning(ui), "Préflight bloqué tant que le projet actif n’a pas de draftId CapCut lié et un titre strictement identique.");
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(capcut_target_ready && !self.audacity.selected_run_id.is_empty() && self.audacity_audio_approval_matches_current(), egui::Button::new("Précontrôler l’ajout CapCut"))
-                    .clicked() {
+                if ui
+                    .add_enabled(
+                        capcut_target_ready
+                            && !self.audacity.selected_run_id.is_empty()
+                            && self.audacity_audio_approval_matches_current(),
+                        egui::Button::new("Précontrôler l’ajout CapCut"),
+                    )
+                    .clicked()
+                {
                     action_to_select = Some("audacity.capcut-preflight".to_owned());
                 }
-                if ui.add_enabled(
-                    capcut_target_ready && !self.audacity.selected_run_id.is_empty() && self.audacity_audio_approval_matches_current() && self.audacity_capcut_preflight_matches_current(),
-                    egui::Button::new("Ajouter à la fin de la timeline…"),
-                ).clicked() {
+                if ui
+                    .add_enabled(
+                        capcut_target_ready
+                            && !self.audacity.selected_run_id.is_empty()
+                            && self.audacity_audio_approval_matches_current()
+                            && self.audacity_capcut_preflight_matches_current(),
+                        egui::Button::new("Ajouter à la fin de la timeline…"),
+                    )
+                    .clicked()
+                {
                     action_to_select = Some("audacity.capcut-apply".to_owned());
                 }
             });
@@ -1030,7 +1047,7 @@ impl TrackContentApp {
         if self.shell.module_action_id.starts_with("audacity.") {
             self.sync_audacity_script_inputs();
             ui.add_space(8.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Action guidée sélectionnée").strong());
                 self.render_module_action_form(ui, "audio");
             });

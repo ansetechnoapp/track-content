@@ -998,7 +998,7 @@ impl TrackContentApp {
             .iter()
             .find(|project| project.project_id == self.shell.project_id)
             .cloned();
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Contexte explicite").strong());
             ui.label(format!(
                 "projectId : {}",
@@ -1084,7 +1084,7 @@ impl TrackContentApp {
             self.plan_speech_action("speech.analyze");
         }
 
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new(format!("Vidéos du projet CapCut lié · {}", self.speech.sources.len())).strong());
             if self.speech.sources.is_empty() {
                 ui.small("Actualise les vidéos pour charger les sources du brouillon lié. Aucune vidéo externe n’est acceptée par cette analyse.");
@@ -1148,7 +1148,7 @@ impl TrackContentApp {
         });
         ui.small("Les réglages s’appliquent au prochain précontrôle et à l’analyse. La lecture du rapport importé reste distincte de l’analyse locale.");
         if let Some(preflight) = &self.speech.preflight {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 let ready = preflight.get("ready").and_then(Value::as_bool) == Some(true);
                 ui.label(
                     egui::RichText::new(if ready {
@@ -1256,7 +1256,7 @@ impl TrackContentApp {
                 ui.small("Cette revue n’écrit jamais dans le brouillon CapCut.");
             });
         });
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Séparation sur copie · plan en lecture seule").strong());
             match &separation_plan {
                 Ok(ranges) => {
@@ -1316,7 +1316,7 @@ impl TrackContentApp {
                 }
             }
         });
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Contexte visuel du segment").strong());
             if let Some((media_id, timestamp_ms, texture)) = &self.speech.preview_texture {
                 if media_id == &self.speech.selected_media_id {
@@ -1511,7 +1511,7 @@ impl TrackContentApp {
             .as_ref()
             .map(|project| project.title.clone())
             .unwrap_or_default();
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Séparer sur une copie CapCut").strong());
             ui.small(format!("Desktop précontrôlera « {exact_title} », créera une copie portant ce titre exact et appliquera trois pistes sur cette copie. Le brouillon source sera vérifié intact; la liaison changera après validation du rapport."));
             if ui.add_enabled(separation_ready, egui::Button::new("Préparer la copie et le précontrôle CapCut")).clicked() {

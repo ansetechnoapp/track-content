@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760">
+  <rect width="1280" height="760" fill="#edf1f6"/>
+  <rect x="0" y="0" width="1280" height="42" fill="#f8fafc"/>
+  <text x="22" y="27" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#253247">Track Content Desktop — état proposé</text>
+  <rect x="0" y="42" width="1280" height="718" fill="#f5f7fa"/>
+  <text x="42" y="96" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="600" fill="#1f2937">Sites et médias</text>
+  <text x="42" y="126" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#596579">Navigue sur le Web et garde tes sites fréquents en favoris.</text>
+  <rect x="42" y="152" width="448" height="42" rx="5" fill="#e6ebf2"/>
+  <text x="58" y="179" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#46546a">Favoris</text>
+  <rect x="132" y="158" width="192" height="30" rx="4" fill="#fff" stroke="#c8d1dd"/>
+  <text x="146" y="178" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#334155">Meta AI</text>
+  <rect x="42" y="212" width="1196" height="480" rx="7" fill="#fff" stroke="#d7dee8"/>
+  <text x="640" y="452" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#68758a">Choisis un favori ou saisis une adresse Web, puis clique sur Ouvrir.</text>
+  <rect x="252" y="164" width="776" height="430" rx="10" fill="#fff" stroke="#c7d0dc"/>
+  <path d="M262 164h756a10 10 0 0 1 10 10v45H252v-45a10 10 0 0 1 10-10z" fill="#f7f9fc"/>
+  <text x="640" y="197" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" fill="#374151">Gérer les favoris</text>
+  <text x="997" y="196" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#607086">×</text>
+  <line x1="252" y1="219" x2="1028" y2="219" stroke="#e2e7ee"/>
+  <text x="276" y="250" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#596579">Enregistre tes sites fréquents, renomme-les et réorganise leur ordre d’affichage.</text>
+  <rect x="276" y="270" width="342" height="30" rx="4" fill="#fff" stroke="#c8d1dd"/>
+  <text x="290" y="290" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#8792a2">Rechercher un favori…</text>
+  <rect x="628" y="270" width="100" height="30" rx="4" fill="#f7f9fc" stroke="#c8d1dd"/>
+  <text x="678" y="290" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#334155">+ Nouveau</text>
+  <line x1="276" y1="312" x2="1004" y2="312" stroke="#e2e7ee"/>
+  <rect x="276" y="322" width="342" height="31" rx="3" fill="#dce9ff"/>
+  <text x="290" y="343" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#1d4ed8">Meta AI</text>
+  <text x="290" y="369" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#718096">https://www.meta.ai/</text>
+  <text x="290" y="398" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#334155">Google Flow</text>
+  <text x="290" y="418" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#718096">https://flow.google.com/</text>
+  <text x="290" y="447" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#334155">Google Vids</text>
+  <text x="290" y="467" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#718096">https://docs.google.com/videos/</text>
+  <text x="290" y="496" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#334155">Pexels</text>
+  <text x="290" y="516" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#718096">https://www.pexels.com/videos/</text>
+  <text x="290" y="545" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#334155">Pixabay</text>
+  <text x="290" y="565" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#718096">https://pixabay.com/fr/</text>
+  <rect x="276" y="576" width="80" height="30" rx="4" fill="#f7f9fc" stroke="#c8d1dd"/>
+  <text x="316" y="596" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#334155">Monter</text>
+  <rect x="362" y="576" width="92" height="30" rx="4" fill="#f7f9fc" stroke="#c8d1dd"/>
+  <text x="408" y="596" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#334155">Descendre</text>
+  <rect x="460" y="576" width="68" height="30" rx="4" fill="#f7f9fc" stroke="#c8d1dd"/>
+  <text x="494" y="596" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#334155">Ouvrir</text>
+  <rect x="534" y="576" width="82" height="30" rx="4" fill="#f7f9fc" stroke="#c8d1dd"/>
+  <text x="575" y="596" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#334155">Supprimer</text>
+  <text x="650" y="343" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#334155">Modifier le favori</text>
+  <rect x="650" y="359" width="354" height="30" rx="4" fill="#fff" stroke="#c8d1dd"/>
+  <text x="664" y="379" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#334155">Meta AI</text>
+  <rect x="650" y="398" width="354" height="30" rx="4" fill="#fff" stroke="#c8d1dd"/>
+  <text x="664" y="418" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#334155">https://www.meta.ai/</text>
+  <text x="650" y="449" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#68758a">Les sites HTTP et HTTPS sont acceptés. Les autres schémas sont bloqués.</text>
+  <rect x="650" y="463" width="354" height="34" rx="4" fill="#e7ebf1" stroke="#c8d1dd"/>
+  <text x="827" y="485" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#334155">Enregistrer le favori</text>
+  <text x="650" y="523" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#718096">5 / 100 favoris</text>
+  <rect x="1110" y="12" width="150" height="20" rx="4" fill="#eaf0f8"/>
+  <text x="1185" y="26" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1" fill="#49617e">MAQUETTE</text>
+</svg>

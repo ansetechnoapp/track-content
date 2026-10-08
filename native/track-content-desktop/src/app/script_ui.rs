@@ -1007,7 +1007,7 @@ impl TrackContentApp {
                             }));
                         }
                         if let Some(plan) = &self.scripts.plan {
-                            ui.group(|ui| {
+                            crate::ui_theme::workspace_panel(ui, |ui| {
                                 ui.label(egui::RichText::new("Résultat du précontrôle").strong());
                                 if !plan_matches_inputs {
                                     ui.colored_label(crate::ui_theme::warning(ui),
@@ -1078,7 +1078,16 @@ impl TrackContentApp {
                             run.get("scriptId").and_then(Value::as_str).unwrap_or("inconnue")
                         ));
                         if let Some(approval) = run.get("humanApproval") {
-                            ui.small(format!("Confirmation Desktop : {} · {}",
+                            let approval_label = if approval
+                                .get("approvalSource")
+                                .and_then(Value::as_str)
+                                == Some("conversation")
+                            {
+                                "Approbation conversationnelle"
+                            } else {
+                                "Confirmation Desktop"
+                            };
+                            ui.small(format!("{approval_label} : {} · {}",
                                 approval.get("approvedBy").and_then(Value::as_str)
                                     .unwrap_or("utilisateur Desktop"),
                                 approval.get("approvedAt").and_then(Value::as_str)
@@ -1276,7 +1285,7 @@ impl TrackContentApp {
             .and_then(Value::as_str)
             .unwrap_or("unknown");
         ui.add_space(8.0);
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.heading(name);
             if let Some(description) = script.get("description").and_then(Value::as_str) {
                 ui.label(description);
@@ -1845,7 +1854,7 @@ impl TrackContentApp {
         if let Some(plan) = self.scripts.plan.as_ref().filter(|plan| {
             plan.pointer("/script/id").and_then(Value::as_str) == Some(script_id.as_str())
         }) {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Précontrôle et ressources").strong());
                 if let Some(commands) = plan.get("resolved_commands") {
                     ui.monospace(serde_json::to_string_pretty(commands).unwrap_or_default());
@@ -1913,14 +1922,24 @@ impl TrackContentApp {
             let mut open_audacity_path: Option<PathBuf> = None;
             let mut save_audacity_file: Option<(PathBuf, String)> = None;
             let mut requested_audacity_audio_preview: Option<(String, String, String)> = None;
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong("Exécution");
                     ui.label(run.get("status").and_then(Value::as_str).unwrap_or("—"));
-                    if active { ui.spinner(); }
+                    if active {
+                        ui.spinner();
+                    }
                 });
-                ui.small(format!("{} · {}", run.get("runId").and_then(Value::as_str).unwrap_or("—"), run.get("createdAt").and_then(Value::as_str).unwrap_or("date inconnue")));
-                if let Some(error) = run.get("error").and_then(Value::as_str) { ui.colored_label(crate::ui_theme::error(ui), error); }
+                ui.small(format!(
+                    "{} · {}",
+                    run.get("runId").and_then(Value::as_str).unwrap_or("—"),
+                    run.get("createdAt")
+                        .and_then(Value::as_str)
+                        .unwrap_or("date inconnue")
+                ));
+                if let Some(error) = run.get("error").and_then(Value::as_str) {
+                    ui.colored_label(crate::ui_theme::error(ui), error);
+                }
                 if let Some(outputs) = run.get("outputs") {
                     ui.label("Sorties enregistrées par le moteur");
                     ui.monospace(serde_json::to_string_pretty(outputs).unwrap_or_default());
@@ -1930,50 +1949,123 @@ impl TrackContentApp {
                     ui.label(egui::RichText::new("Fichiers du run Audacity").strong());
                     ui.small("Les chemins sont validés sous les données Desktop. Les fichiers audio s’ouvrent avec l’application Windows associée.");
                     for item in files {
-                        let name = item.get("name").and_then(Value::as_str).unwrap_or("fichier sans nom");
+                        let name = item
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("fichier sans nom");
                         if item.get("available").and_then(Value::as_bool) != Some(true) {
-                            ui.colored_label(crate::ui_theme::warning(ui), format!("{name} · {}", item.get("error").and_then(Value::as_str).unwrap_or("indisponible")));
+                            ui.colored_label(
+                                crate::ui_theme::warning(ui),
+                                format!(
+                                    "{name} · {}",
+                                    item.get("error")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("indisponible")
+                                ),
+                            );
                             continue;
                         }
-                        let storage_ref = item.get("storageRef").and_then(Value::as_str).unwrap_or_default();
+                        let storage_ref = item
+                            .get("storageRef")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
                         let artifact_path = match local_desktop_artifact_path(storage_ref) {
                             Ok(path) => path,
                             Err(error) => {
-                                ui.colored_label(crate::ui_theme::error(ui), format!("{name} · {error}"));
+                                ui.colored_label(
+                                    crate::ui_theme::error(ui),
+                                    format!("{name} · {error}"),
+                                );
                                 continue;
                             }
                         };
-                        ui.group(|ui| {
+                        crate::ui_theme::workspace_panel(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong(name);
-                                ui.label(format!("{} octets", item.get("sizeBytes").and_then(Value::as_u64).unwrap_or(0)));
-                                if ui.small_button("Copier le chemin").clicked() { ui.ctx().copy_text(storage_ref.to_owned()); }
-                                if ui.small_button("Ouvrir").clicked() { open_audacity_path = Some(artifact_path.clone()); }
-                                if ui.small_button("Enregistrer une copie").clicked() { save_audacity_file = Some((artifact_path.clone(), name.to_owned())); }
-                                if item.get("mimeType").and_then(Value::as_str).is_some_and(|mime| mime.starts_with("audio/")) {
-                                    let sha256 = item.get("sha256").and_then(Value::as_str).unwrap_or_default();
-                                    if ui.add_enabled(sha256.len() == 64, egui::Button::new("Écouter dans Desktop")).clicked() {
-                                        requested_audacity_audio_preview = Some((name.to_owned(), storage_ref.to_owned(), sha256.to_owned()));
+                                ui.label(format!(
+                                    "{} octets",
+                                    item.get("sizeBytes").and_then(Value::as_u64).unwrap_or(0)
+                                ));
+                                if ui.small_button("Copier le chemin").clicked() {
+                                    ui.ctx().copy_text(storage_ref.to_owned());
+                                }
+                                if ui.small_button("Ouvrir").clicked() {
+                                    open_audacity_path = Some(artifact_path.clone());
+                                }
+                                if ui.small_button("Enregistrer une copie").clicked() {
+                                    save_audacity_file =
+                                        Some((artifact_path.clone(), name.to_owned()));
+                                }
+                                if item
+                                    .get("mimeType")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|mime| mime.starts_with("audio/"))
+                                {
+                                    let sha256 = item
+                                        .get("sha256")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default();
+                                    if ui
+                                        .add_enabled(
+                                            sha256.len() == 64,
+                                            egui::Button::new("Écouter dans Desktop"),
+                                        )
+                                        .clicked()
+                                    {
+                                        requested_audacity_audio_preview = Some((
+                                            name.to_owned(),
+                                            storage_ref.to_owned(),
+                                            sha256.to_owned(),
+                                        ));
                                     }
                                 }
-                                if matches!(artifact_path.extension().and_then(|extension| extension.to_str()), Some("json" | "srt")) {
+                                if matches!(
+                                    artifact_path
+                                        .extension()
+                                        .and_then(|extension| extension.to_str()),
+                                    Some("json" | "srt")
+                                ) {
                                     if let Ok(contents) = std::fs::read_to_string(&artifact_path) {
-                                        if ui.small_button("Copier le contenu").clicked() { ui.ctx().copy_text(contents); }
+                                        if ui.small_button("Copier le contenu").clicked() {
+                                            ui.ctx().copy_text(contents);
+                                        }
                                     }
                                 }
                             });
-                            ui.small(format!("SHA-256 {}", item.get("sha256").and_then(Value::as_str).unwrap_or("absent")));
+                            ui.small(format!(
+                                "SHA-256 {}",
+                                item.get("sha256")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("absent")
+                            ));
                         });
                     }
                 }
                 if let Some(logs) = run.get("logs").and_then(Value::as_array) {
-                    let text = logs.iter().map(|entry| format!("{} [{}] {}", entry.get("timestamp").and_then(Value::as_str).unwrap_or(""), entry.get("stream").and_then(Value::as_str).unwrap_or(""), entry.get("message").and_then(Value::as_str).unwrap_or(""))).collect::<Vec<_>>().join("\n");
-                    if ui.button("Copier les journaux").clicked() { ui.ctx().copy_text(text); }
-                    egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                        for entry in logs.iter().rev().take(80).rev() {
-                            ui.monospace(entry.get("message").and_then(Value::as_str).unwrap_or(""));
-                        }
-                    });
+                    let text = logs
+                        .iter()
+                        .map(|entry| {
+                            format!(
+                                "{} [{}] {}",
+                                entry.get("timestamp").and_then(Value::as_str).unwrap_or(""),
+                                entry.get("stream").and_then(Value::as_str).unwrap_or(""),
+                                entry.get("message").and_then(Value::as_str).unwrap_or("")
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if ui.button("Copier les journaux").clicked() {
+                        ui.ctx().copy_text(text);
+                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(180.0)
+                        .show(ui, |ui| {
+                            for entry in logs.iter().rev().take(80).rev() {
+                                ui.monospace(
+                                    entry.get("message").and_then(Value::as_str).unwrap_or(""),
+                                );
+                            }
+                        });
                 }
             });
             if module_id == "audio" && script_id == "audacity.run-files" {
@@ -2067,7 +2159,20 @@ impl TrackContentApp {
                     && self.voice.sync_preflight.is_none())
             })
             .collect();
-        ui.group(|ui| {
+        let shortcut_actions: Vec<(String, String)> = inline_scripts
+            .iter()
+            .map(|script_id| {
+                let title = self
+                    .scripts
+                    .catalog
+                    .iter()
+                    .find(|script| script.get("id").and_then(Value::as_str) == Some(script_id))
+                    .and_then(|script| script.get("name").and_then(Value::as_str))
+                    .unwrap_or(script_id);
+                ((*script_id).to_owned(), title.to_owned())
+            })
+            .collect();
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(
                 egui::RichText::new(if module_id == "hyperframes" {
                     "Actions HyperFrames"
@@ -2081,36 +2186,76 @@ impl TrackContentApp {
             } else {
                 "Les formulaires utilisent les entrées et précontrôles du registre partagé; les écritures et rendus nécessitent une confirmation Desktop."
             });
-            ui.horizontal_wrapped(|ui| {
-                for script_id in &inline_scripts {
-                    let title = self.scripts.catalog.iter()
-                        .find(|script| script.get("id").and_then(Value::as_str) == Some(script_id))
-                        .and_then(|script| script.get("name").and_then(Value::as_str))
-                        .unwrap_or(script_id);
-                    let clicked = if module_id == "hyperframes" {
-                        ui.button(title).clicked()
-                    } else {
-                        ui.selectable_label(self.shell.module_action_id == *script_id, title).clicked()
-                    };
-                    if clicked {
-                        if self.shell.module_action_id != *script_id {
-                            let saved_voice_sync_inputs = if module_id == "voice" && script_id.starts_with("audio.capcut-sync-") {
-                                ["requestPath", "requestSha256", "preflightFingerprint"].into_iter()
-                                    .filter_map(|key| self.scripts.inputs.get(key).cloned().map(|value| (key.to_owned(), value)))
-                                    .collect::<Vec<_>>()
-                            } else { Vec::new() };
-                            self.scripts.inputs.clear();
-                            for (key, value) in saved_voice_sync_inputs { self.scripts.inputs.insert(key, value); }
-                            self.scripts.plan = None;
+            let max_columns = if ui.available_width() >= 1100.0 {
+                4
+            } else if ui.available_width() >= 620.0 {
+                2
+            } else {
+                1
+            };
+            let column_count = max_columns.min(shortcut_actions.len()).max(1);
+            let column_width = ((ui.available_width() - 8.0 * (column_count - 1) as f32)
+                / column_count as f32)
+                .max(140.0);
+            egui::Grid::new(("module-action-shortcuts", module_id))
+                .num_columns(column_count)
+                .spacing(egui::vec2(8.0, 8.0))
+                .show(ui, |ui| {
+                    for (index, (script_id, title)) in shortcut_actions.iter().enumerate() {
+                        let selected =
+                            module_id != "hyperframes" && self.shell.module_action_id == *script_id;
+                        let tile_fill = if selected {
+                            ui.visuals().selection.bg_fill
+                        } else {
+                            ui.visuals().widgets.inactive.bg_fill
+                        };
+                        let clicked = ui
+                            .add_sized(
+                                [column_width, 34.0],
+                                egui::Button::new(title)
+                                    .selected(selected)
+                                    .fill(tile_fill)
+                                    .stroke(ui.visuals().widgets.inactive.bg_stroke)
+                                    .wrap(),
+                            )
+                            .clicked();
+                        if clicked {
+                            if self.shell.module_action_id != *script_id {
+                                let saved_voice_sync_inputs = if module_id == "voice"
+                                    && script_id.starts_with("audio.capcut-sync-")
+                                {
+                                    ["requestPath", "requestSha256", "preflightFingerprint"]
+                                        .into_iter()
+                                        .filter_map(|key| {
+                                            self.scripts
+                                                .inputs
+                                                .get(key)
+                                                .cloned()
+                                                .map(|value| (key.to_owned(), value))
+                                        })
+                                        .collect::<Vec<_>>()
+                                } else {
+                                    Vec::new()
+                                };
+                                self.scripts.inputs.clear();
+                                for (key, value) in saved_voice_sync_inputs {
+                                    self.scripts.inputs.insert(key, value);
+                                }
+                                self.scripts.plan = None;
+                            }
+                            self.shell.module_action_id = script_id.clone();
+                            self.scripts.selected_id = script_id.clone();
+                            if module_id == "hyperframes" {
+                                self.open_or_focus_tab(WorkspaceTab::module("scripts"));
+                            }
                         }
-                        self.shell.module_action_id = (*script_id).to_owned();
-                        self.scripts.selected_id = (*script_id).to_owned();
-                        if module_id == "hyperframes" {
-                            self.open_or_focus_tab(WorkspaceTab::module("scripts"));
+                        if index % column_count == column_count - 1
+                            || index + 1 == shortcut_actions.len()
+                        {
+                            ui.end_row();
                         }
                     }
-                }
-            });
+                });
         });
         if module_id == "quiz-video" {
             self.sync_quiz_video_render_inputs();
@@ -2299,7 +2444,7 @@ impl TrackContentApp {
                 })
                 .collect::<Vec<_>>();
             if !backups.is_empty() {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.label(
                         egui::RichText::new("Sauvegardes enregistrées pour ce brouillon").strong(),
                     );

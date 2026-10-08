@@ -2,7 +2,7 @@
 
 use super::{
     ArtifactRecord, Database, Duration, Instant, Path, RightPanelTab, Screen, TrackContentApp,
-    Value, WorkspaceTab, egui, summarize_task_statuses,
+    Value, WorkspaceTab, egui,
 };
 
 impl TrackContentApp {
@@ -207,7 +207,7 @@ impl TrackContentApp {
         false
     }
 
-    fn navigate_to_primary(&mut self, screen: Screen) {
+    pub(super) fn navigate_to_primary(&mut self, screen: Screen) {
         self.open_or_focus_tab(WorkspaceTab::for_screen(screen));
     }
 
@@ -356,41 +356,32 @@ impl TrackContentApp {
         let artifact_preview_right_panel = self.shell.right_panel_tab
             == RightPanelTab::ArtifactPreview
             && self.artifact_video_preview_available();
+        let media_viewer_right_panel =
+            self.shell.right_panel_tab == RightPanelTab::MediaViewer && self.media_viewer.open;
         let surface = self.layout_surface();
         let available_width = ctx.viewport_rect().width();
-        let mut effective = if browser_right_panel || artifact_preview_right_panel {
-            self.shell
-                .layout_preferences
-                .effective_with_auxiliary_right_panel(surface, available_width, true)
-        } else {
-            self.shell
-                .layout_preferences
-                .effective(surface, available_width)
-        };
+        let mut effective =
+            if browser_right_panel || artifact_preview_right_panel || media_viewer_right_panel {
+                self.shell
+                    .layout_preferences
+                    .effective_with_auxiliary_right_panel(surface, available_width, true)
+            } else {
+                self.shell
+                    .layout_preferences
+                    .effective(surface, available_width)
+            };
         if self.shell.right_panel_focused
             && surface != crate::layout::LayoutSurface::Tools
             && self.shell.layout_preferences.right_panel_visible
             && self.right_panel_has_content()
         {
             let rail_width = 76.0;
-            let mut navigation_visible = self.shell.layout_preferences.navigation_visible;
-            let mut navigation_width = if navigation_visible {
-                self.shell.layout_preferences.navigation_width
-            } else {
-                0.0
-            };
-            if available_width - rail_width - navigation_width < 260.0 {
-                navigation_visible = false;
-                navigation_width = 0.0;
-            }
-            effective.navigation_visible = navigation_visible;
-            effective.navigation_compacted =
-                self.shell.layout_preferences.navigation_visible && !navigation_visible;
+            effective.navigation_visible = self.shell.layout_preferences.navigation_visible;
+            effective.navigation_compacted = false;
             effective.context_visible = surface != crate::layout::LayoutSurface::Sites
                 && self.shell.layout_preferences.context_visible;
             effective.context_compacted = false;
-            effective.right_panel_width =
-                (available_width - rail_width - navigation_width).max(0.0);
+            effective.right_panel_width = (available_width - rail_width).max(0.0);
         }
         effective
     }
@@ -402,6 +393,9 @@ impl TrackContentApp {
     }
 
     fn toggle_context_panel(&mut self) {
+        if self.shell.right_panel_tab == RightPanelTab::MediaViewer {
+            self.stop_media_viewer_playback();
+        }
         self.shell.layout_preferences.context_visible =
             !self.shell.layout_preferences.context_visible;
         if self.shell.layout_preferences.context_visible {
@@ -465,7 +459,13 @@ impl TrackContentApp {
         let pending_browser = self.shell.pending_right_panel_tab == Some(RightPanelTab::Browser);
         let show_artifact_preview = self.shell.right_panel_tab == RightPanelTab::ArtifactPreview
             && self.artifact_video_preview_available();
-        show_context || show_terminal || show_browser || pending_browser || show_artifact_preview
+        let show_media_viewer = self.media_viewer.open;
+        show_context
+            || show_terminal
+            || show_browser
+            || pending_browser
+            || show_artifact_preview
+            || show_media_viewer
     }
 
     fn right_panel_control_enabled(&self) -> bool {
@@ -483,6 +483,9 @@ impl TrackContentApp {
         }
         if self.right_panel_control_active() {
             self.shell.layout_preferences.right_panel_visible = false;
+            if self.shell.right_panel_tab == RightPanelTab::MediaViewer {
+                self.stop_media_viewer_playback();
+            }
             self.shell.right_panel_focused = false;
         } else {
             self.shell.layout_preferences.right_panel_visible = true;
@@ -539,6 +542,11 @@ impl TrackContentApp {
     }
 
     pub(super) fn activate_right_panel_tab(&mut self, tab: RightPanelTab, ctx: &egui::Context) {
+        if self.shell.right_panel_tab == RightPanelTab::MediaViewer
+            && tab != RightPanelTab::MediaViewer
+        {
+            self.stop_media_viewer_playback();
+        }
         match tab {
             RightPanelTab::Context => {
                 self.shell.layout_preferences.right_panel_visible = true;
@@ -584,11 +592,20 @@ impl TrackContentApp {
                 self.mark_layout_preferences_dirty();
                 self.shell.right_panel_tab = RightPanelTab::ArtifactPreview;
             }
+            RightPanelTab::MediaViewer => {
+                self.shell.layout_preferences.right_panel_visible = true;
+                self.media_viewer.open = true;
+                self.mark_layout_preferences_dirty();
+                self.shell.right_panel_tab = RightPanelTab::MediaViewer;
+            }
         }
         ctx.request_repaint();
     }
 
     pub(super) fn reset_layout_preferences(&mut self) {
+        if self.shell.right_panel_tab == RightPanelTab::MediaViewer {
+            self.stop_media_viewer_playback();
+        }
         self.shell.layout_preferences = crate::layout::LayoutPreferences::default();
         self.shell.right_panel_focused = false;
         self.workspaces.terminal_workspace.set_visible(false);
@@ -995,6 +1012,7 @@ impl TrackContentApp {
             return self.tools_mode_bar(ctx);
         }
         let mut requested_mode = None;
+        let mut inline_tab_departure_authorized = false;
         let mut toggle_terminal = false;
         let mut toggle_right_panel = false;
         let mut toggle_right_panel_focus = false;
@@ -1114,7 +1132,7 @@ impl TrackContentApp {
                             ui.close();
                         }
                         ui.separator();
-                        if ui.button(if self.shell.layout_preferences.navigation_visible { "Masquer la navigation gauche" } else { "Afficher la navigation gauche" }).clicked() {
+                        if ui.button(if self.shell.layout_preferences.navigation_visible { "Fermer la bibliothèque de modules" } else { "Ouvrir la bibliothèque de modules" }).clicked() {
                             self.toggle_navigation_panel();
                             ui.close();
                         }
@@ -1154,6 +1172,15 @@ impl TrackContentApp {
                             ui.close();
                         }
                     });
+                    ui.separator();
+                    let tab_width = (ui.available_width() - 560.0).clamp(120.0, 920.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(tab_width, ui.available_height()),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            inline_tab_departure_authorized |= self.workspace_tab_strip(ui);
+                        },
+                    );
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
@@ -1179,7 +1206,7 @@ impl TrackContentApp {
                             } else if self.shell.layout_preferences.context_visible
                                 && !effective_layout.context_visible
                             {
-                                "Le contexte est temporairement replié pour préserver l’espace central. Masquez la navigation gauche pour le faire apparaître."
+                                "Le contexte est temporairement replié pour préserver l’espace central. Fermez la bibliothèque pour le faire apparaître."
                             } else {
                                 "Afficher ou masquer le contexte à droite."
                             };
@@ -1242,11 +1269,11 @@ impl TrackContentApp {
                                 if self.shell.layout_preferences.navigation_visible
                                     && !effective_layout.navigation_visible
                                 {
-                                    "La navigation textuelle est temporairement repliée pour préserver le Terminal docké à droite."
+                                    "La bibliothèque est temporairement masquée pour préserver le Terminal docké à droite."
                                 } else if self.shell.layout_preferences.navigation_visible {
-                                    "Masquer la navigation textuelle gauche; le rail reste visible."
+                                    "Fermer le tiroir Bibliothèque; les destinations restent dans le rail."
                                 } else {
-                                    "Afficher la navigation textuelle gauche."
+                                    "Ouvrir le tiroir Bibliothèque des modules et ressources."
                                 },
                                 egui::vec2(32.0, 30.0),
                                 None,
@@ -1293,111 +1320,101 @@ impl TrackContentApp {
             self.workspaces.bottom_panel.toggle();
         }
         match requested_mode {
-            Some(true) => self.switch_to_native_mode(),
+            Some(true) => self.switch_to_native_mode() || inline_tab_departure_authorized,
             Some(false) => {
                 self.switch_to_tools_mode();
                 false
             }
-            None => false,
+            None => inline_tab_departure_authorized,
         }
     }
 
-    pub(super) fn tab_bar(&mut self, ctx: &egui::Context) -> bool {
+    fn workspace_tab_strip(&mut self, ui: &mut egui::Ui) -> bool {
         self.sync_active_tab_from_screen();
         let tabs = self.shell.open_tabs.clone();
         let mut close_tab_index = None;
         let mut activate_tab_index = None;
-        egui::TopBottomPanel::top("primary-tabs")
-            .frame(
-                egui::Frame::new()
-                    .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(egui::Margin::symmetric(8, 4)),
-            )
-            .show(ctx, |ui| {
-                let enabled = self.workspaces.pending_screen_after_tools.is_none();
-                ui.add_enabled_ui(enabled, |ui| {
-                    egui::ScrollArea::horizontal()
-                        .id_salt("workspace-tabs-scroll")
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                for (index, tab) in tabs.iter().enumerate() {
-                                    let (title, icon) = self.workspace_tab_label(index, tab);
-                                    let selected = self.shell.active_tab_index == index
-                                        && self.shell.screen == tab.screen;
-                                    let accent = if selected {
-                                        ui.visuals().selection.stroke.color
-                                    } else {
-                                        ui.visuals().text_color()
-                                    };
-                                    let text_color = ui.visuals().text_color();
-                                    let response = egui::Frame::new()
-                                        .fill(if selected {
-                                            ui.visuals().selection.bg_fill
-                                        } else {
-                                            egui::Color32::TRANSPARENT
-                                        })
-                                        .stroke(if selected {
-                                            egui::Stroke::new(
-                                                1.0,
-                                                ui.visuals().selection.stroke.color,
+        let enabled = self.workspaces.pending_screen_after_tools.is_none();
+        ui.add_enabled_ui(enabled, |ui| {
+            egui::ScrollArea::horizontal()
+                .id_salt("workspace-tabs-scroll")
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (index, tab) in tabs.iter().enumerate() {
+                            let (title, icon) = self.workspace_tab_label(index, tab);
+                            let selected = self.shell.active_tab_index == index
+                                && self.shell.screen == tab.screen;
+                            let accent = if selected {
+                                ui.visuals().selection.stroke.color
+                            } else {
+                                ui.visuals().text_color()
+                            };
+                            let text_color = ui.visuals().text_color();
+                            let response = egui::Frame::new()
+                                .fill(if selected {
+                                    ui.visuals().selection.bg_fill
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                })
+                                .stroke(if selected {
+                                    egui::Stroke::new(
+                                        1.0,
+                                        ui.visuals().selection.stroke.color,
+                                    )
+                                } else {
+                                    egui::Stroke::NONE
+                                })
+                                .corner_radius(egui::CornerRadius::same(7))
+                                .inner_margin(egui::Margin::symmetric(8, 3))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        crate::shell_icons::inline(ui, icon, accent, &title);
+                                        if ui
+                                            .selectable_label(
+                                                selected,
+                                                egui::RichText::new(&title)
+                                                    .size(13.5)
+                                                    .strong()
+                                                    .color(text_color),
                                             )
-                                        } else {
-                                            egui::Stroke::NONE
-                                        })
-                                        .corner_radius(egui::CornerRadius::same(7))
-                                        .inner_margin(egui::Margin::symmetric(8, 3))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                crate::shell_icons::inline(
-                                                    ui, icon, accent, &title,
-                                                );
-                                                if ui
-                                                    .selectable_label(
-                                                        selected,
-                                                        egui::RichText::new(&title)
-                                                            .size(13.5)
-                                                            .strong()
-                                                            .color(text_color),
-                                                    )
-                                                    .on_hover_text(if selected {
-                                                        format!("{title} · onglet actif")
-                                                    } else {
-                                                        title.clone()
-                                                    })
-                                                    .clicked()
-                                                {
-                                                    activate_tab_index = Some(index);
-                                                }
-                                                if crate::shell_icons::icon_button(
-                                                    ui,
-                                                    crate::shell_icons::Icon::Close,
-                                                    false,
-                                                    true,
-                                                    "Fermer l’onglet",
-                                                    egui::vec2(22.0, 22.0),
-                                                    None,
-                                                )
-                                                .clicked()
-                                                {
-                                                    close_tab_index = Some(index);
-                                                }
-                                            });
-                                        });
-                                    if selected {
-                                        let rect = response.response.rect;
-                                        ui.painter().rect_filled(
-                                            egui::Rect::from_min_max(
-                                                egui::pos2(rect.left() + 9.0, rect.bottom() - 2.0),
-                                                egui::pos2(rect.right() - 9.0, rect.bottom()),
-                                            ),
-                                            egui::CornerRadius::same(1),
-                                            accent,
-                                        );
-                                    }
-                                }
-                            });
-                        });
+                                            .on_hover_text(if selected {
+                                                format!("{title} · onglet actif")
+                                            } else {
+                                                title.clone()
+                                            })
+                                            .clicked()
+                                        {
+                                            activate_tab_index = Some(index);
+                                        }
+                                        if crate::shell_icons::icon_button(
+                                            ui,
+                                            crate::shell_icons::Icon::Close,
+                                            false,
+                                            true,
+                                            "Fermer l’onglet",
+                                            egui::vec2(22.0, 22.0),
+                                            None,
+                                        )
+                                        .clicked()
+                                        {
+                                            close_tab_index = Some(index);
+                                        }
+                                    });
+                                });
+                            if selected {
+                                let rect = response.response.rect;
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_min_max(
+                                        egui::pos2(rect.left() + 9.0, rect.bottom() - 2.0),
+                                        egui::pos2(rect.right() - 9.0, rect.bottom()),
+                                    ),
+                                    egui::CornerRadius::same(1),
+                                    accent,
+                                );
+                            }
+                        }
+                    });
                 });
             });
         let mut tools_departure_authorized = false;
@@ -1410,8 +1427,26 @@ impl TrackContentApp {
         tools_departure_authorized
     }
 
+    pub(super) fn tab_bar(&mut self, ctx: &egui::Context) -> bool {
+        if self.shell.screen != Screen::Tools {
+            return false;
+        }
+        let mut tools_departure_authorized = false;
+        egui::TopBottomPanel::top("primary-tabs")
+            .frame(
+                egui::Frame::new()
+                    .fill(ctx.style().visuals.panel_fill)
+                    .inner_margin(egui::Margin::symmetric(8, 4)),
+            )
+            .show(ctx, |ui| {
+                tools_departure_authorized |= self.workspace_tab_strip(ui);
+            });
+        tools_departure_authorized
+    }
+
     pub(super) fn navigation_rail(&mut self, ctx: &egui::Context) {
         let mut selected_screen = None;
+        let mut toggle_library = false;
         egui::SidePanel::left("navigation-rail")
             .exact_width(76.0)
             .resizable(false)
@@ -1420,11 +1455,10 @@ impl TrackContentApp {
                 ui.add_space(14.0);
                 let rail_button = |ui: &mut egui::Ui,
                                    icon: crate::shell_icons::Icon,
-                                   title: &str,
+                                   tooltip: &str,
                                    selected: bool,
                                    enabled: bool| {
-                    let tooltip = title.replace('\n', " ");
-                    crate::shell_icons::rail_button(ui, icon, title, &tooltip, selected, enabled)
+                    crate::shell_icons::rail_button(ui, icon, tooltip, selected, enabled)
                 };
                 egui::ScrollArea::vertical()
                     .id_salt("navigation-rail-destinations")
@@ -1435,7 +1469,7 @@ impl TrackContentApp {
                                 (
                                     Screen::Home,
                                     crate::shell_icons::Icon::Home,
-                                    "Accueil\nagents",
+                                    "Accueil agents",
                                 ),
                                 (
                                     Screen::Projects,
@@ -1445,37 +1479,41 @@ impl TrackContentApp {
                                 (
                                     Screen::Import,
                                     crate::shell_icons::Icon::Import,
-                                    "Importer\nles projets",
+                                    "Importer les projets",
                                 ),
                                 (
                                     Screen::Production,
                                     crate::shell_icons::Icon::Production,
-                                    "Nouvelle\nproduction",
+                                    "Nouvelle production",
                                 ),
                                 (
                                     Screen::History,
                                     crate::shell_icons::Icon::History,
-                                    "Opérations\net résultats",
+                                    "Opérations et résultats",
                                 ),
-                                (
-                                    Screen::Tools,
-                                    crate::shell_icons::Icon::Tools,
-                                    "Outils web\n/tools",
-                                ),
-                                (
-                                    Screen::Sites,
-                                    crate::shell_icons::Icon::Sites,
-                                    "Sites et\nmédias",
-                                ),
+                                (Screen::Tools, crate::shell_icons::Icon::Tools, "Outils web"),
                             ];
-                            for (screen, icon, title) in destinations {
-                                if rail_button(ui, icon, title, self.shell.screen == screen, true)
+                            for (screen, icon, tooltip) in destinations {
+                                if rail_button(ui, icon, tooltip, self.shell.screen == screen, true)
                                     .clicked()
                                 {
                                     selected_screen = Some(screen);
                                 }
                                 ui.add_space(4.0);
                             }
+                            ui.separator();
+                            if rail_button(
+                                ui,
+                                crate::shell_icons::Icon::Navigation,
+                                "Bibliothèque des modules et ressources",
+                                self.shell.layout_preferences.navigation_visible,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                toggle_library = true;
+                            }
+                            ui.add_space(4.0);
                             ui.separator();
                             if rail_button(
                                 ui,
@@ -1491,38 +1529,52 @@ impl TrackContentApp {
                         });
                     });
             });
+        if toggle_library {
+            self.toggle_navigation_panel();
+        }
         if let Some(screen) = selected_screen {
             self.open_navigation_destination(screen);
         }
     }
 
     pub(super) fn sidebar(&mut self, ctx: &egui::Context, width: f32) -> Option<f32> {
-        let output = egui::SidePanel::left("navigation")
-            .default_width(width)
-            .min_width(220.0)
-            .max_width(340.0)
-            .resizable(true)
-            .frame(
-                egui::Frame::new()
-                    .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(egui::Margin::symmetric(13, 10)),
-            )
+        let available = ctx.available_rect();
+        let mut close_library = false;
+        egui::Area::new(egui::Id::new("navigation-library-drawer"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(available.min)
             .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(ctx.style().visuals.window_fill)
+                    .stroke(ctx.style().visuals.widgets.noninteractive.bg_stroke)
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .inner_margin(egui::Margin::symmetric(14, 12))
+                    .show(ui, |ui| {
+                ui.set_width(width.clamp(260.0, 360.0));
+                ui.set_min_height(available.height());
                 ui.add_space(5.0);
-                ui.label(egui::RichText::new("TRACK CONTENT").size(16.0).strong());
-                ui.label(
-                    egui::RichText::new("Desktop · production locale")
-                        .size(12.5)
-                        .color(ui.visuals().weak_text_color()),
-                );
-                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("Bibliothèque").size(19.0).strong());
+                        ui.small("Modules de production · ressources Stickman");
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::shell_icons::icon_button(
+                            ui,
+                            crate::shell_icons::Icon::Close,
+                            false,
+                            true,
+                            "Fermer la bibliothèque",
+                            egui::vec2(28.0, 28.0),
+                            None,
+                        )
+                        .clicked()
+                        {
+                            close_library = true;
+                        }
+                    });
+                });
                 ui.separator();
-                ui.label(
-                    egui::RichText::new("MODULES · /TOOLS")
-                        .size(10.5)
-                        .strong()
-                        .color(ui.visuals().weak_text_color()),
-                );
                 let mut clear_module_search = false;
                 ui.horizontal(|ui| {
                     ui.add(
@@ -1637,10 +1689,12 @@ impl TrackContentApp {
                     }
                     ui.small("Rust · egui · SQLite");
                 });
+                    });
             });
-        let actual_width = output.response.rect.width();
-        ((actual_width - self.shell.layout_preferences.navigation_width).abs() > 1.0)
-            .then_some(actual_width)
+        if close_library {
+            self.toggle_navigation_panel();
+        }
+        None
     }
 
     fn render_context_panel(&self, ui: &mut egui::Ui) {
@@ -1720,12 +1774,16 @@ impl TrackContentApp {
             && self.shell.screen != Screen::Tools;
         let show_artifact_preview = self.shell.right_panel_tab == RightPanelTab::ArtifactPreview
             && self.artifact_video_preview_available();
+        let show_media_viewer =
+            self.shell.right_panel_tab == RightPanelTab::MediaViewer && self.media_viewer.open;
         let pending_browser = self.shell.pending_right_panel_tab == Some(RightPanelTab::Browser);
         if !effective.right_panel_visible
             || (!show_context
                 && !show_terminal
                 && !show_browser
                 && !show_artifact_preview
+                && !show_media_viewer
+                && !self.media_viewer.open
                 && !pending_browser)
         {
             return None;
@@ -1764,7 +1822,7 @@ impl TrackContentApp {
             })
             .max_width(if self.shell.right_panel_focused {
                 width
-            } else if terminal_tab_selected || browser_tab_selected {
+            } else if terminal_tab_selected || browser_tab_selected || show_media_viewer {
                 840.0
             } else {
                 420.0
@@ -1779,7 +1837,9 @@ impl TrackContentApp {
                 let mut requested_tab = None;
                 let mut add_terminal = false;
                 let mut add_browser = false;
+                let mut add_media_viewer = false;
                 let mut close_browser = false;
+                let mut close_media_viewer = false;
                 let mut expand_requested = false;
                 ui.horizontal_wrapped(|ui| {
                     if ui
@@ -1837,6 +1897,28 @@ impl TrackContentApp {
                     {
                         requested_tab = Some(RightPanelTab::ArtifactPreview);
                     }
+                    if self.media_viewer.open {
+                        if ui
+                            .selectable_label(
+                                self.shell.right_panel_tab == RightPanelTab::MediaViewer,
+                                egui::RichText::new("Média")
+                                    .color(tab_text(
+                                        self.shell.right_panel_tab == RightPanelTab::MediaViewer,
+                                    )),
+                            )
+                            .on_hover_text("Lire une image ou une vidéo locale")
+                            .clicked()
+                        {
+                            requested_tab = Some(RightPanelTab::MediaViewer);
+                        }
+                        if ui
+                            .small_button(egui::RichText::new("×").color(tab_text(false)))
+                            .on_hover_text("Fermer l’onglet Média")
+                            .clicked()
+                        {
+                            close_media_viewer = true;
+                        }
+                    }
                     ui.menu_button(egui::RichText::new("+").color(tab_text(false)), |ui| {
                         if ui.button("Nouveau terminal").clicked() {
                             add_terminal = true;
@@ -1844,6 +1926,10 @@ impl TrackContentApp {
                         }
                         if ui.button("Navigateur intégré").clicked() {
                             add_browser = true;
+                            ui.close();
+                        }
+                        if ui.button("Ouvrir une image ou une vidéo…").clicked() {
+                            add_media_viewer = true;
                             ui.close();
                         }
                     });
@@ -1880,7 +1966,7 @@ impl TrackContentApp {
                     self.workspaces.terminal_workspace.show_in_ui(ui, ctx);
                 } else if browser_tab_selected {
                     ui.heading("Navigateur intégré");
-                    ui.small("Choisis un fournisseur autorisé. Les adresses restent limitées à son domaine.");
+                    ui.small("Ouvre un favori ou saisis une adresse HTTP/HTTPS. Tous les domaines sont accessibles.");
                     *sites_browser_rect = self.workspaces.sites_workspace
                         .compact_browser_ui(ui, &mut self.workspaces.webview_host);
                 } else if show_artifact_preview {
@@ -1888,10 +1974,15 @@ impl TrackContentApp {
                         .id_salt("right-panel-artifact-video-preview")
                         .auto_shrink([false, false])
                         .show(ui, |ui| self.render_artifact_video_preview(ui));
+                } else if show_media_viewer {
+                    egui::ScrollArea::vertical()
+                        .id_salt("right-panel-media-viewer")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.render_media_viewer(ui));
                 } else if show_context || effective.context_visible {
                     self.render_context_panel(ui);
                 } else {
-                    ui.label("Choisis un onglet ou utilise + pour ouvrir un terminal ou le navigateur.");
+                    ui.label("Choisis un onglet ou utilise + pour ouvrir un terminal, un navigateur ou un média.");
                 }
 
                 if let Some(tab) = requested_tab {
@@ -1907,6 +1998,9 @@ impl TrackContentApp {
                     }
                     ctx.request_repaint();
                 }
+                if close_media_viewer {
+                    self.close_media_viewer(ctx);
+                }
                 if add_terminal {
                     self.workspaces.terminal_workspace
                         .set_position(crate::layout::DockPosition::Right);
@@ -1917,6 +2011,9 @@ impl TrackContentApp {
                 }
                 if add_browser {
                     self.activate_right_panel_tab(RightPanelTab::Browser, ctx);
+                }
+                if add_media_viewer {
+                    self.open_media_viewer(ctx);
                 }
             });
         let actual_width = output.response.rect.width();
@@ -1984,409 +2081,4 @@ impl TrackContentApp {
         Some((output.response.rect.height(), max_height, output.inner))
     }
 
-    pub(super) fn home_screen(&mut self, ui: &mut egui::Ui) {
-        const PROJECT_CARD_INLINE_MIN_WIDTH: f32 = 720.0;
-
-        self.refresh_home_snapshot_if_needed();
-        ui.label(
-            egui::RichText::new("Espace de production des agents")
-                .size(28.0)
-                .strong()
-                .color(ui.visuals().text_color()),
-        );
-        ui.label(
-            egui::RichText::new(
-                "Prépare les plans, garde le contexte projet visible et retrouve chaque module de production.",
-            )
-            .size(15.0)
-            .color(ui.visuals().weak_text_color()),
-        );
-        ui.add_space(14.0);
-        let active_project = self
-            .project_catalog
-            .projects
-            .iter()
-            .find(|project| project.project_id == self.shell.project_id)
-            .cloned();
-        let is_diagnostic_fixture = active_project.as_ref().is_some_and(|active| {
-            active.project_id == "gui-fixture"
-                && active.draft_id.as_deref() == Some("GUI-FIXTURE-DRAFT")
-        });
-        crate::ui_theme::surface_card(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            let show_project_summary = |ui: &mut egui::Ui| {
-                ui.label(
-                    egui::RichText::new(if is_diagnostic_fixture {
-                        "DÉMONSTRATION"
-                    } else if active_project.is_some() {
-                        "PROJET ACTIF"
-                    } else {
-                        "PROJET REQUIS"
-                    })
-                    .size(10.5)
-                    .strong()
-                    .color(egui::Color32::from_rgb(37, 99, 235)),
-                );
-                if let Some(active) = &active_project {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&active.title)
-                                .size(20.0)
-                                .strong()
-                                .color(ui.visuals().text_color()),
-                        )
-                        .wrap(),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(format!("projectId · {}", active.project_id))
-                                .size(12.5)
-                                .color(ui.visuals().weak_text_color()),
-                        )
-                        .wrap(),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(format!(
-                                "draftId CapCut · {}",
-                                active.draft_id.as_deref().unwrap_or("aucune liaison")
-                            ))
-                            .size(12.5)
-                            .color(ui.visuals().weak_text_color()),
-                        )
-                        .wrap(),
-                    );
-                } else {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new("Aucun projet importé ou sélectionné.")
-                                .size(17.0)
-                                .strong(),
-                        )
-                        .wrap(),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(
-                                "Sélectionne un projet pour associer les plans et les résultats à son projectId.",
-                            )
-                            .size(13.0)
-                            .color(ui.visuals().weak_text_color()),
-                        )
-                        .wrap(),
-                    );
-                }
-            };
-            let mut create_plan_clicked = false;
-            let mut show_project_action = |ui: &mut egui::Ui| {
-                let primary = egui::Button::new(
-                    egui::RichText::new("＋  Créer un plan agent")
-                        .size(14.0)
-                        .strong()
-                        .color(egui::Color32::WHITE),
-                )
-                .fill(egui::Color32::from_rgb(37, 99, 235))
-                .stroke(egui::Stroke::NONE)
-                .min_size(egui::vec2(190.0, 42.0));
-                if ui.add_enabled(active_project.is_some(), primary).clicked() {
-                    create_plan_clicked = true;
-                }
-                if active_project.is_none() {
-                    ui.label(
-                        egui::RichText::new("Choisis d’abord un projet")
-                            .size(11.5)
-                            .color(ui.visuals().weak_text_color()),
-                    );
-                }
-            };
-
-            if ui.available_width() >= PROJECT_CARD_INLINE_MIN_WIDTH {
-                ui.columns(2, |columns| {
-                    show_project_summary(&mut columns[0]);
-                    columns[1].with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
-                        show_project_action(ui)
-                    });
-                });
-            } else {
-                ui.vertical(|ui| {
-                    show_project_summary(ui);
-                    ui.add_space(8.0);
-                    show_project_action(ui);
-                });
-            }
-            if create_plan_clicked {
-                self.navigate_to_primary(Screen::Production);
-            }
-        });
-        ui.add_space(9.0);
-        ui.horizontal_wrapped(|ui| {
-            let secondary = |label: &str| {
-                egui::Button::new(egui::RichText::new(label).size(13.0))
-                    .fill(egui::Color32::TRANSPARENT)
-                    .stroke(egui::Stroke::NONE)
-            };
-            if ui.add(secondary("▱  Projets")).clicked() {
-                self.navigate_to_primary(Screen::Projects);
-            }
-            if ui.add(secondary("▶  Voir les exécutions")).clicked() {
-                self.shell.screen = Screen::History;
-                self.refresh_operations();
-            }
-            if ui
-                .add(secondary("▣  Consulter les ressources stickman"))
-                .clicked()
-            {
-                self.shell.screen = Screen::Reference;
-            }
-            if ui.add(secondary("↻  Actualiser le suivi")).clicked() {
-                self.refresh_home_snapshot();
-            }
-        });
-        ui.add_space(9.0);
-        ui.label(
-            egui::RichText::new("Pilotage agent")
-                .size(21.0)
-                .strong()
-                .color(egui::Color32::from_rgb(17, 24, 39)),
-        );
-        let dashboard_plan = self
-            .shell
-            .current_plan
-            .as_ref()
-            .filter(|plan| self.plan_matches_active_project(plan))
-            .cloned()
-            .or_else(|| {
-                self.shell
-                    .home_latest_plan
-                    .as_ref()
-                    .filter(|plan| self.plan_matches_active_project(plan))
-                    .cloned()
-            });
-        ui.columns(2, |columns| {
-            crate::ui_theme::surface_card(&mut columns[0], |ui| {
-                ui.label(
-                    egui::RichText::new("Plan et tâches")
-                        .size(17.0)
-                        .strong(),
-                );
-                ui.add_space(5.0);
-                if let Some(plan) = &dashboard_plan {
-                    let progress = summarize_task_statuses(plan.tasks.iter().map(|task| task.status.as_str()));
-                    ui.strong(format!("{} · {} · {}", plan.project_title, plan.recipe_id, plan.status));
-                    ui.small(format!("{} · {} tâche(s)", plan.run_id, progress.total));
-                    let fraction = if progress.total == 0 { 0.0 } else { progress.completed as f32 / progress.total as f32 };
-                    ui.add(egui::ProgressBar::new(fraction).text(format!(
-                        "{} terminée(s) · {} active(s) · {} à valider · {} à reprendre · {} en attente",
-                        progress.completed, progress.running, progress.awaiting_review, progress.needs_attention, progress.waiting
-                    )));
-                    if self.shell.worker_active || plan.status == "running_checks" {
-                        ui.colored_label(egui::Color32::LIGHT_BLUE, "Contrôles locaux en cours…");
-                    }
-                    let mut visible_tasks = plan.tasks.iter().filter(|task| task.status != "completed").take(4).collect::<Vec<_>>();
-                    if visible_tasks.is_empty() { visible_tasks.extend(plan.tasks.iter().take(4)); }
-                    for task in visible_tasks {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(format!("{}. {} · {}", task.sequence, task.title, task.status));
-                            if let Some(error) = task.error.as_deref() {
-                                ui.colored_label(crate::ui_theme::error(ui), error);
-                            }
-                        });
-                    }
-                    if ui.button("Ouvrir ce plan >").clicked() { self.open_run(&plan.run_id); }
-                } else {
-                    if active_project.is_none() {
-                        ui.label("Choisis un projet actif pour afficher ses plans et tâches.");
-                        if ui.small_button("Ouvrir les projets  ›").clicked() {
-                            self.navigate_to_primary(Screen::Projects);
-                        }
-                    } else if let Some(run) = self.shell.history
-                        .iter()
-                        .find(|run| run.project_id.as_deref() == Some(self.shell.project_id.as_str()))
-                        .cloned()
-                    {
-                        ui.label(format!("{} · {} · {}", run.recipe_id, run.project_title, run.status));
-                        ui.small("Le détail des tâches n’a pas pu être chargé.");
-                        if ui.button("Ouvrir le dernier plan >").clicked() { self.open_run(&run.run_id); }
-                    } else {
-                        ui.label("Aucun plan enregistré pour ce projet.");
-                        ui.small("Les tâches apparaîtront ici après la création d’un plan.");
-                    }
-                }
-            });
-            crate::ui_theme::surface_card(&mut columns[1], |ui| {
-                ui.label(
-                    egui::RichText::new("Exécutions récentes")
-                        .size(17.0)
-                        .strong(),
-                );
-                ui.add_space(5.0);
-                let mut shown = 0;
-                let recent_runs = self.shell.history
-                    .iter()
-                    .filter(|run| run.project_id.as_deref() == Some(self.shell.project_id.as_str()))
-                    .take(3)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                for run in &recent_runs {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(format!("{} · {} · {}", run.recipe_id, run.status, run.project_title));
-                        if ui.small_button("Ouvrir").clicked() { self.open_run(&run.run_id); }
-                    });
-                    shown += 1;
-                }
-                let active_scripts = self.scripts.history.iter().filter(|run| {
-                    run.get("status").and_then(Value::as_str).is_some_and(|status| matches!(status, "queued" | "running"))
-                }).count();
-                ui.small(format!("{} exécution(s) de scripts · {} active(s)", self.scripts.history.len(), active_scripts));
-                if self.scripts.bridge.is_none() {
-                    ui.colored_label(crate::ui_theme::warning(ui), "Le registre de scripts agents n’est pas disponible.");
-                } else if self.scripts.history.is_empty() {
-                    ui.small("Aucune exécution de script récente dans le périmètre actif.");
-                } else {
-                    let recent_scripts = self.scripts.history.iter().take(3).cloned().collect::<Vec<_>>();
-                    for run in &recent_scripts {
-                        let script_id = run.get("scriptId").and_then(Value::as_str).unwrap_or("script inconnu");
-                        let status = run.get("status").and_then(Value::as_str).unwrap_or("état inconnu");
-                        let run_id = run.get("runId").and_then(Value::as_str).unwrap_or("");
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(format!("{script_id} · {status}"));
-                            if !run_id.is_empty() && ui.small_button("Détails").clicked() {
-                                self.scripts.run = Some(run.clone());
-                                self.shell.screen = Screen::History;
-                            }
-                        });
-                    }
-                }
-                if shown == 0 {
-                    ui.small(if self.shell.project_id.trim().is_empty() {
-                        "Choisis un projet pour afficher ses plans récents."
-                    } else {
-                        "Aucun plan récent lié à ce projectId."
-                    });
-                }
-            });
-        });
-        ui.add_space(12.0);
-        crate::ui_theme::surface_card(ui, |ui| {
-            ui.label(
-                egui::RichText::new("Échecs et validations à reprendre")
-                    .size(17.0)
-                    .strong(),
-            );
-            ui.add_space(5.0);
-            let mut issues = 0usize;
-            if let Some(plan) = &dashboard_plan {
-                for task in plan
-                    .tasks
-                    .iter()
-                    .filter(|task| {
-                        matches!(
-                            task.status.as_str(),
-                            "failed" | "blocked_dependency" | "interrupted"
-                        )
-                    })
-                    .take(5)
-                {
-                    ui.colored_label(
-                        crate::ui_theme::error(ui),
-                        format!(
-                            "{} · {}{}",
-                            task.title,
-                            task.status,
-                            task.error
-                                .as_deref()
-                                .map(|error| format!(" · {error}"))
-                                .unwrap_or_default()
-                        ),
-                    );
-                    issues += 1;
-                }
-            }
-            for operation in self
-                .shell
-                .operations
-                .iter()
-                .filter(|operation| {
-                    matches!(
-                        operation.status.as_str(),
-                        "failed" | "blocked" | "interrupted"
-                    )
-                })
-                .take(5usize.saturating_sub(issues))
-            {
-                ui.colored_label(
-                    crate::ui_theme::error(ui),
-                    format!(
-                        "{} · {} · {}",
-                        operation.tool_id,
-                        operation.status,
-                        operation
-                            .error
-                            .as_deref()
-                            .unwrap_or("consulter l’opération")
-                    ),
-                );
-                issues += 1;
-            }
-            for run in self
-                .scripts
-                .history
-                .iter()
-                .filter(|run| {
-                    let is_failed = run
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .is_some_and(|status| matches!(status, "failed" | "blocked"));
-                    if !is_failed {
-                        return false;
-                    }
-                    if run.get("scriptId").and_then(Value::as_str) != Some("project.registry-sync")
-                    {
-                        return true;
-                    }
-                    let (Some(project_id), Some(failed_started_at)) = (
-                        run.get("projectId").and_then(Value::as_str),
-                        run.get("startedAt").and_then(Value::as_str),
-                    ) else {
-                        return true;
-                    };
-                    !self.scripts.history.iter().any(|candidate| {
-                        candidate.get("scriptId").and_then(Value::as_str)
-                            == Some("project.registry-sync")
-                            && candidate.get("projectId").and_then(Value::as_str)
-                                == Some(project_id)
-                            && candidate.get("status").and_then(Value::as_str) == Some("completed")
-                            && candidate
-                                .get("completedAt")
-                                .and_then(Value::as_str)
-                                .is_some_and(|completed_at| completed_at > failed_started_at)
-                    })
-                })
-                .take(5usize.saturating_sub(issues))
-            {
-                let script_id = run
-                    .get("scriptId")
-                    .and_then(Value::as_str)
-                    .unwrap_or("script inconnu");
-                let error = run
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("validation en échec");
-                ui.colored_label(crate::ui_theme::error(ui), format!("{script_id} · {error}"));
-                issues += 1;
-            }
-            if issues == 0 {
-                ui.label(
-                    egui::RichText::new(
-                        "Aucun échec non résolu. Les anciennes tentatives restent dans l’historique.",
-                    )
-                    .color(egui::Color32::from_rgb(75, 85, 99)),
-                );
-            }
-            if ui.small_button("Consulter tous les résultats  ›").clicked() {
-                self.shell.screen = Screen::History;
-                self.refresh_operations();
-            }
-        });
-    }
 }

@@ -262,8 +262,9 @@ try {
     $hyperframesCli = Get-Content -LiteralPath (Join-Path $runtimeDestination 'hyperframes/node_modules/hyperframes/dist/cli.js') -Raw
     if ($hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1' -or
         $hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1' -or
+        $hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1' -or
         $hyperframesCli -match 'mod\.checkForUpdate\(\)\.catch\(\(\) => null\)') {
-        throw 'HyperFrames doit embarquer ses polices et son moteur sans auto-vérification réseau.'
+        throw 'HyperFrames doit embarquer ses polices, son moteur hors ligne et le délai de détection GPU adapté à Windows.'
     }
     Copy-Item -LiteralPath (Join-Path $repoRoot 'package.json') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repoRoot 'pnpm-lock.yaml') -Destination $stage
@@ -278,14 +279,21 @@ try {
     } finally { Pop-Location }
 
     $manifestModules = @(
-        @{ path = 'node_modules/svgo/package.json'; expected = '^4\.' },
-        @{ path = 'node_modules/hyperframes/package.json'; expected = '^0\.8\.41$' }
+        @{ path = 'node_modules/svgo/package.json'; expected = '^4\.' }
     )
     foreach ($module in $manifestModules) {
         $modulePath = Join-Path $stage $module.path
         if (-not (Test-Path -LiteralPath $modulePath -PathType Leaf)) { throw "Dépendance Node absente après pnpm install : $($module.path)" }
         $moduleInfo = Get-Content -LiteralPath $modulePath -Raw | ConvertFrom-Json
         if ($moduleInfo.version -notmatch $module.expected) { throw "Version incompatible pour $($module.path) : $($moduleInfo.version)" }
+    }
+    $stagedHyperframesPackage = Join-Path $runtimeDestination 'hyperframes/node_modules/hyperframes/package.json'
+    if (-not (Test-Path -LiteralPath $stagedHyperframesPackage -PathType Leaf)) {
+        throw 'Dépendance HyperFrames absente après copie du runtime : runtime/hyperframes/node_modules/hyperframes/package.json'
+    }
+    $stagedHyperframes = Get-Content -LiteralPath $stagedHyperframesPackage -Raw | ConvertFrom-Json
+    if ($stagedHyperframes.version -ne '0.8.41') {
+        throw "HyperFrames 0.8.41 est requis dans le runtime copié; version : $($stagedHyperframes.version)"
     }
     foreach ($legacyPath in @('node_modules/remotion', 'node_modules/@remotion')) {
         if (Test-Path -LiteralPath (Join-Path $stage $legacyPath)) { throw "Le paquet contient encore la dépendance Remotion supprimée : $legacyPath" }
@@ -358,6 +366,7 @@ try {
         'native/track-content-desktop/schemas/voice-tts-request.v1.schema.json',
         'native/track-content-desktop/schemas/voice-tts-batch-request.v2.schema.json',
         'tools/agent-script-registry.mjs',
+        'tools/hyperframes-render-resources.mjs',
         'tools/resource-scheduler.mjs',
         'tools/local-process.mjs',
         'tools/project-dossier-manager.mjs',
@@ -387,6 +396,7 @@ try {
         'native/track-content-desktop/packaging/test-runtime-package.ps1',
         'native/track-content-desktop/packaging/test-whisper-runtime.test.mjs',
         'models/models-provenance.json',
+        'runtime/hyperframes/node_modules/hyperframes/package.json',
         'runtime/hyperframes/node_modules/hyperframes/dist/cli.js',
         'runtime/hyperframes/chrome/chrome-headless-shell.exe'
     )

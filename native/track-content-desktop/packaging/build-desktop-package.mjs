@@ -96,12 +96,13 @@ export async function buildDesktopPackage({ OutputRoot, RuntimeRoot, ModelRoot, 
     {
       cwd: REPO_ROOT,
       timeoutMs: 3 * 60 * 60 * 1000,
+      waitTimeoutMs: 3 * 60 * 60 * 1000,
       maxStdoutBytes: 250_000,
       maxStderrBytes: 250_000,
       resources,
       additionalEnv: { TRACK_RESOURCE_CPU_THREADS: String(resources.cpuThreads) },
-      onWaiting: () => process.stderr.write("Build Desktop en attente du bail partagé (RAM, CPU et verrou Cargo)…\n"),
-      onAcquired: () => process.stderr.write("Bail partagé obtenu; démarrage de l’assembleur Desktop.\n"),
+      onResourceWaiting: () => process.stderr.write("Build Desktop en attente du bail partagé (RAM, CPU et verrou Cargo)…\n"),
+      onResourceAcquired: () => process.stderr.write("Bail partagé obtenu; démarrage de l’assembleur Desktop.\n"),
     },
   );
   if (result.stdout) process.stdout.write(result.stdout);

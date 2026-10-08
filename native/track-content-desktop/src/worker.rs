@@ -12,6 +12,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const MAX_FFPROBE_OUTPUT: usize = 1024 * 1024;
 const MAX_DATA_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_MEDIA_FILES: usize = 1000;
+const INHERITED_LEASE_WAIT: Duration = Duration::from_secs(5);
+const INHERITED_LEASE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaInspectionErrorKind {
@@ -115,7 +117,7 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
     let desktop_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; le scheduler Desktop ne peut pas être résolu.".to_owned()
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le scheduler Desktop ne peut pas être résolu.".to_owned()
         })?
         .join("TrackContent/Desktop");
     let mut command = Command::new(&node_executable);
@@ -262,30 +264,73 @@ fn verify_inherited_lease(request: &LocalResourceRequest) -> Result<(), String> 
     .join("leases")
     .join(format!("{lease_id}.json"));
     let started = Instant::now();
+    verify_inherited_lease_file(
+        &lease_path,
+        lease_id,
+        request,
+        std::process::id(),
+        || started.elapsed(),
+        |path| fs::read(path),
+        thread::sleep,
+    )
+}
+
+fn verify_inherited_lease_file(
+    lease_path: &Path,
+    lease_id: &str,
+    request: &LocalResourceRequest,
+    expected_pid: u32,
+    mut elapsed: impl FnMut() -> Duration,
+    mut read: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
+    mut wait: impl FnMut(Duration),
+) -> Result<(), String> {
+    let mut last_read_error = None;
     loop {
-        let persisted = fs::read(&lease_path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        if let Some(persisted) = persisted {
-            let same_lease = persisted.get("id").and_then(Value::as_str) == Some(lease_id);
-            let own_pid = persisted
-                .get("pids")
-                .and_then(Value::as_array)
-                .is_some_and(|pids| {
-                    pids.iter()
-                        .any(|pid| pid.as_u64() == Some(u64::from(std::process::id())))
-                });
-            if same_lease && own_pid {
-                let persisted_resources = persisted
-                    .get("resources")
-                    .ok_or_else(|| "Le bail enregistré ne contient aucun budget.".to_owned())?;
-                return validate_lease_budget(persisted_resources, request);
+        match read(lease_path) {
+            Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
+                Ok(persisted) => {
+                    // A readable record supersedes any transient read or parse failure.
+                    last_read_error = None;
+                    let same_lease = persisted.get("id").and_then(Value::as_str) == Some(lease_id);
+                    let own_pid =
+                        persisted
+                            .get("pids")
+                            .and_then(Value::as_array)
+                            .is_some_and(|pids| {
+                                pids.iter()
+                                    .any(|pid| pid.as_u64() == Some(u64::from(expected_pid)))
+                            });
+                    if same_lease && own_pid {
+                        let persisted_resources = persisted.get("resources").ok_or_else(|| {
+                            "Le bail enregistré ne contient aucun budget.".to_owned()
+                        })?;
+                        return validate_lease_budget(persisted_resources, request);
+                    }
+                }
+                Err(error) => {
+                    last_read_error = Some(format!(
+                        "Le fichier de bail du scheduler {} contient un JSON invalide : {error}",
+                        lease_path.display()
+                    ));
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // The scheduler may not have published the lease record yet.
+            }
+            Err(error) => {
+                last_read_error = Some(format!(
+                    "Impossible de lire le fichier de bail du scheduler {} : {error}",
+                    lease_path.display()
+                ));
             }
         }
-        if started.elapsed() >= Duration::from_secs(5) {
-            return Err("Le PID du worker n’apparaît pas dans le fichier actif du scheduler partagé; exécution refusée.".to_owned());
+
+        if elapsed() >= INHERITED_LEASE_WAIT {
+            return Err(last_read_error.unwrap_or_else(|| {
+                "Le PID du worker n’apparaît pas dans le fichier actif du scheduler partagé; exécution refusée.".to_owned()
+            }));
         }
-        thread::sleep(Duration::from_millis(50));
+        wait(INHERITED_LEASE_POLL_INTERVAL);
     }
 }
 
@@ -1130,6 +1175,48 @@ fn inspect_csv(path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+
+    const TEST_LEASE_ID: &str = "11111111-1111-4111-8111-111111111111";
+    const TEST_WORKER_PID: u32 = 4242;
+
+    fn test_resource_request() -> LocalResourceRequest {
+        LocalResourceRequest {
+            memory_mib: 128,
+            cpu_threads: 2,
+            locks: vec!["cargo-target:test".to_owned()],
+        }
+    }
+
+    fn test_lease_record(pids: &[u32]) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "id": TEST_LEASE_ID,
+            "pids": pids,
+            "resources": {
+                "memoryMiB": 128,
+                "cpuThreads": 2,
+                "locks": ["cargo-target:test"],
+            },
+        }))
+        .unwrap()
+    }
+
+    fn verify_test_lease(
+        mut read: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
+    ) -> (Result<(), String>, Duration) {
+        let elapsed = Cell::new(Duration::ZERO);
+        let result = verify_inherited_lease_file(
+            Path::new("scheduler/leases/test-lease.json"),
+            TEST_LEASE_ID,
+            &test_resource_request(),
+            TEST_WORKER_PID,
+            || elapsed.get(),
+            |path| read(path),
+            |duration| elapsed.set(elapsed.get().saturating_add(duration)),
+        );
+        (result, elapsed.get())
+    }
 
     struct FailingReader {
         yielded_data: bool,
@@ -1291,6 +1378,65 @@ mod tests {
             resource_scheduler_root(&distribution, &distribution, None, None),
             distribution.join("work/resource-scheduler")
         );
+    }
+
+    #[test]
+    fn inherited_lease_waits_for_a_missing_record_then_accepts_the_expected_worker() {
+        let mut reads = VecDeque::from([
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "lease not published yet",
+            )),
+            Ok(test_lease_record(&[TEST_WORKER_PID])),
+        ]);
+        let mut read_count = 0;
+
+        let (result, elapsed) = verify_test_lease(|_| {
+            read_count += 1;
+            reads.pop_front().expect("test reader has a result")
+        });
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(read_count, 2);
+        assert_eq!(elapsed, INHERITED_LEASE_POLL_INTERVAL);
+    }
+
+    #[test]
+    fn inherited_lease_reports_io_path_and_cause_after_the_wait_window() {
+        let (result, elapsed) = verify_test_lease(|_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected lease read failure",
+            ))
+        });
+
+        let error = result.unwrap_err();
+        assert!(error.contains("test-lease.json"));
+        assert!(error.contains("injected lease read failure"));
+        assert_eq!(elapsed, INHERITED_LEASE_WAIT);
+    }
+
+    #[test]
+    fn inherited_lease_reports_json_path_and_decode_cause_after_the_wait_window() {
+        let invalid_json = b"{ invalid".to_vec();
+        let (result, elapsed) = verify_test_lease(|_| Ok(invalid_json.clone()));
+
+        let error = result.unwrap_err();
+        assert!(error.contains("test-lease.json"));
+        assert!(error.contains("JSON invalide"));
+        assert!(error.contains("line 1 column"));
+        assert_eq!(elapsed, INHERITED_LEASE_WAIT);
+    }
+
+    #[test]
+    fn inherited_lease_without_the_expected_pid_remains_fail_closed() {
+        let (result, elapsed) = verify_test_lease(|_| Ok(test_lease_record(&[9876])));
+
+        assert_eq!(
+            result.unwrap_err(),
+            "Le PID du worker n’apparaît pas dans le fichier actif du scheduler partagé; exécution refusée."
+        );
+        assert_eq!(elapsed, INHERITED_LEASE_WAIT);
     }
 
     #[test]

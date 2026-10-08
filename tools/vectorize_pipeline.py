@@ -54,6 +54,54 @@ LAYER_LABELS = {
     2: "character",
     3: "prop",
 }
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_SIDE = 8_000
+MAX_IMAGE_PIXELS = 24_000_000
+IMAGE_LIMIT_MESSAGE = "Limites Vectorize : 10 Mio, 8 000 px par côté et 24 millions de pixels maximum."
+SUPPORTED_IMAGE_FORMATS = {"PNG", "JPEG", "WEBP"}
+
+
+class ImageInputError(ValueError):
+    """Erreur explicite de contrat d'entrée image, avant le calcul de vectorisation."""
+
+
+def validate_image_dimensions(width, height):
+    """Retourne une erreur lisible si les dimensions dépassent le contrat commun."""
+    if not isinstance(width, int) or not isinstance(height, int) or width < 1 or height < 1:
+        return "Les dimensions de l’image sont invalides."
+    if width > MAX_IMAGE_SIDE or height > MAX_IMAGE_SIDE or width * height > MAX_IMAGE_PIXELS:
+        return f"Image trop grande ({width} × {height} px). {IMAGE_LIMIT_MESSAGE}"
+    return ""
+
+
+def validate_image_input(image_path):
+    """Valide le format, le poids, les dimensions et l'en-tête avant l'analyse couleur."""
+    try:
+        byte_size = os.path.getsize(image_path)
+    except OSError as error:
+        raise ImageInputError(f"Fichier image inaccessible : {error}") from error
+    if byte_size <= 0:
+        raise ImageInputError("Le fichier source est vide.")
+    if byte_size > MAX_IMAGE_BYTES:
+        raise ImageInputError(f"L’image dépasse la taille maximale de 10 Mio. {IMAGE_LIMIT_MESSAGE}")
+
+    try:
+        with Image.open(image_path) as image:
+            image_format = str(image.format or "").upper()
+            if image_format not in SUPPORTED_IMAGE_FORMATS:
+                raise ImageInputError("Format d’image non pris en charge : PNG, JPEG ou WebP attendu.")
+            width, height = image.size
+            dimensions_error = validate_image_dimensions(width, height)
+            if dimensions_error:
+                raise ImageInputError(dimensions_error)
+            image.verify()
+    except ImageInputError:
+        raise
+    except Image.DecompressionBombError as error:
+        raise ImageInputError(f"Image trop grande. {IMAGE_LIMIT_MESSAGE}") from error
+    except Exception as error:
+        raise ImageInputError(f"Image invalide ou illisible : {error}") from error
+    return {"format": image_format, "width": width, "height": height, "bytes": byte_size}
 
 
 def rgb_to_hex(rgb):
@@ -212,6 +260,14 @@ def main():
     report = {"profile": profile_id, "profileLabel": profile["label"]}
 
     started = time.perf_counter()
+    try:
+        source_image = validate_image_input(image_path)
+    except ImageInputError as error:
+        report["status"] = "rejected"
+        report["error"] = str(error)
+        print(json.dumps(report, ensure_ascii=False))
+        return
+    report["sourceImage"] = source_image
     colors = analyze_colors(image_path)
     report["colors"] = colors
     if colors["verdict"] == "rejected":

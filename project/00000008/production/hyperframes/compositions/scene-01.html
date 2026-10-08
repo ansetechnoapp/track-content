@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1920, height=1080">
+    <script src="vendor/gsap.min.js"></script>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main data-hf-id="hf-jd1h" id="root" class="clip" data-composition-id="scene-01" data-start="0" data-duration="8.2666666667" data-width="1920" data-height="1080">
+      <section data-hf-id="hf-s7eh" id="scene" class="clip scene" data-start="0" data-duration="8.2666666667" data-width="1920" data-height="1080">
+        <div data-hf-id="hf-4w5l" class="prompt-card">
+          <div data-hf-id="hf-xgd2" class="prompt-text"><span data-hf-id="hf-1fn3">hello</span><i data-hf-id="hf-nmq8" class="prompt-caret"></i></div>
+          <div data-hf-id="hf-9yht" class="prompt-controls">
+            <span data-hf-id="hf-bc9d" class="prompt-plus">+</span>
+            <span data-hf-id="hf-lh0x" class="prompt-model">Fable 5.1</span>
+            <span data-hf-id="hf-nz35" class="prompt-send">↑</span>
+          </div>
+        </div>
+        <svg data-hf-id="hf-92dx" class="starburst" viewBox="0 0 100 100" aria-hidden="true">
+          <path data-hf-id="hf-fzv4" class="burst-path" d="M50 51 C47 43 43 33 41 22" />
+          <path data-hf-id="hf-985h" class="burst-path" d="M50 51 C46 45 36 39 27 33" />
+          <path data-hf-id="hf-fpiy" class="burst-path" d="M50 51 C42 48 32 46 20 47" />
+          <path data-hf-id="hf-xgrh" class="burst-path" d="M50 51 C42 51 31 54 20 59" />
+          <path data-hf-id="hf-bjvv" class="burst-path" d="M50 51 C45 55 37 63 31 72" />
+          <path data-hf-id="hf-goau" class="burst-path" d="M50 51 C47 58 45 68 45 80" />
+          <path data-hf-id="hf-fmy7" class="burst-path" d="M50 51 C52 59 55 70 60 81" />
+          <path data-hf-id="hf-02b5" class="burst-path" d="M50 51 C55 55 64 63 73 68" />
+          <path data-hf-id="hf-l9g1" class="burst-path" d="M50 51 C58 51 69 49 81 47" />
+          <path data-hf-id="hf-h41k" class="burst-path" d="M50 51 C57 48 68 42 77 35" />
+          <path data-hf-id="hf-w56v" class="burst-path" d="M50 51 C52 43 58 32 61 20" />
+          <path data-hf-id="hf-g08w" class="burst-path" d="M50 51 C48 43 49 31 51 17" />
+          <path data-hf-id="hf-9wvh" class="burst-path" d="M50 51 C55 47 62 43 71 41" />
+          <path data-hf-id="hf-h37j" class="burst-path" d="M50 51 C46 49 39 44 35 37" />
+        </svg>
+      </section>
+    </main>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      tl.to(".prompt-caret", { opacity: 0, duration: .38, repeat: 7, yoyo: true, ease: "none" }, .8);
+      tl.to(".prompt-card", { opacity: 0, duration: .32, ease: "power1.in" }, 3.45);
+      tl.fromTo(".starburst", { scale: .78, opacity: 0, rotation: -10 }, { scale: 1, opacity: 1, rotation: 0, duration: .62, ease: "power2.out" }, 3.72);
+      tl.to("#scene", { opacity: 0, duration: .4, ease: "power1.in" }, 7.8666666667);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["scene-01"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>
+

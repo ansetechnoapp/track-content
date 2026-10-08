@@ -308,10 +308,28 @@ impl TrackContentApp {
     pub(super) fn quiz_video_module_screen(&mut self, ui: &mut egui::Ui) {
         if self.shell.project_id.trim().is_empty() {
             ui.heading("Quiz vidéo");
-            ui.colored_label(crate::ui_theme::warning(ui), "Sélectionne un projet natif avant de créer un quiz et d’enregistrer ses résultats.");
-            if ui.button("Choisir un projet…").clicked() {
-                self.shell.screen = Screen::Projects;
-            }
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("CONTEXTE REQUIS")
+                            .small()
+                            .strong()
+                            .color(crate::ui_theme::accent(ui)),
+                    );
+                    ui.separator();
+                    ui.heading("Choisis un projet natif");
+                });
+                ui.label("Les quiz et leurs résultats sont enregistrés avec le projectId actif. Sélectionne un projet pour reprendre son brouillon ou en créer un.");
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Choisir un projet…").clicked() {
+                        self.shell.screen = Screen::Projects;
+                    }
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        "Aucun résultat ne peut être enregistré sans projet.",
+                    );
+                });
+            });
             return;
         }
         self.ensure_quiz_video_draft_loaded();
@@ -328,7 +346,7 @@ impl TrackContentApp {
         ));
         ui.label("Un indice visuel, trois choix neutres, puis une révélation différée et une explication.");
         let mut changed = false;
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.strong("Pays cible");
             ui.horizontal_wrapped(|ui| {
                 for country in crate::quiz_video::COUNTRIES {
@@ -405,7 +423,7 @@ impl TrackContentApp {
             self.persist_quiz_video_draft();
         }
         let preflight = self.quiz_video.draft.preflight();
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(
                 egui::RichText::new(if preflight.ready {
                     "Précontrôle prêt"
@@ -479,7 +497,7 @@ impl TrackContentApp {
                 self.quiz_video.artifacts.len()
             ));
             for artifact in self.quiz_video.artifacts.clone() {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     self.module_artifact_actions(ui, &artifact);
                 });
             }

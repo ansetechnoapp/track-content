@@ -30,7 +30,7 @@ function run(command, args, { timeout = 10 * 60 * 1000 } = {}) {
 async function render() {
   await mkdir(TEST_DIRECTORY, { recursive: true });
   process.env.HYPERFRAMES_RENDER_WORKERS = "1";
-  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
+  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender, shouldCleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
   const { resolveRuntime } = await import("./hyperframes-native-runner.mjs");
   const runtime = resolveRuntime();
   const ffprobe = process.env.TRACK_CONTENT_DESKTOP_FFPROBE_PATH
@@ -121,7 +121,7 @@ async function render() {
     await writeFile(REPORT_PATH, JSON.stringify(report, null, 2), "utf8");
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } finally {
-    if (job.status !== "queued" && job.status !== "running") await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
+    if (shouldCleanupHyperFramesRender(job)) await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
   }
 }
 

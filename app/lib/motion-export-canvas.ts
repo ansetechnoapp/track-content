@@ -89,20 +89,36 @@ export function drawHouseVideoFrame(
     context.fillStyle = "#0b1727";
     context.fillRect(0, 0, width, height);
   }
+  drawHouseVideoOverlayFrame(context, width, height, progress, accent, secondary, font, false);
+}
 
-  const topScrim = context.createLinearGradient(0, 0, 0, height * .24);
+export function drawHouseVideoOverlayFrame(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  progress: number,
+  accent: string,
+  secondary: string,
+  font: string,
+  clearCanvas = true,
+) {
+  if (clearCanvas) context.clearRect(0, 0, width, height);
+
+  const topScrim = context.createLinearGradient(0, 0, 0, height * .32);
   topScrim.addColorStop(0, "rgba(5, 16, 32, 1)");
-  topScrim.addColorStop(.72, "rgba(5, 16, 32, .98)");
-  topScrim.addColorStop(1, "rgba(5, 16, 32, .86)");
+  topScrim.addColorStop(.53125, "rgba(5, 16, 32, .98)");
+  topScrim.addColorStop(.75, "rgba(5, 16, 32, .86)");
+  topScrim.addColorStop(1, "rgba(5, 16, 32, 0)");
   context.fillStyle = topScrim;
-  context.fillRect(0, 0, width, height * .24);
+  context.fillRect(0, 0, width, height * .32);
 
-  const bottomScrim = context.createLinearGradient(0, height * .75, 0, height);
-  bottomScrim.addColorStop(0, "rgba(5, 16, 32, .86)");
-  bottomScrim.addColorStop(.28, "rgba(5, 16, 32, .98)");
-  bottomScrim.addColorStop(1, "rgba(5, 16, 32, 1)");
+  const bottomScrim = context.createLinearGradient(0, height, 0, 0);
+  bottomScrim.addColorStop(0, "rgba(5, 16, 32, 1)");
+  bottomScrim.addColorStop(.07, "rgba(5, 16, 32, .98)");
+  bottomScrim.addColorStop(.25, "rgba(5, 16, 32, .86)");
+  bottomScrim.addColorStop(.38, "rgba(5, 16, 32, 0)");
   context.fillStyle = bottomScrim;
-  context.fillRect(0, height * .75, width, height * .25);
+  context.fillRect(0, height * .62, width, height * .38);
 
   const easeOut = (value: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, value)), 3);
   const topIn = easeOut((progress - .04) / .16);

@@ -327,7 +327,7 @@ pub(super) fn preview_cut(request_path: &str) -> Result<(), String> {
         let local_app_data = crate::desktop_data::local_root_os()
             .map(std::path::PathBuf::from)
             .ok_or_else(|| {
-                "LOCALAPPDATA est absent; les aperçus CapCut ne peuvent pas être enregistrés."
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les aperçus CapCut ne peuvent pas être enregistrés."
                     .to_owned()
             })?;
         let data_root = local_app_data

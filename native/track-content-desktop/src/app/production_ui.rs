@@ -45,7 +45,7 @@ impl TrackContentApp {
             return;
         };
         ui.add_space(8.0);
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new(&recipe.content_family).strong());
             ui.label(format!("Approche : {}", recipe.production_approach));
             ui.label(format!("Règle des ressources : {}", recipe.media_mode));
@@ -284,7 +284,7 @@ impl TrackContentApp {
                 continue;
             }
             ui.add_space(10.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Revue humaine requise");
                 ui.label("Lis les résultats agent ci-dessus, puis décide si ce plan peut être conservé pour la suite.");
                 let note = self.shell.review_notes.entry(task.id.clone()).or_default();
@@ -334,7 +334,7 @@ impl TrackContentApp {
                 if cues.is_empty() { continue; }
                 let segment_id = segment.get("id").and_then(Value::as_str).unwrap_or("Scène");
                 ui.add_space(6.0);
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.strong(format!("Scène {segment_id}"));
                     for cue in &cues {
                         let cue_id = cue.get("id").and_then(Value::as_str).unwrap_or("cue");
@@ -494,7 +494,7 @@ impl TrackContentApp {
                 if native_runs.is_empty() { ui.small("Aucun plan ne correspond aux filtres."); }
                 egui::ScrollArea::vertical().id_salt("history-native-plans").max_height(370.0).show(ui, |ui| {
                     for run in &native_runs {
-                        ui.group(|ui| {
+                        crate::ui_theme::workspace_panel(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.strong(&run.project_title);
                                 ui.label(format!("{} · v{}", run.recipe_id, run.recipe_version));
@@ -520,7 +520,7 @@ impl TrackContentApp {
                         let run = &self.scripts.history[*index];
                         let status = run.get("status").and_then(Value::as_str).unwrap_or("unknown");
                         let created = run.get("createdAt").and_then(Value::as_str).unwrap_or("date inconnue");
-                        ui.group(|ui| {
+                        crate::ui_theme::workspace_panel(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.strong(script_id);
                                 ui.label(status);
@@ -562,7 +562,7 @@ impl TrackContentApp {
                                     || operation.status.to_lowercase().contains(&query)
                                     || operation.error.as_deref().unwrap_or("").to_lowercase().contains(&query))
                         }) {
-                            ui.group(|ui| {
+                            crate::ui_theme::workspace_panel(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.strong(&operation.tool_id);
                                     ui.label(&operation.status);
@@ -597,7 +597,7 @@ impl TrackContentApp {
                                 || artifact.storage_ref.to_lowercase().contains(&query)
                                 || artifact.sha256.to_lowercase().contains(&query)
                         }) {
-                            ui.group(|ui| {
+                            crate::ui_theme::workspace_panel(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.strong(&artifact.name);
                                     ui.label(format!("{} · {}", artifact.kind, artifact.mime_type));
@@ -677,7 +677,7 @@ impl TrackContentApp {
         self.artifact_audio_preview_screen(ui);
         if let Some((name, texture)) = &self.artifacts.image_preview {
             ui.add_space(12.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading(format!("Aperçu intégré · {name}"));
                 ui.add(
                     egui::Image::new((texture.id(), texture.size_vec2()))
@@ -696,7 +696,7 @@ impl TrackContentApp {
 
         if let Some(run) = &self.scripts.run {
             ui.add_space(10.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Détail du script sélectionné").strong());
                     ui.label(format!("{} · {} · {}", run.get("scriptId").and_then(Value::as_str).unwrap_or("—"), run.get("status").and_then(Value::as_str).unwrap_or("—"), run.get("runId").and_then(Value::as_str).unwrap_or("—")));

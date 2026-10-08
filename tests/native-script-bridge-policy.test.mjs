@@ -55,7 +55,7 @@ test("native script bridge hides unbound CapCut writes and rejects direct plans,
   for (const scriptId of disabledIds) {
     for (const command of ["plan", "approve", "run"]) {
       const response = responses.find((item) => item.id === `${command}:${scriptId}`);
-      assert.match(response?.error || "", /projectId et le draftId liés exactement/u, `${command} ${scriptId}`);
+      assert.match(response?.error || "", /désactivée/u, `${command} ${scriptId}`);
       assert.equal(response?.result, undefined, `${command} ${scriptId} must not start`);
     }
   }

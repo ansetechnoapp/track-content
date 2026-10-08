@@ -15,6 +15,9 @@ pub struct ScriptBridge {
     responses: Receiver<Value>,
 }
 
+const MAX_STDERR_LINE_BYTES: usize = 8 * 1024;
+const MAX_STDERR_DIAGNOSTIC_BYTES: usize = 2_000;
+
 impl ScriptBridge {
     pub fn start() -> Result<Self, String> {
         let executable = std::env::current_exe()
@@ -32,7 +35,7 @@ impl ScriptBridge {
         let bundled_node = root.join("runtime/node.exe");
         let data_dir = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
-            .ok_or_else(|| "LOCALAPPDATA est absent; cette version cible Windows.".to_owned())?
+            .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); cette version cible Windows.".to_owned())?
             .join("TrackContent/Desktop/agent-script-runs");
         std::fs::create_dir_all(&data_dir).map_err(|error| {
             format!("Impossible de créer le journal des scripts agents : {error}")
@@ -127,14 +130,7 @@ impl ScriptBridge {
         thread::Builder::new()
             .name("desktop-agent-script-stderr".to_owned())
             .spawn(move || {
-                for line in BufReader::new(stderr).lines().flatten() {
-                    if let Ok(mut tail) = reader_tail.lock() {
-                        if tail.len() == 40 {
-                            tail.pop_front();
-                        }
-                        tail.push_back(line.chars().take(2_000).collect());
-                    }
-                }
+                forward_stderr(BufReader::new(stderr), &reader_tail);
             })
             .map_err(|error| format!("Impossible de démarrer le journal du pont Node : {error}"))?;
 
@@ -142,24 +138,22 @@ impl ScriptBridge {
         thread::Builder::new()
             .name("desktop-agent-script-process".to_owned())
             .spawn(move || {
-                if let Ok(status) = child.wait() {
-                    if !status.success() {
-                        let diagnostics = process_tail
-                            .lock()
-                            .map(|tail| tail.iter().cloned().collect::<Vec<_>>().join("\n"))
-                            .unwrap_or_default();
-                        let error = if diagnostics.is_empty() {
-                            format!("Le pont Node s’est arrêté avec le code {status}.")
-                        } else {
-                            format!(
-                                "Le pont Node s’est arrêté avec le code {status}.\n{diagnostics}"
-                            )
-                        };
-                        let _ = response_tx.send(serde_json::json!({
-                            "id": "bridge.error",
-                            "error": error
-                        }));
-                    }
+                if let Ok(status) = child.wait()
+                    && !status.success()
+                {
+                    let diagnostics = process_tail
+                        .lock()
+                        .map(|tail| tail.iter().cloned().collect::<Vec<_>>().join("\n"))
+                        .unwrap_or_default();
+                    let error = if diagnostics.is_empty() {
+                        format!("Le pont Node s’est arrêté avec le code {status}.")
+                    } else {
+                        format!("Le pont Node s’est arrêté avec le code {status}.\n{diagnostics}")
+                    };
+                    let _ = response_tx.send(serde_json::json!({
+                        "id": "bridge.error",
+                        "error": error
+                    }));
                 }
             })
             .map_err(|error| format!("Impossible de surveiller le pont Node : {error}"))?;
@@ -259,6 +253,88 @@ fn forward_json_lines(
     }
 }
 
+fn forward_stderr(mut reader: impl BufRead, tail: &Mutex<VecDeque<String>>) {
+    let mut line = Vec::new();
+    let mut truncated = false;
+    loop {
+        let (bytes_to_consume, complete_line) = match reader.fill_buf() {
+            Ok([]) => {
+                if !line.is_empty() || truncated {
+                    push_stderr_line(tail, &line, truncated);
+                }
+                break;
+            }
+            Ok(available) => {
+                let newline = available.iter().position(|byte| *byte == b'\n');
+                let bytes_to_consume = newline.map_or(available.len(), |index| index + 1);
+                let content_bytes_to_consume = newline.map_or(bytes_to_consume, |index| {
+                    if index > 0 && available[index - 1] == b'\r' {
+                        index - 1
+                    } else {
+                        index
+                    }
+                });
+                let remaining = MAX_STDERR_LINE_BYTES
+                    .saturating_add(1)
+                    .saturating_sub(line.len());
+                let bytes_to_keep = remaining.min(content_bytes_to_consume);
+                line.extend_from_slice(&available[..bytes_to_keep]);
+                truncated |= bytes_to_keep < content_bytes_to_consume;
+                (bytes_to_consume, newline.is_some())
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                if !line.is_empty() || truncated {
+                    push_stderr_line(tail, &line, truncated);
+                }
+                push_diagnostic_line(
+                    tail,
+                    format!("Erreur de lecture de stderr du pont Node : {error}"),
+                );
+                break;
+            }
+        };
+        reader.consume(bytes_to_consume);
+        if complete_line {
+            push_stderr_line(tail, &line, truncated);
+            line.clear();
+            truncated = false;
+        }
+    }
+}
+
+fn push_stderr_line(tail: &Mutex<VecDeque<String>>, bytes: &[u8], truncated: bool) {
+    let content = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+    let truncated = truncated || content.len() > MAX_STDERR_LINE_BYTES;
+    let line = String::from_utf8_lossy(content)
+        .trim_end_matches(['\r', '\n'])
+        .to_owned();
+    let line = if truncated {
+        format!("[ligne stderr tronquée après {MAX_STDERR_LINE_BYTES} octets] {line}")
+    } else {
+        line
+    };
+    push_diagnostic_line(tail, line);
+}
+
+fn push_diagnostic_line(tail: &Mutex<VecDeque<String>>, line: String) {
+    let mut line = line;
+    if line.len() > MAX_STDERR_DIAGNOSTIC_BYTES {
+        let mut boundary = MAX_STDERR_DIAGNOSTIC_BYTES;
+        while !line.is_char_boundary(boundary) {
+            boundary -= 1;
+        }
+        line.truncate(boundary);
+    }
+    let mut tail = tail
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if tail.len() == 40 {
+        tail.pop_front();
+    }
+    tail.push_back(line);
+}
+
 pub(crate) fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
     for candidate in executable.ancestors() {
         if candidate.join("tools/agent-script-registry.mjs").is_file()
@@ -318,13 +394,35 @@ fn apply_bundled_ffmpeg_environment(command: &mut Command, root: &Path) {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_bundled_ffmpeg_environment, desktop_ffmpeg_path, forward_json_lines, node_executable,
-        runtime_search_path,
+        MAX_STDERR_LINE_BYTES, apply_bundled_ffmpeg_environment, desktop_ffmpeg_path,
+        forward_json_lines, forward_stderr, node_executable, runtime_search_path,
     };
     use std::ffi::OsString;
     use std::fs;
+    use std::io::{self, BufReader, Read};
     use std::path::PathBuf;
+    use std::sync::Mutex;
     use std::sync::mpsc;
+    use std::{cell::Cell, collections::VecDeque};
+
+    struct FailingStderrReader<'a> {
+        calls: &'a Cell<usize>,
+        chunks: VecDeque<io::Result<Vec<u8>>>,
+    }
+
+    impl Read for FailingStderrReader<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.calls.set(self.calls.get() + 1);
+            match self.chunks.pop_front() {
+                Some(Ok(bytes)) => {
+                    buffer[..bytes.len()].copy_from_slice(&bytes);
+                    Ok(bytes.len())
+                }
+                Some(Err(error)) => Err(error),
+                None => Ok(0),
+            }
+        }
+    }
 
     #[test]
     fn malformed_stdout_response_emits_bridge_error_with_line_context() {
@@ -361,6 +459,77 @@ mod tests {
             .unwrap();
         assert!(error.contains("Erreur de lecture"));
         assert!(error.contains("synthetic read failure"));
+    }
+
+    #[test]
+    fn stderr_read_error_is_recorded_and_stops_the_reader() {
+        let tail = Mutex::new(VecDeque::new());
+        let calls = Cell::new(0);
+        let reader = FailingStderrReader {
+            calls: &calls,
+            chunks: VecDeque::from([
+                Err(io::Error::from(io::ErrorKind::Interrupted)),
+                Ok(b"diagnostic before failure\npartial before failure".to_vec()),
+                Err(io::Error::other("synthetic stderr read failure")),
+                Ok(b"line after failure must not be consumed\n".to_vec()),
+            ]),
+        };
+        forward_stderr(BufReader::new(reader), &tail);
+
+        let tail = tail.lock().unwrap();
+        assert_eq!(tail.len(), 3);
+        assert_eq!(tail[0], "diagnostic before failure");
+        assert_eq!(tail[1], "partial before failure");
+        assert!(tail[2].contains("Erreur de lecture de stderr"));
+        assert!(tail[2].contains("synthetic stderr read failure"));
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn stderr_reader_keeps_draining_after_non_utf8_diagnostic_bytes() {
+        let tail = Mutex::new(VecDeque::new());
+        forward_stderr(
+            BufReader::new(io::Cursor::new(b"diagnostic \xff\nsecond line\n")),
+            &tail,
+        );
+
+        let tail = tail.lock().unwrap();
+        assert_eq!(tail.len(), 2);
+        assert_eq!(tail[0], "diagnostic \u{fffd}");
+        assert_eq!(tail[1], "second line");
+    }
+
+    #[test]
+    fn stderr_reader_bounds_long_lines_and_continues_draining() {
+        let tail = Mutex::new(VecDeque::new());
+        let input = format!("{}\nnext line\n", "x".repeat(MAX_STDERR_LINE_BYTES * 2));
+        forward_stderr(BufReader::new(io::Cursor::new(input)), &tail);
+
+        let tail = tail.lock().unwrap();
+        assert_eq!(tail.len(), 2);
+        assert!(tail[0].starts_with("[ligne stderr tronquée après 8192 octets]"));
+        assert!(tail[0].len() <= 2_000);
+        assert_eq!(tail[1], "next line");
+    }
+
+    #[test]
+    fn stderr_reader_does_not_mark_a_line_at_the_limit_as_truncated() {
+        let tail = Mutex::new(VecDeque::new());
+        let calls = Cell::new(0);
+        let reader = FailingStderrReader {
+            calls: &calls,
+            chunks: VecDeque::from([
+                Ok(vec![b'x'; MAX_STDERR_LINE_BYTES]),
+                Ok(vec![b'\r']),
+                Ok(vec![b'\n']),
+            ]),
+        };
+        forward_stderr(BufReader::new(reader), &tail);
+
+        let tail = tail.lock().unwrap();
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0].len(), 2_000);
+        assert!(!tail[0].contains("tronquée"));
     }
 
     #[test]

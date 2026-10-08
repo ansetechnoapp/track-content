@@ -1,0 +1,10 @@
+{
+  "name": "hyperframes",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "preview": "node ../../../../native/track-content-desktop/runtime/hyperframes/node_modules/hyperframes/bin/hyperframes.mjs preview",
+    "lint": "node ../../../../native/track-content-desktop/runtime/hyperframes/node_modules/hyperframes/bin/hyperframes.mjs lint",
+    "check": "node ../../../../native/track-content-desktop/runtime/hyperframes/node_modules/hyperframes/bin/hyperframes.mjs check --no-browser-gpu"
+  }
+}

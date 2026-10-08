@@ -58,6 +58,8 @@ export type AgentScriptDefinition = {
   estimatedDurationSeconds: number;
   reversible: boolean;
   desktopApprovalOnly?: boolean;
+  conversationApprovalAllowed?: boolean;
+  executionDisabledReason?: string;
   registerProjectArtifacts?: boolean;
   reviewApprovalRequired?: string;
   timeoutSeconds?: number;
@@ -198,7 +200,7 @@ function validateAgentScriptDefinition(value: unknown, path: string): AgentScrip
   validateScriptStringArray(script.outputs, `${path}.outputs`);
   requiredScriptNumber(script.estimatedDurationSeconds, `${path}.estimatedDurationSeconds`);
   if (typeof script.reversible !== "boolean") invalidAgentScriptResponse(`${path}.reversible`);
-  for (const key of ["desktopApprovalOnly", "registerProjectArtifacts", "gracefulCancellation", "automaticMaintenance"] as const) {
+  for (const key of ["desktopApprovalOnly", "conversationApprovalAllowed", "registerProjectArtifacts", "gracefulCancellation", "automaticMaintenance"] as const) {
     if (script[key] !== undefined && typeof script[key] !== "boolean") invalidAgentScriptResponse(`${path}.${key}`);
   }
   if (script.reviewApprovalRequired !== undefined) requiredScriptString(script.reviewApprovalRequired, `${path}.reviewApprovalRequired`);

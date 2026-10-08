@@ -322,6 +322,10 @@ fn registry_read_synchronization() -> Value {
 }
 
 pub(super) fn sync_registry() -> Result<Value, String> {
+    // Opening the database performs the legacy-profile migration. Do this before
+    // starting the ScriptBridge because its services may create a fresh Desktop
+    // database, which would make the migration treat the destination as current.
+    drop(Database::open()?);
     let bridge = crate::script_bridge::ScriptBridge::start()?;
     let started = bridge.request(
         "project.registry-sync.run",

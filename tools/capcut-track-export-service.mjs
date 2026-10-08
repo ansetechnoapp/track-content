@@ -16,6 +16,7 @@ import { defaultCapcutRoots, discoverCapcutProjects } from "./capcut-project-ser
 const TIMELINE_NAMES = new Set(["draft_content.json", "template-2.tmp"]);
 const SUPPORTED_SCHEMA = 360000;
 const MEDIA_DIRECTORY = "track-content-vectorize";
+const MAX_VECTORIZE_IMAGE_BYTES = 10 * 1024 * 1024;
 const TRACK_NAME_PREFIX = "Track Content · Vectorisation";
 const JOB_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -212,18 +213,40 @@ export async function listCapcutDraftImages(draftId) {
 export async function readCapcutDraftImage(draftId, mediaId) {
   const draft = await listCapcutDraftImages(draftId);
   const image = draft.images.find((candidate) => candidate.mediaId === String(mediaId || ""));
-  if (!image || image.kind !== "photo") throw new Error("Sélectionne une image du brouillon CapCut lié.");
-  if (!image.available) throw new Error("Le fichier image du brouillon CapCut est introuvable sur le disque.");
+  if (!image || image.kind !== "photo") throw capcutImageError("CAPCUT_IMAGE_NOT_SELECTED", "Sélectionne une image du brouillon CapCut lié.");
   const extension = path.extname(image.path).toLowerCase();
   const mimeType = extension === ".png" ? "image/png"
     : extension === ".webp" ? "image/webp"
     : extension === ".jpg" || extension === ".jpeg" ? "image/jpeg"
     : "";
-  if (!mimeType) throw new Error("Format d'image du brouillon non supporté (PNG, JPEG ou WebP attendu).");
-  const bytes = await readFile(image.path).catch(() => null);
-  if (!bytes || !bytes.length) throw new Error("Lecture de l'image du brouillon impossible.");
-  if (bytes.length > 10 * 1024 * 1024) throw new Error("Image du brouillon trop volumineuse (10 Mo maximum).");
+  if (!mimeType) throw capcutImageError("CAPCUT_IMAGE_UNSUPPORTED", "Format d'image du brouillon non supporté (PNG, JPEG ou WebP attendu).");
+  let info;
+  try { info = await stat(image.path); }
+  catch (cause) {
+    if (cause?.code === "ENOENT" || cause?.code === "ENOTDIR") {
+      throw capcutImageError("CAPCUT_IMAGE_NOT_FOUND", "Le fichier image du brouillon CapCut est introuvable sur le disque.", cause);
+    }
+    throw capcutImageError("CAPCUT_IMAGE_READ_FAILED", "Lecture des informations de l'image du brouillon impossible.", cause);
+  }
+  if (!info.isFile()) throw capcutImageError("CAPCUT_IMAGE_READ_FAILED", "La source image du brouillon n’est pas un fichier normal.");
+  if (info.size > MAX_VECTORIZE_IMAGE_BYTES) throw capcutImageError("VECTORIZE_IMAGE_TOO_LARGE", "Image du brouillon trop volumineuse (10 Mo maximum).");
+  let bytes;
+  try { bytes = await readFile(image.path); }
+  catch (cause) {
+    if (cause?.code === "ENOENT" || cause?.code === "ENOTDIR") {
+      throw capcutImageError("CAPCUT_IMAGE_NOT_FOUND", "Le fichier image du brouillon CapCut est introuvable sur le disque.", cause);
+    }
+    throw capcutImageError("CAPCUT_IMAGE_READ_FAILED", "Lecture de l'image du brouillon impossible.", cause);
+  }
+  if (!bytes.length) throw capcutImageError("CAPCUT_IMAGE_READ_FAILED", "Le fichier image du brouillon est vide.");
+  if (bytes.length > MAX_VECTORIZE_IMAGE_BYTES) throw capcutImageError("VECTORIZE_IMAGE_TOO_LARGE", "Image du brouillon trop volumineuse (10 Mo maximum).");
   return { image, bytes, mimeType };
+}
+
+function capcutImageError(code, message, cause) {
+  const error = cause ? new Error(message, { cause }) : new Error(message);
+  error.code = code;
+  return error;
 }
 
 // ------------------------------------------------------------------ insertion pure

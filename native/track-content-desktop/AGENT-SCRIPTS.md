@@ -29,7 +29,9 @@ track-content-desktop.exe scripts show <project-id> <run-id>
 track-content-desktop.exe scripts cancel <project-id> <run-id>
 ```
 
-`plan` valide l’identifiant et chaque entrée selon le schéma déclaré dans le registre, puis affiche les commandes résolues sans les lancer. `run` accepte seulement les tâches déclarées en lecture seule. Une tâche qui écrit, modifie CapCut ou effectue un rendu doit être confirmée depuis la GUI; cette confirmation est à usage unique, liée au projet et aux paramètres du plan, et conservée dans l’historique du run.
+`plan` valide l’identifiant et chaque entrée selon le schéma déclaré dans le registre, puis affiche les commandes résolues sans les lancer. `run` accepte seulement les tâches déclarées en lecture seule. Une tâche qui écrit, modifie CapCut ou effectue un rendu doit recevoir une approbation à usage unique liée au projet et aux paramètres exacts, depuis la GUI ou, pour les scripts JavaScript expressément inscrits au registre, depuis `approve-run` avec une autorisation claire de l’utilisateur.
+
+Pour les scripts JavaScript qui déclarent `conversationApprovalAllowed: true` dans `tools/agent-script-registry.mjs`, le gestionnaire `pnpm run agent:scripts -- approve-run <script-id> --project-id <id> --approval-text <autorisation> --input clé=valeur` transmet une autorisation explicite donnée dans la conversation. Le reçu à usage unique consigne le texte, le script, le projet, l’empreinte des paramètres et l’heure; toute modification des paramètres exige une nouvelle autorisation. Cette voie n’élargit pas `track-content-desktop.exe scripts run`, qui reste limité aux tâches en lecture seule.
 
 Exemple de demande :
 
@@ -44,7 +46,7 @@ Exemple de demande :
 
 Le contrat d’entrée est [`schemas/agent-script-request.v1.schema.json`](schemas/agent-script-request.v1.schema.json). Les résultats versionnés des commandes utilisent [`schemas/agent-script-response.v1.schema.json`](schemas/agent-script-response.v1.schema.json). Les entrées inconnues, les versions non prises en charge et les paramètres invalides sont refusés.
 
-Si `project_id` est omis, le run est rangé sous `desktop-global`. Les opérations, sorties et journaux de ce module sont conservés dans `%LOCALAPPDATA%\TrackContent\Desktop\agent-script-runs`. Le registre, les journaux d’exécution, les reçus de confirmation et les annulations entre processus sont partagés avec l’interface Desktop; les scripts continuent d’utiliser le scheduler RAM/CPU du projet.
+Si `project_id` est omis, le run est rangé sous `desktop-global`. Les opérations, sorties et journaux de ce module sont conservés dans `%USERPROFILE%\.track-content\TrackContent\Desktop\agent-script-runs`. Le registre, les journaux d’exécution, les reçus de confirmation et les annulations entre processus sont partagés avec l’interface Desktop; les scripts continuent d’utiliser le scheduler RAM/CPU du projet.
 
 Cette commande ne rend pas les autres modules `/tools` exécutables à elle seule. Chaque adaptateur reste bloqué tant que ses précontrôles, ses réglages et ses résultats ne sont pas portés et vérifiés dans le catalogue natif.
 
@@ -89,7 +91,7 @@ L’aperçu est en lecture seule et décrit l’import global des identités, r�
 
 ## Edge TTS
 
-Le catalogue déclare `audio.tts-preflight` comme lecture seule et `audio.tts-generate` comme rendu réservé à une confirmation Desktop à usage unique. Le précontrôle consulte le catalogue de voix Edge TTS sans transmettre le texte, puis vérifie les dépendances locales et l’espace disponible. Chaque action reçoit le chemin de la demande et son SHA-256 verrouillés ensemble; toute modification du fichier entre préparation, approbation et exécution est refusée. Le précontrôle peut être planifié et exécuté avec `scripts plan/run`. La demande audio conforme à [`schemas/voice-tts-request.v1.schema.json`](schemas/voice-tts-request.v1.schema.json) est créée dans `%LOCALAPPDATA%\TrackContent\Desktop\agent-inputs\`. Une audition courte contient une ouverture et un second paragraphe avec un chiffre; l’utilisateur ouvre, écoute puis valide explicitement son MP3. La narration complète exige cette validation pour le même projet, la même voix, langue, profil et réglages. Les MP3/SRT et leur rapport sont ensuite inscrits dans SQLite par le module Voix natif.
+Le catalogue déclare `audio.tts-preflight` comme lecture seule et `audio.tts-generate` comme rendu réservé à une confirmation Desktop à usage unique. Le précontrôle consulte le catalogue de voix Edge TTS sans transmettre le texte, puis vérifie les dépendances locales et l’espace disponible. Chaque action reçoit le chemin de la demande et son SHA-256 verrouillés ensemble; toute modification du fichier entre préparation, approbation et exécution est refusée. Le précontrôle peut être planifié et exécuté avec `scripts plan/run`. La demande audio conforme à [`schemas/voice-tts-request.v1.schema.json`](schemas/voice-tts-request.v1.schema.json) est créée dans `%USERPROFILE%\.track-content\TrackContent\Desktop\agent-inputs\`. Une audition courte contient une ouverture et un second paragraphe avec un chiffre; l’utilisateur ouvre, écoute puis valide explicitement son MP3. La narration complète exige cette validation pour le même projet, la même voix, langue, profil et réglages. Les MP3/SRT et leur rapport sont ensuite inscrits dans SQLite par le module Voix natif.
 
 ## Synchronisation voix et mots dans le brouillon CapCut lié
 

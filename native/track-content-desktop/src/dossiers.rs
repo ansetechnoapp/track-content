@@ -75,6 +75,7 @@ pub struct DossierImportReport {
     pub unlinked_history_count: usize,
     pub divergent_projects_preserved: usize,
     pub already_imported: bool,
+    pub index_cleanup_warning: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -215,6 +216,7 @@ pub struct DossierCreateReport {
     pub index_path: String,
     pub operation_id: String,
     pub approved_at_ms: i64,
+    pub index_cleanup_warning: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -313,6 +315,10 @@ impl DossierStore {
     /// Opens the canonical project/ register directly; it never creates a
     /// second copy whose contents could become stale.
     pub fn discover() -> Result<Self, String> {
+        // Import helpers below use open_at() with the profile-local root. Open
+        // through the canonical constructor first so the legacy LocalAppData
+        // database is migrated before any helper can create a fresh Desktop DB.
+        drop(Database::open()?);
         let local_app_data =
             PathBuf::from(crate::desktop_data::local_root_os().ok_or_else(|| {
                 "Windows n'a pas fourni LOCALAPPDATA pour le stockage des dossiers.".to_owned()
@@ -495,96 +501,127 @@ impl DossierStore {
         if !root_info.is_dir() || root_info.file_type().is_symlink() {
             return Err("Le registre local des dossiers n’est pas un dossier régulier.".to_owned());
         }
-        let _lock = DossierCreationLock::acquire(&self.project_root)?;
-        let preview = self.preview_project_dossier(project)?;
-        if preview.folder_id != expected_folder_id
-            || preview.registry_fingerprint != expected_registry_fingerprint
-        {
-            return Err("Le registre ou le prochain identifiant a changé depuis l’aperçu. Recommence la prévisualisation.".to_owned());
-        }
-        let started_at_ms = now_ms();
-        let root_info = fs::symlink_metadata(&self.project_root)
-            .map_err(|error| format!("Impossible de vérifier le registre local : {error}"))?;
-        if !root_info.is_dir() || root_info.file_type().is_symlink() {
-            return Err("Le registre local des dossiers n’est pas un dossier régulier.".to_owned());
-        }
-        let stage = self
-            .project_root
-            .join(format!(".create-{}", Uuid::new_v4()));
-        fs::create_dir(&stage)
-            .map_err(|error| format!("Impossible de préparer le dossier temporaire : {error}"))?;
-        let result = (|| {
-            fs::create_dir_all(stage.join("Prompts/Scenes"))
-                .map_err(|error| format!("Impossible de préparer Prompts/Scenes : {error}"))?;
-            let title = markdown_identity(&project.title);
-            let project_id = markdown_identity(&project.project_id);
-            let draft_id = markdown_identity(project.draft_id.as_deref().unwrap_or_default());
-            let info = format!(
-                "# Informations du projet — dossier `{}`\n\n## Identité et liaison\n\n- Identifiant local du dossier : `{}`\n- Titre exact du projet : {}\n- Identifiant Studio (`projectId`) : {}\n- Identifiant CapCut (`draftId`) : {}\n- Titre CapCut vérifié : {}\n- État de la liaison : Studio ↔ CapCut vérifiée; import local relu\n- Date de liaison connue : À renseigner\n- Dernier contrôle : création locale Desktop\n\n## Production\n\n- Catégorie : À classer\n- Sujet : À préciser\n- Type de contenu : À préciser\n- Niche : À préciser\n- Ligne éditoriale : À préciser\n- Format : À préciser\n- Durée cible : À définir\n- Outil de génération image/vidéo : À choisir\n- Éditeur final : CapCut\n- Destination / canal : À préciser\n\n## Direction et précisions\n\n- Style : À préciser\n- Public : À préciser\n- Promesse : À préciser\n- Prompt pack : [Prompts.md](./Prompts.md)\n- Progression : [plan.md](./plan.md)\n- Avis de l’utilisateur : [users.md](./users.md)\n",
-                preview.folder_id, preview.folder_id, title, project_id, draft_id, title,
-            );
-            let plan = format!(
-                "# Plan de production — dossier `{}`\n\n> Canevas générique. Distinguer les faits confirmés des propositions et ne marquer une étape qu’après vérification observable.\n\n## Classification et profil de production\n\n- Statut : à confirmer\n- Type éditorial : à confirmer\n- Approche de production : à déterminer à partir du brief et des sources disponibles\n- Forme narrative : à déterminer\n- Approche visuelle / montage : à déterminer\n- Profil de production : à choisir\n- Faits et indices : aucun brief local supplémentaire n’a été fourni à la création\n- Ressources présentes / manquantes : à inventorier\n- Décisions bloquantes : aucune décision encore confirmée\n\n## Objectif\n\n- Projet : {}\n- Brief connu : à préciser avec l’utilisateur\n- Livrable : à confirmer\n- Public / destination : à préciser\n- Format : à préciser\n- Prompt pack : [Prompts.md](./Prompts.md)\n\n## Étapes\n\n- [ ] 1. Confirmer le brief, la classification, le format et les décisions manquantes.\n- [ ] 2. Préparer la structure des scènes ou séquences.\n- [ ] 3. Lire les références, les prompts et les médias sources disponibles.\n- [ ] 4. Produire ou réunir les médias, puis contrôler leur cohérence.\n- [ ] 5. Rassembler les médias dans le projet CapCut lié.\n- [ ] 6. Monter, relire et valider le résultat dans CapCut.\n- [ ] 7. Confirmer l’export et sa destination.\n\n## Points d’arrêt et décisions\n\n- Décisions ouvertes : à préciser avec l’utilisateur.\n- Lire les retours dans [users.md](./users.md) avant chaque nouvelle passe.\n- Dernière mise à jour : création locale Desktop\n",
-                preview.folder_id, title,
-            );
-            let prompts = format!(
-                "# Prompts — dossier `{}`\n\nProjet : {}\nGénérateur : à choisir\n\n> Canevas générique. Compléter après lecture du brief, des références et des retours utilisateur.\n\n## Références et continuité\n\nÀ définir à partir des sources présentes.\n\n## Prompts image\n\nÀ préparer selon le nombre de clips planifiés.\n\n## Prompts vidéo\n\nÀ préparer par scène après validation de l’approche de production.\n",
-                preview.folder_id, title,
-            );
-            write_new_file(&stage.join("Info.md"), info.as_bytes())?;
-            write_new_file(&stage.join("plan.md"), plan.as_bytes())?;
-            write_new_file(&stage.join("Prompts.md"), prompts.as_bytes())?;
-            write_new_file(&stage.join("users.md"), b"")?;
-            let destination = self.project_root.join(&preview.folder_id);
-            fs::rename(&stage, &destination)
-                .map_err(|error| format!("Impossible d’attribuer le dossier {} sans écraser une version existante : {error}", preview.folder_id))?;
-            let entries = self.list()?;
-            let index = self.render_native_index(&entries, &preview.folder_id)?;
-            if let Err(error) = self.write_native_index(
-                &index,
-                &preview.index_fingerprint,
-                preview.native_index_exists,
-            ) {
-                let _ = fs::remove_dir_all(&destination);
-                return Err(error);
+        with_dossier_write_lock(&self.local_app_data_root, &self.project_root, || {
+            let preview = self.preview_project_dossier(project)?;
+            if preview.folder_id != expected_folder_id
+                || preview.registry_fingerprint != expected_registry_fingerprint
+            {
+                return Err("Le registre ou le prochain identifiant a changé depuis l’aperçu. Recommence la prévisualisation.".to_owned());
             }
-            let approved_at_ms = now_ms();
-            let operation_id = format!("dossier-create-{}", Uuid::new_v4().simple());
-            let operation = OperationRecord {
-                operation_id: operation_id.clone(),
-                project_id: project.project_id.clone(),
-                draft_id: project.draft_id.clone(),
-                tool_id: "dossiers".to_owned(),
-                status: "completed".to_owned(),
-                settings: serde_json::json!({"action":"create-folder","folder_id":preview.folder_id,"gui_approval_required":true}),
-                inputs: serde_json::json!({"title":project.title,"project_id":project.project_id,"draft_id":preview.draft_id,"registry_fingerprint":preview.registry_fingerprint}),
-                outputs: serde_json::json!({"folder_path":destination,"index_path":self.project_root.join("Index.md"),"human_approved_in_gui":true,"approved_at_ms":approved_at_ms}),
-                error: None,
-                created_at_ms: started_at_ms,
-                started_at_ms: Some(started_at_ms),
-                completed_at_ms: Some(approved_at_ms),
-                duration_ms: Some(approved_at_ms.saturating_sub(started_at_ms).max(0)),
-            };
-            Database::open_at(&self.local_app_data_root)?.save_operation_record(&operation)
-                .map_err(|error| format!("Le dossier et l’index sont créés, mais l’enregistrement de l’approbation dans SQLite a échoué : {error}"))?;
-            Ok(DossierCreateReport {
-                folder_id: preview.folder_id.clone(),
-                project_id: project.project_id.clone(),
-                title: project.title.clone(),
-                draft_id: preview.draft_id.clone(),
-                index_path: self
-                    .project_root
-                    .join("Index.md")
-                    .to_string_lossy()
-                    .into_owned(),
-                operation_id,
-                approved_at_ms,
-            })
-        })();
-        if stage.exists() {
-            let _ = fs::remove_dir_all(&stage);
-        }
-        result
+            let started_at_ms = now_ms();
+            let root_info = fs::symlink_metadata(&self.project_root)
+                .map_err(|error| format!("Impossible de vérifier le registre local : {error}"))?;
+            if !root_info.is_dir() || root_info.file_type().is_symlink() {
+                return Err(
+                    "Le registre local des dossiers n’est pas un dossier régulier.".to_owned(),
+                );
+            }
+            let stage = self
+                .project_root
+                .join(format!(".create-{}", Uuid::new_v4()));
+            fs::create_dir(&stage).map_err(|error| {
+                format!("Impossible de préparer le dossier temporaire : {error}")
+            })?;
+            let result = (|| {
+                fs::create_dir_all(stage.join("Prompts/Scenes"))
+                    .map_err(|error| format!("Impossible de préparer Prompts/Scenes : {error}"))?;
+                let title = markdown_identity(&project.title);
+                let project_id = markdown_identity(&project.project_id);
+                let draft_id = markdown_identity(project.draft_id.as_deref().unwrap_or_default());
+                let info = format!(
+                    "# Informations du projet — dossier `{}`\n\n## Identité et liaison\n\n- Identifiant local du dossier : `{}`\n- Titre exact du projet : {}\n- Identifiant Studio (`projectId`) : {}\n- Identifiant CapCut (`draftId`) : {}\n- Titre CapCut vérifié : {}\n- État de la liaison : Studio ↔ CapCut vérifiée; import local relu\n- Date de liaison connue : À renseigner\n- Dernier contrôle : création locale Desktop\n\n## Production\n\n- Catégorie : À classer\n- Sujet : À préciser\n- Type de contenu : À préciser\n- Niche : À préciser\n- Ligne éditoriale : À préciser\n- Format : À préciser\n- Durée cible : À définir\n- Outil de génération image/vidéo : À choisir\n- Éditeur final : CapCut\n- Destination / canal : À préciser\n\n## Direction et précisions\n\n- Style : À préciser\n- Public : À préciser\n- Promesse : À préciser\n- Prompt pack : [Prompts.md](./Prompts.md)\n- Progression : [plan.md](./plan.md)\n- Avis de l’utilisateur : [users.md](./users.md)\n",
+                    preview.folder_id, preview.folder_id, title, project_id, draft_id, title,
+                );
+                let plan = format!(
+                    "# Plan de production — dossier `{}`\n\n> Canevas générique. Distinguer les faits confirmés des propositions et ne marquer une étape qu’après vérification observable.\n\n## Classification et profil de production\n\n- Statut : à confirmer\n- Type éditorial : à confirmer\n- Approche de production : à déterminer à partir du brief et des sources disponibles\n- Forme narrative : à déterminer\n- Approche visuelle / montage : à déterminer\n- Profil de production : à choisir\n- Faits et indices : aucun brief local supplémentaire n’a été fourni à la création\n- Ressources présentes / manquantes : à inventorier\n- Décisions bloquantes : aucune décision encore confirmée\n\n## Objectif\n\n- Projet : {}\n- Brief connu : à préciser avec l’utilisateur\n- Livrable : à confirmer\n- Public / destination : à préciser\n- Format : à préciser\n- Prompt pack : [Prompts.md](./Prompts.md)\n\n## Étapes\n\n- [ ] 1. Confirmer le brief, la classification, le format et les décisions manquantes.\n- [ ] 2. Préparer la structure des scènes ou séquences.\n- [ ] 3. Lire les références, les prompts et les médias sources disponibles.\n- [ ] 4. Produire ou réunir les médias, puis contrôler leur cohérence.\n- [ ] 5. Rassembler les médias dans le projet CapCut lié.\n- [ ] 6. Monter, relire et valider le résultat dans CapCut.\n- [ ] 7. Confirmer l’export et sa destination.\n\n## Points d’arrêt et décisions\n\n- Décisions ouvertes : à préciser avec l’utilisateur.\n- Lire les retours dans [users.md](./users.md) avant chaque nouvelle passe.\n- Dernière mise à jour : création locale Desktop\n",
+                    preview.folder_id, title,
+                );
+                let prompts = format!(
+                    "# Prompts — dossier `{}`\n\nProjet : {}\nGénérateur : à choisir\n\n> Canevas générique. Compléter après lecture du brief, des références et des retours utilisateur.\n\n## Références et continuité\n\nÀ définir à partir des sources présentes.\n\n## Prompts image\n\nÀ préparer selon le nombre de clips planifiés.\n\n## Prompts vidéo\n\nÀ préparer par scène après validation de l’approche de production.\n",
+                    preview.folder_id, title,
+                );
+                write_new_file(&stage.join("Info.md"), info.as_bytes())?;
+                write_new_file(&stage.join("plan.md"), plan.as_bytes())?;
+                write_new_file(&stage.join("Prompts.md"), prompts.as_bytes())?;
+                write_new_file(&stage.join("users.md"), b"")?;
+                let destination = self.project_root.join(&preview.folder_id);
+                fs::rename(&stage, &destination)
+                .map_err(|error| format!("Impossible d’attribuer le dossier {} sans écraser une version existante : {error}", preview.folder_id))?;
+                let index_result = (|| {
+                    let entries = self.list()?;
+                    let index = self.render_native_index(&entries, &preview.folder_id)?;
+                    self.write_native_index(
+                        &index,
+                        &preview.index_fingerprint,
+                        preview.native_index_exists,
+                    )
+                })();
+                let index_cleanup_warning =
+                    finish_created_dossier_index_write(index_result, &destination, |path| {
+                        fs::remove_dir_all(path)
+                    })?;
+                let approved_at_ms = now_ms();
+                let operation_id = format!("dossier-create-{}", Uuid::new_v4().simple());
+                let operation = OperationRecord {
+                    operation_id: operation_id.clone(),
+                    project_id: project.project_id.clone(),
+                    draft_id: project.draft_id.clone(),
+                    tool_id: "dossiers".to_owned(),
+                    status: "completed".to_owned(),
+                    settings: serde_json::json!({"action":"create-folder","folder_id":preview.folder_id,"gui_approval_required":true}),
+                    inputs: serde_json::json!({"title":project.title,"project_id":project.project_id,"draft_id":preview.draft_id,"registry_fingerprint":preview.registry_fingerprint}),
+                    outputs: serde_json::json!({"folder_path":destination,"index_path":self.project_root.join("Index.md"),"human_approved_in_gui":true,"approved_at_ms":approved_at_ms}),
+                    error: None,
+                    created_at_ms: started_at_ms,
+                    started_at_ms: Some(started_at_ms),
+                    completed_at_ms: Some(approved_at_ms),
+                    duration_ms: Some(approved_at_ms.saturating_sub(started_at_ms).max(0)),
+                };
+                if let Err(error) = Database::open_at(&self.local_app_data_root)
+                    .and_then(|mut database| database.save_operation_record(&operation))
+                {
+                    let primary = format!(
+                        "Le dossier et l’index sont créés, mais l’enregistrement de l’approbation dans SQLite a échoué : {error}"
+                    );
+                    return Err(match &index_cleanup_warning {
+                        Some(warning) => format!("{primary}; {warning}"),
+                        None => primary,
+                    });
+                }
+                Ok(DossierCreateReport {
+                    folder_id: preview.folder_id.clone(),
+                    project_id: project.project_id.clone(),
+                    title: project.title.clone(),
+                    draft_id: preview.draft_id.clone(),
+                    index_path: self
+                        .project_root
+                        .join("Index.md")
+                        .to_string_lossy()
+                        .into_owned(),
+                    operation_id,
+                    approved_at_ms,
+                    index_cleanup_warning,
+                })
+            })();
+            match fs::remove_dir_all(&stage) {
+                Ok(()) => result,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => result,
+                Err(cleanup) => match result {
+                    Err(primary) => Err(format!(
+                        "{primary}; suppression du dossier temporaire {} impossible : {cleanup}",
+                        stage.display()
+                    )),
+                    Ok(report) => {
+                        eprintln!(
+                            "Avertissement : la création de {} a réussi, mais le dossier temporaire {} n’a pas pu être supprimé : {cleanup}",
+                            report.folder_id,
+                            stage.display()
+                        );
+                        Ok(report)
+                    }
+                },
+            }
+        })
     }
 
     #[cfg(test)]
@@ -763,314 +800,326 @@ impl DossierStore {
         if let Some(control) = control {
             control.check_cancelled()?;
         }
-        if self.has_import_receipt(&snapshot.fingerprint)? {
-            if let Some(control) = control {
-                control.finish();
-            }
-            return Ok(DossierImportReport {
-                source_fingerprint: snapshot.fingerprint,
-                projects_added: 0,
-                files_added: 0,
-                artifact_count: 0,
-                legacy_artifact_count: 0,
-                legacy_execution_count: 0,
-                unlinked_history_count: 0,
-                divergent_projects_preserved: 0,
-                already_imported: true,
-            });
-        }
-        let artifact_project_drafts =
-            validate_import_artifact_projects(&snapshot, &self.local_app_data_root)?;
-        let legacy_plan =
-            build_legacy_import_plan(&snapshot, &self.local_app_data_root, &self.project_root)?;
-
-        let existing_ids = self
-            .list()?
-            .into_iter()
-            .map(|row| row.folder_id)
-            .collect::<std::collections::HashSet<_>>();
-        let mut divergent_ids = std::collections::HashSet::new();
-        for file in &snapshot.files {
-            if let Some(control) = control {
-                control.check_cancelled()?;
-                control.set_phase("Comparaison des versions Desktop");
-            }
-            let active = self.project_root.join(&file.relative_path);
-            if active.exists() && read_bytes_regular_file(&active)? != file.content {
-                if let Some(group) = import_group(&file.relative_path) {
-                    divergent_ids.insert(group);
+        with_dossier_write_lock(&self.local_app_data_root, &self.project_root, || {
+            if self.has_import_receipt(&snapshot.fingerprint)? {
+                if let Some(control) = control {
+                    control.finish();
                 }
+                return Ok(DossierImportReport {
+                    source_fingerprint: snapshot.fingerprint,
+                    projects_added: 0,
+                    files_added: 0,
+                    artifact_count: 0,
+                    legacy_artifact_count: 0,
+                    legacy_execution_count: 0,
+                    unlinked_history_count: 0,
+                    divergent_projects_preserved: 0,
+                    already_imported: true,
+                    index_cleanup_warning: None,
+                });
             }
-        }
-        for artifact in &snapshot.artifacts {
-            if let Some(control) = control {
-                control.check_cancelled()?;
-                control.set_phase("Comparaison des artefacts Desktop");
-            }
-            let active = self.project_root.join(&artifact.relative_path);
-            if active.exists()
-                && hash_regular_file_controlled(&active, control)?
-                    != (artifact.size_bytes, artifact.sha256.clone())
-            {
-                divergent_ids.insert(artifact.folder_id.clone());
-            }
-        }
+            let artifact_project_drafts =
+                validate_import_artifact_projects(&snapshot, &self.local_app_data_root)?;
+            let legacy_plan =
+                build_legacy_import_plan(&snapshot, &self.local_app_data_root, &self.project_root)?;
 
-        if let Some(control) = control {
-            control.check_cancelled()?;
-            control.configure_copy(
-                snapshot.bytes,
-                snapshot.files.len() + snapshot.artifacts.len() + snapshot.legacy_work_files.len(),
-            );
-        }
-        let revision_root = self
-            .project_root
-            .join("revisions")
-            .join(&snapshot.fingerprint[..16]);
-        let mut files_added = 0;
-        for file in &snapshot.files {
-            if let Some(control) = control {
-                control.check_cancelled()?;
-                control.set_current_file(&file.relative_path);
-            }
-            let first = file
-                .relative_path
-                .components()
-                .next()
-                .and_then(|part| part.as_os_str().to_str())
-                .unwrap_or_default();
-            let destination = if divergent_ids.contains(first) {
-                revision_root.join(&file.relative_path)
-            } else {
-                self.project_root.join(&file.relative_path)
-            };
-            let relative_destination = destination
-                .strip_prefix(&self.project_root)
-                .map_err(|_| "La destination d’un document sort du stockage Desktop.".to_owned())?;
-            let parent_relative = relative_destination
-                .parent()
-                .ok_or_else(|| "Chemin de dossier importé invalide.".to_owned())?;
-            let parent = ensure_import_parent(&self.project_root, parent_relative)?;
-            let safe_destination = parent.join(
-                relative_destination
-                    .file_name()
-                    .ok_or_else(|| "Document importé sans nom de fichier.".to_owned())?,
-            );
-            if safe_destination.exists() {
-                if read_bytes_regular_file(&safe_destination)? == file.content {
-                    if let Some(control) = control {
-                        control.advance_bytes(file.content.len() as u64);
-                        control.finish_file();
+            let existing_ids = self
+                .list()?
+                .into_iter()
+                .map(|row| row.folder_id)
+                .collect::<std::collections::HashSet<_>>();
+            let mut divergent_ids = std::collections::HashSet::new();
+            for file in &snapshot.files {
+                if let Some(control) = control {
+                    control.check_cancelled()?;
+                    control.set_phase("Comparaison des versions Desktop");
+                }
+                let active = self.project_root.join(&file.relative_path);
+                if active.exists() && read_bytes_regular_file(&active)? != file.content {
+                    if let Some(group) = import_group(&file.relative_path) {
+                        divergent_ids.insert(group);
                     }
-                    continue;
                 }
-                return Err(format!(
-                    "Le fichier de destination de l'import contient déjà une autre version : {}",
-                    safe_destination.display()
-                ));
             }
-            write_new_file(&safe_destination, &file.content)?;
-            files_added += 1;
-            if let Some(control) = control {
-                control.advance_bytes(file.content.len() as u64);
-                control.finish_file();
+            for artifact in &snapshot.artifacts {
+                if let Some(control) = control {
+                    control.check_cancelled()?;
+                    control.set_phase("Comparaison des artefacts Desktop");
+                }
+                let active = self.project_root.join(&artifact.relative_path);
+                if active.exists()
+                    && hash_regular_file_controlled(&active, control)?
+                        != (artifact.size_bytes, artifact.sha256.clone())
+                {
+                    divergent_ids.insert(artifact.folder_id.clone());
+                }
             }
-        }
 
-        let imported_at_ms = now_ms();
-        let mut database = Database::open_at(&self.local_app_data_root)?;
-        let mut artifacts_by_project = BTreeMap::<String, Vec<&ImportArtifact>>::new();
-        for artifact in &snapshot.artifacts {
             if let Some(control) = control {
                 control.check_cancelled()?;
-                control.set_current_file(&artifact.relative_path);
+                control.configure_copy(
+                    snapshot.bytes,
+                    snapshot.files.len()
+                        + snapshot.artifacts.len()
+                        + snapshot.legacy_work_files.len(),
+                );
             }
-            artifacts_by_project
-                .entry(artifact.project_id.clone())
-                .or_default()
-                .push(artifact);
-            let first = artifact
-                .relative_path
-                .components()
-                .next()
-                .and_then(|part| part.as_os_str().to_str())
-                .unwrap_or_default();
-            let destination = if divergent_ids.contains(first) {
-                revision_root.join(&artifact.relative_path)
-            } else {
-                self.project_root.join(&artifact.relative_path)
-            };
-            let destination_relative = destination
-                .strip_prefix(&self.project_root)
-                .map_err(|_| "La destination d’un artefact sort du stockage Desktop.".to_owned())?;
-            if copy_artifact_verified_controlled(
-                &self.project_root,
-                &artifact.source_path,
-                destination_relative,
-                artifact.size_bytes,
-                &artifact.sha256,
-                control,
-            )? {
+            let revision_root = self
+                .project_root
+                .join("revisions")
+                .join(&snapshot.fingerprint[..16]);
+            let mut files_added = 0;
+            for file in &snapshot.files {
+                if let Some(control) = control {
+                    control.check_cancelled()?;
+                    control.set_current_file(&file.relative_path);
+                }
+                let first = file
+                    .relative_path
+                    .components()
+                    .next()
+                    .and_then(|part| part.as_os_str().to_str())
+                    .unwrap_or_default();
+                let destination = if divergent_ids.contains(first) {
+                    revision_root.join(&file.relative_path)
+                } else {
+                    self.project_root.join(&file.relative_path)
+                };
+                let relative_destination =
+                    destination.strip_prefix(&self.project_root).map_err(|_| {
+                        "La destination d’un document sort du stockage Desktop.".to_owned()
+                    })?;
+                let parent_relative = relative_destination
+                    .parent()
+                    .ok_or_else(|| "Chemin de dossier importé invalide.".to_owned())?;
+                let parent = ensure_import_parent(&self.project_root, parent_relative)?;
+                let safe_destination = parent.join(
+                    relative_destination
+                        .file_name()
+                        .ok_or_else(|| "Document importé sans nom de fichier.".to_owned())?,
+                );
+                if safe_destination.exists() {
+                    if read_bytes_regular_file(&safe_destination)? == file.content {
+                        if let Some(control) = control {
+                            control.advance_bytes(file.content.len() as u64);
+                            control.finish_file();
+                        }
+                        continue;
+                    }
+                    return Err(format!(
+                        "Le fichier de destination de l'import contient déjà une autre version : {}",
+                        safe_destination.display()
+                    ));
+                }
+                write_new_file(&safe_destination, &file.content)?;
                 files_added += 1;
+                if let Some(control) = control {
+                    control.advance_bytes(file.content.len() as u64);
+                    control.finish_file();
+                }
             }
-            if let Some(control) = control {
-                control.finish_file();
-            }
-        }
-        for (project_id, project_artifacts) in artifacts_by_project {
-            if let Some(control) = control {
-                control.check_cancelled()?;
-                control.set_phase("Inscription des artefacts dans SQLite");
-            }
-            let mut records = Vec::with_capacity(project_artifacts.len());
-            for artifact in &project_artifacts {
+
+            let imported_at_ms = now_ms();
+            let mut database = Database::open_at(&self.local_app_data_root)?;
+            let mut artifacts_by_project = BTreeMap::<String, Vec<&ImportArtifact>>::new();
+            for artifact in &snapshot.artifacts {
+                if let Some(control) = control {
+                    control.check_cancelled()?;
+                    control.set_current_file(&artifact.relative_path);
+                }
+                artifacts_by_project
+                    .entry(artifact.project_id.clone())
+                    .or_default()
+                    .push(artifact);
                 let first = artifact
                     .relative_path
                     .components()
                     .next()
                     .and_then(|part| part.as_os_str().to_str())
                     .unwrap_or_default();
-                let storage_path = if divergent_ids.contains(first) {
+                let destination = if divergent_ids.contains(first) {
                     revision_root.join(&artifact.relative_path)
                 } else {
                     self.project_root.join(&artifact.relative_path)
                 };
-                let identity = format!(
-                    "{}\0{}\0{}",
-                    artifact.project_id,
-                    relative_path_string(&artifact.relative_path),
-                    artifact.sha256
-                );
-                let artifact_id = format!("dossier-artifact-{}", sha256(identity.as_bytes()));
-                let (kind, mime_type) = artifact_file_type(&artifact.relative_path);
-                records.push(ArtifactRecord {
-                    artifact_id,
-                    project_id: project_id.clone(),
-                    tool_id: "dossiers".to_owned(),
-                    kind: kind.to_owned(),
-                    name: artifact
+                let destination_relative =
+                    destination.strip_prefix(&self.project_root).map_err(|_| {
+                        "La destination d’un artefact sort du stockage Desktop.".to_owned()
+                    })?;
+                if copy_artifact_verified_controlled(
+                    &self.project_root,
+                    &artifact.source_path,
+                    destination_relative,
+                    artifact.size_bytes,
+                    &artifact.sha256,
+                    control,
+                )? {
+                    files_added += 1;
+                }
+                if let Some(control) = control {
+                    control.finish_file();
+                }
+            }
+            for (project_id, project_artifacts) in artifacts_by_project {
+                if let Some(control) = control {
+                    control.check_cancelled()?;
+                    control.set_phase("Inscription des artefacts dans SQLite");
+                }
+                let mut records = Vec::with_capacity(project_artifacts.len());
+                for artifact in &project_artifacts {
+                    let first = artifact
                         .relative_path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or("artefact importé")
-                        .to_owned(),
-                    mime_type: mime_type.to_owned(),
-                    storage_ref: storage_path.to_string_lossy().into_owned(),
-                    sha256: artifact.sha256.clone(),
-                    prompt: None,
-                    metadata: serde_json::json!({
-                        "source_kind": "project-production",
-                        "source_relative_path": relative_path_string(&artifact.relative_path),
-                        "source_project_id": artifact.project_id,
-                        "source_draft_id": artifact.source_draft_id,
-                        "source_project_title": artifact.project_title,
-                        "dossier_folder_id": artifact.folder_id,
-                        "size_bytes": artifact.size_bytes,
-                        "import_fingerprint": snapshot.fingerprint,
-                    }),
+                        .components()
+                        .next()
+                        .and_then(|part| part.as_os_str().to_str())
+                        .unwrap_or_default();
+                    let storage_path = if divergent_ids.contains(first) {
+                        revision_root.join(&artifact.relative_path)
+                    } else {
+                        self.project_root.join(&artifact.relative_path)
+                    };
+                    let identity = format!(
+                        "{}\0{}\0{}",
+                        artifact.project_id,
+                        relative_path_string(&artifact.relative_path),
+                        artifact.sha256
+                    );
+                    let artifact_id = format!("dossier-artifact-{}", sha256(identity.as_bytes()));
+                    let (kind, mime_type) = artifact_file_type(&artifact.relative_path);
+                    records.push(ArtifactRecord {
+                        artifact_id,
+                        project_id: project_id.clone(),
+                        tool_id: "dossiers".to_owned(),
+                        kind: kind.to_owned(),
+                        name: artifact
+                            .relative_path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("artefact importé")
+                            .to_owned(),
+                        mime_type: mime_type.to_owned(),
+                        storage_ref: storage_path.to_string_lossy().into_owned(),
+                        sha256: artifact.sha256.clone(),
+                        prompt: None,
+                        metadata: serde_json::json!({
+                            "source_kind": "project-production",
+                            "source_relative_path": relative_path_string(&artifact.relative_path),
+                            "source_project_id": artifact.project_id,
+                            "source_draft_id": artifact.source_draft_id,
+                            "source_project_title": artifact.project_title,
+                            "dossier_folder_id": artifact.folder_id,
+                            "size_bytes": artifact.size_bytes,
+                            "import_fingerprint": snapshot.fingerprint,
+                        }),
+                        created_at_ms: imported_at_ms,
+                        updated_at_ms: imported_at_ms,
+                    });
+                }
+                let operation_id = format!(
+                    "dossier-import-{}",
+                    sha256(format!("{}\0{}", snapshot.fingerprint, project_id).as_bytes())
+                );
+                let operation = OperationRecord {
+                    operation_id,
+                    project_id: project_id.clone(),
+                    draft_id: artifact_project_drafts.get(&project_id).cloned().flatten(),
+                    tool_id: "dossiers".to_owned(),
+                    status: "completed".to_owned(),
+                    settings: serde_json::json!({"action":"import-production-artifacts","schema_version":1}),
+                    inputs: serde_json::json!({"source_path":source_root,"source_fingerprint":snapshot.fingerprint,"artifact_count":records.len()}),
+                    outputs: serde_json::json!({"artifact_ids":records.iter().map(|record| record.artifact_id.as_str()).collect::<Vec<_>>(),"dossier_folder_ids":project_artifacts.iter().map(|artifact| artifact.folder_id.as_str()).collect::<std::collections::BTreeSet<_>>()}),
+                    error: None,
                     created_at_ms: imported_at_ms,
-                    updated_at_ms: imported_at_ms,
-                });
+                    started_at_ms: None,
+                    completed_at_ms: Some(imported_at_ms),
+                    duration_ms: None,
+                };
+                database.save_operation_and_artifacts(&operation, &records)?;
             }
-            let operation_id = format!(
-                "dossier-import-{}",
-                sha256(format!("{}\0{}", snapshot.fingerprint, project_id).as_bytes())
-            );
-            let operation = OperationRecord {
-                operation_id,
-                project_id: project_id.clone(),
-                draft_id: artifact_project_drafts.get(&project_id).cloned().flatten(),
-                tool_id: "dossiers".to_owned(),
-                status: "completed".to_owned(),
-                settings: serde_json::json!({"action":"import-production-artifacts","schema_version":1}),
-                inputs: serde_json::json!({"source_path":source_root,"source_fingerprint":snapshot.fingerprint,"artifact_count":records.len()}),
-                outputs: serde_json::json!({"artifact_ids":records.iter().map(|record| record.artifact_id.as_str()).collect::<Vec<_>>(),"dossier_folder_ids":project_artifacts.iter().map(|artifact| artifact.folder_id.as_str()).collect::<std::collections::BTreeSet<_>>()}),
-                error: None,
-                created_at_ms: imported_at_ms,
-                started_at_ms: None,
-                completed_at_ms: Some(imported_at_ms),
-                duration_ms: None,
-            };
-            database.save_operation_and_artifacts(&operation, &records)?;
-        }
 
-        for legacy in &snapshot.legacy_work_files {
-            if let Some(control) = control {
-                control.check_cancelled()?;
-                control.set_phase("Copie des historiques vérifiés");
-                control.set_current_file(&legacy.relative_path);
+            for legacy in &snapshot.legacy_work_files {
+                if let Some(control) = control {
+                    control.check_cancelled()?;
+                    control.set_phase("Copie des historiques vérifiés");
+                    control.set_current_file(&legacy.relative_path);
+                }
+                if copy_artifact_verified_controlled(
+                    &self.project_root,
+                    &legacy.source_path,
+                    &legacy.relative_path,
+                    legacy.size_bytes,
+                    &legacy.sha256,
+                    control,
+                )? {
+                    files_added += 1;
+                }
+                if let Some(control) = control {
+                    control.finish_file();
+                }
             }
-            if copy_artifact_verified_controlled(
-                &self.project_root,
-                &legacy.source_path,
-                &legacy.relative_path,
-                legacy.size_bytes,
-                &legacy.sha256,
-                control,
-            )? {
-                files_added += 1;
+            for operation in &legacy_plan.operations {
+                if let Some(control) = control {
+                    control.check_cancelled()?;
+                    control.set_phase("Inscription des historiques dans SQLite");
+                }
+                database.save_operation_record(operation)?;
             }
-            if let Some(control) = control {
-                control.finish_file();
+            for artifact in &legacy_plan.artifacts {
+                if let Some(control) = control {
+                    control.check_cancelled()?;
+                }
+                database.save_artifact(artifact)?;
             }
-        }
-        for operation in &legacy_plan.operations {
-            if let Some(control) = control {
-                control.check_cancelled()?;
-                control.set_phase("Inscription des historiques dans SQLite");
-            }
-            database.save_operation_record(operation)?;
-        }
-        for artifact in &legacy_plan.artifacts {
-            if let Some(control) = control {
-                control.check_cancelled()?;
-            }
-            database.save_artifact(artifact)?;
-        }
 
-        if let Some(control) = control {
-            control.set_phase("Mise à jour de l’index local");
-            control.check_cancelled()?;
-        }
-        let native_index = self.project_root.join("Index.md");
-        if native_index.exists() {
-            let current_index = read_regular_file(&native_index, false)?;
-            let old_counter = parse_last_assigned_id(&current_index)?;
-            let mut highest = old_counter;
-            for entry in self.list()? {
-                highest =
-                    highest.max(entry.folder_id.parse::<u128>().map_err(|_| {
+            if let Some(control) = control {
+                control.set_phase("Mise à jour de l’index local");
+                control.check_cancelled()?;
+            }
+            let native_index = self.project_root.join("Index.md");
+            let mut index_cleanup_warning = None;
+            if native_index.exists() {
+                let current_index = read_regular_file(&native_index, false)?;
+                let old_counter = parse_last_assigned_id(&current_index)?;
+                let mut highest = old_counter;
+                for entry in self.list()? {
+                    highest = highest.max(entry.folder_id.parse::<u128>().map_err(|_| {
                         format!("Identifiant local invalide : {}.", entry.folder_id)
                     })?);
+                }
+                let entries = self.list()?;
+                let updated_index = self.render_native_index(&entries, &format!("{highest:08}"))?;
+                index_cleanup_warning = self.write_native_index(
+                    &updated_index,
+                    &sha256(current_index.as_bytes()),
+                    true,
+                )?;
             }
-            let entries = self.list()?;
-            let updated_index = self.render_native_index(&entries, &format!("{highest:08}"))?;
-            self.write_native_index(&updated_index, &sha256(current_index.as_bytes()), true)?;
-        }
 
-        let mut report = DossierImportReport {
-            source_fingerprint: snapshot.fingerprint,
-            projects_added: snapshot
-                .project_ids
-                .iter()
-                .filter(|id| !existing_ids.contains(*id))
-                .count(),
-            files_added,
-            artifact_count: snapshot.artifacts.len(),
-            legacy_artifact_count: legacy_plan.artifacts.len(),
-            legacy_execution_count: legacy_plan.operations.len(),
-            unlinked_history_count: legacy_plan.unlinked_count,
-            divergent_projects_preserved: divergent_ids
-                .iter()
-                .filter(|id| valid_folder_id(id))
-                .count(),
-            already_imported: false,
-        };
-        report.already_imported = !self.save_import_receipt(source_root, &report)?;
-        if let Some(control) = control {
-            control.finish();
-        }
-        Ok(report)
+            let mut report = DossierImportReport {
+                source_fingerprint: snapshot.fingerprint,
+                projects_added: snapshot
+                    .project_ids
+                    .iter()
+                    .filter(|id| !existing_ids.contains(*id))
+                    .count(),
+                files_added,
+                artifact_count: snapshot.artifacts.len(),
+                legacy_artifact_count: legacy_plan.artifacts.len(),
+                legacy_execution_count: legacy_plan.operations.len(),
+                unlinked_history_count: legacy_plan.unlinked_count,
+                divergent_projects_preserved: divergent_ids
+                    .iter()
+                    .filter(|id| valid_folder_id(id))
+                    .count(),
+                already_imported: false,
+                index_cleanup_warning,
+            };
+            report.already_imported = !self.save_import_receipt(source_root, &report)?;
+            if let Some(control) = control {
+                control.finish();
+            }
+            Ok(report)
+        })
     }
 
     fn has_import_receipt(&self, fingerprint: &str) -> Result<bool, String> {
@@ -1126,40 +1175,61 @@ impl DossierStore {
         {
             return Err("L'empreinte de départ de users.md est invalide.".to_owned());
         }
-        let folder = self.folder_path(folder_id)?;
-        let target = folder.join("users.md");
-        let current = read_regular_file(&target, true)?;
-        let current_sha256 = sha256(current.as_bytes());
-        if current_sha256 != expected_sha256 {
-            return Ok(SaveUserNotesResult::Conflict {
-                current_content: current,
-                current_sha256,
-            });
-        }
+        with_dossier_write_lock(&self.local_app_data_root, &self.project_root, || {
+            let folder = self.folder_path(folder_id)?;
+            let target = folder.join("users.md");
+            let current = read_regular_file(&target, true)?;
+            let current_sha256 = sha256(current.as_bytes());
+            if current_sha256 != expected_sha256 {
+                return Ok(SaveUserNotesResult::Conflict {
+                    current_content: current,
+                    current_sha256,
+                });
+            }
 
-        let temporary = folder.join(format!(".users-{}.pending", Uuid::new_v4()));
-        write_new_file(&temporary, content.as_bytes())?;
-        // Recheck just before replacing, so an external edit made during the
-        // write is returned as a conflict instead of being lost.
-        let latest = read_regular_file(&target, true)?;
-        let latest_sha256 = sha256(latest.as_bytes());
-        if latest_sha256 != expected_sha256 {
-            let _ = fs::remove_file(&temporary);
-            return Ok(SaveUserNotesResult::Conflict {
-                current_content: latest,
-                current_sha256: latest_sha256,
-            });
-        }
-        if let Some((current_content, current_sha256)) =
-            replace_file_with_rollback(&temporary, &target, &folder, expected_sha256)?
-        {
-            return Ok(SaveUserNotesResult::Conflict {
-                current_content,
-                current_sha256,
-            });
-        }
-        Ok(SaveUserNotesResult::Saved {
-            sha256: sha256(content.as_bytes()),
+            let temporary = folder.join(format!(".users-{}.pending", Uuid::new_v4()));
+            write_new_file(&temporary, content.as_bytes())?;
+            // Recheck just before replacing, so an external edit made during the
+            // write is returned as a conflict instead of being lost.
+            let latest = match read_regular_file(&target, true) {
+                Ok(latest) => latest,
+                Err(error) => {
+                    return Err(preserve_primary_with_cleanup(
+                        &error,
+                        &temporary,
+                        "nettoyage du fichier temporaire",
+                        |path| fs::remove_file(path),
+                    ));
+                }
+            };
+            let latest_sha256 = sha256(latest.as_bytes());
+            if latest_sha256 != expected_sha256 {
+                let primary = "users.md a changé pendant la préparation; le nouveau contenu n’a pas été publié.";
+                let diagnostic = preserve_primary_with_cleanup(
+                    primary,
+                    &temporary,
+                    "nettoyage du fichier temporaire",
+                    |path| fs::remove_file(path),
+                );
+                if diagnostic != primary {
+                    return Err(diagnostic);
+                }
+                return Ok(SaveUserNotesResult::Conflict {
+                    current_content: latest,
+                    current_sha256: latest_sha256,
+                });
+            }
+            if let Some((current_content, current_sha256)) =
+                replace_file_with_rollback(&temporary, &target, &folder, expected_sha256)?
+            {
+                return Ok(SaveUserNotesResult::Conflict {
+                    current_content,
+                    current_sha256,
+                });
+            }
+            Ok(SaveUserNotesResult::Saved {
+                sha256: sha256(content.as_bytes()),
+            })
         })
     }
 
@@ -1178,7 +1248,18 @@ impl DossierStore {
                 "Le dossier de destination doit être un dossier local régulier.".to_owned(),
             );
         }
-        write_new_file(destination, content.as_bytes())
+        let canonical_root = fs::canonicalize(&self.project_root).map_err(|error| {
+            format!("Le registre local des dossiers est inaccessible : {error}")
+        })?;
+        let canonical_parent = fs::canonicalize(parent)
+            .map_err(|error| format!("Le dossier de destination est inaccessible : {error}"))?;
+        if canonical_parent.starts_with(&canonical_root) {
+            with_dossier_write_lock(&self.local_app_data_root, &self.project_root, || {
+                write_new_file(destination, content.as_bytes())
+            })
+        } else {
+            write_new_file(destination, content.as_bytes())
+        }
     }
 
     fn active_index_path(&self) -> Result<PathBuf, String> {
@@ -1198,7 +1279,7 @@ impl DossierStore {
         content: &str,
         expected_sha256: &str,
         native_index_existed: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let target = self.project_root.join("Index.md");
         let temporary = self
             .project_root
@@ -1206,31 +1287,58 @@ impl DossierStore {
         write_new_file(&temporary, content.as_bytes())?;
         if !target.exists() {
             if native_index_existed {
-                let _ = fs::remove_file(&temporary);
-                return Err(
-                    "Index.md a été supprimé après l’aperçu; recommence la création.".to_owned(),
-                );
+                let primary = "Index.md a été supprimé après l’aperçu; recommence la création.";
+                return Err(preserve_primary_with_cleanup(
+                    primary,
+                    &temporary,
+                    "nettoyage du fichier temporaire",
+                    |path| fs::remove_file(path),
+                ));
             }
-            return fs::rename(&temporary, &target).map_err(|error| {
-                let _ = fs::remove_file(&temporary);
-                format!("Impossible d’initialiser l’Index.md Desktop : {error}")
-            });
+            return match fs::rename(&temporary, &target) {
+                Ok(()) => Ok(None),
+                Err(error) => {
+                    let primary = format!("Impossible d’initialiser l’Index.md Desktop : {error}");
+                    Err(preserve_primary_with_cleanup(
+                        &primary,
+                        &temporary,
+                        "nettoyage du fichier temporaire",
+                        |path| fs::remove_file(path),
+                    ))
+                }
+            };
         }
         if !native_index_existed {
-            let _ = fs::remove_file(&temporary);
-            return Err(
-                "Un Index.md Desktop est apparu après l’aperçu; vérifie-le puis recommence."
-                    .to_owned(),
-            );
+            let primary =
+                "Un Index.md Desktop est apparu après l’aperçu; vérifie-le puis recommence.";
+            return Err(preserve_primary_with_cleanup(
+                primary,
+                &temporary,
+                "nettoyage du fichier temporaire",
+                |path| fs::remove_file(path),
+            ));
         }
-        let current = read_regular_file(&target, false)?;
+        let current = match read_regular_file(&target, false) {
+            Ok(current) => current,
+            Err(error) => {
+                return Err(preserve_primary_with_cleanup(
+                    &error,
+                    &temporary,
+                    "nettoyage du fichier temporaire",
+                    |path| fs::remove_file(path),
+                ));
+            }
+        };
         let current_sha256 = sha256(current.as_bytes());
         if current_sha256 != expected_sha256 {
-            let _ = fs::remove_file(&temporary);
-            return Err(
-                "Index.md a changé après l’aperçu; le nouveau dossier n’a pas remplacé l’index."
-                    .to_owned(),
-            );
+            let primary =
+                "Index.md a changé après l’aperçu; le nouveau dossier n’a pas remplacé l’index.";
+            return Err(preserve_primary_with_cleanup(
+                primary,
+                &temporary,
+                "nettoyage du fichier temporaire",
+                |path| fs::remove_file(path),
+            ));
         }
         replace_index_with_rollback(&temporary, &target, &self.project_root, expected_sha256)
     }
@@ -1380,21 +1488,106 @@ impl DossierStore {
     }
 }
 
-struct DossierCreationLock(PathBuf);
+#[derive(Debug)]
+struct DossierWriteLock {
+    _file: File,
+}
 
-impl DossierCreationLock {
-    fn acquire(root: &Path) -> Result<Self, String> {
-        let lock = root.join(".dossier-create.lock");
-        write_new_file(&lock, b"Track Content Desktop dossier creation\n")
-            .map_err(|error| format!("Une création de dossier est déjà en cours ou le verrou local est indisponible : {error}"))?;
-        Ok(Self(lock))
+impl DossierWriteLock {
+    fn acquire(local_app_data_root: &Path, project_root: &Path) -> Result<Self, String> {
+        let path = dossier_write_lock_path(local_app_data_root, project_root)?;
+        match fs::symlink_metadata(&path) {
+            Ok(info) if info.is_file() && !info.file_type().is_symlink() => {}
+            Ok(_) => {
+                return Err(format!(
+                    "Le fichier de verrou local n’est pas un fichier régulier : {}",
+                    path.display()
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "Impossible de vérifier le fichier de verrou local {} : {error}",
+                    path.display()
+                ));
+            }
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| {
+                format!(
+                    "Impossible d’ouvrir le verrou du registre local {} : {error}",
+                    path.display()
+                )
+            })?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self { _file: file }),
+            Err(std::fs::TryLockError::WouldBlock) => Err(format!(
+                "Une autre opération modifie déjà le registre local (verrou {} actif).",
+                path.display()
+            )),
+            Err(std::fs::TryLockError::Error(error)) => Err(format!(
+                "Impossible d’acquérir le verrou du registre local {} : {error}",
+                path.display()
+            )),
+        }
     }
 }
 
-impl Drop for DossierCreationLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+fn dossier_write_lock_path(
+    local_app_data_root: &Path,
+    project_root: &Path,
+) -> Result<PathBuf, String> {
+    let root_info = fs::symlink_metadata(project_root)
+        .map_err(|error| format!("Impossible de vérifier le registre local : {error}"))?;
+    if !root_info.is_dir() || root_info.file_type().is_symlink() {
+        return Err("Le registre local des dossiers n’est pas un dossier régulier.".to_owned());
     }
+    let canonical_root = fs::canonicalize(project_root)
+        .map_err(|error| format!("Impossible de résoudre le registre local : {error}"))?;
+    let root_key = sha256(canonical_root.to_string_lossy().as_bytes());
+    let lock_directory = local_app_data_root.join("locks").join("dossiers");
+    fs::create_dir_all(&lock_directory).map_err(|error| {
+        format!(
+            "Impossible de préparer le répertoire des verrous locaux {} : {error}",
+            lock_directory.display()
+        )
+    })?;
+    for directory in [
+        local_app_data_root.to_path_buf(),
+        local_app_data_root.join("locks"),
+        lock_directory.clone(),
+    ] {
+        let info = fs::symlink_metadata(&directory).map_err(|error| {
+            format!(
+                "Impossible de vérifier le répertoire des verrous locaux {} : {error}",
+                directory.display()
+            )
+        })?;
+        if !info.is_dir() || info.file_type().is_symlink() {
+            return Err(format!(
+                "Le répertoire des verrous locaux n’est pas un dossier régulier : {}",
+                directory.display()
+            ));
+        }
+    }
+    Ok(lock_directory.join(format!("dossier-write-{root_key}.lock")))
+}
+
+fn with_dossier_write_lock<T>(
+    local_app_data_root: &Path,
+    project_root: &Path,
+    operation: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    // The OS releases the file lock when this handle is dropped, including on
+    // early returns and unwinding. Keep the lock file: deleting it would
+    // create a race in which another writer could lock a replacement inode.
+    let _lock = DossierWriteLock::acquire(local_app_data_root, project_root)?;
+    operation()
 }
 
 fn validate_project_dossier_identity(project: &NativeProjectSummary) -> Result<(), String> {
@@ -1811,7 +2004,7 @@ fn collect_legacy_work_files_controlled(
             let mut source_root_path = PathBuf::from("_legacy/work");
             source_root_path.push(relative);
             let payload = if size_bytes <= 64 * 1024 * 1024 {
-                parse_legacy_work_payload(&source_path)
+                parse_legacy_work_payload(&source_path)?
             } else {
                 None
             };
@@ -1829,9 +2022,33 @@ fn collect_legacy_work_files_controlled(
     Ok(result)
 }
 
-fn parse_legacy_work_payload(path: &Path) -> Option<LegacyWorkPayload> {
-    let value: serde_json::Value = serde_json::from_reader(File::open(path).ok()?).ok()?;
-    let object = value.as_object()?;
+fn parse_legacy_work_payload(path: &Path) -> Result<Option<LegacyWorkPayload>, String> {
+    let file = File::open(path).map_err(|error| {
+        format!(
+            "Impossible d’ouvrir l’historique work/ {} : {error}",
+            path.display()
+        )
+    })?;
+    parse_legacy_work_payload_reader(file, path)
+}
+
+fn parse_legacy_work_payload_reader(
+    reader: impl Read,
+    path: &Path,
+) -> Result<Option<LegacyWorkPayload>, String> {
+    let value: serde_json::Value = match serde_json::from_reader(reader) {
+        Ok(value) => value,
+        Err(error) if error.is_io() => {
+            return Err(format!(
+                "Impossible de lire l’historique work/ {} : {error}",
+                path.display()
+            ));
+        }
+        Err(_) => return Ok(None),
+    };
+    let Some(object) = value.as_object() else {
+        return Ok(None);
+    };
     if let (
         Some(artifact_id),
         Some(project_id),
@@ -1847,7 +2064,7 @@ fn parse_legacy_work_payload(path: &Path) -> Option<LegacyWorkPayload> {
         object.get("kind").and_then(serde_json::Value::as_str),
         object.get("mimeType").and_then(serde_json::Value::as_str),
     ) {
-        return Some(LegacyWorkPayload::ToolArtifact {
+        return Ok(Some(LegacyWorkPayload::ToolArtifact {
             artifact_id: artifact_id.to_owned(),
             project_id: project_id.to_owned(),
             tool_id: tool_id.to_owned(),
@@ -1864,7 +2081,7 @@ fn parse_legacy_work_payload(path: &Path) -> Option<LegacyWorkPayload> {
                 .unwrap_or_else(|| serde_json::json!({})),
             created_at_ms: object.get("createdAt").and_then(legacy_timestamp_ms),
             updated_at_ms: object.get("updatedAt").and_then(legacy_timestamp_ms),
-        });
+        }));
     }
     if object
         .get("runId")
@@ -1875,16 +2092,16 @@ fn parse_legacy_work_payload(path: &Path) -> Option<LegacyWorkPayload> {
             .and_then(serde_json::Value::as_str)
             .is_some()
     {
-        return Some(LegacyWorkPayload::AgentRun {
+        return Ok(Some(LegacyWorkPayload::AgentRun {
             source_project_id: object
                 .get("projectId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default()
                 .to_owned(),
             run: value,
-        });
+        }));
     }
-    None
+    Ok(None)
 }
 
 fn legacy_timestamp_ms(value: &serde_json::Value) -> Option<i64> {
@@ -2552,6 +2769,7 @@ fn copy_artifact_verified_controlled(
         ));
     }
     let temporary = parent.join(format!(".import-{}.pending", Uuid::new_v4().simple()));
+    let mut temporary_created = false;
     let result = (|| {
         let mut input = File::open(source)
             .map_err(|error| format!("Impossible de lire {} : {error}", source.display()))?;
@@ -2565,6 +2783,7 @@ fn copy_artifact_verified_controlled(
                     destination.display()
                 )
             })?;
+        temporary_created = true;
         let mut hasher = Sha256::new();
         let mut copied = 0_u64;
         let mut buffer = [0_u8; 64 * 1024];
@@ -2612,26 +2831,78 @@ fn copy_artifact_verified_controlled(
                 source.display()
             ));
         }
-        match fs::rename(&temporary, &destination) {
-            Ok(()) => Ok(true),
-            Err(_error)
-                if destination.exists()
-                    && hash_regular_file(&destination).ok()
-                        == Some((expected_size, expected_sha256.to_owned())) =>
-            {
-                let _ = fs::remove_file(&temporary);
+        resolve_artifact_rename_result(
+            fs::rename(&temporary, &destination),
+            &destination,
+            expected_size,
+            expected_sha256,
+        )
+    })();
+    if temporary_created {
+        finalize_artifact_temporary(result, &temporary, |path| fs::remove_file(path))
+    } else {
+        result
+    }
+}
+
+fn finalize_artifact_temporary(
+    result: Result<bool, String>,
+    temporary: &Path,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<bool, String> {
+    match (result, remove(temporary)) {
+        (result, Ok(())) => result,
+        (result, Err(error)) if error.kind() == std::io::ErrorKind::NotFound => result,
+        (Err(primary), Err(cleanup)) => Err(format!(
+            "{primary}; nettoyage de la copie temporaire {} impossible : {cleanup}",
+            temporary.display()
+        )),
+        (Ok(imported), Err(cleanup)) => Err(format!(
+            "{}; la copie temporaire {} n’a pas pu être nettoyée : {cleanup}",
+            if imported {
+                "L’artefact est publié"
+            } else {
+                "L’artefact Desktop identique est conservé"
+            },
+            temporary.display()
+        )),
+    }
+}
+
+fn resolve_artifact_rename_result(
+    rename_result: std::io::Result<()>,
+    destination: &Path,
+    expected_size: u64,
+    expected_sha256: &str,
+) -> Result<bool, String> {
+    let Err(rename_error) = rename_result else {
+        return Ok(true);
+    };
+    let install_error = format!(
+        "Impossible d’installer la copie vérifiée de {} : {rename_error}",
+        destination.display()
+    );
+    match fs::symlink_metadata(destination) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(install_error),
+        Err(error) => Err(format!(
+            "{install_error}; vérification de la destination concurrente {} impossible : {error}",
+            destination.display()
+        )),
+        Ok(_) => match hash_regular_file(destination) {
+            Ok((size, digest)) if size == expected_size && digest == expected_sha256 => {
+                // A concurrent importer installed the exact expected file; replay is idempotent.
                 Ok(false)
             }
-            Err(error) => Err(format!(
-                "Impossible d’installer la copie vérifiée de {} : {error}",
+            Ok(_) => Err(format!(
+                "{install_error}; la destination apparue pendant l’import contient un contenu différent : {}",
                 destination.display()
             )),
-        }
-    })();
-    if temporary.exists() {
-        let _ = fs::remove_file(&temporary);
+            Err(error) => Err(format!(
+                "{install_error}; vérification du contenu de la destination {} impossible : {error}",
+                destination.display()
+            )),
+        },
     }
-    result
 }
 
 fn artifact_file_type(path: &Path) -> (&'static str, &'static str) {
@@ -2846,13 +3117,106 @@ fn write_new_file(path: &Path, content: &[u8]) -> Result<(), String> {
         })?;
     if let Err(error) = file.write_all(content).and_then(|_| file.sync_all()) {
         drop(file);
-        let _ = fs::remove_file(path);
-        return Err(format!(
-            "Écriture de {} impossible : {error}",
-            path.display()
+        let primary = format!("Écriture de {} impossible : {error}", path.display());
+        return Err(preserve_primary_with_cleanup(
+            &primary,
+            path,
+            "nettoyage du fichier partiellement écrit",
+            |path| fs::remove_file(path),
         ));
     }
     Ok(())
+}
+
+fn rollback_file_replacement_with(
+    primary: &str,
+    backup_and_target: Option<(&Path, &Path)>,
+    temporary: &Path,
+    mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    mut remove_file: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let mut details = Vec::new();
+    let mut errors = Vec::new();
+    if let Some((backup, target)) = backup_and_target {
+        match rename(backup, target) {
+            Ok(()) => details.push(format!(
+                "l’ancienne version de {} a été restaurée depuis {}",
+                target.display(),
+                backup.display()
+            )),
+            Err(error) => errors.push(format!(
+                "restauration de {} depuis la sauvegarde {} impossible : {error}",
+                target.display(),
+                backup.display()
+            )),
+        }
+    }
+    match remove_file(temporary) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => errors.push(format!(
+            "nettoyage du fichier temporaire {} impossible : {error}",
+            temporary.display()
+        )),
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        details.extend(errors);
+        Err(format!("{primary}; {}", details.join("; ")))
+    }
+}
+
+fn preserve_primary_with_cleanup(
+    primary: &str,
+    path: &Path,
+    cleanup_label: &str,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> String {
+    match remove(path) {
+        Ok(()) => primary.to_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => primary.to_owned(),
+        Err(error) => format!(
+            "{primary}; {cleanup_label} de {} impossible : {error}",
+            path.display()
+        ),
+    }
+}
+
+fn finish_created_dossier_index_write(
+    index_result: Result<Option<String>, String>,
+    destination: &Path,
+    remove_created_directory: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<Option<String>, String> {
+    match index_result {
+        Ok(warning) => Ok(warning),
+        Err(error) => Err(preserve_primary_with_cleanup(
+            &error,
+            destination,
+            "suppression du dossier créé après l’échec de l’index",
+            remove_created_directory,
+        )),
+    }
+}
+
+fn remove_published_backup(path: &Path, label: &str) -> Result<(), String> {
+    published_backup_cleanup_warning(path, label, |path| fs::remove_file(path)).map_or(Ok(()), Err)
+}
+
+fn published_backup_cleanup_warning(
+    path: &Path,
+    label: &str,
+    remove_backup: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Option<String> {
+    match remove_backup(path) {
+        Ok(()) => None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => Some(format!(
+            "{label} est publié, mais la sauvegarde temporaire {} n’a pas pu être nettoyée : {error}",
+            path.display()
+        )),
+    }
 }
 
 fn replace_file_with_rollback(
@@ -2866,23 +3230,51 @@ fn replace_file_with_rollback(
     if had_target {
         fs::rename(target, &backup)
             .map_err(|error| format!("Sauvegarde temporaire de users.md impossible : {error}"))?;
-        let current = read_regular_file(&backup, false)?;
+        let current = match read_regular_file(&backup, false) {
+            Ok(current) => current,
+            Err(error) => {
+                rollback_file_replacement_with(
+                    &error,
+                    Some((&backup, target)),
+                    temporary,
+                    |source, destination| fs::rename(source, destination),
+                    |path| fs::remove_file(path),
+                )?;
+                return Err(format!("{error}; l’ancienne version a été restaurée."));
+            }
+        };
         let current_sha256 = sha256(current.as_bytes());
         if current_sha256 != expected_sha256 {
-            fs::rename(&backup, target).map_err(|error| format!("Le conflit users.md a été détecté, mais la version distante n'a pas pu être restaurée : {error}"))?;
-            let _ = fs::remove_file(temporary);
+            let primary = "Conflit users.md : le fichier a changé depuis l’aperçu; la version distante est conservée.";
+            rollback_file_replacement_with(
+                primary,
+                Some((&backup, target)),
+                temporary,
+                |source, destination| fs::rename(source, destination),
+                |path| fs::remove_file(path),
+            )?;
             return Ok(Some((current, current_sha256)));
         }
     }
     if let Err(error) = fs::rename(temporary, target) {
-        if had_target {
-            let _ = fs::rename(&backup, target);
-        }
-        let _ = fs::remove_file(temporary);
-        return Err(format!("Remplacement de users.md impossible : {error}"));
+        let primary = format!("Remplacement de users.md impossible : {error}");
+        return match rollback_file_replacement_with(
+            &primary,
+            had_target.then_some((&backup, target)),
+            temporary,
+            |source, destination| fs::rename(source, destination),
+            |path| fs::remove_file(path),
+        ) {
+            Ok(()) if had_target => Err(format!(
+                "{primary}; l’ancienne version de {} a été restaurée.",
+                target.display()
+            )),
+            Ok(()) => Err(primary),
+            Err(error) => Err(error),
+        };
     }
     if had_target {
-        fs::remove_file(&backup).map_err(|error| format!("users.md est enregistré, mais la sauvegarde temporaire {} n'a pas pu être nettoyée : {error}", backup.display()))?;
+        remove_published_backup(&backup, "users.md")?;
     }
     Ok(None)
 }
@@ -2892,44 +3284,80 @@ fn replace_index_with_rollback(
     target: &Path,
     folder: &Path,
     expected_sha256: &str,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
+    replace_index_with_rollback_with(temporary, target, folder, expected_sha256, |path| {
+        fs::remove_file(path)
+    })
+}
+
+fn replace_index_with_rollback_with(
+    temporary: &Path,
+    target: &Path,
+    folder: &Path,
+    expected_sha256: &str,
+    remove_backup: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<Option<String>, String> {
     let backup = folder.join(format!(".index-{}.backup", Uuid::new_v4()));
     fs::rename(target, &backup)
         .map_err(|error| format!("Sauvegarde temporaire de Index.md impossible : {error}"))?;
     let current = match read_regular_file(&backup, false) {
         Ok(current) => current,
         Err(error) => {
-            let _ = fs::rename(&backup, target);
-            let _ = fs::remove_file(temporary);
-            return Err(error);
+            rollback_file_replacement_with(
+                &error,
+                Some((&backup, target)),
+                temporary,
+                |source, destination| fs::rename(source, destination),
+                |path| fs::remove_file(path),
+            )?;
+            return Err(format!("{error}; l’ancienne version a été restaurée."));
         }
     };
     if sha256(current.as_bytes()) != expected_sha256 {
-        fs::rename(&backup, target).map_err(|error| {
-            format!(
-                "Index.md a changé et sa version précédente n’a pas pu être restaurée : {error}"
-            )
-        })?;
-        let _ = fs::remove_file(temporary);
-        return Err(
-            "Index.md a changé pendant la création; la version précédente est conservée."
-                .to_owned(),
-        );
+        let primary = "Index.md a changé pendant la création; la version précédente est conservée.";
+        rollback_file_replacement_with(
+            primary,
+            Some((&backup, target)),
+            temporary,
+            |source, destination| fs::rename(source, destination),
+            |path| fs::remove_file(path),
+        )?;
+        return Err(primary.to_owned());
     }
     if let Err(error) = fs::rename(temporary, target) {
-        let _ = fs::rename(&backup, target);
-        let _ = fs::remove_file(temporary);
-        return Err(format!(
-            "Remplacement de Index.md impossible; l’ancienne version a été restaurée : {error}"
-        ));
+        let primary = format!("Remplacement de Index.md impossible : {error}");
+        return match rollback_file_replacement_with(
+            &primary,
+            Some((&backup, target)),
+            temporary,
+            |source, destination| fs::rename(source, destination),
+            |path| fs::remove_file(path),
+        ) {
+            Ok(()) => Err(format!(
+                "{primary}; l’ancienne version de {} a été restaurée.",
+                target.display()
+            )),
+            Err(error) => Err(error),
+        };
     }
-    let _ = fs::remove_file(&backup);
-    Ok(())
+    Ok(published_backup_cleanup_warning(
+        &backup,
+        "Index.md",
+        remove_backup,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FailingLegacyReader;
+
+    impl Read for FailingLegacyReader {
+        fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("synthetic legacy read failure"))
+        }
+    }
 
     struct Fixture(PathBuf);
     impl Fixture {
@@ -2967,6 +3395,244 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn dossier_write_lock_serializes_mutations_and_releases_on_error() {
+        let fixture = Fixture::new();
+        let project_root = fixture.0.join("project");
+        let local_app_data_root = fixture.0.join("appdata");
+        fs::create_dir(&project_root).unwrap();
+        let lock_path = dossier_write_lock_path(&local_app_data_root, &project_root).unwrap();
+        assert!(lock_path.starts_with(&local_app_data_root));
+        assert!(!lock_path.starts_with(&project_root));
+        assert_eq!(
+            dossier_write_lock_path(&local_app_data_root, &project_root.join(".")).unwrap(),
+            lock_path,
+            "aliases of the canonical registry share one lock path"
+        );
+        fs::write(&lock_path, b"persistent lock metadata").unwrap();
+
+        let error = with_dossier_write_lock(
+            &local_app_data_root,
+            &project_root,
+            || -> Result<(), String> {
+                assert!(lock_path.is_file());
+                let contention =
+                    DossierWriteLock::acquire(&local_app_data_root, &project_root).unwrap_err();
+                assert!(contention.contains("opération modifie déjà"));
+                Err("synthetic write failure".to_owned())
+            },
+        )
+        .unwrap_err();
+
+        assert!(error.contains("synthetic write failure"));
+        assert!(lock_path.is_file(), "the lock sentinel remains reusable");
+        assert_eq!(
+            fs::read(&lock_path).unwrap(),
+            b"persistent lock metadata",
+            "opening a held lock never truncates its persistent file"
+        );
+        assert!(
+            !project_root.join(".dossier-write.lock").exists(),
+            "the canonical project register stays free of lock files"
+        );
+        let value = with_dossier_write_lock(&local_app_data_root, &project_root, || Ok("released"))
+            .expect("dropping the file handle releases the OS lock");
+        assert_eq!(value, "released");
+    }
+
+    #[test]
+    fn export_copy_inside_project_root_uses_the_shared_write_lock() {
+        let fixture = Fixture::new();
+        let store = DossierStore::new(fixture.0.clone());
+        let destination = fixture.0.join("00000008/export.md");
+        let _lock =
+            DossierWriteLock::acquire(&store.local_app_data_root, &store.project_root).unwrap();
+
+        let error = store.export_copy(&destination, "copy").unwrap_err();
+
+        assert!(error.contains("opération modifie déjà"));
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn rollback_preserves_primary_and_reports_restore_and_temp_cleanup_failures() {
+        let backup = Path::new(".index-backup");
+        let target = Path::new("Index.md");
+        let temporary = Path::new(".index-pending");
+        let mut restore_attempted = false;
+        let mut cleanup_attempted = false;
+
+        let error = rollback_file_replacement_with(
+            "publication failed: primary cause",
+            Some((backup, target)),
+            temporary,
+            |source, destination| {
+                restore_attempted = true;
+                assert_eq!(source, backup);
+                assert_eq!(destination, target);
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "restore denied",
+                ))
+            },
+            |path| {
+                cleanup_attempted = true;
+                assert_eq!(path, temporary);
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "cleanup denied",
+                ))
+            },
+        )
+        .unwrap_err();
+
+        assert!(restore_attempted);
+        assert!(cleanup_attempted);
+        assert!(error.contains("publication failed: primary cause"));
+        assert!(error.contains(".index-backup"));
+        assert!(error.contains("Index.md"));
+        assert!(error.contains("restore denied"));
+        assert!(error.contains(".index-pending"));
+        assert!(error.contains("cleanup denied"));
+        assert!(!error.contains("ancienne version de Index.md a été restaurée"));
+    }
+
+    #[test]
+    fn rollback_treats_missing_temporary_file_as_cleaned() {
+        let backup = Path::new(".index-backup");
+        let target = Path::new("Index.md");
+        let temporary = Path::new(".index-pending");
+
+        let result = rollback_file_replacement_with(
+            "primary cause",
+            Some((backup, target)),
+            temporary,
+            |_, _| Ok(()),
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "already gone",
+                ))
+            },
+        );
+
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn index_backup_cleanup_failure_keeps_published_index_and_returns_warning() {
+        let fixture = Fixture::new();
+        let target = fixture.0.join("Index.md");
+        let temporary = fixture.0.join(".index-pending");
+        fs::write(&target, "index précédent").unwrap();
+        fs::write(&temporary, "nouvel index").unwrap();
+        let expected_sha256 = sha256("index précédent".as_bytes());
+
+        let result = replace_index_with_rollback_with(
+            &temporary,
+            &target,
+            &fixture.0,
+            &expected_sha256,
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "backup locked",
+                ))
+            },
+        )
+        .unwrap();
+
+        let warning = result.expect("published index must report the cleanup warning");
+        assert!(warning.contains("Index.md est publié"));
+        assert!(warning.contains("backup locked"));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "nouvel index");
+        assert!(fs::read_dir(&fixture.0).unwrap().any(|entry| {
+            entry.is_ok_and(|entry| entry.file_name().to_string_lossy().starts_with(".index-"))
+        }));
+    }
+
+    #[test]
+    fn failed_dossier_cleanup_keeps_primary_and_reports_residual_path() {
+        let destination = Path::new("project/00000012");
+        let error = preserve_primary_with_cleanup(
+            "Index.md write failed",
+            destination,
+            "suppression du dossier créé",
+            |path| {
+                assert_eq!(path, destination);
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "directory is locked",
+                ))
+            },
+        );
+
+        assert!(error.contains("Index.md write failed"));
+        assert!(error.contains("project/00000012"));
+        assert!(error.contains("directory is locked"));
+    }
+
+    #[test]
+    fn published_index_cleanup_warning_keeps_created_dossier() {
+        let fixture = Fixture::new();
+        let destination = fixture.0.join("00000012");
+        fs::create_dir(&destination).unwrap();
+        fs::write(destination.join("Info.md"), "dossier publié").unwrap();
+        let mut cleanup_attempted = false;
+
+        let result = finish_created_dossier_index_write(
+            Ok(Some(
+                "Index.md est publié, mais le backup reste présent.".to_owned(),
+            )),
+            &destination,
+            |_| {
+                cleanup_attempted = true;
+                Err(std::io::Error::other("dossier ne doit pas être supprimé"))
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            result.as_deref(),
+            Some("Index.md est publié, mais le backup reste présent.")
+        );
+        assert!(!cleanup_attempted);
+        assert_eq!(
+            fs::read_to_string(destination.join("Info.md")).unwrap(),
+            "dossier publié"
+        );
+    }
+
+    #[test]
+    fn failed_artifact_copy_keeps_primary_and_reports_pending_file_residue() {
+        let temporary = Path::new(".import-test.pending");
+        let error =
+            finalize_artifact_temporary(Err("source read failed".to_owned()), temporary, |path| {
+                assert_eq!(path, temporary);
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "cleanup denied",
+                ))
+            })
+            .unwrap_err();
+
+        assert!(error.contains("source read failed"));
+        assert!(error.contains(".import-test.pending"));
+        assert!(error.contains("cleanup denied"));
+    }
+
+    #[test]
+    fn legacy_payload_reader_preserves_io_cause_and_keeps_bad_json_archivable() {
+        let path = Path::new("work/agent-script-runs/broken.json");
+        let error = parse_legacy_work_payload_reader(FailingLegacyReader, path).unwrap_err();
+        assert!(error.contains("work/agent-script-runs/broken.json"));
+        assert!(error.contains("synthetic legacy read failure"));
+
+        let payload =
+            parse_legacy_work_payload_reader(std::io::Cursor::new(b"{ invalid"), path).unwrap();
+        assert!(payload.is_none());
     }
 
     #[test]
@@ -3008,6 +3674,25 @@ mod tests {
         assert_eq!(
             store.load("00000008").unwrap().documents["users.md"],
             "Mes mots exacts"
+        );
+    }
+
+    #[test]
+    fn save_users_notes_refuses_to_race_a_dossier_import() {
+        let fixture = Fixture::new();
+        let store = DossierStore::new(fixture.0.clone());
+        let initial = store.load("00000008").unwrap();
+        let _lock =
+            DossierWriteLock::acquire(&store.local_app_data_root, &store.project_root).unwrap();
+
+        let error = store
+            .save_user_notes("00000008", "Brouillon conservé", &initial.users_sha256)
+            .unwrap_err();
+
+        assert!(error.contains("opération modifie déjà"));
+        assert_eq!(
+            fs::read_to_string(fixture.0.join("00000008/users.md")).unwrap(),
+            "Avis original\n"
         );
     }
 
@@ -3060,6 +3745,13 @@ mod tests {
             preview.folder_id, "00000010",
             "l’ID max de l’Index l’emporte sur le nombre de dossiers"
         );
+        let _lock =
+            DossierWriteLock::acquire(&store.local_app_data_root, &store.project_root).unwrap();
+        let lock_error = store
+            .create_project_dossier(&first, &preview.folder_id, &preview.registry_fingerprint)
+            .unwrap_err();
+        assert!(lock_error.contains("opération modifie déjà"));
+        drop(_lock);
         let report = store
             .create_project_dossier(&first, &preview.folder_id, &preview.registry_fingerprint)
             .unwrap();
@@ -3156,6 +3848,77 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_artifact_destination_with_expected_hash_is_idempotent() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-artifact-rename-race-{}",
+            Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let destination = root.join("artifact.bin");
+        let bytes = b"concurrent expected artifact";
+        fs::write(&destination, bytes).unwrap();
+
+        let result = resolve_artifact_rename_result(
+            Err(std::io::Error::other("synthetic rename failure")),
+            &destination,
+            bytes.len() as u64,
+            &sha256(bytes),
+        );
+
+        assert_eq!(result, Ok(false));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_artifact_destination_hash_error_keeps_rename_and_hash_context() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-artifact-rename-hash-error-{}",
+            Uuid::new_v4()
+        ));
+        let destination = root.join("artifact.bin");
+        fs::create_dir_all(&destination).unwrap();
+
+        let error = resolve_artifact_rename_result(
+            Err(std::io::Error::other("synthetic rename failure")),
+            &destination,
+            10,
+            "expected-digest",
+        )
+        .unwrap_err();
+
+        assert!(error.contains("synthetic rename failure"), "{error}");
+        assert!(error.contains("vérification du contenu"), "{error}");
+        assert!(
+            error.contains("n’est pas un fichier local régulier"),
+            "{error}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_artifact_destination_with_different_hash_keeps_rename_error() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-artifact-rename-conflict-{}",
+            Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let destination = root.join("artifact.bin");
+        fs::write(&destination, b"other content").unwrap();
+
+        let error = resolve_artifact_rename_result(
+            Err(std::io::Error::other("synthetic rename failure")),
+            &destination,
+            10,
+            "expected-digest",
+        )
+        .unwrap_err();
+
+        assert!(error.contains("synthetic rename failure"), "{error}");
+        assert!(error.contains("contenu différent"), "{error}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn imports_are_previewed_read_only_idempotent_and_keep_divergent_dossier_versions() {
         let root =
             std::env::temp_dir().join(format!("track-content-dossier-import-{}", Uuid::new_v4()));
@@ -3204,6 +3967,14 @@ mod tests {
         );
         assert!(!destination.join("00000008/Info.md").exists());
         fs::write(&source_plan, "Plan version 1\n").unwrap();
+        let _lock =
+            DossierWriteLock::acquire(&store.local_app_data_root, &store.project_root).unwrap();
+        let lock_error = store
+            .apply_import(&source, &preview.source_fingerprint)
+            .unwrap_err();
+        assert!(lock_error.contains("opération modifie déjà"));
+        assert!(!destination.join("00000008/Info.md").exists());
+        drop(_lock);
         let report = store
             .apply_import(&source, &preview.source_fingerprint)
             .unwrap();

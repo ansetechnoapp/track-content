@@ -24,8 +24,12 @@ mod dynamic_text_ui;
 mod frame_animation_ui;
 #[path = "app/hyperframes_ui.rs"]
 mod hyperframes_ui;
+#[path = "app/home_dashboard_ui.rs"]
+mod home_dashboard_ui;
 #[path = "app/media_ui.rs"]
 mod media_ui;
+#[path = "app/media_viewer_ui.rs"]
+mod media_viewer_ui;
 #[path = "app/module_router.rs"]
 mod module_router;
 #[path = "app/motion_ui.rs"]
@@ -206,6 +210,7 @@ struct StickmanPlayer {
     source_path: Option<PathBuf>,
     external_video_path: Option<PathBuf>,
     external_duration_ms: Option<u64>,
+    duration_limit_ms: Option<u64>,
     child: Option<Child>,
     frame_rx: Option<Receiver<StickmanFrameMessage>>,
     texture: Option<(usize, egui::TextureHandle)>,
@@ -224,9 +229,10 @@ struct VoiceComparisonPlayer {
 
 impl StickmanPlayer {
     fn active_duration_ms(&self) -> u64 {
+        let maximum = self.duration_limit_ms.unwrap_or(300_000);
         self.external_duration_ms
             .unwrap_or(STICKMAN_PREVIEW_DURATION_MS)
-            .clamp(1_000, 300_000)
+            .clamp(1_000, maximum)
     }
 
     fn last_seek_ms(&self) -> u64 {
@@ -601,6 +607,7 @@ enum RightPanelTab {
     Terminal,
     Browser,
     ArtifactPreview,
+    MediaViewer,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -681,6 +688,7 @@ pub struct TrackContentApp {
     project_catalog: app_state::ProjectCatalogUiState,
     stickman: app_state::StickmanUiState,
     artifacts: app_state::ArtifactUiState,
+    media_viewer: app_state::MediaViewerUiState,
     scripts: app_state::ScriptUiState,
     capture: app_state::CaptureUiState,
     capcut: app_state::CapCutUiState,
@@ -2687,7 +2695,7 @@ fn copy_motion_template_asset(
     };
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
-        .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
+        .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned())?;
     let desktop_root = local_app_data.join("TrackContent").join("Desktop");
     std::fs::create_dir_all(&desktop_root)
         .map_err(|error| format!("Impossible de préparer la bibliothèque Desktop : {error}"))?;
@@ -2708,6 +2716,7 @@ fn copy_motion_template_asset(
     let metadata_path = media_canonical.join(format!("{asset_id}.json"));
     let data_temp = media_canonical.join(format!(".{asset_id}.bin.part"));
     let metadata_temp = media_canonical.join(format!(".{asset_id}.json.part"));
+    let mut data_temp_created = false;
     let result = (|| -> Result<String, String> {
         let mut input = std::fs::File::open(&source)
             .map_err(|error| format!("Impossible d’ouvrir le média : {error}"))?;
@@ -2716,6 +2725,7 @@ fn copy_motion_template_asset(
             .create_new(true)
             .open(&data_temp)
             .map_err(|error| format!("Impossible de créer le média Desktop : {error}"))?;
+        data_temp_created = true;
         let mut hash = Sha256::new();
         let mut buffer = [0u8; 1024 * 1024];
         loop {
@@ -2738,8 +2748,15 @@ fn copy_motion_template_asset(
     let digest = match result {
         Ok(digest) => digest,
         Err(error) => {
-            let _ = std::fs::remove_file(&data_temp);
-            return Err(error);
+            if !data_temp_created {
+                return Err(error);
+            }
+            return Err(preserve_primary_with_cleanup(
+                &error,
+                &data_temp,
+                "nettoyage du média temporaire",
+                |path| std::fs::remove_file(path),
+            ));
         }
     };
     let original_name = source
@@ -2762,40 +2779,194 @@ fn copy_motion_template_asset(
         "sha256": digest, "sizeBytes": source_info.len(),
         "createdAt": format!("unix-ms:{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis())
     });
-    let metadata_bytes = serde_json::to_vec(&metadata)
-        .map_err(|error| format!("Métadonnées du média invalides : {error}"))?;
-    let metadata_result = std::fs::OpenOptions::new()
+    let metadata_bytes = match serde_json::to_vec(&metadata) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let primary = format!("Métadonnées du média invalides : {error}");
+            return Err(preserve_primary_with_cleanup(
+                &primary,
+                &data_temp,
+                "nettoyage du média temporaire",
+                |path| std::fs::remove_file(path),
+            ));
+        }
+    };
+    let mut metadata_file = match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&metadata_temp)
-        .and_then(|mut file| {
-            file.write_all(&metadata_bytes)
-                .and_then(|_| file.sync_all())
-        });
-    if let Err(error) = metadata_result {
-        let _ = std::fs::remove_file(&data_temp);
-        let _ = std::fs::remove_file(&metadata_temp);
-        return Err(format!(
-            "Impossible d’écrire les métadonnées du média : {error}"
+    {
+        Ok(file) => file,
+        Err(error) => {
+            let primary = format!("Impossible de créer les métadonnées du média : {error}");
+            return Err(preserve_primary_with_cleanup(
+                &primary,
+                &data_temp,
+                "nettoyage du média temporaire",
+                |path| std::fs::remove_file(path),
+            ));
+        }
+    };
+    if let Err(error) = metadata_file
+        .write_all(&metadata_bytes)
+        .and_then(|_| metadata_file.sync_all())
+    {
+        drop(metadata_file);
+        let primary = format!("Impossible d’écrire les métadonnées du média : {error}");
+        let diagnostic = preserve_primary_with_cleanup(
+            &primary,
+            &data_temp,
+            "nettoyage du média temporaire",
+            |path| std::fs::remove_file(path),
+        );
+        return Err(preserve_primary_with_cleanup(
+            &diagnostic,
+            &metadata_temp,
+            "nettoyage des métadonnées temporaires",
+            |path| std::fs::remove_file(path),
         ));
     }
-    std::fs::rename(&data_temp, &data_path).map_err(|error| {
-        let _ = std::fs::remove_file(&metadata_temp);
-        format!("Impossible de publier le média Desktop : {error}")
-    })?;
-    if let Err(error) = std::fs::rename(&metadata_temp, &metadata_path) {
-        let _ = std::fs::remove_file(&data_path);
-        let _ = std::fs::remove_file(&metadata_temp);
-        return Err(format!(
-            "Impossible de publier les métadonnées du média : {error}"
-        ));
-    }
+    publish_motion_asset_pair_with(
+        &data_temp,
+        &data_path,
+        &metadata_temp,
+        &metadata_path,
+        |source, destination| std::fs::rename(source, destination),
+        |path| std::fs::remove_file(path),
+    )?;
     Ok(MotionTemplateImportedAsset {
         asset_id,
         name: original_name.to_owned(),
         width,
         height,
     })
+}
+
+fn preserve_primary_with_cleanup(
+    primary: &str,
+    path: &Path,
+    cleanup_label: &str,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> String {
+    match remove(path) {
+        Ok(()) => primary.to_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => primary.to_owned(),
+        Err(error) => format!(
+            "{primary}; {cleanup_label} de {} impossible : {error}",
+            path.display()
+        ),
+    }
+}
+
+fn publish_motion_asset_pair_with(
+    data_temporary: &Path,
+    data_path: &Path,
+    metadata_temporary: &Path,
+    metadata_path: &Path,
+    mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    remove: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let mut remove = remove;
+    if let Err(error) = rename(data_temporary, data_path) {
+        let primary = format!("Impossible de publier le média Desktop : {error}");
+        let diagnostic = preserve_primary_with_cleanup(
+            &primary,
+            data_temporary,
+            "nettoyage du média temporaire",
+            |path| remove(path),
+        );
+        return Err(preserve_primary_with_cleanup(
+            &diagnostic,
+            metadata_temporary,
+            "nettoyage des métadonnées temporaires",
+            |path| remove(path),
+        ));
+    }
+    if let Err(error) = rename(metadata_temporary, metadata_path) {
+        let primary = format!("Impossible de publier les métadonnées du média : {error}");
+        let diagnostic = preserve_primary_with_cleanup(
+            &primary,
+            data_path,
+            "annulation de la publication du média",
+            |path| remove(path),
+        );
+        let diagnostic = preserve_primary_with_cleanup(
+            &diagnostic,
+            data_temporary,
+            "nettoyage du média temporaire",
+            |path| remove(path),
+        );
+        return Err(preserve_primary_with_cleanup(
+            &diagnostic,
+            metadata_temporary,
+            "nettoyage des métadonnées temporaires",
+            |path| remove(path),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod motion_template_asset_publication_tests {
+    use super::publish_motion_asset_pair_with;
+    use std::path::Path;
+
+    #[test]
+    fn metadata_publication_failure_reports_failed_rollback_and_temporary_cleanup() {
+        let data_temporary = Path::new(".media.bin.part");
+        let data_path = Path::new("media.bin");
+        let metadata_temporary = Path::new(".media.json.part");
+        let metadata_path = Path::new("media.json");
+        let mut rename_calls = 0;
+        let mut remove_paths = Vec::new();
+
+        let error = publish_motion_asset_pair_with(
+            data_temporary,
+            data_path,
+            metadata_temporary,
+            metadata_path,
+            |source, destination| {
+                rename_calls += 1;
+                if rename_calls == 1 {
+                    assert_eq!(source, data_temporary);
+                    assert_eq!(destination, data_path);
+                    Ok(())
+                } else {
+                    assert_eq!(source, metadata_temporary);
+                    assert_eq!(destination, metadata_path);
+                    Err(std::io::Error::other("metadata publication failed"))
+                }
+            },
+            |path| {
+                remove_paths.push(path.to_owned());
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    if path == data_path {
+                        "asset rollback failed"
+                    } else {
+                        "temporary cleanup failed"
+                    },
+                ))
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(rename_calls, 2);
+        assert_eq!(
+            remove_paths,
+            vec![
+                data_path.to_owned(),
+                data_temporary.to_owned(),
+                metadata_temporary.to_owned()
+            ]
+        );
+        assert!(error.contains("metadata publication failed"));
+        assert!(error.contains("media.bin"));
+        assert!(error.contains("asset rollback failed"));
+        assert!(error.contains(".media.bin.part"));
+        assert!(error.contains(".media.json.part"));
+        assert!(error.contains("temporary cleanup failed"));
+    }
 }
 
 fn copy_motion_asset(
@@ -2828,7 +2999,7 @@ fn copy_motion_asset(
     }
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
-        .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
+        .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned())?;
     let desktop_root = local_app_data.join("TrackContent").join("Desktop");
     let project_hash = format!("{:x}", Sha256::digest(project_id.as_bytes()));
     let target_dir = desktop_root.join("motion-media").join(&project_hash[..16]);
@@ -2849,6 +3020,7 @@ fn copy_motion_asset(
         })
         .collect();
     let temporary = target_dir.join(format!(".import-{}.part", uuid::Uuid::new_v4().simple()));
+    let mut temporary_created = false;
     let copy_result = (|| -> Result<String, String> {
         let mut input = std::fs::File::open(&source)
             .map_err(|error| format!("Impossible d’ouvrir le média : {error}"))?;
@@ -2857,6 +3029,7 @@ fn copy_motion_asset(
             .create_new(true)
             .open(&temporary)
             .map_err(|error| format!("Impossible de créer la copie Desktop : {error}"))?;
+        temporary_created = true;
         let mut hasher = Sha256::new();
         let mut buffer = vec![0u8; 1024 * 1024];
         loop {
@@ -2879,27 +3052,63 @@ fn copy_motion_asset(
     let digest = match copy_result {
         Ok(digest) => digest,
         Err(error) => {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error);
+            if !temporary_created {
+                return Err(error);
+            }
+            return Err(preserve_primary_with_cleanup(
+                &error,
+                &temporary,
+                "nettoyage du média temporaire",
+                |path| std::fs::remove_file(path),
+            ));
         }
     };
     let file_name = format!("{}-{}", &digest[..16], safe_name);
     let target = target_dir.join(&file_name);
     if target.exists() {
-        let current = std::fs::read(&target)
-            .map_err(|error| format!("Impossible de vérifier la copie existante : {error}"))?;
+        let current = match std::fs::read(&target) {
+            Ok(current) => current,
+            Err(error) => {
+                let primary = format!("Impossible de vérifier la copie existante : {error}");
+                return Err(preserve_primary_with_cleanup(
+                    &primary,
+                    &temporary,
+                    "nettoyage du média temporaire",
+                    |path| std::fs::remove_file(path),
+                ));
+            }
+        };
         if format!("{:x}", Sha256::digest(&current)) != digest {
-            let _ = std::fs::remove_file(&temporary);
-            return Err("Collision d’empreinte dans les médias Motion Desktop; la copie existante a été conservée.".to_owned());
+            let primary = "Collision d’empreinte dans les médias Motion Desktop; la copie existante a été conservée.";
+            return Err(preserve_primary_with_cleanup(
+                primary,
+                &temporary,
+                "nettoyage du média temporaire",
+                |path| std::fs::remove_file(path),
+            ));
         }
-        std::fs::remove_file(&temporary).map_err(|error| {
-            format!("Impossible de nettoyer la copie temporaire identique : {error}")
-        })?;
-    } else {
-        std::fs::rename(&temporary, &target).map_err(|error| {
-            let _ = std::fs::remove_file(&temporary);
-            format!("Impossible de finaliser la copie du média Motion : {error}")
-        })?;
+        std::fs::remove_file(&temporary)
+            .or_else(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|error| {
+                format!(
+                    "Le média Motion existant est vérifié, mais la copie temporaire {} n’a pas pu être supprimée : {error}",
+                    temporary.display()
+                )
+            })?;
+    } else if let Err(error) = std::fs::rename(&temporary, &target) {
+        let primary = format!("Impossible de finaliser la copie du média Motion : {error}");
+        return Err(preserve_primary_with_cleanup(
+            &primary,
+            &temporary,
+            "nettoyage du média temporaire",
+            |path| std::fs::remove_file(path),
+        ));
     }
     let relative = target
         .strip_prefix(&desktop_root)

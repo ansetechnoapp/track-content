@@ -76,6 +76,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         [command, action] if command == "sites" && action == "runtime" => {
             print_json(&crate::sites::runtime_status())
         }
+        [command, action] if command == "browser" && action == "cdp" => {
+            print_json(&crate::browser_cdp::status()?)
+        }
         [command, action, provider] if command == "sites" && action == "open" => {
             print_json(&crate::sites::open_provider(provider)?)
         }
@@ -559,7 +562,7 @@ fn export_stickman(kind: &str, pose_id: Option<&str>) -> Result<(), String> {
     let local_app_data = crate::desktop_data::local_root_os()
         .map(std::path::PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; impossible de déterminer le dossier Desktop.".to_owned()
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); impossible de déterminer le dossier Desktop.".to_owned()
         })?;
     let root = local_app_data
         .join("TrackContent")
@@ -604,6 +607,7 @@ fn print_help() {
          tool <module-id>\n\
          sites catalog\n\
          sites runtime\n\
+         browser cdp\n\
          sites open <provider-id>\n\
          sites preflight <request.json>\n\
          sites submit <request.json>\n\
@@ -673,6 +677,7 @@ fn print_help() {
          Project creation uses the canonical dossier coordinator: preview-create checks the next identity and required sources; create --confirm creates or resumes the same project and verifies Desktop synchronization. Project reads preserve the canonical list when services are unavailable and report synchronization.verified=false.\n\
          CLI errors are JSON v1 on stderr; successful command responses are JSON on stdout. Prefix a command with --compact to omit formatting whitespace.\n\
          Script requests use schema_version: 1, script_id, optional project_id, and declared string inputs. Capture sources are always resolved from the exact persistent Studio/CapCut link; captures preflight is read-only and accepts no source path. Launch a capture render in the Desktop GUI to record its approval.\n\
+         CDP access is always enabled for the embedded Tools and Sites WebViews. Use `browser cdp` to discover each active endpoint and connect directly; browser page control is available without a separate approval or site allowlist.\n\
          Sites requests use schema_version: 1, request_id, project_id, provider, action, and params. Pexels/Pixabay media.search and media.download need API keys stored in Windows Credential Manager. Meta AI, Flow, and Google Vids generation actions remain unavailable until their signed-in adapters are verified. `sites open` is queued for the Desktop GUI; it does not start another browser or transfer Chrome cookies.\n\
          Comparison requests use schema_version: 1, project_id, expected_revision, and a comparison document; export writes a manifest and Markdown plan. The inspect request uses schema_version: 1 and media_path for bounded, read-only FFprobe metadata.\n\
          Dynamic-text requests use schema_version: 1, project_id, title, text, template_id, duration_seconds, optional accent_color and show_progress.\n\

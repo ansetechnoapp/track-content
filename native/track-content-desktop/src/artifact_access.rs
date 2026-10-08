@@ -22,7 +22,7 @@ fn ensure_preview_bytes_within_limit(size: u64) -> Result<(), String> {
 pub fn local_path(storage_ref: &str) -> Result<std::path::PathBuf, String> {
     let root = crate::desktop_data::local_root_os()
         .map(std::path::PathBuf::from)
-        .ok_or("LOCALAPPDATA est absent.")?
+        .ok_or("Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).")?
         .join("TrackContent")
         .join("Desktop");
     validate_path(&root, storage_ref)

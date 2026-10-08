@@ -3,10 +3,16 @@
 use super::{
     ArtifactAction, ArtifactOutput, ArtifactRecord, Command, ComparisonProbeTarget, Duration,
     OpenOptions, PathBuf, Read, RightPanelTab, STICKMAN_PREVIEW_FPS, STICKMAN_PREVIEW_HEIGHT,
-    STICKMAN_PREVIEW_WIDTH, Stdio, StickmanFrameMessage, TrackContentApp, TryRecvError, Write,
-    artifact_preview_duration_ms, egui, local_desktop_artifact_path, mpsc,
+    STICKMAN_PREVIEW_WIDTH, Stdio, StickmanFrameMessage, StickmanPlayer, TrackContentApp,
+    TryRecvError, Write, artifact_preview_duration_ms, egui, local_desktop_artifact_path, mpsc,
     read_stickman_rgba_frame,
 };
+
+#[derive(Clone, Copy)]
+enum PreviewPlayerTarget {
+    Stickman,
+    MediaViewer,
+}
 
 impl TrackContentApp {
     pub(super) fn start_artifact_job(
@@ -108,7 +114,7 @@ impl TrackContentApp {
                     self.artifacts.video_preview_loading = false;
                     self.artifacts.video_preview_error = None;
                     self.activate_right_panel_tab(RightPanelTab::ArtifactPreview, ctx);
-                    self.start_stickman_player(false);
+                    self.start_video_player(PreviewPlayerTarget::Stickman, false);
                     if done.artifact.tool_id == "comparison-preview" {
                         self.workspaces.comparison_tasks.preview_ref =
                             Some(done.artifact.storage_ref.clone());
@@ -425,7 +431,7 @@ impl TrackContentApp {
         };
         self.poll_artifact_audio_preview(ui.ctx());
         ui.add_space(12.0);
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.heading(format!("Écoute intégrée · {name}"));
             if self.artifacts.audio_preview_loading {
                 ui.horizontal(|ui| {
@@ -513,8 +519,30 @@ impl TrackContentApp {
         title: &str,
         duration_ms: u64,
     ) {
-        self.poll_stickman_player(ui.ctx());
-        let last_seek_ms = self.stickman.stickman_player.last_seek_ms();
+        self.video_preview_controls_for(ui, title, duration_ms, PreviewPlayerTarget::Stickman);
+    }
+
+    pub(super) fn media_video_preview_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        title: &str,
+        duration_ms: u64,
+    ) {
+        self.video_preview_controls_for(ui, title, duration_ms, PreviewPlayerTarget::MediaViewer);
+    }
+
+    fn video_preview_controls_for(
+        &mut self,
+        ui: &mut egui::Ui,
+        title: &str,
+        duration_ms: u64,
+        target: PreviewPlayerTarget,
+    ) {
+        self.poll_video_player(target, ui.ctx());
+        let player = self.preview_player(target);
+        let last_seek_ms = player.last_seek_ms();
+        let playing = player.playing;
+        let playhead_ms = player.playhead_ms;
         let image_width = ui
             .available_width()
             .max(1.0)
@@ -522,14 +550,9 @@ impl TrackContentApp {
         let image_height =
             image_width * STICKMAN_PREVIEW_HEIGHT as f32 / STICKMAN_PREVIEW_WIDTH as f32;
         let details_side_by_side = ui.available_width() >= 430.0;
-        let texture = self
-            .stickman
-            .stickman_player
-            .texture
-            .as_ref()
-            .map(|(_, texture)| texture.clone());
-        let error = self.stickman.stickman_player.error.clone();
-        let seconds = self.stickman.stickman_player.playhead_ms as f64 / 1000.0;
+        let texture = player.texture.as_ref().map(|(_, texture)| texture.clone());
+        let error = player.error.clone();
+        let seconds = playhead_ms as f64 / 1000.0;
         let render_frame = |ui: &mut egui::Ui| {
             if let Some(texture) = &texture {
                 ui.add(
@@ -555,34 +578,34 @@ impl TrackContentApp {
                 ui.colored_label(crate::ui_theme::error(ui), error);
             }
         };
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.heading(title);
             ui.horizontal(|ui| {
-                if self.stickman.stickman_player.playing {
+                if playing {
                     if ui.button("Pause").clicked() {
-                        self.stop_stickman_player();
+                        self.stop_video_player(target);
                     }
                 } else if ui.button("Lire").clicked() {
-                    if self.stickman.stickman_player.playhead_ms >= duration_ms {
-                        self.stickman.stickman_player.playhead_ms = 0;
+                    if self.preview_player(target).playhead_ms >= duration_ms {
+                        self.preview_player_mut(target).playhead_ms = 0;
                     }
-                    self.start_stickman_player(true);
+                    self.start_video_player(target, true);
                 }
                 if ui.button("Recommencer").clicked() {
-                    self.stop_stickman_player();
-                    self.stickman.stickman_player.playhead_ms = 0;
-                    self.start_stickman_player(true);
+                    self.stop_video_player(target);
+                    self.preview_player_mut(target).playhead_ms = 0;
+                    self.start_video_player(target, true);
                 }
                 if ui.button("Afficher la position").clicked()
-                    && !self.stickman.stickman_player.playing
+                    && !self.preview_player(target).playing
                 {
-                    self.start_stickman_player(false);
+                    self.start_video_player(target, false);
                 }
             });
-            ui.add_enabled_ui(!self.stickman.stickman_player.playing, |ui| {
+            ui.add_enabled_ui(!playing, |ui| {
                 ui.add(
                     egui::Slider::new(
-                        &mut self.stickman.stickman_player.playhead_ms,
+                        &mut self.preview_player_mut(target).playhead_ms,
                         0..=last_seek_ms,
                     )
                     .text("Position")
@@ -599,36 +622,60 @@ impl TrackContentApp {
                 ui.horizontal_wrapped(|ui| render_details(ui));
             }
         });
-        if self.stickman.stickman_player.playing {
+        if self.preview_player(target).playing {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
         }
     }
 
-    fn start_stickman_player(&mut self, realtime: bool) {
-        self.stop_stickman_player();
-        self.stickman.stickman_player.error = None;
-        let source = if let Some(path) = self.stickman.stickman_player.external_video_path.as_ref()
-        {
-            path.clone()
-        } else {
-            match self.stickman_preview_file() {
-                Ok(path) => path,
-                Err(error) => {
-                    self.stickman.stickman_player.error = Some(error);
-                    return;
+    fn preview_player(&self, target: PreviewPlayerTarget) -> &StickmanPlayer {
+        match target {
+            PreviewPlayerTarget::Stickman => &self.stickman.stickman_player,
+            PreviewPlayerTarget::MediaViewer => &self.media_viewer.player,
+        }
+    }
+
+    fn preview_player_mut(&mut self, target: PreviewPlayerTarget) -> &mut StickmanPlayer {
+        match target {
+            PreviewPlayerTarget::Stickman => &mut self.stickman.stickman_player,
+            PreviewPlayerTarget::MediaViewer => &mut self.media_viewer.player,
+        }
+    }
+
+    fn start_video_player(&mut self, target: PreviewPlayerTarget, realtime: bool) {
+        self.stop_video_player(target);
+        self.preview_player_mut(target).error = None;
+        let source = match target {
+            PreviewPlayerTarget::Stickman => {
+                if let Some(path) = self.stickman.stickman_player.external_video_path.clone() {
+                    Ok(path)
+                } else {
+                    self.stickman_preview_file()
                 }
+            }
+            PreviewPlayerTarget::MediaViewer => self
+                .media_viewer
+                .path
+                .clone()
+                .ok_or_else(|| "Choisis une vidéo à lire.".to_owned()),
+        };
+        let source = match source {
+            Ok(path) => path,
+            Err(error) => {
+                self.preview_player_mut(target).error = Some(error);
+                return;
             }
         };
         let executable = match Self::ffmpeg_executable() {
             Ok(path) => path,
             Err(error) => {
-                self.stickman.stickman_player.error = Some(error);
+                self.preview_player_mut(target).error = Some(error);
                 return;
             }
         };
-        let duration_ms = self.stickman.stickman_player.active_duration_ms();
-        let last_seek_ms = self.stickman.stickman_player.last_seek_ms();
-        let start_ms = self.stickman.stickman_player.playhead_ms.min(last_seek_ms);
+        let player = self.preview_player(target);
+        let duration_ms = player.active_duration_ms();
+        let last_seek_ms = player.last_seek_ms();
+        let start_ms = player.playhead_ms.min(last_seek_ms);
         let base_frame = ((start_ms * STICKMAN_PREVIEW_FPS + 500) / 1000) as usize;
         let start_seconds = start_ms as f64 / 1000.0;
         let remaining_seconds = duration_ms.saturating_sub(start_ms) as f64 / 1000.0;
@@ -685,7 +732,7 @@ impl TrackContentApp {
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {
-                self.stickman.stickman_player.error =
+                self.preview_player_mut(target).error =
                     Some(format!("Le décodeur FFmpeg n’a pas démarré : {error}"));
                 return;
             }
@@ -693,7 +740,7 @@ impl TrackContentApp {
         let (Some(stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
             let _ = child.wait();
-            self.stickman.stickman_player.error =
+            self.preview_player_mut(target).error =
                 Some("Les sorties du décodeur FFmpeg sont indisponibles.".to_owned());
             return;
         };
@@ -738,19 +785,24 @@ impl TrackContentApp {
         if let Err(error) = reader_thread {
             let _ = child.kill();
             let _ = child.wait();
-            self.stickman.stickman_player.error =
+            self.preview_player_mut(target).error =
                 Some(format!("Le lecteur vidéo ne démarre pas : {error}"));
             return;
         }
-        self.stickman.stickman_player.frame_rx = Some(frame_rx);
-        self.stickman.stickman_player.child = Some(child);
-        self.stickman.stickman_player.playing = true;
+        let player = self.preview_player_mut(target);
+        player.frame_rx = Some(frame_rx);
+        player.child = Some(child);
+        player.playing = true;
     }
 
     pub(super) fn poll_stickman_player(&mut self, ctx: &egui::Context) {
-        let duration_ms = self.stickman.stickman_player.active_duration_ms();
+        self.poll_video_player(PreviewPlayerTarget::Stickman, ctx);
+    }
+
+    fn poll_video_player(&mut self, target: PreviewPlayerTarget, ctx: &egui::Context) {
+        let duration_ms = self.preview_player(target).active_duration_ms();
         let mut messages = Vec::new();
-        if let Some(receiver) = &self.stickman.stickman_player.frame_rx {
+        if let Some(receiver) = &self.preview_player(target).frame_rx {
             loop {
                 match receiver.try_recv() {
                     Ok(message) => messages.push(message),
@@ -766,26 +818,32 @@ impl TrackContentApp {
                         STICKMAN_PREVIEW_HEIGHT as usize,
                     ];
                     let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+                    let texture_name = match target {
+                        PreviewPlayerTarget::Stickman => "stickman-video-frame",
+                        PreviewPlayerTarget::MediaViewer => "media-video-frame",
+                    };
                     let texture = ctx.load_texture(
-                        format!("stickman-video-frame-{index}"),
+                        format!("{texture_name}-{index}"),
                         image,
                         egui::TextureOptions::LINEAR,
                     );
-                    self.stickman.stickman_player.texture = Some((index, texture));
-                    self.stickman.stickman_player.frame_index = index;
-                    self.stickman.stickman_player.playhead_ms =
-                        ((((index + 1) * 1000) / STICKMAN_PREVIEW_FPS as usize) as u64)
-                            .min(duration_ms);
+                    let player = self.preview_player_mut(target);
+                    player.texture = Some((index, texture));
+                    player.frame_index = index;
+                    player.playhead_ms = ((((index + 1) * 1000) / STICKMAN_PREVIEW_FPS as usize)
+                        as u64)
+                        .min(duration_ms);
                 }
                 StickmanFrameMessage::Finished(result) => {
-                    if let Some(mut child) = self.stickman.stickman_player.child.take() {
+                    let player = self.preview_player_mut(target);
+                    if let Some(mut child) = player.child.take() {
                         match child.wait() {
                             Ok(status) if !status.success() && result.is_ok() => {
-                                self.stickman.stickman_player.error =
+                                player.error =
                                     Some(format!("FFmpeg a terminé avec le code {status}."));
                             }
                             Err(error) => {
-                                self.stickman.stickman_player.error = Some(format!(
+                                player.error = Some(format!(
                                     "La lecture vidéo s’est arrêtée avec une erreur : {error}"
                                 ))
                             }
@@ -793,16 +851,14 @@ impl TrackContentApp {
                         }
                     }
                     if let Err(error) = result {
-                        self.stickman.stickman_player.error = Some(error);
+                        player.error = Some(error);
                     }
-                    self.stickman.stickman_player.playing = false;
-                    self.stickman.stickman_player.frame_rx = None;
+                    player.playing = false;
+                    player.frame_rx = None;
                     let final_frame =
                         (duration_ms * STICKMAN_PREVIEW_FPS / 1000).saturating_sub(1) as usize;
-                    if self.stickman.stickman_player.error.is_none()
-                        && self.stickman.stickman_player.frame_index >= final_frame
-                    {
-                        self.stickman.stickman_player.playhead_ms = duration_ms;
+                    if player.error.is_none() && player.frame_index >= final_frame {
+                        player.playhead_ms = duration_ms;
                     }
                 }
             }
@@ -810,12 +866,21 @@ impl TrackContentApp {
     }
 
     pub(super) fn stop_stickman_player(&mut self) {
-        if let Some(mut child) = self.stickman.stickman_player.child.take() {
+        self.stop_video_player(PreviewPlayerTarget::Stickman);
+    }
+
+    pub(super) fn stop_media_viewer_player(&mut self) {
+        self.stop_video_player(PreviewPlayerTarget::MediaViewer);
+    }
+
+    fn stop_video_player(&mut self, target: PreviewPlayerTarget) {
+        let player = self.preview_player_mut(target);
+        if let Some(mut child) = player.child.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
-        self.stickman.stickman_player.frame_rx = None;
-        self.stickman.stickman_player.playing = false;
+        player.frame_rx = None;
+        player.playing = false;
     }
 
     fn stickman_preview_file(&mut self) -> Result<PathBuf, String> {
@@ -855,7 +920,6 @@ impl TrackContentApp {
         }
         Err("FFmpeg embarqué absent de runtime/ffmpeg.exe; le lecteur vidéo de l’installation est incomplet.".to_owned())
     }
-
     pub(super) fn load_pose_texture(
         &mut self,
         ctx: &egui::Context,
@@ -893,7 +957,7 @@ impl TrackContentApp {
         let local_app_data = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| {
-                "LOCALAPPDATA est absent; impossible de déterminer le dossier d’export Desktop."
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); impossible de déterminer le dossier d’export Desktop."
                     .to_owned()
             })?;
         Ok(local_app_data

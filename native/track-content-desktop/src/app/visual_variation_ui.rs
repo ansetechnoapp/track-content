@@ -229,7 +229,7 @@ impl TrackContentApp {
                 && !self.shell.draft_id.is_empty()
                 && project.capcut_title.as_deref() == Some(project.title.as_str())
         });
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Contexte verrouillé").strong());
             ui.label(format!("projectId : {}", if self.shell.project_id.is_empty() { "aucun" } else { self.shell.project_id.as_str() }));
             ui.label(format!("draftId : {}", if self.shell.draft_id.is_empty() { "aucune liaison" } else { self.shell.draft_id.as_str() }));
@@ -243,7 +243,7 @@ impl TrackContentApp {
         });
 
         ui.add_space(8.0);
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Médias vidéo du brouillon").strong());
             ui.small("Inspecte d’abord le brouillon. Coche explicitement chaque vidéo à traiter comme média réutilisé ou hybride; aucune vidéo n’est sélectionnée par défaut.");
             let media = self.visual_variation.report.as_ref()
@@ -289,7 +289,7 @@ impl TrackContentApp {
         });
 
         if let Some(preflight) = &self.visual_variation.preflight {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 let ready = preflight.get("status").and_then(Value::as_str) == Some("ready");
                 ui.label(
                     egui::RichText::new(if ready {
@@ -344,7 +344,7 @@ impl TrackContentApp {
         self.render_module_action_shortcuts(ui, "visual-variation");
 
         let watcher_receipt = self.visual_variation.watcher_receipt.clone();
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Surveillance miroir persistante").strong());
             ui.small("Le watcher ne traite que les médias explicitement choisis. Son état est conservé dans SQLite et son worker est relancé au démarrage de Desktop.");
             if ui.button("Choisir l’action « Consulter l’état »").clicked() {
@@ -579,7 +579,7 @@ impl TrackContentApp {
                     .and_then(|metadata| {
                         let local_app_data = crate::desktop_data::local_root_os()
                             .map(PathBuf::from)
-                            .ok_or_else(|| "LOCALAPPDATA est absent; le reçu TTS ne peut pas être vérifié.".to_owned())?;
+                            .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le reçu TTS ne peut pas être vérifié.".to_owned())?;
                         let validated = voice_tts_batch_result_artifacts(
                             receipt, metadata, &local_app_data, created_at_ms,
                         )?;
@@ -623,7 +623,7 @@ impl TrackContentApp {
                             let local_app_data = crate::desktop_data::local_root_os()
                                 .map(PathBuf::from)
                                 .ok_or_else(|| {
-                                    "LOCALAPPDATA est absent; le reçu TTS ne peut pas être vérifié."
+                                    "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le reçu TTS ne peut pas être vérifié."
                                         .to_owned()
                                 })?;
                             voice_tts_result_artifacts(
@@ -1124,7 +1124,7 @@ impl TrackContentApp {
                     let local_app_data = crate::desktop_data::local_root_os()
                         .map(PathBuf::from)
                         .ok_or_else(|| {
-                            "LOCALAPPDATA est absent; le rapport Desktop est indisponible."
+                            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le rapport Desktop est indisponible."
                                 .to_owned()
                         })?;
                     let project_key = format!("{:x}", Sha256::digest(project_id.as_bytes()));

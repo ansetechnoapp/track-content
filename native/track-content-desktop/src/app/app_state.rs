@@ -133,6 +133,18 @@ pub(super) struct ArtifactUiState {
     pub(super) resource_path: Option<String>,
 }
 
+pub(super) struct MediaViewerUiState {
+    pub(super) open: bool,
+    pub(super) path: Option<PathBuf>,
+    pub(super) image_texture: Option<(PathBuf, egui::TextureHandle)>,
+    pub(super) player: StickmanPlayer,
+    pub(super) video_duration_ms: Option<u64>,
+    pub(super) video_duration_rx: Option<Receiver<Result<u64, String>>>,
+    pub(super) video_duration_error: Option<String>,
+    pub(super) video_duration_limited: bool,
+    pub(super) error: Option<String>,
+}
+
 pub(super) struct ScriptUiState {
     pub(super) bridge: Option<crate::script_bridge::ScriptBridge>,
     pub(super) catalog: Vec<Value>,
@@ -553,6 +565,17 @@ impl TrackContentApp {
                     audio_player: crate::audio_preview::AudioPlayer::default(),
                     resource_path: None,
                 },
+                media_viewer: MediaViewerUiState {
+                    open: false,
+                    path: None,
+                    image_texture: None,
+                    player: StickmanPlayer::default(),
+                    video_duration_ms: None,
+                    video_duration_rx: None,
+                    video_duration_error: None,
+                    video_duration_limited: false,
+                    error: None,
+                },
                 scripts: ScriptUiState {
                     bridge: None,
                     catalog: Vec::new(),
@@ -952,6 +975,17 @@ impl TrackContentApp {
                     audio_player: crate::audio_preview::AudioPlayer::default(),
                     resource_path: None,
                 },
+                media_viewer: MediaViewerUiState {
+                    open: false,
+                    path: None,
+                    image_texture: None,
+                    player: StickmanPlayer::default(),
+                    video_duration_ms: None,
+                    video_duration_rx: None,
+                    video_duration_error: None,
+                    video_duration_limited: false,
+                    error: None,
+                },
                 scripts: ScriptUiState {
                     bridge: None,
                     catalog: Vec::new(),
@@ -1290,7 +1324,7 @@ impl TrackContentApp {
                 match database.setting_value(crate::layout::LAYOUT_SETTING_KEY) {
                     Ok(Some(value)) => {
                         match serde_json::from_value::<crate::layout::LayoutPreferences>(value) {
-                            Ok(preferences) if preferences.schema_version == 1 => {
+                            Ok(preferences) if matches!(preferences.schema_version, 1 | 2) => {
                                 app.shell.layout_preferences = preferences.normalized();
                             }
                             Ok(_) => {
@@ -1352,9 +1386,14 @@ impl TrackContentApp {
             "history" => Screen::History,
             "production" => Screen::Production,
             "import" => Screen::Import,
-            "sites" => Screen::Sites,
+            "sites" | "sites-favorites-manager" | "sites-favorites-error" => Screen::Sites,
             "tools" | "tools-recovery" | "tools-terminal" => Screen::Tools,
             "settings" => Screen::Settings,
+            "motion-templates" => {
+                app.shell.selected_tool_id = "motion".to_owned();
+                app.workspaces.motion_template_workspace.active = true;
+                Screen::Module
+            }
             "stickman-mocap" | "stickman-template" => {
                 app.shell.selected_reference_id = surface.to_owned();
                 Screen::Reference
@@ -1374,6 +1413,16 @@ impl TrackContentApp {
             } else {
                 app.workspaces.bottom_panel.open_journal();
             }
+        }
+        if surface == "sites-favorites-error" {
+            app.workspaces
+                .sites_workspace
+                .prepare_diagnostic_favorites_unavailable();
+        }
+        if surface == "sites-favorites-manager" {
+            app.workspaces
+                .sites_workspace
+                .prepare_diagnostic_favorites_manager_open();
         }
         Ok(app)
     }

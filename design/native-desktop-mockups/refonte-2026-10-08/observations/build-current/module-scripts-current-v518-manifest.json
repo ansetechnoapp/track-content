@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-scripts-interface-review",
+  "capturedAt": "2026-10-08",
+  "executable": "native/track-content-desktop/target/debug/track-content-desktop.exe",
+  "executableSha256": "d5c5aa458fe9df936b15a070d3dc3c0a05f45bcdf3c34a9b4d182d695f0ce021",
+  "buildFeature": "gui-diagnostics",
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "diagnosticTheme": "Automatic; host rendered light. Proposed screens follow the user's dark native references.",
+  "fixture": {
+    "profile": "isolated under TEMP",
+    "projectId": "gui-fixture",
+    "draftId": "GUI-FIXTURE-DRAFT",
+    "title": "Diagnostic natif — fixture synthétique",
+    "projectRevision": 1,
+    "media": 0,
+    "runs": 0,
+    "tasks": 0,
+    "operations": 0
+  },
+  "registry": {
+    "entries": 99,
+    "disabled": 4,
+    "availableInNativeCatalog": 95,
+    "capturedCount": 95
+  },
+  "currentBuildCapture": {
+    "state": "synthetic-active-project-catalog-first-entry-selected-no-run",
+    "path": "module-scripts-current-v518-active.png",
+    "sha256": "c3161899cfda251825f214bb16ea30405b2937d76e5069b635712ad91d505114",
+    "width": 1600,
+    "height": 1000,
+    "selectedScript": "runtime.node-version",
+    "catalogRequestsReadOnly": true,
+    "historyEmpty": true,
+    "actionsRun": 0
+  },
+  "mockups": [
+    {
+      "state": "catalog-family-filter-action-detail",
+      "path": "../../v5.18-agent-script-ops/native/scripts-catalogue-three-pane.png",
+      "sha256": "d698724e8da504c0fbf1247e0e5630916d6a252c131143dfe20f8420feed3ffe",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "illustrative-preflight-review-before-desktop-approval",
+      "path": "../../v5.18-agent-script-ops/native/scripts-preflight-desktop-approval.png",
+      "sha256": "3b1ae23127f4750157a331885adaaaf41a3b6fefe87172f8190a04a3b38d5da1",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "simulated-execution-and-logs-no-run-created",
+      "path": "../../v5.18-agent-script-ops/native/scripts-execution-and-logs-simulated.png",
+      "sha256": "02418980aed2bbe31bf49a3fb36512a902b47eb5942c1737920a7ee5efb69d5a",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "contact-sheet",
+      "path": "../../v5.18-agent-script-ops/native/scripts-v518-contact-sheet.png",
+      "sha256": "07711ef131f501cf99c158af2a8f453680698ba20603ac1db855eef952c4b6f5",
+      "width": 1600,
+      "height": 1020
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "repositoryProductionDataCopied": false,
+  "plansCreated": 0,
+  "humanApprovalsCreated": 0,
+  "runsCreated": 0,
+  "tasksCreated": 0,
+  "operationsCreated": 0,
+  "productionActionsRun": false,
+  "visualInspectionComplete": true,
+  "visualInspectionScope": "Fresh current-build capture and all v5.18 design states checked at full resolution. Synthetic preflight and run data are labeled in-image.",
+  "actionParityTested": false,
+  "humanApprovalTested": false,
+  "releasePackageTested": false
+}

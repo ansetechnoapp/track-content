@@ -7,6 +7,14 @@ function waitDelay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+function jitteredPollDelay(intervalMs, random) {
+  const sample = random();
+  if (typeof sample !== "number" || !Number.isFinite(sample) || sample < 0 || sample > 1) {
+    throw new RangeError("La source de jitter doit retourner un nombre entre 0 et 1.");
+  }
+  return Math.max(1, Math.floor(intervalMs * (0.5 + sample * 0.5)));
+}
+
 function resumeCommand(runId, projectId) {
   return `pnpm run agent:scripts -- status ${runId} --project-id ${projectId}`;
 }
@@ -34,12 +42,14 @@ export async function waitForAgentScriptRun(
     statusReadTimeoutMs = DEFAULT_AGENT_SCRIPT_STATUS_READ_TIMEOUT_MS,
     initialPollIntervalMs = 250,
     maxPollIntervalMs = 2_000,
+    random = Math.random,
   } = {},
 ) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new RangeError("Le délai d’attente doit être un entier positif.");
   if (!Number.isSafeInteger(statusReadTimeoutMs) || statusReadTimeoutMs < 1) throw new RangeError("Le délai de lecture doit être un entier positif.");
   if (!Number.isSafeInteger(initialPollIntervalMs) || initialPollIntervalMs < 1) throw new RangeError("L’intervalle de consultation doit être un entier positif.");
   if (!Number.isSafeInteger(maxPollIntervalMs) || maxPollIntervalMs < initialPollIntervalMs) throw new RangeError("L’intervalle maximal doit être supérieur ou égal à l’intervalle initial.");
+  if (typeof random !== "function") throw new TypeError("La source de jitter doit être une fonction.");
 
   const deadline = Date.now() + timeoutMs;
   let pollIntervalMs = initialPollIntervalMs;
@@ -81,7 +91,7 @@ export async function waitForAgentScriptRun(
     lastStatus = observation.status || "inconnu";
     if (TERMINAL_RUN_STATUSES.has(lastStatus)) return observation;
 
-    const nextDelay = Math.min(pollIntervalMs, deadline - Date.now());
+    const nextDelay = Math.min(jitteredPollDelay(pollIntervalMs, random), deadline - Date.now());
     if (nextDelay <= 0) throw waitTimeoutError({ runId, projectId, timeoutMs, lastStatus });
     await waitDelay(nextDelay);
     pollIntervalMs = Math.min(maxPollIntervalMs, pollIntervalMs * 2);

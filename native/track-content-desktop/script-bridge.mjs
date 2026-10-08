@@ -22,22 +22,14 @@ import { inspectNativeCapcutControlAudit, planNativeCapcutTransitions, renderNat
 
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const approvals = new Map();
-// These legacy commands accept arbitrary CapCut paths. A Desktop approval binds
-// the command and its inputs, but that alone does not prove the target draft is
-// the one-to-one project/draft link selected in the native workspace.
-const NATIVE_DISABLED_UNBOUND_CAPCUT_SCRIPTS = new Set([
-  "capcut.split-apply",
-  "capcut.remove-apply",
-  "capcut.production-export",
-  "capcut.overlay-insert",
-]);
+const EXECUTION_DISABLED_SCRIPTS = new Set(
+  listAgentScripts().filter((script) => script.executionDisabledReason).map((script) => script.id),
+);
 
 function getEnabledNativeScript(scriptId) {
-  if (NATIVE_DISABLED_UNBOUND_CAPCUT_SCRIPTS.has(scriptId)) {
-    throw new Error("Cette action CapCut historique n’est pas exposée dans Desktop : elle doit d’abord valider le projectId et le draftId liés exactement au brouillon cible.");
-  }
   const script = getAgentScript(scriptId);
   if (!script) throw new Error(`Script agent introuvable : ${scriptId || ""}`);
+  if (script.executionDisabledReason) throw new Error(script.executionDisabledReason);
   return script;
 }
 
@@ -65,7 +57,7 @@ async function dispatch(request) {
     case "catalog":
       return {
         schema_version: 1,
-        scripts: listAgentScripts().filter((script) => !NATIVE_DISABLED_UNBOUND_CAPCUT_SCRIPTS.has(script.id)),
+        scripts: listAgentScripts().filter((script) => !EXECUTION_DISABLED_SCRIPTS.has(script.id)),
       };
     case "plan": {
       const script = getEnabledNativeScript(request.script_id);

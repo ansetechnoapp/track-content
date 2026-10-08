@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics-and-motion-redesign-mockups",
+  "capturedAt": "2026-10-08",
+  "executable": "native/track-content-desktop/target/debug/track-content-desktop.exe",
+  "executableSha256": "655f8e8b3b69c98ba9acd06d5ddd0448d998897e5e377056b6164dc0c480eadd",
+  "buildFeature": "gui-diagnostics",
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "diagnosticTheme": "Automatic; host rendered light. User-provided native references use dark theme; proposals follow those references.",
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "profiles": {
+    "active": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-fbuGCC",
+    "empty": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-CfAa2m"
+  },
+  "snapshots": [
+    {
+      "state": "active-linked-empty-draft",
+      "path": "module-motion-current-v512-active.png",
+      "sha256": "dbaa33c05ab97af93653988c8296043a181ef70aea5f2e86c689820ab9a10ca0",
+      "width": 1600,
+      "height": 1000,
+      "fixtureRevision": 1,
+      "projectId": "gui-fixture",
+      "draftId": "GUI-FIXTURE-DRAFT",
+      "projectTitle": "Diagnostic natif \u2014 fixture synth\u00e9tique",
+      "selectedSequence": null,
+      "montageEntries": 0,
+      "mediaCount": 0,
+      "contextVisible": true,
+      "initialScrollPosition": "top"
+    },
+    {
+      "state": "no-active-project",
+      "path": "module-motion-current-v512-empty.png",
+      "sha256": "570e72a9cf0eb494442560faeb6c0343d27a858ce69c737048cf990efd5e276e",
+      "width": 1600,
+      "height": 1000,
+      "fixtureRevision": 1,
+      "projectId": null,
+      "draftId": null,
+      "projectTitle": null,
+      "selectedSequence": null,
+      "montageEntries": null,
+      "mediaCount": null,
+      "contextVisible": true,
+      "initialScrollPosition": "top"
+    }
+  ],
+  "mockups": [
+    {
+      "state": "active-fixture-no-sequence",
+      "path": "../../v5.12-motion-canvas/native/motion-library-empty-active.png",
+      "sha256": "a88c536fba66a6887953b30b1d6853f340d5b87e6c6fc575c97c3297241d86ba",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "house-5s-preset-content-example",
+      "path": "../../v5.12-motion-canvas/native/motion-house-preset-content.png",
+      "sha256": "ca621f60bc0aeb969cb73d4d67b65b6966c209cfae1d9dc1c5133f3be9d4c3d7",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "house-5s-preset-style-example",
+      "path": "../../v5.12-motion-canvas/native/motion-house-preset-style.png",
+      "sha256": "dda7e07335e659713659f340ec8c32aac6507f9f2905c4d09b97f7f29aff79d3",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "no-active-project-proposal",
+      "path": "../../v5.12-motion-canvas/native/motion-needs-project.png",
+      "sha256": "bf7eb16b71a22608d34093a55185d45f422ef7ae380a00b7f5033ebbcf08f252",
+      "width": 1600,
+      "height": 1000
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "runsCreated": 0,
+  "tasksCreated": 0,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "productionActionsRun": false,
+  "visualInspectionComplete": true,
+  "actionParityTested": false,
+  "releasePackageTested": false,
+  "humanApprovalTested": false
+}

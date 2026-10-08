@@ -12,6 +12,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(windows, test))]
 use std::time::{Duration, Instant};
+#[cfg(windows)]
+use wry::WebViewBuilderExtWindows;
 
 const TOOLS_URL: &str = "http://127.0.0.1:3100/tools?tool=reuse";
 const TOOLS_SESSION_URL: &str = "http://127.0.0.1:3100/api/desktop/session";
@@ -48,7 +50,7 @@ fn is_canonical_uuid(value: &str) -> bool {
 
 #[cfg(any(windows, test))]
 fn parse_web_lifecycle_message(uri: &str, body: &str) -> Option<WebLifecycleMessage> {
-    if body.len() > MAX_WEB_LIFECYCLE_MESSAGE_BYTES || tools_navigation_url(uri).is_err() {
+    if body.len() > MAX_WEB_LIFECYCLE_MESSAGE_BYTES || !tools_lifecycle_url(uri) {
         return None;
     }
 
@@ -142,7 +144,7 @@ fn append_session_diagnostic(path: &Path, diagnostic: &SessionDiagnostic) {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 #[derive(Clone)]
 struct SessionDiagnostic {
     code: &'static str,
@@ -200,15 +202,25 @@ fn latest_session_diagnostic(log: &str) -> Option<(String, String)> {
 
 pub fn tools_navigation_url(target: &str) -> Result<url::Url, String> {
     let parsed = url::Url::parse(target).map_err(|_| "URL Tools invalide.".to_owned())?;
-    let correct_origin = parsed.scheme() == "http"
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("Navigation refusée : seules les URL HTTP/HTTPS sans identifiants intégrés sont acceptées.".to_owned());
+    }
+    Ok(parsed)
+}
+
+fn tools_lifecycle_url(target: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(target) else {
+        return false;
+    };
+    parsed.scheme() == "http"
         && parsed.host_str() == Some("127.0.0.1")
         && parsed.port_or_known_default() == Some(3100)
         && parsed.username().is_empty()
-        && parsed.password().is_none();
-    if !correct_origin || !matches!(parsed.path(), "/tools" | "/tools/") {
-        return Err("Navigation refusée : seuls /tools et ses paramètres sur 127.0.0.1:3100 sont autorisés.".to_owned());
-    }
-    Ok(parsed)
+        && parsed.password().is_none()
+        && matches!(parsed.path(), "/tools" | "/tools/")
 }
 
 fn compatible_tools_session(value: &serde_json::Value) -> Result<(String, String), String> {
@@ -381,7 +393,7 @@ fn tools_session_payload_diagnostic(value: &serde_json::Value) -> SessionDiagnos
     )
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn tools_session_http_diagnostic(status: u16, body: &str) -> SessionDiagnostic {
     let payload = serde_json::from_str::<serde_json::Value>(body).ok();
     let code = payload.as_ref().and_then(|value| {
@@ -473,6 +485,29 @@ fn tools_session_http_diagnostic(status: u16, body: &str) -> SessionDiagnostic {
         stage: "session-probe",
         transient: status >= 500,
         message: format!("Route de session indisponible (HTTP {status})."),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn tools_session_http_response_diagnostic(
+    status: u16,
+    body: Result<String, String>,
+) -> SessionDiagnostic {
+    match body {
+        Ok(body) => tools_session_http_diagnostic(status, &body),
+        Err(cause) => tools_session_http_body_read_diagnostic(status, &cause),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn tools_session_http_body_read_diagnostic(status: u16, cause: &str) -> SessionDiagnostic {
+    SessionDiagnostic {
+        code: "SESSION_HTTP_BODY_READ_FAILED",
+        stage: "session-probe",
+        transient: status >= 500,
+        message: format!(
+            "Lecture du corps de la réponse HTTP de session impossible (HTTP {status}) : {cause}"
+        ),
     }
 }
 
@@ -687,7 +722,7 @@ impl Workspace {
             },
             None => (
                 StatusSeverity::Error,
-                "LOCALAPPDATA absent : le dossier de téléchargements Tools est introuvable."
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR) : le dossier de téléchargements Tools est introuvable."
                     .to_owned(),
             ),
         };
@@ -895,6 +930,7 @@ impl Workspace {
         host: &mut crate::webview_host::EmbeddedWebViewHost,
     ) -> Option<egui::Rect> {
         let has_view = host.has_view(crate::webview_host::Surface::Tools);
+        ui.small("CDP access : toujours activé. Récupère l’endpoint avec `browser cdp`.");
         let recovery_action_available = has_view
             && lifecycle_recovery_action_available(
                 self.document_load_finished,
@@ -1316,7 +1352,7 @@ impl Workspace {
         let local_app_data = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| {
-                "LOCALAPPDATA absent : le journal de session ne peut pas être créé.".to_owned()
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR) : le journal de session ne peut pas être créé.".to_owned()
             })?;
         let logs = local_app_data
             .join("TrackContent")
@@ -1484,8 +1520,9 @@ impl Workspace {
                         Ok(response) => {
                             connection_failure_since = None;
                             let status = response.status();
-                            let detail = response.text().unwrap_or_default();
-                            let diagnostic = tools_session_http_diagnostic(status.as_u16(), &detail);
+                            let detail = response.text().map_err(|error| error.to_string());
+                            let diagnostic =
+                                tools_session_http_response_diagnostic(status.as_u16(), detail);
                             if !diagnostic.transient {
                                 let _ = tx.send(BrowserEvent::SessionFailed(generation, diagnostic, false));
                                 return;
@@ -2008,7 +2045,7 @@ impl Workspace {
         let local_app_data = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| {
-                "LOCALAPPDATA absent : le profil Tools ne peut pas être créé.".to_owned()
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR) : le profil Tools ne peut pas être créé.".to_owned()
             })?;
         let profile = local_app_data
             .join("TrackContent")
@@ -2021,7 +2058,7 @@ impl Workspace {
             )
         })?;
         let downloads = tools_download_directory().ok_or_else(|| {
-            "LOCALAPPDATA absent : le dossier de téléchargement Tools ne peut pas être créé."
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR) : le dossier de téléchargement Tools ne peut pas être créé."
                 .to_owned()
         })?;
         std::fs::create_dir_all(&downloads)
@@ -2037,6 +2074,7 @@ impl Workspace {
         let download_complete_tx = self.event_tx.clone();
         let lifecycle_tx = self.event_tx.clone();
         let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
+            .with_additional_browser_args(crate::browser_cdp::WEBVIEW2_BROWSER_ARGUMENTS)
             .with_url(initial_url.as_str())
             .with_bounds(browser_bounds(rect))
             .with_focused(true)
@@ -2105,7 +2143,7 @@ impl Workspace {
         self.lifecycle_recovery_available = false;
         self.set_status(
             StatusSeverity::Info,
-            format!("Chargement de /tools (WebView2 {runtime_version})."),
+            format!("Chargement de /tools (WebView2 {runtime_version}); CDP access toujours activé, endpoint via `browser cdp`."),
         );
         Ok(())
     }
@@ -2405,7 +2443,8 @@ impl Workspace {
 mod tests {
     use super::{
         compatible_tools_session, lifecycle_recovery_action_available,
-        session_probe_event_is_current, tools_download_name, tools_navigation_url,
+        session_probe_event_is_current, tools_download_name, tools_lifecycle_url,
+        tools_navigation_url, tools_session_http_response_diagnostic,
     };
     use std::path::Path;
 
@@ -2432,6 +2471,28 @@ mod tests {
     }
 
     #[test]
+    fn session_http_body_read_failure_preserves_status_and_cause() {
+        let diagnostic =
+            tools_session_http_response_diagnostic(503, Err("injected body read error".to_owned()));
+
+        assert_eq!(diagnostic.code, "SESSION_HTTP_BODY_READ_FAILED");
+        assert_eq!(diagnostic.stage, "session-probe");
+        assert!(diagnostic.transient);
+        assert!(diagnostic.message.contains("HTTP 503"));
+        assert!(diagnostic.message.contains("injected body read error"));
+    }
+
+    #[test]
+    fn client_session_http_body_read_failure_remains_non_transient() {
+        let diagnostic =
+            tools_session_http_response_diagnostic(401, Err("injected body read error".to_owned()));
+
+        assert!(!diagnostic.transient);
+        assert!(diagnostic.message.contains("HTTP 401"));
+        assert!(diagnostic.message.contains("injected body read error"));
+    }
+
+    #[test]
     fn recovery_is_available_only_for_unconfirmed_or_unresponsive_views() {
         assert!(lifecycle_recovery_action_available(false, false, false));
         assert!(!lifecycle_recovery_action_available(true, false, false));
@@ -2441,13 +2502,17 @@ mod tests {
     }
 
     #[test]
-    fn tools_route_allows_only_the_fixed_loopback_origin_and_tools_path() {
+    fn tools_browser_navigation_allows_http_https_and_keeps_lifecycle_origin_fixed() {
         assert!(tools_navigation_url("http://127.0.0.1:3100/tools?tool=reuse").is_ok());
         assert!(tools_navigation_url("http://127.0.0.1:3100/tools/").is_ok());
-        assert!(tools_navigation_url("http://127.0.0.1:3100/studio").is_err());
-        assert!(tools_navigation_url("http://localhost:3100/tools").is_err());
-        assert!(tools_navigation_url("http://127.0.0.1:3101/tools").is_err());
-        assert!(tools_navigation_url("https://example.com/tools").is_err());
+        assert!(tools_navigation_url("http://127.0.0.1:3100/studio").is_ok());
+        assert!(tools_navigation_url("http://localhost:3100/tools").is_ok());
+        assert!(tools_navigation_url("http://127.0.0.1:3101/tools").is_ok());
+        assert!(tools_navigation_url("https://example.com/tools").is_ok());
+        assert!(!tools_lifecycle_url("https://example.com/tools"));
+        assert!(tools_lifecycle_url(
+            "http://127.0.0.1:3100/tools?tool=reuse"
+        ));
         assert!(tools_navigation_url("javascript:alert(1)").is_err());
         assert!(tools_navigation_url("http://user@127.0.0.1:3100/tools").is_err());
     }

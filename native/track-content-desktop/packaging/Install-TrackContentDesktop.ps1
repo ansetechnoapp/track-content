@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 # Windows PowerShell may inherit a custom module search path from its host.
 # Resolve the inbox modules from this PowerShell installation explicitly so
 # hash checks work even when invoked with -NoProfile.
-foreach ($moduleName in @('Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Management')) {
+foreach ($moduleName in @('Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Management', 'CimCmdlets')) {
     $moduleManifest = Join-Path $PSHOME "Modules/$moduleName/$moduleName.psd1"
     if (Test-Path -LiteralPath $moduleManifest -PathType Leaf) {
         Import-Module -Name $moduleManifest -Force -ErrorAction Stop
@@ -28,8 +28,44 @@ function Assert-ContainedPath([string] $Root, [string] $Candidate) {
     return $fullCandidate
 }
 
+function Get-RunningInstallProcesses([string] $InstallRoot) {
+    $fullRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    try {
+        $processes = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
+    } catch {
+        throw "Impossible de vérifier les processus avant l’installation ou la mise à jour; opération annulée par sécurité : $($_.Exception.Message)"
+    }
+
+    return @($processes | Where-Object {
+        $executablePath = [string]$_.ExecutablePath
+        if ([string]::IsNullOrWhiteSpace($executablePath)) {
+            $false
+        } else {
+            try {
+                $fullExecutablePath = [IO.Path]::GetFullPath($executablePath)
+                $fullExecutablePath.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)
+            } catch {
+                $false
+            }
+        }
+    })
+}
+
+function Assert-NoRunningInstallProcesses([string] $InstallRoot) {
+    $runningProcesses = @(Get-RunningInstallProcesses $InstallRoot)
+    if ($runningProcesses.Count -eq 0) { return }
+
+    $details = @($runningProcesses | ForEach-Object {
+        "PID $($_.ProcessId) — $($_.ExecutablePath)"
+    }) -join [Environment]::NewLine
+    throw "Track Content Desktop est encore ouvert depuis le dossier à remplacer :`n$details`nFerme l’application puis relance l’installation ou la mise à jour. Aucun fichier n’a été modifié."
+}
+
 if ([string]::IsNullOrWhiteSpace($LocalAppDataRoot) -or -not [IO.Path]::IsPathRooted($LocalAppDataRoot)) {
     throw 'LOCALAPPDATA doit désigner un dossier absolu du compte courant.'
+}
+if ([string]::IsNullOrWhiteSpace($env:USERPROFILE) -or -not [IO.Path]::IsPathRooted($env:USERPROFILE)) {
+    throw 'USERPROFILE doit désigner le dossier absolu du profil courant pour le stockage Desktop.'
 }
 $package = (Resolve-Path -LiteralPath $PackageRoot).Path
 $manifestPath = Join-Path $package 'desktop-package.json'
@@ -59,17 +95,16 @@ $launcherSource = Assert-ContainedPath $package (Join-Path $package $manifest.la
 if (-not (Test-Path -LiteralPath $launcherSource -PathType Leaf)) { throw 'Le binaire de lancement manque au paquet.' }
 $programsRoot = Join-Path $LocalAppDataRoot 'Programs'
 $installRoot = Join-Path $programsRoot 'Track Content Desktop'
-$dataRoot = Join-Path $LocalAppDataRoot 'TrackContent\Desktop'
+$dataRoot = Join-Path $env:USERPROFILE '.track-content\TrackContent\Desktop'
+Assert-NoRunningInstallProcesses $installRoot
 $fullProgramsRoot = [IO.Path]::GetFullPath($programsRoot).TrimEnd('\') + '\'
 if ($fullProgramsRoot.StartsWith($package.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -or
     [IO.Path]::GetFullPath($package).Equals([IO.Path]::GetFullPath($programsRoot), [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Le dossier source ne peut pas contenir Programs, cible de cette installation.'
 }
-New-Item -ItemType Directory -Path $programsRoot -Force | Out-Null
-New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
-
 $oldInstall = Get-Item -LiteralPath $installRoot -Force -ErrorAction SilentlyContinue
 if ($oldInstall -and $oldInstall.LinkType) { throw 'Le dossier installé est un lien; remplacement refusé.' }
+New-Item -ItemType Directory -Path $programsRoot -Force | Out-Null
 $stage = Join-Path $programsRoot ('.TrackContentDesktop-' + [guid]::NewGuid().ToString('N'))
 $backup = Join-Path $programsRoot ('.TrackContentDesktop-backup-' + [guid]::NewGuid().ToString('N'))
 $movedOld = $false
@@ -81,6 +116,8 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $manifest.launcher) -PathType Leaf)) {
         throw 'Copie du lanceur incomplète.'
     }
+    Assert-NoRunningInstallProcesses $installRoot
+    New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
     if (Test-Path -LiteralPath $installRoot) {
         Move-Item -LiteralPath $installRoot -Destination $backup
         $movedOld = $true

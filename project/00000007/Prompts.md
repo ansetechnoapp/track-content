@@ -8,7 +8,7 @@
 
 Aucun nouveau prompt n’est validé pour la production actuelle. Le dossier éditorial historique contient deux packs créatifs incompatibles. Ils sont conservés dans [`espace-editorial/PROJECT/0001/02_PROMPTS_GENERATION.md`](../espace-editorial/PROJECT/0001/02_PROMPTS_GENERATION.md) et [`espace-editorial/PROJECT/0001/05_PLAN_VISUEL_67S.md`](../espace-editorial/PROJECT/0001/05_PLAN_VISUEL_67S.md); ces documents ne sont pas les prompts actuels et leurs nombres d’images suivent une ancienne convention.
 
-Après le choix du brief, les nouveaux prompts seront préparés ici et dans des fichiers de scène distincts. Chaque clip planifié de 8 secondes aura exactement 12 prompts image distincts et son prompt vidéo détaillé correspondant. Le pack restera à consulter, copier et télécharger depuis `/tools`.
+Après le choix du brief, les nouveaux prompts seront préparés ici et dans des fichiers de scène distincts. Chaque clip retenu pour une génération image-vers-vidéo et planifié sur 8 secondes aura exactement 12 prompts image distincts et son prompt vidéo détaillé correspondant; les autres visuels (rendus par le code, illustrations fixes animées, titres et formes natifs CapCut) suivent le rythme narratif et ne reçoivent pas cette cadence. Le pack restera à consulter, copier et télécharger depuis `/tools`.
 
 ## Références et continuité
 

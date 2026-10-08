@@ -2,9 +2,9 @@
 
 ## État de la fonctionnalité
 
-**Première tranche intégrée dans les sources, fenêtre non encore qualifiée :** Sites et `/tools` utilisent maintenant le même propriétaire natif d’une WebView active. Leurs destinations, profils persistants, règles de navigation et traitements de téléchargements restent distincts; Tools n’est pas un sixième fournisseur Sites. Sites conserve le profil `sites-profile` et sa liste de cinq fournisseurs. Voir le [plan hybride](desktop-hybrid-plan.md) et le [rapport de validation](desktop-hybrid-validation.md) pour les limites et les contrôles réellement exécutés.
+**Navigation, CDP et gestionnaire intégrés dans les sources, fenêtre non encore qualifiée :** Sites et `/tools` partagent un seul propriétaire natif de WebView active et des profils persistants distincts. Les deux surfaces acceptent tout domaine HTTP/HTTPS et activent CDP en permanence; `browser cdp` donne le point actif et les agents peuvent piloter directement les pages, sans allowlist ni approbation CDP distincte. Les cinq favoris initiaux restent des raccourcis.
 
-L’écran natif **Sites et médias** ouvre une seule vue WebView2 dans la fenêtre egui avec [Wry](https://github.com/tauri-apps/wry) 0.57.0. Il propose Meta AI, Google Flow, Google Vids, Pexels et Pixabay dans cet ordre. Le profil de connexion est propre à Track Content Desktop (`%LOCALAPPDATA%\TrackContent\Desktop\sites-profile`) : aucune session Chrome n’est copiée ou présumée.
+L’écran natif **Sites et médias** ouvre une seule vue WebView2 dans la fenêtre egui avec [Wry](https://github.com/tauri-apps/wry) 0.57.0. Il propose Meta AI, Google Flow, Google Vids, Pexels et Pixabay dans cet ordre. Le profil de connexion est propre à Track Content Desktop (`%USERPROFILE%\.track-content\TrackContent\Desktop\sites-profile`) : aucune session Chrome n’est copiée ou présumée.
 
 | Fournisseur | Ouvrir et naviguer dans l’application | Commandes d’agent vérifiées |
 |---|---|---|
@@ -19,10 +19,11 @@ L’état `available_with_api_key` indique seulement qu’un adaptateur API exis
 ## Navigation intégrée
 
 - Wry 0.57.0 héberge WebView2 dans la zone réservée par egui. La vue est construite et redimensionnée depuis le fil GUI; le profil, l’historique et les tâches sont conservés localement.
-- Le logiciel n’installe pas d’extension de navigateur et ne pilote pas Chrome. L’agent ne reçoit ni JavaScript libre, ni console, ni commande shell, ni pont d’appel depuis la page.
-- Les navigations intégrées sont HTTPS. Les fenêtres séparées sont refusées et signalées. Toute navigation de page différente de la navigation demandée suspend les actions automatisées; une reprise future devra vérifier de nouveau son contexte.
+- CDP est toujours activé sur chaque WebView2. Les agents obtiennent le point local dynamique avec `browser cdp` puis peuvent utiliser le protocole complet pour naviguer, inspecter et exécuter des scripts dans la page.
+- Les navigations manuelles acceptent tout domaine en HTTP ou HTTPS, y compris les redirections de connexion vers un autre domaine. Les autres schémas et les URL contenant des identifiants sont refusés. Les fenêtres séparées sont refusées et signalées; la WebView reste une vue unique. Toute navigation de page différente de la navigation demandée suspend les actions automatisées; une reprise future devra vérifier de nouveau son contexte.
+- Le gestionnaire permet d’ouvrir, d’ajouter, de rechercher, de renommer, de réordonner et de supprimer des favoris. La liste initiale contient les cinq sites représentés sur la capture du navigateur; ces raccourcis ne limitent pas les adresses qu’on peut saisir.
 - `sites runtime` vérifie `wry::webview_version()` sans ouvrir une page et indique la version ou le diagnostic. L’application fait ce contrôle avant de construire la vue. Le runtime Microsoft Edge WebView2 doit déjà être installé; l’application n’en télécharge pas un. Une absence ou une erreur donne un diagnostic et laisse la vue fermée.
-- Un téléchargement manuel depuis la page est isolé dans `%LOCALAPPDATA%\TrackContent\Desktop\site-downloads`; les noms sont assainis et seuls les formats image/vidéo usuels sont acceptés. Ces téléchargements manuels ne sont pas des résultats d’agent ni des artefacts enregistrés au projet.
+- Un téléchargement manuel depuis la page est isolé dans `%USERPROFILE%\.track-content\TrackContent\Desktop\site-downloads`; les noms sont assainis et seuls les formats image/vidéo usuels sont acceptés. Ces téléchargements manuels ne sont pas des résultats d’agent ni des artefacts enregistrés au projet.
 
 ## Clés Pexels et Pixabay
 
@@ -37,6 +38,7 @@ Les commandes publiques sont exposées par l’exécutable Desktop. Elles renvoi
 ```text
 TrackContentDesktop.exe sites catalog
 TrackContentDesktop.exe sites runtime
+TrackContentDesktop.exe browser cdp
 TrackContentDesktop.exe sites open pexels
 TrackContentDesktop.exe sites preflight C:\chemin\request.json
 TrackContentDesktop.exe sites submit C:\chemin\request.json
@@ -75,7 +77,7 @@ Pour télécharger un média, fournir une autre demande `media.download` dont `p
 - Les tâches API sûres peuvent reprendre après interruption. Une opération distante incertaine est marquée pour vérification et ne repart pas automatiquement.
 - Pendant un téléchargement API, le statut de tâche met à jour les octets reçus et, quand le serveur en fournit une, la taille totale. Les recherches réseau restent signalées par leur état de tâche, sans pourcentage simulé.
 - Le téléchargement d’API est limité à 1 Gio, n’accepte que HTTPS et les hôtes média allowlistés de Pexels/Pixabay, contrôle les redirections, le type MIME et la taille, supprime les fichiers partiels et calcule SHA-256. Après une fermeture entre le renommage du média et l’écriture SQLite, la reprise rehash le fichier final avant de l’enregistrer, sans le redemander à l’API; les `.part` abandonnés sont nettoyés.
-- La fin de tâche, le reçu JSON, l’opération et l’artefact sont inscrits ensemble. Les fichiers sont rangés sous `%LOCALAPPDATA%\TrackContent\Desktop\artifacts\sites\<empreinte-du-projet>\<tâche>`. Les références restent attachées au projet d’origine. Les aperçus, copies de chemin et exports disponibles utilisent les surfaces natives d’artefacts déjà présentes.
+- La fin de tâche, le reçu JSON, l’opération et l’artefact sont inscrits ensemble. Les fichiers sont rangés sous `%USERPROFILE%\.track-content\TrackContent\Desktop\artifacts\sites\<empreinte-du-projet>\<tâche>`. Les références restent attachées au projet d’origine. Les aperçus, copies de chemin et exports disponibles utilisent les surfaces natives d’artefacts déjà présentes.
 - La qualité est explicitée par résultat : `original` pour l’original de la photo Pexels; `best_available` quand l’API fournit seulement le meilleur fichier disponible ou une sélection de qualité maximale.
 
 ## Statuts et diagnostic
@@ -83,3 +85,9 @@ Pour télécharger un média, fournir une autre demande `media.download` dont `p
 Le catalogue expose les capacités encore indisponibles comme telles. Les tâches peuvent signaler notamment : clé absente ou refusée, quota/limite atteint, adaptateur non vérifié, génération échouée, téléchargement interrompu, tâche mise en pause ou annulation demandée. Les erreurs réseau ne contiennent pas de clé.
 
 La validation des parcours réels Meta AI, Flow et Vids exige une session utilisateur et n’a pas été effectuée par les tests locaux. Ils ne doivent donc pas être déclarés opérationnels, et aucun crédit de génération n’est consommé pendant le précontrôle.
+
+## Audit du gestionnaire de favoris — 8 octobre 2026
+
+Le chargement des favoris garde maintenant son erreur jusqu’à une nouvelle tentative explicite. Si la base ne répond pas ou contient un réglage illisible, l’ajout par étoile et l’édition dans le gestionnaire restent suspendus; les favoris ne peuvent donc pas être remplacés par erreur par une liste incomplète. La navigation par adresse reste disponible. Les raccourcis de saisie `hôte:port` acceptent également des noms simples tels que `localhost:3000` et `intranet:8080`.
+
+Les surfaces `gui-diagnostics` `sites-favorites-manager` et `sites-favorites-error` affichent le gestionnaire normal puis cet état dans de vraies fenêtres natives avec un profil isolé, sans toucher au profil Desktop de l’utilisateur. Les captures visuelles et les résultats Cargo sont consignés dans le [rapport de validation](desktop-hybrid-validation.md).

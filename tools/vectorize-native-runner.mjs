@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash, randomUUID } from "node:crypto";
-import { access, copyFile, lstat, mkdir, readFile, realpath, rename, stat, statfs, writeFile } from "node:fs/promises";
+import { access, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, stat, statfs, unlink, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -184,9 +184,17 @@ async function preflight(context, dataDir, link) {
   const dependencies = await inspectDependencies();
   blockers.push(...dependencies.blockers);
   let sourceDimensions = null;
+  let sourceFormat = "";
   if (image?.available && sourceBytes > 0 && sourceBytes <= MAX_SOURCE_BYTES && dependencies.pythonReady) {
-    const probe = commandText(process.env.TRACK_VECTORIZE_PYTHON, ["-c", "import json,sys; from PIL import Image; Image.MAX_IMAGE_PIXELS=24000000; im=Image.open(sys.argv[1]); width,height=im.size; im.verify(); print(json.dumps({'width':width,'height':height}))", image.path]);
-    try { sourceDimensions = JSON.parse(probe); } catch { /* The blocker below explains the failed image probe. */ }
+    const probe = commandText(process.env.TRACK_VECTORIZE_PYTHON, ["-c", "import json,sys; from PIL import Image; Image.MAX_IMAGE_PIXELS=24000000; im=Image.open(sys.argv[1]); width,height=im.size; image_format=im.format; im.verify(); print(json.dumps({'format':image_format,'width':width,'height':height}))", image.path]);
+    try {
+      const inspected = JSON.parse(probe);
+      sourceFormat = typeof inspected.format === "string" ? inspected.format : "";
+      sourceDimensions = { width: inspected.width, height: inspected.height };
+    } catch { /* The blocker below explains the failed image probe. */ }
+    if (!sourceFormat || !sourceImageFormatMatchesPath(image.path, sourceFormat)) {
+      blockers.push("Le format réel décodé ne correspond pas à l’extension du fichier image sélectionné.");
+    }
     if (!sourceDimensions || !Number.isInteger(sourceDimensions.width) || !Number.isInteger(sourceDimensions.height)
       || sourceDimensions.width < 1 || sourceDimensions.height < 1 || sourceDimensions.width > 8000 || sourceDimensions.height > 8000
       || sourceDimensions.width * sourceDimensions.height > 24_000_000) {
@@ -205,7 +213,7 @@ async function preflight(context, dataDir, link) {
     projectId: link.projectId, projectTitle: link.projectTitle, draftId: link.draftId, expectedRevision: link.expectedRevision,
     sourceMediaId: context.sourceMediaId, sourceName: image?.fileName || "", profile: context.profile,
     promptSha256: createHash("sha256").update(context.prompt).digest("hex"), ready: blockers.length === 0,
-    blockers, sourceBytes, sourceDimensions, freeBytes, dependencies,
+    blockers, sourceBytes, sourceDimensions, sourceFormat, freeBytes, dependencies,
     resources: { ...ANALYSIS_RESOURCES }, destination: path.join(dataDir, "artifacts", "vectorize"),
     warnings: ["Le rendu produit un SVG, un MP4 vertical de 5 secondes et neuf images de référence.", "Le préflight ne démarre ni VTracer ni HyperFrames."],
   };
@@ -213,35 +221,257 @@ async function preflight(context, dataDir, link) {
 
 function sleep(milliseconds) { return new Promise((resolve) => setTimeout(resolve, milliseconds)); }
 
-async function copyVerifiedOutputs(job, dataDir, projectId) {
-  const { getVectorizeJobFile } = await import("./vectorize-service.mjs");
+const SOURCE_TYPES = new Map([
+  ["image/png", { extension: "png", signature: (bytes) => bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) }],
+  ["image/jpeg", { extension: "jpg", signature: (bytes) => bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff }],
+  ["image/webp", { extension: "webp", signature: (bytes) => bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP" }],
+]);
+
+const SOURCE_MIME_BY_EXTENSION = new Map([
+  [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"],
+]);
+const SOURCE_MIME_BY_PILLOW_FORMAT = new Map([
+  ["PNG", "image/png"], ["JPEG", "image/jpeg"], ["WEBP", "image/webp"],
+]);
+
+export function sourceImageFormatMatchesPath(imagePath, pillowFormat) {
+  const declaredMime = SOURCE_MIME_BY_EXTENSION.get(path.extname(imagePath).toLowerCase());
+  const decodedMime = SOURCE_MIME_BY_PILLOW_FORMAT.get(String(pillowFormat || "").toUpperCase());
+  return Boolean(declaredMime && decodedMime && declaredMime === decodedMime);
+}
+
+function expectedMimeType(name, sourceMimeType) {
+  if (name.startsWith("source.")) return sourceMimeType;
+  if (name.endsWith(".svg")) return "image/svg+xml";
+  if (name.endsWith(".mp4")) return "video/mp4";
+  if (name.endsWith(".json")) return "application/json";
+  if (name.endsWith(".png")) return "image/png";
+  return "";
+}
+
+function serviceMimeType(name, sourceMimeType) {
+  // The source route keeps the historical source.png URL but returns the bytes' real MIME.
+  return name === "source.png" ? sourceMimeType : expectedMimeType(name, sourceMimeType);
+}
+
+function sameJson(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function artifactProjection(artifacts) {
+  return artifacts.filter((artifact) => artifact.name !== "report.json")
+    .map(({ name, storageRef, mimeType, sha256, sizeBytes }) => ({ name, storageRef, mimeType, sha256, sizeBytes }));
+}
+
+async function readReceiptIfPresent(receiptPath) {
+  try {
+    const info = await lstat(receiptPath);
+    if (!info.isFile() || info.isSymbolicLink()) return { __invalidReceipt: true };
+    return JSON.parse(await readFile(receiptPath, "utf8"));
+  }
+  catch (error) {
+    if (error?.code === "ENOENT") return null;
+    return { __invalidReceipt: true };
+  }
+}
+
+async function assertSafeResultDirectory(dataDir, resultDirectory) {
+  const relativePath = path.relative(path.resolve(dataDir), path.resolve(resultDirectory));
+  if (!relativePath || relativePath === ".." || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)) {
+    throw new Error("Le dossier de résultats Vectorize sort de la bibliothèque Desktop.");
+  }
+  const info = await lstat(resultDirectory);
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Le dossier de résultats Vectorize doit être un dossier local normal.");
+  const [dataReal, resultReal] = await Promise.all([realpath(dataDir), realpath(resultDirectory)]);
+  const realRelative = path.relative(dataReal, resultReal);
+  if (!realRelative || realRelative === ".." || realRelative.startsWith(`..${path.sep}`) || path.isAbsolute(realRelative)) {
+    throw new Error("Le dossier de résultats Vectorize résout hors de la bibliothèque Desktop.");
+  }
+}
+
+async function createSafeResultDirectory(dataDir, resultDirectory) {
+  await mkdir(dataDir, { recursive: true });
+  const dataInfo = await lstat(dataDir);
+  if (!dataInfo.isDirectory() || dataInfo.isSymbolicLink()) {
+    throw new Error("La bibliothèque Desktop doit être un dossier local normal.");
+  }
+  const dataRoot = path.resolve(dataDir);
+  const relativePath = path.relative(dataRoot, path.resolve(resultDirectory));
+  if (!relativePath || relativePath === ".." || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)) {
+    throw new Error("Le dossier de résultats Vectorize sort de la bibliothèque Desktop.");
+  }
+  const dataReal = await realpath(dataDir);
+  let current = dataRoot;
+  for (const segment of relativePath.split(path.sep).filter(Boolean)) {
+    const next = path.join(current, segment);
+    let info;
+    try { info = await lstat(next); }
+    catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      try { await mkdir(next); }
+      catch (createError) { if (createError?.code !== "EEXIST") throw createError; }
+      info = await lstat(next);
+    }
+    if (!info.isDirectory() || info.isSymbolicLink()) {
+      throw new Error(`Le chemin de résultats Vectorize contient un lien ou un élément non-dossier : ${next}`);
+    }
+    const resolved = await realpath(next);
+    const resolvedRelative = path.relative(dataReal, resolved);
+    if (!resolvedRelative || resolvedRelative === ".." || resolvedRelative.startsWith(`..${path.sep}`) || path.isAbsolute(resolvedRelative)) {
+      throw new Error("Le dossier de résultats Vectorize résout hors de la bibliothèque Desktop.");
+    }
+    current = next;
+  }
+  await assertSafeResultDirectory(dataDir, resultDirectory);
+}
+
+async function removeInterruptedReceiptWrites(resultDirectory, artifactNames = []) {
+  const pendingReceipt = /^desktop-receipt\.json\.[0-9a-f-]{36}\.pending$/i;
+  for (const name of await readdir(resultDirectory)) {
+    const pendingArtifact = artifactNames.some((artifactName) => name.startsWith(`${artifactName}.`)
+      && /^[0-9a-f-]{36}\.pending$/i.test(name.slice(artifactName.length + 1)));
+    if (pendingReceipt.test(name) || pendingArtifact) {
+      await unlink(path.join(resultDirectory, name)).catch((error) => { if (error?.code !== "ENOENT") throw error; });
+    }
+  }
+}
+
+async function assertSafeArtifactTargets(resultDirectory, artifactNames) {
+  for (const name of artifactNames) {
+    const targetPath = path.join(resultDirectory, name);
+    let info;
+    try { info = await lstat(targetPath); }
+    catch (error) { if (error?.code === "ENOENT") continue; throw error; }
+    if (!info.isFile() || info.isSymbolicLink()) {
+      throw new Error(`L’artefact Vectorize « ${name} » existe mais n’est pas un fichier normal; publication interrompue.`);
+    }
+  }
+}
+
+async function replaceFileAtomically(targetPath, writeTemporary) {
+  const temporaryPath = `${targetPath}.${randomUUID()}.pending`;
+  try {
+    await writeTemporary(temporaryPath);
+    await rename(temporaryPath, targetPath);
+  } finally {
+    await unlink(temporaryPath).catch((error) => { if (error?.code !== "ENOENT") throw error; });
+  }
+}
+
+async function copyFileAtomically(sourcePath, targetPath) {
+  return replaceFileAtomically(targetPath, (temporaryPath) => copyFile(sourcePath, temporaryPath));
+}
+
+async function verifyPublishedResult(receipt, resultDirectory, expected) {
+  if (!receipt || receipt.__invalidReceipt || receipt.format !== "track-content-vectorize-result-v1" || receipt.schemaVersion !== 1 || receipt.status !== "completed") return false;
+  for (const key of ["projectId", "projectTitle", "draftId", "expectedRevision", "sourceMediaId", "sourceMimeType", "jobId", "profile", "promptSha256", "sourceSha256", "jobPath", "resultDirectory"]) {
+    if (receipt[key] !== expected[key]) return false;
+  }
+  const requiredNames = expected.names;
+  if (!Array.isArray(receipt.artifacts) || receipt.artifacts.length !== requiredNames.length) return false;
+  const byName = new Map(receipt.artifacts.map((artifact) => [artifact?.name, artifact]));
+  if (byName.size !== requiredNames.length || requiredNames.some((name) => !byName.has(name))) return false;
+  const entries = (await readdir(resultDirectory)).sort();
+  if (!sameJson(entries, [...requiredNames, "desktop-receipt.json"].sort())) return false;
+  for (const name of requiredNames) {
+    const artifact = byName.get(name);
+    const targetPath = path.join(resultDirectory, name);
+    const expectedMime = expectedMimeType(name, expected.sourceMimeType);
+    if (!artifact || artifact.storageRef !== targetPath || artifact.mimeType !== expectedMime || artifact.kind !== kindFor(name)) return false;
+    const info = await lstat(targetPath);
+    if (!info.isFile() || info.isSymbolicLink()) return false;
+    const bytes = await readFile(targetPath);
+    if (artifact.sizeBytes !== bytes.length || artifact.sha256 !== createHash("sha256").update(bytes).digest("hex")) return false;
+    if (name.startsWith("source.") && (!SOURCE_TYPES.get(expected.sourceMimeType)?.signature(bytes) || artifact.sha256 !== expected.sourceSha256)) return false;
+  }
+  const report = JSON.parse(await readFile(path.join(resultDirectory, "report.json"), "utf8"));
+  const reportArtifact = byName.get("report.json");
+  if (Object.hasOwn(report, "downloadUrls") || !sameJson(report.desktopArtifacts, artifactProjection(receipt.artifacts))) return false;
+  const reportBytes = await readFile(path.join(resultDirectory, "report.json"));
+  return reportArtifact.sizeBytes === reportBytes.length
+    && reportArtifact.sha256 === createHash("sha256").update(reportBytes).digest("hex");
+}
+
+export async function copyVerifiedOutputs(job, dataDir, projectId, dependencies = {}) {
+  const getVectorizeJobFile = dependencies.getJobFile || (await import("./vectorize-service.mjs")).getVectorizeJobFile;
   const root = path.resolve(process.env.TRACK_VECTORIZE_ROOT);
   const projectKey = createHash("sha256").update(projectId).digest("hex").slice(0, 24);
   const resultDirectory = path.join(dataDir, "artifacts", "vectorize", projectKey, job.jobId);
-  await mkdir(resultDirectory, { recursive: true });
-  const sourceName = job.sourceMimeType === "image/jpeg" ? "source.jpg" : job.sourceMimeType === "image/webp" ? "source.webp" : "source.png";
-  const names = ["source.png", "traced.svg", "cleaned.svg", "optimized.svg", "output.mp4", "report.json", ...Array.from({ length: 9 }, (_, index) => `pose-${index + 1}-1080x1920.png`)];
-  const artifacts = [];
-  for (const name of names) {
+  const sourceType = SOURCE_TYPES.get(job.sourceMimeType);
+  if (job.status !== "completed" || job.projectId !== projectId || !job.ownerId || !/^[0-9a-f-]{36}$/i.test(job.jobId || "")
+    || !job.projectTitle || !job.draftId || !job.sourceMediaId || !Number.isSafeInteger(job.expectedRevision) || job.expectedRevision < 1
+    || !PROFILE_IDS.has(job.profile) || !sourceType || !/^[0-9a-f]{64}$/i.test(job.sourceSha256 || "") || typeof job.prompt !== "string") {
+    throw new Error("Le job Vectorize terminé ne correspond pas à une publication Desktop complète et liée.");
+  }
+  const sourceName = `source.${sourceType.extension}`;
+  const sourceNames = ["source.png", "traced.svg", "cleaned.svg", "optimized.svg", "output.mp4", "report.json", ...Array.from({ length: 9 }, (_, index) => `pose-${index + 1}-1080x1920.png`)];
+  const names = sourceNames.map((name) => name === "source.png" ? sourceName : name.startsWith("pose-") ? name.replace("-1080x1920", "") : name);
+  if (new Set(names).size !== names.length) throw new Error("Les sorties Vectorize contiennent des noms de fichiers en double.");
+  const expected = {
+    projectId, projectTitle: job.projectTitle, draftId: job.draftId, expectedRevision: job.expectedRevision,
+    sourceMediaId: job.sourceMediaId, sourceMimeType: job.sourceMimeType, jobId: job.jobId, profile: job.profile,
+    promptSha256: createHash("sha256").update(job.prompt).digest("hex"), sourceSha256: job.sourceSha256,
+    jobPath: path.join(root, job.jobId, "job.json"), resultDirectory, names: [...names].sort(),
+  };
+  const receiptPath = path.join(resultDirectory, "desktop-receipt.json");
+  const directoryInfo = await lstat(resultDirectory).catch((error) => { if (error?.code === "ENOENT") return null; throw error; });
+  if (directoryInfo) {
+    await assertSafeResultDirectory(dataDir, resultDirectory);
+    await removeInterruptedReceiptWrites(resultDirectory, names);
+  }
+  const existingReceipt = await readReceiptIfPresent(receiptPath);
+  if (existingReceipt && !existingReceipt.__invalidReceipt) {
+    for (const key of Object.keys(expected).filter((name) => name !== "names")) {
+      if (existingReceipt[key] !== expected[key]) throw new Error("Un reçu Vectorize déjà présent appartient à un contexte de projet ou de révision différent.");
+    }
+    if (await verifyPublishedResult(existingReceipt, resultDirectory, expected).catch(() => false)) return existingReceipt;
+  }
+  const outputs = [];
+  for (const [index, name] of sourceNames.entries()) {
     const file = await getVectorizeJobFile(job.jobId, name, job.ownerId);
     if (!file) throw new Error(`La sortie obligatoire « ${name} » manque au job terminé.`);
-    const targetName = name === "source.png" ? sourceName : name.startsWith("pose-") ? name.replace("-1080x1920", "") : name;
+    const targetName = names[index];
+    const expectedMime = expectedMimeType(targetName, job.sourceMimeType);
+    if (!expectedMime || file.contentType !== serviceMimeType(name, job.sourceMimeType)) {
+      throw new Error(`Le type MIME de la sortie « ${name} » ne correspond pas à son contrat Vectorize.`);
+    }
+    outputs.push({ name, targetName, file, expectedMime });
+  }
+  await createSafeResultDirectory(dataDir, resultDirectory);
+  await removeInterruptedReceiptWrites(resultDirectory, names);
+  const existingNames = await readdir(resultDirectory);
+  const allowedNames = new Set([...names, "desktop-receipt.json"]);
+  const unexpectedNames = existingNames.filter((name) => !allowedNames.has(name));
+  if (unexpectedNames.length) {
+    if (existingReceipt) await unlink(receiptPath).catch(() => undefined);
+    throw new Error(`Le dossier de résultats Vectorize contient des fichiers inattendus : ${unexpectedNames.join(", ")}.`);
+  }
+  await assertSafeArtifactTargets(resultDirectory, names);
+  // Retire tout reçu invalide avant de réparer les fichiers qu’il décrivait.
+  if (existingReceipt) await unlink(receiptPath).catch((error) => { if (error?.code !== "ENOENT") throw error; });
+  const artifacts = [];
+  for (const { name, targetName, file, expectedMime } of outputs) {
     const targetPath = path.join(resultDirectory, targetName);
-    await copyFile(file.filePath, targetPath);
+    await copyFileAtomically(file.filePath, targetPath);
     const bytes = await readFile(targetPath);
-    artifacts.push({ name: targetName, storageRef: targetPath, mimeType: name === "source.png" ? job.sourceMimeType : file.contentType, kind: kindFor(targetName), sizeBytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+    if (Number.isSafeInteger(file.size) && bytes.length !== file.size) throw new Error(`La taille copiée de « ${name} » ne correspond pas au fichier Vectorize.`);
+    if (targetName === sourceName && (!sourceType.signature(bytes) || createHash("sha256").update(bytes).digest("hex") !== job.sourceSha256)) {
+      throw new Error("Le contenu de l’image source ne correspond pas à son type MIME, son extension ou son empreinte du job.");
+    }
+    artifacts.push({ name: targetName, storageRef: targetPath, mimeType: expectedMime, kind: kindFor(targetName), sizeBytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
   }
   const reportPath = path.join(resultDirectory, "report.json");
   const report = JSON.parse(await readFile(reportPath, "utf8"));
+  if (!report || Array.isArray(report) || typeof report !== "object") throw new Error("Le rapport Vectorize n’est pas un objet JSON exploitable.");
   delete report.downloadUrls;
-  report.desktopArtifacts = artifacts.filter((artifact) => artifact.name !== "report.json").map(({ name, storageRef, mimeType, sha256, sizeBytes }) => ({ name, storageRef, mimeType, sha256, sizeBytes }));
-  await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
+  report.desktopArtifacts = artifactProjection(artifacts);
+  await replaceFileAtomically(reportPath, (temporaryPath) => writeFile(temporaryPath, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" }));
   const reportBytes = await readFile(reportPath);
   const reportArtifact = artifacts.find((artifact) => artifact.name === "report.json");
   if (!reportArtifact) throw new Error("Le rapport Vectorize n’a pas été inclus dans le manifeste Desktop.");
   reportArtifact.sizeBytes = reportBytes.length;
   reportArtifact.sha256 = createHash("sha256").update(reportBytes).digest("hex");
-  const jobPath = path.join(root, job.jobId, "job.json");
+  const jobPath = expected.jobPath;
   const receipt = {
     format: "track-content-vectorize-result-v1", schemaVersion: 1, status: "completed",
     projectId, projectTitle: job.projectTitle, draftId: job.draftId, expectedRevision: job.expectedRevision,
@@ -251,7 +481,25 @@ async function copyVerifiedOutputs(job, dataDir, projectId) {
     traced: job.traced, cleaned: job.cleaned, optimized: job.optimized, mp4: job.mp4,
     jobPath, resultDirectory, artifacts,
   };
-  await writeFile(path.join(resultDirectory, "desktop-receipt.json"), `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
+  const finalNames = (await readdir(resultDirectory)).sort();
+  if (!sameJson(finalNames, [...names].sort())) throw new Error("Le dossier publié ne contient pas exactement les artefacts attendus.");
+  const finalReport = JSON.parse(await readFile(reportPath, "utf8"));
+  if (!sameJson(finalReport.desktopArtifacts, artifactProjection(artifacts))) throw new Error("Le manifeste Desktop du rapport ne correspond pas aux artefacts copiés.");
+  for (const artifact of artifacts) {
+    const bytes = await readFile(artifact.storageRef);
+    if (bytes.length !== artifact.sizeBytes || createHash("sha256").update(bytes).digest("hex") !== artifact.sha256) {
+      throw new Error(`L’empreinte de l’artefact publié « ${artifact.name} » a changé avant la création du reçu.`);
+    }
+  }
+  const receiptTemporary = `${receiptPath}.${randomUUID()}.pending`;
+  try {
+    await writeFile(receiptTemporary, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
+    await rename(receiptTemporary, receiptPath);
+  } finally { await unlink(receiptTemporary).catch(() => undefined); }
+  if (!await verifyPublishedResult(receipt, resultDirectory, expected).catch(() => false)) {
+    await unlink(receiptPath).catch(() => undefined);
+    throw new Error("Le reçu Vectorize publié n’a pas passé sa vérification complète.");
+  }
   return receipt;
 }
 
@@ -292,6 +540,12 @@ function kindFor(name) {
   return "report";
 }
 
+function assertCompletedJobMatches(job, projectId, ownerId, profile) {
+  if (!job || job.status !== "completed" || job.projectId !== projectId || job.ownerId !== ownerId || job.profile !== profile) {
+    throw new Error("Le job terminé ne correspond pas au projet, au propriétaire ou au profil demandés.");
+  }
+}
+
 async function runAnalysis(context, dataDir, link, checked, progress) {
   if (!checked.ready) throw new Error(`Le préflight Vectorize bloque le rendu : ${checked.blockers.join(" ")}`);
   await progress("Lecture de la photo liée à CapCut", 0.03);
@@ -299,6 +553,9 @@ async function runAnalysis(context, dataDir, link, checked, progress) {
   const { createVectorizeJob, createVectorizeSource, getVectorizeJob } = await import("./vectorize-service.mjs");
   const { image, bytes, mimeType } = await readCapcutDraftImage(link.draftId, context.sourceMediaId);
   if (bytes.length > MAX_SOURCE_BYTES) throw new Error("L’image CapCut a dépassé 10 Mio pendant sa lecture.");
+  if (!SOURCE_TYPES.get(mimeType)?.signature(bytes)) {
+    throw new Error("Le format réel des octets image ne correspond plus à l’extension du fichier sélectionné.");
+  }
   const ownerId = `track-content-desktop:${createHash("sha256").update(link.projectId).digest("hex").slice(0, 24)}`;
   const source = await createVectorizeSource({ projectId: link.projectId, ownerId, fileName: image.fileName, dataUrl: `data:${mimeType};base64,${bytes.toString("base64")}` });
   await progress("Source vérifiée et copiée", 0.06);
@@ -313,6 +570,7 @@ async function runAnalysis(context, dataDir, link, checked, progress) {
       if (!cancellation.cancelled && cancellation.status === "completed") {
         job = await getVectorizeJob(created.jobId, ownerId);
         if (!job) throw new Error("Le job Vectorize terminé n’est plus accessible pour enregistrer son reçu.");
+        assertCompletedJobMatches(job, link.projectId, ownerId, context.profile);
         return copyVerifiedOutputs({ ...job, draftId: link.draftId, projectTitle: link.projectTitle, expectedRevision: link.expectedRevision, sourceMediaId: context.sourceMediaId, sourceMimeType: mimeType, ownerId }, dataDir, link.projectId);
       }
       const cancelDeadline = Date.now() + 20_000;
@@ -328,7 +586,7 @@ async function runAnalysis(context, dataDir, link, checked, progress) {
     if (!job) throw new Error("Le job Vectorize a disparu pendant le traitement.");
     await progress(job.phase || job.status, Math.max(0.07, 0.06 + Number(job.progress || 0) * 0.88), job.status === "queued" ? "queued" : "running", "", job.jobId);
     if (job.status === "completed") {
-      if (job.projectId !== link.projectId || job.ownerId !== ownerId || job.profile !== context.profile) throw new Error("Le job terminé ne correspond pas au projet ou au profil demandés.");
+      assertCompletedJobMatches(job, link.projectId, ownerId, context.profile);
       return copyVerifiedOutputs({ ...job, draftId: link.draftId, projectTitle: link.projectTitle, expectedRevision: link.expectedRevision, sourceMediaId: context.sourceMediaId, sourceMimeType: mimeType, ownerId }, dataDir, link.projectId);
     }
     if (job.status === "failed") throw new Error(job.error || "Le pipeline Vectorize a échoué.");

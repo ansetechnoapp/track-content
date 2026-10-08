@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "executableSha256": "655f8e8b3b69c98ba9acd06d5ddd0448d998897e5e377056b6164dc0c480eadd",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "requestedViewportPoints": { "width": 1600, "height": 1000 },
+  "projectState": "empty",
+  "profile": "temporary diagnostic profile; no production data",
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "visualInspectionScope": "Compared the current Audacity screen with audacity_ui.rs and related state/guards; checked controls and empty-state behavior against the captured build and v5 proposal. Reviewed the v5.6 composition for labels, selected adapter, enabled/disabled actions, context and absence of synthetic runs, tracks or variants.",
+  "snapshots": [
+    {
+      "surface": "audio",
+      "path": "module-audio-current-v56.png",
+      "width": 1600,
+      "height": 1000,
+      "sha256": "87927d5cf2e0d2762f636d86248af0967cf9674912a1af0229c379c0386ff704"
+    }
+  ]
+}

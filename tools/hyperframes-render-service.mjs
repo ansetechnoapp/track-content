@@ -12,7 +12,7 @@ const PUBLIC_ROOT = path.join(process.cwd(), "public", "demos", "hyperframes-ren
 const PUBLIC_MOTION_ROOT = path.join(process.cwd(), "public", "demos", "motion-hyperframes");
 const HYPERFRAMES_VERSION = "0.8.41";
 const HYPERFRAMES_WORKERS = Math.max(1, Math.min(3, Number.parseInt(process.env.HYPERFRAMES_RENDER_WORKERS || "2", 10) || 2));
-const HYPERFRAMES_RESOURCES = Object.freeze({ profile: "render", memoryMiB: 4096, cpuThreads: HYPERFRAMES_WORKERS + 1, locks: ["heavy-render"] });
+const HYPERFRAMES_RESOURCES = Object.freeze({ profile: "render", memoryMiB: 2304, cpuThreads: HYPERFRAMES_WORKERS + 1, locks: ["heavy-render"] });
 const HYPERFRAMES_BROWSER_PROBE_RESOURCES = Object.freeze({ profile: "light", memoryMiB: 512, cpuThreads: 1, locks: [] });
 const jobs = new Map();
 let activeJobId = "";
@@ -194,7 +194,7 @@ function run(command, args, env, onLine, onWaiting = () => undefined, onAcquired
     const remember = (line) => { tail.push(line); if (tail.length > 24) tail.shift(); };
     const consume = (chunk) => {
       buffer += String(chunk);
-      const lines = buffer.split(/\r?\n/);
+      const lines = buffer.split(/\r\n|\n|\r/);
       buffer = lines.pop() || "";
       for (const line of lines) { remember(line); onLine(line); }
     };
@@ -208,7 +208,7 @@ function run(command, args, env, onLine, onWaiting = () => undefined, onAcquired
       if (cancellationError) reject(cancellationError);
       else if (code === 0) resolve();
       else {
-        const detail = tail.filter((line) => line.trim()).slice(-24).join(" | ").replace(/\s+/gu, " ").slice(0, 2400);
+        const detail = tail.filter((line) => line.trim()).slice(-24).join(" | ").replace(/\s+/gu, " ").slice(-2400);
         reject(new Error(`${path.basename(command)} a terminé avec le code ${code ?? "inconnu"}${detail ? ` · ${detail}` : ""}.`));
       }
     });
@@ -237,7 +237,13 @@ function update(job, patch) {
 }
 
 async function execute(job) {
-  const env = { ...process.env, HYPERFRAMES_NO_TELEMETRY: "1" };
+  const env = {
+    ...process.env,
+    HYPERFRAMES_NO_TELEMETRY: "1",
+    // VP9 alpha encodes of long, full-resolution compositions exceed HyperFrames' 10-minute default.
+    FFMPEG_ENCODE_TIMEOUT_MS: process.env.FFMPEG_ENCODE_TIMEOUT_MS || String(30 * 60 * 1000),
+    PRODUCER_ENABLE_CHUNKED_ENCODE: process.env.PRODUCER_ENABLE_CHUNKED_ENCODE || "true",
+  };
   const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
   const onResourceWaiting = () => { void update(job, { status: "queued", phase: "En attente du budget RAM/CPU partagé" }); };
   const onResourceAcquired = () => { void update(job, { status: "running" }); };
@@ -459,6 +465,11 @@ export async function getHyperFramesRenderFile(jobId, format, ownerId = "") {
   let fileStats;
   try { fileStats = await stat(filePath); } catch { return null; }
   return { filePath, size: fileStats.size, contentType: format === "webm" ? "video/webm" : format === "mov" ? "video/quicktime" : "video/mp4", fileName: `${job.fileBaseName || `hyperframes-${jobId}`}.${format}` };
+}
+
+export function shouldCleanupHyperFramesRender(job) {
+  if (job?.status === "completed") return true;
+  return job?.status === "failed" && /annul(?:é|e)/iu.test(String(job.error || ""));
 }
 
 export async function cleanupHyperFramesRender(jobId, ownerId = "") {

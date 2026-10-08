@@ -308,5 +308,5 @@ test("CLI callers cannot launch Edge TTS generation without Desktop approval", a
     projectId: "desktop-project-1",
     scriptId: "audio.tts-generate",
     inputs: { requestPath: "C:\\LocalAppData\\TrackContent\\Desktop\\agent-inputs\\voice.json", requestSha256: "a".repeat(64) },
-  }), /confirmation récente dans Track Content Desktop/);
+  }), /confirmation récente liée au script, au projet et aux paramètres/);
 });

@@ -67,195 +67,18 @@ impl TrackContentApp {
             .show(ui, |ui| {
                 ui.heading("Paramètres et informations");
                 ui.label("Préférences propres à ce profil Windows; le projet actif et les règles CapCut ne sont pas modifiés ici.");
-                ui.add_space(8.0);
+                ui.add_space(16.0);
 
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(egui::RichText::new("Thème de l’application").strong());
-                    ui.small("Automatique suit le thème des applications défini dans Windows.");
-                    let mut selected_appearance = None;
-                    ui.horizontal_wrapped(|ui| {
-                        for (appearance, label) in [
-                            (crate::ui_theme::Appearance::Light, "Clair"),
-                            (crate::ui_theme::Appearance::Dark, "Sombre"),
-                            (crate::ui_theme::Appearance::Auto, "Automatique"),
-                        ] {
-                            if ui
-                                .selectable_label(self.shell.ui_appearance == appearance, label)
-                                .clicked()
-                            {
-                                selected_appearance = Some(appearance);
-                            }
-                        }
+                if ui.available_width() >= 920.0 {
+                    ui.columns(2, |columns| {
+                        self.settings_preferences_column(&mut columns[0]);
+                        self.settings_information_column(&mut columns[1]);
                     });
-                    if self.shell.ui_appearance == crate::ui_theme::Appearance::Auto {
-                        let system_theme = ui.ctx().input(|input| input.raw.system_theme);
-                        ui.small(match system_theme {
-                            Some(egui::Theme::Dark) => "Thème Windows détecté : sombre.",
-                            Some(egui::Theme::Light) => "Thème Windows détecté : clair.",
-                            None => "Thème Windows non détecté pour le moment.",
-                        });
-                    }
-                    if let Some(appearance) = selected_appearance {
-                        self.save_ui_appearance(appearance);
-                    }
-                });
-
-                ui.add_space(8.0);
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(egui::RichText::new("Densité de l’interface").strong());
-                    ui.small("Compact réduit l’espacement des contrôles. Standard conserve la présentation actuelle.");
-                    let mut selected_density = None;
-                    ui.horizontal(|ui| {
-                        if ui
-                            .selectable_label(
-                                self.shell.ui_density == crate::ui_theme::Density::Standard,
-                                "Standard",
-                            )
-                            .clicked()
-                        {
-                            selected_density = Some(crate::ui_theme::Density::Standard);
-                        }
-                        if ui
-                            .selectable_label(
-                                self.shell.ui_density == crate::ui_theme::Density::Compact,
-                                "Compact",
-                            )
-                            .clicked()
-                        {
-                            selected_density = Some(crate::ui_theme::Density::Compact);
-                        }
-                    });
-                    if let Some(density) = selected_density {
-                        self.save_ui_density(density);
-                    }
-                });
-
-                ui.add_space(8.0);
-                let mut navigation_visible = self.shell.layout_preferences.navigation_visible;
-                let mut context_visible = self.shell.layout_preferences.context_visible;
-                let mut right_panel_visible = self.shell.layout_preferences.right_panel_visible;
-                let mut terminal_visible = self.workspaces.terminal_workspace.is_open();
-                let mut terminal_dock = self.workspaces.terminal_workspace.position();
-                let mut reset_layout = false;
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(egui::RichText::new("Disposition des panneaux").strong());
-                    ui.small("Ces préférences sont propres à l’application. Masquer le terminal ne ferme pas sa session.");
-                    ui.checkbox(&mut navigation_visible, "Navigation textuelle à gauche");
-                    ui.checkbox(&mut context_visible, "Contexte inspecteur à droite");
-                    ui.checkbox(&mut right_panel_visible, "Panneau latéral droit visible");
-                    ui.checkbox(&mut terminal_visible, "Panneau Terminal visible");
-                    ui.horizontal(|ui| {
-                        ui.label("Position du terminal");
-                        ui.selectable_value(
-                            &mut terminal_dock,
-                            crate::layout::DockPosition::Bottom,
-                            "En bas",
-                        );
-                        ui.selectable_value(
-                            &mut terminal_dock,
-                            crate::layout::DockPosition::Right,
-                            "À droite",
-                        );
-                    });
-                    if ui.button("Réinitialiser la disposition").clicked() {
-                        reset_layout = true;
-                    }
-                });
-                if reset_layout {
-                    self.reset_layout_preferences();
-                } else if navigation_visible != self.shell.layout_preferences.navigation_visible
-                    || context_visible != self.shell.layout_preferences.context_visible
-                    || right_panel_visible != self.shell.layout_preferences.right_panel_visible
-                    || terminal_visible != self.shell.layout_preferences.terminal_visible
-                    || terminal_dock != self.shell.layout_preferences.terminal_dock
-                {
-                    let opening_empty_right_panel = right_panel_visible
-                        && !self.shell.layout_preferences.right_panel_visible
-                        && !context_visible
-                        && !(terminal_visible
-                            && terminal_dock == crate::layout::DockPosition::Right)
-                        && !self.shell.right_panel_browser_open
-                        && self.shell.pending_right_panel_tab != Some(RightPanelTab::Browser);
-                    if opening_empty_right_panel {
-                        context_visible = true;
-                        self.shell.right_panel_tab = RightPanelTab::Context;
-                    }
-                    self.shell.layout_preferences.navigation_visible = navigation_visible;
-                    self.shell.layout_preferences.context_visible = context_visible;
-                    self.shell.layout_preferences.right_panel_visible = right_panel_visible;
-                    self.shell.layout_preferences.terminal_visible = terminal_visible;
-                    self.shell.layout_preferences.terminal_dock = terminal_dock;
-                    self.workspaces.terminal_workspace.set_visible(terminal_visible);
-                    self.workspaces.terminal_workspace.set_position(terminal_dock);
-                    self.mark_layout_preferences_dirty();
+                } else {
+                    self.settings_preferences_column(ui);
+                    ui.add_space(12.0);
+                    self.settings_information_column(ui);
                 }
-
-                ui.add_space(8.0);
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(egui::RichText::new("Projet actif").strong());
-                    if self.shell.project_id.is_empty() {
-                        ui.label("Aucun projet sélectionné. Choisis un projet dans Projets.");
-                    } else {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.monospace(format!("projectId · {}", self.shell.project_id));
-                            if ui.small_button("Copier").clicked() {
-                                ui.ctx().copy_text(self.shell.project_id.clone());
-                            }
-                        });
-                        if !self.shell.draft_id.is_empty() {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.monospace(format!("draftId lié · {}", self.shell.draft_id));
-                                if ui.small_button("Copier").clicked() {
-                                    ui.ctx().copy_text(self.shell.draft_id.clone());
-                                }
-                            });
-                        }
-                    }
-                });
-
-                ui.add_space(8.0);
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(egui::RichText::new("Dossier des données locales").strong());
-                    match crate::desktop_data::local_root_os().map(std::path::PathBuf::from) {
-                        Some(local_app_data) => {
-                            let data_directory = local_app_data.join("TrackContent").join("Desktop");
-                            ui.monospace(data_directory.display().to_string());
-                            ui.horizontal(|ui| {
-                                if ui.button("Copier le chemin").clicked() {
-                                    ui.ctx().copy_text(data_directory.display().to_string());
-                                    self.shell.settings_feedback = Some(
-                                        "Chemin du dossier local copié.".to_owned(),
-                                    );
-                                }
-                                if ui.button("Ouvrir le dossier").clicked() {
-                                    match Command::new("explorer.exe").arg(&data_directory).spawn() {
-                                        Ok(_) => {
-                                            self.shell.settings_feedback = None;
-                                        }
-                                        Err(error) => {
-                                            self.shell.settings_feedback = Some(format!(
-                                                "Impossible d’ouvrir le dossier local : {error}"
-                                            ));
-                                        }
-                                    }
-                                }
-                            });
-                        }
-                        None => {
-                            ui.colored_label(
-                                crate::ui_theme::error(ui),
-                                "LOCALAPPDATA est absent; le chemin des données ne peut pas être déterminé.",
-                            );
-                        }
-                    }
-                });
-
-                ui.add_space(8.0);
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(egui::RichText::new("À propos").strong());
-                    ui.label(format!("Track Content Desktop · version {}", env!("CARGO_PKG_VERSION")));
-                    ui.small("Les projets et artefacts restent dans le dossier local après désinstallation.");
-                });
 
                 if let Some(message) = &self.shell.settings_feedback {
                     ui.add_space(8.0);
@@ -273,6 +96,195 @@ impl TrackContentApp {
                     }
                 }
             });
+    }
+
+    fn settings_preferences_column(&mut self, ui: &mut egui::Ui) {
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(egui::RichText::new("Thème de l’application").strong());
+            ui.small("Automatique suit le thème des applications défini dans Windows.");
+            let mut selected_appearance = None;
+            ui.horizontal_wrapped(|ui| {
+                for (appearance, label) in [
+                    (crate::ui_theme::Appearance::Light, "Clair"),
+                    (crate::ui_theme::Appearance::Dark, "Sombre"),
+                    (crate::ui_theme::Appearance::Auto, "Automatique"),
+                ] {
+                    if ui
+                        .selectable_label(self.shell.ui_appearance == appearance, label)
+                        .clicked()
+                    {
+                        selected_appearance = Some(appearance);
+                    }
+                }
+            });
+            if self.shell.ui_appearance == crate::ui_theme::Appearance::Auto {
+                let system_theme = ui.ctx().input(|input| input.raw.system_theme);
+                ui.small(match system_theme {
+                    Some(egui::Theme::Dark) => "Thème Windows détecté : sombre.",
+                    Some(egui::Theme::Light) => "Thème Windows détecté : clair.",
+                    None => "Thème Windows non détecté pour le moment.",
+                });
+            }
+            if let Some(appearance) = selected_appearance {
+                self.save_ui_appearance(appearance);
+            }
+        });
+
+        ui.add_space(12.0);
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(egui::RichText::new("Densité de l’interface").strong());
+            ui.small("Compact réduit l’espacement des contrôles. Standard conserve la présentation actuelle.");
+            let mut selected_density = None;
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(
+                        self.shell.ui_density == crate::ui_theme::Density::Standard,
+                        "Standard",
+                    )
+                    .clicked()
+                {
+                    selected_density = Some(crate::ui_theme::Density::Standard);
+                }
+                if ui
+                    .selectable_label(
+                        self.shell.ui_density == crate::ui_theme::Density::Compact,
+                        "Compact",
+                    )
+                    .clicked()
+                {
+                    selected_density = Some(crate::ui_theme::Density::Compact);
+                }
+            });
+            if let Some(density) = selected_density {
+                self.save_ui_density(density);
+            }
+        });
+
+        ui.add_space(12.0);
+        let mut navigation_visible = self.shell.layout_preferences.navigation_visible;
+        let mut context_visible = self.shell.layout_preferences.context_visible;
+        let mut right_panel_visible = self.shell.layout_preferences.right_panel_visible;
+        let mut terminal_visible = self.workspaces.terminal_workspace.is_open();
+        let mut terminal_dock = self.workspaces.terminal_workspace.position();
+        let mut reset_layout = false;
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(egui::RichText::new("Disposition des panneaux").strong());
+            ui.small("Ces préférences sont propres à l’application. Masquer le terminal ne ferme pas sa session.");
+            ui.checkbox(&mut navigation_visible, "Bibliothèque de modules ouverte");
+            ui.checkbox(&mut context_visible, "Contexte inspecteur à droite");
+            ui.checkbox(&mut right_panel_visible, "Panneau latéral droit visible");
+            ui.checkbox(&mut terminal_visible, "Panneau Terminal visible");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Position du terminal");
+                ui.selectable_value(
+                    &mut terminal_dock,
+                    crate::layout::DockPosition::Bottom,
+                    "En bas",
+                );
+                ui.selectable_value(
+                    &mut terminal_dock,
+                    crate::layout::DockPosition::Right,
+                    "À droite",
+                );
+            });
+            if ui.button("Réinitialiser la disposition").clicked() {
+                reset_layout = true;
+            }
+        });
+        if reset_layout {
+            self.reset_layout_preferences();
+        } else if navigation_visible != self.shell.layout_preferences.navigation_visible
+            || context_visible != self.shell.layout_preferences.context_visible
+            || right_panel_visible != self.shell.layout_preferences.right_panel_visible
+            || terminal_visible != self.shell.layout_preferences.terminal_visible
+            || terminal_dock != self.shell.layout_preferences.terminal_dock
+        {
+            let opening_empty_right_panel = right_panel_visible
+                && !self.shell.layout_preferences.right_panel_visible
+                && !context_visible
+                && !(terminal_visible && terminal_dock == crate::layout::DockPosition::Right)
+                && !self.shell.right_panel_browser_open
+                && self.shell.pending_right_panel_tab != Some(RightPanelTab::Browser);
+            if opening_empty_right_panel {
+                context_visible = true;
+                self.shell.right_panel_tab = RightPanelTab::Context;
+            }
+            self.shell.layout_preferences.navigation_visible = navigation_visible;
+            self.shell.layout_preferences.context_visible = context_visible;
+            self.shell.layout_preferences.right_panel_visible = right_panel_visible;
+            self.shell.layout_preferences.terminal_visible = terminal_visible;
+            self.shell.layout_preferences.terminal_dock = terminal_dock;
+            self.workspaces.terminal_workspace.set_visible(terminal_visible);
+            self.workspaces.terminal_workspace.set_position(terminal_dock);
+            self.mark_layout_preferences_dirty();
+        }
+    }
+
+    fn settings_information_column(&mut self, ui: &mut egui::Ui) {
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(egui::RichText::new("Projet actif").strong());
+            if self.shell.project_id.is_empty() {
+                ui.label("Aucun projet sélectionné. Choisis un projet dans Projets.");
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.monospace(format!("projectId · {}", self.shell.project_id));
+                    if ui.small_button("Copier").clicked() {
+                        ui.ctx().copy_text(self.shell.project_id.clone());
+                    }
+                });
+                if !self.shell.draft_id.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.monospace(format!("draftId lié · {}", self.shell.draft_id));
+                        if ui.small_button("Copier").clicked() {
+                            ui.ctx().copy_text(self.shell.draft_id.clone());
+                        }
+                    });
+                }
+            }
+        });
+
+        ui.add_space(12.0);
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(egui::RichText::new("Dossier des données locales").strong());
+            match crate::desktop_data::local_root_os().map(std::path::PathBuf::from) {
+                Some(local_app_data) => {
+                    let data_directory = local_app_data.join("TrackContent").join("Desktop");
+                    ui.monospace(data_directory.display().to_string());
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Copier le chemin").clicked() {
+                            ui.ctx().copy_text(data_directory.display().to_string());
+                            self.shell.settings_feedback =
+                                Some("Chemin du dossier local copié.".to_owned());
+                        }
+                        if ui.button("Ouvrir le dossier").clicked() {
+                            match Command::new("explorer.exe").arg(&data_directory).spawn() {
+                                Ok(_) => {
+                                    self.shell.settings_feedback = None;
+                                }
+                                Err(error) => {
+                                    self.shell.settings_feedback = Some(format!(
+                                        "Impossible d’ouvrir le dossier local : {error}"
+                                    ));
+                                }
+                            }
+                        }
+                    });
+                }
+                None => {
+                    ui.colored_label(
+                        crate::ui_theme::error(ui),
+                        "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le chemin des données ne peut pas être déterminé.",
+                    );
+                }
+            }
+        });
+
+        ui.add_space(12.0);
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(egui::RichText::new("À propos").strong());
+            ui.label(format!("Track Content Desktop · version {}", env!("CARGO_PKG_VERSION")));
+            ui.small("Les projets et artefacts restent dans le dossier local après désinstallation.");
+        });
     }
 
     pub(super) fn projects_screen(&mut self, ui: &mut egui::Ui) {
@@ -315,7 +327,7 @@ impl TrackContentApp {
             }
         });
         if self.project_catalog.creation_open {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label("Titre exact du nouveau projet");
                 if ui
                     .text_edit_singleline(&mut self.project_catalog.creation_title)
@@ -391,7 +403,7 @@ impl TrackContentApp {
         let archived_rows = self.project_catalog.archived_registry_projects.clone();
         ui.small("Fais défiler cette page pour voir tous les projets et les archives.");
         for project in &project_rows {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong(&project.title);
                     if ui.button("Ouvrir le dossier").clicked() {
@@ -453,7 +465,7 @@ impl TrackContentApp {
             ui.add_space(8.0);
             ui.heading(format!("Projets archivés ({})", archived_rows.len()));
             for project in &archived_rows {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.strong(&project.title);
                         ui.colored_label(ui.visuals().weak_text_color(), "ARCHIVÉ");
@@ -573,7 +585,7 @@ impl TrackContentApp {
         }
         if let Some(report) = &self.project_catalog.d1_report {
             ui.add_space(10.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Reçu d’import");
                 ui.label(format!("{} projets · {} révisions au total dont {} checkpoints historiques · {} liaisons · {} conflits conservés · {} liaisons bloquées", report.projects_imported, report.revisions_added, report.history_revisions_added, report.links_added, report.conflicts_preserved, report.blocked_links));
                 if report.idempotent_replay { ui.label("Cette source avait déjà été importée; aucune donnée n’a été réécrite."); }
@@ -604,7 +616,7 @@ impl TrackContentApp {
         ui.small("Limite actuelle de l’archive importable : 512 Mio. La copie navigateur source n’est jamais supprimée; l’empreinte doit être identique au moment de la confirmation.");
         if let Some(preview) = self.project_catalog.browser_preview.clone() {
             ui.add_space(8.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Aperçu de l’archive navigateur");
                 ui.label(format!("{} clés localStorage · {} bases IndexedDB · {} magasins IndexedDB · {} enregistrements · {} exécutions historiques · {} versions de projet · {:.1} Mio de données binaires · {} conflits locaux · {} liaisons bloquées",
                     preview.local_storage_key_count, preview.indexed_database_count, preview.indexed_store_count, preview.indexed_record_count, preview.tool_runs_found, preview.project_versions_found,
@@ -616,7 +628,7 @@ impl TrackContentApp {
         }
         if let Some(report) = &self.project_catalog.browser_report {
             ui.add_space(8.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Reçu d’import navigateur");
                 ui.label(format!("{} entrées de stockage navigateur · {} bases IndexedDB · {} magasins IndexedDB · {} exécutions intégrées · {} rejeux idempotents · {} versions d’exécution en conflit conservées · {} exécutions à vérifier · {} projets · {} révisions · {} conflits conservés · {} liaisons · {} fichiers · {} octets{}",
                     report.storage_entries_imported, report.indexed_databases_imported, report.indexed_stores_imported, report.tool_runs_imported, report.tool_runs_replayed, report.tool_run_conflicts_preserved,
@@ -782,7 +794,7 @@ impl TrackContentApp {
         self.stickman_video_player(ui);
         ui.heading("Choisir l’identité visuelle");
         for (index, preset) in crate::stickman::PRESETS.iter().enumerate() {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.horizontal(|ui| {
                     let color = egui::Color32::from_rgb(
                         preset.accent[0],

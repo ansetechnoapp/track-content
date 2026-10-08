@@ -23,13 +23,15 @@ pub enum Icon {
     Refresh,
     Warning,
     Close,
+    Clear,
+    Hide,
+    Play,
+    Stop,
     NewTab,
     Download,
     Plus,
     BottomPanel,
 }
-
-const BLUE: egui::Color32 = egui::Color32::from_rgb(37, 99, 235);
 
 fn point(rect: egui::Rect, x: f32, y: f32) -> egui::Pos2 {
     egui::pos2(
@@ -346,6 +348,56 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             line(painter, rect, &[(0.25, 0.25), (0.75, 0.75)], stroke);
             line(painter, rect, &[(0.75, 0.25), (0.25, 0.75)], stroke);
         }
+        Icon::Clear => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.12, 0.16), point(rect, 0.88, 0.84)),
+                stroke,
+            );
+            line(painter, rect, &[(0.13, 0.34), (0.87, 0.34)], stroke);
+            line(painter, rect, &[(0.25, 0.51), (0.43, 0.51)], stroke);
+            line(painter, rect, &[(0.25, 0.67), (0.47, 0.67)], stroke);
+            line(painter, rect, &[(0.62, 0.48), (0.78, 0.64)], stroke);
+            line(painter, rect, &[(0.78, 0.48), (0.62, 0.64)], stroke);
+        }
+        Icon::Hide => {
+            line(
+                painter,
+                rect,
+                &[
+                    (0.10, 0.50),
+                    (0.28, 0.31),
+                    (0.50, 0.22),
+                    (0.72, 0.31),
+                    (0.90, 0.50),
+                    (0.72, 0.69),
+                    (0.50, 0.78),
+                    (0.28, 0.69),
+                    (0.10, 0.50),
+                ],
+                stroke,
+            );
+            painter.circle_stroke(point(rect, 0.50, 0.50), rect.width() * 0.12, stroke);
+            line(painter, rect, &[(0.16, 0.84), (0.84, 0.16)], stroke);
+        }
+        Icon::Play => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    point(rect, 0.28, 0.15),
+                    point(rect, 0.28, 0.85),
+                    point(rect, 0.82, 0.50),
+                ],
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
+        Icon::Stop => {
+            painter.rect_filled(
+                egui::Rect::from_min_max(point(rect, 0.23, 0.23), point(rect, 0.77, 0.77)),
+                egui::CornerRadius::same(1),
+                color,
+            );
+        }
         Icon::NewTab => {
             outline_rect(
                 painter,
@@ -417,7 +469,7 @@ pub fn icon_button(
         if !enabled {
             ui.visuals().weak_text_color()
         } else if selected {
-            BLUE
+            ui.visuals().hyperlink_color
         } else {
             ui.visuals().text_color()
         }
@@ -448,7 +500,7 @@ pub fn text_icon_button(
         if !enabled {
             ui.visuals().weak_text_color()
         } else if selected {
-            BLUE
+            ui.visuals().hyperlink_color
         } else {
             ui.visuals().text_color()
         }
@@ -471,48 +523,49 @@ pub fn text_icon_button(
 pub fn rail_button(
     ui: &mut egui::Ui,
     icon: Icon,
-    title: &str,
     tooltip: &str,
     selected: bool,
     enabled: bool,
 ) -> egui::Response {
     let button = egui::Button::new("")
-        .min_size(egui::vec2(62.0, 58.0))
+        .min_size(egui::vec2(48.0, 48.0))
         .fill(if selected {
             ui.visuals().selection.bg_fill
         } else {
             egui::Color32::TRANSPARENT
         })
-        .stroke(egui::Stroke::NONE);
+        .stroke(if selected {
+            egui::Stroke::new(1.0, ui.visuals().selection.stroke.color)
+        } else {
+            egui::Stroke::NONE
+        })
+        .corner_radius(egui::CornerRadius::same(8));
     let response = ui.add_enabled(enabled, button);
+    if response.hovered() && !selected {
+        ui.painter().rect_filled(
+            response.rect,
+            egui::CornerRadius::same(8),
+            ui.visuals().widgets.hovered.bg_fill,
+        );
+    }
+    if response.has_focus() && !selected {
+        ui.painter().rect_stroke(
+            response.rect,
+            egui::CornerRadius::same(8),
+            ui.visuals().selection.stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
     let color = if !enabled {
         ui.visuals().weak_text_color()
     } else if selected {
-        BLUE
+        ui.visuals().hyperlink_color
     } else {
         ui.visuals().text_color()
     };
-    let icon_rect = egui::Rect::from_center_size(
-        egui::pos2(response.rect.center().x, response.rect.top() + 17.0),
-        egui::vec2(19.0, 19.0),
-    );
+    let icon_rect = egui::Rect::from_center_size(response.rect.center(), egui::vec2(20.0, 20.0));
     paint(ui.painter(), icon_rect, icon, color);
-
-    let lines: Vec<_> = title.lines().collect();
-    let line_height = 11.0;
-    let first_y = response.rect.bottom() - 7.0 - line_height * (lines.len() as f32 - 0.5);
-    for (index, label) in lines.iter().enumerate() {
-        ui.painter().text(
-            egui::pos2(
-                response.rect.center().x,
-                first_y + index as f32 * line_height,
-            ),
-            egui::Align2::CENTER_CENTER,
-            *label,
-            egui::FontId::proportional(9.5),
-            color,
-        );
-    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tooltip));
     response.on_hover_text(tooltip)
 }
 

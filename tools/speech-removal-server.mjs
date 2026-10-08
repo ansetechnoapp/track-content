@@ -79,6 +79,10 @@ const MAX_TTS_CHARACTERS = 20000;
 const MAX_REQUEST_BYTES = MAX_INPUT_BYTES + 16 * 1024 * 1024;
 const VIDEO_FILE_EXTENSIONS = /\.(mp4|mov|m4v|avi|mkv|webm|mpeg|mpg|wmv|ts|mts|m2ts)$/i;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
+const VECTORIZE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+const VECTORIZE_IMAGE_MAX_SIDE = 8_000;
+const VECTORIZE_IMAGE_MAX_PIXELS = 24_000_000;
+const VECTORIZE_IMAGE_LIMIT_MESSAGE = "Limites Vectorize : 10 Mio, 8 000 px par côté et 24 millions de pixels maximum.";
 const MAX_PROJECT_JSON_BYTES = 8 * 1024 * 1024;
 const ANALYSIS_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const TTS_JOB_TTL_MS = Number.parseInt(process.env.TRACK_TTS_TTL_MS || String(24 * 60 * 60 * 1000), 10);
@@ -133,6 +137,88 @@ let healthCache = { expiresAt: 0, status: 503, body: "" };
 let activeProjectPointerWrite = Promise.resolve();
 let capcutControlHistoryWrite = Promise.resolve();
 let ttsRunnerCache;
+
+// --- Contrat d'entrée image Vectorize (fonction pure, sans décodage/rendu)
+function inspectVectorizeImageBytes(bytes, mimeType) {
+  const invalid = (status, error) => ({ ok: false, status, error });
+  const supported = new Set(["image/png", "image/jpeg", "image/webp"]);
+  if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
+    return invalid(400, "Le fichier source n’est pas une image lisible.");
+  }
+  if (bytes.length > VECTORIZE_IMAGE_MAX_BYTES) {
+    return invalid(413, `L’image dépasse la taille maximale de 10 Mio. ${VECTORIZE_IMAGE_LIMIT_MESSAGE}`);
+  }
+  if (!supported.has(mimeType)) {
+    return invalid(415, "Format d’image non pris en charge : PNG, JPEG ou WebP attendu.");
+  }
+
+  let width = 0;
+  let height = 0;
+  let detectedMime = "";
+  if (bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    detectedMime = "image/png";
+    if (bytes.readUInt32BE(8) === 13 && bytes.toString("ascii", 12, 16) === "IHDR") {
+      width = bytes.readUInt32BE(16);
+      height = bytes.readUInt32BE(20);
+    }
+  } else if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    detectedMime = "image/jpeg";
+    const startOfFrame = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+    let offset = 2;
+    while (offset < bytes.length) {
+      if (bytes[offset] !== 0xff) break;
+      while (bytes[offset] === 0xff) offset += 1;
+      const marker = bytes[offset++];
+      if (marker === 0xda || marker === 0xd9) break;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+      if (offset + 2 > bytes.length) break;
+      const segmentLength = bytes.readUInt16BE(offset);
+      if (segmentLength < 2 || offset + segmentLength > bytes.length) break;
+      if (startOfFrame.has(marker) && segmentLength >= 7) {
+        height = bytes.readUInt16BE(offset + 3);
+        width = bytes.readUInt16BE(offset + 5);
+        break;
+      }
+      offset += segmentLength;
+    }
+  } else if (bytes.length >= 30 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") {
+    detectedMime = "image/webp";
+    const riffEnd = Math.min(bytes.length, bytes.readUInt32LE(4) + 8);
+    let offset = 12;
+    while (offset + 8 <= riffEnd) {
+      const chunkName = bytes.toString("ascii", offset, offset + 4);
+      const chunkSize = bytes.readUInt32LE(offset + 4);
+      const dataOffset = offset + 8;
+      if (dataOffset + chunkSize > riffEnd) break;
+      if (chunkName === "VP8X" && chunkSize >= 10) {
+        width = 1 + bytes[dataOffset + 4] + (bytes[dataOffset + 5] << 8) + (bytes[dataOffset + 6] << 16);
+        height = 1 + bytes[dataOffset + 7] + (bytes[dataOffset + 8] << 8) + (bytes[dataOffset + 9] << 16);
+      } else if (chunkName === "VP8 " && chunkSize >= 10
+        && bytes[dataOffset + 3] === 0x9d && bytes[dataOffset + 4] === 0x01 && bytes[dataOffset + 5] === 0x2a) {
+        width = bytes.readUInt16LE(dataOffset + 6) & 0x3fff;
+        height = bytes.readUInt16LE(dataOffset + 8) & 0x3fff;
+      } else if (chunkName === "VP8L" && chunkSize >= 5 && bytes[dataOffset] === 0x2f) {
+        const packed = bytes.readUInt32LE(dataOffset + 1);
+        width = (packed & 0x3fff) + 1;
+        height = ((packed >>> 14) & 0x3fff) + 1;
+      }
+      if (width > 0 && height > 0) break;
+      offset = dataOffset + chunkSize + (chunkSize & 1);
+    }
+  }
+
+  if (!detectedMime) return invalid(400, "Le contenu de l’image est invalide ou son format ne peut pas être reconnu.");
+  if (detectedMime !== mimeType) return invalid(400, "Le type MIME annoncé ne correspond pas au contenu réel de l’image.");
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
+    return invalid(400, "Les dimensions de l’image ne peuvent pas être lues dans son en-tête.");
+  }
+  if (width > VECTORIZE_IMAGE_MAX_SIDE || height > VECTORIZE_IMAGE_MAX_SIDE
+    || width * height > VECTORIZE_IMAGE_MAX_PIXELS) {
+    return invalid(413, `Image trop grande (${width} × ${height} px). ${VECTORIZE_IMAGE_LIMIT_MESSAGE}`);
+  }
+  return { ok: true, width, height, bytes: bytes.length, mimeType };
+}
+// --- Fin du contrat d'entrée image Vectorize
 
 function resolveFfmpegCommand() {
   const configured = process.env.FFMPEG_BIN;
@@ -4072,8 +4158,18 @@ const server = createServer(async (request, response) => {
       const projectId = String(payload.projectId || "").trim();
       const mediaId = String(payload.mediaId || "").trim();
       if (!ownerUserId || !projectId || !mediaId) throw new HttpError("Projet, utilisateur et ressource CapCut requis.", 400);
-      const { image, bytes, mimeType } = await readCapcutDraftImage(decodeURIComponent(vectorizeSourceCapcutMatch[1]), mediaId);
-      if (image.width && image.width > 8000) throw new HttpError("Image du brouillon trop grande (8000 px de large maximum).", 413);
+      let sourceImage;
+      try {
+        sourceImage = await readCapcutDraftImage(decodeURIComponent(vectorizeSourceCapcutMatch[1]), mediaId);
+      } catch (error) {
+        if (error?.code === "VECTORIZE_IMAGE_TOO_LARGE") {
+          throw new HttpError(`L’image dépasse la taille maximale de 10 Mio. ${VECTORIZE_IMAGE_LIMIT_MESSAGE}`, 413);
+        }
+        throw error;
+      }
+      const { image, bytes, mimeType } = sourceImage;
+      const imageInspection = inspectVectorizeImageBytes(bytes, mimeType);
+      if (!imageInspection.ok) throw new HttpError(imageInspection.error, imageInspection.status);
       const source = await createVectorizeSource({
         projectId,
         ownerId: ownerUserId,

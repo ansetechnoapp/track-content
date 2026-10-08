@@ -1,4 +1,5 @@
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const productionDocumentHistory = sqliteTable("production_document_history", {
   ownerUserId: text("owner_user_id").notNull(),
@@ -111,6 +112,7 @@ export const changeEvents = sqliteTable("change_events", {
 export const researchQueries = sqliteTable("research_queries", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   ownerUserId: text("owner_user_id").notNull(),
+  platform: text("platform").notNull().default("youtube"),
   kind: text("kind").notNull(),
   query: text("query").notNull(),
   region: text("region"),
@@ -132,6 +134,9 @@ export const contentIdeas = sqliteTable("content_ideas", {
   updatedAt: text("updated_at").notNull(),
 }, (table) => ({
   ownerUpdated: index("idx_content_ideas_owner_updated").on(table.ownerUserId, table.updatedAt),
+  ownerTree: uniqueIndex("idx_content_ideas_owner_tree")
+    .on(table.ownerUserId, sql`json_extract(${table.ideaJson}, '$.tree.ideaId')`)
+    .where(sql`json_extract(${table.ideaJson}, '$.tree.ideaId') IS NOT NULL`),
 }));
 
 export const videoAnalysisReports = sqliteTable("video_analysis_reports", {
@@ -194,6 +199,19 @@ export const contentProductionProjects = sqliteTable("content_production_project
 }, (table) => ({
   ownerProject: uniqueIndex("idx_content_production_projects_owner_project").on(table.ownerUserId, table.projectId),
   ownerUpdated: index("idx_content_production_projects_owner_updated").on(table.ownerUserId, table.updatedAt),
+  uniqueOrigin: uniqueIndex("idx_production_origin")
+    .on(
+      table.ownerUserId,
+      sql`json_extract(${table.projectJson}, '$.origin.ideaId')`,
+      sql`json_extract(${table.projectJson}, '$.origin.variantId')`,
+    )
+    .where(sql`json_extract(${table.projectJson}, '$.origin.ideaId') IS NOT NULL`),
+  uniqueCapCutDraft: uniqueIndex("idx_content_production_capcut_draft_owner")
+    .on(table.ownerUserId, sql`json_extract(${table.projectJson}, '$.capcutDrafts[0].draftId')`)
+    .where(sql`json_extract(${table.projectJson}, '$.capcutDrafts[0].draftId') IS NOT NULL AND json_extract(${table.projectJson}, '$.capcutDrafts[0].draftId') != ''`),
+  uniqueAudacityPath: uniqueIndex("idx_content_production_audacity_path_owner")
+    .on(table.ownerUserId, sql`json_extract(${table.projectJson}, '$.audacityLink.projectPath')`)
+    .where(sql`json_extract(${table.projectJson}, '$.audacityLink.projectPath') IS NOT NULL AND json_extract(${table.projectJson}, '$.audacityLink.projectPath') != ''`),
 }));
 
 // Projection v4 par média : filtres rapides par origine, détail, traitement
@@ -216,7 +234,7 @@ export const contentMediaProjection = sqliteTable("content_media_projection", {
   addedAt: text("added_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 }, (table) => ({
-  identity: uniqueIndex("idx_content_media_projection_identity").on(table.ownerUserId, table.projectId, table.mediaId),
+  identity: primaryKey({ columns: [table.ownerUserId, table.projectId, table.mediaId] }),
   ownerSummary: index("idx_content_media_projection_owner_summary").on(table.ownerUserId, table.originSummary, table.classification),
   ownerProject: index("idx_content_media_projection_owner_project").on(table.ownerUserId, table.projectId),
 }));

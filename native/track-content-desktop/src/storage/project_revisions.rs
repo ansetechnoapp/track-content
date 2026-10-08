@@ -6,18 +6,32 @@ impl Database {
     /// Read the active immutable project revision, which remains the authority
     /// for native project metadata and its media catalogue.
     pub fn load_project_revision(&self, project_id: &str) -> Result<(i64, Value), String> {
-        let (revision, raw): (i64, String) = self
+        let current: Option<(i64, Option<i64>, Option<String>)> = self
             .connection
             .query_row(
-                "SELECT p.current_revision,r.content_json FROM projects p
-             JOIN project_revisions r ON r.project_id=p.project_id AND r.revision=p.current_revision
+                "SELECT p.current_revision,r.revision,r.content_json FROM projects p
+             LEFT JOIN project_revisions r ON r.project_id=p.project_id AND r.revision=p.current_revision
              WHERE p.project_id=?1 AND p.archived_at_ms IS NULL",
                 [project_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
-            .map_err(|error| format!("Impossible de lire la révision active du projet : {error}"))?
-            .ok_or_else(|| format!("Le projet {project_id} n’a pas de révision active lisible."))?;
+            .map_err(|error| format!("Impossible de lire la révision active du projet : {error}"))?;
+        let Some((revision, stored_revision, raw)) = current else {
+            return Err(format!(
+                "Le projet {project_id} n’a pas de révision active lisible."
+            ));
+        };
+        if stored_revision.is_none() {
+            return Err(format!(
+                "La révision courante {revision} du projet {project_id} est absente."
+            ));
+        }
+        let Some(raw) = raw else {
+            return Err(format!(
+                "Le contenu de la révision {revision} du projet {project_id} est absent."
+            ));
+        };
         let content = serde_json::from_str(&raw).map_err(|error| {
             format!(
                 "Le contenu de la révision {revision} du projet {project_id} est invalide : {error}"
@@ -172,5 +186,63 @@ impl Database {
             .commit()
             .map_err(|error| format!("Impossible de valider la nouvelle révision : {error}"))?;
         Ok(next_revision)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Database;
+    use std::fs;
+
+    #[test]
+    fn active_project_with_missing_current_revision_is_distinct_from_absent_or_archived() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-project-revision-load-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let database = Database::open_at(&root).unwrap();
+        database
+            .connection
+            .execute(
+                "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms,archived_at_ms)
+                 VALUES('active-missing','Projet actif',2,'native',1,1,NULL),
+                       ('archived-missing','Projet archivé',2,'native',1,1,2)",
+                [],
+            )
+            .unwrap();
+        database
+            .connection
+            .execute(
+                "INSERT INTO project_revisions(project_id,revision,title,content_json,source,created_at_ms)
+                 VALUES('active-missing',1,'Projet actif','{}','native',1)",
+                [],
+            )
+            .unwrap();
+
+        let absent_error = database
+            .load_project_revision("unknown-project")
+            .unwrap_err();
+        let archived_error = database
+            .load_project_revision("archived-missing")
+            .unwrap_err();
+        let active_error = database
+            .load_project_revision("active-missing")
+            .unwrap_err();
+
+        assert_eq!(
+            absent_error,
+            "Le projet unknown-project n’a pas de révision active lisible."
+        );
+        assert_eq!(
+            archived_error,
+            "Le projet archived-missing n’a pas de révision active lisible."
+        );
+        assert_eq!(
+            active_error,
+            "La révision courante 2 du projet active-missing est absente."
+        );
+
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
     }
 }

@@ -524,7 +524,7 @@ impl TrackContentApp {
     fn render_voice_review_center(&mut self, ui: &mut egui::Ui) {
         self.poll_voice_review_center(ui.ctx());
         let mut refresh = false;
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("À écouter et valider");
                 if ui.small_button("Actualiser").clicked() {
@@ -581,7 +581,7 @@ impl TrackContentApp {
         }
         for choice in pending {
             ui.add_space(6.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 let kind = if choice.action == "voice-narration" {
                     "Narration complète"
                 } else {
@@ -1006,7 +1006,7 @@ impl TrackContentApp {
         }
         let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.voice.tts_error = Some(
-                "LOCALAPPDATA est absent; la demande Desktop ne peut pas être créée.".to_owned(),
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); la demande Desktop ne peut pas être créée.".to_owned(),
             );
             return;
         };
@@ -1307,7 +1307,7 @@ impl TrackContentApp {
             }
         }
         let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
-            self.voice.tts_error = Some("LOCALAPPDATA est absent; la demande de synchronisation Desktop ne peut pas être créée.".to_owned());
+            self.voice.tts_error = Some("Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); la demande de synchronisation Desktop ne peut pas être créée.".to_owned());
             return;
         };
         let operation_id = format!("voice-sync-{}", uuid::Uuid::new_v4().simple());
@@ -1447,7 +1447,7 @@ impl TrackContentApp {
                     .and_then(Value::as_str)
                     .is_some_and(|status| matches!(status, "queued" | "running"))
         });
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Nettoyer un enregistrement importé").strong());
             ui.small("Choisis une prise locale. La source reste intacte; Desktop propose un nouveau WAV et un rapport JSON sans remplacer de fichier existant.");
             ui.horizontal_wrapped(|ui| {
@@ -1566,7 +1566,7 @@ impl TrackContentApp {
             .get("status")
             .and_then(Value::as_str)
             .unwrap_or("inconnu");
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Résultats du nettoyage importé").strong());
             ui.small(format!(
                 "Exécution {} · {}",
@@ -1628,7 +1628,7 @@ impl TrackContentApp {
         self.ensure_voice_tts_loaded();
         ui.heading("Voix · Nettoyage et narration");
         ui.label("Nettoie une prise locale sans TTS, ou prépare une narration Edge TTS après son audition confirmée.");
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Contexte Desktop").strong());
             ui.label(format!(
                 "projectId : {}",
@@ -1896,7 +1896,7 @@ impl TrackContentApp {
             }
         });
         if let Some(preflight) = &self.voice.tts_preflight {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Précontrôle Edge TTS prêt").strong());
                 ui.label(format!(
                     "Moteur {} · voix {} · {}",
@@ -1976,7 +1976,7 @@ impl TrackContentApp {
                 })
                 .cloned();
             let signature = voice_tts_signature(&self.shell.project_id, &audition);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Audition à écouter avant la narration complète").strong());
                 ui.label(format!("{} · {} s · {} repères mot à mot", audition.get("voiceLabel").and_then(Value::as_str).unwrap_or("Edge TTS"), audition.get("durationSeconds").and_then(Value::as_f64).unwrap_or(0.0), audition.pointer("/wordTimingAudit/cueCount").and_then(Value::as_u64).unwrap_or(0)));
                 if let Some(audio) = &audio {
@@ -1999,7 +1999,7 @@ impl TrackContentApp {
             });
         }
         let audition_candidates = self.voice_audition_candidates();
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Historique et comparaison simultanée").strong());
             ui.small("Sélectionne de deux à quatre auditions Edge TTS déjà enregistrées dans ce projet. Le comparatif reprend leurs fichiers vérifiés et ne lance aucune nouvelle synthèse.");
             if audition_candidates.is_empty() {
@@ -2081,7 +2081,7 @@ impl TrackContentApp {
         });
         if let Some(result) = &self.voice.tts_result {
             let mut serialized = serde_json::to_string_pretty(result).unwrap_or_default();
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Dernière narration enregistrée").strong());
                 ui.label(format!(
                     "{} · {} s · {} repères mot à mot",
@@ -2158,7 +2158,7 @@ impl TrackContentApp {
             });
             let mut prepare_sync = false;
             let mut offset_changed = false;
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Synchroniser dans le brouillon CapCut lié").strong());
                 if let Some(project) = project {
                     ui.label(format!("{} · projectId {} · draftId {} · révision {}", project.title, project.project_id,

@@ -1151,6 +1151,7 @@ pub struct ImportedMedia {
     pub size_bytes: u64,
     pub name: String,
     pub newly_created: bool,
+    pub cleanup_warning: Option<String>,
 }
 
 /// Copy a selected comparison input into project-scoped Desktop storage without
@@ -1225,6 +1226,7 @@ pub fn import_media_to_desktop(
         })
         .collect();
     let temporary = target_dir.join(format!(".import-{}.part", uuid::Uuid::new_v4().simple()));
+    let mut temporary_created = false;
     let copy_result = (|| -> Result<(String, u64), String> {
         let mut input = std::fs::File::open(&source)
             .map_err(|error| format!("Impossible d’ouvrir le média source : {error}"))?;
@@ -1233,6 +1235,7 @@ pub fn import_media_to_desktop(
             .create_new(true)
             .open(&temporary)
             .map_err(|error| format!("Impossible de créer la copie Desktop : {error}"))?;
+        temporary_created = true;
         let mut hasher = sha2::Sha256::new();
         let mut copied = 0u64;
         let mut buffer = vec![0u8; 1024 * 1024];
@@ -1281,39 +1284,54 @@ pub fn import_media_to_desktop(
     let (sha256, size_bytes) = match copy_result {
         Ok(result) => result,
         Err(error) => {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error);
+            if !temporary_created {
+                return Err(error);
+            }
+            return Err(preserve_primary_with_temporary_cleanup(
+                &error,
+                &temporary,
+                |path| std::fs::remove_file(path),
+            ));
         }
     };
     let file_name = format!("{}-{}", &sha256[..16], safe_name);
     let target = target_dir.join(&file_name);
+    let mut cleanup_warning = None;
     let newly_created = if target.exists() {
         if let Err(error) = verify_imported_media(&target, &sha256, size_bytes) {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error);
+            return Err(preserve_primary_with_temporary_cleanup(
+                &error,
+                &temporary,
+                |path| std::fs::remove_file(path),
+            ));
         }
-        std::fs::remove_file(&temporary)
-            .map_err(|error| format!("Nettoyage de l’import temporaire échoué : {error}"))?;
+        cleanup_warning =
+            remove_duplicate_import_temporary(&temporary, |path| std::fs::remove_file(path));
         false
     } else {
         match std::fs::rename(&temporary, &target) {
             Ok(()) => true,
             Err(error) if target.exists() => {
                 if let Err(verify) = verify_imported_media(&target, &sha256, size_bytes) {
-                    let _ = std::fs::remove_file(&temporary);
-                    return Err(format!(
-                        "Finalisation concurrente de la copie échouée ({error}); {verify}"
+                    let primary =
+                        format!("Finalisation concurrente de la copie échouée ({error}); {verify}");
+                    return Err(preserve_primary_with_temporary_cleanup(
+                        &primary,
+                        &temporary,
+                        |path| std::fs::remove_file(path),
                     ));
                 }
-                std::fs::remove_file(&temporary).map_err(|cleanup| {
-                    format!("Copie concurrente vérifiée; nettoyage temporaire échoué : {cleanup}")
-                })?;
+                cleanup_warning = remove_duplicate_import_temporary(&temporary, |path| {
+                    std::fs::remove_file(path)
+                });
                 false
             }
             Err(error) => {
-                let _ = std::fs::remove_file(&temporary);
-                return Err(format!(
-                    "Finalisation de la copie Desktop échouée : {error}"
+                let primary = format!("Finalisation de la copie Desktop échouée : {error}");
+                return Err(preserve_primary_with_temporary_cleanup(
+                    &primary,
+                    &temporary,
+                    |path| std::fs::remove_file(path),
                 ));
             }
         }
@@ -1330,7 +1348,37 @@ pub fn import_media_to_desktop(
         size_bytes,
         name: original_name,
         newly_created,
+        cleanup_warning,
     })
+}
+
+fn remove_duplicate_import_temporary(
+    temporary: &Path,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Option<String> {
+    match remove(temporary) {
+        Ok(()) => None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => Some(format!(
+            "Un média Desktop identique est déjà vérifié, mais l’import temporaire {} n’a pas pu être supprimé : {error}",
+            temporary.display()
+        )),
+    }
+}
+
+fn preserve_primary_with_temporary_cleanup(
+    primary: &str,
+    temporary: &Path,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> String {
+    match remove(temporary) {
+        Ok(()) => primary.to_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => primary.to_owned(),
+        Err(error) => format!(
+            "{primary}; nettoyage du fichier temporaire {} impossible : {error}",
+            temporary.display()
+        ),
+    }
 }
 
 pub fn remove_imported_media_if_created(
@@ -1508,7 +1556,7 @@ pub fn save_outputs(
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être enregistrés."
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les résultats Desktop ne peuvent pas être enregistrés."
                 .to_owned()
         })?;
     let mut database = Database::open()?;
@@ -1627,6 +1675,55 @@ fn save_outputs_with_database(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_duplicate_import_cleanup_is_returned_as_a_warning() {
+        let temporary = Path::new(".import-identical.part");
+        let warning = remove_duplicate_import_temporary(temporary, |path| {
+            assert_eq!(path, temporary);
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "cleanup denied",
+            ))
+        })
+        .expect("failed duplicate cleanup must remain visible");
+
+        assert!(warning.contains("média Desktop identique est déjà vérifié"));
+        assert!(warning.contains(".import-identical.part"));
+        assert!(warning.contains("cleanup denied"));
+    }
+
+    #[test]
+    fn missing_duplicate_import_temp_has_no_warning() {
+        let warning = remove_duplicate_import_temporary(Path::new(".gone.part"), |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "already gone",
+            ))
+        });
+
+        assert_eq!(warning, None);
+    }
+
+    #[test]
+    fn import_error_keeps_primary_and_temporary_cleanup_cause() {
+        let temporary = Path::new(".import-test.part");
+        let mut cleanup_attempted = false;
+        let error =
+            preserve_primary_with_temporary_cleanup("source read failed", temporary, |path| {
+                cleanup_attempted = true;
+                assert_eq!(path, temporary);
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "cleanup denied",
+                ))
+            });
+
+        assert!(cleanup_attempted);
+        assert!(error.contains("source read failed"));
+        assert!(error.contains(".import-test.part"));
+        assert!(error.contains("cleanup denied"));
+    }
 
     #[cfg(windows)]
     #[test]

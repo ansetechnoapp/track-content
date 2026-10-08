@@ -99,7 +99,7 @@ impl TrackContentApp {
         };
         let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.capcut.audit_error = Some(
-                "LOCALAPPDATA est absent; le rapport CapCut ne peut pas être conservé.".to_owned(),
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le rapport CapCut ne peut pas être conservé.".to_owned(),
             );
             return;
         };
@@ -535,7 +535,7 @@ impl TrackContentApp {
         let root = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| {
-                "LOCALAPPDATA est absent; l’aperçu ne peut pas être vérifié.".to_owned()
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); l’aperçu ne peut pas être vérifié.".to_owned()
             })?
             .join("TrackContent/Desktop")
             .canonicalize()
@@ -845,7 +845,7 @@ impl TrackContentApp {
             if self.capcut.templates.is_empty() { ui.small("Aucun template personnalisé enregistré sur cet ordinateur."); }
             let templates = self.capcut.templates.clone();
             for template in templates {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(&template.name);
                         ui.label(format!("{} étape(s)", template.steps.len()));
@@ -1088,19 +1088,49 @@ impl TrackContentApp {
         });
         ui.heading("Transitions CapCut");
         ui.label("Audite les raccords et les transitions du brouillon CapCut lié avant de choisir une action de montage.");
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Projet et brouillon liés").strong());
-            ui.label(format!("projectId : {}", if self.shell.project_id.is_empty() { "aucun" } else { self.shell.project_id.as_str() }));
-            ui.label(format!("draftId : {}", if self.shell.draft_id.is_empty() { "aucune liaison" } else { self.shell.draft_id.as_str() }));
+            ui.label(format!(
+                "projectId : {}",
+                if self.shell.project_id.is_empty() {
+                    "aucun"
+                } else {
+                    self.shell.project_id.as_str()
+                }
+            ));
+            ui.label(format!(
+                "draftId : {}",
+                if self.shell.draft_id.is_empty() {
+                    "aucune liaison"
+                } else {
+                    self.shell.draft_id.as_str()
+                }
+            ));
             if let Some(project) = &active {
-                ui.small(format!("Titre Studio : {} · titre CapCut : {}", project.title, project.capcut_title.as_deref().unwrap_or("non lié")));
+                ui.small(format!(
+                    "Titre Studio : {} · titre CapCut : {}",
+                    project.title,
+                    project.capcut_title.as_deref().unwrap_or("non lié")
+                ));
             }
             if !link_ready {
                 ui.colored_label(crate::ui_theme::warning(ui), "L’audit exige un draftId lié et des titres Studio/CapCut strictement identiques.");
             }
             ui.horizontal(|ui| {
-                if ui.button("Changer de projet actif…").clicked() { self.shell.screen = Screen::Projects; }
-                if ui.add_enabled(link_ready && !self.capcut.audit_loading, egui::Button::new(if self.capcut.audit_loading { "Audit en cours…" } else { "Auditer le brouillon lié" })).clicked() {
+                if ui.button("Changer de projet actif…").clicked() {
+                    self.shell.screen = Screen::Projects;
+                }
+                if ui
+                    .add_enabled(
+                        link_ready && !self.capcut.audit_loading,
+                        egui::Button::new(if self.capcut.audit_loading {
+                            "Audit en cours…"
+                        } else {
+                            "Auditer le brouillon lié"
+                        }),
+                    )
+                    .clicked()
+                {
                     self.request_capcut_audit();
                 }
             });
@@ -1591,9 +1621,11 @@ impl TrackContentApp {
             }
         }
 
-        self.capcut_templates_workspace(ui);
-
-        ui.separator();
+        ui.columns(2, |columns| {
+            crate::ui_theme::workspace_panel(&mut columns[0], |ui| {
+                self.capcut_templates_workspace(ui);
+            });
+            crate::ui_theme::workspace_panel(&mut columns[1], |ui| {
         ui.heading("Historique CapCut du projet");
         ui.horizontal(|ui| {
             ui.label("Rechercher");
@@ -1708,5 +1740,7 @@ impl TrackContentApp {
                         });
                 }
             });
+            });
+        });
     }
 }

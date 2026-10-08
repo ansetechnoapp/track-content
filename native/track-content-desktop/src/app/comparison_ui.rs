@@ -4,10 +4,10 @@
 //! this module owns the Comparison-specific workflow layered on those shared facilities.
 
 use super::{
-    Arc, ArtifactAction, ArtifactRecord, AtomicBool, ComparisonImportMessage,
+    comparison_pick_file, egui, json, local_desktop_artifact_path, mpsc, project_tool_artifacts,
+    worker, Arc, ArtifactAction, ArtifactRecord, AtomicBool, ComparisonImportMessage,
     ComparisonProbeMessage, ComparisonProbeTarget, Database, OperationRecord, Ordering, PathBuf,
-    Screen, SystemTime, TrackContentApp, TryRecvError, UNIX_EPOCH, Value, comparison_pick_file,
-    egui, json, local_desktop_artifact_path, mpsc, project_tool_artifacts, worker,
+    Screen, SystemTime, TrackContentApp, TryRecvError, Value, UNIX_EPOCH,
 };
 
 #[derive(Debug)]
@@ -245,7 +245,7 @@ fn comparison_source_editor(
 ) -> (bool, bool) {
     let mut changed = false;
     let mut duration_changed = false;
-    ui.group(|ui| {
+    crate::ui_theme::workspace_panel(ui, |ui| {
         ui.heading(format!("Source {role}"));
         changed |= comparison_text_row(ui, "Libellé", &mut source.label);
         changed |= comparison_text_row(ui, "Chemin local", &mut source.local_path);
@@ -350,7 +350,7 @@ fn comparison_price_editor(
     price: &mut crate::comparison::Price,
 ) -> bool {
     let mut changed = false;
-    ui.group(|ui| {
+    crate::ui_theme::workspace_panel(ui, |ui| {
         ui.heading(format!("Donnée comparative {role}"));
         ui.horizontal_wrapped(|ui| {
             ui.label("Minimum");
@@ -419,7 +419,7 @@ fn comparison_audio_editor(
     notes: &mut String,
 ) -> bool {
     let mut changed = false;
-    ui.group(|ui| {
+    crate::ui_theme::workspace_panel(ui, |ui| {
         ui.horizontal(|ui| {
             ui.heading(label);
             changed |= ui.checkbox(enabled, "Actif").changed();
@@ -1211,6 +1211,7 @@ impl TrackContentApp {
             Ok((media, probe)) => json!({
                 "storageRef":media.storage_ref, "path":media.path, "sha256":media.sha256,
                 "fileSizeBytes":media.size_bytes, "mediaProbe":probe,
+                "cleanupWarning":media.cleanup_warning,
             }),
             Err(error) => json!({"ready":false,"error":error.to_string()}),
         };
@@ -1334,6 +1335,7 @@ impl TrackContentApp {
                         let details = serde_json::to_value(&probe).unwrap_or(Value::Null);
                         let media_name_for_notice = media.name.clone();
                         let media_hash_for_notice = media.sha256.clone();
+                        let cleanup_warning_for_notice = media.cleanup_warning.clone();
                         match target {
                             ComparisonProbeTarget::SourceA => {
                                 self.workspaces.comparison.draft.source_a.local_path =
@@ -1403,13 +1405,18 @@ impl TrackContentApp {
                         self.workspaces.comparison.dirty = true;
                         self.workspaces.comparison.preview = None;
                         self.workspaces.comparison.error = history_error.map(|error| format!("Média importé et attaché, mais l’opération n’a pas pu être inscrite dans l’historique : {error}"));
-                        self.workspaces.comparison.notice = Some(format!(
+                        let notice = format!(
                             "{} importé dans Desktop : {} · SHA-256 {} · {:.2} Mio. Enregistre la fiche pour valider la nouvelle révision.",
                             target.label(),
                             media_name_for_notice,
                             &media_hash_for_notice[..12],
                             media.size_bytes as f64 / 1_048_576.0
-                        ));
+                        );
+                        self.workspaces.comparison.notice =
+                            Some(match cleanup_warning_for_notice {
+                                Some(warning) => format!("{notice} Avertissement : {warning}"),
+                                None => notice,
+                            });
                     }
                     Err(error) => {
                         let status = if error.is_cancelled() {
@@ -1848,19 +1855,56 @@ impl TrackContentApp {
         self.invalidate_stale_comparison_audio_preview();
         ui.heading("Comparaison vidéo A + vidéo B");
         ui.label("Prépare la timeline comparative. Le précontrôle et l’ajout CapCut sont des actions séparées : seules les sources déjà présentes dans le brouillon lié peuvent être réutilisées, sans importer de nouveaux médias vidéo.");
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Contexte projet").strong());
-            ui.label(format!("projectId : {} · révision comparaison : {}", if self.workspaces.comparison.loaded_project_id.is_empty() { "aucun" } else { &self.workspaces.comparison.loaded_project_id }, self.workspaces.comparison.loaded_revision));
-            let loaded = self.project_catalog.projects.iter().find(|project| project.project_id == self.workspaces.comparison.loaded_project_id);
+            ui.label(format!(
+                "projectId : {} · révision comparaison : {}",
+                if self.workspaces.comparison.loaded_project_id.is_empty() {
+                    "aucun"
+                } else {
+                    &self.workspaces.comparison.loaded_project_id
+                },
+                self.workspaces.comparison.loaded_revision
+            ));
+            let loaded =
+                self.project_catalog.projects.iter().find(|project| {
+                    project.project_id == self.workspaces.comparison.loaded_project_id
+                });
             if let Some(project) = loaded {
-                ui.label(format!("{} · draftId CapCut lié : {}", project.title, project.draft_id.as_deref().unwrap_or("aucune liaison")));
+                ui.label(format!(
+                    "{} · draftId CapCut lié : {}",
+                    project.title,
+                    project.draft_id.as_deref().unwrap_or("aucune liaison")
+                ));
             }
-            if self.workspaces.comparison.loaded_project_id != self.shell.project_id && !self.workspaces.comparison.loaded_project_id.is_empty() {
+            if self.workspaces.comparison.loaded_project_id != self.shell.project_id
+                && !self.workspaces.comparison.loaded_project_id.is_empty()
+            {
                 ui.colored_label(crate::ui_theme::warning(ui), "Le projet actif a changé. Enregistre l’ancien brouillon ou recharge explicitement le projet actif.");
             }
-            if ui.button("Changer de projet actif…").clicked() { self.shell.screen = Screen::Projects; }
+            if ui.button("Changer de projet actif…").clicked() {
+                self.shell.screen = Screen::Projects;
+            }
         });
         if self.workspaces.comparison.loaded_project_id.is_empty() {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("CONTEXTE REQUIS")
+                            .small()
+                            .strong()
+                            .color(crate::ui_theme::accent(ui)),
+                    );
+                    ui.separator();
+                    ui.heading("Aucune comparaison à afficher");
+                });
+                ui.label(
+                    "Le brouillon de comparaison appartient à un projet Desktop. Sélectionne un projet pour consulter ou reprendre ses sources et sa timeline.",
+                );
+                if ui.button("Choisir un projet Desktop").clicked() {
+                    self.shell.screen = Screen::Projects;
+                }
+            });
             return;
         }
 
@@ -2070,7 +2114,7 @@ impl TrackContentApp {
         ui.small("Choisis une vidéo du registre média du projet ou depuis Windows. L’import crée une copie dans Desktop et ne l’ajoute pas à CapCut; le précontrôle exige ensuite le même fichier, avec son SHA-256, déjà présent dans le brouillon CapCut lié.");
         let mut selected_registry_source_a = None;
         let mut selected_registry_source_b = None;
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Registre média du projet actif").strong());
             if comparison_registry_ready {
                 ui.add(
@@ -2078,8 +2122,15 @@ impl TrackContentApp {
                         .hint_text("Rechercher une vidéo par nom, identifiant ou chemin")
                         .desired_width(f32::INFINITY),
                 );
-                let query = self.workspaces.comparison_tasks.media_search.trim().to_lowercase();
-                let mut matches = self.media.records
+                let query = self
+                    .workspaces
+                    .comparison_tasks
+                    .media_search
+                    .trim()
+                    .to_lowercase();
+                let mut matches = self
+                    .media
+                    .records
                     .iter()
                     .filter(|media| media.kind == "video")
                     .filter(|media| {
@@ -2100,42 +2151,72 @@ impl TrackContentApp {
                 });
                 ui.horizontal_wrapped(|ui| {
                     egui::ComboBox::from_id_salt("comparison-registry-source-a")
-                        .selected_text(if self.workspaces.comparison.draft.source_a.source_id.starts_with("comparison-source-") {
-                            "Choisir la source A du registre…"
-                        } else {
-                            &self.workspaces.comparison.draft.source_a.label
-                        })
+                        .selected_text(
+                            if self
+                                .workspaces
+                                .comparison
+                                .draft
+                                .source_a
+                                .source_id
+                                .starts_with("comparison-source-")
+                            {
+                                "Choisir la source A du registre…"
+                            } else {
+                                &self.workspaces.comparison.draft.source_a.label
+                            },
+                        )
                         .show_ui(ui, |ui| {
-                            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                                for media in &matches {
-                                    let label = format!("{} · {}", media.label, media.media_id);
-                                    if ui.selectable_label(
-                                        self.workspaces.comparison.draft.source_a.source_id == media.media_id,
-                                        label,
-                                    ).clicked() {
-                                        selected_registry_source_a = Some(media.clone());
+                            egui::ScrollArea::vertical()
+                                .max_height(220.0)
+                                .show(ui, |ui| {
+                                    for media in &matches {
+                                        let label = format!("{} · {}", media.label, media.media_id);
+                                        if ui
+                                            .selectable_label(
+                                                self.workspaces.comparison.draft.source_a.source_id
+                                                    == media.media_id,
+                                                label,
+                                            )
+                                            .clicked()
+                                        {
+                                            selected_registry_source_a = Some(media.clone());
+                                        }
                                     }
-                                }
-                            });
+                                });
                         });
                     egui::ComboBox::from_id_salt("comparison-registry-source-b")
-                        .selected_text(if self.workspaces.comparison.draft.source_b.source_id.starts_with("comparison-source-") {
-                            "Choisir la source B du registre…"
-                        } else {
-                            &self.workspaces.comparison.draft.source_b.label
-                        })
+                        .selected_text(
+                            if self
+                                .workspaces
+                                .comparison
+                                .draft
+                                .source_b
+                                .source_id
+                                .starts_with("comparison-source-")
+                            {
+                                "Choisir la source B du registre…"
+                            } else {
+                                &self.workspaces.comparison.draft.source_b.label
+                            },
+                        )
                         .show_ui(ui, |ui| {
-                            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                                for media in &matches {
-                                    let label = format!("{} · {}", media.label, media.media_id);
-                                    if ui.selectable_label(
-                                        self.workspaces.comparison.draft.source_b.source_id == media.media_id,
-                                        label,
-                                    ).clicked() {
-                                        selected_registry_source_b = Some(media.clone());
+                            egui::ScrollArea::vertical()
+                                .max_height(220.0)
+                                .show(ui, |ui| {
+                                    for media in &matches {
+                                        let label = format!("{} · {}", media.label, media.media_id);
+                                        if ui
+                                            .selectable_label(
+                                                self.workspaces.comparison.draft.source_b.source_id
+                                                    == media.media_id,
+                                                label,
+                                            )
+                                            .clicked()
+                                        {
+                                            selected_registry_source_b = Some(media.clone());
+                                        }
                                     }
-                                }
-                            });
+                                });
                         });
                 });
                 if matches.is_empty() {
@@ -2149,9 +2230,18 @@ impl TrackContentApp {
             } else {
                 ui.colored_label(
                     crate::ui_theme::warning(ui),
-                    self.media.error.as_deref().unwrap_or("Le registre média du projet n’est pas disponible."),
+                    self.media
+                        .error
+                        .as_deref()
+                        .unwrap_or("Le registre média du projet n’est pas disponible."),
                 );
-                if ui.add_enabled(active_matches, egui::Button::new("Recharger le registre média")).clicked() {
+                if ui
+                    .add_enabled(
+                        active_matches,
+                        egui::Button::new("Recharger le registre média"),
+                    )
+                    .clicked()
+                {
                     self.ensure_media_catalog_loaded();
                 }
             }
@@ -2171,8 +2261,17 @@ impl TrackContentApp {
             changed = true;
         }
         let source_a_path_before = self.workspaces.comparison.draft.source_a.local_path.clone();
-        let (source_a_changed, duration_a_changed) =
-            comparison_source_editor(ui, "A", &mut self.workspaces.comparison.draft.source_a);
+        let mut source_a_result = (false, false);
+        let mut source_b_result = (false, false);
+        {
+            let source_a = &mut self.workspaces.comparison.draft.source_a;
+            let source_b = &mut self.workspaces.comparison.draft.source_b;
+            ui.columns(2, |columns| {
+                source_a_result = comparison_source_editor(&mut columns[0], "A", source_a);
+                source_b_result = comparison_source_editor(&mut columns[1], "B", source_b);
+            });
+        }
+        let (source_a_changed, duration_a_changed) = source_a_result;
         if source_a_path_before != self.workspaces.comparison.draft.source_a.local_path {
             self.workspaces.comparison.draft.source_a.source_id =
                 format!("comparison-source-a-{}", uuid::Uuid::new_v4().simple());
@@ -2204,8 +2303,7 @@ impl TrackContentApp {
                 .remove("mediaRegistryId");
         }
         let source_b_path_before = self.workspaces.comparison.draft.source_b.local_path.clone();
-        let (source_b_changed, duration_b_changed) =
-            comparison_source_editor(ui, "B", &mut self.workspaces.comparison.draft.source_b);
+        let (source_b_changed, duration_b_changed) = source_b_result;
         if source_b_path_before != self.workspaces.comparison.draft.source_b.local_path {
             self.workspaces.comparison.draft.source_b.source_id =
                 format!("comparison-source-b-{}", uuid::Uuid::new_v4().simple());
@@ -2372,28 +2470,52 @@ impl TrackContentApp {
         }
         self.invalidate_stale_comparison_preview();
         let mut preview_target = None;
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Aperçu des vidéos importées").strong());
             ui.small("L’aperçu intégré vérifie à nouveau le SHA-256 et n’ouvre que les copies gérées dans Track Content Desktop. Importe d’abord le média s’il est encore référencé à son emplacement d’origine.");
             let can_preview = active_matches && !self.artifacts.jobs.busy();
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(can_preview, egui::Button::new("Prévisualiser A dans Desktop")).clicked() {
+                if ui
+                    .add_enabled(
+                        can_preview,
+                        egui::Button::new("Prévisualiser A dans Desktop"),
+                    )
+                    .clicked()
+                {
                     preview_target = Some(ComparisonProbeTarget::SourceA);
                 }
-                if ui.add_enabled(can_preview, egui::Button::new("Prévisualiser B dans Desktop")).clicked() {
+                if ui
+                    .add_enabled(
+                        can_preview,
+                        egui::Button::new("Prévisualiser B dans Desktop"),
+                    )
+                    .clicked()
+                {
                     preview_target = Some(ComparisonProbeTarget::SourceB);
                 }
-                if ui.add_enabled(can_preview, egui::Button::new("Prévisualiser l’intro dans Desktop")).clicked() {
+                if ui
+                    .add_enabled(
+                        can_preview,
+                        egui::Button::new("Prévisualiser l’intro dans Desktop"),
+                    )
+                    .clicked()
+                {
                     preview_target = Some(ComparisonProbeTarget::Intro);
                 }
-                if self.workspaces.comparison_tasks.preview_pending.is_some() && ui.button("Annuler l’aperçu").clicked() {
+                if self.workspaces.comparison_tasks.preview_pending.is_some()
+                    && ui.button("Annuler l’aperçu").clicked()
+                {
                     self.artifacts.jobs.cancel();
                     self.workspaces.comparison_tasks.preview_pending = None;
-                    self.workspaces.comparison.notice = Some("Préparation de l’aperçu annulée.".to_owned());
+                    self.workspaces.comparison.notice =
+                        Some("Préparation de l’aperçu annulée.".to_owned());
                 }
             });
             if let Some((_, target, _)) = &self.workspaces.comparison_tasks.preview_pending {
-                ui.small(format!("Vérification et décodage de la {} en arrière-plan…", target.label()));
+                ui.small(format!(
+                    "Vérification et décodage de la {} en arrière-plan…",
+                    target.label()
+                ));
             }
         });
         if let Some(target) = preview_target {
@@ -2812,39 +2934,80 @@ impl TrackContentApp {
         }
         if let Some((_, target, source, _, _, _)) = &self.workspaces.comparison_tasks.import_running
         {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("Import Desktop · {} · {}", target.label(), source.file_name().and_then(|name| name.to_str()).unwrap_or("média")));
+                    ui.label(format!(
+                        "Import Desktop · {} · {}",
+                        target.label(),
+                        source
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("média")
+                    ));
                     if ui.button("Annuler l’import").clicked() {
-                        if let Some(cancelled) = &self.workspaces.comparison_tasks.import_cancel { cancelled.store(true, Ordering::Relaxed); }
+                        if let Some(cancelled) = &self.workspaces.comparison_tasks.import_cancel {
+                            cancelled.store(true, Ordering::Relaxed);
+                        }
                     }
                 });
                 if let Some((copied, total)) = self.workspaces.comparison_tasks.import_progress {
                     if total > 0 {
                         let fraction = (copied as f32 / total as f32).clamp(0.0, 1.0);
-                        ui.add(egui::ProgressBar::new(fraction).show_percentage().text(format!("{:.2}/{:.2} Mio · copie et SHA-256",
-                            copied as f64 / 1_048_576.0, total as f64 / 1_048_576.0)));
-                    } else { ui.small("Préparation de la copie…"); }
+                        ui.add(
+                            egui::ProgressBar::new(fraction)
+                                .show_percentage()
+                                .text(format!(
+                                    "{:.2}/{:.2} Mio · copie et SHA-256",
+                                    copied as f64 / 1_048_576.0,
+                                    total as f64 / 1_048_576.0
+                                )),
+                        );
+                    } else {
+                        ui.small("Préparation de la copie…");
+                    }
                 }
                 ui.small("Après la copie, FFprobe vérifie la piste attendue. Une annulation pendant FFprobe est appliquée à sa fin, au plus tard après le contrôle borné.");
             });
         }
         if let Some((_, target, _, path, _)) = &self.workspaces.comparison_tasks.probe_running {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("Inspection de {} : FFprobe, puis empreinte complète SHA-256", target.label()));
+                    ui.label(format!(
+                        "Inspection de {} : FFprobe, puis empreinte complète SHA-256",
+                        target.label()
+                    ));
                     if ui.button("Annuler le calcul d’empreinte").clicked() {
-                        if let Some(cancelled) = &self.workspaces.comparison_tasks.probe_cancel { cancelled.store(true, Ordering::Relaxed); }
+                        if let Some(cancelled) = &self.workspaces.comparison_tasks.probe_cancel {
+                            cancelled.store(true, Ordering::Relaxed);
+                        }
                     }
                 });
                 if let Some((read, total)) = self.workspaces.comparison_tasks.probe_progress {
                     if total > 0 {
                         let fraction = (read as f32 / total as f32).clamp(0.0, 1.0);
-                        ui.add(egui::ProgressBar::new(fraction).show_percentage().text(format!("{} · {:.2}/{:.2} Mio",
-                            path.file_name().and_then(|name| name.to_str()).unwrap_or("média"), read as f64 / 1_048_576.0, total as f64 / 1_048_576.0)));
-                    } else { ui.small("Lecture du fichier en cours…"); }
+                        ui.add(
+                            egui::ProgressBar::new(fraction)
+                                .show_percentage()
+                                .text(format!(
+                                    "{} · {:.2}/{:.2} Mio",
+                                    path.file_name()
+                                        .and_then(|name| name.to_str())
+                                        .unwrap_or("média"),
+                                    read as f64 / 1_048_576.0,
+                                    total as f64 / 1_048_576.0
+                                )),
+                        );
+                    } else {
+                        ui.small("Lecture du fichier en cours…");
+                    }
                 }
-                if self.workspaces.comparison_tasks.probe_cancel.as_ref().is_some_and(|cancelled| cancelled.load(Ordering::Relaxed)) {
+                if self
+                    .workspaces
+                    .comparison_tasks
+                    .probe_cancel
+                    .as_ref()
+                    .is_some_and(|cancelled| cancelled.load(Ordering::Relaxed))
+                {
                     ui.small("Annulation demandée; FFprobe termine son contrôle borné avant l’arrêt du calcul SHA-256.");
                 }
             });
@@ -2972,7 +3135,7 @@ impl TrackContentApp {
                     .iter_mut()
                     .enumerate()
                 {
-                    ui.group(|ui| {
+                    crate::ui_theme::workspace_panel(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(&segment.id);
                             ui.label("Sortie (s)");
@@ -3163,7 +3326,7 @@ impl TrackContentApp {
             ui.label("Aucun manifeste ou plan exporté pour ce projet.");
         } else {
             for artifact in &comparison_artifacts {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     self.module_artifact_actions(ui, artifact);
                 });
             }

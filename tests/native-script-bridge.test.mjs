@@ -63,6 +63,31 @@ test("the desktop bridge rejects unknown scripts and inputs", async () => {
   assert.match(unknownInput.error, /entrée|inconnu|déclar/i);
 });
 
+test("the desktop bridge hides and rejects legacy CapCut writes without canonical identity", async () => {
+  const disabledIds = [
+    "capcut.split-apply",
+    "capcut.remove-apply",
+    "capcut.production-export",
+    "capcut.overlay-insert",
+  ];
+  const requests = [
+    { id: "catalog", command: "catalog" },
+    ...disabledIds.map((scriptId, index) => ({
+      id: `plan-${index}`,
+      command: "plan",
+      script_id: scriptId,
+      inputs: {},
+    })),
+  ];
+  const responses = await callBridge(requests);
+  const catalog = responses[0].result.scripts;
+  assert.ok(catalog.length > 20);
+  for (const [index, scriptId] of disabledIds.entries()) {
+    assert.equal(catalog.some((script) => script.id === scriptId), false);
+    assert.match(responses[index + 1].error, /projectId\/draftId|projectId et draftId/i);
+  }
+});
+
 test("the desktop bridge requires a matching one-time human approval for writes", async () => {
   const inputs = {
     inputAudio: "C:\\media\\source.wav",

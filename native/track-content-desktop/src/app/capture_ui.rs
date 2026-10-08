@@ -78,7 +78,7 @@ impl TrackContentApp {
             });
         let Some(data_root) = data_root else {
             self.capture.result_error = Some(
-                "LOCALAPPDATA est absent; le rapport Desktop ne peut pas être ouvert.".to_owned(),
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le rapport Desktop ne peut pas être ouvert.".to_owned(),
             );
             return;
         };
@@ -412,7 +412,7 @@ impl TrackContentApp {
         };
         let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.capture.caption_conversion_result_error = Some(
-                "LOCALAPPDATA est absent; le rapport Desktop ne peut pas être consulté.".to_owned(),
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le rapport Desktop ne peut pas être consulté.".to_owned(),
             );
             return;
         };
@@ -805,26 +805,34 @@ impl TrackContentApp {
                 && project.capcut_title.as_deref() == Some(project.title.as_str())
                 && project.draft_id.as_deref() == Some(self.shell.draft_id.as_str())
         });
-        ui.small(format!(
-            "projectId : {} · draftId CapCut lié : {}",
-            if self.shell.project_id.is_empty() {
-                "aucun projet"
-            } else {
-                self.shell.project_id.as_str()
-            },
-            if self.shell.draft_id.is_empty() {
-                "aucune liaison"
-            } else {
-                self.shell.draft_id.as_str()
-            }
-        ));
-        ui.horizontal(|ui| {
-            if ui.add_enabled(link_ready && !self.capture.sources_loading, egui::Button::new(if self.capture.sources_loading { "Lecture du brouillon…" } else { "Actualiser les vidéos CapCut" })).clicked() {
-                self.request_capture_sources();
-            }
-            if self.capture.sources_report.is_none() && !self.capture.sources_loading {
-                ui.small("La source est toujours résolue depuis le brouillon lié; aucun chemin de fichier n’est accepté.");
-            }
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("CONTEXTE DU PROJET").strong());
+                ui.label(format!(
+                    "projectId · {}",
+                    if self.shell.project_id.is_empty() {
+                        "aucun projet"
+                    } else {
+                        self.shell.project_id.as_str()
+                    }
+                ));
+                ui.label(format!(
+                    "draftId CapCut · {}",
+                    if self.shell.draft_id.is_empty() {
+                        "aucune liaison"
+                    } else {
+                        self.shell.draft_id.as_str()
+                    }
+                ));
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(link_ready && !self.capture.sources_loading, egui::Button::new(if self.capture.sources_loading { "Lecture du brouillon…" } else { "Actualiser les vidéos CapCut" })).clicked() {
+                    self.request_capture_sources();
+                }
+                if self.capture.sources_report.is_none() && !self.capture.sources_loading {
+                    ui.small("La source est toujours résolue depuis le brouillon lié; aucun chemin de fichier n’est accepté.");
+                }
+            });
         });
         if let Some(report) = self.capture.sources_report.clone() {
             let media = report
@@ -903,7 +911,8 @@ impl TrackContentApp {
             "mediaId".to_owned(),
             self.capture.sources_selected_media_id.clone(),
         );
-        ui.horizontal(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Sélection");
             let mut mode = self
                 .scripts
@@ -960,6 +969,7 @@ impl TrackContentApp {
                 });
         });
         ui.small("Le précontrôle valide la vidéo CapCut sélectionnée, les paramètres et la commande allowlistée. Le moteur revérifie le fichier, le décodage et FFmpeg avant l’extraction; un bail de rendu partagé est réservé pour toute la tâche.");
+        });
 
         let current_inputs = json!(self.scripts.inputs);
         let plan_matches_inputs = self
@@ -998,6 +1008,7 @@ impl TrackContentApp {
         let mut request_plan = false;
         let mut request_start = false;
         let mut request_cancel = false;
+        crate::ui_theme::workspace_panel(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
@@ -1069,7 +1080,7 @@ impl TrackContentApp {
             }
         }
         if let Some(plan) = &self.scripts.plan {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Précontrôle du registre").strong());
                 if let Some(commands) = plan.get("resolved_commands") {
                     ui.monospace(serde_json::to_string_pretty(commands).unwrap_or_default());
@@ -1084,7 +1095,7 @@ impl TrackContentApp {
         }
         if let Some(run) = &self.scripts.run {
             if run.get("scriptId").and_then(Value::as_str) == Some(SCRIPT_ID) {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.strong("Exécution");
                         ui.label(run.get("status").and_then(Value::as_str).unwrap_or("—"));
@@ -1111,6 +1122,7 @@ impl TrackContentApp {
         if let Some(notice) = &self.capture.result_notice {
             ui.colored_label(crate::ui_theme::success(ui), notice);
         }
+        });
         if let (Some(report), Some(report_path)) = (
             self.capture.report.clone(),
             self.capture.report_path.clone(),
@@ -1270,22 +1282,26 @@ impl TrackContentApp {
             ui.colored_label(crate::ui_theme::success(ui), notice);
         }
         ui.add_space(8.0);
-        ui.group(|ui| {
-            ui.label(egui::RichText::new("Contrôles vidéo disponibles").strong());
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Vérifier les outils vidéo").clicked() {
-                    self.scripts.selected_id = "video.tools-check".to_owned();
-                    self.scripts.search.clear();
-                    self.shell.screen = Screen::Module;
-                    self.shell.selected_tool_id = "scripts".to_owned();
-                }
-                if ui.button("Ouvrir le préflight vidéo").clicked() {
-                    self.scripts.selected_id = "video.preflight".to_owned();
-                    self.scripts.search.clear();
-                    self.shell.screen = Screen::Module;
-                    self.shell.selected_tool_id = "scripts".to_owned();
-                }
+        ui.columns(2, |columns| {
+            crate::ui_theme::workspace_panel(&mut columns[0], |ui| {
+                ui.label(egui::RichText::new("OUTILS LOCAUX").strong());
+                ui.heading("Contrôles vidéo disponibles");
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Vérifier les outils vidéo").clicked() {
+                        self.scripts.selected_id = "video.tools-check".to_owned();
+                        self.scripts.search.clear();
+                        self.shell.screen = Screen::Module;
+                        self.shell.selected_tool_id = "scripts".to_owned();
+                    }
+                    if ui.button("Ouvrir le préflight vidéo").clicked() {
+                        self.scripts.selected_id = "video.preflight".to_owned();
+                        self.scripts.search.clear();
+                        self.shell.screen = Screen::Module;
+                        self.shell.selected_tool_id = "scripts".to_owned();
+                    }
+                });
             });
+            self.render_module_action_shortcuts(&mut columns[1], "captures");
         });
     }
 }

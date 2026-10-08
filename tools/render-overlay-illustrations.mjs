@@ -6,8 +6,10 @@ import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ffmpegStatic from "ffmpeg-static";
 import { buildOverlayHyperFramesComponent } from "../app/domain/overlay-illustrations-hyperframes/component.ts";
 import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
+import { overlayPreviewCodecArgs, selectOverlayPreviewCodec } from "./overlay-preview-encoding.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const PROJECTS_ROOT = path.join(ROOT, "project");
@@ -24,6 +26,26 @@ function argValue(args, name, fallback = "") {
 function hasFlag(args, name) { return args.includes(name); }
 
 function ffprobePath() { return process.env.FFPROBE_PATH || "ffprobe"; }
+
+function previewFfmpegPath() {
+  const configured = String(process.env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || process.env.FFMPEG_BIN || "").trim();
+  if (configured) return configured;
+  return ffmpegStatic || (process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
+}
+
+function inspectPreviewEncoder(ffmpeg) {
+  const result = spawnSync(ffmpeg, ["-hide_banner", "-encoders"], {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 10_000,
+    env: resourceLeaseEnvironment(),
+  });
+  if (result.error) throw new Error(`FFmpeg ne peut pas être interrogé : ${result.error.message}`);
+  if (result.status !== 0) throw new Error(`FFmpeg n’a pas pu lister ses encodeurs : ${(result.stderr || "").slice(-400)}`);
+  const encoder = selectOverlayPreviewCodec(`${result.stdout || ""}\n${result.stderr || ""}`);
+  if (!encoder) throw new Error("Aucun encodeur vidéo compatible pour l’aperçu (libx264, libopenh264, h264_mf ou mpeg4).");
+  return encoder;
+}
 
 function probeVideoBasic(filePath) {
   const result = spawnSync(ffprobePath(), [
@@ -100,7 +122,7 @@ async function renderOverlay({ manifest, scene, projectId, width, height, fps, t
     stylesheetHref: "vendor/tailwind.css",
     gsapHref: "vendor/gsap.min.js",
   });
-  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
+  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender, shouldCleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
   const ownerId = `overlay-${projectId}-${scene.scene}`;
   const queued = await createHyperFramesCompositionRender({
     projectId: ownerId,
@@ -140,7 +162,7 @@ async function renderOverlay({ manifest, scene, projectId, width, height, fps, t
     if (Math.abs(probe.durationSeconds - scene.durationSeconds) > 1 / fps) throw new Error(`Scène ${scene.scene} : durée ${probe.durationSeconds}s ≠ ${scene.durationSeconds}s.`);
     return { scene: scene.scene, id: scene.id, file: path.basename(outputPath), ...probe, startSeconds: scene.startSeconds, endSeconds: scene.endSeconds };
   } finally {
-    if (job.status !== "queued" && job.status !== "running") await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
+    if (shouldCleanupHyperFramesRender(job)) await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
   }
 }
 
@@ -177,6 +199,18 @@ await mkdir(renderedDirectory, { recursive: true });
 if (makePreview) await mkdir(previewDirectory, { recursive: true });
 
 const rendered = [];
+const previewFfmpeg = makePreview ? previewFfmpegPath() : "";
+let previewEncoder = "";
+let previewEncoderError = "";
+if (makePreview) {
+  try {
+    previewEncoder = inspectPreviewEncoder(previewFfmpeg);
+    console.log(`[overlay-render] Encodeur d’aperçu : ${previewEncoder}`);
+  } catch (error) {
+    previewEncoderError = error instanceof Error ? error.message : String(error);
+    console.warn(`[overlay-render] ${previewEncoderError} ; tentative de repli PNG.`);
+  }
+}
 for (const scene of manifest.scenes) {
   if (onlyScene && Number(scene.scene) !== onlyScene) continue;
   console.log(`[overlay-render] HyperFrames · scène ${scene.scene} (${scene.id})`);
@@ -185,21 +219,21 @@ for (const scene of manifest.scenes) {
 }
 
 if (makePreview) {
-  const ffmpeg = process.env.FFMPEG_BIN || "ffmpeg";
   for (const item of rendered) {
     const src = path.join(renderedDirectory, item.file);
     const mp4Out = path.join(previewDirectory, item.file.replace(/\.mov$/u, ".mp4"));
     const pngOut = path.join(previewDirectory, item.file.replace(/\.mov$/u, ".png"));
     const stillAt = Math.max(0, Number(item.durationSeconds) * 0.7).toFixed(2);
     try {
-      const result = await withResourceLease(RENDER_RESOURCES, () => spawnSync(ffmpeg,
-        ["-y", "-i", src, "-f", "lavfi", "-i", `color=c=0x0b1220:s=${canvas.width}x${canvas.height}:r=${canvas.fps}`, "-filter_complex_threads", "2", "-filter_complex", `[0:v]scale=${canvas.width}:${canvas.height}[ov];[1:v][ov]overlay=format=auto`, "-t", String(item.durationSeconds), "-threads:v", "2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", mp4Out],
+      if (!previewEncoder) throw new Error(previewEncoderError || "Aucun encodeur vidéo compatible pour l’aperçu.");
+      const result = await withResourceLease(RENDER_RESOURCES, () => spawnSync(previewFfmpeg,
+        ["-y", "-i", src, "-f", "lavfi", "-i", `color=c=0x0b1220:s=${canvas.width}x${canvas.height}:r=${canvas.fps}`, "-filter_complex_threads", "2", "-filter_complex", `[0:v]scale=${canvas.width}:${canvas.height}[ov];[1:v][ov]overlay=format=auto`, "-t", String(item.durationSeconds), "-threads:v", "2", ...overlayPreviewCodecArgs(previewEncoder), mp4Out],
         { encoding: "utf8", windowsHide: true, timeout: 120_000, env: resourceLeaseEnvironment() }), { onWaiting: () => console.log("En attente du budget RAM/CPU partagé…") });
       if (result.status !== 0) throw new Error((result.stderr || "").slice(-400));
       item.preview = path.relative(outputRoot, mp4Out).replaceAll("\\", "/");
     } catch (mp4Error) {
       try {
-        const still = await withResourceLease(RENDER_RESOURCES, () => spawnSync(ffmpeg,
+        const still = await withResourceLease(RENDER_RESOURCES, () => spawnSync(previewFfmpeg,
           ["-y", "-ss", stillAt, "-i", src, "-f", "lavfi", "-i", `color=c=0x0b1220:s=${canvas.width}x${canvas.height}:r=${canvas.fps}`, "-filter_complex_threads", "2", "-filter_complex", "[1:v][0:v]overlay=format=auto", "-threads:v", "2", "-frames:v", "1", pngOut],
           { encoding: "utf8", windowsHide: true, timeout: 60_000, env: resourceLeaseEnvironment() }), { onWaiting: () => console.log("En attente du budget RAM/CPU partagé…") });
         if (still.status !== 0 && !existsSync(pngOut)) throw new Error((still.stderr || "").slice(-400));

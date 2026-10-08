@@ -91,8 +91,19 @@ test("PowerShell package entrypoint validates the lease before staging or Cargo"
   assert.match(script, /TimeoutSeconds 7200/);
   assert.match(script, /partial-/);
   assert.match(runner, /timeoutMs: 3 \* 60 \* 60 \* 1000/);
+  assert.match(runner, /waitTimeoutMs: 3 \* 60 \* 60 \* 1000/u);
+  assert.match(runner, /onResourceWaiting:/u);
+  assert.match(runner, /onResourceAcquired:/u);
+  assert.doesNotMatch(runner, /\bonWaiting:|\bonAcquired:/u);
   assert.match(script, /Test-PathWithinCopySource/);
   assert.ok(script.indexOf("Test-PathWithinCopySource") < script.indexOf("New-Item -ItemType Directory -Path $outputFull"));
+});
+
+test("the package validates HyperFrames in its bundled runtime, not the root pnpm modules", async () => {
+  const buildScript = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
+  assert.match(buildScript, /Join-Path \$runtimeDestination 'hyperframes\/node_modules\/hyperframes\/package\.json'/u);
+  assert.match(buildScript, /'runtime\/hyperframes\/node_modules\/hyperframes\/package\.json'/u);
+  assert.doesNotMatch(buildScript, /\{ path = 'node_modules\/hyperframes\/package\.json'; expected/u);
 });
 
 test("the package smoke runs the dossier test and installation scripts from its source snapshot", async () => {
@@ -105,6 +116,8 @@ test("the package smoke runs the dossier test and installation scripts from its 
   assert.match(buildScript, /'Install-TrackContentDesktop\.ps1'.*'Uninstall-TrackContentDesktop\.ps1'.*'INSTALL-README\.md'/su);
   assert.match(runtimeSmoke, /Join-Path \$installRoot 'native\/track-content-desktop\/packaging\/test-project-dossier-create\.test\.mjs'/u);
   assert.doesNotMatch(runtimeSmoke, /Join-Path \$PSScriptRoot 'test-project-dossier-create\.test\.mjs'/u);
+  assert.match(runtimeSmoke, /'TRACK_CONTENT_PROJECT_ROOT'/u);
+  assert.match(runtimeSmoke, /\$env:TRACK_CONTENT_PROJECT_ROOT = \$smokeProjectRoot/u);
   assert.match(buildScript, /Archive construite/u);
   assert.doesNotMatch(buildScript, /Paquet prêt/u);
 });
@@ -115,6 +128,19 @@ test("the installed runtime smoke executes the native CapCut bridge policy test"
   assert.match(buildScript, /tests\/native-script-bridge-policy\.test\.mjs/u);
   assert.match(runtimeSmoke, /tests\/native-script-bridge-policy\.test\.mjs/u);
   assert.match(runtimeSmoke, /# pass 1/u);
+});
+
+test("the runtime smoke captures expected lifecycle refusals under strict PowerShell errors", async () => {
+  const runtimeSmoke = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "test-runtime-package.ps1"), "utf8");
+  const invocation = runtimeSmoke.indexOf("$guardOutput = & $windowsPowerShell");
+  const guardStart = runtimeSmoke.lastIndexOf("$previousErrorActionPreference = $ErrorActionPreference", invocation);
+  const guardEnd = runtimeSmoke.indexOf("$guardText = $guardOutput", invocation);
+  assert.ok(invocation >= 0 && guardStart >= 0 && guardEnd > invocation);
+  const guardInvocation = runtimeSmoke.slice(guardStart, guardEnd);
+  assert.match(guardInvocation, /\$ErrorActionPreference = 'Continue'/u);
+  assert.match(guardInvocation, /\$guardExitCode = \$LASTEXITCODE/u);
+  assert.match(guardInvocation, /finally/u);
+  assert.match(runtimeSmoke, /\$guardTextForMatch = \$guardText -replace '\[\\r\\n\]\+', ''/u);
 });
 
 test("7-Zip ZIP mode preserves hidden and nested files and passes CRC when available", async (t) => {

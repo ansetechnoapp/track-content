@@ -1,6 +1,6 @@
 # Typologie du contenu vidéo — Track Content
 
-Liste de référence des types et catégories de contenu vidéo du projet, vérifiée dans le code le 27 septembre 2026. Sources : `app/domain/content-production.ts`, `app/domain/content-media.ts`, `app/domain/motion-template-catalog.ts`, `remotion/`.
+Liste de référence des types et catégories de contenu vidéo du projet, vérifiée dans le code le 27 septembre 2026. Sources : `app/domain/content-production.ts`, `app/domain/content-media.ts`, `app/domain/motion-template-catalog.ts` et les compositions HyperFrames sous `app/domain/*-hyperframes/`.
 
 ## 1. Types de contenu éditoriaux
 

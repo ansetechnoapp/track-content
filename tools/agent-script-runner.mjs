@@ -9,6 +9,7 @@ import { resolveAgentScriptResources } from "./resource-scheduler.mjs";
 const ROOT = path.resolve(process.env.TRACK_AGENT_SCRIPT_RUNS_DIR || fileURLToPath(new URL("../work/agent-script-runs", import.meta.url)));
 const MAX_LOG_LINES = 500;
 const MAX_RUNS = 60;
+const HEAVY_RENDER_RESOURCE_WAIT_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const runs = new Map();
 const activeRunIds = new Set();
 const runPersistenceQueues = new Map();
@@ -97,7 +98,7 @@ export function scriptDesktopApprovalEnvironment(script, approval, projectId) {
     TRACK_AGENT_DESKTOP_APPROVED_AT: "",
   };
   const approvalId = typeof approval?.approvalId === "string" ? approval.approvalId.trim() : "";
-  if (script?.desktopApprovalOnly !== true || !approvalId
+  if (script?.desktopApprovalOnly !== true || approval?.approvedBy !== "desktop-user" || !approvalId
     || approval.scriptId !== script.id || approval.projectId !== projectId) return environment;
   environment.TRACK_AGENT_DESKTOP_APPROVAL_ID = approval.approvalId;
   environment.TRACK_AGENT_DESKTOP_APPROVED_SCRIPT_ID = script.id;
@@ -106,6 +107,34 @@ export function scriptDesktopApprovalEnvironment(script, approval, projectId) {
     environment.TRACK_AGENT_DESKTOP_APPROVED_AT = typeof approval.approvedAt === "string" ? approval.approvedAt : "";
   }
   return environment;
+}
+
+export function createConversationApproval(scriptId, projectId, inputs, approvalText) {
+  const script = getAgentScript(scriptId);
+  if (script?.desktopApprovalOnly !== true || script.conversationApprovalAllowed !== true) {
+    throw httpError(`Le script ${scriptId} n’autorise pas l’approbation depuis la conversation.`, 403);
+  }
+  const text = typeof approvalText === "string" ? approvalText.trim() : "";
+  if (!text || text.length > 2_000 || /[\0\r]/u.test(text)) {
+    throw httpError("L’approbation doit contenir le texte explicite de l’utilisateur (2 000 caractères maximum).", 422);
+  }
+  const normalizedProjectId = safeId(projectId);
+  const normalizedInputs = validateAgentScriptInputs(script, inputs);
+  return {
+    approvedBy: "conversation-user",
+    approvalSource: "conversation",
+    approvalText: text,
+    approvedAt: new Date().toISOString(),
+    approvalId: randomUUID(),
+    scriptId: script.id,
+    projectId: normalizedProjectId,
+    inputsFingerprint: createHash("sha256").update(JSON.stringify(normalizedInputs)).digest("hex"),
+  };
+}
+
+export function agentScriptAllowsConversationApproval(scriptId) {
+  const script = getAgentScript(scriptId);
+  return script?.desktopApprovalOnly === true && script.conversationApprovalAllowed === true;
 }
 
 class RunPersistenceError extends Error {
@@ -132,7 +161,19 @@ async function persistRun(run, owner) {
     try {
       await mkdir(directory, { recursive: true });
       await writeFile(temporary, snapshot, { flag: "wx" });
-      await rename(temporary, target);
+      let renameError;
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        try {
+          await rename(temporary, target);
+          renameError = null;
+          break;
+        } catch (error) {
+          renameError = error;
+          if (!new Set(["EPERM", "EACCES", "EBUSY"]).has(error?.code) || attempt === 5) break;
+          await new Promise((resolve) => setTimeout(resolve, 25 * (2 ** attempt)));
+        }
+      }
+      if (renameError) throw renameError;
     } catch (error) {
       await unlink(temporary).catch(() => undefined);
       throw new RunPersistenceError(run.runId, error);
@@ -172,6 +213,12 @@ function allScriptsAreReadOnly(script) {
   });
 }
 
+export function agentScriptExecutionTimeoutMs(script) {
+  const renderMayRunLonger = script?.risk === "render" && script?.resources?.locks?.includes("heavy-render");
+  const maximumMs = renderMayRunLonger ? 90 * 60 * 1000 : 30 * 60 * 1000;
+  return Math.min(maximumMs, Math.max(10 * 60 * 1000, Number(script?.timeoutSeconds || 600) * 1000));
+}
+
 function hasApprovedVoiceReviewGate(script) {
   return script.id === "audio.voice-narration"
     && script.reviewApprovalRequired === "audio.voice-review-status"
@@ -201,8 +248,9 @@ export function agentScriptNeedsHumanApproval(scriptId) {
   return !allScriptsAreReadOnly(script);
 }
 
-async function executeDefinition(script, run, owner, controller, parentStep = null, inputs = run.inputs) {
+export async function executeDefinition(script, run, owner, controller, parentStep = null, inputs = run.inputs, persist = persistRun) {
   if (controller.signal.aborted) throw Object.assign(new Error("Exécution annulée."), { code: "ABORT_ERR" });
+  if (script.executionDisabledReason) throw new Error(script.executionDisabledReason);
   if (script.type === "template") throw new Error("Un template est un plan consultatif. Utilise « plan »; il ne peut pas exécuter ses étapes automatiquement.");
   if (script.type === "workflow") {
     for (const step of script.steps || []) {
@@ -215,9 +263,9 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
         stepRun.startedAt = new Date().toISOString();
       }
       log(run, "system", `Étape : ${step.label}`);
-      await persistRun(run, owner);
+      await persist(run, owner);
       try {
-        await executeDefinition(child, run, owner, controller, stepRun, childInputs);
+        await executeDefinition(child, run, owner, controller, stepRun, childInputs, persist);
         if (stepRun) {
           stepRun.status = "completed";
           stepRun.completedAt = new Date().toISOString();
@@ -230,7 +278,7 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
         }
         throw error;
       }
-      await persistRun(run, owner);
+      await persist(run, owner);
     }
     return;
   }
@@ -243,7 +291,10 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
   const result = await runLocalCommand(command.executable, command.args, {
     cwd: command.cwd,
     signal: controller.signal,
-    timeoutMs: Math.min(30 * 60 * 1000, Math.max(10 * 60 * 1000, Number(script.timeoutSeconds || 600) * 1000)),
+    timeoutMs: agentScriptExecutionTimeoutMs(script),
+    waitTimeoutMs: script.risk === "render" && script.resources?.locks?.includes("heavy-render")
+      ? HEAVY_RENDER_RESOURCE_WAIT_TIMEOUT_MS
+      : undefined,
     maxStdoutBytes: 200_000,
     maxStderrBytes: 50_000,
     resources: resolveAgentScriptResources(script, run.projectId),
@@ -278,7 +329,18 @@ async function executeDefinition(script, run, owner, controller, parentStep = nu
   log(run, "stdout", result.stdout);
   log(run, "stderr", result.stderr);
   if (parentStep) parentStep.exitCode = result.code;
-  if (result.code !== 0) throw new Error(`${script.name} a échoué avec le code ${result.code}.`);
+  if (result.code !== 0) {
+    const exitCode = result.code === -1 ? "aucun code de sortie communiqué par le processus (4294967295 sous Windows)" : `le code ${result.code}`;
+    const signal = result.signal ? ` · signal ${result.signal}` : "";
+    log(run, "system", `Processus enfant ${result.pid || "inconnu"} terminé avec ${exitCode}${signal}.`);
+    const diagnostic = [result.stderr, result.stdout]
+      .map((value) => String(value || "").trim())
+      .filter(Boolean)
+      .map((value) => value.slice(-4_000))
+      .join(" · ")
+      .replace(/\s+/gu, " ");
+    throw new Error(`${script.name} a échoué avec ${exitCode}${signal}.${diagnostic ? ` Sortie : ${diagnostic}` : ""}`);
+  }
 }
 
 export async function executeRun(run, owner, script, { persist = persistRun } = {}) {
@@ -330,12 +392,14 @@ export async function executeRun(run, owner, script, { persist = persistRun } = 
         ? "Projection d’identités dérivée autorisée automatiquement; sources précontrôlées et verrouillées par le scheduler."
         : reviewGatedNarration
           ? "La génération est autorisée après validation vocale enregistrée; le résultat audio restera en attente de votre revue."
-          : "Le script demande une écriture ou un rendu : confirmation dans Track Content Desktop requise.");
+          : run.humanApproval?.approvalSource === "conversation"
+            ? "Autorisation donnée dans la conversation et liée au projet et aux paramètres de ce run."
+            : "Le script demande une écriture ou un rendu : une approbation autorisée est requise.");
     await persist(run, owner);
     if (run.dryRun) {
       log(run, "system", "Prévisualisation uniquement : aucune commande n’est exécutée.");
     } else {
-      await executeDefinition(script, run, owner, controller);
+      await executeDefinition(script, run, owner, controller, null, run.inputs, persist);
     }
     run.status = "completed";
     run.completedAt = new Date().toISOString();
@@ -406,7 +470,7 @@ export function preferCachedRun(cached, snapshot) {
 
   const cachedUpdatedAt = Date.parse(cached.updatedAt || cached.completedAt || cached.createdAt || "");
   const snapshotUpdatedAt = Date.parse(snapshot?.updatedAt || snapshot?.createdAt || "");
-  if (Number.isFinite(cachedUpdatedAt) && (!Number.isFinite(snapshotUpdatedAt) || cachedUpdatedAt >= snapshotUpdatedAt)) {
+  if (Number.isFinite(cachedUpdatedAt) && (!Number.isFinite(snapshotUpdatedAt) || cachedUpdatedAt > snapshotUpdatedAt)) {
     return cached;
   }
   return hydrateRun(snapshot);
@@ -415,10 +479,12 @@ export function preferCachedRun(cached, snapshot) {
 async function loadRun(owner, projectId, runId, { signal } = {}) {
   const key = runCacheKey(owner, projectId, runId);
   const cached = runs.get(key);
-  if (cached && cached.projectId === projectId) return cached;
+  if (cached?.projectId === projectId
+    && cached.controller
+    && ["queued", "running"].includes(cached.status)) return cached;
   try {
     const snapshot = JSON.parse(await readFile(runFile(owner, projectId, runId), { encoding: "utf8", signal }));
-    const run = hydrateRun(snapshot);
+    const run = preferCachedRun(cached?.projectId === projectId ? cached : null, snapshot);
     if (run) runs.set(key, run);
     return run;
   } catch (error) {
@@ -454,6 +520,7 @@ export async function listAgentScriptRuns({ owner, projectId, limit = MAX_RUNS }
 export async function startAgentScript({ owner, projectId, scriptId, inputs = {}, dryRun = false, humanApproval = null }) {
   const script = getAgentScript(scriptId);
   if (!script) throw httpError("Script agent inconnu.", 404);
+  if (script.executionDisabledReason) throw httpError(script.executionDisabledReason, 403);
   if (script.type === "template" && !dryRun) throw httpError("Un template est un plan consultatif. Utilise « plan » ou l’option de prévisualisation; il ne peut pas exécuter ses étapes automatiquement.", 422);
   const normalizedProjectId = safeId(projectId);
   let normalizedInputs;
@@ -467,10 +534,19 @@ export async function startAgentScript({ owner, projectId, scriptId, inputs = {}
     const approvedAt = Date.parse(humanApproval?.approvedAt || "");
     const expectedFingerprint = createHash("sha256").update(JSON.stringify(normalizedInputs)).digest("hex");
     const approvalIsFresh = Number.isFinite(approvedAt) && approvedAt <= Date.now() + 1_000 && Date.now() - approvedAt <= 10 * 60 * 1_000;
-    if (owner !== "desktop" || humanApproval?.approvedBy !== "desktop-user" || humanApproval?.scriptId !== script.id
-      || humanApproval?.projectId !== normalizedProjectId || !humanApproval?.approvalId || !approvalIsFresh
-      || humanApproval?.inputsFingerprint !== expectedFingerprint) {
-      throw httpError("Cette action exige une confirmation récente dans Track Content Desktop correspondant au projet et aux paramètres.", 403);
+    const approvalMatches = humanApproval?.scriptId === script.id
+      && humanApproval?.projectId === normalizedProjectId
+      && Boolean(humanApproval?.approvalId)
+      && approvalIsFresh
+      && humanApproval?.inputsFingerprint === expectedFingerprint;
+    const desktopApproval = owner === "desktop" && humanApproval?.approvedBy === "desktop-user";
+    const conversationApproval = script.conversationApprovalAllowed === true
+      && humanApproval?.approvedBy === "conversation-user"
+      && humanApproval?.approvalSource === "conversation"
+      && typeof humanApproval?.approvalText === "string"
+      && Boolean(humanApproval.approvalText.trim());
+    if (!approvalMatches || (!desktopApproval && !conversationApproval)) {
+      throw httpError("Cette action exige une confirmation récente liée au script, au projet et aux paramètres, depuis une voie d’approbation autorisée.", 403);
     }
   }
   const commandPreview = allCommandPreviews(script, normalizedInputs);
@@ -530,8 +606,9 @@ export async function cancelAgentScript({ owner, projectId, runId }) {
     await persistRun(run, owner);
   } else if (["queued", "running"].includes(run.status)) {
     await writeFile(cancelFile(owner, projectId, runId), new Date().toISOString(), { flag: "w" });
-    log(run, "system", "Annulation envoyée au processus natif propriétaire de cette exécution.");
-    await persistRun(run, owner);
+    // The worker owns this snapshot. Persisting this process's cached copy can
+    // overwrite a terminal state the worker wrote between the read and marker.
+    return publicRun(await loadRun(owner, projectId, runId) || run);
   }
   return publicRun(run);
 }
@@ -559,7 +636,12 @@ export async function handleAgentScripts(request, response) {
 
     if (request.method === "GET" && !runId) {
       const scopedIds = scopedActiveRunIds(owner, projectId);
-      json(response, 200, { scripts: listAgentScripts(), runs: await listRuns(owner, projectId), activeRunId: scopedIds[0] || "", activeRunIds: scopedIds });
+      json(response, 200, {
+        scripts: listAgentScripts().filter((script) => !script.executionDisabledReason),
+        runs: await listRuns(owner, projectId),
+        activeRunId: scopedIds[0] || "",
+        activeRunIds: scopedIds,
+      });
       return true;
     }
     if (request.method === "GET" && runId) {

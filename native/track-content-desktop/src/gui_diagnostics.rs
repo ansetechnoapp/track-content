@@ -23,10 +23,13 @@ fn is_known_surface(surface: &str) -> bool {
             | "production"
             | "import"
             | "sites"
+            | "sites-favorites-manager"
+            | "sites-favorites-error"
             | "settings"
             | "tools"
             | "tools-recovery"
             | "tools-terminal"
+            | "motion-templates"
             | "stickman-mocap"
             | "stickman-template"
     ) || crate::tool_catalog::find_module(surface).is_some()
@@ -192,6 +195,8 @@ mod tests {
     fn diagnostic_rejects_unknown_surface_and_additional_arguments() {
         assert!(is_known_surface("settings"));
         assert!(is_known_surface("tools"));
+        assert!(is_known_surface("sites-favorites-manager"));
+        assert!(is_known_surface("sites-favorites-error"));
         assert!(is_known_surface("tools-recovery"));
         assert!(is_known_surface("tools-terminal"));
         assert!(!is_known_surface("shell"));

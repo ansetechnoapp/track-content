@@ -30,7 +30,7 @@ async function makePackage() {
   const dist = path.join(root, "dist");
   await mkdir(dist, { recursive: true });
   await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "hyperframes", version: "0.8.41" }));
-  await writeFile(path.join(dist, "cli.js"), `async function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n}\n${AUTO_CHECKS}\n`);
+  await writeFile(path.join(dist, "cli.js"), `GPU_PROBE_TIMEOUT_MS = 2e3;\nasync function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n}\n${AUTO_CHECKS}\n`);
   return root;
 }
 
@@ -42,6 +42,7 @@ test("patch disables packaged HyperFrames network checks and is idempotent", asy
     const patched = await readFile(path.join(root, "dist", "cli.js"), "utf8");
     assert.match(patched, /TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1/u);
     assert.match(patched, /TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1/u);
+    assert.match(patched, /GPU_PROBE_TIMEOUT_MS = 15e3; \/\/ TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1/u);
     assert.match(patched, /return \[\];/u);
     assert.doesNotMatch(patched, /mod\.checkForUpdate\(\)\.catch\(\(\) => null\)/u);
     assert.doesNotMatch(patched, /mod\.checkSkillsForUpdate\(\)\.catch\(\(\) => null\)/u);
@@ -57,7 +58,7 @@ test("patch refuses an unexpected upstream CLI shape without changing it", async
   const root = await makePackage();
   try {
     const cliPath = path.join(root, "dist", "cli.js");
-    await writeFile(cliPath, "async function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n}\nsource changed\n");
+    await writeFile(cliPath, "GPU_PROBE_TIMEOUT_MS = 3e3;\nasync function fetchGoogleFont(familyName, options, fontText) {\n  const slug = fontSlug(familyName);\n}\nsource changed\n");
     const original = await readFile(cliPath, "utf8");
     assert.throws(
       () => execFileSync(process.execPath, [PATCH, root], { encoding: "utf8", stdio: "pipe" }),

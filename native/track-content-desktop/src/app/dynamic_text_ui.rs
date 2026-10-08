@@ -88,7 +88,7 @@ impl TrackContentApp {
         };
         let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.dynamic_text.error = Some(
-                "LOCALAPPDATA est absent; la demande de rendu Desktop ne peut pas être créée."
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); la demande de rendu Desktop ne peut pas être créée."
                     .to_owned(),
             );
             return;
@@ -446,7 +446,7 @@ impl TrackContentApp {
             .iter()
             .find(|project| project.project_id == self.shell.project_id)
             .cloned();
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Contexte du projet").strong());
             ui.label(format!(
                 "projectId : {}",
@@ -483,31 +483,171 @@ impl TrackContentApp {
                     .is_some_and(|status| matches!(status, "queued" | "running"))
         });
         let mut quality_changed = false;
-        ui.horizontal(|ui| {
-            ui.label("Qualité du MP4");
-            egui::ComboBox::from_id_salt("native-dynamic-text-quality")
-                .selected_text(if self.dynamic_text.quality == "final" {
-                    "Rendu final · 1080 × 1920"
-                } else {
-                    "Aperçu · 540 × 960"
-                })
-                .show_ui(ui, |ui| {
-                    quality_changed |= ui
-                        .selectable_value(
-                            &mut self.dynamic_text.quality,
-                            "preview".to_owned(),
-                            "Aperçu · 540 × 960",
-                        )
-                        .changed();
-                    quality_changed |= ui
-                        .selectable_value(
-                            &mut self.dynamic_text.quality,
-                            "final".to_owned(),
-                            "Rendu final · 1080 × 1920",
+        let mut changed = false;
+        ui.columns(2, |columns| {
+            crate::ui_theme::workspace_panel(&mut columns[0], |ui| {
+                ui.heading("Réglages du titre et du texte");
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Qualité du MP4");
+                    egui::ComboBox::from_id_salt("native-dynamic-text-quality")
+                        .selected_text(if self.dynamic_text.quality == "final" {
+                            "Rendu final · 1080 × 1920"
+                        } else {
+                            "Aperçu · 540 × 960"
+                        })
+                        .show_ui(ui, |ui| {
+                            quality_changed |= ui
+                                .selectable_value(
+                                    &mut self.dynamic_text.quality,
+                                    "preview".to_owned(),
+                                    "Aperçu · 540 × 960",
+                                )
+                                .changed();
+                            quality_changed |= ui
+                                .selectable_value(
+                                    &mut self.dynamic_text.quality,
+                                    "final".to_owned(),
+                                    "Rendu final · 1080 × 1920",
+                                )
+                                .changed();
+                        });
+                    ui.label("30 fps · 9:16");
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label("Template");
+                    egui::ComboBox::from_id_salt("native-dynamic-text-template")
+                        .selected_text(self.dynamic_text.draft.template().name)
+                        .show_ui(ui, |ui| {
+                            for template in crate::dynamic_text::TEMPLATES {
+                                if ui
+                                    .selectable_label(
+                                        self.dynamic_text.draft.template_id == template.id,
+                                        template.name,
+                                    )
+                                    .clicked()
+                                {
+                                    self.dynamic_text.draft.set_template(template.id);
+                                    changed = true;
+                                }
+                            }
+                        });
+                    ui.small(self.dynamic_text.draft.template().description);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Titre du résultat");
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.dynamic_text.draft.title)
+                                .desired_width(400.0),
                         )
                         .changed();
                 });
-            ui.label("30 fps · 9:16");
+                ui.label("Texte à animer (maximum 5 000 caractères; jusqu’à 400 cues)");
+                changed |= ui
+                    .add(
+                        egui::TextEdit::multiline(&mut self.dynamic_text.draft.text)
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .changed();
+                ui.small(format!(
+                    "{} / 5 000 caractères",
+                    self.dynamic_text.draft.text.chars().count()
+                ));
+                ui.horizontal(|ui| {
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(
+                                &mut self.dynamic_text.draft.duration_seconds,
+                                crate::dynamic_text::MIN_DURATION_SECONDS
+                                    ..=crate::dynamic_text::MAX_DURATION_SECONDS,
+                            )
+                            .text("Durée (secondes)"),
+                        )
+                        .changed();
+                    changed |= ui
+                        .checkbox(
+                            &mut self.dynamic_text.draft.show_progress,
+                            "Afficher la barre de progression",
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Couleur accent");
+                    let mut accent = parse_hex_color(&self.dynamic_text.draft.accent_color)
+                        .unwrap_or(egui::Color32::WHITE);
+                    if ui.color_edit_button_srgba(&mut accent).changed() {
+                        self.dynamic_text.draft.accent_color =
+                            format!("#{:02x}{:02x}{:02x}", accent.r(), accent.g(), accent.b());
+                        changed = true;
+                    }
+                    ui.monospace(&self.dynamic_text.draft.accent_color);
+                    ui.label(format!(
+                        "Zone sûre : {} · maximum {} ligne(s)",
+                        self.dynamic_text.draft.template().safe_zone,
+                        self.dynamic_text.draft.template().max_lines
+                    ));
+                });
+            });
+            crate::ui_theme::media_preview(&mut columns[1], |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.heading("Aperçu natif · 9:16");
+                    let template = self.dynamic_text.draft.template();
+                    let foreground =
+                        parse_hex_color(template.primary_color).unwrap_or(egui::Color32::WHITE);
+                    let accent = parse_hex_color(&self.dynamic_text.draft.accent_color)
+                        .unwrap_or(crate::ui_theme::success(ui));
+                    egui::Frame::new()
+                        .fill(egui::Color32::from_rgb(8, 12, 14))
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            ui.visuals().widgets.noninteractive.bg_stroke.color,
+                        ))
+                        .corner_radius(egui::CornerRadius::same(16))
+                        .inner_margin(egui::Margin::symmetric(18, 16))
+                        .show(ui, |ui| {
+                            ui.set_max_width(220.0);
+                            ui.set_min_size(egui::vec2(220.0, 390.0));
+                            ui.vertical_centered(|ui| {
+                                ui.add_space(116.0);
+                                ui.colored_label(accent, &self.dynamic_text.draft.title);
+                                ui.add_space(18.0);
+                                ui.colored_label(
+                                    foreground,
+                                    self.dynamic_text
+                                        .draft
+                                        .cues
+                                        .first()
+                                        .map(|cue| cue.text.as_str())
+                                        .unwrap_or("Le texte apparaîtra ici."),
+                                );
+                                ui.add_space(30.0);
+                                if self.dynamic_text.draft.show_progress {
+                                    ui.add(
+                                        egui::ProgressBar::new(0.35)
+                                            .desired_width(180.0)
+                                            .text("Aperçu de progression"),
+                                    );
+                                }
+                                ui.add_space(76.0);
+                            });
+                        });
+                    ui.small(format!(
+                        "{} · {} fps · {}",
+                        template.name,
+                        crate::dynamic_text::FPS,
+                        if template.capcut_editable {
+                            "CapCut éditable"
+                        } else {
+                            "effet MP4"
+                        }
+                    ));
+                    ui.small(
+                        "Aperçu statique des réglages; le MP4 apparaît après le rendu confirmé.",
+                    );
+                });
+            });
         });
         if quality_changed {
             self.dynamic_text.request_path = None;
@@ -523,84 +663,6 @@ impl TrackContentApp {
                 self.scripts.plan = None;
             }
         }
-
-        let mut changed = false;
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label("Template");
-            egui::ComboBox::from_id_salt("native-dynamic-text-template")
-                .selected_text(self.dynamic_text.draft.template().name)
-                .show_ui(ui, |ui| {
-                    for template in crate::dynamic_text::TEMPLATES {
-                        if ui
-                            .selectable_label(
-                                self.dynamic_text.draft.template_id == template.id,
-                                template.name,
-                            )
-                            .clicked()
-                        {
-                            self.dynamic_text.draft.set_template(template.id);
-                            changed = true;
-                        }
-                    }
-                });
-            ui.small(self.dynamic_text.draft.template().description);
-        });
-        ui.horizontal(|ui| {
-            ui.label("Titre du résultat");
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.dynamic_text.draft.title)
-                        .desired_width(400.0),
-                )
-                .changed();
-        });
-        ui.label("Texte à animer (maximum 5 000 caractères; jusqu’à 400 cues)");
-        changed |= ui
-            .add(
-                egui::TextEdit::multiline(&mut self.dynamic_text.draft.text)
-                    .desired_rows(5)
-                    .desired_width(f32::INFINITY),
-            )
-            .changed();
-        ui.small(format!(
-            "{} / 5 000 caractères",
-            self.dynamic_text.draft.text.chars().count()
-        ));
-        ui.horizontal(|ui| {
-            changed |= ui
-                .add(
-                    egui::Slider::new(
-                        &mut self.dynamic_text.draft.duration_seconds,
-                        crate::dynamic_text::MIN_DURATION_SECONDS
-                            ..=crate::dynamic_text::MAX_DURATION_SECONDS,
-                    )
-                    .text("Durée (secondes)"),
-                )
-                .changed();
-            changed |= ui
-                .checkbox(
-                    &mut self.dynamic_text.draft.show_progress,
-                    "Afficher la barre de progression",
-                )
-                .changed();
-        });
-        ui.horizontal(|ui| {
-            ui.label("Couleur accent");
-            let mut accent = parse_hex_color(&self.dynamic_text.draft.accent_color)
-                .unwrap_or(egui::Color32::WHITE);
-            if ui.color_edit_button_srgba(&mut accent).changed() {
-                self.dynamic_text.draft.accent_color =
-                    format!("#{:02x}{:02x}{:02x}", accent.r(), accent.g(), accent.b());
-                changed = true;
-            }
-            ui.monospace(&self.dynamic_text.draft.accent_color);
-            ui.label(format!(
-                "Zone sûre : {} · maximum {} ligne(s)",
-                self.dynamic_text.draft.template().safe_zone,
-                self.dynamic_text.draft.template().max_lines
-            ));
-        });
         if changed {
             self.dynamic_text.draft.title =
                 self.dynamic_text.draft.title.chars().take(160).collect();
@@ -622,24 +684,30 @@ impl TrackContentApp {
 
         let preflight = self.dynamic_text.draft.preflight();
         ui.add_space(8.0);
-        ui.columns(2, |columns| {
-            crate::ui_theme::media_preview(&mut columns[0], |ui| {
-                ui.label(egui::RichText::new("Aperçu natif").strong());
-                let template = self.dynamic_text.draft.template();
-                let foreground = parse_hex_color(template.primary_color).unwrap_or(egui::Color32::WHITE);
-                let accent = parse_hex_color(&self.dynamic_text.draft.accent_color).unwrap_or(crate::ui_theme::success(ui));
-                ui.colored_label(accent, format!("{} · 1080 × 1920 · 30 fps · {}", template.name, if template.capcut_editable { "CapCut éditable" } else { "effet MP4" }));
-                ui.colored_label(foreground, self.dynamic_text.draft.cues.first().map(|cue| cue.text.as_str()).unwrap_or("Le texte apparaîtra ici."));
-                if self.dynamic_text.draft.show_progress { ui.add(egui::ProgressBar::new(0.35).desired_width(230.0).text("Progression")); }
-                ui.small("Aperçu des réglages; après le rendu HyperFrames confirmé, le MP4 enregistré apparaît dans le lecteur des résultats ci-dessous.");
-            });
-            columns[1].group(|ui| {
-                ui.label(egui::RichText::new(if preflight.ready { "Précontrôle prêt" } else { "Précontrôle bloquant" }).strong());
-                ui.label(format!("{} mot(s) · environ {} ligne(s) · {} seconde(s)", preflight.word_count, preflight.estimated_lines, self.dynamic_text.draft.duration_seconds));
-                for blocker in &preflight.blockers { ui.colored_label(crate::ui_theme::error(ui), blocker); }
-                for warning in &preflight.warnings { ui.colored_label(crate::ui_theme::warning(ui), warning); }
-                ui.small("Le domaine garde la limite de durée et la distribution des mots du module web.");
-            });
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(
+                egui::RichText::new(if preflight.ready {
+                    "Précontrôle prêt"
+                } else {
+                    "Précontrôle bloquant"
+                })
+                .strong(),
+            );
+            ui.label(format!(
+                "{} mot(s) · environ {} ligne(s) · {} seconde(s)",
+                preflight.word_count,
+                preflight.estimated_lines,
+                self.dynamic_text.draft.duration_seconds
+            ));
+            for blocker in &preflight.blockers {
+                ui.colored_label(crate::ui_theme::error(ui), blocker);
+            }
+            for warning in &preflight.warnings {
+                ui.colored_label(crate::ui_theme::warning(ui), warning);
+            }
+            ui.small(
+                "Le domaine garde la limite de durée et la distribution des mots du module web.",
+            );
         });
         ui.collapsing(
             format!(
@@ -705,13 +773,15 @@ impl TrackContentApp {
                 self.prepare_dynamic_text_render_request();
             }
         });
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Rendu MP4").strong());
             if let Some(path) = &self.dynamic_text.request_path {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Demande liée au draft affiché :");
                     ui.monospace(path.display().to_string());
-                    if ui.small_button("Copier le chemin").clicked() { ui.ctx().copy_text(path.display().to_string()); }
+                    if ui.small_button("Copier le chemin").clicked() {
+                        ui.ctx().copy_text(path.display().to_string());
+                    }
                 });
             } else {
                 ui.label("La demande de rendu sera créée depuis le draft courant et son projectId natif.");
@@ -720,20 +790,31 @@ impl TrackContentApp {
                 ui.horizontal(|ui| {
                     ui.colored_label(crate::ui_theme::success(ui), "Précontrôle moteur réussi");
                     if let Some(disk) = preflight.get("disk") {
-                        ui.label(format!("Disque : {} Mio libres; estimation d’admission {} Mio.",
-                            disk.get("availableMiB").and_then(Value::as_u64).unwrap_or(0),
-                            disk.get("requiredFreeMiB").and_then(Value::as_u64).unwrap_or(0)));
+                        ui.label(format!(
+                            "Disque : {} Mio libres; estimation d’admission {} Mio.",
+                            disk.get("availableMiB")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0),
+                            disk.get("requiredFreeMiB")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0)
+                        ));
                     }
                 });
-                if ui.button("Préparer le plan de rendu allowlisté…").clicked() { self.prepare_dynamic_text_render_action(); }
+                if ui.button("Préparer le plan de rendu allowlisté…").clicked() {
+                    self.prepare_dynamic_text_render_action();
+                }
             } else if self.dynamic_text.request_path.is_some() {
-                ui.colored_label(crate::ui_theme::warning(ui), "Termine le précontrôle de l’action ci-dessous avant de préparer le rendu.");
+                ui.colored_label(
+                    crate::ui_theme::warning(ui),
+                    "Termine le précontrôle de l’action ci-dessous avant de préparer le rendu.",
+                );
             }
             ui.small("Le rendu final demande une confirmation Desktop et le bail partagé heavy-render. Les seuils de disque et de ressources sont des estimations; aucun pic matériel n’est encore mesuré.");
         });
         if !self.dynamic_text.artifacts.is_empty() {
             ui.add_space(8.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Résultats enregistrés").strong());
                 for artifact in self.dynamic_text.artifacts.clone() {
                     self.module_artifact_actions(ui, &artifact);

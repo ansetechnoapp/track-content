@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "executableSha256": "655f8e8b3b69c98ba9acd06d5ddd0448d998897e5e377056b6164dc0c480eadd",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "requestedViewportPoints": { "width": 1600, "height": 1000 },
+  "projectState": "empty",
+  "profile": "temporary diagnostic profile; no production data",
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "visualInspectionScope": "Compared the current dynamic-text screen with dynamic_text_ui.rs and dynamic_text.rs; checked displayed controls, values, preflight, preview and action guards. Compared v5 with the current capture and drafted a structurally different v5.4 proposal.",
+  "snapshots": [
+    {
+      "surface": "dynamic-text",
+      "path": "module-dynamic-text-current-v53.png",
+      "width": 1600,
+      "height": 1000,
+      "sha256": "9281d6401cf7fa193ae7cca755eac5c0527bfa52ec226853101f2dde8a476f5d"
+    }
+  ]
+}

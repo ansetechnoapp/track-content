@@ -3,13 +3,15 @@
 // Assemble a project's rendered clips on one new CapCut track.
 // Existing tracks and materials are snapshotted and restored if a mirror diverges.
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { capcutRunning } from "./capcut-control-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects } from "./capcut-project-service.mjs";
+import { verifyResourceLease } from "./resource-scheduler.mjs";
 import { probeVideo } from "./video-media-probe.mjs";
+import { assertNoSymlinkPath } from "./project-path-guards.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const PROJECTS_ROOT = path.join(ROOT, "project");
@@ -88,10 +90,19 @@ async function fingerprint(files) {
 }
 
 function parseArgs(argv) {
-  const manifestFlag = argv.indexOf("--manifest");
-  const manifestPath = manifestFlag >= 0 ? argv[manifestFlag + 1] : "";
-  if (!manifestPath) throw new Error("Utilisation : pnpm run capcut:production-export -- --manifest <chemin-manifeste>");
-  return path.resolve(manifestPath);
+  const values = {};
+  for (let index = 0; index < argv.length; index += 2) {
+    const flag = argv[index];
+    const value = argv[index + 1];
+    if (!["--manifest", "--project-id"].includes(flag) || !value || value.startsWith("--") || Object.hasOwn(values, flag)) {
+      throw new Error("Utilisation : pnpm run agent:scripts -- run capcut.production-export --project-id <projectId> --input projectId=<projectId> --input manifestPath=project/<id>/production/capcut-manifest.json");
+    }
+    values[flag] = value;
+  }
+  if (!values["--manifest"] || !values["--project-id"]) {
+    throw new Error("Le manifeste et le projectId Studio explicite sont obligatoires.");
+  }
+  return { manifestPath: path.resolve(values["--manifest"]), projectId: values["--project-id"] };
 }
 
 function findTrack(data, trackName) {
@@ -108,11 +119,16 @@ function trackEnd(data) {
   return end;
 }
 
-function validateManifest(manifest, manifestPath) {
+function validateManifest(manifest, manifestPath, projectDirectory) {
   if (Number(manifest?.schema) !== 1) throw new Error("Version de manifeste de production non prise en charge.");
   if (!/^\d{8,}$/.test(String(manifest?.localProjectId || ""))) throw new Error("Identifiant de dossier de production invalide.");
-  if (manifest?.format !== "9:16" || Number(manifest?.width) !== 1080 || Number(manifest?.height) !== 1920 || Number(manifest?.fps) !== 30) {
-    throw new Error("Le manifeste doit décrire un montage vertical 1080×1920 à 30 i/s.");
+  const supportedCanvas = manifest?.format === "9:16"
+    ? { width: 1080, height: 1920 }
+    : manifest?.format === "16:9"
+      ? { width: 1920, height: 1080 }
+      : null;
+  if (!supportedCanvas || Number(manifest?.width) !== supportedCanvas.width || Number(manifest?.height) !== supportedCanvas.height || Number(manifest?.fps) !== 30) {
+    throw new Error("Le manifeste doit être 9:16 en 1080×1920 ou 16:9 en 1920×1080, à 30 i/s.");
   }
   if (!Array.isArray(manifest?.clips) || manifest.clips.length < 1 || manifest.clips.length > 100) {
     throw new Error("Le manifeste doit contenir de 1 à 100 clips.");
@@ -120,7 +136,6 @@ function validateManifest(manifest, manifestPath) {
   if (!String(manifest?.projectId || "") || !String(manifest?.draftId || "") || !String(manifest?.title || "") || !String(manifest?.trackName || "").trim() || String(manifest.trackName).length > 120) {
     throw new Error("Le manifeste ne contient pas l’identité complète du projet lié.");
   }
-  const projectDirectory = path.join(PROJECTS_ROOT, String(manifest.localProjectId));
   if (!inside(projectDirectory, manifestPath)) throw new Error("Le manifeste doit rester dans son dossier de production.");
   let totalSeconds = 0;
   const clips = manifest.clips.map((clip, index) => {
@@ -146,7 +161,7 @@ function validateManifest(manifest, manifestPath) {
     throw new Error("La durée totale du manifeste ne correspond pas à la somme des durées des clips.");
   }
   if (new Set(clips.map((clip) => normalizePath(clip.mediaPath))).size !== clips.length) throw new Error("Chaque scène doit utiliser son propre fichier MP4.");
-  return { projectDirectory, clips };
+  return { projectDirectory, clips, supportedCanvas };
 }
 
 function projectIdentity(infoText) {
@@ -160,19 +175,32 @@ function projectIdentity(infoText) {
   };
 }
 
-function appendProductionTrackData(source, { trackName, draftId, clips, mediaPaths, width, height }) {
+function isBlankDraft(source) {
+  const hasSegments = (Array.isArray(source?.tracks) ? source.tracks : []).some((track) => Array.isArray(track?.segments) && track.segments.length > 0);
+  const hasMaterials = Object.values(source?.materials || {}).some((collection) => Array.isArray(collection)
+    ? collection.length > 0
+    : collection != null && (typeof collection !== "object" || Object.keys(collection).length > 0));
+  return !hasSegments && !hasMaterials;
+}
+
+function appendProductionTrackData(source, { trackName, draftId, clips, mediaPaths, format, width, height }) {
   if (finite(source?.version) !== SUPPORTED_SCHEMA) {
     throw new Error(`Schéma CapCut ${source?.version || "inconnu"} non pris en charge (attendu ${SUPPORTED_SCHEMA}).`);
   }
   if (!Array.isArray(source?.tracks) || !source.tracks.some((track) => String(track?.type || "") === "video")) {
     throw new Error("Le projet CapCut ne possède aucune piste vidéo exploitable.");
   }
-  if (source.canvas_config?.ratio !== "9:16" || Number(source.canvas_config?.width) !== width || Number(source.canvas_config?.height) !== height) {
-    throw new Error("Le canevas du projet CapCut ne correspond pas au format vertical 9:16 du manifeste.");
+  const canvasMatches = source.canvas_config?.ratio === format
+    && Number(source.canvas_config?.width) === width
+    && Number(source.canvas_config?.height) === height;
+  const canvasChanged = !canvasMatches;
+  if (canvasChanged && !isBlankDraft(source)) {
+    throw new Error("Le canevas CapCut diffère du manifeste et la timeline contient déjà du contenu; change le format dans CapCut avant l’export.");
   }
   if (findTrack(source, trackName)) throw new Error(`La piste « ${trackName} » existe déjà; aucun remplacement n’est permis.`);
 
   const next = JSON.parse(JSON.stringify(source));
+  if (canvasChanged) next.canvas_config = { ...next.canvas_config, ratio: format, width, height };
   next.materials = next.materials || {};
   if (!Array.isArray(next.materials.videos)) next.materials.videos = [];
   const oldTrackCount = source.tracks.length;
@@ -253,7 +281,7 @@ function appendProductionTrackData(source, { trackName, draftId, clips, mediaPat
     || JSON.stringify(next.materials.videos.slice(0, oldVideoMaterialCount)) !== oldMaterialSignature) {
     throw new Error("Le calcul de piste modifierait une piste ou un média préexistant.");
   }
-  return { data: next, trackId, segmentCount: segments.length, durationUs: cursorUs - appendStartUs, startUs: appendStartUs, endUs: cursorUs, materialIds: addedMaterials.map((material) => material.id), segmentIds: segments.map((segment) => segment.id) };
+  return { data: next, trackId, segmentCount: segments.length, durationUs: cursorUs - appendStartUs, startUs: appendStartUs, endUs: cursorUs, canvasChanged, materialIds: addedMaterials.map((material) => material.id), segmentIds: segments.map((segment) => segment.id) };
 }
 
 function updateMetaData(meta, timeline, mediaPaths, clips, projectPath, width, height) {
@@ -312,17 +340,50 @@ async function restore(snapshots) {
   }
 }
 
-async function exportProduction(manifestPath) {
-  const manifest = await readJson(manifestPath);
+async function resolveCanonicalProject(projectId) {
+  if (!projectId || /[\r\n\0]/u.test(projectId)) throw new Error("Le projectId Studio explicite est absent ou invalide.");
+  const matches = [];
+  for (const entry of await readdir(PROJECTS_ROOT, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || !/^\d{8,}$/u.test(entry.name)) continue;
+    const projectDirectory = path.join(PROJECTS_ROOT, entry.name);
+    const infoPath = path.join(projectDirectory, "Info.md");
+    const infoStat = await lstat(infoPath).catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
+    if (!infoStat?.isFile() || infoStat.isSymbolicLink()) continue;
+    const identity = projectIdentity(await readFile(infoPath, "utf8"));
+    if (identity.projectId === projectId) matches.push({ localProjectId: entry.name, projectDirectory, identity });
+  }
+  if (matches.length !== 1) throw new Error(matches.length ? "Le projectId Studio apparaît dans plusieurs dossiers canoniques." : `Aucun dossier canonique ne porte le projectId Studio ${projectId}.`);
+  const canonical = matches[0];
+  if (!canonical.identity.title || canonical.identity.title !== canonical.identity.capcutTitle || !canonical.identity.draftId) {
+    throw new Error("Info.md ne contient pas un titre exact et une liaison Studio/CapCut complète.");
+  }
+  canonical.realProjectDirectory = await assertNoSymlinkPath(PROJECTS_ROOT, canonical.projectDirectory, "directory", "Dossier-projet canonique");
+  await assertNoSymlinkPath(canonical.realProjectDirectory, path.join(canonical.projectDirectory, "Info.md"), "file", "Info.md");
+  return canonical;
+}
+
+async function exportProduction(manifestPath, projectId) {
+  if (process.env.TRACK_AGENT_SCRIPT_PROJECT_ID && process.env.TRACK_AGENT_SCRIPT_PROJECT_ID !== projectId) {
+    throw new Error("Le projectId transmis à l’export ne correspond pas au projet de l’approbation.");
+  }
+  const lockKey = String(projectId).replace(/[^a-zA-Z0-9._-]/gu, "_").slice(0, 100);
+  await verifyResourceLease({ profile: "write", memoryMiB: 512, cpuThreads: 1, locks: ["capcut-write", `project-write:${lockKey}`] });
+  const canonical = await resolveCanonicalProject(projectId);
+  const productionDirectory = await assertNoSymlinkPath(canonical.realProjectDirectory, path.join(canonical.realProjectDirectory, "production"), "directory", "Dossier production");
+  const realManifestPath = await assertNoSymlinkPath(productionDirectory, manifestPath, "file", "Manifeste de production");
+  const manifest = await readJson(realManifestPath);
   if (!manifest) throw new Error("Le manifeste de production est illisible.");
-  const { projectDirectory, clips } = validateManifest(manifest, manifestPath);
-  const identity = projectIdentity(await readFile(path.join(projectDirectory, "Info.md"), "utf8"));
-  if (identity.localProjectId !== manifest.localProjectId || identity.title !== identity.capcutTitle || identity.title !== manifest.title || identity.projectId !== manifest.projectId || identity.draftId !== manifest.draftId) {
+  if (manifest.localProjectId !== canonical.localProjectId) throw new Error("Le manifeste vise un autre dossier-projet que le projectId Studio autorisé.");
+  const { projectDirectory, clips, supportedCanvas } = validateManifest(manifest, realManifestPath, canonical.realProjectDirectory);
+  const identity = canonical.identity;
+  if (identity.localProjectId !== manifest.localProjectId || identity.title !== manifest.title || identity.projectId !== projectId || identity.projectId !== manifest.projectId || identity.draftId !== manifest.draftId) {
     throw new Error("Le titre ou les identifiants du manifeste ne correspondent pas exactement au dossier Studio/CapCut.");
   }
   for (const clip of clips) {
-    const info = await stat(clip.mediaPath).catch(() => null);
-    if (!info?.isFile() || info.size < 8_000) throw new Error(`Le MP4 du clip ${clip.scene} est absent ou incomplet.`);
+    const realMediaPath = await assertNoSymlinkPath(canonical.realProjectDirectory, clip.mediaPath, "file", `MP4 de la scène ${clip.scene}`);
+    const mediaInfo = await stat(realMediaPath);
+    if (mediaInfo.size < 8_000) throw new Error(`Le MP4 du clip ${clip.scene} est incomplet.`);
+    clip.mediaPath = realMediaPath;
     const media = probeVideo(clip.mediaPath);
     if (media.width !== manifest.width || media.height !== manifest.height || media.fps !== manifest.fps
       || media.hasAudio !== clip.hasAudio || media.durationSeconds + 0.05 < clip.durationSeconds
@@ -388,12 +449,13 @@ async function exportProduction(manifestPath) {
     if (currentFingerprint !== sourceFingerprint) throw new Error("La timeline a changé pendant les contrôles; aucune écriture n’a été conservée.");
     const expected = [];
     for (const item of before) {
-      const result = appendProductionTrackData(item.data, { trackName: manifest.trackName, draftId: manifest.draftId, clips, mediaPaths: targetPaths, width: manifest.width, height: manifest.height });
+      const result = appendProductionTrackData(item.data, { trackName: manifest.trackName, draftId: manifest.draftId, clips, mediaPaths: targetPaths, format: manifest.format, width: supportedCanvas.width, height: supportedCanvas.height });
       expected.push({ ...item, ...result });
     }
     const reference = expected[0];
     for (const item of expected.slice(1)) {
-      if (item.trackId !== reference.trackId || item.segmentCount !== reference.segmentCount || item.startUs !== reference.startUs || item.durationUs !== reference.durationUs
+      if (item.trackId !== reference.trackId || item.segmentCount !== reference.segmentCount || item.startUs !== reference.startUs || item.durationUs !== reference.durationUs || item.canvasChanged !== reference.canvasChanged
+        || JSON.stringify(item.data.canvas_config) !== JSON.stringify(reference.data.canvas_config)
         || JSON.stringify(item.materialIds) !== JSON.stringify(reference.materialIds)
         || JSON.stringify(item.segmentIds) !== JSON.stringify(reference.segmentIds)) {
         throw new Error("Les miroirs de timeline ne produisent pas les mêmes identifiants; export annulé.");
@@ -409,6 +471,9 @@ async function exportProduction(manifestPath) {
       const afterData = await readJson(filePath);
       const track = afterData && findTrack(afterData, manifest.trackName);
       if (!afterData || !track || track.segments?.length !== clips.length) throw new Error("La piste ou tous ses clips sont absents après l’écriture.");
+      if (afterData.canvas_config?.ratio !== manifest.format || Number(afterData.canvas_config?.width) !== supportedCanvas.width || Number(afterData.canvas_config?.height) !== supportedCanvas.height) {
+        throw new Error("Le canevas CapCut ne correspond pas au format du manifeste après l’écriture.");
+      }
       if (afterData.tracks.length !== before[0].data.tracks.length + 1) throw new Error("Une piste autre que la nouvelle piste a été détectée.");
       if (expectedTrackCount === null) expectedTrackCount = afterData.tracks.length;
       else if (expectedTrackCount !== afterData.tracks.length) throw new Error("Les miroirs CapCut divergent après l’écriture.");
@@ -434,12 +499,17 @@ async function exportProduction(manifestPath) {
       trackId: reference.trackId,
       segmentCount: clips.length,
       durationSeconds: manifest.durationSeconds,
+      format: manifest.format,
+      width: supportedCanvas.width,
+      height: supportedCanvas.height,
+      canvasChangedForBlankDraft: reference.canvasChanged,
       appendedAfterSeconds: Number((reference.startUs / 1_000_000).toFixed(3)),
       mediaPaths: targetPaths,
       audit: {
         schema: SUPPORTED_SCHEMA,
         existingTracksUntouched: true,
         existingSegmentsUntouched: true,
+        canvasChangedOnlyForBlankDraft: reference.canvasChanged,
         timelineMirrorsInSync: true,
         timelineMirrorCount: files.length,
         videosEmbeddedInDraft: true,
@@ -458,6 +528,6 @@ async function exportProduction(manifestPath) {
   }
 }
 
-const manifestPath = parseArgs(process.argv.slice(2));
-const result = await exportProduction(manifestPath);
+const args = parseArgs(process.argv.slice(2));
+const result = await exportProduction(args.manifestPath, args.projectId);
 console.log(JSON.stringify(result, null, 2));

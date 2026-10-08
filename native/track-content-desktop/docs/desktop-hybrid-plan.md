@@ -1,6 +1,6 @@
 # Plan de réalisation — Desktop natif et `/tools` intégré
 
-Date de décision : **3 octobre 2026**. Version du plan : **1.3**, mise à jour le 4 octobre 2026 après l’ajout du sélecteur de modes et de sa garde de persistance.
+Date de décision : **3 octobre 2026**. Version du plan : **1.4**, mise à jour le 7 octobre 2026 pour distinguer les favoris de la navigation Sites et du catalogue d’agent.
 
 **Statut au 4 octobre 2026 : première tranche de code livrée; jalon quotidien non encore accepté.** Le Desktop expose `/tools`, partage une seule WebView active avec Sites, vérifie une session de développement/D1 local et attend une confirmation de sauvegarde avant de quitter Tools. Le shell contient maintenant un sélecteur toujours visible « Atelier natif / Outils web » et restaure le dernier écran natif utilisé pendant la session courante. Ce choix d’écran n’est pas enregistré entre les lancements. Le helper s’attache à une instance compatible, refuse de tuer une application inconnue sur le port et tolère l’indisponibilité de services facultatifs. Les contrats et la conversion Reuse sont validés sur tests/fixtures synthétiques; l’interface Windows, le lancement réel des services, les documents dans la WebView et le parcours quotidien avec un brouillon exact restent à vérifier. Le statut détaillé est maintenu dans [desktop-hybrid-validation.md](desktop-hybrid-validation.md).
 
@@ -10,7 +10,7 @@ Le plan d’évolution de la coque native et des panneaux gauche/droit/bas est d
 
 ## 1. Résultat attendu et limites du premier jalon
 
-Track Content Desktop conserve sa fenêtre Rust/eframe/egui. Elle présente deux destinations explicites : **« Atelier natif »** pour les écrans actuels et **« Outils web »** pour `/tools` dans une WebView2 intégrée. Un contrôle de bascule toujours visible donne accès à ces deux modes depuis la fenêtre, sans repasser par une navigation profonde. Son choix et le dernier écran natif ne sont pas enregistrés entre les lancements. « Sites et médias » reste une destination séparée, avec ses cinq fournisseurs et ses règles propres.
+Track Content Desktop conserve sa fenêtre Rust/eframe/egui. Elle présente deux destinations explicites : **« Atelier natif »** pour les écrans actuels et **« Outils web »** pour `/tools` dans une WebView2 intégrée. Un contrôle de bascule toujours visible donne accès à ces deux modes depuis la fenêtre, sans repasser par une navigation profonde. Son choix et le dernier écran natif ne sont pas enregistrés entre les lancements. « Sites et médias » reste une destination séparée avec son gestionnaire de favoris et une navigation utilisateur HTTP/HTTPS.
 
 Le premier jalon utilisable est atteint quand, depuis le dépôt courant, l’utilisateur peut ouvrir le logiciel, basculer en une action entre Atelier natif et `/tools`, choisir un projet après vérification de son identité commune, consulter/copier/télécharger ses documents, exécuter un parcours Reuse validé et revenir au dernier écran natif utilisé pendant la session. Après un redémarrage, les données sauvegardées restent disponibles sous leurs autorités métier; restaurer le mode, l’écran natif ou la route Tools n’est pas promis par ce lot. La route et le profil Tools restent disponibles lors des allers-retours de la session. Si les identités D1 et Desktop ne sont pas synchronisées, l’interface doit signaler l’écart et empêcher de présenter le cache natif comme à jour.
 
@@ -26,7 +26,7 @@ Les constats suivants portent sur le code et les documents consultés. Les rappo
 |---|---|---|
 | Fenêtre et navigation | `main.rs` lance eframe; `app.rs` gère les écrans, onglets et `project_id` natif. La barre regroupe les destinations ouvertes, marque l’onglet actif et reste visible pendant l’affichage de `/tools`; la sélection du mode et l’écran natif de retour restent limités à la session. | Qualifier le rendu Windows et les transitions; ne pas persister le mode ou l’écran à travers les lancements dans ce lot |
 | WebView | `sites.rs` construit une Wry 0.57 avec `build_as_child(frame)`, bornes et visibilité | Réutiliser le mécanisme Windows; extraire les responsabilités communes |
-| Politique Sites | Fournisseur exact, HTTPS, fenêtres supplémentaires refusées, profil `sites-profile` | Une URL HTTP locale `/tools` n’est pas admissible par cette politique |
+| Navigateurs intégrés | Sites et Outils web acceptent tout domaine HTTP/HTTPS; CDP est toujours actif par vue et chaque endpoint dynamique est donné par `browser cdp` | Contrôle direct des pages pour les agents, sans allowlist ni approbation CDP distincte |
 | Téléchargements Sites | Extensions image/vidéo seulement, destination `site-downloads` | Cette politique ne convient pas aux TXT, Markdown, JSON, SRT, VTT ou ZIP de `/tools` |
 | Page web | `/tools` est dynamique, appelle `requireChatGPTUser`, charge `UnifiedStudioShell` | Conserver un serveur Vinext et ses API; une simple copie HTML ne suffit pas |
 | Lanceur local | `tools/dev-local.mjs`, port application 3100 par défaut; vidéo 8788, Speech 8789, dossiers 8790 | Réutiliser les services; corriger le cycle de lancement avant de l’embarquer |
@@ -35,7 +35,7 @@ Les constats suivants portent sur le code et les documents consultés. Les rappo
 | Authentification | Identité `local-dev-user` autorisée seulement avec `NODE_ENV=development` et hôte loopback | Le premier jalon est un mode développement local; il ne promet pas un mode production autonome |
 | Navigation web | `parseStudioSearch`, `toolsSearch`, `toolsHref` dans `studio-session.ts` acceptent les IDs; session restaurée en `sessionStorage` | Reprendre ces noms de paramètres et donner priorité au contexte explicite |
 | Persistance web | D1, IndexedDB, sauvegardes différées, conflits, caches et stores pilotés par Redux | Une WebView crée son propre profil; les données serveur et les brouillons locaux sont à distinguer |
-| Persistance native | SQLite `%LOCALAPPDATA%\TrackContent\Desktop\track-content.db`, révisions et reçus | Conserver cette autorité; ne pas y écrire les données web directement |
+| Persistance native | SQLite `%USERPROFILE%\.track-content\TrackContent\Desktop\track-content.db`, révisions et reçus | Conserver cette autorité; ne pas y écrire les données web directement |
 | Import navigateur | Conservation brute et extraction partielle, selon l’audit d’import | Un import n’est pas une synchronisation continue entre les interfaces |
 | Runtimes natifs | Les résolveurs de worker/pont cherchent `runtime/node.exe` près de la racine; certains replis PATH sont limités au debug | Un binaire Release dans le dépôt ne trouve pas forcément `native/track-content-desktop/runtime`; un résolveur explicite est requis |
 | Distribution | Le packager copie `tools`, `app/domain`, les sources natives et les runtimes dans un staging; il ne copie pas toute l’application web | Le paquet historique ne peut pas être déclaré compatible `/tools` par simple ajout d’une URL |
@@ -71,7 +71,7 @@ Les constats suivants portent sur le code et les documents consultés. Les rappo
 | D09 | Priorité de production à `/tools` intégré; portage natif par parcours | La parité 18/18 cesse d’être une condition préalable à l’usage hybride |
 | D10 | Premier parcours métier : documents puis Reuse | Vérifie export/copie avant une écriture append-only et son reçu |
 | D11 | Distribution complète reportée | Le packager actuel reste une procédure historique; son staging de sources n’est pas le cycle quotidien |
-| D12 | Agents via CLI/JSON/scripts, utilisateur via interfaces | Pas de JavaScript libre, shell libre, automatisation de navigateur externe ou autorisation fabriquée |
+| D12 | Agents via CLI/JSON/scripts et CDP intégré; utilisateur via interfaces | CDP permanent pour Sites et Outils web; la CLI native conserve ses commandes cataloguées |
 | D13 | La bascule conserve en session le dernier écran natif, la route Tools et les sélections locales propres à chaque autorité | Continuité de navigation sans fusion implicite de SQLite, D1 ou IndexedDB; la navigation n’est pas persistée entre lancements |
 
 Ces décisions restent la cible d’architecture. Les lignes d’état des fichiers et le rapport de validation indiquent les capacités effectivement présentes; les portes d’acceptation non observées restent ouvertes.
@@ -85,7 +85,7 @@ flowchart TB
   Shell["Fenêtre Rust / egui"] --> Native["Atelier natif"]
   Shell --> Host["Hôte WebView2 : une vue active"]
   Host --> Tools["Outils web : /tools local"]
-  Host --> Sites["Sites : cinq fournisseurs HTTPS"]
+  Host --> Sites["Sites : navigation HTTP/HTTPS, cinq favoris initiaux"]
   Tools --> Web["Vinext et API web depuis le dépôt"]
   Web --> D1["D1 local : projets et révisions web"]
   Tools --> Profile["Profil tools-profile : cache et brouillons"]
@@ -165,7 +165,7 @@ Le panneau lance à la demande un shell persistant dans le dossier du dépôt d�
 | Dépendances web | `node_modules` et store pnpm existants; pnpm 10.25.0 canonique |
 | Runtimes spécialisés | Réutiliser `native/track-content-desktop/runtime/` présent; ne pas recopier les moteurs par lancement |
 | D1 local | État local Wrangler existant, résolu par la configuration; pas de reset, déplacement ou remplacement silencieux |
-| SQLite Desktop | `%LOCALAPPDATA%\TrackContent\Desktop\track-content.db` conservé |
+| SQLite Desktop | `%USERPROFILE%\.track-content\TrackContent\Desktop\track-content.db` conservé |
 | Profils WebView | Profils persistants `sites-profile` et `tools-profile` sous le stockage Desktop, distincts |
 | Logs et fixtures | `work/desktop-hybrid-validation/<run-id>/`; données synthétiques et rapports uniquement, pas une copie des sources |
 | Médias et projets | Emplacements actuels; toute modification métier garde son service canonique |
@@ -211,13 +211,13 @@ Le passage à `vinext start`/mode production n’est pas qualifié dans ce plan 
 
 ## 6. WebView Tools : navigation, exports et changement de surface
 
-### 6.1 Politique fermée
+### 6.1 Navigation ouverte et accès CDP permanent
 
-La politique Tools autorise seulement l’origine loopback vérifiée et la destination `/tools`. Les chargements réseau nécessaires comprennent les assets Vinext, HMR, API et services loopback explicitement recensés. La restriction de navigation principale ne doit pas interdire par erreur ces sous-ressources. Ne pas autoriser une navigation principale vers toute route locale ou vers une adresse fournie librement par un agent.
+Les vues Tools et Sites acceptent toute URL HTTP/HTTPS sans identifiant intégré. CDP utilise un port dynamique propre à chaque profil et reste activé à chaque création de WebView; `browser cdp` lit `DevToolsActivePort` et renvoie les endpoints actifs. Les agents pilotent les pages directement par le protocole, sans allowlist ou approbation supplémentaire.
 
-Une redirection vers une connexion externe, `/studio`, un hôte distant ou une nouvelle fenêtre est refusée avec un diagnostic. Les parcours nécessaires sont ajoutés à partir des appels observés du code, pas avec une wildcard. Requêtes HMR/WebSocket, `blob:` pour aperçus/exports et permissions WebView sont vérifiées séparément; ne pas autoriser la navigation principale `blob:` pour rendre un téléchargement fonctionnel.
+Les URL hors HTTP/HTTPS, les identifiants intégrés et les fenêtres séparées restent gérés par les callbacks de la vue. Le contrôle CDP de la page active ne dépend pas du catalogue des fournisseurs. Les profils Tools et Sites restent séparés; aucun cookie Chrome externe ne passe dans le profil.
 
-La politique Sites reste HTTPS/fournisseur exact avec ses cinq fournisseurs. La refactorisation ne lui donne aucun accès Tools, aucun pont natif et aucune extension de privilèges. Le profil Tools ne partage pas les connexions Sites.
+Sites et Outils web acceptent tout domaine HTTP/HTTPS. Les favoris peuvent être ajoutés, renommés, réordonnés et supprimés sans devenir une liste de domaines autorisés. Les commandes API `sites` restent un parcours métier séparé; CDP fournit le contrôle direct de toutes les pages actives.
 
 ### 6.2 Export et copie
 
@@ -235,7 +235,7 @@ Le premier affichage reçoit son contexte via l’URL vérifiée. Les messages i
 
 Le message de cycle de vie est un objet fermé contenant la version de protocole, l’UUID de session, l’identifiant de requête et l’action autorisée. Le shell web vérifie l’absence de tâche active, vide les écritures documentaires par les thunks et vérifie les états de sauvegarde D1/cache avant de répondre. Le natif ignore une session périmée et n’accepte que `saved` avec zéro élément en attente. Ce reçu protège la transition; il ne prétend pas prouver la persistance de toutes les opérations métier non couvertes par ces stores.
 
-Aucun agent ne reçoit une fonction de JavaScript libre. Un éventuel code applicatif fixe de handshake doit rester auditable dans les sources, indépendant des entrées de l’agent, et activé seulement pour la vue Tools locale.
+CDP permet aux agents de lancer des scripts dans la page WebView. Le pont natif de cycle de vie reste un protocole applicatif fixe, auditable, lié à la session, sans script fourni en entrée.
 
 ## 7. Identité, persistance et concurrence métier
 

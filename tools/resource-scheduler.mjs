@@ -12,6 +12,7 @@ const MUTEX = path.join(ROOT, "scheduler.lock");
 const MiB = 1024 * 1024;
 const context = new AsyncLocalStorage();
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000;
+const STALE_MUTEX_RECOVERY_MS = 30_000;
 
 function configuredInteger(name, fallback, minimum = 1, maximum = Number.MAX_SAFE_INTEGER) {
   const value = Number.parseInt(process.env[name] || "", 10);
@@ -129,12 +130,19 @@ async function waitForExistingMutex(signal) {
   try {
     const [text, info] = await Promise.all([readFile(MUTEX, "utf8"), stat(MUTEX)]);
     const owner = JSON.parse(text);
-    if (!processIsAlive(owner.pid) && Date.now() - info.mtimeMs > 1000) await rm(MUTEX, { force: true });
+    const ageMs = Date.now() - info.mtimeMs;
+    if ((!processIsAlive(owner.pid) && ageMs > 1000) || ageMs > STALE_MUTEX_RECOVERY_MS) {
+      // A live process can still leave a mutex file behind after its short
+      // critical section has failed to clean it up. Scheduler callbacks only
+      // inspect and atomically update small lease records, so a file this old
+      // is stale even when its recorded PID remains alive elsewhere.
+      await rm(MUTEX, { force: true });
+    }
   } catch (readError) {
     if (readError?.code === "ENOENT") return;
     try {
       const info = await stat(MUTEX);
-      if (Date.now() - info.mtimeMs > 30_000) await rm(MUTEX, { force: true });
+      if (Date.now() - info.mtimeMs > STALE_MUTEX_RECOVERY_MS) await rm(MUTEX, { force: true });
     } catch { /* Retry below. */ }
   }
   await sleep(60, signal);

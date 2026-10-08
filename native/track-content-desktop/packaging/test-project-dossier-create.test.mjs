@@ -7,12 +7,12 @@ import test from "node:test";
 const packageRoot = process.env.TRACK_CONTENT_TEST_PACKAGE_ROOT || "";
 const packageRunnerPath = path.join(packageRoot, "tools", "project-dossier-desktop-runner.mjs");
 
-test("packaged runner creates and resumes a linked project from an isolated CapCut fixture", {
+test("packaged runner refuses direct project/ creation without mutating the Dossier registry or CapCut draft", {
   skip: !packageRoot || !process.env.TRACK_CONTENT_DESKTOP_EXECUTABLE || !process.env.LOCALAPPDATA,
 }, async () => {
   const localAppData = process.env.LOCALAPPDATA;
   const dataRoot = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR || path.join(localAppData, "TrackContent", "Desktop");
-  const dossierRoot = path.join(localAppData, "TrackContent", "Desktop", "project-dossiers");
+  const dossierRoot = path.join(dataRoot, "project-dossiers");
   const indexPath = path.join(dossierRoot, "_registry", "Index.md");
   await mkdir(path.dirname(indexPath), { recursive: true });
   await writeFile(indexPath, "# Index importé\n\n- Dernier identifiant attribué : `00000000`\n", { encoding: "utf8", flag: "wx" })
@@ -26,12 +26,10 @@ test("packaged runner creates and resumes a linked project from an isolated CapC
   await writeFile(path.join(draftPath, "draft_meta_info.json"), JSON.stringify({ draft_id: draftId, draft_name: title }), "utf8");
   await writeFile(path.join(draftPath, "draft_content.json"), JSON.stringify({ id: draftId, name: title, version: 360000, fps: 30, tracks: [], materials: { videos: [] } }), "utf8");
 
-  const [{ withResourceLease, resourceLeaseEnvironment }, { runLocalCommand }, runner] = await Promise.all([
+  const [{ withResourceLease, resourceLeaseEnvironment }, runner] = await Promise.all([
     import(pathToFileURL(path.join(packageRoot, "tools", "resource-scheduler.mjs")).href),
-    import(pathToFileURL(path.join(packageRoot, "tools", "local-process.mjs")).href),
     import(pathToFileURL(packageRunnerPath).href),
   ]);
-  const projectId = runner.projectIdForTitle(title);
   const resources = { profile: "write", memoryMiB: 512, cpuThreads: 1, locks: ["capcut-write", "project-write", "project-dossier-index"] };
   const envNames = [
     "TRACK_AGENT_DESKTOP_APPROVAL_ID", "TRACK_AGENT_DESKTOP_APPROVED_SCRIPT_ID", "TRACK_AGENT_DESKTOP_APPROVED_PROJECT_ID",
@@ -45,53 +43,26 @@ test("packaged runner creates and resumes a linked project from an isolated CapC
   process.env.TRACK_AGENT_DESKTOP_APPROVED_PROJECT_ID = "desktop-global";
   process.env.TRACK_AGENT_SCRIPT_PROJECT_ID = "desktop-global";
 
-  const messages = [];
-  const originalLog = console.log;
+  const indexBefore = await readFile(indexPath, "utf8");
+  const draftContentPath = path.join(draftPath, "draft_content.json");
+  const draftMetaPath = path.join(draftPath, "draft_meta_info.json");
+  const draftContentBefore = await readFile(draftContentPath, "utf8");
+  const draftMetaBefore = await readFile(draftMetaPath, "utf8");
   try {
     await withResourceLease(resources, async () => {
       Object.assign(process.env, resourceLeaseEnvironment());
-      const runAction = async (runNumber) => {
-        process.env.TRACK_AGENT_DESKTOP_APPROVAL_ID = `package-create-approval-${runNumber}`;
-        process.env.TRACK_AGENT_SCRIPT_RUN_ID = `package-create-run-${runNumber}`;
-        console.log = (...values) => messages.push(values.join(" "));
-        try { await runner.createNativeProjectDossier({ title, metadata: { subject: "Sujet fourni par le test isolé" } }); }
-        finally { console.log = originalLog; }
-        return JSON.parse(messages.at(-1));
-      };
-
-      const created = await runAction(1);
-      assert.equal(created.format, "track-content-project-create-result-v1");
-      assert.equal(created.project.project_id, projectId);
-      assert.equal(created.project.draft_id, draftId);
-      const folderId = created.folder.folder_id;
-      assert.equal(folderId, "00000001");
-
-      const folder = path.join(dossierRoot, folderId);
-      const info = await readFile(path.join(folder, "Info.md"), "utf8");
-      assert.match(info, new RegExp(projectId));
-      assert.match(info, new RegExp(draftId));
-      for (const document of ["Info.md", "plan.md", "Prompts.md", "users.md"]) {
-        assert.ok((await readFile(path.join(folder, document), "utf8")) !== undefined, `${document} doit être créé`);
-      }
-      const index = await readFile(path.join(dossierRoot, "Index.md"), "utf8");
-      assert.match(index, /Dernier identifiant attribué : `00000001`/);
-
-      const operationsResult = await runLocalCommand(process.env.TRACK_CONTENT_DESKTOP_EXECUTABLE, ["operations", projectId], {
-        cwd: packageRoot,
-        resources,
-      });
-      assert.equal(operationsResult.code, 0, operationsResult.stderr);
-      const operations = JSON.parse(operationsResult.stdout).operations;
-      assert.ok(operations.some((operation) => operation.operation_id === `project-create-${projectId}` && operation.status === "completed"));
-      assert.ok(operations.some((operation) => operation.operation_id === `project-create-folder-${projectId}` && operation.status === "completed"));
-
-      const resumed = await runAction(2);
-      assert.equal(resumed.status, "already-complete");
-      assert.equal(resumed.folder_id, folderId);
-      assert.equal((await readFile(path.join(folder, "Info.md"), "utf8")), info, "la reprise ne remplace pas le dossier existant");
+      process.env.TRACK_AGENT_DESKTOP_APPROVAL_ID = "package-create-approval-1";
+      process.env.TRACK_AGENT_SCRIPT_RUN_ID = "package-create-run-1";
+      await assert.rejects(
+        runner.createNativeProjectDossier({ title, metadata: { subject: "Sujet fourni par le test isolé" } }),
+        /projects preview-create <title>/,
+      );
     });
+    assert.equal(await readFile(indexPath, "utf8"), indexBefore, "l’Index Dossiers ne doit pas changer");
+    await assert.rejects(readFile(path.join(dossierRoot, "00000001", "Info.md"), "utf8"), { code: "ENOENT" });
+    assert.equal(await readFile(draftContentPath, "utf8"), draftContentBefore, "le brouillon CapCut ne doit pas changer");
+    assert.equal(await readFile(draftMetaPath, "utf8"), draftMetaBefore, "les métadonnées CapCut ne doivent pas changer");
   } finally {
-    console.log = originalLog;
     for (const name of envNames) {
       const value = previous.get(name);
       if (value === undefined) delete process.env[name];

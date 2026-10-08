@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "executableSha256": "655f8e8b3b69c98ba9acd06d5ddd0448d998897e5e377056b6164dc0c480eadd",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "profile": "temporary diagnostic profile; no production data",
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "visualInspectionScope": "Compared each captured state with its current Rust owner; reviewed Voice and Vectorize proposal labels, values, enabled states, and layout against the code and capture.",
+  "snapshots": [
+    {
+      "surface": "voice",
+      "path": "module-voice-active-fixture.png",
+      "sha256": "394f8568296c93c9450dc136ded3d5c07df31bb09720dbd6f343b0e984cf125b",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "surface": "vectorize",
+      "path": "module-vectorize-active-fixture.png",
+      "sha256": "27e7baf64f5733ebb11fda227cc00fd2d154284d559a020ef4f37c749a744f08",
+      "width": 1600,
+      "height": 1000
+    }
+  ]
+}

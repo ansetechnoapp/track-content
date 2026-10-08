@@ -576,7 +576,7 @@ pub fn save_analysis_output(
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être vérifiés."
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les résultats Desktop ne peuvent pas être vérifiés."
                 .to_owned()
         })?;
     let data_dir = fs::canonicalize(local_app_data.join("TrackContent").join("Desktop"))
@@ -780,7 +780,7 @@ pub fn write_separation_action_request(
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; la demande Desktop ne peut pas être enregistrée.".to_owned()
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); la demande Desktop ne peut pas être enregistrée.".to_owned()
         })?;
     let desktop_root = fs::canonicalize(local_app_data.join("TrackContent").join("Desktop"))
         .map_err(|error| format!("Dossier de données Desktop inaccessible : {error}"))?;
@@ -818,7 +818,7 @@ pub fn save_outputs(request: &ReviewRequest) -> Result<SavedReview, String> {
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être enregistrés."
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les résultats Desktop ne peuvent pas être enregistrés."
                 .to_owned()
         })?;
     let mut database = Database::open()?;

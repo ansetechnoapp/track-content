@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { probeVideo } from "./video-media-probe.mjs";
+import { assertNoSymlinkPath } from "./project-path-guards.mjs";
+import { verifyResourceLease } from "./resource-scheduler.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const PROJECTS_ROOT = path.join(ROOT, "project");
@@ -31,29 +33,42 @@ function identityFromInfo(text) {
 
 async function createManifest(args) {
   const localProjectId = argValue(args, "--project");
-  if (!/^\d{8,}$/.test(localProjectId)) throw new Error("Utilisation : pnpm run video:capcut-manifest -- --project <identifiant-dossier> [--media-dir production/capcut-media] [--track-name <nom>]");
+  const studioProjectId = argValue(args, "--studio-project-id");
+  if (!/^\d{8,}$/.test(localProjectId) || !studioProjectId) throw new Error("Utilisation : pnpm run agent:scripts -- approve-run video.capcut-manifest --project-id <projectId> --input projectId=<projectId> --input localProjectId=<dossier> --input mediaDirectory=production/capcut-media --input format=<9:16|16:9> --input trackName=<nom>");
+  const projectLockKey = studioProjectId.replace(/[^a-zA-Z0-9._-]/gu, "_").slice(0, 100);
+  await verifyResourceLease({ profile: "write", memoryMiB: 512, cpuThreads: 1, locks: [`project-write:${projectLockKey}`] });
+  const format = argValue(args, "--format", "9:16");
+  const canvas = format === "9:16"
+    ? { width: 1080, height: 1920 }
+    : format === "16:9"
+      ? { width: 1920, height: 1080 }
+      : null;
+  if (!canvas) throw new Error("Le format doit être 9:16 ou 16:9.");
   const projectDirectory = path.join(PROJECTS_ROOT, localProjectId);
+  const realProjectDirectory = await assertNoSymlinkPath(PROJECTS_ROOT, projectDirectory, "directory", "Dossier-projet");
+  if (process.env.TRACK_AGENT_SCRIPT_PROJECT_ID && process.env.TRACK_AGENT_SCRIPT_PROJECT_ID !== studioProjectId) {
+    throw new Error("Le projectId de la demande approuvée ne correspond pas à l’identité Studio du manifeste.");
+  }
   const infoPath = path.join(projectDirectory, "Info.md");
+  await assertNoSymlinkPath(realProjectDirectory, infoPath, "file", "Info.md");
   const identity = identityFromInfo(await readFile(infoPath, "utf8").catch(() => ""));
-  if (identity.localProjectId !== localProjectId || !identity.title || identity.title !== identity.capcutTitle || !identity.projectId || !identity.draftId) {
+  if (identity.localProjectId !== localProjectId || identity.projectId !== studioProjectId || !identity.title || identity.title !== identity.capcutTitle || !identity.draftId) {
     throw new Error("Info.md doit contenir le titre exact, les identifiants Studio/CapCut et un titre CapCut identique.");
   }
 
   const mediaDirectory = path.resolve(projectDirectory, argValue(args, "--media-dir", "production/capcut-media"));
-  if (!inside(projectDirectory, mediaDirectory) || !(await stat(mediaDirectory).catch(() => null))?.isDirectory()) {
-    throw new Error("Le dossier source doit exister à l’intérieur du dossier de production sélectionné.");
-  }
+  const realMediaDirectory = await assertNoSymlinkPath(realProjectDirectory, mediaDirectory, "directory", "Dossier média");
   const files = (await readdir(mediaDirectory, { withFileTypes: true }))
     .filter((entry) => entry.isFile() && path.extname(entry.name).toLowerCase() === ".mp4")
-    .map((entry) => path.join(mediaDirectory, entry.name))
+    .map((entry) => path.join(realMediaDirectory, entry.name))
     .sort((left, right) => path.basename(left).localeCompare(path.basename(right), "fr", { numeric: true }));
   if (!files.length) throw new Error("Aucun MP4 n’a été trouvé dans le dossier source.");
   if (files.length > 100) throw new Error("Le dossier contient plus de 100 MP4; préparer plusieurs pistes distinctes.");
 
   const media = files.map((filePath, index) => {
     const details = probeVideo(filePath);
-    if (details.width !== 1080 || details.height !== 1920 || details.fps !== 30) {
-      throw new Error(`${path.basename(filePath)} doit être vertical 1080×1920 à 30 i/s; détecté ${details.width}×${details.height} à ${details.fps} i/s.`);
+    if (details.width !== canvas.width || details.height !== canvas.height || details.fps !== 30) {
+      throw new Error(`${path.basename(filePath)} doit être ${format} (${canvas.width}×${canvas.height}) à 30 i/s; détecté ${details.width}×${details.height} à ${details.fps} i/s.`);
     }
     return {
       scene: index + 1,
@@ -70,10 +85,12 @@ async function createManifest(args) {
   });
   const durationSeconds = Number(media.reduce((sum, clip) => sum + clip.durationSeconds, 0).toFixed(3));
   const productionDirectory = path.join(projectDirectory, "production");
+  const realProductionDirectory = await assertNoSymlinkPath(realProjectDirectory, productionDirectory, "directory", "Dossier production");
   const manifestPath = path.join(productionDirectory, "capcut-manifest.json");
+  const realManifestPath = path.join(realProductionDirectory, path.basename(manifestPath));
   const replace = args.includes("--replace");
   const dryRun = args.includes("--dry-run");
-  if (!replace && !dryRun && await stat(manifestPath).catch(() => null)) {
+  if (!replace && !dryRun && await lstat(realManifestPath).catch(() => null)) {
     throw new Error(`Le manifeste existe déjà : ${manifestPath}. Relance avec --replace après avoir vérifié que tu veux le régénérer.`);
   }
   const trackName = argValue(args, "--track-name", `Track Content · ${identity.title} · Montage`);
@@ -85,20 +102,20 @@ async function createManifest(args) {
     draftId: identity.draftId,
     title: identity.title,
     trackName,
-    format: "9:16",
-    width: 1080,
-    height: 1920,
+    format,
+    width: canvas.width,
+    height: canvas.height,
     fps: 30,
     durationSeconds,
-    renderer: "Médias locaux préparés par scripts; montage final dans CapCut",
+    renderer: "Rendu local HyperFrames; piste assemblée dans CapCut",
     clips: media,
     generatedAt: new Date().toISOString(),
   };
   if (!dryRun) {
-    await mkdir(productionDirectory, { recursive: true });
-    await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+    await mkdir(realProductionDirectory, { recursive: true });
+    await writeFile(realManifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   }
-  return { dryRun, written: !dryRun, manifestPath, trackName, clipCount: media.length, durationSeconds, projectId: identity.projectId, draftId: identity.draftId, clips: media.map(({ file, durationSeconds: duration }) => ({ file, durationSeconds: duration })) };
+  return { dryRun, written: !dryRun, manifestPath: realManifestPath, trackName, format, width: canvas.width, height: canvas.height, clipCount: media.length, durationSeconds, projectId: identity.projectId, draftId: identity.draftId, clips: media.map(({ file, durationSeconds: duration }) => ({ file, durationSeconds: duration })) };
 }
 
 try {

@@ -5,7 +5,9 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { parseArgs, preflightHyperFrames, resolveDesktopDataRoot, resolveRuntime } from "../tools/hyperframes-native-runner.mjs";
+import { getAgentScript } from "../tools/agent-script-registry.mjs";
+import { HYPERFRAMES_RENDER_RESOURCES, resolveHyperFramesRenderCpuThreads } from "../tools/hyperframes-render-resources.mjs";
+import { buildHyperFramesRenderArgs, gpuH264ProbeArgs, parseArgs, preflightHyperFrames, resolveDesktopDataRoot, resolveRuntime } from "../tools/hyperframes-native-runner.mjs";
 
 test("HyperFrames runner accepts only the versioned module's closed action options", () => {
   assert.deepEqual(parseArgs(["--action", "preflight", "--project-id", "00000001", "--quality", "preview"]), {
@@ -14,6 +16,40 @@ test("HyperFrames runner accepts only the versioned module's closed action optio
   assert.throws(() => parseArgs(["--action", "render", "--project-id", "p1", "--quality", "final", "--output", "C:\\unsafe.mp4"]), /Options refusées/u);
   assert.throws(() => parseArgs(["--action", "shell", "--project-id", "p1", "--quality", "final"]), /action doit/u);
   assert.throws(() => parseArgs(["--action", "render", "--project-id", "p1", "--quality", "draft"]), /quality doit/u);
+});
+
+test("HyperFrames uses direct GPU MP4 when a hardware H.264 encoder was validated", () => {
+  assert.deepEqual(buildHyperFramesRenderArgs({ quality: "final", outputPath: "out.mp4", hardwareEncoder: "h264_qsv" }), [
+    "render", "--gpu", "--quality", "standard", "--workers", "4", "--format", "mp4", "--output", "out.mp4",
+  ]);
+  assert.deepEqual(buildHyperFramesRenderArgs({ quality: "preview", outputPath: "intermediate.webm" }), [
+    "render", "--quality", "draft", "--workers", "4", "--format", "webm", "--output", "intermediate.webm",
+  ]);
+});
+
+test("HyperFrames hardware probe writes a full one-second MP4 sequence", () => {
+  assert.deepEqual(gpuH264ProbeArgs("h264_qsv", "probe.mp4"), [
+    "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+    "testsrc2=duration=1:size=640x360:rate=30", "-frames:v", "30", "-an", "-c:v", "h264_qsv",
+    "-pix_fmt", "nv12", "-movflags", "+faststart", "probe.mp4",
+  ]);
+});
+
+test("HyperFrames registry and runner share the same protected render budget", () => {
+  assert.deepEqual(getAgentScript("hyperframes.render").resources, HYPERFRAMES_RENDER_RESOURCES);
+  assert.deepEqual(HYPERFRAMES_RENDER_RESOURCES, {
+    profile: "render",
+    memoryMiB: 2304,
+    cpuThreads: resolveHyperFramesRenderCpuThreads(),
+    locks: ["heavy-render"],
+  });
+});
+
+test("HyperFrames worker reservation adapts to the scheduler CPU limit", () => {
+  assert.equal(resolveHyperFramesRenderCpuThreads({ logicalThreads: 8, configuredCpuThreads: "" }), 4);
+  assert.equal(resolveHyperFramesRenderCpuThreads({ logicalThreads: 4, configuredCpuThreads: "" }), 2);
+  assert.equal(resolveHyperFramesRenderCpuThreads({ logicalThreads: 2, configuredCpuThreads: "" }), 1);
+  assert.equal(resolveHyperFramesRenderCpuThreads({ logicalThreads: 16, configuredCpuThreads: "3" }), 3);
 });
 
 test("HyperFrames data root is fixed to the per-user Track Content Desktop library", () => {
@@ -101,7 +137,7 @@ test("HyperFrames preflight reports a missing Desktop library as a blocker befor
   }
 });
 
-test("installed-mode preflight accepts an existing Desktop project and blocks missing bundled engines without downloading", async () => {
+test("installed-mode preflight resolves the configured project root and blocks missing bundled engines without downloading", async () => {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "track-hyperframes-preflight-"));
   try {
     const userProfile = path.join(temporaryRoot, "profile");
@@ -123,8 +159,14 @@ test("installed-mode preflight accepts an existing Desktop project and blocks mi
     await writeFile(path.join(compositionRoot, "hyperframes.json"), JSON.stringify({ paths: { assets: "assets" } }));
     await writeFile(path.join(compositionRoot, "vendor", "gsap.min.js"), "/* local fixture */");
     const database = new DatabaseSync(path.join(dataRoot, "track-content.db"));
-    database.exec("CREATE TABLE projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL)");
-    database.prepare("INSERT INTO projects(project_id, title) VALUES (?, ?)").run("project-test", "Projet test");
+    database.exec(`CREATE TABLE project_registry (
+      folder_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, draft_id TEXT,
+      archived INTEGER NOT NULL, link_status TEXT NOT NULL, observed_capcut_title TEXT, link_issue TEXT
+    )`);
+    database.prepare(`INSERT INTO project_registry
+      (folder_id, project_id, title, draft_id, archived, link_status, observed_capcut_title, link_issue)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run("00000008", "project-test", "Projet test", "draft-test", 0, "verified", "Projet test", "");
     database.close();
 
     const env = {
@@ -132,12 +174,13 @@ test("installed-mode preflight accepts an existing Desktop project and blocks mi
       USERPROFILE: userProfile,
       LOCALAPPDATA: path.join(temporaryRoot, "virtualized-local").replaceAll("/", "\\"),
       TRACK_CONTENT_DESKTOP_DATA_DIR: dataRoot,
+      TRACK_CONTENT_PROJECT_ROOT: projectsRoot,
       TRACK_CONTENT_DESKTOP_RESOURCES_DIR: resources,
       TRACK_CONTENT_DESKTOP_RUNTIME_DIR: path.join(temporaryRoot, "missing-runtime"),
       TRACK_CONTENT_DESKTOP_FFMPEG_PATH: path.join(temporaryRoot, "missing-ffmpeg.exe"),
     };
     const report = await preflightHyperFrames({
-      projectId: "project-test", quality: "preview", projectsRoot, env,
+      projectId: "project-test", quality: "preview", env,
       packagedRuntimeRoot: path.join(temporaryRoot, "missing-packaged-runtime"),
     });
     assert.equal(report.schemaVersion, 1);
@@ -150,6 +193,7 @@ test("installed-mode preflight accepts an existing Desktop project and blocks mi
     assert.equal(report.ready, false);
     assert.equal(report.checks.find((check) => check.id === "hyperframes").ready, false);
     assert.equal(report.checks.find((check) => check.id === "offline-fonts").ready, false);
+    assert.equal(report.checks.find((check) => check.id === "gpu-encoder-probe").ready, false);
     assert.match(report.checks.find((check) => check.id === "hyperframes").detail, /aucun téléchargement/u);
     assert.match(report.blockers.join(" "), /Chromium headless local/u);
   } finally {

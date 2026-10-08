@@ -50,12 +50,15 @@ if (outputOverride) {
 const AUDIO_OUTPUT = path.join(OUTPUT_ROOT, "audio");
 const CLIP_OUTPUT = path.join(OUTPUT_ROOT, "capcut-media");
 const LOW_OUTPUT = path.join(OUTPUT_ROOT, "rendered");
+const HYPERFRAMES_RENDER_TIMEOUT_MS = 70 * 60 * 1000;
 const PREVIEW_OUTPUT = validationRun
   ? path.join(OUTPUT_ROOT, "codex-formation-60s-preview.mp4")
   : path.join(PUBLIC_ROOT, "demos", "codex-formation-60s-preview.mp4");
 const MANIFEST_OUTPUT = path.join(OUTPUT_ROOT, "capcut-manifest.json");
-const RENDERED_WEBM = path.join(ROOT, "work", "codex-training-hyperframes-render.webm");
-const RESOURCE_REQUEST = Object.freeze({ profile: "render", memoryMiB: 4096, cpuThreads: 3, locks: ["heavy-render"] });
+const RENDERED_WEBM = validationRun
+  ? path.join(OUTPUT_ROOT, "codex-training-hyperframes-render.webm")
+  : path.join(ROOT, "work", "codex-training-hyperframes-render.webm");
+const RESOURCE_REQUEST = Object.freeze({ profile: "render", memoryMiB: 2304, cpuThreads: 3, locks: ["heavy-render"] });
 
 function run(command, args, { timeout = 10 * 60 * 1000, cwd = ROOT } = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024, cwd, env: resourceLeaseEnvironment() });
@@ -165,7 +168,7 @@ function inspectVideo(ffmpeg, filePath, expectedDuration) {
 
 async function renderHyperFrames() {
   const compositionHtml = buildCodexTrainingHyperFramesComponent({ stylesheetHref: "vendor/tailwind.css", gsapHref: "vendor/gsap.min.js" });
-  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
+  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender, shouldCleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
   const ownerId = "codex-training-hyperframes";
   const queued = await createHyperFramesCompositionRender({
     projectId: ownerId,
@@ -193,8 +196,8 @@ async function renderHyperFrames() {
       const now = Date.now();
       if (now >= overallDeadline) throw new Error("Le rendu HyperFrames Codex a dépassé le délai global de 90 minutes.");
       if (job.status === "queued" && now >= queueDeadline) throw new Error("Le rendu HyperFrames Codex a attendu plus de 35 minutes le bail de ressources partagé.");
-      if (job.status === "running" && /^(?:Rendu des images|Encodage\b)/u.test(job.phase || "") && renderDeadline === null) renderDeadline = now + 45 * 60 * 1000;
-      if (renderDeadline !== null && now >= renderDeadline) throw new Error("Le rendu HyperFrames Codex a dépassé le délai de 45 minutes après sa première image.");
+      if (job.status === "running" && /^(?:Rendu des images|Encodage\b)/u.test(job.phase || "") && renderDeadline === null) renderDeadline = now + HYPERFRAMES_RENDER_TIMEOUT_MS;
+      if (renderDeadline !== null && now >= renderDeadline) throw new Error(`Le rendu HyperFrames Codex a dépassé le délai de ${HYPERFRAMES_RENDER_TIMEOUT_MS / 60_000} minutes après sa première image.`);
       await new Promise((resolve) => setTimeout(resolve, 400));
       job = await getHyperFramesRender(queued.jobId, ownerId);
       if (!job) throw new Error("Le service HyperFrames a perdu le rendu Codex.");
@@ -205,7 +208,7 @@ async function renderHyperFrames() {
     await mkdir(path.dirname(RENDERED_WEBM), { recursive: true });
     await copyFile(rendered.filePath, RENDERED_WEBM);
   } finally {
-    if (job.status !== "queued" && job.status !== "running") await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
+    if (shouldCleanupHyperFramesRender(job)) await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
   }
 }
 
@@ -213,7 +216,7 @@ async function main() {
   const totalDuration = SCENES.reduce((sum, scene) => sum + scene.durationSeconds, 0);
   if (SCENES.length !== 8 || totalDuration !== CODEX_TRAINING_HYPERFRAMES.durationSeconds) throw new Error("La formation doit comporter huit scènes pour une durée exacte de 60 secondes.");
   await Promise.all([mkdir(CLIP_OUTPUT, { recursive: true }), mkdir(LOW_OUTPUT, { recursive: true }), mkdir(path.dirname(PREVIEW_OUTPUT), { recursive: true }), mkdir(path.dirname(MANIFEST_OUTPUT), { recursive: true })]);
-  const voiceDurations = await withResourceLease({ profile: "render", memoryMiB: 3072, cpuThreads: 2, locks: ["heavy-render"] }, makeVoiceAssets, { onWaiting: () => console.log("En attente du budget RAM/CPU partagé…") });
+  const voiceDurations = await withResourceLease({ profile: "render", memoryMiB: 2304, cpuThreads: 2, locks: ["heavy-render"] }, makeVoiceAssets, { onWaiting: () => console.log("En attente du budget RAM/CPU partagé…") });
   await renderHyperFrames();
   const ffmpeg = resolveFfmpeg();
   const codec = chooseCodec(ffmpeg);

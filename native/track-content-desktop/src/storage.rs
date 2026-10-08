@@ -3,12 +3,115 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod project_revisions;
 
 pub struct Database {
     pub(crate) connection: Connection,
+}
+
+fn migrate_with_temporary_cleanup(
+    temporary: &Path,
+    migrate: impl FnOnce() -> Result<(), String>,
+    remove_temporary: impl FnOnce(&Path) -> std::io::Result<()>,
+    report_cleanup_warning: impl FnOnce(&str),
+) -> Result<(), String> {
+    let migration_result = migrate();
+    let cleanup_result = remove_temporary(temporary).or_else(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    });
+
+    match (migration_result, cleanup_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(primary), Ok(())) => Err(primary),
+        (Err(primary), Err(cleanup)) => Err(format!(
+            "{primary}; le nettoyage de la copie temporaire {} a aussi échoué : {cleanup}",
+            temporary.display()
+        )),
+        (Ok(()), Err(cleanup)) => {
+            report_cleanup_warning(&format!(
+                "Migration SQLite réussie; la base de destination est publiée ou déjà présente, mais la copie temporaire {} reste présente après l’échec du nettoyage : {cleanup}",
+                temporary.display()
+            ));
+            Ok(())
+        }
+    }
+}
+
+fn copy_legacy_database(
+    legacy_path: &Path,
+    destination: &Path,
+    migration_name: &str,
+) -> Result<(), String> {
+    let destination_parent = destination.parent().ok_or("Profil Desktop invalide.")?;
+    fs::create_dir_all(destination_parent).map_err(|error| {
+        format!(
+            "Impossible de préparer le dossier de migration {} : {error}",
+            destination_parent.display()
+        )
+    })?;
+    let legacy = Connection::open_with_flags(legacy_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| {
+            format!(
+                "{migration_name} depuis {} : {error}",
+                legacy_path.display()
+            )
+        })?;
+    // Publish a complete backup atomically; simultaneous GUI/CLI starts cannot
+    // overwrite a database created by the other.
+    let temporary = destination.with_file_name(format!("migration-{}.db", uuid::Uuid::new_v4()));
+    migrate_with_temporary_cleanup(
+        &temporary,
+        || {
+            legacy
+                .backup(rusqlite::MAIN_DB, &temporary, None)
+                .map_err(|error| {
+                    format!(
+                        "{migration_name} depuis {} interrompue; la source reste conservée et la destination {} n’a pas été publiée : {error}",
+                        legacy_path.display(),
+                        destination.display()
+                    )
+                })?;
+            match fs::hard_link(&temporary, destination) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+                Err(error) => Err(format!(
+                    "Publication de {migration_name} vers {} interrompue : {error}",
+                    destination.display()
+                )),
+            }
+        },
+        |path| fs::remove_file(path),
+        |warning| eprintln!("Avertissement : {warning}"),
+    )
+}
+
+fn migrate_legacy_local_app_data_database(
+    destination: &Path,
+    local_app_data: Option<&Path>,
+) -> Result<(), String> {
+    if destination.exists() {
+        return Ok(());
+    }
+    let Some(local_app_data) = local_app_data else {
+        return Ok(());
+    };
+
+    let legacy_desktop = local_app_data.join("TrackContent/Desktop/track-content.db");
+    if legacy_desktop.is_file() && legacy_desktop != destination {
+        return copy_legacy_database(&legacy_desktop, destination, "Migration Desktop");
+    }
+
+    let legacy_prototype = local_app_data.join("TrackContent/NativePrototype/track-content.db");
+    if legacy_prototype.is_file() && legacy_prototype != destination {
+        return copy_legacy_database(&legacy_prototype, destination, "Migration NativePrototype");
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -117,40 +220,10 @@ impl Database {
     pub fn open() -> Result<Self, String> {
         let local_app_data = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
-            .ok_or_else(|| "LOCALAPPDATA est absent; cette version cible Windows.".to_owned())?;
+            .ok_or_else(|| "Le profil Desktop partagé est introuvable; vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR.".to_owned())?;
         let destination = crate::desktop_data::root()?.join("track-content.db");
-        if !destination.exists() {
-            if let Some(legacy_root) = std::env::var_os("LOCALAPPDATA") {
-                let legacy_path =
-                    PathBuf::from(legacy_root).join("TrackContent/Desktop/track-content.db");
-                if legacy_path.is_file() && legacy_path != destination {
-                    fs::create_dir_all(destination.parent().ok_or("Profil Desktop invalide.")?)
-                        .map_err(|error| error.to_string())?;
-                    let legacy =
-                        Connection::open_with_flags(&legacy_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                            .map_err(|error| format!("Migration Desktop : {error}"))?;
-                    // Publish a complete backup atomically; simultaneous GUI/CLI
-                    // starts cannot overwrite a database created by the other.
-                    let temporary = destination
-                        .with_file_name(format!("migration-{}.db", uuid::Uuid::new_v4()));
-                    let migration = (|| -> Result<(), String> {
-                        legacy.backup(rusqlite::MAIN_DB, &temporary, None)
-                            .map_err(|error| format!("Migration Desktop interrompue; la source reste conservée : {error}"))?;
-                        match fs::hard_link(&temporary, &destination) {
-                            Ok(()) => Ok(()),
-                            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                                Ok(())
-                            }
-                            Err(error) => Err(format!(
-                                "Publication du profil Desktop interrompue : {error}"
-                            )),
-                        }
-                    })();
-                    let _ = fs::remove_file(&temporary);
-                    migration?;
-                }
-            }
-        }
+        let legacy_local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        migrate_legacy_local_app_data_database(&destination, legacy_local_app_data.as_deref())?;
         Self::open_at(&local_app_data)
     }
 
@@ -166,15 +239,7 @@ impl Database {
             .join("NativePrototype")
             .join("track-content.db");
         if !database_path.exists() && legacy_path.is_file() {
-            let legacy =
-                Connection::open_with_flags(&legacy_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                    .map_err(|error| {
-                        format!(
-                            "Impossible d’ouvrir la base du prototype en lecture seule : {error}"
-                        )
-                    })?;
-            legacy.backup(rusqlite::MAIN_DB, &database_path, None)
-                .map_err(|error| format!("Impossible de copier la base du prototype vers Desktop; la source a été conservée : {error}"))?;
+            copy_legacy_database(&legacy_path, &database_path, "Migration NativePrototype")?;
         }
         let connection = Connection::open(&database_path)
             .map_err(|error| format!("Impossible d’ouvrir la base locale Desktop : {error}"))?;
@@ -1023,8 +1088,15 @@ impl Database {
     }
 
     pub fn recover_interrupted(&mut self) -> Result<usize, String> {
+        self.recover_interrupted_with(process_is_running)
+    }
+
+    fn recover_interrupted_with(
+        &mut self,
+        mut process_is_running: impl FnMut(u32) -> Result<bool, String>,
+    ) -> Result<usize, String> {
         let running: Vec<(String, String, Option<i64>)> = {
-            let mut statement = self.connection.prepare("SELECT run_id, plan_json, worker_pid FROM runs WHERE status = 'running_checks' AND project_id IS NOT NULL AND length(trim(project_id)) > 0")
+            let mut statement = self.connection.prepare("SELECT run_id, plan_json, worker_pid FROM runs WHERE status = 'running_checks' AND project_id IS NOT NULL AND length(trim(project_id)) > 0 ORDER BY run_id")
                 .map_err(|error| format!("Impossible de rechercher les opérations interrompues : {error}"))?;
             let rows = statement
                 .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -1034,14 +1106,17 @@ impl Database {
             rows.collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(|error| format!("Une opération interrompue est illisible : {error}"))?
         };
-        let mut recovered = 0;
+        let mut interrupted_plans = Vec::new();
         for (run_id, plan_json, worker_pid) in running {
-            if let Some(pid) = worker_pid {
-                let pid = u32::try_from(pid)
-                    .map_err(|_| format!("Le PID enregistré pour {run_id} est invalide."))?;
-                if process_is_running(pid)? {
-                    continue;
-                }
+            let pid = worker_pid.ok_or_else(|| {
+                format!(
+                    "Impossible de vérifier le worker du run {run_id} : aucun PID n’est enregistré."
+                )
+            })?;
+            let pid = u32::try_from(pid)
+                .map_err(|_| format!("Le PID enregistré pour {run_id} est invalide."))?;
+            if process_is_running(pid)? {
+                continue;
             }
             let mut plan: RunPlan = serde_json::from_str(&plan_json)
                 .map_err(|error| format!("Le plan interrompu {run_id} est illisible : {error}"))?;
@@ -1052,6 +1127,11 @@ impl Database {
             }
             plan.status = "interrupted".to_owned();
             plan.worker_pid = None;
+            interrupted_plans.push(plan);
+        }
+
+        let mut recovered = 0;
+        for plan in interrupted_plans {
             self.save_progress(&plan)?;
             recovered += 1;
         }
@@ -2876,25 +2956,7 @@ fn checked_page(offset: usize, limit: usize) -> Result<(i64, i64), String> {
 fn process_is_running(pid: u32) -> Result<bool, String> {
     #[cfg(windows)]
     {
-        use std::process::{Command, Stdio};
-        let filter = format!("PID eq {pid}");
-        let output = Command::new("tasklist")
-            .args(["/FI", filter.as_str(), "/FO", "CSV", "/NH"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|error| format!("Impossible de vérifier le processus {pid} : {error}"))?;
-        if !output.status.success() {
-            return Err(format!("Windows n’a pas pu vérifier le processus {pid}."));
-        }
-        let listing = String::from_utf8_lossy(&output.stdout);
-        return Ok(listing.lines().any(|line| {
-            line.split(',')
-                .nth(1)
-                .and_then(|value| value.trim().trim_matches('"').parse::<u32>().ok())
-                == Some(pid)
-        }));
+        return windows_process::is_running(pid);
     }
     #[cfg(not(windows))]
     {
@@ -2903,9 +2965,332 @@ fn process_is_running(pid: u32) -> Result<bool, String> {
     }
 }
 
+#[cfg(windows)]
+mod windows_process {
+    use std::ffi::c_void;
+    use std::io;
+
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    pub(super) const WAIT_OBJECT_0: u32 = 0x0000_0000;
+    pub(super) const WAIT_TIMEOUT: u32 = 0x0000_0102;
+    const WAIT_FAILED: u32 = 0xffff_ffff;
+    pub(super) const ERROR_INVALID_PARAMETER: i32 = 87;
+
+    // SAFETY: These declarations use the Win32 `HANDLE`, `DWORD`, `BOOL`, and system ABI
+    // signatures for Kernel32 process synchronization functions.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> *mut c_void;
+        fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    pub(super) fn is_running(pid: u32) -> Result<bool, String> {
+        if pid == 0 {
+            return Err("Le PID enregistré pour le worker est invalide.".to_owned());
+        }
+
+        // SAFETY: The call receives a nonzero PID and requests only `SYNCHRONIZE`; it does not
+        // dereference caller pointers and returns either a process handle or null.
+        let handle = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
+        if handle.is_null() {
+            return process_open_failure(pid, io::Error::last_os_error());
+        }
+
+        // SAFETY: `handle` is the live process handle returned above with `SYNCHRONIZE` access;
+        // a zero timeout only queries whether the process object is already signaled.
+        let wait_result = unsafe { WaitForSingleObject(handle, 0) };
+        let wait_result = if wait_result == WAIT_FAILED {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(wait_result)
+        };
+
+        // SAFETY: `handle` is the single still-open handle returned by `OpenProcess` above.
+        let close_result = unsafe { CloseHandle(handle) };
+        let close_error = (close_result == 0).then(io::Error::last_os_error);
+
+        match (process_wait_result(pid, wait_result), close_error) {
+            (Ok(is_running), None) => Ok(is_running),
+            (Err(wait_error), None) => Err(wait_error),
+            (Ok(_), Some(close_error)) => Err(format!(
+                "Impossible de fermer le handle du processus {pid} : {close_error}"
+            )),
+            (Err(wait_error), Some(close_error)) => Err(format!(
+                "{wait_error} Impossible de fermer le handle du processus {pid} : {close_error}"
+            )),
+        }
+    }
+
+    pub(super) fn process_open_failure(pid: u32, error: io::Error) -> Result<bool, String> {
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER) {
+            return Ok(false);
+        }
+        Err(format!(
+            "Impossible d’ouvrir le processus {pid} pour vérifier son état : {error}"
+        ))
+    }
+
+    pub(super) fn process_wait_result(
+        pid: u32,
+        result: Result<u32, io::Error>,
+    ) -> Result<bool, String> {
+        match result {
+            Ok(WAIT_OBJECT_0) => Ok(false),
+            Ok(WAIT_TIMEOUT) => Ok(true),
+            Ok(code) => Err(format!(
+                "Windows a renvoyé l’état d’attente inattendu 0x{code:08x} pour le processus {pid}."
+            )),
+            Err(error) => Err(format!(
+                "Impossible d’attendre l’état du processus {pid} : {error}"
+            )),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn create_migration_fixture(path: &Path, marker: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let connection = Connection::open(path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE migration_marker(value TEXT NOT NULL); INSERT INTO migration_marker VALUES ('fixture');",
+            )
+            .unwrap();
+        connection
+            .execute("UPDATE migration_marker SET value = ?1", [marker])
+            .unwrap();
+    }
+
+    fn migration_fixture_marker(path: &Path) -> String {
+        Connection::open(path)
+            .unwrap()
+            .query_row("SELECT value FROM migration_marker", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn assert_no_migration_temporaries(directory: &Path) {
+        assert!(
+            fs::read_dir(directory).unwrap().all(|entry| !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("migration-")),
+            "la copie temporaire de migration doit être nettoyée"
+        );
+    }
+
+    #[test]
+    fn migration_keeps_primary_error_and_reports_failed_temporary_cleanup() {
+        let temporary = Path::new("migration-copy.db");
+        let error = migrate_with_temporary_cleanup(
+            temporary,
+            || Err("erreur primaire de migration".to_owned()),
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "accès refusé",
+                ))
+            },
+            |_| {},
+        )
+        .unwrap_err();
+
+        assert!(error.contains("erreur primaire de migration"));
+        assert!(error.contains("migration-copy.db"));
+        assert!(error.contains("accès refusé"));
+    }
+
+    #[test]
+    fn successful_migration_reports_when_temporary_cleanup_fails() {
+        let temporary = Path::new("migration-copy.db");
+        let mut migration_succeeded = false;
+        let mut warning = None;
+        let result = migrate_with_temporary_cleanup(
+            temporary,
+            || {
+                migration_succeeded = true;
+                Ok(())
+            },
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "copie verrouillée",
+                ))
+            },
+            |message| warning = Some(message.to_owned()),
+        );
+
+        assert!(migration_succeeded);
+        assert_eq!(result, Ok(()));
+        let warning = warning.expect("cleanup warning must be reported");
+        assert!(warning.contains("base de destination est publiée ou déjà présente"));
+        assert!(warning.contains("migration-copy.db reste présente"));
+        assert!(warning.contains("copie verrouillée"));
+    }
+
+    #[test]
+    fn missing_temporary_file_counts_as_successful_cleanup() {
+        let temporary = Path::new("migration-copy.db");
+        let result = migrate_with_temporary_cleanup(
+            temporary,
+            || Ok(()),
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "déjà supprimé",
+                ))
+            },
+            |_| panic!("NotFound must not produce a cleanup warning"),
+        );
+
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn recovery_leaves_a_run_untouched_when_process_state_is_unknown() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-recovery-probe-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut database = Database::open_at(&root).unwrap();
+        database
+            .connection
+            .execute(
+                "INSERT INTO projects(project_id,title,created_at_ms,updated_at_ms) VALUES('project-a','Projet A',1,1)",
+                [],
+            )
+            .unwrap();
+        for (run_id, pid) in [("worker-run-a", 4242), ("worker-run-b", 4343)] {
+            let mut plan = test_run_plan(run_id, Some("project-a"), "Projet A");
+            plan.status = "running_checks".to_owned();
+            plan.worker_pid = Some(pid);
+            database.save_plan(&plan).unwrap();
+        }
+
+        let error = database
+            .recover_interrupted_with(|pid| match pid {
+                4242 => Ok(false),
+                4343 => Err("injected process probe failure".to_owned()),
+                other => panic!("unexpected process id {other}"),
+            })
+            .unwrap_err();
+
+        assert!(error.contains("injected process probe failure"));
+        let states = {
+            let mut statement = database
+                .connection
+                .prepare("SELECT status,worker_pid FROM runs ORDER BY run_id")
+                .unwrap();
+            statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(
+            states,
+            [
+                ("running_checks".to_owned(), Some(4242)),
+                ("running_checks".to_owned(), Some(4343)),
+            ]
+        );
+
+        drop(database);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn recovery_fails_closed_for_a_running_run_without_worker_pid() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-recovery-missing-pid-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut database = Database::open_at(&root).unwrap();
+        database
+            .connection
+            .execute(
+                "INSERT INTO projects(project_id,title,created_at_ms,updated_at_ms) VALUES('project-a','Projet A',1,1)",
+                [],
+            )
+            .unwrap();
+        let mut plan = test_run_plan("worker-run", Some("project-a"), "Projet A");
+        plan.status = "running_checks".to_owned();
+        database.save_plan(&plan).unwrap();
+
+        let error = database
+            .recover_interrupted_with(|_| Err("probe must not run without a PID".to_owned()))
+            .unwrap_err();
+
+        assert!(error.contains("worker-run"));
+        assert!(error.contains("aucun PID"));
+        let (status, worker_pid): (String, Option<i64>) = database
+            .connection
+            .query_row(
+                "SELECT status,worker_pid FROM runs WHERE run_id='worker-run'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "running_checks");
+        assert_eq!(worker_pid, None);
+
+        drop(database);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_process_probe_distinguishes_running_and_missing_pids() {
+        assert_eq!(process_is_running(std::process::id()), Ok(true));
+        assert_eq!(process_is_running(u32::MAX), Ok(false));
+        assert!(process_is_running(0).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_process_open_errors_fail_closed_except_for_missing_pids() {
+        assert_eq!(
+            windows_process::process_open_failure(
+                4242,
+                std::io::Error::from_raw_os_error(windows_process::ERROR_INVALID_PARAMETER),
+            ),
+            Ok(false)
+        );
+
+        let denied =
+            windows_process::process_open_failure(4242, std::io::Error::from_raw_os_error(5))
+                .unwrap_err();
+        assert!(denied.contains("4242"));
+        assert!(denied.contains("5"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_process_wait_reports_active_finished_and_unknown_states() {
+        assert_eq!(
+            windows_process::process_wait_result(4242, Ok(windows_process::WAIT_OBJECT_0)),
+            Ok(false)
+        );
+        assert_eq!(
+            windows_process::process_wait_result(4242, Ok(windows_process::WAIT_TIMEOUT)),
+            Ok(true)
+        );
+        assert!(
+            windows_process::process_wait_result(
+                4242,
+                Err(std::io::Error::other("injected wait failure")),
+            )
+            .unwrap_err()
+            .contains("injected wait failure")
+        );
+        assert!(windows_process::process_wait_result(4242, Ok(0x55)).is_err());
+    }
 
     fn test_run_plan(run_id: &str, project_id: Option<&str>, project_title: &str) -> RunPlan {
         RunPlan {
@@ -3069,11 +3454,113 @@ mod tests {
                 .join("track-content.db")
                 .is_file()
         );
+        let desktop_dir = root.join("TrackContent").join("Desktop");
+        assert!(
+            fs::read_dir(&desktop_dir).unwrap().all(|entry| !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("migration-")),
+            "la copie temporaire de migration doit être nettoyée après publication"
+        );
         assert!(
             legacy_path.is_file(),
             "la base source doit rester présente après l’import"
         );
         drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn migrates_local_app_data_prototype_to_an_injected_profile_root() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-prototype-profile-migration-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let local_app_data = root.join("LocalAppData");
+        let destination =
+            root.join("UserProfile/.track-content/TrackContent/Desktop/track-content.db");
+        let prototype = local_app_data.join("TrackContent/NativePrototype/track-content.db");
+        create_migration_fixture(&prototype, "prototype");
+
+        migrate_legacy_local_app_data_database(&destination, Some(&local_app_data)).unwrap();
+
+        assert_eq!(migration_fixture_marker(&destination), "prototype");
+        assert!(prototype.is_file(), "la base source doit rester présente");
+        assert_no_migration_temporaries(destination.parent().unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn prefers_the_existing_desktop_database_over_the_older_prototype() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-profile-migration-priority-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let local_app_data = root.join("LocalAppData");
+        let destination =
+            root.join("UserProfile/.track-content/TrackContent/Desktop/track-content.db");
+        let desktop = local_app_data.join("TrackContent/Desktop/track-content.db");
+        let prototype = local_app_data.join("TrackContent/NativePrototype/track-content.db");
+        create_migration_fixture(&desktop, "desktop");
+        create_migration_fixture(&prototype, "prototype");
+
+        migrate_legacy_local_app_data_database(&destination, Some(&local_app_data)).unwrap();
+
+        assert_eq!(migration_fixture_marker(&destination), "desktop");
+        assert!(desktop.is_file());
+        assert!(prototype.is_file());
+        assert_no_migration_temporaries(destination.parent().unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn keeps_the_current_database_and_does_not_touch_legacy_sources() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-profile-migration-current-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let local_app_data = root.join("LocalAppData");
+        let destination =
+            root.join("UserProfile/.track-content/TrackContent/Desktop/track-content.db");
+        let desktop = local_app_data.join("TrackContent/Desktop/track-content.db");
+        let prototype = local_app_data.join("TrackContent/NativePrototype/track-content.db");
+        create_migration_fixture(&destination, "current");
+        create_migration_fixture(&desktop, "desktop");
+        create_migration_fixture(&prototype, "prototype");
+
+        migrate_legacy_local_app_data_database(&destination, Some(&local_app_data)).unwrap();
+
+        assert_eq!(migration_fixture_marker(&destination), "current");
+        assert_eq!(migration_fixture_marker(&desktop), "desktop");
+        assert_eq!(migration_fixture_marker(&prototype), "prototype");
+        assert_no_migration_temporaries(destination.parent().unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_desktop_database_does_not_silently_fall_back_to_prototype() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-profile-migration-invalid-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let local_app_data = root.join("LocalAppData");
+        let destination =
+            root.join("UserProfile/.track-content/TrackContent/Desktop/track-content.db");
+        let desktop = local_app_data.join("TrackContent/Desktop/track-content.db");
+        let prototype = local_app_data.join("TrackContent/NativePrototype/track-content.db");
+        fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+        fs::write(&desktop, b"not a SQLite database").unwrap();
+        create_migration_fixture(&prototype, "prototype");
+
+        let error = migrate_legacy_local_app_data_database(&destination, Some(&local_app_data))
+            .unwrap_err();
+
+        assert!(error.contains("Migration Desktop"), "{error}");
+        assert!(!destination.exists());
+        assert!(desktop.is_file());
+        assert_eq!(migration_fixture_marker(&prototype), "prototype");
+        assert_no_migration_temporaries(destination.parent().unwrap());
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -372,7 +372,7 @@ pub fn save_outputs(
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être enregistrés."
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les résultats Desktop ne peuvent pas être enregistrés."
                 .to_owned()
         })?;
     let mut database = Database::open()?;
@@ -501,7 +501,7 @@ pub fn save_render_receipt(
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; le MP4 ne peut pas être inscrit aux résultats Desktop."
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le MP4 ne peut pas être inscrit aux résultats Desktop."
                 .to_owned()
         })?;
     let data_root = local_app_data.join("TrackContent").join("Desktop");

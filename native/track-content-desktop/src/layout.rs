@@ -42,8 +42,8 @@ pub struct LayoutPreferences {
 impl Default for LayoutPreferences {
     fn default() -> Self {
         Self {
-            schema_version: 1,
-            navigation_visible: true,
+            schema_version: 2,
+            navigation_visible: false,
             context_visible: false,
             right_panel_visible: true,
             terminal_visible: false,
@@ -59,8 +59,16 @@ impl Default for LayoutPreferences {
 
 impl LayoutPreferences {
     pub fn normalized(mut self) -> Self {
-        if self.schema_version != 1 {
-            return Self::default();
+        match self.schema_version {
+            1 => {
+                // The old persistent sidebar becomes an on-demand library drawer.
+                // Keep the user's dock and inspector choices, but start with the
+                // new canvas unobstructed.
+                self.schema_version = 2;
+                self.navigation_visible = false;
+            }
+            2 => {}
+            _ => return Self::default(),
         }
         self.navigation_width = finite_clamp(
             self.navigation_width,
@@ -96,7 +104,7 @@ impl LayoutPreferences {
         available_width: f32,
         auxiliary_right_panel: bool,
     ) -> EffectiveLayout {
-        let mut navigation = surface != LayoutSurface::Tools && self.navigation_visible;
+        let navigation = surface != LayoutSurface::Tools && self.navigation_visible;
         let auxiliary_right_panel = auxiliary_right_panel && self.right_panel_visible;
         let mut context = matches!(surface, LayoutSurface::Workspace | LayoutSurface::Tools)
             && self.right_panel_visible
@@ -118,31 +126,9 @@ impl LayoutPreferences {
         let max_right_width = (available_width.max(0.0) - rail_width - MIN_CENTER_WIDTH)
             .max(if terminal_right { 330.0 } else { 260.0 });
         let mut right_panel_width = requested_right_width.min(max_right_width);
-        let mut compacted_navigation = false;
         let mut compacted_context = false;
 
-        let center_width = available_width.max(0.0)
-            - rail_width
-            - if navigation {
-                self.navigation_width
-            } else {
-                0.0
-            }
-            - right_panel_width;
-
-        if center_width < MIN_CENTER_WIDTH && terminal_right && navigation {
-            navigation = false;
-            compacted_navigation = true;
-        }
-
-        let mut center_width = available_width.max(0.0)
-            - rail_width
-            - if navigation {
-                self.navigation_width
-            } else {
-                0.0
-            }
-            - right_panel_width;
+        let center_width = available_width.max(0.0) - rail_width - right_panel_width;
         if center_width < MIN_CENTER_WIDTH && context {
             context = false;
             compacted_context = true;
@@ -153,18 +139,6 @@ impl LayoutPreferences {
                 self.terminal_right_width,
             )
             .min(max_right_width);
-            center_width = available_width.max(0.0)
-                - rail_width
-                - if navigation {
-                    self.navigation_width
-                } else {
-                    0.0
-                }
-                - right_panel_width;
-        }
-        if center_width < MIN_CENTER_WIDTH && navigation {
-            navigation = false;
-            compacted_navigation = true;
         }
 
         EffectiveLayout {
@@ -174,7 +148,7 @@ impl LayoutPreferences {
             terminal_visible: terminal,
             terminal_dock: self.terminal_dock,
             right_panel_width,
-            navigation_compacted: compacted_navigation,
+            navigation_compacted: false,
             context_compacted: compacted_context,
         }
     }
@@ -267,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn compacting_context_releases_its_width_before_hiding_navigation() {
+    fn library_drawer_does_not_consume_width_before_context_is_compacted() {
         let preferences = LayoutPreferences {
             context_visible: true,
             ..LayoutPreferences::default()
@@ -275,10 +249,10 @@ mod tests {
 
         let effective = preferences.effective(LayoutSurface::Workspace, 1000.0);
 
-        assert!(effective.navigation_visible);
-        assert!(!effective.context_visible);
-        assert!(effective.context_compacted);
-        assert_eq!(effective.right_panel_width, 0.0);
+        assert!(!effective.navigation_visible);
+        assert!(effective.context_visible);
+        assert!(!effective.context_compacted);
+        assert_eq!(effective.right_panel_width, DEFAULT_CONTEXT_WIDTH);
     }
 
     #[test]
@@ -331,7 +305,7 @@ mod tests {
 
         assert!(!effective.navigation_visible);
         assert!(effective.context_visible);
-        assert!(effective.navigation_compacted);
+        assert!(!effective.navigation_compacted);
         assert!(central_width >= super::MIN_CENTER_WIDTH);
     }
 
@@ -364,7 +338,7 @@ mod tests {
             }
             - effective.right_panel_width;
 
-        assert!(effective.navigation_compacted);
+        assert!(!effective.navigation_compacted);
         assert!(center_width >= super::MIN_CENTER_WIDTH);
     }
 

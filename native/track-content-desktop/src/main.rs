@@ -6,6 +6,7 @@ mod app;
 mod artifact_access;
 mod artifact_jobs;
 mod audio_preview;
+mod browser_cdp;
 mod bottom_panel;
 mod capcut_workspace;
 mod catalog;
@@ -188,7 +189,9 @@ fn resume_enabled_visual_variation_watchers() {
     }
 
     let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
-        eprintln!("LOCALAPPDATA est absent; les watchers visuels ne peuvent pas reprendre.");
+        eprintln!(
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les watchers visuels ne peuvent pas reprendre."
+        );
         return;
     };
     let Ok(executable) = std::env::current_exe() else {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activeRunId, executeRun } from "../tools/agent-script-runner.mjs";
+import { activeRunId, executeDefinition, executeRun } from "../tools/agent-script-runner.mjs";
 import { getAgentScript } from "../tools/agent-script-registry.mjs";
 
 function makeRun(runId) {
@@ -64,4 +64,23 @@ test("a failed terminal snapshot is surfaced as a failed run and retried once", 
   assert.ok(result.logs.some((entry) => /statut terminal n’a pas pu être sauvegardé/.test(entry.message)));
   assert.deepEqual(persistedStatuses, ["running", "failed"]);
   assert.notEqual(activeRunId, run.runId);
+});
+
+test("a workflow cannot execute a disabled child script", async () => {
+  const run = makeRun("agent-run-l10a-disabled-child");
+  const workflow = {
+    id: "test.workflow",
+    type: "workflow",
+    steps: [{
+      scriptId: "capcut.production-export",
+      label: "Export CapCut",
+      inputs: { manifestPath: "C:\\temp\\manifest.json" },
+    }],
+  };
+
+  await assert.rejects(
+    executeDefinition(workflow, run, "l10a-owner", new AbortController(), null, {}, async () => undefined),
+    /ne vérifie pas la liaison canonique projectId\/draftId/,
+  );
+  assert.deepEqual(run.logs.map((entry) => entry.message), ["Étape : Export CapCut"]);
 });

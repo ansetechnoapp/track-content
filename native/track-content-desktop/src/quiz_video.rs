@@ -394,7 +394,7 @@ pub fn save_outputs(project_id: &str, draft: &Draft) -> Result<SavedOutputs, Str
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être enregistrés."
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les résultats Desktop ne peuvent pas être enregistrés."
                 .to_owned()
         })?;
     let mut database = Database::open()?;
@@ -411,7 +411,7 @@ pub fn save_rendered_artifact(
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; le MP4 ne peut pas rejoindre la bibliothèque Desktop."
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le MP4 ne peut pas rejoindre la bibliothèque Desktop."
                 .to_owned()
         })?;
     let mut database = Database::open()?;

@@ -1,0 +1,7 @@
+{
+  "scene": "scene-07",
+  "duration_s": 8.5333333333,
+  "rules": ["gsap-effects"],
+  "entry": { "vector": "stationary crossfade; 0 px/s", "from_rest": true },
+  "exit": { "vector": "stationary terminal hold; 0 px/s", "still_moving": false }
+}

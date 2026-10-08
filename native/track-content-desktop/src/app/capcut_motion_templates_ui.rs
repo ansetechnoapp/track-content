@@ -179,7 +179,7 @@ impl TrackContentApp {
         }
         let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.workspaces.motion_template_workspace.error =
-                Some("LOCALAPPDATA est absent; impossible de créer la demande Motion.".to_owned());
+                Some("Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); impossible de créer la demande Motion.".to_owned());
             return;
         };
         let request_id = uuid::Uuid::new_v4().to_string();
@@ -640,7 +640,7 @@ impl TrackContentApp {
         }
         let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.workspaces.motion_template_workspace.error =
-                Some("LOCALAPPDATA est absent.".to_owned());
+                Some("Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned());
             return;
         };
         let media_root = local_app_data
@@ -1054,7 +1054,7 @@ impl TrackContentApp {
                     .unwrap_or("—")
             ));
             if let Some(automation) = template.get("automation") {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.strong(format!(
                         "Automatisation · {} · {}",
                         automation
@@ -1115,7 +1115,7 @@ impl TrackContentApp {
                 });
             }
             if let Some(pipeline) = template.get("pipeline") {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.strong(pipeline.get("label").and_then(Value::as_str).unwrap_or("Chaîne multi-outils"));
                     ui.label(pipeline.get("description").and_then(Value::as_str).unwrap_or(""));
                     for (index, stage) in pipeline.get("stages").and_then(Value::as_array).into_iter().flatten().enumerate() {
@@ -1370,7 +1370,7 @@ impl TrackContentApp {
         });
         match draft.preflight() {
             Ok(preflight) => {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.strong(if preflight.ready {
                         "Précontrôle local · prêt"
                     } else {
@@ -1403,7 +1403,7 @@ impl TrackContentApp {
             do_prepare_request = true;
         }
         if let Some(preflight) = &self.workspaces.motion_template_workspace.preflight {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.strong("Précontrôle moteur terminé");
                 ui.label(format!(
                     "{} · {} × {} · {} s",
@@ -1543,7 +1543,7 @@ impl TrackContentApp {
                 motion_artifacts.len()
             ));
             for artifact in motion_artifacts {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     self.module_artifact_actions(ui, &artifact);
                 });
             }

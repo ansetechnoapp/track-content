@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics-and-Visual-variation-redesign-mockups",
+  "capturedAt": "2026-10-08",
+  "executable": "native/track-content-desktop/target/debug/track-content-desktop.exe",
+  "executableSha256": "d5c5aa458fe9df936b15a070d3dc3c0a05f45bcdf3c34a9b4d182d695f0ce021",
+  "buildFeature": "gui-diagnostics",
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "diagnosticTheme": "Automatic; host rendered light. User-provided native references use dark theme; proposals follow those references.",
+  "fixture": "synthetic-project-linked-to-synthetic-draft-with-no-media-report-or-watcher-receipt",
+  "snapshots": [
+    {
+      "state": "no-active-project",
+      "path": "module-visual-variation-current-v515-empty.png",
+      "sha256": "dc05a8e1790aa40e9db8f246ddd8a2162299de9b83132a5d88846d83b8b2112f",
+      "width": 1600,
+      "height": 1000,
+      "projectId": null,
+      "draftId": null,
+      "mediaCount": 0,
+      "reportLoaded": false,
+      "watcherReceiptLoaded": false,
+      "fixtureRevision": 1
+    },
+    {
+      "state": "synthetic-project-linked-no-report-or-watcher-receipt",
+      "path": "module-visual-variation-current-v515-active.png",
+      "sha256": "ffad47abc35240723f5dbacfe72daceb42e5a7d0bb823015dc248db6d29577f8",
+      "width": 1600,
+      "height": 1000,
+      "projectId": "gui-fixture",
+      "draftId": "GUI-FIXTURE-DRAFT",
+      "projectTitle": "Diagnostic natif — fixture synthétique",
+      "titlesMatch": true,
+      "mediaCount": 0,
+      "reportLoaded": false,
+      "watcherReceiptLoaded": false,
+      "fixtureRevision": 1
+    }
+  ],
+  "mockups": [
+    {
+      "state": "linked-empty-report-and-watcher-workbench",
+      "path": "../../v5.15-visual-variation-workbench/native/visual-variation-active-linked-empty.png",
+      "sha256": "371cff4212f5fe1a6ee122859677538eb72599694716c69510035c419652f06d",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "exact-link-required",
+      "path": "../../v5.15-visual-variation-workbench/native/visual-variation-needs-exact-link.png",
+      "sha256": "6311701d0675eccc5908c7dde26a8dcea83b2f5a31d9357a4b47f552a9f0654e",
+      "width": 1600,
+      "height": 1000
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "runsCreated": 0,
+  "tasksCreated": 0,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "productionActionsRun": false,
+  "visualInspectionComplete": true,
+  "visualInspectionScope": "Both fresh captures were compared with visual_variation_module_screen and the seven registered commands. Both proposals were reviewed against the matching state and source. Existing v5 retains the long stacked reading order; v5.15 separates draft media and four variation commands from the persistent watcher and its three commands.",
+  "actionParityTested": false,
+  "releasePackageTested": false,
+  "humanApprovalTested": false
+}

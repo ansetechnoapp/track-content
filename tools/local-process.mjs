@@ -115,6 +115,7 @@ export function runLocalCommand(command, args, {
       else finish(resolve, {
         code: code ?? -1,
         signal: closeSignal ?? null,
+        pid: child.pid ?? null,
         stdout,
         stderr,
       });

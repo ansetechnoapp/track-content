@@ -1,0 +1,45 @@
+:root {
+  --paper: #f3f1eb;
+  --orange: #d97b5d;
+  --ink: #23221f;
+  --green: #87986a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--paper); }
+body { color: var(--ink); font-family: Arial, Helvetica, sans-serif; }
+#root, .scene { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--paper); }
+.scene::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 48%, rgba(255,255,255,.24) 0, rgba(255,255,255,.09) 42%, rgba(108,101,82,.025) 100%); }
+.prompt-card { position: absolute; left: 50%; top: 50%; width: 1140px; height: 278px; transform: translate(-50%,-50%); overflow: hidden; border: 1px solid rgba(61,58,49,.12); border-radius: 37px; background: #fff; box-shadow: 0 2px 8px rgba(67,61,49,.025); }
+.prompt-text { display: flex; align-items: center; gap: 5px; height: 188px; padding: 0 42px; color: #2d2d2b; font: 400 50px/1.2 Arial, Helvetica, sans-serif; letter-spacing: -.035em; }
+.prompt-caret { width: 2px; height: 48px; background: #5c5c58; }
+.prompt-controls { position: absolute; left: 0; right: 0; bottom: 0; height: 89px; display: flex; align-items: center; padding: 0 28px; border-top: 1px solid #eeede9; color: #8b8a84; }
+.prompt-plus { font-size: 34px; line-height: 1; font-weight: 300; }
+.prompt-model { margin-left: auto; margin-right: 16px; font-size: 18px; letter-spacing: -.02em; }
+.prompt-send { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 13px; background: var(--orange); color: white; font-size: 28px; line-height: 1; }
+.starburst { position: absolute; left: 50%; top: 50%; width: 520px; height: 520px; transform: translate(-50%,-50%); overflow: visible; }
+.burst-path { fill: none; stroke: var(--orange); stroke-width: 5.2; stroke-linecap: round; stroke-linejoin: round; }
+.white-pill { position: absolute; left: 50%; top: 50%; width: 820px; height: 130px; transform: translate(-50%,-50%); border-radius: 999px; background: #fff; }
+.browser-window { position: absolute; left: 50%; top: 50%; width: 860px; height: 600px; transform: translate(-50%,-50%); overflow: hidden; border-radius: 12px; background: #fff; box-shadow: 0 1px 8px rgba(79,74,63,.025); }
+.browser-top { height: 56px; display: flex; align-items: flex-start; gap: 12px; padding: 18px 22px; }
+.browser-dot { width: 13px; height: 13px; border-radius: 50%; }
+.browser-dot:nth-child(1) { background: #e7a18c; }
+.browser-dot:nth-child(2) { background: #e8ce86; }
+.browser-dot:nth-child(3) { background: #a8c59b; }
+.success-check { position: absolute; left: 50%; top: 50%; width: 216px; height: 216px; transform: translate(-50%,-50%); border-radius: 50%; background: var(--green); }
+.success-check svg { position: absolute; left: 50%; top: 50%; width: 124px; height: 124px; transform: translate(-50%,-50%); }
+.claude-choice { position: absolute; left: 50%; top: 49%; width: 360px; height: 160px; transform: translate(-50%,-50%); }
+.claude-pill { position: absolute; left: 45px; top: 43px; width: 305px; height: 120px; display: grid; place-items: center; border-radius: 25px; background: var(--orange); color: #fff; font: 400 58px/1 Arial, Helvetica, sans-serif; letter-spacing: -.04em; }
+.pointer { position: absolute; z-index: 2; left: 0; top: 0; width: 74px; height: 88px; overflow: visible; }
+.network-art { position: absolute; left: 50%; top: 50%; width: 640px; height: 640px; transform: translate(-50%,-50%); overflow: visible; }
+.network-links { fill: none; stroke: #c9c6bf; stroke-width: 2; }
+.network-node circle { stroke: none; }
+.network-icon { fill: none; stroke: #4d504a; stroke-width: 3.1; stroke-linecap: round; stroke-linejoin: round; }
+.network-core { fill: none; stroke: var(--orange); stroke-width: 4.2; stroke-linecap: round; stroke-linejoin: round; }
+.pixel-sprite { position: absolute; left: 50%; top: 50%; width: 720px; height: 500px; transform: translate(-50%,-50%); overflow: visible; }
+.pixel-body { fill: var(--orange); }
+.pixel-eyes { fill: #171715; }
+.final-phrase { position: absolute; left: 50%; top: 50%; width: 1400px; transform: translate(-50%,-50%); color: #25231f; text-align: center; font: 400 78px/1.16 "Times New Roman", Georgia, serif; letter-spacing: -.025em; white-space: nowrap; }
+.final-lockup { position: absolute; left: 50%; top: 50%; display: flex; align-items: center; gap: 24px; transform: translate(-50%,-50%); color: #201f1c; }
+.final-lockup .starburst { position: static; width: 160px; height: 160px; transform: none; flex: 0 0 auto; }
+.final-wordmark { color: #211f1c; font: 400 150px/.95 Georgia, "Times New Roman", serif; letter-spacing: -.055em; }
+

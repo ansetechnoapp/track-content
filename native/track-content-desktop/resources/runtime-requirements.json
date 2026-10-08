@@ -9,6 +9,7 @@
     "hyperframesVersion": "0.8.41",
     "hyperframesEntry": "runtime/hyperframes/node_modules/hyperframes/bin/hyperframes.mjs",
     "offlineFontPatch": "TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1",
+    "gpuEncoderProbePatch": "TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1",
     "chromiumHeadlessShell": "runtime/hyperframes/chrome/chrome-headless-shell.exe",
     "hyperframesBrowserEnvironmentVariable": "HYPERFRAMES_BROWSER_PATH",
     "ffmpeg": "runtime/ffmpeg.exe",

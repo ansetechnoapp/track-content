@@ -11,6 +11,7 @@ import { registerResourceProcess, resourceLeaseEnvironment, verifyResourceLease 
 import { resolveCanonicalHyperFramesProject } from "./hyperframes-project.mjs";
 import { desktopDataRoot } from "./desktop-data-root.mjs";
 import { terminateProcessTree } from "./local-process.mjs";
+import { HYPERFRAMES_RENDER_RESOURCES } from "./hyperframes-render-resources.mjs";
 
 const SOURCE_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DATA_ROOT = path.resolve(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR || "");
@@ -18,6 +19,7 @@ const RESOURCE_ROOT = path.resolve(process.env.TRACK_CONTENT_DESKTOP_RESOURCES_D
 const PACKAGED_RUNTIME_ROOT = path.join(SOURCE_ROOT, "native", "track-content-desktop", "runtime");
 const EXPECTED_HYPERFRAMES_VERSION = "0.8.41";
 const MAX_PROJECT_ID = 120;
+const MAX_RENDER_WORKERS = 4;
 
 export function parseArgs(argv) {
   const allowed = new Set(["action", "project-id", "quality"]);
@@ -72,7 +74,11 @@ export function resolveRuntime({
   const resourcesFfmpeg = path.join(resourcesRoot, "runtime", platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
   const bundledFfmpeg = existsSync(runtimeFfmpeg) ? runtimeFfmpeg : resourcesFfmpeg;
   const ffmpeg = String(env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || (existsSync(bundledFfmpeg) ? bundledFfmpeg : (platform === "win32" ? "ffmpeg.exe" : "ffmpeg")));
-  return { engineRoot, enginePackage, engineEntry, browser, node, ffmpeg };
+  const runtimeFfprobe = path.join(resolvedRuntimeRoot, platform === "win32" ? "ffprobe.exe" : "ffprobe");
+  const resourcesFfprobe = path.join(resourcesRoot, "runtime", platform === "win32" ? "ffprobe.exe" : "ffprobe");
+  const bundledFfprobe = existsSync(runtimeFfprobe) ? runtimeFfprobe : resourcesFfprobe;
+  const ffprobe = String(env.TRACK_CONTENT_DESKTOP_FFPROBE_PATH || (existsSync(bundledFfprobe) ? bundledFfprobe : (platform === "win32" ? "ffprobe.exe" : "ffprobe")));
+  return { engineRoot, enginePackage, engineEntry, browser, node, ffmpeg, ffprobe };
 }
 
 export function resolveDesktopDataRoot(env = process.env) {
@@ -94,8 +100,22 @@ async function readProject(projectId, dataRoot) {
   const file = path.join(dataRoot, "track-content.db");
   const database = new DatabaseSync(file, { readOnly: true });
   try {
-    const project = database.prepare("SELECT project_id, title FROM projects WHERE project_id = ?").get(projectId);
-    return project ? { projectId: project.project_id, title: project.title } : null;
+    const project = database.prepare(`
+      SELECT folder_id, project_id, title, draft_id, archived, link_status,
+             observed_capcut_title, link_issue
+      FROM project_registry
+      WHERE project_id = ?
+    `).get(projectId);
+    return project ? {
+      folderId: project.folder_id,
+      projectId: project.project_id,
+      title: project.title,
+      draftId: project.draft_id || "",
+      archived: project.archived === 1,
+      linkStatus: project.link_status,
+      observedCapcutTitle: project.observed_capcut_title || "",
+      linkIssue: project.link_issue || "",
+    } : null;
   } finally { database.close(); }
 }
 
@@ -143,12 +163,13 @@ function checkExecutable(filePath, label) {
 
 function checkH264(ffmpeg) {
   const result = spawnSync(ffmpeg, ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
-  if (result.error || result.status !== 0) return { ready: false, encoder: "", detail: result.error?.message || "Impossible de lire les encodeurs FFmpeg." };
+  if (result.error || result.status !== 0) return { ready: false, encoder: "", supportsLibX264: false, detail: result.error?.message || "Impossible de lire les encodeurs FFmpeg." };
   const encoders = `${result.stdout || ""}\n${result.stderr || ""}`;
   const encoder = ["libopenh264", "libx264"].find((candidate) => new RegExp(`\\b${candidate}\\b`, "u").test(encoders));
+  const supportsLibX264 = /\blibx264\b/u.test(encoders);
   return encoder
-    ? { ready: true, encoder, detail: `Encodeur logiciel ${encoder} disponible.` }
-    : { ready: false, encoder: "", detail: "Aucun encodeur H.264 logiciel libopenh264/libx264 n’est disponible." };
+    ? { ready: true, encoder, supportsLibX264, detail: `Encodeur logiciel ${encoder} disponible${supportsLibX264 ? "; libx264 est aussi compilé" : ""}.` }
+    : { ready: false, encoder: "", supportsLibX264, detail: "Aucun encodeur H.264 logiciel libopenh264/libx264 n’est disponible." };
 }
 
 function probeAudioTrack(ffmpeg, filePath) {
@@ -159,8 +180,8 @@ function probeAudioTrack(ffmpeg, filePath) {
 export async function preflightHyperFrames({
   projectId,
   quality,
-  projectsRoot = path.join(SOURCE_ROOT, "project"),
   env = process.env,
+  projectsRoot = path.resolve(env.TRACK_CONTENT_PROJECT_ROOT || path.join(SOURCE_ROOT, "project")),
   packagedRuntimeRoot = PACKAGED_RUNTIME_ROOT,
 } = {}) {
   const checks = [];
@@ -176,15 +197,35 @@ export async function preflightHyperFrames({
   let project = null;
   try { project = await readProject(projectId, data.path); }
   catch (error) { add("project-database", "Base du projet", false, error instanceof Error ? error.message : String(error)); }
-  if (!checks.some((check) => check.id === "project-database")) add("project", "Projet natif", Boolean(project), project ? `${project.title} · ${project.projectId}` : `Le projet ${projectId} n’existe pas dans la bibliothèque Desktop.`);
+  const projectReady = Boolean(project)
+    && !project.archived
+    && project.linkStatus === "verified"
+    && project.draftId
+    && project.observedCapcutTitle === project.title
+    && !project.linkIssue;
+  if (!checks.some((check) => check.id === "project-database")) add(
+    "project",
+    "Identité Desktop synchronisée",
+    projectReady,
+    projectReady
+      ? `${project.folderId} · ${project.title} · liaison CapCut vérifiée`
+      : project
+        ? `${project.folderId} · ${project.title} · liaison ${project.linkStatus}${project.linkIssue ? ` : ${project.linkIssue}` : ""}`
+        : `Le projectId ${projectId} n’existe pas dans le registre Desktop synchronisé.`,
+  );
 
   let canonicalProject = null;
   try {
     canonicalProject = await resolveCanonicalHyperFramesProject(projectId, { projectsRoot });
-    add("canonical-project", "Identité canonique", Boolean(project) && canonicalProject.title === project.title,
-      project && canonicalProject.title === project.title
+    const exactCanonicalIdentity = Boolean(project)
+      && project.folderId === canonicalProject.folderId
+      && project.projectId === canonicalProject.projectId
+      && project.title === canonicalProject.title
+      && project.draftId === canonicalProject.draftId;
+    add("canonical-project", "Identité canonique", exactCanonicalIdentity,
+      exactCanonicalIdentity
         ? `${canonicalProject.folderId} · ${canonicalProject.title} · ${canonicalProject.projectId}`
-        : project ? `Le titre exact de project/${canonicalProject.folderId}/Info.md diffère de la bibliothèque Desktop.` : "Le projet Desktop est indisponible.");
+        : project ? `L’identité project/${canonicalProject.folderId}/Info.md ne correspond pas exactement au registre Desktop.` : "Le projet du registre Desktop est indisponible.");
   } catch (error) {
     add("canonical-project", "Identité canonique", false, error instanceof Error ? error.message : String(error));
   }
@@ -213,10 +254,13 @@ export async function preflightHyperFrames({
   add("hyperframes", "Moteur HyperFrames", engineReady,
     engineReady ? `HyperFrames ${engineInfo.version} livré avec l’application.` : `HyperFrames ${EXPECTED_HYPERFRAMES_VERSION} absent ou incompatible : ${runtime.engineRoot}; aucun téléchargement ne sera lancé.`);
 
-  const offlineFontPatchReady = await readFile(path.join(runtime.engineRoot, "dist", "cli.js"), "utf8")
-    .then((cli) => cli.includes("TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1"), () => false);
+  const packagedCli = await readFile(path.join(runtime.engineRoot, "dist", "cli.js"), "utf8").catch(() => "");
+  const offlineFontPatchReady = packagedCli.includes("TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1");
   add("offline-fonts", "Polices hors ligne", offlineFontPatchReady,
     offlineFontPatchReady ? "La version distribuée ne télécharge aucune police à l’exécution." : "Le paquet HyperFrames distribué doit désactiver les téléchargements de polices; reconstruisez le runtime Desktop.");
+  const gpuProbePatchReady = packagedCli.includes("GPU_PROBE_TIMEOUT_MS = 15e3; // TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1");
+  add("gpu-encoder-probe", "Détection de l’encodeur matériel", gpuProbePatchReady,
+    gpuProbePatchReady ? "Le test QSV laisse le temps au pilote Windows de démarrer avant le repli logiciel." : "Le runtime HyperFrames doit inclure le délai de détection GPU de 15 secondes; préparez le runtime Desktop.");
 
   const browserReady = await access(runtime.browser).then(async () => (await lstat(runtime.browser)).isFile(), () => false);
   add("browser", "Chromium headless local", browserReady,
@@ -250,10 +294,10 @@ export async function preflightHyperFrames({
 
   if (process.env.TRACK_AGENT_SCRIPT_ACTION === "render") {
     try {
-      await verifyResourceLease({ profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] });
+      await verifyResourceLease(HYPERFRAMES_RENDER_RESOURCES);
       add("resource-lease", "Bail partagé", true, "Bail heavy-render transmis au moteur et vérifié dans l’ordonnanceur partagé.");
     } catch (error) {
-      add("resource-lease", "Bail partagé", false, `Le rendu exige le bail heavy-render du registre agent (4 096 Mio minimum, 2 threads) : ${error.message || error}`);
+      add("resource-lease", "Bail partagé", false, `Le rendu exige le bail heavy-render du registre agent (${HYPERFRAMES_RENDER_RESOURCES.memoryMiB} Mio minimum, ${HYPERFRAMES_RENDER_RESOURCES.cpuThreads} threads) : ${error.message || error}`);
     }
   }
 
@@ -311,6 +355,66 @@ export function runHyperFramesProcess(command, args, cwd, env, { onLine = () => 
   });
 }
 
+export function gpuH264ProbeArgs(encoder, outputPath) {
+  const args = [
+    "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+    "testsrc2=duration=1:size=640x360:rate=30", "-frames:v", "30", "-an", "-c:v", encoder,
+  ];
+  if (encoder === "h264_amf") args.push("-rc", "cqp", "-qp_i", "28", "-qp_p", "28");
+  args.push("-pix_fmt", "nv12", "-movflags", "+faststart", outputPath);
+  return args;
+}
+
+/** Check that the packaged FFmpeg can initialize a real hardware H.264 encoder. */
+export async function probeGpuH264Encoder(ffmpeg, cwd, env, platform = process.platform) {
+  const compiledResult = spawnSync(ffmpeg, ["-hide_banner", "-encoders"], {
+    encoding: "utf8", windowsHide: true, timeout: 15_000, maxBuffer: 4 * 1024 * 1024,
+  });
+  if (compiledResult.error || compiledResult.status !== 0) {
+    return { encoder: "", detail: compiledResult.error?.message || "Impossible de lire les encodeurs FFmpeg." };
+  }
+  const compiled = `${compiledResult.stdout || ""}\n${compiledResult.stderr || ""}`;
+  const candidates = platform === "win32"
+    ? ["h264_nvenc", "h264_qsv", "h264_amf"]
+    : platform === "darwin"
+      ? ["h264_videotoolbox"]
+      : ["h264_nvenc", "h264_vaapi", "h264_qsv", "h264_amf"];
+  const failures = [];
+  for (const encoder of candidates) {
+    if (!new RegExp(`\\b${encoder}\\b`, "u").test(compiled)) continue;
+    const probePath = path.join(cwd, `.hyperframes-gpu-probe-${randomUUID()}.mp4`);
+    try {
+      await runHyperFramesProcess(ffmpeg, gpuH264ProbeArgs(encoder, probePath), cwd, env, { timeoutMs: 15_000 });
+      return { encoder, detail: `Encodeur matériel ${encoder} initialisé et validé sur une séquence de test d’une seconde.` };
+    } catch (error) {
+      if (error?.code === "ABORT_ERR") throw error;
+      failures.push(`${encoder}: ${String(error?.message || error).replace(/\s+/gu, " ").slice(0, 220)}`);
+    } finally {
+      await unlink(probePath).catch((error) => {
+        if (error.code !== "ENOENT") failures.push(`${encoder}: nettoyage du test impossible (${error.message})`);
+      });
+    }
+  }
+  return {
+    encoder: "",
+    detail: failures.length
+      ? `Aucun encodeur matériel H.264 n’a passé le test; repli logiciel disponible. ${failures.join("; ")}`
+      : "Aucun encodeur matériel H.264 compatible n’est compilé dans FFmpeg; repli logiciel disponible.",
+  };
+}
+
+export function buildHyperFramesRenderArgs({ quality, outputPath, hardwareEncoder = "", maxWorkers = MAX_RENDER_WORKERS }) {
+  const directMp4 = Boolean(hardwareEncoder);
+  return [
+    "render",
+    ...(directMp4 ? ["--gpu"] : []),
+    "--quality", quality === "final" ? "standard" : "draft",
+    "--workers", String(maxWorkers),
+    "--format", directMp4 ? "mp4" : "webm",
+    "--output", outputPath,
+  ];
+}
+
 export async function cleanupHyperFramesOutputs(outputDirectory, jobId, dataRoot = DATA_ROOT) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(jobId)) {
     throw new Error("Identifiant de rendu invalide pour le nettoyage HyperFrames.");
@@ -341,8 +445,7 @@ export async function renderHyperFrames({ projectId, quality }) {
   const webmPath = path.join(outputDirectory, `${jobId}.webm`);
   const mp4Path = path.join(outputDirectory, `${jobId}.mp4`);
   const reportPath = path.join(outputDirectory, `${jobId}.json`);
-  const lease = await verifyResourceLease({ profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] });
-  const workers = Math.max(1, Math.min(3, lease.resources.cpuThreads, Number.parseInt(process.env.HYPERFRAMES_RENDER_WORKERS || "2", 10) || 2));
+  const lease = await verifyResourceLease(HYPERFRAMES_RENDER_RESOURCES);
   const startedAt = new Date().toISOString();
   const startedMs = Date.now();
   const updateProgress = await createProgressWriter(projectId, quality, preflight.dataRoot);
@@ -350,45 +453,88 @@ export async function renderHyperFrames({ projectId, quality }) {
     ...process.env,
     HYPERFRAMES_NO_TELEMETRY: "1",
     HYPERFRAMES_BROWSER_PATH: runtime.browser,
+    HYPERFRAMES_FFMPEG_PATH: runtime.ffmpeg,
+    HYPERFRAMES_FFPROBE_PATH: runtime.ffprobe,
+    PRODUCER_BROWSER_GPU_MODE: process.env.PRODUCER_BROWSER_GPU_MODE || "auto",
+    PRODUCER_MAX_WORKERS: String(Math.max(1, Math.min(MAX_RENDER_WORKERS, lease.resources.cpuThreads))),
+    HF_DE_PARALLEL_ROUTER: process.env.HF_DE_PARALLEL_ROUTER || "false",
   };
   const cli = [runtime.engineEntry];
   try {
   await updateProgress("Contrôle de la composition", 0.05);
-  await runHyperFramesProcess(runtime.node, [...cli, "check", "--no-browser-gpu"], preflight.compositionRoot, env);
+  await runHyperFramesProcess(runtime.node, [...cli, "check"], preflight.compositionRoot, env);
   await updateProgress("Préparation du rendu", 0.1);
-  await runHyperFramesProcess(runtime.node, [...cli, "render", "--no-browser-gpu", "--quality", quality === "final" ? "standard" : "draft", "--format", "webm", "--workers", String(workers), "--output", webmPath], preflight.compositionRoot, env, {
+  const hardwareProbe = await probeGpuH264Encoder(runtime.ffmpeg, outputDirectory, env);
+  const h264Capabilities = checkH264(runtime.ffmpeg);
+  // This machine's QSV driver needs more than HyperFrames' upstream 2-second
+  // GPU probe budget. The packaged runtime extends it to 15 seconds; our own
+  // full MP4 probe validates the selected encoder before enabling direct MP4.
+  const directMp4 = Boolean(hardwareProbe.encoder);
+  const directMp4Decision = directMp4
+    ? `MP4 direct avec ${hardwareProbe.encoder}; le test interne HyperFrames dispose d’un délai de 15 secondes.`
+    : `Aucun encodeur matériel H.264 validé; repli WebM puis ${h264Capabilities.encoder}.`;
+  const renderOutputPath = directMp4 ? mp4Path : webmPath;
+  const renderFormat = directMp4 ? "mp4" : "webm";
+  const renderArgs = buildHyperFramesRenderArgs({
+    quality,
+    outputPath: renderOutputPath,
+    hardwareEncoder: directMp4 ? hardwareProbe.encoder : "",
+    maxWorkers: Number(env.PRODUCER_MAX_WORKERS),
+  });
+  const renderDiagnostics = [];
+  let resolvedBrowserGpuMode = "";
+  const rememberRenderDiagnostic = (line) => {
+    const gpuModeMatch = line.match(/browserGpuMode probe\s+(?:→|->)\s+(hardware|software)\b/iu);
+    if (gpuModeMatch) resolvedBrowserGpuMode = gpuModeMatch[1].toLowerCase();
+    if (!/browserGpuMode probe|Fast capture:|GPU:|h264_(?:qsv|nvenc|amf)|Capturing frame|Encoding video/iu.test(line)) return;
+    renderDiagnostics.push(line.trim().slice(0, 500));
+    if (renderDiagnostics.length > 24) renderDiagnostics.shift();
+  };
+  await runHyperFramesProcess(runtime.node, [...cli, ...renderArgs], preflight.compositionRoot, env, {
     onLine: (line) => {
+      rememberRenderDiagnostic(line);
       const match = line.match(/Capturing frame (\d+)\/(\d+)/u);
       if (match) {
         const fraction = Number(match[1]) / Math.max(1, Number(match[2]));
         void updateProgress(`Rendu des images · ${match[1]}/${match[2]}`, 0.1 + fraction * 0.75);
         process.stderr.write(`HyperFrames · ${match[1]}/${match[2]} images\n`);
-      } else if (/Encoding video/iu.test(line)) void updateProgress("Encodage WebM", 0.87);
+      } else if (/Encoding video/iu.test(line)) void updateProgress(`Encodage ${renderFormat.toUpperCase()}`, 0.87);
     },
   });
-  await updateProgress("Conversion MP4 locale", 0.9);
-  const encoder = checkH264(runtime.ffmpeg).encoder;
-  if (!encoder) throw new Error("FFmpeg ne dispose plus d’un encodeur H.264 logiciel après le précontrôle.");
-  const webmHasAudio = probeAudioTrack(runtime.ffmpeg, webmPath);
-  if (preflight.audioTrackPresent && !webmHasAudio) throw new Error("La composition déclare une narration, mais le rendu HyperFrames ne contient aucune piste audio.");
-  await runHyperFramesProcess(runtime.ffmpeg, ["-y", "-i", webmPath, "-threads", "2", "-map", "0:v:0", "-map", "0:a?", "-c:v", encoder, "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", mp4Path], outputDirectory, env);
+  let encoder = hardwareProbe.encoder;
+  if (directMp4) {
+    await updateProgress("MP4 direct accéléré par matériel", 0.9);
+  } else {
+    await updateProgress("Conversion MP4 locale · repli logiciel", 0.9);
+    encoder = checkH264(runtime.ffmpeg).encoder;
+    if (!encoder) throw new Error("Aucun encodeur H.264 n’est disponible pour le repli MP4.");
+    const webmHasAudio = probeAudioTrack(runtime.ffmpeg, webmPath);
+    if (preflight.audioTrackPresent && !webmHasAudio) throw new Error("La composition déclare une narration, mais le rendu HyperFrames ne contient aucune piste audio.");
+    await runHyperFramesProcess(runtime.ffmpeg, ["-y", "-i", webmPath, "-threads", "2", "-map", "0:v:0", "-map", "0:a?", "-c:v", encoder, "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", mp4Path], outputDirectory, env);
+    await unlink(webmPath);
+  }
   const mp4HasAudio = probeAudioTrack(runtime.ffmpeg, mp4Path);
-  if (webmHasAudio && !mp4HasAudio) throw new Error("La conversion MP4 a perdu la piste audio présente dans le rendu WebM.");
+  if (preflight.audioTrackPresent && !mp4HasAudio) throw new Error("La composition déclare une narration, mais le MP4 ne contient aucune piste audio.");
   await updateProgress("Vérification des fichiers", 0.97);
-  const [webmStat, mp4Stat] = await Promise.all([stat(webmPath), stat(mp4Path)]);
-  if (!webmStat.isFile() || webmStat.size < 1024 || !mp4Stat.isFile() || mp4Stat.size < 1024) throw new Error("HyperFrames n’a pas produit des fichiers vidéo valides de taille suffisante.");
-  const [webmSha, mp4Sha] = await Promise.all([hashFile(webmPath), hashFile(mp4Path)]);
+  const mp4Stat = await stat(mp4Path);
+  if (!mp4Stat.isFile() || mp4Stat.size < 1024) throw new Error("HyperFrames n’a pas produit un MP4 valide de taille suffisante.");
+  const mp4Sha = await hashFile(mp4Path);
   const completedAt = new Date().toISOString();
   const report = {
     format: "track-content-hyperframes-render", schemaVersion: 1, toolId: "hyperframes", projectId,
     projectTitle: preflight.project.title, projectFolderId: preflight.projectFolderId, quality,
     composition: path.relative(SOURCE_ROOT, preflight.compositionRoot).replaceAll(path.sep, "/"), compositionRoot: preflight.compositionRoot,
-    renderEngine: `HyperFrames ${EXPECTED_HYPERFRAMES_VERSION}`, browser: path.basename(runtime.browser), ffmpegEncoder: encoder,
+    renderEngine: `HyperFrames ${EXPECTED_HYPERFRAMES_VERSION}`, browser: path.basename(runtime.browser),
+    renderPipeline: directMp4 ? "direct-mp4-hardware" : "webm-to-mp4-software-fallback",
+    browserGpuModeRequested: env.PRODUCER_BROWSER_GPU_MODE,
+    browserGpuModeResolved: resolvedBrowserGpuMode || "unreported",
+    hardwareEncoderProbe: hardwareProbe.detail,
+    directMp4Decision,
+    ffmpegEncoder: encoder, maxWorkers: Number(env.PRODUCER_MAX_WORKERS), renderDiagnostics,
     audioTrackPresent: mp4HasAudio,
     startedAt, completedAt, durationMs: Date.now() - startedMs,
     outputs: [
       { kind: "video", name: path.basename(mp4Path), mimeType: "video/mp4", storageRef: mp4Path, sizeBytes: mp4Stat.size, sha256: mp4Sha },
-      { kind: "video", name: path.basename(webmPath), mimeType: "video/webm", storageRef: webmPath, sizeBytes: webmStat.size, sha256: webmSha },
     ],
   };
   await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8", flag: "wx" });

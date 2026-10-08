@@ -38,7 +38,7 @@ async function render() {
     throw new Error("Les données Mocap doivent contenir 150 images sur 5 secondes.");
   }
 
-  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
+  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender, shouldCleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
   const { resolveRuntime } = await import("./hyperframes-native-runner.mjs");
   const runtime = resolveRuntime();
   const ffprobe = process.env.TRACK_CONTENT_DESKTOP_FFPROBE_PATH || path.join(path.dirname(runtime.ffmpeg), process.platform === "win32" ? "ffprobe.exe" : "ffprobe");
@@ -135,7 +135,7 @@ async function render() {
     await writeFile(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
     process.stdout.write(`${JSON.stringify({ outputPath: OUTPUT_PATH, manifestPath: MANIFEST_PATH, codec: video.codec_name, width: video.width, height: video.height, fps: video.r_frame_rate, frameCount: Number(video.nb_read_frames), durationSeconds, sizeBytes: outputStats.size, poseCount: poses.length }, null, 2)}\n`);
   } finally {
-    if (job.status !== "queued" && job.status !== "running") await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
+    if (shouldCleanupHyperFramesRender(job)) await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
   }
 }
 

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1920, height=1080">
+    <script src="vendor/gsap.min.js"></script>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main data-hf-id="hf-tf5m" id="root" class="clip" data-composition-id="scene-07" data-start="0" data-duration="8.5333333333" data-width="1920" data-height="1080">
+      <section data-hf-id="hf-yepa" id="scene" class="clip scene" data-start="0" data-duration="8.5333333333" data-width="1920" data-height="1080">
+        <div data-hf-id="hf-exvl" class="final-phrase">And they’ll solve remarkable problems.</div>
+        <div data-hf-id="hf-gcvj" class="final-lockup">
+          <svg data-hf-id="hf-92dx" class="starburst" viewBox="0 0 100 100" aria-hidden="true">
+            <path data-hf-id="hf-fzv4" class="burst-path" d="M50 51 C47 43 43 33 41 22" />
+            <path data-hf-id="hf-985h" class="burst-path" d="M50 51 C46 45 36 39 27 33" />
+            <path data-hf-id="hf-fpiy" class="burst-path" d="M50 51 C42 48 32 46 20 47" />
+            <path data-hf-id="hf-xgrh" class="burst-path" d="M50 51 C42 51 31 54 20 59" />
+            <path data-hf-id="hf-bjvv" class="burst-path" d="M50 51 C45 55 37 63 31 72" />
+            <path data-hf-id="hf-goau" class="burst-path" d="M50 51 C47 58 45 68 45 80" />
+            <path data-hf-id="hf-fmy7" class="burst-path" d="M50 51 C52 59 55 70 60 81" />
+            <path data-hf-id="hf-02b5" class="burst-path" d="M50 51 C55 55 64 63 73 68" />
+            <path data-hf-id="hf-l9g1" class="burst-path" d="M50 51 C58 51 69 49 81 47" />
+            <path data-hf-id="hf-h41k" class="burst-path" d="M50 51 C57 48 68 42 77 35" />
+            <path data-hf-id="hf-w56v" class="burst-path" d="M50 51 C52 43 58 32 61 20" />
+            <path data-hf-id="hf-g08w" class="burst-path" d="M50 51 C48 43 49 31 51 17" />
+            <path data-hf-id="hf-9wvh" class="burst-path" d="M50 51 C55 47 62 43 71 41" />
+            <path data-hf-id="hf-h37j" class="burst-path" d="M50 51 C46 49 39 44 35 37" />
+          </svg>
+          <div data-hf-id="hf-g1l4" class="final-wordmark">Claude</div>
+        </div>
+      </section>
+    </main>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo(".final-phrase", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: .62, ease: "power2.out" }, .35);
+      tl.to(".final-phrase", { opacity: 0, duration: .42, ease: "power1.in" }, 4.18);
+      tl.fromTo(".final-lockup", { opacity: 0, scale: .97 }, { opacity: 1, scale: 1, duration: .68, ease: "power2.out" }, 5.0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["scene-07"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

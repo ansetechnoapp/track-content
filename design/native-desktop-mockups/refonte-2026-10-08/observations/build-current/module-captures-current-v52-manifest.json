@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "executableSha256": "655f8e8b3b69c98ba9acd06d5ddd0448d998897e5e377056b6164dc0c480eadd",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "requestedViewportPoints": { "width": 1600, "height": 1000 },
+  "projectState": "empty",
+  "profile": "temporary diagnostic profile; no production data",
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "visualInspectionScope": "Compared captures with capture_ui.rs and tool_catalog.rs; checked the v5 proposal against the current build and preserved its exact empty state in v5.3.",
+  "snapshots": [
+    {
+      "surface": "captures",
+      "path": "module-captures-current-v52.png",
+      "width": 1600,
+      "height": 1000,
+      "sha256": "e2e8ab315d2ebb6527add44e20b6bd70ae3e0b9fa6caf06989480b74fb119b0e"
+    }
+  ]
+}

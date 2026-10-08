@@ -9,6 +9,12 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(windows)]
+use wry::WebViewBuilderExtWindows;
+
+#[path = "sites/favorites.rs"]
+mod favorites;
+use favorites::{FavoritesManager, FavoritesOutcome, normalize_navigation_url};
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024;
@@ -186,7 +192,7 @@ pub fn catalog() -> Value {
     json!({
         "schema_version": 1,
         "module": {"id": "sites", "title": "Sites et médias", "historical_module_count": 18},
-        "browser": {"embedded": true, "engine": "WebView2 via Wry 0.57.0", "profile": "Track Content Desktop local profile", "runtime_check": "performed when opening the integrated view", "browser_extension_required": false},
+        "browser": {"embedded": true, "engine": "WebView2 via Wry 0.57.0", "profile": "Track Content Desktop local profile", "runtime_check": "performed when opening the integrated view", "browser_extension_required": false, "user_navigation": {"schemes": ["http", "https"], "host_restriction": "none", "page_automation": true}, "cdp_access": crate::browser_cdp::catalog(), "favorites": {"initial_sites": ["meta-ai", "google-flow", "google-vids", "pexels", "pixabay"], "editable": true, "persistent": true}},
         "providers": PROVIDERS.iter().map(|provider| {
             let actions = provider.capabilities.iter().map(|action| {
                 let ready = matches!((provider.id, *action),
@@ -198,9 +204,9 @@ pub fn catalog() -> Value {
                    "authentication": if matches!(provider.id, "pexels" | "pixabay") {"windows_credential_manager_api_key"} else {"user_sign_in_inside_embedded_view"},
                    "actions": actions})
         }).collect::<Vec<_>>(),
-        "commands": ["sites catalog", "sites runtime", "sites open <provider>", "sites preflight <request.json>", "sites submit <request.json>", "sites task <request_id>", "sites pause <request_id>", "sites resume <request_id>", "sites cancel <request_id>"],
+        "commands": ["browser cdp", "sites catalog", "sites runtime", "sites open <provider>", "sites preflight <request.json>", "sites submit <request.json>", "sites task <request_id>", "sites pause <request_id>", "sites resume <request_id>", "sites cancel <request_id>"],
         "request": {"schema_version": 1, "required": ["schema_version", "request_id", "project_id", "provider", "action", "params"]},
-        "constraints": ["No arbitrary JavaScript or shell command is accepted.", "Generation adapters remain unavailable until their signed-in workflows are verified.", "No quota purchase or paid tier is initiated."]
+        "constraints": ["Sites JSON requests use the verified media adapters; browser pages are controlled directly through always-on CDP.", "Generation adapters remain unavailable until their signed-in workflows are verified.", "No quota purchase or paid tier is initiated."]
     })
 }
 
@@ -237,44 +243,8 @@ pub fn provider(provider_id: &str) -> Result<&'static Provider, String> {
         .ok_or_else(|| format!("Fournisseur Sites inconnu : {provider_id}."))
 }
 
-fn provider_navigation_url(provider_id: &str, raw: &str) -> Result<url::Url, String> {
-    let provider = provider(provider_id)?;
-    let parsed = url::Url::parse(raw).map_err(|_| "Adresse de navigation invalide.".to_owned())?;
-    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
-    if parsed.scheme() != "https"
-        || parsed.port().is_some_and(|port| port != 443)
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-    {
-        return Err(
-            "Sites n’accepte que les adresses HTTPS standard sans identifiants intégrés."
-                .to_owned(),
-        );
-    }
-    let allowed = match provider_id {
-        "meta-ai" => host == "www.meta.ai",
-        "google-flow" => host == "flow.google.com",
-        "google-vids" => {
-            host == "docs.google.com"
-                && (parsed.path() == "/videos" || parsed.path().starts_with("/videos/"))
-        }
-        "pexels" => host == "www.pexels.com",
-        "pixabay" => host == "pixabay.com",
-        _ => false,
-    };
-    if !allowed {
-        return Err(format!(
-            "Navigation bloquée : l’adresse doit rester dans le domaine du fournisseur {}.",
-            provider.title
-        ));
-    }
-    Ok(parsed)
-}
-
 fn blocked_navigation_message(url: &str) -> String {
-    format!(
-        "Navigation bloquée vers {url} : seuls les hôtes déclarés du fournisseur sélectionné sont autorisés. Les connexions externes non vérifiées restent indisponibles."
-    )
+    format!("Navigation bloquée vers {url} : seules les adresses web HTTP et HTTPS sont acceptées.")
 }
 
 fn parse_request(path: &str) -> Result<SiteRequest, String> {
@@ -614,7 +584,17 @@ fn enqueue_validated(database: &mut Database, request: SiteRequest) -> Result<Va
 
 fn row_to_site_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<SiteJob> {
     let outputs_json: Option<String> = row.get(8)?;
-    let outputs = outputs_json.and_then(|raw| serde_json::from_str(&raw).ok());
+    let outputs = outputs_json
+        .map(|raw| {
+            serde_json::from_str::<Value>(&raw).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    8,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })
+        })
+        .transpose()?;
     Ok(SiteJob {
         job_id: row.get(0)?,
         request_id: row.get(1)?,
@@ -1327,7 +1307,7 @@ fn result_root(project_id: &str, job_id: &str) -> Result<PathBuf, String> {
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA absent; impossible d’enregistrer le résultat Sites.".to_owned()
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); impossible d’enregistrer le résultat Sites.".to_owned()
         })?;
     let project_hash = format!("{:x}", Sha256::digest(project_id.as_bytes()));
     let root = local_app_data
@@ -1347,7 +1327,7 @@ fn check_download_destination(project_id: &str) -> Result<(), String> {
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA absent; le dossier de résultats Sites n’est pas disponible.".to_owned()
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); le dossier de résultats Sites n’est pas disponible.".to_owned()
         })?;
     let project_hash = format!("{:x}", Sha256::digest(project_id.as_bytes()));
     let parent = local_app_data
@@ -1703,6 +1683,7 @@ pub fn run_job_under_shared_scheduler(job_id: &str) -> Result<(), String> {
 
 pub struct Workspace {
     pub selected_provider: String,
+    favorites: FavoritesManager,
     address: String,
     address_edited: bool,
     search_query: String,
@@ -1727,6 +1708,7 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             selected_provider: "meta-ai".to_owned(),
+            favorites: FavoritesManager::default(),
             address: String::new(),
             address_edited: false,
             search_query: String::new(),
@@ -1750,6 +1732,44 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    #[cfg(feature = "gui-diagnostics")]
+    pub fn prepare_diagnostic_favorites_manager_open(&mut self) {
+        self.favorites.prepare_diagnostic_manager_open();
+    }
+
+    #[cfg(feature = "gui-diagnostics")]
+    pub fn prepare_diagnostic_favorites_unavailable(&mut self) {
+        self.favorites.prepare_diagnostic_unavailable();
+    }
+
+    fn ensure_favorites_loaded(&mut self) {
+        match self.favorites.ensure_loaded() {
+            Ok(()) => self.clear_database_error("favorites-load"),
+            Err(error) => self.report_database_error("favorites-load", error),
+        }
+    }
+
+    fn apply_favorites_outcome(&mut self, outcome: FavoritesOutcome) {
+        if outcome.changed {
+            match self.favorites.persist() {
+                Ok(()) => {
+                    self.clear_database_error("favorites-save");
+                    self.last_notice = Some("Favoris enregistrés sur cet appareil.".to_owned());
+                }
+                Err(error) => self.report_database_error("favorites-save", error),
+            }
+        }
+        if let Some(message) = outcome.message {
+            self.last_notice = Some(message);
+        }
+        if let Some(url) = outcome.open_url {
+            self.address = url;
+            self.address_edited = false;
+            self.open_requested = true;
+            self.last_error = None;
+        }
+    }
+
     fn report_database_error(&mut self, category: &str, error: impl std::fmt::Display) {
         let detail = error.to_string();
         let message = format!("Base Sites · {category} : {detail}");
@@ -1893,38 +1913,17 @@ impl Workspace {
         project_id: &str,
         host: &mut EmbeddedWebViewHost,
     ) -> Option<egui::Rect> {
+        self.ensure_favorites_loaded();
         ui.heading("Sites et médias");
-        ui.label("Accès intégré à Meta AI, Flow, Vids, Pexels et Pixabay; les tâches d’agent utilisent uniquement le catalogue fermé.");
+        ui.label("Navigue sur le Web et garde tes sites fréquents en favoris.");
+        ui.small("CDP access : toujours activé. Endpoint : browser cdp.");
         ui.add_space(8.0);
+        let mut favorites_outcome = FavoritesOutcome::default();
         ui.horizontal_wrapped(|ui| {
-            let mut selected_provider = self.selected_provider.clone();
-            ui.label("Site");
-            egui::ComboBox::from_id_salt("sites-provider")
-                .selected_text(
-                    provider(&selected_provider)
-                        .map(|value| value.title)
-                        .unwrap_or("Choisir"),
-                )
-                .show_ui(ui, |ui| {
-                    for item in PROVIDERS {
-                        ui.selectable_value(&mut selected_provider, item.id.to_owned(), item.title);
-                    }
-                });
-            if selected_provider != self.selected_provider {
-                self.selected_provider = selected_provider;
-                #[cfg(windows)]
-                self.browser.close_for_provider_change(host);
-                self.address = provider(&self.selected_provider)
-                    .map(|value| value.url.to_owned())
-                    .unwrap_or_default();
-                self.address_edited = false;
-                self.last_error = None;
-            }
+            favorites_outcome = self.favorites.render_toolbar(ui, &self.address);
             if ui.button("Ouvrir le site").clicked() {
                 if self.address.trim().is_empty() {
-                    self.address = provider(&self.selected_provider)
-                        .map(|value| value.url.to_owned())
-                        .unwrap_or_default();
+                    self.address = self.favorites.selected_url().unwrap_or_default();
                 }
                 self.open_requested = true;
             }
@@ -1947,18 +1946,25 @@ impl Workspace {
                 }
             }
         });
+        self.apply_favorites_outcome(favorites_outcome);
+        let favorites_outcome = self.favorites.render_manager(ui.ctx(), &self.address);
+        self.apply_favorites_outcome(favorites_outcome);
         ui.horizontal(|ui| {
-            ui.label("Adresse du fournisseur");
+            ui.label("Adresse web");
             let address_width = (ui.available_width() - 68.0).max(80.0);
             let changed = ui
-                .add(egui::TextEdit::singleline(&mut self.address).desired_width(address_width))
+                .add(
+                    egui::TextEdit::singleline(&mut self.address)
+                        .desired_width(address_width)
+                        .hint_text("https://exemple.com"),
+                )
                 .changed();
             self.address_edited |= changed;
             if ui.button("Aller").clicked() {
                 self.pending_navigation = Some(self.address.clone());
             }
         });
-        ui.small("La navigation reste limitée au fournisseur sélectionné. Les redirections de connexion tierces non vérifiées sont bloquées.");
+        ui.small("Tous les domaines sont accessibles en HTTP ou HTTPS. CDP permet aux agents de piloter la page ouverte.");
         if project_id.trim().is_empty() {
             ui.colored_label(
                 crate::ui_theme::warning(ui),
@@ -1986,7 +1992,7 @@ impl Workspace {
                             painter.rect_filled(response.rect, 5.0, browser_ui.visuals().faint_bg_color);
                             painter.rect_stroke(response.rect, 5.0, browser_ui.visuals().widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
                             painter.text(response.rect.center(), egui::Align2::CENTER_CENTER,
-                                "La page du site apparaîtra ici après son ouverture.", egui::FontId::proportional(15.0), browser_ui.visuals().text_color());
+                                "Choisis un favori ou saisis une adresse Web, puis clique sur Ouvrir.", egui::FontId::proportional(15.0), browser_ui.visuals().text_color());
                         }
                     }
                     #[cfg(not(windows))]
@@ -2005,41 +2011,19 @@ impl Workspace {
         browser_rect
     }
 
-    /// Renders the allowlisted provider browser in the desktop's compact right dock.
-    /// This reuses the existing Sites WebView/profile and the same provider-bound navigation checks.
+    /// Renders the user's favorites in the compact right dock, reusing the Sites WebView/profile.
     pub fn compact_browser_ui(
         &mut self,
         ui: &mut egui::Ui,
         host: &mut EmbeddedWebViewHost,
     ) -> Option<egui::Rect> {
+        self.ensure_favorites_loaded();
+        let mut favorites_outcome = FavoritesOutcome::default();
         ui.horizontal_wrapped(|ui| {
-            let mut selected_provider = self.selected_provider.clone();
-            egui::ComboBox::from_id_salt("sites-browser-provider-dock")
-                .selected_text(
-                    provider(&selected_provider)
-                        .map(|value| value.title)
-                        .unwrap_or("Choisir un site"),
-                )
-                .show_ui(ui, |ui| {
-                    for item in PROVIDERS {
-                        ui.selectable_value(&mut selected_provider, item.id.to_owned(), item.title);
-                    }
-                });
-            if selected_provider != self.selected_provider {
-                self.selected_provider = selected_provider;
-                #[cfg(windows)]
-                self.browser.close_for_provider_change(host);
-                self.address = provider(&self.selected_provider)
-                    .map(|value| value.url.to_owned())
-                    .unwrap_or_default();
-                self.address_edited = false;
-                self.last_error = None;
-            }
+            favorites_outcome = self.favorites.render_toolbar(ui, &self.address);
             if ui.button("Ouvrir").clicked() {
                 if self.address.trim().is_empty() {
-                    self.address = provider(&self.selected_provider)
-                        .map(|value| value.url.to_owned())
-                        .unwrap_or_default();
+                    self.address = self.favorites.selected_url().unwrap_or_default();
                 }
                 self.open_requested = true;
             }
@@ -2062,12 +2046,15 @@ impl Workspace {
                 }
             }
         });
+        self.apply_favorites_outcome(favorites_outcome);
+        let favorites_outcome = self.favorites.render_manager(ui.ctx(), &self.address);
+        self.apply_favorites_outcome(favorites_outcome);
         ui.horizontal(|ui| {
             let width = (ui.available_width() - 48.0).max(90.0);
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.address)
                     .desired_width(width)
-                    .hint_text("Adresse du fournisseur autorisé"),
+                    .hint_text("https://exemple.com"),
             );
             self.address_edited |= response.changed();
             if ui.button("Aller").clicked()
@@ -2076,7 +2063,7 @@ impl Workspace {
                 self.pending_navigation = Some(self.address.clone());
             }
         });
-        ui.small("La navigation est limitée au fournisseur sélectionné.");
+        ui.small("Navigation sur tous les domaines en HTTP ou HTTPS.");
         if let Some(error) = self.last_error.as_deref() {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
@@ -2097,7 +2084,7 @@ impl Workspace {
             painter.text(
                 response.rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Choisis un fournisseur, puis clique sur Ouvrir.",
+                "Choisis un favori ou saisis une adresse Web.",
                 egui::FontId::proportional(14.0),
                 ui.visuals().text_color(),
             );
@@ -2124,6 +2111,26 @@ impl Workspace {
 
     fn side_panel(&mut self, ui: &mut egui::Ui, project_id: &str) {
         ui.heading("Agent et résultats");
+        let mut selected_provider = self.selected_provider.clone();
+        ui.horizontal(|ui| {
+            ui.label("Fournisseur d’agent");
+            egui::ComboBox::from_id_salt("sites-agent-provider")
+                .selected_text(
+                    provider(&selected_provider)
+                        .map(|item| item.title)
+                        .unwrap_or("Choisir"),
+                )
+                .show_ui(ui, |ui| {
+                    for item in PROVIDERS {
+                        ui.selectable_value(&mut selected_provider, item.id.to_owned(), item.title);
+                    }
+                });
+        });
+        if selected_provider != self.selected_provider {
+            self.selected_provider = selected_provider;
+            self.api_key_input.clear();
+        }
+        ui.small("Ce fournisseur concerne les actions d’agent; le navigateur peut visiter n’importe quel site Web.");
         match self.selected_provider.as_str() {
             "pexels" | "pixabay" => {
                 let key_status = api_key_saved(&self.selected_provider)
@@ -2226,7 +2233,7 @@ impl Workspace {
             if self.browser.automation_suspended {
                 ui.colored_label(
                     crate::ui_theme::warning(ui),
-                    "Actions de page suspendues après navigation; revérifie le contexte.",
+                    "Navigation de page détectée; CDP reste activé pour cette vue.",
                 );
             }
         }
@@ -2251,7 +2258,7 @@ impl Workspace {
         egui::ScrollArea::vertical().id_salt("sites-recent-jobs").auto_shrink([false, false]).show(ui, |ui| {
             if self.jobs.is_empty() { ui.small("Aucune tâche pour ce projet."); }
             for job in self.jobs.clone() {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.label(format!("{} · {}", job.provider, job.action));
                     ui.label(format!("{} · {}", job.status, job.request_id));
                     ui.small(&job.status_message);
@@ -2329,10 +2336,9 @@ impl Workspace {
         }
         if let Some(url) = self.pending_navigation.take() {
             let result = if host.has_view(Surface::Sites) {
-                self.browser.navigate(&self.selected_provider, &url, host)
+                self.browser.navigate(&url, host)
             } else if let Some(rect) = rect {
-                self.browser
-                    .open(frame, &self.selected_provider, &url, rect, host)
+                self.browser.open(frame, &url, rect, host)
             } else {
                 Err("La zone de la vue intégrée n’a pas pu être calculée.".to_owned())
             };
@@ -2348,11 +2354,9 @@ impl Workspace {
             self.open_requested = false;
             if let Some(rect) = rect {
                 let result = if host.has_view(Surface::Sites) {
-                    self.browser
-                        .navigate(&self.selected_provider, &self.address, host)
+                    self.browser.navigate(&self.address, host)
                 } else {
-                    self.browser
-                        .open(frame, &self.selected_provider, &self.address, rect, host)
+                    self.browser.open(frame, &self.address, rect, host)
                 };
                 if let Err(error) = result {
                     self.last_error = Some(error);
@@ -2426,24 +2430,8 @@ impl Default for EmbeddedBrowser {
 
 #[cfg(windows)]
 impl EmbeddedBrowser {
-    pub fn close_for_provider_change(&mut self, host: &mut EmbeddedWebViewHost) {
-        host.suspend(Surface::Sites);
-        self.current_url.clear();
-        self.last_programmatic_url = None;
-        self.automation_suspended = true;
-        self.was_opened = false;
-        self.status =
-            "Fournisseur changé; la vue précédente est fermée. Ouvre le fournisseur sélectionné."
-                .to_owned();
-    }
-
-    pub fn navigate(
-        &mut self,
-        provider_id: &str,
-        url: &str,
-        host: &EmbeddedWebViewHost,
-    ) -> Result<(), String> {
-        let parsed = provider_navigation_url(provider_id, url)?;
+    pub fn navigate(&mut self, url: &str, host: &EmbeddedWebViewHost) -> Result<(), String> {
+        let parsed = normalize_navigation_url(url)?;
         let view = host
             .view(Surface::Sites)
             .ok_or_else(|| "Ouvre d’abord un site dans la vue intégrée.".to_owned())?;
@@ -2460,20 +2448,16 @@ impl EmbeddedBrowser {
     pub fn open(
         &mut self,
         frame: &eframe::Frame,
-        provider_id: &str,
         initial_url: &str,
         rect: egui::Rect,
         host: &mut EmbeddedWebViewHost,
     ) -> Result<(), String> {
-        let provider = provider(provider_id)?;
         let runtime_version = check_webview_runtime()?;
-        let initial_url = provider_navigation_url(provider_id, initial_url)?;
-        let navigation_provider_id = provider.id.to_owned();
-        let popup_provider_id = navigation_provider_id.clone();
+        let initial_url = normalize_navigation_url(initial_url)?;
         let local_app_data = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| {
-                "LOCALAPPDATA absent : le profil WebView2 local ne peut pas être créé.".to_owned()
+                "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR) : le profil WebView2 local ne peut pas être créé.".to_owned()
             })?;
         let profile = local_app_data
             .join("TrackContent")
@@ -2503,11 +2487,12 @@ impl EmbeddedBrowser {
             format!("Dossier temporaire de téléchargement WebView2 indisponible : {error}")
         })?;
         let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
+            .with_additional_browser_args(crate::browser_cdp::WEBVIEW2_BROWSER_ARGUMENTS)
             .with_url(initial_url.as_str())
             .with_bounds(browser_bounds(rect))
             .with_focused(true)
             .with_navigation_handler(move |target| {
-                if provider_navigation_url(&navigation_provider_id, &target).is_ok() {
+                if normalize_navigation_url(&target).is_ok() {
                     true
                 } else {
                     let _ =
@@ -2519,7 +2504,7 @@ impl EmbeddedBrowser {
                 let _ = nav_tx.send(BrowserEvent::Navigated(target));
             })
             .with_new_window_req_handler(move |target, _features| {
-                if provider_navigation_url(&popup_provider_id, &target).is_ok() {
+                if normalize_navigation_url(&target).is_ok() {
                     let _ = popup_tx.send(BrowserEvent::Popup(safe_url_label(&target)));
                 } else {
                     let _ = popup_tx.send(BrowserEvent::NavigationBlocked(safe_url_label(&target)));
@@ -2565,14 +2550,13 @@ impl EmbeddedBrowser {
             });
         let built = builder.build_as_child(frame);
         self.context = Some(context);
-        let view = built.map_err(|error| format!("WebView2 ne peut pas ouvrir {} dans le profil Sites {}. Vérifie le runtime Microsoft Edge WebView2. Détail : {error}", provider.title, profile_label))?;
+        let view = built.map_err(|error| format!("WebView2 ne peut pas ouvrir la page dans le profil Sites {}. Vérifie le runtime Microsoft Edge WebView2. Détail : {error}", profile_label))?;
         host.install(Surface::Sites, view);
         self.current_url = initial_url.to_string();
         self.last_programmatic_url = Some(initial_url.to_string());
         self.was_opened = true;
         self.status = format!(
-            "{} ouvert dans le profil privé du logiciel (WebView2 {runtime_version}). La connexion Chrome n’est pas réutilisée.",
-            provider.title,
+            "Site ouvert dans le profil privé du logiciel (WebView2 {runtime_version}). CDP access toujours activé; endpoint disponible avec `browser cdp`.",
         );
         self.automation_suspended = false;
         Ok(())
@@ -2633,7 +2617,7 @@ impl EmbeddedBrowser {
                         self.last_programmatic_url = None;
                     } else {
                         self.automation_suspended = true;
-                        self.status = "Navigation de page détectée; les actions automatisées sont suspendues jusqu’à une nouvelle vérification du contexte.".to_owned();
+                        self.status = "Navigation détectée; CDP reste actif et garde le contrôle direct de cette page.".to_owned();
                     }
                     self.current_url = url;
                 }
@@ -2734,9 +2718,9 @@ mod tests {
         SiteJobFailureCode, SiteRequest, ValidatedAction, blocked_navigation_message,
         claim_next_job, cleanup_after_failure, cleanup_partial_downloads, combine_secondary_error,
         enqueue_validated, existing_request_response, get_job, hash_existing_download,
-        host_allowed, provider_navigation_url, read_search_result, recover_interrupted,
-        runtime_status, safe_media_url, safe_url_label, transition_job_in_database,
-        validate_action, write_stream_to_staging,
+        host_allowed, normalize_navigation_url, read_search_result, recover_interrupted,
+        row_to_site_job, runtime_status, safe_media_url, safe_url_label,
+        transition_job_in_database, validate_action, write_stream_to_staging,
     };
     use crate::storage::Database;
     use serde_json::json;
@@ -2926,36 +2910,33 @@ mod tests {
     }
 
     #[test]
-    fn integrated_navigation_stays_within_the_five_declared_providers() {
-        for (provider_id, url) in [
-            ("meta-ai", "https://www.meta.ai/"),
-            ("google-flow", "https://flow.google.com/"),
-            ("google-vids", "https://docs.google.com/videos/"),
-            ("pexels", "https://www.pexels.com/videos/"),
-            ("pixabay", "https://pixabay.com/fr/"),
+    fn integrated_navigation_allows_web_domains_and_rejects_unsafe_schemes() {
+        for url in [
+            "https://www.meta.ai/",
+            "https://flow.google.com/",
+            "https://docs.google.com/document/d/example",
+            "https://www.pexels.com/videos/",
+            "https://pixabay.com/fr/",
+            "https://example.com/",
+            "https://accounts.google.com/",
+            "http://example.org:8080/path",
+            "example.net/path",
+            "example.net:8080/path",
         ] {
-            assert!(provider_navigation_url(provider_id, url).is_ok(), "{url}");
+            assert!(normalize_navigation_url(url).is_ok(), "{url}");
         }
-        for (provider_id, url) in [
-            ("meta-ai", "https://example.com/"),
-            ("meta-ai", "https://login.meta.ai/"),
-            ("meta-ai", "https://meta.ai.example.com/"),
-            ("meta-ai", "https://www.pexels.com/videos/"),
-            ("pexels", "https://www.meta.ai/"),
-            ("google-flow", "https://google.com/"),
-            ("google-vids", "https://docs.google.com/document/d/example"),
-            ("pexels", "https://notpexels.com/"),
-            ("pexels", "https://auth.pexels.com/"),
-            ("pixabay", "https://pixabay.com:444/fr/"),
-            ("meta-ai", "http://www.meta.ai/"),
-            ("meta-ai", "https://user:secret@www.meta.ai/"),
+        for url in [
+            "javascript:alert(1)",
+            "file:///C:/private.txt",
+            "data:text/html,example",
+            "ftp://example.com/file",
+            "https://user:secret@example.com/",
         ] {
-            assert!(provider_navigation_url(provider_id, url).is_err(), "{url}");
+            assert!(normalize_navigation_url(url).is_err(), "{url}");
         }
-        assert!(provider_navigation_url("google-flow", "https://accounts.google.com/").is_err());
         let diagnostic = blocked_navigation_message("https://accounts.google.com/…");
         assert!(diagnostic.contains("Navigation bloquée"));
-        assert!(diagnostic.contains("connexions externes non vérifiées"));
+        assert!(diagnostic.contains("HTTP et HTTPS"));
     }
 
     #[test]
@@ -2984,6 +2965,53 @@ mod tests {
             "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?1,?2,1,'native',1,1)",
             rusqlite::params![project_id, project_id],
         ).unwrap();
+    }
+
+    #[test]
+    fn site_job_row_keeps_a_sql_null_as_missing_outputs() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        let job = connection
+            .query_row(
+                "SELECT 'job','request','project','pexels','media.search','completed','done',NULL,NULL,0,1,NULL,NULL",
+                [],
+                row_to_site_job,
+            )
+            .unwrap();
+
+        assert_eq!(job.outputs, None);
+    }
+
+    #[test]
+    fn site_job_row_parses_valid_outputs_json() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        let job = connection
+            .query_row(
+                "SELECT 'job','request','project','pexels','media.search','completed','done',NULL,?1,0,1,NULL,NULL",
+                [r#"{"items":[]}"#],
+                row_to_site_job,
+            )
+            .unwrap();
+
+        assert_eq!(job.outputs, Some(serde_json::json!({"items": []})));
+    }
+
+    #[test]
+    fn site_job_row_reports_corrupt_outputs_as_a_conversion_error() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        let error = connection
+            .query_row(
+                "SELECT 'job','request','project','pexels','media.search','completed','done',NULL,?1,0,1,NULL,NULL",
+                ["{ invalid"],
+                row_to_site_job,
+            )
+            .unwrap_err();
+
+        match error {
+            rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, cause) => {
+                assert!(cause.to_string().contains("line 1 column"));
+            }
+            other => panic!("expected outputs_json conversion error, got {other}"),
+        }
     }
 
     #[test]

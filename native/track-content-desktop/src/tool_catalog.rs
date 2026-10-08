@@ -1129,6 +1129,7 @@ pub const OPERATION_COMMANDS: &[&str] = &[
 pub const AGENT_COMMANDS: &[&str] = &[
     "agent context [project-id]",
     "agent capabilities [module-id]",
+    "browser cdp",
     "projects list [<offset> <limit>]",
     "projects show <project-id>",
     "--compact <command>",

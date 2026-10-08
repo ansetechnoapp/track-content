@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1920, height=1080">
+    <script src="vendor/gsap.min.js"></script>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main data-hf-id="hf-t1lr" id="root" class="clip" data-composition-id="scene-04" data-start="0" data-duration="8.9333333333" data-width="1920" data-height="1080">
+      <section data-hf-id="hf-j5zu" id="scene" class="clip scene" data-start="0" data-duration="8.9333333333" data-width="1920" data-height="1080">
+        <div data-hf-id="hf-2mey" class="claude-choice">
+          <svg data-hf-id="hf-dwc9" class="pointer" viewBox="0 0 64 76" aria-hidden="true">
+            <path data-hf-id="hf-yon8" d="M5 4 L57 40 L35 43 L46 68 L35 74 L23 48 L9 65 Z" fill="#d97b5d" stroke="#f3f1eb" stroke-width="4" stroke-linejoin="round" />
+          </svg>
+          <div data-hf-id="hf-brzo" class="claude-pill">Claude</div>
+        </div>
+        <div data-hf-id="hf-eox9" class="browser-window">
+          <div data-hf-id="hf-eqve" class="browser-top">
+            <i data-hf-id="hf-d6ya" class="browser-dot"></i><i data-hf-id="hf-odva" class="browser-dot"></i><i data-hf-id="hf-os6b" class="browser-dot"></i>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo(".claude-choice", { scale: .94, opacity: 0 }, { scale: 1, opacity: 1, duration: .36, ease: "power2.out" }, .22);
+      tl.to(".pointer", { x: 42, y: 31, duration: .38, ease: "power1.inOut" }, .62);
+      tl.to(".claude-pill", { scale: .96, duration: .12, yoyo: true, repeat: 1, ease: "power1.inOut" }, 1.08);
+      tl.to(".claude-choice", { opacity: 0, duration: .34, ease: "power1.in" }, 2.25);
+      tl.fromTo(".browser-window", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: .56, ease: "power2.out" }, 4.85);
+      tl.to("#scene", { opacity: 0, duration: .4, ease: "power1.in" }, 8.5333333333);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["scene-04"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

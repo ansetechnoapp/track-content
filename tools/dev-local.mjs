@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import path from "node:path";
 import { isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
+import { desktopDataRoot } from "./desktop-data-root.mjs";
 
 const appPort = process.env.TRACK_APP_PORT || "3100";
 const appPortNumber = Number.parseInt(appPort, 10);
@@ -370,6 +371,7 @@ if (!desktopManaged && projectDossierPortOccupied) {
 }
 const serviceEnv = {
   ...process.env,
+  TRACK_AGENT_SCRIPT_RUNS_DIR: path.join(desktopDataRoot(), "agent-script-runs"),
   TRACK_ALLOWED_ORIGINS: process.env.TRACK_ALLOWED_ORIGINS || `http://localhost:${appPort},http://127.0.0.1:${appPort}`,
 };
 let renderer = rendererAlreadyAvailable

@@ -4,8 +4,9 @@ import { Readable } from "node:stream";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import test from "node:test";
-import { agentScriptNeedsHumanApproval, handleAgentScripts, preferCachedRun } from "../tools/agent-script-runner.mjs";
-import { getAgentScript, resolveAgentCommand } from "../tools/agent-script-registry.mjs";
+import { agentScriptNeedsHumanApproval, handleAgentScripts, preferCachedRun, startAgentScript } from "../tools/agent-script-runner.mjs";
+import { getAgentScript, listAgentScripts, resolveAgentCommand } from "../tools/agent-script-registry.mjs";
+import { HYPERFRAMES_RENDER_RESOURCES } from "../tools/hyperframes-render-resources.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -34,6 +35,7 @@ test("the agent script registry declares tasks, workflows, templates and utiliti
   assert.match(runner, /runLocalCommand\(command\.executable, command\.args/);
   assert.match(runner, /status = "failed"/);
   assert.match(manager, /agent:scripts/);
+  assert.match(manager, /startAgentScriptWorker\(/);
   assert.match(domain, /AgentScriptRun/);
   assert.match(component, /useAgentScriptsQuery/);
   assert.match(component, /Prévisualiser sans exécuter/);
@@ -77,7 +79,7 @@ test("the terminal manager refuses write actions even when its owner environment
       env: { ...process.env, TRACK_AGENT_SCRIPT_OWNER: "desktop" },
     }),
     (error) => {
-      assert.match(error.stderr, /exigent une approbation dans Track Content Desktop/);
+      assert.match(error.stderr, /exige une confirmation dans Track Content Desktop/);
       assert.doesNotMatch(error.stderr, /Run agent-run-/);
       return true;
     },
@@ -92,9 +94,9 @@ test("the server rejects direct browser access to the agent script runtime", asy
 });
 
 test("the local agent script API separates missing owner, invalid JSON and oversized bodies", async () => {
-  async function invoke({ owner = "owner-a", body = "{}" } = {}) {
+  async function invoke({ owner = "owner-a", body = "{}", method = "POST" } = {}) {
     const request = Readable.from([Buffer.from(body)]);
-    request.method = "POST";
+    request.method = method;
     request.url = "/api/agent-scripts?projectId=project-a";
     request.headers = { "x-track-internal": "agent-scripts-v1", ...(owner ? { "x-track-owner": owner } : {}) };
     const response = {
@@ -111,6 +113,88 @@ test("the local agent script API separates missing owner, invalid JSON and overs
   assert.equal((await invoke({ body: "{" })).status, 400);
   assert.equal((await invoke({ body: " ".repeat(512 * 1024 + 1) })).status, 413);
   assert.match((await invoke({ body: "{" })).body.error, /JSON valide/);
+});
+
+test("unbound legacy CapCut writes are hidden from Web and rejected by the runner", async () => {
+  const disabledIds = [
+    "capcut.split-apply",
+    "capcut.remove-apply",
+    "capcut.production-export",
+    "capcut.overlay-insert",
+  ];
+  const request = Readable.from([]);
+  request.method = "GET";
+  request.url = "/api/agent-scripts?projectId=project-a";
+  request.headers = { "x-track-internal": "agent-scripts-v1", "x-track-owner": "owner-a" };
+  const response = {
+    status: 0,
+    body: "",
+    writeHead(status) { this.status = status; },
+    end(bodyText) { this.body = bodyText || ""; },
+  };
+  await handleAgentScripts(request, response);
+  const catalog = JSON.parse(response.body).scripts;
+
+  for (const scriptId of disabledIds) {
+    const script = getAgentScript(scriptId);
+    assert.ok(script?.executionDisabledReason, `${scriptId} must document why execution is disabled`);
+    assert.equal(agentScriptNeedsHumanApproval(scriptId), true);
+    assert.equal(catalog.some((entry) => entry.id === scriptId), false);
+    assert.equal(listAgentScripts().some((entry) => entry.id === scriptId), true, "the local plan catalog remains inspectable");
+    await assert.rejects(
+      startAgentScript({ owner: "owner-a", projectId: "project-a", scriptId, inputs: {} }),
+      (error) => error.status === 403 && error.message === script.executionDisabledReason,
+    );
+    await assert.rejects(
+      startAgentScript({ owner: "owner-a", projectId: "project-a", scriptId, inputs: {}, dryRun: true }),
+      (error) => error.status === 403 && error.message === script.executionDisabledReason,
+    );
+  }
+});
+
+test("authorization classes distinguish Web user starts, CLI guards, Desktop receipts and exact exceptions", async () => {
+  const [webRoute, desktopBridge, nativeUi, cli] = await Promise.all([
+    source("app/api/agent-scripts/route.ts"),
+    source("native/track-content-desktop/script-bridge.mjs"),
+    source("native/track-content-desktop/src/app/script_ui.rs"),
+    source("tools/agent-script-manager.mjs"),
+  ]);
+  const readOnly = getAgentScript("video.preflight");
+  const webStartedWrite = getAgentScript("video.prepare-workspace");
+  const desktopOnlyWrite = getAgentScript("capcut.transitions-apply");
+  const registryException = getAgentScript("project.registry-sync");
+  const voiceException = getAgentScript("audio.voice-narration");
+
+  assert.equal(agentScriptNeedsHumanApproval(readOnly.id), false);
+  assert.equal(agentScriptNeedsHumanApproval(webStartedWrite.id), true);
+  assert.equal(webStartedWrite.desktopApprovalOnly, undefined);
+  assert.equal(agentScriptNeedsHumanApproval(desktopOnlyWrite.id), true);
+  assert.equal(desktopOnlyWrite.desktopApprovalOnly, true);
+  assert.equal(agentScriptNeedsHumanApproval(registryException.id), false);
+  assert.equal(agentScriptNeedsHumanApproval(voiceException.id), false);
+  assert.match(webRoute, /assertSameOriginProductionRequest\(request\)/);
+  assert.match(webRoute, /requireOwnedContentProductionProject\(user\.userId, projectId, \{ allowArchived: false \}\)/);
+  assert.match(webRoute, /same-origin, authenticated POST is Web's explicit user start request/);
+  assert.doesNotMatch(webRoute, /agentScriptNeedsHumanApproval/);
+  assert.match(cli, /agentScriptNeedsHumanApproval\(script\.id\)/);
+  assert.match(desktopBridge, /approvalId/);
+  assert.match(desktopBridge, /expiresAt: Date\.now\(\) \+ 10 \* 60 \* 1000/);
+  assert.match(nativeUi, /J’autorise cette écriture ou ce rendu dans Track Content Desktop/);
+  assert.match(nativeUi, /plan_matches_inputs/);
+  await assert.rejects(
+    startAgentScript({
+      owner: "web-owner",
+      projectId: "project-a",
+      scriptId: desktopOnlyWrite.id,
+      inputs: {
+        projectId: "project-a",
+        draftId: "draft-a",
+        projectTitle: "Projet A",
+        transitionSlug: "fondu-panneau",
+      },
+    }),
+    (error) => error.status === 403 && /confirmation récente liée au script, au projet et aux paramètres/.test(error.message),
+  );
 });
 
 test("Quiz video has a read-only preflight and an approved, resource-locked render action", () => {
@@ -155,7 +239,7 @@ test("HyperFrames has a closed preflight and a Desktop-approved bundled render",
   assert.equal(render.desktopApprovalOnly, true);
   assert.equal(render.gracefulCancellation, true);
   assert.equal(agentScriptNeedsHumanApproval(render.id), true);
-  assert.deepEqual(render.resources, { profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] });
+  assert.deepEqual(render.resources, HYPERFRAMES_RENDER_RESOURCES);
   const command = resolveAgentCommand(render, { projectId: "project-1", quality: "final" });
   assert.deepEqual(command.args, ["tools/hyperframes-native-runner.mjs", "--action", "render", "--project-id", "project-1", "--quality", "final"]);
   const runner = await source("tools/hyperframes-native-runner.mjs");

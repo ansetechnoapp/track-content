@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics-and-Compilation-redesign-mockups",
+  "capturedAt": "2026-10-08",
+  "executable": "native/track-content-desktop/target/debug/track-content-desktop.exe",
+  "executableSha256": "d5c5aa458fe9df936b15a070d3dc3c0a05f45bcdf3c34a9b4d182d695f0ce021",
+  "buildFeature": "gui-diagnostics",
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "diagnosticTheme": "Automatic; host rendered light. User-provided native references use dark theme; proposals follow those references.",
+  "fixture": "synthetic-project-with-no-media-or-real-inspection-report",
+  "snapshots": [
+    {
+      "state": "no-active-project",
+      "path": "module-compilation-current-v514-empty.png",
+      "sha256": "b8b9e12c3158a6022850d4509bcd4805e9d244ddcb6f0e2a1a07c3795d87987a",
+      "width": 1600,
+      "height": 1000,
+      "fixtureRevision": 1,
+      "projectId": null,
+      "draftId": null,
+      "mediaCount": 0,
+      "reportLoaded": false,
+      "inspectionEnabled": false,
+      "refreshEnabled": false,
+      "contextVisible": true
+    },
+    {
+      "state": "synthetic-project-linked-no-inspection-report",
+      "path": "module-compilation-current-v514-active.png",
+      "sha256": "11c4ae0545a1b01734937907f5a80d37bda365a166580dc0a84f0024d4a20b52",
+      "width": 1600,
+      "height": 1000,
+      "fixtureRevision": 1,
+      "projectId": "gui-fixture",
+      "draftId": "GUI-FIXTURE-DRAFT",
+      "projectTitle": "Diagnostic natif — fixture synthétique",
+      "titlesMatch": true,
+      "mediaCount": 0,
+      "reportLoaded": false,
+      "inspectionEnabled": true,
+      "refreshEnabled": false,
+      "contextVisible": true
+    }
+  ],
+  "mockups": [
+    {
+      "state": "linked-empty-report-workbench",
+      "path": "../../v5.14-compilation-control/native/compilation-active-linked-empty-report.png",
+      "sha256": "b328a5e0c29e78142a51fe076baec8234ec0eb22f03af5e418a853dbd37d68e6",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "project-required-gate",
+      "path": "../../v5.14-compilation-control/native/compilation-needs-project.png",
+      "sha256": "13c66cf290cb3b82f2620ee0549a74c80986de517ae3b663b1e33eeab900c2e2",
+      "width": 1600,
+      "height": 1000
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "runsCreated": 0,
+  "tasksCreated": 0,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "productionActionsRun": false,
+  "visualInspectionComplete": true,
+  "visualInspectionScope": "Fresh captures on the current build were inspected against compilation_ui.rs; both proposed states were inspected against code and the matching captures. The stale earlier capture and a nonexistent Change active project control in the prior mockup were identified and documented.",
+  "actionParityTested": false,
+  "releasePackageTested": false,
+  "humanApprovalTested": false
+}

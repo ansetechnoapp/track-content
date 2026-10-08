@@ -52,6 +52,8 @@ export async function POST(request: Request) {
       tooLargeMessage: "La demande de script dépasse 512 Ko.",
     });
     const scopedBody = bindAgentScriptInputsToProject(body, projectId);
+    // A same-origin, authenticated POST is Web's explicit user start request.
+    // Desktop-only and execution-disabled entries are rejected by the local runner.
     const response = await proxy(request, user.userId, projectId, JSON.stringify(scopedBody));
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers });
   } catch (error) {

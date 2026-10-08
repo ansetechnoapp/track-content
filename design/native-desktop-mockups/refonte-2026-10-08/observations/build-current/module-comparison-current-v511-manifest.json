@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics-and-comparison-mockups",
+  "capturedAt": "2026-10-08",
+  "executable": "native/track-content-desktop/target/debug/track-content-desktop.exe",
+  "executableSha256": "655f8e8b3b69c98ba9acd06d5ddd0448d998897e5e377056b6164dc0c480eadd",
+  "buildFeature": "gui-diagnostics",
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "profiles": {
+    "active": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-jWxErr",
+    "empty": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-EdstP3"
+  },
+  "snapshots": [
+    {
+      "state": "active-linked-empty-fixture",
+      "path": "module-comparison-current-v511-active.png",
+      "sha256": "7e6543a97e6bc4e3f2ebd146de161969e1f42ad0a4e658c98a9421ca0dc837e4",
+      "width": 1600,
+      "height": 1000,
+      "fixtureRevision": 1,
+      "projectId": "gui-fixture",
+      "draftId": "GUI-FIXTURE-DRAFT",
+      "projectTitle": "Diagnostic natif — fixture synthétique",
+      "contextVisible": true,
+      "initialScrollPosition": "top"
+    },
+    {
+      "state": "no-active-project",
+      "path": "module-comparison-current-v511-empty.png",
+      "sha256": "7a82c3714750677d435013e2c5c83a0207f2d0f9cd1fcca3cf7c0a523053fc8d",
+      "width": 1600,
+      "height": 1000,
+      "fixtureRevision": 1,
+      "projectId": null,
+      "draftId": null,
+      "projectTitle": null,
+      "contextVisible": true,
+      "initialScrollPosition": "top"
+    }
+  ],
+  "mockups": [
+    {
+      "state": "sources-active",
+      "path": "../../v5.11-comparison-edit-suite/native/comparison-sources-active.png",
+      "sha256": "8be61bd63b962b7fea78cee8f89e38caa4ffd39f959e448a37a33a2d1ddf9f1d",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "sequence-active",
+      "path": "../../v5.11-comparison-edit-suite/native/comparison-sequence-active.png",
+      "sha256": "63e04703b4e7020e0aae794d07810c34b38f531c0a47ffcbde3163089bdbe18b",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "story-and-assets-active",
+      "path": "../../v5.11-comparison-edit-suite/native/comparison-story-active.png",
+      "sha256": "d58e4bc2c642e63e31d334b555a196bd64b3b3a9378e8a21100f4534007e7ab6",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "capcut-and-results-active",
+      "path": "../../v5.11-comparison-edit-suite/native/comparison-control-active.png",
+      "sha256": "d95aa50900777a43bb735cd487f6efda478ef116f2880de20ffd18eea3dbf5b4",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "no-active-project-gate",
+      "path": "../../v5.11-comparison-edit-suite/native/comparison-needs-project.png",
+      "sha256": "0f5f821c283298bfe82cd8b0b9ebaa0c74a5ac0932fca7cca2ecf4598c21c6e5",
+      "width": 1600,
+      "height": 1000
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "runsCreated": 0,
+  "tasksCreated": 0,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "productionActionsRun": false,
+  "visualInspectionComplete": true,
+  "actionParityTested": false,
+  "releasePackageTested": false,
+  "humanApprovalTested": false
+}

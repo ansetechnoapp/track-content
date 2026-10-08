@@ -624,29 +624,83 @@ impl TrackContentApp {
         self.sync_compilation_inputs();
         ui.heading("Compilation rapide");
         ui.label("Sélection explicite des plans, modèle réglable et ajout contrôlé d’une piste au brouillon CapCut lié.");
-        ui.group(|ui| {
-            let project = self.project_catalog.projects.iter().find(|project| project.project_id == self.shell.project_id);
-            ui.label(format!("projectId : {}", if self.shell.project_id.is_empty() { "aucun" } else { &self.shell.project_id }));
-            ui.label(format!("draftId lié : {}", project.and_then(|item| item.draft_id.as_deref()).unwrap_or("aucune liaison")));
-            if let Some(project) = project {
-                ui.label(format!("Titre Studio : {} · titre CapCut : {}", project.title, project.capcut_title.as_deref().unwrap_or("—")));
-            }
-            if project.is_none() { ui.colored_label(crate::ui_theme::warning(ui), "Choisis un projet natif lié au brouillon CapCut exact."); }
-            if let Some(project) = project {
-                if project.draft_id.is_none() || project.capcut_title.as_deref() != Some(project.title.as_str()) {
-                    ui.colored_label(crate::ui_theme::error(ui), "La compilation reste bloquée tant que la liaison un-à-un ou les titres exacts ne sont pas valides.");
+        let project_context = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id)
+            .map(|project| {
+                let draft_id = project.draft_id.clone().unwrap_or_default();
+                let can_inspect = !draft_id.is_empty()
+                    && project.capcut_title.as_deref() == Some(project.title.as_str());
+                (
+                    project.project_id.clone(),
+                    draft_id,
+                    project.title.clone(),
+                    project
+                        .capcut_title
+                        .clone()
+                        .unwrap_or_else(|| "—".to_owned()),
+                    can_inspect,
+                )
+            });
+        let can_inspect = project_context.as_ref().is_some_and(|context| context.4);
+        if let Some((project_id, draft_id, title, capcut_title, _)) = &project_context {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.label(egui::RichText::new("Projet actif · liaison CapCut").strong());
+                ui.label(format!("projectId : {project_id}"));
+                ui.label(format!(
+                    "draftId lié : {}",
+                    if draft_id.is_empty() {
+                        "aucune liaison"
+                    } else {
+                        draft_id
+                    }
+                ));
+                ui.label(format!(
+                    "Titre Studio : {title} · titre CapCut : {capcut_title}"
+                ));
+                if !can_inspect {
+                    ui.colored_label(
+                        crate::ui_theme::error(ui),
+                        "La compilation exige un draftId non vide et un titre CapCut identique.",
+                    );
+                    if ui.button("Vérifier la liaison dans Projets…").clicked() {
+                        self.shell.screen = Screen::Projects;
+                    }
                 }
-            }
-        });
+            });
+        } else {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("CONTEXTE REQUIS")
+                        .small()
+                        .color(crate::ui_theme::warning(ui)),
+                );
+                ui.heading("Projet et brouillon requis");
+                ui.label(
+                    "Inspecte un brouillon CapCut lié à un projet natif avant de choisir les plans ou de lancer la compilation.",
+                );
+                if ui.button("Choisir un projet natif…").clicked() {
+                    self.shell.screen = Screen::Projects;
+                }
+            });
+        }
 
         ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Inspecter le draft et ses médias").clicked() {
+            if ui
+                .add_enabled(
+                    can_inspect,
+                    egui::Button::new("Inspecter le draft et ses médias"),
+                )
+                .clicked()
+            {
                 self.start_compilation_action("inspect");
             }
             if ui
                 .add_enabled(
-                    self.compilation.report.is_some(),
+                    can_inspect && self.compilation.report.is_some(),
                     egui::Button::new("Actualiser l’inspection"),
                 )
                 .clicked()
@@ -656,37 +710,87 @@ impl TrackContentApp {
         });
 
         if let Some(report) = self.compilation.report.clone() {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Inventaire CapCut · lecture seule").strong());
-                ui.label(format!("{} · {} · {:.2} s · {} fps · {}×{}",
-                    report.get("name").and_then(Value::as_str).unwrap_or("Projet CapCut"),
-                    report.get("draftId").and_then(Value::as_str).unwrap_or("draftId absent"),
-                    report.get("duration").and_then(Value::as_f64).unwrap_or(0.0),
+                ui.label(format!(
+                    "{} · {} · {:.2} s · {} fps · {}×{}",
+                    report
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Projet CapCut"),
+                    report
+                        .get("draftId")
+                        .and_then(Value::as_str)
+                        .unwrap_or("draftId absent"),
+                    report
+                        .get("duration")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0),
                     report.get("fps").and_then(Value::as_f64).unwrap_or(30.0),
-                    report.get("width").and_then(Value::as_u64).unwrap_or(0), report.get("height").and_then(Value::as_u64).unwrap_or(0)));
-                let media: Vec<Value> = report.get("media").and_then(Value::as_array).cloned().unwrap_or_default();
-                let available_count = media.iter().filter(|item| {
-                    item.get("available").and_then(Value::as_bool) == Some(true)
-                        && item.get("readable").and_then(Value::as_bool) == Some(true)
-                        && item.get("occurrences").and_then(Value::as_array).is_some_and(|occurrences| occurrences.iter().any(|occurrence| {
-                            occurrence.get("visible").and_then(Value::as_bool) != Some(false)
-                                && occurrence.get("sourceDuration").and_then(Value::as_f64).unwrap_or(0.0) > 0.0
-                        }))
-                }).count();
+                    report.get("width").and_then(Value::as_u64).unwrap_or(0),
+                    report.get("height").and_then(Value::as_u64).unwrap_or(0)
+                ));
+                let media: Vec<Value> = report
+                    .get("media")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let available_count = media
+                    .iter()
+                    .filter(|item| {
+                        item.get("available").and_then(Value::as_bool) == Some(true)
+                            && item.get("readable").and_then(Value::as_bool) == Some(true)
+                            && item
+                                .get("occurrences")
+                                .and_then(Value::as_array)
+                                .is_some_and(|occurrences| {
+                                    occurrences.iter().any(|occurrence| {
+                                        occurrence.get("visible").and_then(Value::as_bool)
+                                            != Some(false)
+                                            && occurrence
+                                                .get("sourceDuration")
+                                                .and_then(Value::as_f64)
+                                                .unwrap_or(0.0)
+                                                > 0.0
+                                    })
+                                })
+                    })
+                    .count();
                 ui.label(format!("{available_count} vidéo(s) lisible(s) avec portions visibles · la sélection est explicite."));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Tout sélectionner").clicked() {
-                        self.compilation.selected_ids = media.iter().filter(|item| {
-                            item.get("available").and_then(Value::as_bool) == Some(true)
-                                && item.get("readable").and_then(Value::as_bool) == Some(true)
-                                && item.get("occurrences").and_then(Value::as_array).is_some_and(|occurrences| occurrences.iter().any(|occurrence| {
-                                    occurrence.get("visible").and_then(Value::as_bool) != Some(false)
-                                        && occurrence.get("sourceDuration").and_then(Value::as_f64).unwrap_or(0.0) > 0.0
-                                }))
-                        }).filter_map(|item| item.get("mediaId").and_then(Value::as_str).map(str::to_owned)).collect();
+                        self.compilation.selected_ids = media
+                            .iter()
+                            .filter(|item| {
+                                item.get("available").and_then(Value::as_bool) == Some(true)
+                                    && item.get("readable").and_then(Value::as_bool) == Some(true)
+                                    && item
+                                        .get("occurrences")
+                                        .and_then(Value::as_array)
+                                        .is_some_and(|occurrences| {
+                                            occurrences.iter().any(|occurrence| {
+                                                occurrence.get("visible").and_then(Value::as_bool)
+                                                    != Some(false)
+                                                    && occurrence
+                                                        .get("sourceDuration")
+                                                        .and_then(Value::as_f64)
+                                                        .unwrap_or(0.0)
+                                                        > 0.0
+                                            })
+                                        })
+                            })
+                            .filter_map(|item| {
+                                item.get("mediaId")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .collect();
                         self.compilation.preflight = None;
                     }
-                    if ui.button("Vider la sélection").clicked() { self.compilation.selected_ids.clear(); self.compilation.preflight = None; }
+                    if ui.button("Vider la sélection").clicked() {
+                        self.compilation.selected_ids.clear();
+                        self.compilation.preflight = None;
+                    }
                 });
                 egui::ScrollArea::vertical().max_height(250.0).show(ui, |ui| {
                     for item in &media {
@@ -719,14 +823,30 @@ impl TrackContentApp {
                         });
                     }
                 });
-                ui.small(format!("Ordre de sortie : {}", self.compilation.selected_ids.iter().enumerate().map(|(index, id)| {
-                    let name = media.iter().find(|item| item.get("mediaId").and_then(Value::as_str) == Some(id.as_str())).and_then(|item| item.get("name")).and_then(Value::as_str).unwrap_or(id);
-                    format!("{}. {name}", index + 1)
-                }).collect::<Vec<_>>().join(" -> ")));
+                ui.small(format!(
+                    "Ordre de sortie : {}",
+                    self.compilation
+                        .selected_ids
+                        .iter()
+                        .enumerate()
+                        .map(|(index, id)| {
+                            let name = media
+                                .iter()
+                                .find(|item| {
+                                    item.get("mediaId").and_then(Value::as_str) == Some(id.as_str())
+                                })
+                                .and_then(|item| item.get("name"))
+                                .and_then(Value::as_str)
+                                .unwrap_or(id);
+                            format!("{}. {name}", index + 1)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" -> ")
+                ));
             });
 
             ui.add_space(8.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Modèle de montage").strong());
                 ui.horizontal_wrapped(|ui| {
                     for template in self.compilation.templates.clone() {
@@ -875,19 +995,35 @@ impl TrackContentApp {
             });
 
             ui.add_space(8.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Sortie").strong());
                 ui.horizontal(|ui| {
                     ui.label("Durée");
-                    egui::ComboBox::from_id_salt("compilation-duration").selected_text(format!("{} secondes", self.compilation.duration)).show_ui(ui, |ui| {
-                        for duration in [15_u32, 30, 45, 60] {
-                            if ui.selectable_value(&mut self.compilation.duration, duration, format!("{duration} secondes")).changed() { self.compilation.preflight = None; }
-                        }
-                    });
+                    egui::ComboBox::from_id_salt("compilation-duration")
+                        .selected_text(format!("{} secondes", self.compilation.duration))
+                        .show_ui(ui, |ui| {
+                            for duration in [15_u32, 30, 45, 60] {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.compilation.duration,
+                                        duration,
+                                        format!("{duration} secondes"),
+                                    )
+                                    .changed()
+                                {
+                                    self.compilation.preflight = None;
+                                }
+                            }
+                        });
                 });
                 ui.horizontal(|ui| {
                     ui.label("Nom de la piste");
-                    if ui.text_edit_singleline(&mut self.compilation.output_title).changed() { self.compilation.preflight = None; }
+                    if ui
+                        .text_edit_singleline(&mut self.compilation.output_title)
+                        .changed()
+                    {
+                        self.compilation.preflight = None;
+                    }
                 });
                 ui.small("La compilation est ajoutée en fin de timeline dans le brouillon CapCut lié. Les pistes existantes restent en place.");
             });
@@ -921,7 +1057,7 @@ impl TrackContentApp {
                 }
             });
             if let Some(preflight) = &self.compilation.preflight {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.label(format!(
                         "Précontrôle : {} · sélection {} · segments {} · cible {:.1} s",
                         preflight
@@ -971,13 +1107,25 @@ impl TrackContentApp {
                 .get("status")
                 .and_then(Value::as_str)
                 .unwrap_or("inconnu");
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Job Compilation durable").strong());
-                ui.label(format!("{} · {} · {}", job.get("jobId").and_then(Value::as_str).unwrap_or("—"), job_status,
-                    job.get("phase").and_then(Value::as_str).unwrap_or("—")));
-                let progress = job.get("progress").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+                ui.label(format!(
+                    "{} · {} · {}",
+                    job.get("jobId").and_then(Value::as_str).unwrap_or("—"),
+                    job_status,
+                    job.get("phase").and_then(Value::as_str).unwrap_or("—")
+                ));
+                let progress = job
+                    .get("progress")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0) as f32;
                 ui.add(egui::ProgressBar::new(progress).show_percentage());
-                if let Some(error) = job.get("error").and_then(Value::as_str).filter(|value| !value.is_empty()) {
+                if let Some(error) = job
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                {
                     ui.colored_label(crate::ui_theme::error(ui), error);
                 }
                 if matches!(job_status, "queued" | "running" | "Annulation demandée") {
@@ -991,7 +1139,7 @@ impl TrackContentApp {
                 .pointer("/audit/appendedTrack")
                 .and_then(Value::as_str)
                 .unwrap_or("Compilation");
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Compilation ajoutée au projet CapCut lié").strong());
                 ui.label(format!(
                     "Piste : {appended_track} · draftId {}",
@@ -1027,7 +1175,7 @@ impl TrackContentApp {
         if !compilation_ops.is_empty() {
             ui.collapsing("Historique Compilation", |ui| {
                 for operation in &compilation_ops {
-                    ui.group(|ui| {
+                    crate::ui_theme::workspace_panel(ui, |ui| {
                         ui.label(format!(
                             "{} · {} · {}",
                             operation.status, operation.operation_id, operation.created_at_ms

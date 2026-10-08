@@ -219,19 +219,26 @@ export default function ProjectDossierPanel() {
     setNotice("Version actuelle chargée; tu peux maintenant fusionner tes remarques puis enregistrer.");
   }
 
-  const renderPromptFile = (stage: PromptStage) => <details className={styles.promptStage} key={stage.fileName}>
-    <summary><span>{stage.title}</span><small>{stage.kind === "scene" ? "12 images + 1 vidéo" : stage.prompts.length ? `${stage.prompts.length} prompts` : "Guide d’étape"}</small></summary>
-    <div className={styles.fileActions}>
-      <button type="button" onClick={() => void copy(stage.content, stage.title)}>Copier ce document</button>
-      <button type="button" onClick={() => downloadText(`${dossier?.folderId}-${stage.fileName.split("/").join("-")}`, stage.content)}>Télécharger ce document</button>
-    </div>
-    {stage.prompts.map((prompt) => <article className={styles.promptCard} key={`${stage.fileName}-${prompt.title}`}>
-      <div className={styles.promptHeading}><div><small>{prompt.title.startsWith("FRAME-") ? "IMAGE REPÈRE" : prompt.title.startsWith("CLIP-") ? "GOOGLE FLOW · VIDÉO" : "GOOGLE FLOW"}</small><h3>{prompt.title}</h3></div><button type="button" onClick={() => void copy(prompt.prompt, prompt.title)}>Copier ce prompt</button></div>
-      {prompt.context ? <p className={styles.promptContext}>{prompt.context}</p> : null}
-      <pre>{prompt.prompt}</pre>
-    </article>)}
-    {stage.prompts.length ? <details className={styles.sourceDetails}><summary>Lire le fichier complet</summary><pre>{stage.content}</pre></details> : <pre>{stage.content}</pre>}
-  </details>;
+  const renderPromptFile = (stage: PromptStage) => {
+    const frameCount = stage.prompts.filter((prompt) => prompt.title.startsWith("FRAME-")).length;
+    const clipCount = stage.prompts.filter((prompt) => prompt.title.startsWith("CLIP-")).length;
+    const stageLabel = stage.kind !== "scene"
+      ? (stage.prompts.length ? `${stage.prompts.length} prompts` : "Guide d’étape")
+      : (frameCount + clipCount ? `${frameCount} images de repère + ${clipCount} vidéo` : "Scène sans carte de prompt");
+    return <details className={styles.promptStage} key={stage.fileName}>
+      <summary><span>{stage.title}</span><small>{stageLabel}</small></summary>
+      <div className={styles.fileActions}>
+        <button type="button" onClick={() => void copy(stage.content, stage.title)}>Copier ce document</button>
+        <button type="button" onClick={() => downloadText(`${dossier?.folderId}-${stage.fileName.split("/").join("-")}`, stage.content)}>Télécharger ce document</button>
+      </div>
+      {stage.prompts.map((prompt) => <article className={styles.promptCard} key={`${stage.fileName}-${prompt.title}`}>
+        <div className={styles.promptHeading}><div><small>{prompt.title.startsWith("FRAME-") ? "IMAGE DE REPÈRE" : prompt.title.startsWith("CLIP-") ? "IMAGE-VERSUS-VIDÉO" : "PROMPT"}</small><h3>{prompt.title}</h3></div><button type="button" onClick={() => void copy(prompt.prompt, prompt.title)}>Copier ce prompt</button></div>
+        {prompt.context ? <p className={styles.promptContext}>{prompt.context}</p> : null}
+        <pre>{prompt.prompt}</pre>
+      </article>)}
+      {stage.prompts.length ? <details className={styles.sourceDetails}><summary>Lire le fichier complet</summary><pre>{stage.content}</pre></details> : <pre>{stage.content}</pre>}
+    </details>;
+  };
 
   return (
     <section className={styles.panel} aria-labelledby="project-dossier-title">
@@ -307,7 +314,7 @@ export default function ProjectDossierPanel() {
                   {promptStages.filter((stage) => stage.kind === "guide").map(renderPromptFile)}
                 </section>
                 <section className={styles.promptStageGroup}>
-                  <h3>Clips — 12 images et 1 prompt vidéo par scène</h3>
+                  <h3>Clips — images de repère et prompt vidéo par scène</h3>
                   {sceneStages.map(renderPromptFile)}
                 </section>
               </div>

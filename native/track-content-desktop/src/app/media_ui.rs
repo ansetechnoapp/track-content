@@ -182,12 +182,24 @@ impl TrackContentApp {
 
     pub(super) fn media_module_screen(&mut self, ui: &mut egui::Ui) {
         self.ensure_media_catalog_loaded();
-        let active_title = self
+        let active_project = self
             .project_catalog
             .projects
             .iter()
             .find(|project| project.project_id == self.shell.project_id)
-            .map(|project| project.title.clone())
+            .map(|project| {
+                (
+                    project.title.clone(),
+                    format!(
+                        "révision active {} · draftId {}",
+                        project.current_revision,
+                        project.draft_id.as_deref().unwrap_or("aucune liaison")
+                    ),
+                )
+            });
+        let active_title = active_project
+            .as_ref()
+            .map(|(title, _)| title.clone())
             .unwrap_or_default();
         self.scripts
             .inputs
@@ -200,52 +212,51 @@ impl TrackContentApp {
             .insert("projectTitle".to_owned(), active_title);
         ui.heading("Classification des médias");
         ui.label("Classe l’origine de chaque média et ordonne les traitements. Le résumé et les étapes de workflow sont calculés depuis les fiches individuelles.");
-        ui.group(|ui| {
-            ui.label(egui::RichText::new("Projet actif").strong());
-            ui.label(format!(
-                "projectId : {}",
-                if self.shell.project_id.is_empty() {
-                    "aucun"
-                } else {
-                    self.shell.project_id.as_str()
+        if let Some((title, project_summary)) = &active_project {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.label(egui::RichText::new("Projet actif").strong());
+                ui.label(format!("projectId : {}", self.shell.project_id));
+                ui.label(format!("{title} · {project_summary}"));
+                if ui.button("Changer de projet actif…").clicked() {
+                    self.shell.screen = Screen::Projects;
                 }
-            ));
-            let active = self
-                .project_catalog
-                .projects
-                .iter()
-                .find(|project| project.project_id == self.shell.project_id);
-            if let Some(project) = active {
-                ui.label(format!(
-                    "{} · révision active {} · draftId {}",
-                    project.title,
-                    project.current_revision,
-                    project.draft_id.as_deref().unwrap_or("aucune liaison")
-                ));
-            }
-            if ui.button("Changer de projet actif…").clicked() {
-                self.shell.screen = Screen::Projects;
-            }
-        });
-        if self.shell.project_id.is_empty() {
-            ui.colored_label(
-                crate::ui_theme::warning(ui),
-                "Ce module exige un projet natif actif.",
-            );
+            });
+        } else {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("CONTEXTE REQUIS")
+                        .small()
+                        .color(crate::ui_theme::warning(ui)),
+                );
+                ui.heading("Inventaire non chargé");
+                ui.label(
+                    "Les médias, filtres et traitements viennent du projet CapCut actif. Choisis un projet pour les afficher.",
+                );
+                if ui.button("Choisir un projet natif…").clicked() {
+                    self.shell.screen = Screen::Projects;
+                }
+            });
             return;
         }
 
         let summary = crate::media::summarize(&self.media.records);
         let (stages, voice) = crate::media::workflow_requirements(&self.media.records);
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Classification calculée du projet").strong());
             ui.label(format!("{} · {} média(s) · {} classé(s) · {} à classer · {} original(aux) · {} réutilisé(s) · {} hybride(s)",
                 crate::media::origin_label(&summary.classification), summary.media_count, summary.classified_count,
                 summary.unclassified_count, summary.original_count, summary.reused_count, summary.hybrid_count));
             ui.label("Étapes nécessaires selon les traitements :");
-            if stages.is_empty() { ui.label("Aucune étape déterminée par le catalogue courant."); }
-            else { ui.label(stages.join(" · ")); }
-            ui.small(match voice { "required" => "Voix requise pour ce projet.", "optional" => "Voix optionnelle selon les traitements.", _ => "Voix non nécessaire." });
+            if stages.is_empty() {
+                ui.label("Aucune étape déterminée par le catalogue courant.");
+            } else {
+                ui.label(stages.join(" · "));
+            }
+            ui.small(match voice {
+                "required" => "Voix requise pour ce projet.",
+                "optional" => "Voix optionnelle selon les traitements.",
+                _ => "Voix non nécessaire.",
+            });
         });
 
         ui.horizontal_wrapped(|ui| {
@@ -625,7 +636,7 @@ impl TrackContentApp {
             ui.small("Les sauvegardes et leurs résultats apparaîtront ici.");
         }
         for operation in &history {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(format!(
                     "{} · {} · révision attendue {} · {} média(s)",
                     operation.status,

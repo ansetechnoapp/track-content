@@ -1073,7 +1073,7 @@ impl TrackContentApp {
         });
         ui.heading("Vectoriser une illustration");
         ui.label("Choisis une image déjà présente dans le brouillon CapCut lié. L’inspection ne modifie pas le brouillon.");
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Projet lié").strong());
             ui.label(format!("projectId : {} · draftId : {}", if self.shell.project_id.is_empty() { "aucun" } else { &self.shell.project_id }, if self.shell.draft_id.is_empty() { "aucune liaison" } else { &self.shell.draft_id }));
             if let Some(project) = &active {
@@ -1234,7 +1234,7 @@ impl TrackContentApp {
         }
         if let Some(progress) = self.vectorize.progress.as_ref() {
             ui.add_space(8.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Progression du rendu");
                 let fraction = progress
                     .get("progress")
@@ -1283,7 +1283,7 @@ impl TrackContentApp {
                     && image.get("available").and_then(Value::as_bool) == Some(true)
             });
         ui.add_space(10.0);
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.heading("Réglages du traitement");
             let mut settings_changed = false;
             ui.horizontal_wrapped(|ui| {
@@ -1343,7 +1343,7 @@ impl TrackContentApp {
 
         if let Some(preflight) = &self.vectorize.preflight {
             ui.add_space(8.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Précontrôle local");
                 ui.label(
                     if preflight.get("ready").and_then(Value::as_bool) == Some(true) {
@@ -1377,7 +1377,7 @@ impl TrackContentApp {
         }
         if let Some(result) = self.vectorize.result.clone() {
             ui.add_space(8.0);
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Dernier rendu Vectorize");
                 ui.label(format!(
                     "Job {} · profil {} · {} couleur(s)",
@@ -1446,7 +1446,7 @@ impl TrackContentApp {
             ui.add_space(8.0);
             ui.heading("Fichiers du projet");
             for artifact in &vectorize_artifacts {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     self.module_artifact_actions(ui, artifact);
                     ui.horizontal_wrapped(|ui| {
                         if artifact.name == "optimized.svg"
@@ -1493,7 +1493,7 @@ impl TrackContentApp {
                 .as_ref()
                 .filter(|(name, _)| name == "optimized.svg")
         {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Aperçu SVG optimisé");
                 ui.add(
                     egui::Image::new((texture.id(), texture.size_vec2()))

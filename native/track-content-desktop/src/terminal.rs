@@ -11,6 +11,17 @@ pub use crate::layout::DockPosition;
 
 const INITIAL_ROWS: u16 = 24;
 const INITIAL_COLUMNS: u16 = 80;
+
+fn toolbar_icon_button(
+    ui: &mut egui::Ui,
+    icon: crate::shell_icons::Icon,
+    tooltip: &str,
+    icon_color: egui::Color32,
+) -> egui::Response {
+    let response = ui.add(egui::Button::new("").min_size(egui::vec2(28.0, 26.0)));
+    crate::shell_icons::paint(ui.painter(), response.rect.shrink(6.0), icon, icon_color);
+    response.on_hover_text(tooltip)
+}
 const SCROLLBACK_LINES: usize = 8_000;
 const MAX_OUTPUT_CHUNKS_PER_FRAME: usize = 24;
 const MAX_PASTE_BYTES: usize = 1_000_000;
@@ -224,10 +235,8 @@ impl Session {
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        position: &mut DockPosition,
         hide_panel: &mut bool,
         show_hide_button: bool,
-        show_dock_buttons: bool,
         theme_aware_header: bool,
     ) {
         ui.add_space(5.0);
@@ -251,73 +260,50 @@ impl Session {
             ui.label(egui::RichText::new(status).small().color(status_color));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if show_hide_button
-                    && ui
-                        .small_button("Masquer")
-                        .on_hover_text("Masquer le panneau sans arrêter la session")
-                        .clicked()
+                    && toolbar_icon_button(
+                        ui,
+                        crate::shell_icons::Icon::Hide,
+                        "Masquer le panneau sans arrêter la session",
+                        title_color,
+                    )
+                    .clicked()
                 {
                     *hide_panel = true;
                     self.focused = false;
                 }
                 if self.running
                     && !self.stopping
-                    && ui
-                        .small_button("Arrêter")
-                        .on_hover_text("Arrêter la session PowerShell")
-                        .clicked()
+                    && toolbar_icon_button(
+                        ui,
+                        crate::shell_icons::Icon::Stop,
+                        "Arrêter la session PowerShell",
+                        title_color,
+                    )
+                    .clicked()
                 {
                     self.stop();
                 }
                 if !self.running
                     && !self.stopping
-                    && ui
-                        .small_button("Démarrer")
-                        .on_hover_text("Démarrer ou redémarrer la session PowerShell")
-                        .clicked()
+                    && toolbar_icon_button(
+                        ui,
+                        crate::shell_icons::Icon::Play,
+                        "Démarrer ou redémarrer la session PowerShell",
+                        title_color,
+                    )
+                    .clicked()
                 {
                     self.start_if_needed(ctx);
                 }
-                if ui.small_button("Effacer").clicked() {
+                if toolbar_icon_button(
+                    ui,
+                    crate::shell_icons::Icon::Clear,
+                    "Effacer le terminal",
+                    title_color,
+                )
+                .clicked()
+                {
                     self.terminal = new_terminal(self.rows, self.columns, self.command_tx.clone());
-                }
-                if show_dock_buttons {
-                    let dock_button_fill = |selected| {
-                        if selected {
-                            egui::Color32::from_rgb(37, 99, 235)
-                        } else {
-                            egui::Color32::from_rgb(30, 41, 59)
-                        }
-                    };
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("À droite")
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(dock_button_fill(*position == DockPosition::Right))
-                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
-                        )
-                        .on_hover_text("Ancrer le panneau Terminal à droite.")
-                        .clicked()
-                    {
-                        *position = DockPosition::Right;
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("En bas")
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(dock_button_fill(*position == DockPosition::Bottom))
-                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
-                        )
-                        .on_hover_text("Ancrer le panneau Terminal en bas.")
-                        .clicked()
-                    {
-                        *position = DockPosition::Bottom;
-                    }
                 }
             });
         });
@@ -648,7 +634,7 @@ impl Workspace {
     }
 
     pub fn show_in_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        self.show_with_controls(ui, ctx, true, true);
+        self.show_with_controls(ui, ctx, true);
     }
 
     pub fn show_in_bottom_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -679,8 +665,6 @@ impl Workspace {
         let mut add_tab = false;
         let mut hide_panel = false;
         let active_id = self.active_id;
-        let mut bottom_position = DockPosition::Bottom;
-
         ui.horizontal(|ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(main_width, available.y),
@@ -690,9 +674,7 @@ impl Workspace {
                         tab.session.show_contents(
                             ui,
                             ctx,
-                            &mut bottom_position,
                             &mut hide_panel,
-                            false,
                             false,
                             true,
                         );
@@ -849,7 +831,6 @@ impl Workspace {
         ui: &mut egui::Ui,
         ctx: &egui::Context,
         show_hide_button: bool,
-        show_dock_buttons: bool,
     ) {
         if !self.open {
             for tab in &mut self.tabs {
@@ -925,17 +906,9 @@ impl Workspace {
 
         let mut hide_panel = false;
         let active_id = self.active_id;
-        let position = &mut self.position;
         if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.id) == active_id) {
-            tab.session.show_contents(
-                ui,
-                ctx,
-                position,
-                &mut hide_panel,
-                show_hide_button,
-                show_dock_buttons,
-                false,
-            );
+            tab.session
+                .show_contents(ui, ctx, &mut hide_panel, show_hide_button, false);
         }
         if hide_panel {
             self.set_visible(false);

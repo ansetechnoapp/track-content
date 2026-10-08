@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1920, height=1080">
+    <script src="vendor/gsap.min.js"></script>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main data-hf-id="hf-5p0n" id="root" class="clip" data-composition-id="scene-03" data-start="0" data-duration="8.6666666667" data-width="1920" data-height="1080">
+      <section data-hf-id="hf-hjlp" id="scene" class="clip scene" data-start="0" data-duration="8.6666666667" data-width="1920" data-height="1080">
+        <div data-hf-id="hf-svx2" class="success-check">
+          <svg data-hf-id="hf-ithg" viewBox="0 0 100 100" aria-hidden="true"><path data-hf-id="hf-i4by" d="M23 51 L42 69 L77 31" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </div>
+      </section>
+    </main>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo(".success-check", { scale: .74, opacity: 0 }, { scale: 1, opacity: 1, duration: .48, ease: "power2.out" }, 3.7);
+      tl.to("#scene", { opacity: 0, duration: .4, ease: "power1.in" }, 8.2666666667);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["scene-03"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

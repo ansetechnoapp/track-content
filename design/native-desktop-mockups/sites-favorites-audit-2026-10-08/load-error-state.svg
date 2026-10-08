@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760">
+  <rect width="1280" height="760" fill="#edf1f6"/>
+  <rect x="0" y="0" width="1280" height="42" fill="#f8fafc"/>
+  <text x="22" y="27" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#253247">Track Content Desktop — état proposé</text>
+  <rect x="0" y="42" width="1280" height="718" fill="#f5f7fa"/>
+  <text x="42" y="96" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="600" fill="#1f2937">Sites et médias</text>
+  <text x="42" y="126" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#596579">Navigue sur le Web et garde tes sites fréquents en favoris.</text>
+  <rect x="42" y="152" width="448" height="42" rx="5" fill="#e6ebf2"/>
+  <text x="58" y="179" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#46546a">Favoris</text>
+  <rect x="132" y="158" width="192" height="30" rx="4" fill="#fff" stroke="#c8d1dd"/>
+  <text x="146" y="178" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#596579">Favoris indisponibles</text>
+  <rect x="332" y="158" width="42" height="30" rx="4" fill="#e7ebf1" stroke="#c8d1dd"/>
+  <text x="344" y="179" font-family="Segoe UI, Arial, sans-serif" font-size="17" fill="#9aa4b2">☆</text>
+  <rect x="382" y="158" width="92" height="30" rx="4" fill="#fff" stroke="#c8d1dd"/>
+  <text x="402" y="178" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#334155">Gérer</text>
+  <rect x="42" y="212" width="1196" height="480" rx="7" fill="#fff" stroke="#d7dee8"/>
+  <text x="640" y="452" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" fill="#68758a">La page Web reste disponible même si les favoris ne sont pas chargés.</text>
+  <rect x="268" y="218" width="744" height="354" rx="10" fill="#fff" stroke="#c7d0dc"/>
+  <path d="M278 218h724a10 10 0 0 1 10 10v48H268v-48a10 10 0 0 1 10-10z" fill="#f7f9fc"/>
+  <text x="296" y="250" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#1f2937">Gérer les favoris</text>
+  <text x="978" y="249" font-family="Segoe UI, Arial, sans-serif" font-size="22" fill="#607086">×</text>
+  <line x1="268" y1="276" x2="1012" y2="276" stroke="#e2e7ee"/>
+  <text x="306" y="316" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#596579">Enregistre tes sites fréquents, renomme-les et réorganise leur ordre d’affichage.</text>
+  <rect x="306" y="342" width="668" height="154" rx="8" fill="#fff8e8" stroke="#ead49a"/>
+  <circle cx="342" cy="380" r="13" fill="#b7791f"/>
+  <text x="342" y="386" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#fff">!</text>
+  <text x="368" y="383" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#563b0d">Favoris indisponibles</text>
+  <text x="330" y="423" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#4b5563">Les favoris ne sont pas chargés depuis la base Desktop.</text>
+  <text x="330" y="448" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#4b5563">Les modifications sont suspendues pour préserver les données enregistrées.</text>
+  <rect x="330" y="462" width="222" height="36" rx="5" fill="#2563eb"/>
+  <text x="441" y="485" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#fff">Réessayer le chargement</text>
+  <rect x="306" y="520" width="668" height="1" fill="#e2e7ee"/>
+  <text x="306" y="548" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#7b8798">Création, modification, réorganisation et suppression restent suspendues tant que le chargement échoue.</text>
+  <rect x="0" y="0" width="1280" height="42" fill="none" stroke="#cad3df"/>
+  <rect x="1110" y="12" width="150" height="20" rx="4" fill="#eaf0f8"/>
+  <text x="1185" y="26" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1" fill="#49617e">MAQUETTE</text>
+</svg>

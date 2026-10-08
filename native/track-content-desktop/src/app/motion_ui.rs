@@ -3,7 +3,7 @@
 //! Draft state stays on TrackContentApp and SQLite remains the persistence authority.
 
 use super::{
-    TrackContentApp, copy_motion_asset, paint_motion_preview, parse_hex_color,
+    Screen, TrackContentApp, copy_motion_asset, paint_motion_preview, parse_hex_color,
     parse_run_timestamp_ms,
 };
 use crate::storage::{Database, OperationRecord};
@@ -306,7 +306,7 @@ impl TrackContentApp {
         }
         let Some(local_app_data) = crate::desktop_data::local_root_os().map(PathBuf::from) else {
             self.workspaces.motion_workspace.error =
-                Some("LOCALAPPDATA est absent; impossible de préparer le rendu Motion.".to_owned());
+                Some("Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); impossible de préparer le rendu Motion.".to_owned());
             return;
         };
         let request_dir = local_app_data
@@ -868,7 +868,6 @@ impl TrackContentApp {
         let mut confirm_import = false;
         let mut cancel_import = false;
         let mut pick_media: Option<&'static str> = None;
-        let workspace = &mut self.workspaces.motion_workspace;
         ui.heading("Motion Studio");
         ui.label("Éditeur natif · brouillon isolé par projectId · 53 séquences · médias conservés dans Desktop");
         if ui
@@ -879,26 +878,38 @@ impl TrackContentApp {
             self.ensure_motion_template_draft_loaded();
             return;
         }
+        let has_active_project = self
+            .project_catalog
+            .projects
+            .iter()
+            .any(|project| project.project_id == project_id);
+        if !has_active_project {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("CONTEXTE REQUIS")
+                        .small()
+                        .color(crate::ui_theme::warning(ui)),
+                );
+                ui.heading("Aucun projet Motion actif");
+                ui.label(
+                    "Les séquences et le brouillon Motion sont enregistrés séparément pour chaque projet. Aucun projet n’est sélectionné.",
+                );
+                if ui.button("Choisir un projet natif…").clicked() {
+                    self.shell.screen = Screen::Projects;
+                }
+            });
+            return;
+        }
         ui.label(format!(
             "projectId : {} · draftId CapCut : {}",
-            if project_id.is_empty() {
-                "aucun"
-            } else {
-                project_id.as_str()
-            },
+            project_id,
             if draft_id.is_empty() {
                 "aucun"
             } else {
                 draft_id.as_str()
             }
         ));
-        if project_id.is_empty() {
-            ui.colored_label(
-                crate::ui_theme::warning(ui),
-                "Sélectionnez un projet natif pour créer ou reprendre un brouillon Motion.",
-            );
-            return;
-        }
+        let workspace = &mut self.workspaces.motion_workspace;
         if let Some(error) = &workspace.error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
@@ -983,7 +994,7 @@ impl TrackContentApp {
             }
         });
         if let Some(preflight) = workspace.preflight.as_ref() {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Précontrôle du rendu WebM");
                 let scenes = preflight
                     .get("scene_keys")
@@ -1092,7 +1103,7 @@ impl TrackContentApp {
                         let item_label =
                             format!("{:02} · {} · {:.1} s", index + 1, title, duration);
                         let item_key = key.clone();
-                        ui.group(|ui| {
+                        crate::ui_theme::workspace_panel(ui, |ui| {
                             if ui.button(item_label).clicked() {
                                 let _ = snapshot.select(&item_key);
                                 snapshot.active_view = "editor".to_owned();
@@ -1191,7 +1202,7 @@ impl TrackContentApp {
                 ));
             });
             if let Some(draft) = snapshot.selected_draft_mut() {
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.heading("Aperçu animé natif");
                     paint_motion_preview(ui, &sequence, draft, workspace.preview_progress);
                     ui.horizontal_wrapped(|ui| {
@@ -1410,7 +1421,7 @@ impl TrackContentApp {
                 });
             }
         } else {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Aucune séquence active");
                 ui.label(
                     "Recherchez dans la bibliothèque puis choisissez l’une des 53 animations.",
@@ -1420,7 +1431,7 @@ impl TrackContentApp {
         let pending_import_preview = workspace.pending_import.clone();
         if let Some(snapshot) = pending_import_preview.as_ref() {
             ui.separator();
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Aperçu de l’import");
                 ui.label(format!(
                     "Projet {} · séquence {} · format {} · {} entrée(s) de montage",

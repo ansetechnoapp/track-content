@@ -47,3 +47,19 @@ Après toute migration du store Redux du client web, ajouter ou maintenir des te
 - les sauvegardes différées ;
 - l’invalidation RTK Query ;
 - l’isolation par `projectId`.
+
+## Schéma D1 et migrations Drizzle
+
+### Pratiques générales
+
+- Séparer la génération, la revue et l’application d’une migration. Une migration versionnée ne prouve pas qu’une base distante l’a reçue; identifier la cible et contrôler son historique avant l’application. ([Cloudflare D1 — migrations](https://developers.cloudflare.com/d1/reference/migrations/), [Drizzle Kit — generate](https://orm.drizzle.team/docs/drizzle-kit-generate), [Drizzle Kit — migrate](https://orm.drizzle.team/docs/drizzle-kit-migrate))
+- Tester les migrations sur une base locale isolée et vérifier les erreurs d’intégrité et les contraintes avant la cible distante. Les lots D1 sont transactionnels; conserver une seule histoire d’application pour une même base, car Wrangler (`d1_migrations`) et Drizzle (`__drizzle_migrations`) utilisent des registres distincts. ([D1 — développement local](https://developers.cloudflare.com/d1/best-practices/local-development/), [D1 — API `batch()`](https://developers.cloudflare.com/d1/worker-api/d1-database/), [Wrangler — commandes D1](https://developers.cloudflare.com/d1/wrangler-commands/))
+- Réviser le SQL produit, notamment les index SQLite fondés sur des expressions. La génération d’un fichier ne garantit pas sa validité pour chaque forme de schéma; couvrir le SQL final par un test de migration sur SQLite.
+
+### Décisions propres à Track Content
+
+- `db/schema.ts` et `drizzle/*.sql` décrivent le schéma versionné du dépôt. Le choix du seul registre d’application (Wrangler `d1_migrations` ou Drizzle `__drizzle_migrations`) doit être explicite avant une opération réelle; ne pas appliquer les mêmes changements via les deux historiques.
+- Ne pas déclencher de réparation métier, normalisation ou réécriture de JSON de projet depuis une lecture ou un bootstrap de service. Les lectures ne doivent pas archiver, corriger les liens CapCut, effacer des métadonnées ni remplacer une écriture plus récente.
+- Une contrainte unique compatible avec une base antérieure peut être assurée au chemin d’écriture, après validation des données, mais les doublons historiques doivent bloquer l’écriture et être présentés au parcours propriétaire; aucun effacement ou arbitrage automatique.
+- Toute migration générée contenant des expressions `json_extract` doit être relue et exécutée dans un test SQLite local. Ne pas régénérer `0005_l11_schema_parity.sql` sans refaire cette revue.
+- La cible D1 canonique et son historique d’application restent à identifier. Ne pas appliquer `0005` avant d’avoir inspecté la base et vérifié sa correspondance exacte avec l’état `0004`.

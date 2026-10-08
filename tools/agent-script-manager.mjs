@@ -14,6 +14,7 @@ import {
   DEFAULT_AGENT_SCRIPT_WAIT_TIMEOUT_MS,
   waitForAgentScriptRun,
 } from "./agent-script-run-wait.mjs";
+import { startAgentScriptWorker } from "./agent-script-worker-client.mjs";
 
 const DESKTOP_SESSION_URL = `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`;
 
@@ -53,6 +54,7 @@ Usage:
   pnpm run agent:scripts -- show <script-id>
   pnpm run agent:scripts -- plan <script-id> [--input clé=valeur]
   pnpm run agent:scripts -- run <script-id> --project-id <id> [--dry-run] [--input clé=valeur]
+  pnpm run agent:scripts -- approve-run <script-id> --project-id <id> --approval-text <autorisation> [--input clé=valeur]
   pnpm run agent:scripts -- status <run-id> --project-id <id>
 
 Raccourcis package.json : pnpm run scripts:list | scripts:commands | scripts:find -- <mot-clé>
@@ -61,7 +63,7 @@ Raccourcis package.json : pnpm run scripts:list | scripts:commands | scripts:fin
 Les exécutables sont allowlistés dans tools/agent-script-registry.mjs.
 Les workflows s’exécutent dans l’ordre déclaré, sans shell arbitraire.
 L’attente d’un run est bornée à 45 minutes par défaut; utilise --wait-timeout-ms pour l’ajuster (maximum 24 heures).`);
-  console.log("Le terminal peut consulter les plans et exécuter les actions en lecture seule. Les écritures et rendus protégés exigent une confirmation Desktop; la narration Edge TTS exige d’abord une décision vocale approuvée dans « À écouter et valider » et sera elle-même publiée en attente de validation.");
+  console.log("Le terminal exécute les actions en lecture seule. Les actions protégées exigent une confirmation Desktop; les scripts expressément marqués dans le registre acceptent aussi approve-run avec le texte d’une autorisation explicite donnée dans la conversation. La narration Edge TTS exige d’abord une décision vocale approuvée dans « À écouter et valider » et sera elle-même publiée en attente de validation.");
 }
 
 function parseArgs(argv) {
@@ -73,12 +75,24 @@ function parseArgs(argv) {
     inputs: {},
     dryRun: false,
     projectId: "cli-local",
+    projectIdProvided: false,
+    approvalText: "",
     waitTimeoutMs: DEFAULT_AGENT_SCRIPT_WAIT_TIMEOUT_MS,
   };
   for (let index = 2; index < argv.length; index += 1) {
     const value = argv[index];
     if (value === "--dry-run") options.dryRun = true;
-    else if (value === "--project-id") options.projectId = argv[++index] || options.projectId;
+    else if (value === "--project-id") {
+      const projectId = argv[++index] || "";
+      if (!projectId || projectId.startsWith("--")) throw new Error("--project-id exige un identifiant explicite.");
+      options.projectId = projectId;
+      options.projectIdProvided = true;
+    }
+    else if (value === "--approval-text") {
+      const approvalText = argv[++index] || "";
+      if (!approvalText || approvalText.startsWith("--")) throw new Error("--approval-text exige le texte explicite de l’autorisation.");
+      options.approvalText = approvalText;
+    }
     else if (value === "--wait-timeout-ms") {
       const waitTimeoutMs = Number(argv[++index]);
       if (!Number.isSafeInteger(waitTimeoutMs) || waitTimeoutMs < 1 || waitTimeoutMs > 24 * 60 * 60 * 1_000) {
@@ -175,22 +189,36 @@ async function main() {
     }, null, 2));
     return;
   }
-  if (options.command !== "run" && options.command !== "quick") throw new Error(`Commande inconnue : ${options.command}`);
+  if (options.command !== "run" && options.command !== "quick" && options.command !== "approve-run") throw new Error(`Commande inconnue : ${options.command}`);
   const runContext = await resolveRunContext();
   const runOwner = runContext.owner;
-  const { agentScriptNeedsHumanApproval, getAgentScriptRun, startAgentScript } = await loadRunner(runContext);
-  if (!options.dryRun && agentScriptNeedsHumanApproval(script.id)) {
-    throw new Error("Les actions qui écrivent ou rendent exigent une approbation dans Track Content Desktop. Utilise « plan » pour consulter les commandes sans les exécuter.");
+  const { agentScriptAllowsConversationApproval, agentScriptNeedsHumanApproval, createConversationApproval, getAgentScriptRun } = await loadRunner(runContext);
+  const conversationApprovalRun = options.command === "approve-run";
+  let humanApproval = null;
+  if (options.approvalText && !conversationApprovalRun) {
+    throw new Error("--approval-text s’utilise uniquement avec approve-run.");
+  }
+  if (conversationApprovalRun) {
+    if (options.dryRun) throw new Error("approve-run démarre un vrai run; utilise « plan » pour un aperçu sans exécution.");
+    if (!options.projectIdProvided) throw new Error("approve-run exige --project-id explicite pour lier l’autorisation au projet.");
+    if (!options.approvalText.trim()) throw new Error("approve-run exige --approval-text avec l’autorisation explicite de l’utilisateur.");
+    humanApproval = createConversationApproval(script.id, options.projectId, options.inputs, options.approvalText);
+  } else if (!options.dryRun && agentScriptNeedsHumanApproval(script.id)) {
+    const approvalPath = agentScriptAllowsConversationApproval(script.id)
+      ? ` Cette action autorise aussi « approve-run ${script.id} --project-id <id> --approval-text <autorisation explicite> ».`
+      : " Elle exige une confirmation dans Track Content Desktop.";
+    throw new Error(`Action protégée; utilise « plan » pour consulter les commandes.${approvalPath}`);
   }
 
-  const run = await startAgentScript({
+  const run = await startAgentScriptWorker({
     owner: runOwner,
     projectId: options.projectId,
     scriptId: script.id,
     inputs: options.inputs,
     dryRun: options.dryRun,
+    humanApproval,
   });
-  console.log(`Run ${run.runId} · ${options.dryRun ? "plan" : "exécution"} de ${script.id} démarré.`);
+  console.log(`Run ${run.runId} · ${conversationApprovalRun ? "approbation conversationnelle et exécution" : options.dryRun ? "plan" : "exécution"} de ${script.id} démarré.`);
   const result = await waitForAgentScriptRun(runOwner, options.projectId, run.runId, getAgentScriptRun, {
     timeoutMs: options.waitTimeoutMs,
   });

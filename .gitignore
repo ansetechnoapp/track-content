@@ -53,6 +53,16 @@ yarn-error.log*
 *.tsbuildinfo
 /track-content-final.png
 
+# Cache générés dans le dépôt quand une session PowerShell ou un outil d'agent a HOME pointé vers la racine
+/Microsoft/
+ModuleAnalysisCache
+
+# Profils de navigateur et états locaux créés par les outils d'agent
+/.local/
+
+# Scripts temporaires produits par les agents pendant les vérifications
+tools/.codex-temp-*
+
 # Obsidian : conserver les réglages du vault, ignorer l'état de session local
 /.obsidian/workspace.json
 /.obsidian/workspaces.json
@@ -97,3 +107,27 @@ yarn-error.log*
 /native/track-content-desktop/dist/
 /native/track-content-desktop/dist-native-*/
 /native/track-content-desktop/**/*.zip
+
+# Caches HyperFrames régénérés à chaque rendu ou chaque run du workflow.
+# Un motif sans slash interne (`.thumbnails/`) matche déjà n'importe quelle profondeur ;
+# un motif avec slash interne doit être préfixé par `**/`, sinon il est ancré à la racine
+# et ne couvre rien du tout dans les dossiers de projet.
+.thumbnails/
+**/.waveform-cache/
+**/.hyperframes/backup/
+**/.hyperframes/frame-packets/
+**/.hyperframes/frame-comments.json
+
+# Sorties de runs d'agent et de diagnostic du logiciel natif (captures, logs de tests)
+/native/track-content-desktop/gui-diagnostics-*/
+/native/track-content-desktop/work/
+/native/track-content-desktop/*.log
+
+# Captures d'observation des maquettes : les PNG sont des rastérisations transitoires,
+# les README.md et manifests JSON texte restent suivis car ils portent l'audit.
+/design/native-desktop-mockups/**/observations/build-*/*.png
+/design/native-desktop-mockups/**/observations/build-*/**/*.png
+
+# Bytecode Python partout (les environnements sont déjà couverts par /.venv-*/)
+__pycache__/
+*.pyc

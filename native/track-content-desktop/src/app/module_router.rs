@@ -32,7 +32,6 @@ impl TrackContentApp {
         }
         if self.shell.selected_tool_id == "captures" {
             self.captures_module_screen(ui);
-            self.render_module_action_shortcuts(ui, "captures");
             return;
         }
         if self.shell.selected_tool_id == "scripts" {
@@ -90,7 +89,7 @@ impl TrackContentApp {
         ui.add_space(8.0);
         ui.label(module.summary);
         ui.add_space(12.0);
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Contexte d’exécution").strong());
             let active = self.project_catalog.projects.iter().find(|project| project.project_id == self.shell.project_id);
             ui.label(format!("projectId : {}", if self.shell.project_id.is_empty() { "aucun" } else { self.shell.project_id.as_str() }));
@@ -125,7 +124,7 @@ impl TrackContentApp {
                     }
                 }
                 ui.add_space(10.0);
-                ui.group(|ui| {
+                crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.label(egui::RichText::new("Moteur existant").strong());
                     ui.label(module.engine);
                     ui.small(format!(
@@ -139,7 +138,7 @@ impl TrackContentApp {
         if crate::tool_catalog::available_script_ids(module.id).is_empty()
             && !matches!(module.id, "scripts" | "reuse")
         {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Actions disponibles").strong());
                 ui.colored_label(crate::ui_theme::warning(ui), "Aucune commande native n’est encore raccordée à ce module. Les réglages et sorties listés ci-dessus restent un inventaire de parité, pas un formulaire exécutable.");
             });
@@ -158,7 +157,7 @@ impl TrackContentApp {
             let mut open_report = false;
             let mut open_backup = false;
             let mut retry_registration = false;
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Résultat natif · précontrôle et conversion").strong());
                 if let Some(result) = &result {
                     ui.label(format!("{} · draftId {}", result.get("status").and_then(Value::as_str).unwrap_or("résultat"),

@@ -1,7 +1,7 @@
 # Prompts — dossier `00000006`
 
 Projet : `0927`
-Profil retenu : plaques procédurales locales 16:9, cartes de données en HyperFrames/Remotion, mouvement et montage dans CapCut; voix off par Edge TTS. Les prompts peuvent aussi servir à l’utilisateur pour créer des images sur Google Flow ou Meta.ai, puis les fournir comme références visuelles. Kokoro est réservé à une demande ou autorisation explicite de l’utilisateur.
+Profil retenu : plaques procédurales locales 16:9, cartes de données rendues avec HyperFrames, mouvement et montage dans CapCut; voix off par Edge TTS. Les prompts peuvent aussi servir à l’utilisateur pour créer des images sur Google Flow ou Meta.ai, puis les fournir comme références visuelles. Kokoro est réservé à une demande ou autorisation explicite de l’utilisateur.
 
 > Page d’entrée de la préproduction. Le texte parlé est **déjà calé** dans le brouillon CapCut lié (609 segments de textes standards), donc les fenêtres ci-dessous sont des faits relus, pas des hypothèses. Les prompts couvrent déjà les 16 fenêtres de décor et les six plans héros (12 descriptions de prompts image et un prompt vidéo par plan). Avant de coder les animations visuelles, l’agent s’appuie sur ces prompts comme références; l’utilisateur peut créer des images sur Google Flow ou Meta.ai et les fournir si cette variante est retenue. La voie par défaut reste celle des plaques procédurales locales décidée le 2026-09-27. Consulter, copier et télécharger chaque document de ce dossier depuis `/tools` → « Dossiers et prompts ».
 
@@ -46,7 +46,7 @@ Chaque fenêtre de la carte narrative reçoit un traitement explicite ; la règl
 | Couche | Procédé | Ce que ça donne concrètement | Coût machine |
 |---|---|---|---|
 | Fonds (16 fenêtres) | Plaque procédurale locale 16:9, voie par défaut; si l’utilisateur fournit des images créées depuis les prompts, elles peuvent servir de références ou de fonds avec mouvement de caméra en keyframes CapCut (cale 1,00 → 1,08, dérive verticale ± 3 %) | Un visuel par fenêtre, tenu 8 à 90 s selon le rythme du texte | Aucun rendu lourd |
-| Données (≈ 34 cartes) | Scènes Remotion du manifeste overlay (compteur, badge, escalier, carte d’état) ou cartes HTML HyperFrames, incrustées par `capcut:overlay-insert` à position absolue sur une piste neuve | Chiffres qui s’affichent au moment où la phrase les prononce, fond transparent sur le visuel de dessous | Rendu 1080p CPU toléré |
+| Données (≈ 34 cartes) | Scènes HTML HyperFrames du manifeste overlay (compteur, badge, escalier, carte d’état), incrustées par `capcut:overlay-insert` à position absolue sur une piste neuve | Chiffres qui s’affichent au moment où la phrase les prononce, fond transparent sur le visuel de dessous | Rendu 1080p CPU toléré |
 | Plans héros (6 clips de 8 s) | 12 prompts image + 1 prompt vidéo par clip sont déjà disponibles; l’utilisateur peut créer les images sur Google Flow ou Meta.ai. La vidéo image‑vers‑vidéo reste **optionnelle**. | 6 moments de respiration : accroche, auto‑évolution, Lean/Dijkstra, HAProxy, 89 minutes, conclusion | Aucun si l’option i2v n’est pas prise |
 | Texte | Piste de textes standards existante, style déjà homogène (corps 80, blanc sur noir, centré 960 × 972) | Sous‑titres déjà calés sur les 609 segments | Aucun |
 | Voix | Edge TTS via `voice:audition` (`/tools?tool=voice`); Kokoro uniquement sur demande ou avec autorisation explicite | Bande son, aujourd’hui absente de la timeline | Léger (CPU) |

@@ -237,7 +237,7 @@ impl TrackContentApp {
         });
         ui.heading("Animation des captures CapCut");
         ui.label("Inspecter la timeline, extraire les captures, choisir un template, rendre le MP4 et l’ajouter sur une nouvelle piste du brouillon lié.");
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Projet actif verrouillé").strong());
             ui.label(format!("projectId : {}", if self.shell.project_id.is_empty() { "aucun" } else { &self.shell.project_id }));
             ui.label(format!("draftId : {}", if self.shell.draft_id.is_empty() { "aucune liaison" } else { &self.shell.draft_id }));
@@ -251,7 +251,7 @@ impl TrackContentApp {
         }
 
         let mut invalidate_jobs = false;
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Capture de la timeline").strong());
             ui.horizontal_wrapped(|ui| {
                 ui.label("Mode");
@@ -344,7 +344,7 @@ impl TrackContentApp {
             });
         });
 
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Vidéos visibles dans le brouillon").strong());
             ui.small("Inspecte le brouillon puis coche explicitement les médias. Aucune sélection n’est déduite automatiquement.");
             let media = self.frame_animation.report.as_ref().and_then(|report| report.get("media")).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -390,7 +390,7 @@ impl TrackContentApp {
             }
         });
 
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Templates et réglages").strong());
             ui.horizontal_wrapped(|ui| {
                 for template in &self.frame_animation.templates {
@@ -587,7 +587,7 @@ impl TrackContentApp {
                         Some(PathBuf::from(self.frame_animation.export_path.trim()))
                     };
                     let result = destination
-                        .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())
+                        .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned())
                         .and_then(|path| {
                             if path.exists() {
                                 return Err(format!("Le fichier existe déjà : {}", path.display()));
@@ -700,7 +700,7 @@ impl TrackContentApp {
         }
         self.sync_frame_animation_inputs();
         if let Some(preflight) = &self.frame_animation.preflight {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(
                     egui::RichText::new(
                         if preflight.get("status").and_then(Value::as_str) == Some("ready") {
@@ -740,7 +740,7 @@ impl TrackContentApp {
 
     fn render_frame_animation_result(&mut self, ui: &mut egui::Ui) {
         if let Some(session) = &self.frame_animation.session {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Session de captures").strong());
                 ui.label(format!(
                     "{} · {} · {} / {} image(s)",
@@ -778,7 +778,7 @@ impl TrackContentApp {
             .cloned()
             .collect::<Vec<_>>();
         if !images.is_empty() {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(
                     egui::RichText::new(format!(
                         "Captures consultables · {} image(s)",
@@ -852,7 +852,7 @@ impl TrackContentApp {
             });
         }
         if let Some(render) = self.frame_animation.render.clone() {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Rendu MP4").strong());
                 ui.label(format!(
                     "{} · {} · {:.0} %",
@@ -918,7 +918,7 @@ impl TrackContentApp {
             });
         }
         if let Some(result) = self.frame_animation.insert_result.clone() {
-            ui.group(|ui| {
+            crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Piste ajoutée au brouillon CapCut lié").strong());
                 if let Some(target) = result.pointer("/result/target") {
                     ui.label(format!("{} · draftId {}", result.pointer("/result/audit/appendedTrack").and_then(Value::as_str).unwrap_or("Animation des captures"), target.get("draftId").and_then(Value::as_str).unwrap_or("—")));

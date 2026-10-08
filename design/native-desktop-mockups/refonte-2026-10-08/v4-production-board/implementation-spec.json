@@ -1,0 +1,825 @@
+{
+  "date": "2026-10-08",
+  "direction": "Production Board · rail de destinations · catalogue voisin · ruban projet · ledger de statut · files de travail asymétriques",
+  "evidence": "Le code actuel et les captures de diagnostic sont listés dans observations/build-current/README.md. La capture home-active provient de la capture utilisateur; les autres pages natives utilisent les fixtures isolées sans projet.",
+  "tokens": {
+    "bg": "#111719",
+    "surface": "#171F22",
+    "surface2": "#1D292C",
+    "surface3": "#243236",
+    "line": "#344448",
+    "text": "#ECF1EC",
+    "muted": "#A5B3B4",
+    "subtle": "#758689",
+    "accent": "#C6ED72",
+    "accent_dark": "#28371A",
+    "blue": "#8EC9FF",
+    "blue_dark": "#19334A",
+    "warning": "#F2C66D",
+    "warning_dark": "#3C301C",
+    "error": "#FF8580",
+    "error_dark": "#432526",
+    "success": "#8BD7A0",
+    "success_dark": "#1E3B2B",
+    "white": "#FFFFFF",
+    "black": "#0A0E10"
+  },
+  "controls": {
+    "shell": [
+      "Fichier",
+      "Modifier",
+      "Affichage",
+      "Aide",
+      "Atelier natif",
+      "Outils web",
+      "Panneau bas",
+      ">_ Terminal",
+      "Accueil agents",
+      "Projets",
+      "Nouvelle production",
+      "Rechercher un module ou une ressource…"
+    ],
+    "primary_destinations": [
+      "Accueil agents",
+      "Projets",
+      "Importer les projets",
+      "Nouvelle production",
+      "Opérations et résultats",
+      "Outils web",
+      "Paramètres"
+    ],
+    "module_catalog": [
+      "Paroles et transcription",
+      "Capture vidéo source",
+      "Classification des médias",
+      "Nettoyage voix off",
+      "Pipeline audio Audacity",
+      "Transitions CapCut",
+      "Convertir les légendes CapCut",
+      "Animation des captures CapCut",
+      "Assembler Vidéo A + Vidéo B",
+      "Compilation rapide",
+      "Motion",
+      "Texte dynamique",
+      "Quiz vidéo",
+      "Variations visuelles",
+      "HyperFrames",
+      "Vectoriser une illustration",
+      "Scripts agents",
+      "Dossiers et prompts",
+      "Stickman · test mouvement",
+      "Stickman · modèle de scène"
+    ],
+    "home": [
+      "Créer un plan agent",
+      "Projets",
+      "Voir les exécutions",
+      "Consulter les ressources stickman",
+      "Actualiser le suivi",
+      "Plan et tâches",
+      "Exécutions récentes",
+      "Échecs et validations à reprendre",
+      "Nouveau terminal",
+      "Navigateur intégré",
+      "Ouvrir une image ou une vidéo…"
+    ],
+    "dock": [
+      "Terminal",
+      "Journal",
+      "Ports",
+      "Sortie",
+      "Terminal 1",
+      "Actualiser",
+      "Copier la liste",
+      "Protocole",
+      "Adresse locale",
+      "Port",
+      "PID"
+    ],
+    "browser": [
+      "Favoris",
+      "Meta AI",
+      "Google Flow",
+      "Google Vids",
+      "Pexels",
+      "Pixabay",
+      "Gérer",
+      "Ouvrir",
+      "https://exemple.com",
+      "Aller",
+      "Navigateur intégré",
+      "Restaurer"
+    ],
+    "sites": [
+      "Images",
+      "Vidéos",
+      "Rechercher",
+      "Agent et résultats",
+      "Aucune tâche récente."
+    ],
+    "sites_manager": [
+      "Rechercher un favori…",
+      "Ajouter depuis l’adresse",
+      "Nouveau favori",
+      "Ouvrir",
+      "Monter",
+      "Descendre",
+      "Supprimer",
+      "Enregistrer"
+    ],
+    "production": [
+      "Tutoriel logiciel",
+      "Présentation d’un produit ou d’un lieu réel",
+      "Explication de données",
+      "Récit fictif ou conceptuel",
+      "Production hybride",
+      "Test comparatif",
+      "Transformation avant / après",
+      "Récit documentaire",
+      "Réaction documentée",
+      "Titre",
+      "Résultat attendu",
+      "Sources requises par le profil",
+      "Construire et enregistrer le plan"
+    ],
+    "projects": [
+      "Actualiser",
+      "Activer",
+      "projectId",
+      "draftId CapCut",
+      "Révision",
+      "Source"
+    ],
+    "import": [
+      "Fichier SQLite D1",
+      "Prévisualiser",
+      "Export localStorage / IndexedDB",
+      "Effacer l’aperçu",
+      "Confirmer l’import",
+      "512 Mio"
+    ],
+    "history": [
+      "Rechercher…",
+      "Tous les statuts",
+      "Actualiser",
+      "Plans natifs",
+      "Scripts agents",
+      "Détails"
+    ],
+    "settings": [
+      "Clair",
+      "Sombre",
+      "Automatique",
+      "Standard",
+      "Compact",
+      "Copier le chemin",
+      "Ouvrir le dossier"
+    ],
+    "stickman": [
+      "Choisir une image…",
+      "Prompt maître",
+      "9 poses repères",
+      "Preset de scène",
+      "Copier la consigne",
+      "Exporter le manifeste",
+      "Préparer le média"
+    ]
+  },
+  "screens": [
+    {
+      "file": "home-active-terminal-menu.png",
+      "title": "Accueil agents · projet actif · Terminal et menu +",
+      "type": "home-right",
+      "active": "home",
+      "project_active": true,
+      "state": "Capture utilisateur · 5 exécutions, 0 active, 4 validations HyperFrames."
+    },
+    {
+      "file": "projects-empty.png",
+      "title": "Projets et import · aucun projet dans la fixture",
+      "type": "projects",
+      "active": "projects",
+      "state": "Fixture de diagnostic isolée · synchronisation en attente."
+    },
+    {
+      "file": "history-empty.png",
+      "title": "Opérations et résultats · état initial",
+      "type": "history",
+      "active": "history",
+      "state": "Fixture de diagnostic isolée · aucune opération."
+    },
+    {
+      "file": "production-empty.png",
+      "title": "Nouvelle production · profil par défaut",
+      "type": "production",
+      "active": "production",
+      "state": "Fixture de diagnostic isolée · aucun projet."
+    },
+    {
+      "file": "import-empty.png",
+      "title": "Importer les projets · aucun fichier choisi",
+      "type": "import",
+      "active": "import",
+      "state": "Fixture de diagnostic isolée · aucun aperçu chargé."
+    },
+    {
+      "file": "sites-empty.png",
+      "title": "Sites et médias · WebView vide",
+      "type": "sites",
+      "active": "sites",
+      "state": "Fixture de diagnostic isolée · navigateur vide."
+    },
+    {
+      "file": "sites-favorites-error.png",
+      "title": "Sites et médias · erreur de chargement des favoris",
+      "type": "sites-error",
+      "active": "sites",
+      "state": "Erreur visible · navigation conservée."
+    },
+    {
+      "file": "sites-favorites-manager.png",
+      "title": "Sites et médias · gestionnaire des favoris",
+      "type": "sites-manager",
+      "active": "sites",
+      "state": "Cinq favoris persistés dans le profil temporaire."
+    },
+    {
+      "file": "settings-default.png",
+      "title": "Paramètres · valeurs par défaut du profil",
+      "type": "settings",
+      "active": "settings",
+      "tabs": true,
+      "state": "Fixture de diagnostic isolée · thème Automatique, densité Standard."
+    },
+    {
+      "file": "tools-webview-empty.png",
+      "title": "Outils web · service local à vérifier",
+      "type": "tools",
+      "active": "tools",
+      "tabs": true,
+      "dock": {
+        "tab": "Journal"
+      },
+      "dock_y": 700,
+      "state": "Capture de diagnostic native · WebView locale vide."
+    },
+    {
+      "file": "tools-recovery-dialog.png",
+      "title": "Outils web · reprise du chargement",
+      "type": "tools-recovery",
+      "active": "tools",
+      "tabs": true,
+      "dock": {
+        "tab": "Journal"
+      },
+      "dock_y": 700,
+      "state": "Dialogue de reprise de la WebView."
+    },
+    {
+      "file": "stickman-motion-empty.png",
+      "title": "Stickman · test mouvement sans référence",
+      "type": "stickman-motion",
+      "active": "reference-motion",
+      "tabs": true,
+      "state": "Fixture de diagnostic isolée · aucune image de référence."
+    },
+    {
+      "file": "stickman-template-empty.png",
+      "title": "Stickman · modèle de scène sans référence",
+      "type": "stickman-template",
+      "active": "reference-template",
+      "tabs": true,
+      "state": "Fixture de diagnostic isolée · aucune image de référence."
+    },
+    {
+      "file": "module-speech.png",
+      "title": "Paroles et transcription · aucun projet actif",
+      "type": "module",
+      "module": "speech",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-captures.png",
+      "title": "Capture vidéo source · aucun projet actif",
+      "type": "module",
+      "module": "captures",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-voice.png",
+      "title": "Nettoyage voix off · aucun projet actif",
+      "type": "module",
+      "module": "voice",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-audio.png",
+      "title": "Pipeline audio Audacity · aucun projet actif",
+      "type": "module",
+      "module": "audio",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-capcut.png",
+      "title": "Transitions CapCut · aucun projet actif",
+      "type": "module",
+      "module": "capcut",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-reuse.png",
+      "title": "Convertir les légendes CapCut · aucun projet actif",
+      "type": "module",
+      "module": "reuse",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-comparison.png",
+      "title": "Assembler Vidéo A + Vidéo B · aucun projet actif",
+      "type": "module",
+      "module": "comparison",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-motion.png",
+      "title": "Motion · aucun projet actif",
+      "type": "module",
+      "module": "motion",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-dynamic-text.png",
+      "title": "Texte dynamique · aucun projet actif",
+      "type": "module",
+      "module": "dynamic-text",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-quiz-video.png",
+      "title": "Quiz vidéo · aucun projet actif",
+      "type": "module",
+      "module": "quiz-video",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-frame-animation.png",
+      "title": "Animation des captures CapCut · aucun projet actif",
+      "type": "module",
+      "module": "frame-animation",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-visual-variation.png",
+      "title": "Variations visuelles · aucun projet actif",
+      "type": "module",
+      "module": "visual-variation",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-compilation.png",
+      "title": "Compilation rapide · aucun projet actif",
+      "type": "module",
+      "module": "compilation",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-hyperframes.png",
+      "title": "HyperFrames · aucun projet actif",
+      "type": "module",
+      "module": "hyperframes",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-vectorize.png",
+      "title": "Vectoriser une illustration · aucun projet actif",
+      "type": "module",
+      "module": "vectorize",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-scripts.png",
+      "title": "Scripts agents · aucun projet actif",
+      "type": "module",
+      "module": "scripts",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-dossiers.png",
+      "title": "Dossiers et prompts · aucun projet actif",
+      "type": "module",
+      "module": "dossiers",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "module-media.png",
+      "title": "Classification des médias · aucun projet actif",
+      "type": "module",
+      "module": "media",
+      "active": "home",
+      "tabs": true,
+      "state": "Capture de diagnostic · aucun projet, média ou brouillon sélectionné."
+    },
+    {
+      "file": "browser-right-docked.png",
+      "title": "Navigateur intégré · dock à droite",
+      "type": "browser-right",
+      "active": "home",
+      "project_active": true,
+      "state": "Capture utilisateur · favoris et champ HTTP/HTTPS."
+    },
+    {
+      "file": "browser-expanded.png",
+      "title": "Navigateur intégré · zone de travail agrandie",
+      "type": "browser-expanded",
+      "active": "home",
+      "project_active": true,
+      "state": "Capture utilisateur · contrôle de restauration visible."
+    },
+    {
+      "file": "terminal-bottom-stopped.png",
+      "title": "Panneau bas · Terminal 1 arrêté",
+      "type": "dock-only",
+      "active": "home",
+      "project_active": true,
+      "dock": {
+        "tab": "Terminal"
+      },
+      "dock_y": 632,
+      "state": "Capture utilisateur · onglets Terminal, Journal, Ports, Sortie et panneau Terminal droit actif."
+    },
+    {
+      "file": "ports-bottom-live.png",
+      "title": "Panneau bas · liste des ports locaux",
+      "type": "dock-only",
+      "active": "home",
+      "project_active": true,
+      "dock": {
+        "tab": "Ports"
+      },
+      "dock_y": 648,
+      "state": "Capture utilisateur · 128 ports, premières lignes visibles et panneau Terminal droit actif."
+    },
+    {
+      "file": "tools-mode.png",
+      "title": "Espace Outils web · fenêtre dédiée",
+      "type": "tools-mode",
+      "active": "home",
+      "state": "Capture utilisateur · WebView claire, Terminal et Ports."
+    }
+  ],
+  "module_workflows": {
+    "speech": {
+      "title": "Paroles et transcription",
+      "group": "Analyse",
+      "purpose": "Relire les segments avant toute séparation sur une copie vérifiée.",
+      "layout": "review",
+      "source_route": "/tools?tool=speech",
+      "captured_state_file": "native/module-speech.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/speech_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Choisir une vidéo liée",
+        "Sensibilité prudent/normal/agressif",
+        "Conserver les segments ambigus",
+        "Fusionner les silences courts",
+        "Importer une analyse JSON",
+        "Rechercher et relire les segments",
+        "Précontrôler l’analyse"
+      ]
+    },
+    "captures": {
+      "title": "Capture vidéo source",
+      "group": "Analyse",
+      "purpose": "Produire des planches de repères et un brief éditorial.",
+      "layout": "capture",
+      "source_route": "/tools?tool=captures",
+      "captured_state_file": "native/module-captures.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/capture_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Choisir vidéo",
+        "Intervalle régulier ou changements de scène",
+        "Intervalle de 0,1 à 300 s",
+        "4/6/9 captures par planche",
+        "Vérifier les outils vidéo",
+        "Créer et prévisualiser les planches",
+        "Brief éditorial"
+      ]
+    },
+    "voice": {
+      "title": "Nettoyage voix off",
+      "group": "Audio",
+      "purpose": "Écouter, nettoyer et comparer les variantes d’une narration.",
+      "layout": "voice",
+      "source_route": "/tools?tool=voice",
+      "captured_state_file": "native/module-voice.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/voice_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Audition jusqu’à 1 500 caractères",
+        "Narration jusqu’à 20 000 caractères",
+        "Langue",
+        "Voix",
+        "Cadence",
+        "Profil TTS",
+        "Hum et déclipping",
+        "Importer un enregistrement"
+      ]
+    },
+    "audio": {
+      "title": "Pipeline audio Audacity",
+      "group": "Audio",
+      "purpose": "Lier le projet Audacity et valider ses sorties.",
+      "layout": "audio",
+      "source_route": "/tools?tool=audio",
+      "captured_state_file": "native/module-audio.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/audacity_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Actualiser projets et pistes",
+        "Préflight chemin/empreinte/version/piste",
+        "Lier et surveiller le projet",
+        "Écouter une variante",
+        "Valider audio séparément de la transcription"
+      ]
+    },
+    "capcut": {
+      "title": "Transitions CapCut",
+      "group": "CapCut",
+      "purpose": "Auditer les raccords et préparer un template de transitions.",
+      "layout": "transitions",
+      "source_route": "/tools?tool=capcut",
+      "captured_state_file": "native/module-capcut.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/capcut_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Auditer le brouillon",
+        "Inspecter les raccords avant/après",
+        "Template de 1 à 24 étapes",
+        "Importer/exporter JSON",
+        "Précontrôler, appliquer, retirer ou restaurer sous confirmation"
+      ]
+    },
+    "reuse": {
+      "title": "Convertir les légendes CapCut",
+      "group": "CapCut",
+      "purpose": "Contrôler les marqueurs Pro puis préparer une conversion idempotente.",
+      "layout": "conversion",
+      "source_route": "/tools?tool=reuse",
+      "captured_state_file": "native/module-reuse.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/module_router.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Inspecter les marqueurs Pro",
+        "Précontrôler l’idempotence",
+        "Créer une piste de texte distincte",
+        "Consulter rapport enregistré"
+      ]
+    },
+    "comparison": {
+      "title": "Assembler Vidéo A + Vidéo B",
+      "group": "Montage préparatoire",
+      "purpose": "Comparer les médias puis préparer un manifeste de montage.",
+      "layout": "comparison",
+      "source_route": "/tools?tool=comparison",
+      "captured_state_file": "native/module-comparison.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/comparison_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Sélectionner sources A/B, audio et intro",
+        "Comparer métadonnées, prix et hypothèses",
+        "Rôle haut/bas et modèles",
+        "Éditer segments, bornes, offsets, légendes, CTA, sons et fondus",
+        "Prévisualiser la timeline",
+        "Copier/exporter manifeste"
+      ]
+    },
+    "motion": {
+      "title": "Motion",
+      "group": "Animation",
+      "purpose": "Rechercher une séquence, régler le canevas et précontrôler le rendu.",
+      "layout": "motion",
+      "source_route": "/tools?tool=motion",
+      "captured_state_file": "native/module-motion.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/motion_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Rechercher 53 séquences Motion",
+        "Régler montage et canevas",
+        "Importer/exporter configuration",
+        "Précontrôler",
+        "Rendre un MP4 approuvé"
+      ]
+    },
+    "dynamic-text": {
+      "title": "Texte dynamique",
+      "group": "Animation",
+      "purpose": "Préparer les cues de texte et vérifier leur synchronisation.",
+      "layout": "dynamic",
+      "source_route": "/tools?tool=dynamic-text",
+      "captured_state_file": "native/module-dynamic-text.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/dynamic_text_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Qualité aperçu/MP4",
+        "Canevas vertical 9:16/30 fps",
+        "Template et titre",
+        "Texte ≤5 000 caractères/400 cues",
+        "Durée, progression, accent et zone sûre",
+        "Aperçu, cues, SRT/manifeste, précontrôle et rendu"
+      ]
+    },
+    "quiz-video": {
+      "title": "Quiz vidéo",
+      "group": "Animation",
+      "purpose": "Assembler la structure du quiz avant son rendu.",
+      "layout": "quiz",
+      "source_route": "/tools?tool=quiz-video",
+      "captured_state_file": "native/module-quiz-video.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/quiz_video_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Pays cible",
+        "Template",
+        "Titre, accroche, question, trois réponses",
+        "Réponse correcte, explication, durée",
+        "Aperçu structurel de neuf étapes",
+        "Prompts, manifeste et rendu"
+      ]
+    },
+    "frame-animation": {
+      "title": "Animation des captures CapCut",
+      "group": "CapCut",
+      "purpose": "Préparer une animation à insérer sur une nouvelle piste.",
+      "layout": "frames",
+      "source_route": "/tools?tool=frame-animation",
+      "captured_state_file": "native/module-frame-animation.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/frame_animation_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Choisir captures du projet lié",
+        "Choisir une animation",
+        "Précontrôler et prévisualiser",
+        "Préparer insertion sur une nouvelle piste après approbation"
+      ]
+    },
+    "visual-variation": {
+      "title": "Variations visuelles",
+      "group": "Rendu",
+      "purpose": "Comparer les variantes et suivre le watcher miroir.",
+      "layout": "variations",
+      "source_route": "/tools?tool=visual-variation",
+      "captured_state_file": "native/module-visual-variation.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/visual_variation_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Sélectionner vidéos",
+        "Inspecter et choisir les médias",
+        "Préparer/rendre image-only",
+        "Suivre watcher miroir",
+        "Consulter état/sorties",
+        "Ajouter uniquement les pistes miroir admises"
+      ]
+    },
+    "compilation": {
+      "title": "Compilation rapide",
+      "group": "Montage préparatoire",
+      "purpose": "Ordonner les plans, vérifier les dépendances et préparer le rendu.",
+      "layout": "compilation",
+      "source_route": "/tools?tool=compilation",
+      "captured_state_file": "native/module-compilation.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/compilation_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Choisir template et plans",
+        "Ordonner les séquences et réglages",
+        "Vérifier médias/dépendances/destination/ressources",
+        "Prévisualiser et valider le manifeste",
+        "Rendre sous approbation"
+      ]
+    },
+    "hyperframes": {
+      "title": "HyperFrames",
+      "group": "Animation",
+      "purpose": "Contrôler un manifeste avant un rendu local.",
+      "layout": "hyperframes",
+      "source_route": "/tools?tool=hyperframes",
+      "captured_state_file": "native/module-hyperframes.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/hyperframes_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Choisir composition documentée",
+        "Renseigner manifeste",
+        "Précontrôler dépendances/format/ressources/destination",
+        "Lancer/annuler le rendu",
+        "Lire/exporter MP4/WebM/VTT/rapport disponibles"
+      ]
+    },
+    "vectorize": {
+      "title": "Vectoriser une illustration",
+      "group": "Illustration",
+      "purpose": "Préparer le profil de vectorisation et contrôler les exports.",
+      "layout": "vectorize",
+      "source_route": "/tools?tool=vectorize",
+      "captured_state_file": "native/module-vectorize.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/vectorize_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Choisir illustration",
+        "Profil/prompt/paramètres",
+        "Aperçu SVG contrôlé",
+        "Précontrôle",
+        "Exporter animation/artefacts et préparer ajout CapCut append-only"
+      ]
+    },
+    "scripts": {
+      "title": "Scripts agents",
+      "group": "Agents",
+      "purpose": "Choisir une entrée du registre et suivre son exécution.",
+      "layout": "scripts",
+      "source_route": "/tools?tool=scripts",
+      "captured_state_file": "native/module-scripts.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/script_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Rechercher le registre",
+        "Paramètres déclarés et sorties",
+        "Valider/précontrôler le plan",
+        "Confirmer écriture/rendu",
+        "Lancer/annuler",
+        "Progression, journaux, erreurs, historique, résultat"
+      ]
+    },
+    "dossiers": {
+      "title": "Dossiers et prompts",
+      "group": "Projets",
+      "purpose": "Parcourir les documents du projet et leurs règles d’écriture.",
+      "layout": "dossiers",
+      "source_route": "/tools?tool=dossiers",
+      "captured_state_file": "native/module-dossiers.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/dossier_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Projet actif et liaison",
+        "Prévisualiser/créer/importer dossiers",
+        "Rechercher/trier par type",
+        "Consulter index/règles/mémoire",
+        "Copier/exporter documents",
+        "Éditer users.md, sauvegarder, détecter conflits ou garder local"
+      ]
+    },
+    "media": {
+      "title": "Classification des médias",
+      "group": "Analyse",
+      "purpose": "Filtrer l’inventaire CapCut et consulter ses traitements.",
+      "layout": "media",
+      "source_route": "/tools?tool=media",
+      "captured_state_file": "native/module-media.png",
+      "captured_state": "fixture de diagnostic isolée sans projet actif; disponibilité des commandes conforme à la capture",
+      "source_component": "native/track-content-desktop/src/app/media_ui.rs",
+      "source_capabilities_when_preconditions_pass": [
+        "Recherche par nom/ID/chemin/segment/note/traitement",
+        "Filtres type/origine/classement/détail/surface/traitement",
+        "Résumé et workflow",
+        "Inventaire CapCut en lecture seule",
+        "Enregistrer une révision/recharger",
+        "Historique des opérations"
+      ]
+    }
+  },
+  "review": "La revue de contenu compare les captures natives et les propriétaires de commandes. Les maquettes n’activent aucune commande; les états désactivés restent désactivés. Le rail de destinations reste à l’extrême gauche et le panneau voisin garde le catalogue de modules. La page d’accueil a une nouvelle composition en ruban de projet, ledger de statut, plan et file d’attention, distincte de l’ordre du dashboard natif. Les dispositions Terminal à droite/en bas, Navigateur à droite/agrandi, Ports et WebView Outils web correspondent aux états observés. Les routes métier /tools liées à un projet restent hors capture car la garde exige un projet actif."
+}

@@ -22,6 +22,23 @@ import {
   requestAlreadyApplied,
   RevisionConflict,
 } from "./production-database.ts";
+
+function parseStoredProject(json: string, invalidMessage: string): ContentProductionProject {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch (error) {
+    const persistenceError = new ProductionError(
+      "Le JSON d’un projet enregistré est corrompu. Aucune donnée n’a été modifiée.",
+      500,
+    );
+    Object.defineProperty(persistenceError, "cause", { value: error });
+    throw persistenceError;
+  }
+  const project = parseContentProductionProject(value);
+  if (!project) throw new ProductionError(invalidMessage, 422);
+  return reconcileProduction(project);
+}
 async function verifyCoordinatorProof(proof: unknown, project: ContentProductionProject) {
   if (process.env.NODE_ENV !== "development") throw new Error("Le coordinateur de création exige la session locale.");
   const response = await fetch("http://127.0.0.1:8790/registry/verify-create", {
@@ -67,91 +84,7 @@ function projectionStatements(db: D1Database, owner: string, project: ContentPro
 
 export function createProjectRepository(db: D1Database) {
   let schemaReady: Promise<void> | undefined;
-  async function repairCapCutLinks() {
-    const rows = await db
-      .prepare(
-        "SELECT owner_user_id AS owner,project_id,project_json AS json FROM content_production_projects",
-      )
-      .all<{ owner: string; project_id: string; json: string }>();
-    const candidates = rows.results.flatMap((row) => {
-      try {
-        const raw = JSON.parse(row.json) as Record<string, unknown>;
-        const title = typeof raw.title === "string" ? raw.title : "";
-        const rawLinks = Array.isArray(raw.capcutDrafts) ? raw.capcutDrafts : [];
-        const canMigrateComparisonOnly = raw.capcutDrafts === undefined || (Array.isArray(raw.capcutDrafts) && raw.capcutDrafts.length === 0);
-        const exactLink = rawLinks.find((link) => {
-          if (!link || typeof link !== "object" || Array.isArray(link)) return false;
-          const item = link as Record<string, unknown>;
-          return typeof item.draftId === "string" && item.draftId.trim() && item.label === title;
-        }) as Record<string, unknown> | undefined;
-        const comparison = raw.comparison && typeof raw.comparison === "object" && !Array.isArray(raw.comparison)
-          ? raw.comparison as Record<string, unknown>
-          : null;
-        const comparisonDraftId = typeof comparison?.capcutDraftId === "string" ? comparison.capcutDraftId.trim() : "";
-        const link = exactLink
-          ? {
-              draftId: String(exactLink.draftId).trim(),
-              label: title,
-              linkedAt: typeof exactLink.linkedAt === "string" ? exactLink.linkedAt : new Date(0).toISOString(),
-              relation: exactLink.relation === "created" ? "created" : "linked",
-            }
-          : comparisonDraftId && canMigrateComparisonOnly
-            ? {
-                draftId: comparisonDraftId,
-                label: title,
-                linkedAt: typeof comparison?.capcutCreatedAt === "string" && comparison.capcutCreatedAt ? comparison.capcutCreatedAt : typeof raw.updatedAt === "string" ? raw.updatedAt : new Date(0).toISOString(),
-                relation: "created",
-              }
-            : null;
-        return [{ row, raw, title, comparison, link }];
-      } catch {
-        return [];
-      }
-    });
-    const winners = new Map<string, (typeof candidates)[number]>();
-    for (const candidate of candidates) {
-      if (!candidate.link) continue;
-      const key = `${candidate.row.owner}:${candidate.link.draftId}`;
-      const current = winners.get(key);
-      if (!current || `${candidate.link.linkedAt}:${candidate.row.project_id}` < `${current.link!.linkedAt}:${current.row.project_id}`) winners.set(key, candidate);
-    }
-    const repairNow = new Date().toISOString();
-    const statements = candidates.flatMap((candidate) => {
-      const draftId = candidate.link?.draftId || "";
-      const winner = draftId ? winners.get(`${candidate.row.owner}:${draftId}`) === candidate : false;
-      const capcutDrafts = winner && candidate.link ? [candidate.link] : [];
-      const hasValidArchive = typeof candidate.raw.archivedAt === "string"
-        && Number.isFinite(Date.parse(candidate.raw.archivedAt));
-      const shouldArchive = !winner && !hasValidArchive;
-      const next = {
-        ...candidate.raw,
-        capcutDrafts,
-        // A current Studio dossier without a winning one-to-one CapCut link is
-        // legacy data. This includes duplicate-link losers. Keep it
-        // recoverable in Archives, but never expose it as an active target.
-        ...(shouldArchive ? { archivedAt: repairNow, updatedAt: repairNow } : {}),
-      } as Record<string, unknown>;
-      const comparison = candidate.comparison;
-      if (comparison) {
-        const comparisonDraftId = typeof comparison.capcutDraftId === "string" ? comparison.capcutDraftId.trim() : "";
-        if (comparisonDraftId && (!winner || comparisonDraftId !== candidate.link?.draftId)) {
-          next.comparison = {
-            ...comparison,
-            planStatus: "brouillon",
-            capcutProjectPath: "",
-            capcutDraftId: "",
-            capcutCreatedAt: "",
-            capcutTimelineProfile: null,
-          };
-        }
-      }
-      const changed = JSON.stringify(candidate.raw) !== JSON.stringify(next);
-      return changed
-        ? [db.prepare("UPDATE content_production_projects SET project_json=?,updated_at=? WHERE owner_user_id=? AND project_id=?").bind(JSON.stringify(next), typeof next.updatedAt === "string" ? next.updatedAt : repairNow, candidate.row.owner, candidate.row.project_id)]
-        : [];
-    });
-    if (statements.length) await db.batch(statements);
-  }
+  let saveConstraintsReady: Promise<void> | undefined;
   function ensureSchema() {
     schemaReady ??= (async () => {
       await db.batch([
@@ -172,37 +105,68 @@ export function createProjectRepository(db: D1Database) {
         db.prepare(
           "CREATE INDEX IF NOT EXISTS idx_content_production_projects_owner_updated ON content_production_projects(owner_user_id,updated_at DESC)",
         ),
-        db.prepare(
-          "CREATE UNIQUE INDEX IF NOT EXISTS idx_production_origin ON content_production_projects(owner_user_id,json_extract(project_json,'$.origin.ideaId'),json_extract(project_json,'$.origin.variantId')) WHERE json_extract(project_json,'$.origin.ideaId') IS NOT NULL",
-        ),
       ]);
       // Les bases locales créées avant `segment_details` reçoivent le
       // complément hors du batch : « duplicate column » est neutre une fois
       // la table déjà à jour, et n'interrompt pas les autres statements.
       try {
         await db.prepare("ALTER TABLE content_media_projection ADD COLUMN segment_details TEXT NOT NULL DEFAULT ''").run();
-      } catch {
-        /* colonne déjà présente */
+      } catch (error) {
+        const columns = await db
+          .prepare("PRAGMA table_info(content_media_projection)")
+          .all<{ name: string }>();
+        if (!columns.results.some((column) => column.name === "segment_details"))
+          throw error;
       }
-      await repairCapCutLinks();
-      await db
-        .prepare(
-          "CREATE UNIQUE INDEX IF NOT EXISTS idx_content_production_capcut_draft_owner ON content_production_projects(owner_user_id,json_extract(project_json,'$.capcutDrafts[0].draftId')) WHERE json_extract(project_json,'$.capcutDrafts[0].draftId') IS NOT NULL AND json_extract(project_json,'$.capcutDrafts[0].draftId') != ''",
-        )
-        .run();
-      // Unicité Audacity : un projet .aup3 (chemin exact) ne peut être lié
-      // qu'à un seul projet Studio par propriétaire.
-      await db
-        .prepare(
-          "CREATE UNIQUE INDEX IF NOT EXISTS idx_content_production_audacity_path_owner ON content_production_projects(owner_user_id,json_extract(project_json,'$.audacityLink.projectPath')) WHERE json_extract(project_json,'$.audacityLink.projectPath') IS NOT NULL AND json_extract(project_json,'$.audacityLink.projectPath') != ''",
-        )
-        .run();
+      // Le bootstrap de lecture ne pose pas les contraintes d’unicité; save()
+      // les garantit avant ses contrôles. Un GET ne répare pas les identités
+      // historiques et reste disponible quand des doublons demandent arbitrage.
       await ensureProductionHistory(db);
     })().catch((error) => {
       schemaReady = undefined;
       throw error;
     });
     return schemaReady;
+  }
+  function ensureSaveConstraints() {
+    saveConstraintsReady ??= (async () => {
+      const invalidProject = await db
+        .prepare(
+          "SELECT project_id FROM content_production_projects WHERE json_valid(project_json)=0 LIMIT 1",
+        )
+        .first<{ project_id: string }>();
+      if (invalidProject)
+        throw new ProductionError(
+          "Un projet enregistré contient un JSON invalide. La sauvegarde est suspendue; fais examiner ce document par le gestionnaire de projets.",
+          409,
+        );
+      try {
+        await db.batch([
+          db.prepare(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_production_origin ON content_production_projects(owner_user_id,json_extract(project_json,'$.origin.ideaId'),json_extract(project_json,'$.origin.variantId')) WHERE json_extract(project_json,'$.origin.ideaId') IS NOT NULL",
+          ),
+          db.prepare(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_content_production_capcut_draft_owner ON content_production_projects(owner_user_id,json_extract(project_json,'$.capcutDrafts[0].draftId')) WHERE json_extract(project_json,'$.capcutDrafts[0].draftId') IS NOT NULL AND json_extract(project_json,'$.capcutDrafts[0].draftId') != ''",
+          ),
+          db.prepare(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_content_production_audacity_path_owner ON content_production_projects(owner_user_id,json_extract(project_json,'$.audacityLink.projectPath')) WHERE json_extract(project_json,'$.audacityLink.projectPath') IS NOT NULL AND json_extract(project_json,'$.audacityLink.projectPath') != ''",
+          ),
+        ]);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/unique constraint failed/i.test(message)) {
+          throw new ProductionError(
+            "Des doublons d’origine ou de liaison CapCut/Audacity existent dans les données enregistrées. Aucune donnée n’a été modifiée; résous ces doublons avant de sauvegarder.",
+            409,
+          );
+        }
+        throw error;
+      }
+    })().catch((error: unknown) => {
+      saveConstraintsReady = undefined;
+      throw error;
+    });
+    return saveConstraintsReady;
   }
   async function get(owner: string, id: string) {
     await ensureSchema();
@@ -213,13 +177,10 @@ export function createProjectRepository(db: D1Database) {
       .bind(owner, id)
       .first<{ json: string }>();
     if (!row) return null;
-    const project = parseContentProductionProject(JSON.parse(row.json));
-    if (!project)
-      throw new ProductionError(
-        "Ce projet utilise un format invalide ou plus récent. Sa version enregistrée a été conservée.",
-        422,
-      );
-    return reconcileProduction(project);
+    return parseStoredProject(
+      row.json,
+      "Ce projet utilise un format invalide ou plus récent. Sa version enregistrée a été conservée.",
+    );
   }
   async function list(
     owner: string,
@@ -238,13 +199,7 @@ export function createProjectRepository(db: D1Database) {
       .bind(owner)
       .all<{ json: string }>();
     const projects = result.results.map((row) => {
-      const project = parseContentProductionProject(JSON.parse(row.json));
-      if (!project)
-        throw new ProductionError(
-          "Un projet est illisible. Aucun projet n’a été écrasé.",
-          422,
-        );
-      return reconcileProduction(project);
+      return parseStoredProject(row.json, "Un projet est illisible. Aucun projet n’a été écrasé.");
     });
     // v4 : les filtres de liste portent sur le résumé calculé en lecture seule
     // (classificationSummary), jamais sur une classification manuelle globale.
@@ -286,6 +241,7 @@ export function createProjectRepository(db: D1Database) {
         "Titre ou classification trop long (1 000 caractères maximum).",
       );
     const hash = await payloadHash(input);
+    await ensureSaveConstraints();
     if (
       await requestAlreadyApplied(
         db,

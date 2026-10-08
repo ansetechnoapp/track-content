@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+<title>Navigateur intégré agrandi · le rail et le catalogue restent visibles</title>
+<rect x="0" y="0" width="1920" height="1080" rx="0" fill="#080d18" stroke="none" stroke-width="1"/>
+<defs><filter id="soft" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#000000" flood-opacity=".25"/></filter></defs>
+<rect x="0" y="0" width="1920" height="28" rx="0" fill="#e9edf2" stroke="none" stroke-width="1"/>
+<rect x="8" y="6" width="15" height="15" rx="3" fill="#2f6feb" stroke="none" stroke-width="1"/>
+<text x="30" y="20" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="500" fill="#152033">Track Content Desktop</text>
+<rect x="0" y="28" width="1920" height="30" rx="0" fill="#111a2a" stroke="none" stroke-width="1"/>
+<text x="15" y="48" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="400" fill="#e7eef8">Fichier</text>
+<text x="84" y="48" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="400" fill="#e7eef8">Modifier</text>
+<text x="167" y="48" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="400" fill="#e7eef8">Affichage</text>
+<text x="264" y="48" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="400" fill="#e7eef8">Aide</text>
+<rect x="1350" y="31" width="91" height="34" rx="7" fill="#2f6feb" stroke="#2f6feb" stroke-width="1"/><text x="1363" y="53" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" fill="#ffffff">Atelier natif</text>
+<rect x="1448" y="31" width="106" height="34" rx="7" fill="#142136" stroke="#34455f" stroke-width="1"/><text x="1461" y="53" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="500" fill="#e7eef8">Outils web</text>
+<rect x="1562" y="31" width="32" height="26" rx="4" fill="#142136" stroke="#34455f" stroke-width="1"/>
+<text x="1571" y="49" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f6feb">▣</text>
+<rect x="1600" y="31" width="32" height="26" rx="4" fill="#142136" stroke="#34455f" stroke-width="1"/>
+<text x="1609" y="49" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#2f6feb">&gt;_</text>
+<rect x="1638" y="31" width="32" height="26" rx="4" fill="#142136" stroke="#34455f" stroke-width="1"/>
+<text x="1648" y="49" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#2f6feb">▤</text>
+<rect x="1676" y="31" width="32" height="26" rx="4" fill="#142136" stroke="#34455f" stroke-width="1"/>
+<text x="1686" y="49" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="700" fill="#2f6feb">◫</text>
+<path d="M1720 34V56" fill="none" stroke="#2a3a53" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1743" y="49" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#e7eef8">Panneau bas</text>
+<rect x="1825" y="31" width="82" height="34" rx="7" fill="#2f6feb" stroke="#2f6feb" stroke-width="1"/><text x="1838" y="53" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" fill="#ffffff">&gt;_ Terminal</text>
+<rect x="0" y="58" width="1920" height="44" rx="0" fill="#0e1727" stroke="none" stroke-width="1"/>
+<path d="M0 101H1920" fill="none" stroke="#2a3a53" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="8" y="64" width="184" height="32" rx="7" fill="#162b4c" stroke="#2f6feb" stroke-width="1"/>
+<text x="20" y="85" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#2f6feb">⌂</text>
+<text x="42" y="85" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#e7eef8">Accueil agents</text>
+<text x="172" y="85" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa9bd">×</text>
+<rect x="199" y="64" width="172" height="32" rx="7" fill="#111a2a" stroke="#2a3a53" stroke-width="1"/>
+<text x="211" y="85" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#9aa9bd">▱</text>
+<text x="233" y="85" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Projets</text>
+<text x="351" y="85" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa9bd">×</text>
+<rect x="378" y="64" width="214" height="32" rx="7" fill="#111a2a" stroke="#2a3a53" stroke-width="1"/>
+<text x="390" y="85" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#9aa9bd">▧</text>
+<text x="412" y="85" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Nouvelle production</text>
+<text x="572" y="85" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa9bd">×</text>
+<rect x="0" y="102" width="76" height="978" rx="0" fill="#0e1727" stroke="none" stroke-width="1"/>
+<rect x="76" y="102" width="269" height="978" rx="0" fill="#111a2a" stroke="none" stroke-width="1"/>
+<rect x="14" y="116" width="48" height="46" rx="10" fill="#162b4c" stroke="#2f6feb" stroke-width="1"/>
+<g transform="translate(14 116)"><path d="M12 23 L24 13 L36 23 M16 21 V37 H32 V21 M21 37 V28 H27 V37" fill="none" stroke="#2f6feb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="14" y="176" width="48" height="46" rx="10" fill="none" stroke="none" stroke-width="1"/>
+<g transform="translate(14 176)"><path d="M12 19 H21 L24 22 H36 V36 H12 Z M12 23 H36" fill="none" stroke="#9aa9bd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="14" y="236" width="48" height="46" rx="10" fill="none" stroke="none" stroke-width="1"/>
+<g transform="translate(14 236)"><path d="M24 13 V31 M17 24 L24 31 L31 24 M14 35 V39 H34 V35" fill="none" stroke="#9aa9bd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="14" y="296" width="48" height="46" rx="10" fill="none" stroke="none" stroke-width="1"/>
+<g transform="translate(14 296)"><path d="M13 18 H35 V36 H13 Z M13 23 H35 M17 18 L21 23 M25 18 L29 23 M33 18 L35 20" fill="none" stroke="#9aa9bd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="14" y="356" width="48" height="46" rx="10" fill="none" stroke="none" stroke-width="1"/>
+<g transform="translate(14 356)"><path d="M24 14 A10 10 0 1 1 17 17 M14 16 V11 H19 M24 19 V25 L29 28" fill="none" stroke="#9aa9bd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="14" y="416" width="48" height="46" rx="10" fill="none" stroke="none" stroke-width="1"/>
+<g transform="translate(14 416)"><path d="M15 21 H33 V36 H15 Z M20 21 V17 H28 V21 M15 26 H33 M22 26 V29 H26 V26" fill="none" stroke="#9aa9bd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="14" y="495" width="48" height="46" rx="10" fill="none" stroke="none" stroke-width="1"/>
+<g transform="translate(14 495)"><path d="M24 14 A9 9 0 1 0 24.1 14 M24 20 A3 3 0 1 0 24.1 20 M24 11 V14 M24 34 V37 M11 24 H14 M34 24 H37 M15 15 L17 17 M31 31 L33 33 M33 15 L31 17 M17 31 L15 33" fill="none" stroke="#9aa9bd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="96" y="132" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#e7eef8">TRACK CONTENT</text>
+<text x="96" y="153" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="400" fill="#9aa9bd">Desktop · production locale</text>
+<path d="M94 169H327" fill="none" stroke="#2a3a53" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="96" y="198" font-family="Segoe UI, Arial, sans-serif" font-size="10" font-weight="600" fill="#9aa9bd">MODULES · /TOOLS</text>
+<rect x="92" y="211" width="235" height="34" rx="6" fill="#0b1322" stroke="#34455f" stroke-width="1"/>
+<text x="105" y="233" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="400" fill="#71829a">⌕  Rechercher un module ou une ressource…</text>
+<text x="96" y="266" font-family="Segoe UI, Arial, sans-serif" font-size="10" font-weight="400" fill="#9aa9bd">18 module(s) · 2 ressource(s)</text>
+<text x="99" y="298" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="298" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Paroles et transcription</text>
+<text x="99" y="333" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="333" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Capture vidéo source</text>
+<text x="99" y="368" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="368" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Nettoyage voix off</text>
+<text x="99" y="403" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="403" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Pipeline audio Audacity</text>
+<text x="99" y="438" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="438" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Transitions CapCut</text>
+<text x="99" y="473" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="473" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Convertir les légendes CapCut</text>
+<text x="99" y="508" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="508" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Assembler Vidéo A + Vidéo B</text>
+<text x="99" y="543" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="543" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Motion</text>
+<text x="99" y="578" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="578" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Texte dynamique</text>
+<text x="99" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Quiz vidéo</text>
+<text x="99" y="648" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="648" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Animation des captures CapCut</text>
+<text x="99" y="683" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="683" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Variations visuelles</text>
+<text x="99" y="718" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="718" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Compilation rapide</text>
+<text x="99" y="753" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="753" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">HyperFrames</text>
+<text x="99" y="788" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="788" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Vectoriser une illustration</text>
+<text x="99" y="823" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="823" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Scripts agents</text>
+<text x="99" y="858" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="858" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Dossiers et prompts</text>
+<text x="99" y="893" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600" fill="#71829a">ﬂ</text>
+<text x="126" y="893" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Classification des médias</text>
+<text x="96" y="936" font-family="Segoe UI, Arial, sans-serif" font-size="10" font-weight="600" fill="#9aa9bd">RESSOURCES STICKMAN</text>
+<text x="126" y="961" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="400" fill="#9aa9bd">Stickman · test mouvement</text>
+<text x="126" y="987" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="400" fill="#9aa9bd">Stickman · modèle de scène</text>
+<path d="M94 1020H327" fill="none" stroke="#2a3a53" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="96" y="1042" font-family="Segoe UI, Arial, sans-serif" font-size="9" font-weight="400" fill="#9aa9bd">Rust · egui · SQLite</text>
+<text x="96" y="1061" font-family="Segoe UI, Arial, sans-serif" font-size="9" font-weight="400" fill="#9aa9bd">Projet actif · La discipline bat la motivation</text>
+<rect x="345" y="102" width="1575" height="42" rx="0" fill="#0e1727" stroke="none" stroke-width="1"/>
+<rect x="357" y="107" width="98" height="31" rx="5" fill="none" stroke="none" stroke-width="1"/>
+<text x="367" y="127" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Infos projet</text>
+<rect x="461" y="107" width="92" height="31" rx="5" fill="none" stroke="none" stroke-width="1"/>
+<text x="471" y="127" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa9bd">Terminal</text>
+<rect x="559" y="107" width="100" height="31" rx="5" fill="#162b4c" stroke="#2f6feb" stroke-width="1"/>
+<text x="569" y="127" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#e7eef8">Navigateur</text>
+<rect x="1836" y="109" width="31" height="27" rx="4" fill="#142136" stroke="#34455f" stroke-width="1"/>
+<text x="1845" y="128" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="500" fill="#e7eef8">+</text>
+<rect x="1877" y="109" width="31" height="27" rx="4" fill="#142136" stroke="#34455f" stroke-width="1"/>
+<text x="1885" y="128" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="500" fill="#e7eef8">⛶</text>
+<rect x="345" y="144" width="1575" height="936" rx="0" fill="#0b1322" stroke="none" stroke-width="1"/>
+<text x="363" y="176" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#e7eef8">Navigateur intégré</text>
+<text x="363" y="198" font-family="Segoe UI, Arial, sans-serif" font-size="10" font-weight="400" fill="#9aa9bd">Ouvre un favori ou saisis une adresse HTTP/HTTPS. Tous les domaines sont accessibles.</text>
+<text x="363" y="230" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#e7eef8">Favoris</text>
+<rect x="417" y="211" width="100" height="30" rx="4" fill="#142136" stroke="#34455f" stroke-width="1"/>
+<text x="429" y="231" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#e7eef8">Meta AI  ▾</text>
+<rect x="525" y="211" width="34" height="34" rx="7" fill="#142136" stroke="#34455f" stroke-width="1"/><text x="538" y="233" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="500" fill="#e7eef8">☆</text>
+<rect x="567" y="211" width="76" height="34" rx="7" fill="#142136" stroke="#34455f" stroke-width="1"/><text x="580" y="233" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="500" fill="#e7eef8">Gérer</text>
+<rect x="649" y="211" width="68" height="34" rx="7" fill="#142136" stroke="#34455f" stroke-width="1"/><text x="662" y="233" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="500" fill="#e7eef8">Ouvrir</text>
+<rect x="733" y="211" width="34" height="30" rx="4" fill="#142136" stroke="#34455f" stroke-width="1"/>
+<text x="743" y="231" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#9aa9bd">◧</text>
+<rect x="775" y="211" width="34" height="30" rx="4" fill="#142136" stroke="#34455f" stroke-width="1"/>
+<text x="785" y="231" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#9aa9bd">▣</text>
+<rect x="817" y="211" width="34" height="30" rx="4" fill="#142136" stroke="#34455f" stroke-width="1"/>
+<text x="827" y="231" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#9aa9bd">↻</text>
+<rect x="363" y="253" width="1539" height="28" rx="3" fill="#030817" stroke="#34455f" stroke-width="1"/>
+<text x="371" y="272" font-family="Cascadia Mono, Consolas, monospace" font-size="12" font-weight="400" fill="#9aa9bd">https://exemple.com</text>
+<text x="363" y="301" font-family="Segoe UI, Arial, sans-serif" font-size="9" font-weight="400" fill="#9aa9bd">Navigation sur tous les domaines en HTTP ou HTTPS.</text>
+<rect x="346" y="322" width="1573" height="757" rx="0" fill="#142136" stroke="none" stroke-width="1"/>
+<text x="987.5" y="662" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#9aa9bd">Choisis un favori ou saisis une adresse Web.</text>
+</svg>

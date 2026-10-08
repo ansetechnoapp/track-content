@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "capturedAt": "2026-10-08",
+  "executable": "native/track-content-desktop/target/debug/track-content-desktop.exe",
+  "executableSha256": "655f8e8b3b69c98ba9acd06d5ddd0448d998897e5e377056b6164dc0c480eadd",
+  "buildFeature": "gui-diagnostics",
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "profiles": {
+    "empty": "C:/Users/kevin/AppData/Local/Temp/track-native-gui-test-4qLqvX",
+    "active": "C:/Users/kevin/AppData/Local/Temp/track-native-gui-test-RWy9ta"
+  },
+  "snapshots": [
+    {
+      "state": "empty",
+      "path": "module-reuse-current-v510-empty.png",
+      "sha256": "8ea198de301435188c80784a3457e1bfa17d87cc2b89b0834ca1e9c17ee3ad19",
+      "width": 1600,
+      "height": 1000,
+      "fixtureRevision": 1
+    },
+    {
+      "state": "active-linked-no-run-no-media",
+      "path": "module-reuse-current-v510-active.png",
+      "sha256": "9d710ada524ee01a6de881679a719fb0aa629b4242a2b6f4985715b83f2e6a40",
+      "width": 1600,
+      "height": 1000,
+      "projectId": "gui-fixture",
+      "draftId": "GUI-FIXTURE-DRAFT",
+      "projectTitle": "Diagnostic natif — fixture synthétique",
+      "projectRevision": 1,
+      "projectSource": "native"
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "runsCreated": 0,
+  "tasksCreated": 0,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "productionActionsRun": false,
+  "visualInspectionComplete": true,
+  "actionParityTested": false,
+  "releasePackageTested": false,
+  "humanApprovalTested": false,
+  "mockups": [
+    {
+      "state": "active",
+      "path": "../../v5.10-caption-conversion-console/native/caption-conversion-active.png",
+      "sha256": "ea0d6ed6f871e1c8f3bd25b441b249d82215d50e6cd310083892c34a1267f13a",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "projectless",
+      "path": "../../v5.10-caption-conversion-console/native/caption-conversion-needs-project.png",
+      "sha256": "1d676ca46cfe09729b314c6c8530c834cd982d26d12cd596a791c1240ad715fb",
+      "width": 1600,
+      "height": 1000
+    }
+  ]
+}

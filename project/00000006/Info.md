@@ -21,7 +21,7 @@
 - Format : 16:9 (1920 × 1080 à 30 i/s) confirmé par l’utilisateur le 2026-09-27 et vérifié comme canevas réel du brouillon ; aucun recadrage à prévoir
 - Durée cible : 19 min 16 s conservées telles quelles (couverture existante : 0,53 s → 1 155,93 s) ; aucune coupe, donc aucun segment de texte à retirer
 - Voix : selon l’instruction utilisateur du 2026-09-30, Edge TTS est le moteur à utiliser pour les auditions et la narration. Kokoro est réservé à une demande explicite de l’utilisateur ou à une autorisation explicite obtenue avant l’exécution. Les deux anciens aperçus Kokoro (`ff_siwis`, ouverture 8,141 s et chiffres 16,248 s) restent des résultats historiques. L’aperçu Edge Rémy est disponible dans `/tools`, avec 42 timecodes pour 44 mots : écoute uniquement, pas d’insertion. Vivienne et Henri restent à produire avec Edge TTS; aucune voix finale n’est validée.
-- Visuels : **plaques procédurales locales** (décision utilisateur du 2026-09-27 : Remotion / HyperFrames, sans génération d’images par l’agent). Composition Remotion des fonds encore à écrire (voir [plan.md](./plan.md)).
+- Visuels : **plaques procédurales locales** (décision utilisateur du 2026-09-27, sans génération d’images par l’agent). Le renderer réutilisable des cartes/overlays est maintenant HyperFrames (`video:overlay-render`). Les MOV/PNG déjà présents dans `production/overlay-media` et `production/overlay-preview` sont des rendus historiques antérieurs à cette conversion; ils n’ont pas été remplacés et conservent leur provenance réelle. Les nouveaux fonds procéduraux dédiés restent à décider (voir [plan.md](./plan.md)).
 - Éditeur final : CapCut
 - Destination / canal : À préciser
 

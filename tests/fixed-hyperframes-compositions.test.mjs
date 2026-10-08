@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 import test from "node:test";
+import { shouldCleanupHyperFramesRender } from "../tools/hyperframes-render-service.mjs";
 import { buildStickmanDemoAnimation } from "../app/domain/stickman-demo-hyperframes/animation.ts";
 import { STICKMAN_DEMO_SCENES } from "../app/domain/stickman-demo-hyperframes/data.ts";
 import { buildStickmanDemoHyperFramesComponent } from "../app/domain/stickman-demo-hyperframes/component.ts";
@@ -71,6 +72,35 @@ test("Stickman render timeout starts after the shared rendering lease is acquire
   assert.match(runner, /FFMPEG_TIMEOUT_MS = 30 \* 60 \* 1000/);
   assert.match(runner, /job\.status === "queued" && now >= queueDeadline/);
   assert.match(runner, /job\.status === "running" && renderDeadline && now >= renderDeadline/);
+  assert.match(runner, /shouldCleanupHyperFramesRender\(job\)/);
+});
+
+test("HyperFrames render failures retain diagnostics while cancellations and successes are cleaned", () => {
+  assert.equal(shouldCleanupHyperFramesRender({ status: "completed", error: "" }), true);
+  assert.equal(shouldCleanupHyperFramesRender({ status: "failed", error: "Le rendu WebM a été annulé; les fichiers partiels vont être nettoyés." }), true);
+  assert.equal(shouldCleanupHyperFramesRender({ status: "failed", error: "pnpm a quitté avec le code 1 pendant l’encodage." }), false);
+  assert.equal(shouldCleanupHyperFramesRender({ status: "running", error: "" }), false);
+});
+
+test("Desktop video renderers use HyperFrames and retain failed-job diagnostics", async () => {
+  const runnerPaths = [
+    "render-codex-training.mjs",
+    "render-overlay-illustrations.mjs",
+    "render-mocap-stickman.mjs",
+    "render-stickman-demo.mjs",
+    "render-vectorization-test.mjs",
+    "vectorize-render-job.mjs",
+    "motion-sequence-desktop-runner.mjs",
+  ];
+  const runners = await Promise.all(runnerPaths.map((file) => readFile(new URL(`../tools/${file}`, import.meta.url), "utf8")));
+  for (const runner of runners) {
+    assert.match(runner, /HyperFrames|hyperframes-render-service/);
+    assert.match(runner, /shouldCleanupHyperFramesRender/);
+    assert.doesNotMatch(runner, /\bRemotion\b|from ["']remotion/u);
+  }
+  const registry = await readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8");
+  assert.match(registry, /id: "video\.codex-training-render"[\s\S]*?entrypoint: "tools\/render-codex-training\.mjs"/);
+  assert.match(registry, /id: "video\.overlay-render"[\s\S]*?entrypoint: "tools\/render-overlay-illustrations\.mjs --project/);
 });
 
 test("the converted compositions no longer ship Remotion source or package dependencies", async () => {

@@ -42,9 +42,11 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 
 ### Densité d’images
 
-- Pour chaque clip vidéo de 8 secondes, préparer exactement 12 prompts image distincts, un par image de repère du clip.
-- Ranger chaque clip/scène dans son propre fichier avec ses 12 prompts image et son prompt vidéo de 8 secondes. Pour N clips, prévoir N fichiers, 12 × N prompts image et N prompts vidéo. Exemple : 9 clips = 9 fichiers, 108 prompts image et 9 prompts vidéo.
-- Cette convention remplace les anciennes règles « 9 images pour 5 secondes » et « 120 images par minute ». Calculer le besoin à partir du nombre de clips planifiés de 8 secondes; la durée totale reste une décision de montage.
+- Portée : la densité chiffrée ci-dessous s’applique à un clip préparé pour un service image-vers-vidéo, c’est-à-dire documenté par des images de repère ordonnées remises à un générateur (Flow, Meta AI ou tout fournisseur équivalent). Le déclencheur est la méthode, pas le nom du service.
+- Hors portée : animation HyperFrames faite d’illustrations fixes, fonds et cartes de données rendus par le code, titres, formes et transitions natifs CapCut. Le nombre d’images y suit le rythme narratif du montage, jamais une cadence fixe.
+- Pour chaque clip image-vers-vidéo de 8 secondes, préparer exactement 12 prompts image distincts, un par image de repère du clip.
+- Structure du dossier, valable dès qu’un clip est storyboardé, avec ou sans générateur : ranger chaque clip/scène dans son propre fichier avec ses images de repère et son prompt vidéo de 8 secondes; ne pas présenter les images d’un clip comme plusieurs clips. Pour N clips image-vers-vidéo, prévoir N fichiers, 12 × N prompts image et N prompts vidéo. Exemple : 9 clips = 9 fichiers, 108 prompts image et 9 prompts vidéo.
+- Cette convention remplace les anciennes règles « 9 images pour 5 secondes » et « 120 images par minute ». Calculer le besoin à partir du nombre de clips image-vers-vidéo planifiés de 8 secondes; la durée totale reste une décision de montage.
 
 ### Workflow recommandé
 
@@ -69,7 +71,7 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 Un agent ne s’engage sur un média que par un chemin qu’il peut lancer lui-même, sans navigateur ([Automatisation](./02-budget-automatisation.md)). État vérifié de ce dépôt :
 
 - Médias existants : uniquement les parcours Sites exposés aux agents, `media.search` et `media.download` de Pexels et Pixabay (la section « Éditeur et ressources » de ce document, `memory/agents/07-logiciel-de-bureau.md`).
-- Image fixe, mouvement et rendu : composition HyperFrames ou Remotion, encodage FFmpeg à partir d’assets déjà sur disque, titres, formes, schémas et transitions natifs CapCut, extraction d’images sur un brouillon lié.
+- Image fixe, mouvement et rendu : composition HyperFrames, encodage FFmpeg à partir d’assets déjà sur disque, titres, formes, schémas et transitions natifs CapCut, extraction d’images sur un brouillon lié.
 - Voix : les scripts du registre (la section « Voix de synthèse » de ce document).
 - **Générer une image ou un clip image-vers-vidéo n’est pas un chemin agent** : aucun script de `tools/agent-script-registry.mjs` et aucun parcours Sites ne le font. Les services de ce type (Pika, Firefly, Runway, Luma, Flow, Meta AI) ne sont pas des surfaces que l’agent peut consulter ou piloter ; y passer violerait l’interdiction du navigateur décrite dans [Budget, espace de travail et automatisation](./02-budget-automatisation.md).
 

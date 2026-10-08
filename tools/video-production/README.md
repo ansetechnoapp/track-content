@@ -19,26 +19,29 @@ Après validation du précontrôle, l’application écrit une nouvelle piste au
 ## Parcours rapide
 
 1. Lire `AGENTS.md`, `memory/agents/INDEX.md` et la page thématique applicable, puis `project/AGENTS.md`, `project/Index.md`, `memory/index.md` et la mémoire vidéo correspondante.
-2. Préparer les MP4 dans le dossier du projet, par exemple `project/00000008/production/capcut-media/`. Le manifesteur trie les noms naturellement (`scene-2.mp4` avant `scene-10.mp4`). Garder les clips verticaux 1080 × 1920, 30 i/s.
+2. Préparer les MP4 dans le dossier du projet, par exemple `project/00000008/production/capcut-media/`. Le manifesteur trie les noms naturellement (`scene-2.mp4` avant `scene-10.mp4`). Utiliser 1080 × 1920 pour 9:16 ou 1920 × 1080 pour 16:9, à 30 i/s.
 3. Générer le manifeste depuis l’identité déjà vérifiée dans `Info.md` :
 
    ```powershell
-   pnpm run video:capcut-manifest -- --project 00000008 --media-dir production/capcut-media --track-name "Track Content · Sujet · Montage"
+   pnpm run agent:scripts -- approve-run video.capcut-manifest --project-id projet-<id> --approval-text "Autorisation explicite de préparer le manifeste du projet." --input projectId=projet-<id> --input localProjectId=00000008 --input mediaDirectory=production/capcut-media --input format=16:9 --input trackName="Track Content · Sujet · Montage"
    ```
 
    `--project` est l’identifiant local du dossier. Le dossier média est relatif à ce projet. Le script mesure chaque flux vidéo avec `ffprobe` et crée `project/00000008/production/capcut-manifest.json`. Pour raccourcir volontairement un clip, diminue `durationSeconds` en conservant `sourceDurationSeconds`; le segment sera coupé à cette durée depuis son début. Ajoute `--dry-run` pour prévisualiser les valeurs sans écrire. Si le manifeste existe déjà, l’outil s’arrête; après contrôle, `--replace` permet explicitement de le régénérer.
 
-4. Fermer CapCut puis lancer l’assemblage protégé :
+4. Fermer CapCut puis lancer l’assemblage protégé pour le même `projectId` :
 
    ```powershell
-   pnpm run capcut:production-export -- --project-id 00000008 --input manifestPath=project/00000008/production/capcut-manifest.json
+   pnpm run agent:scripts -- approve-run capcut.production-export --project-id projet-<id> --approval-text "Autorisation explicite d’ajouter cette production au brouillon CapCut lié." --input projectId=projet-<id> --input manifestPath=project/00000008/production/capcut-manifest.json
    ```
 
 5. Lire le rapport JSON de sortie, puis ouvrir le brouillon CapCut du projet et relire la nouvelle piste avant l’export final natif.
 
+Pour une vidéo qui n’est pas encore dans le brouillon CapCut, `video.reference-contact-sheet` produit une planche de 12 captures à cinq secondes d’intervalle depuis un MP4 du dossier canonique. Sans chemin source explicite, l’unique MP4 à la racine sert de référence; la source n’est jamais modifiée, l’action réserve `heavy-render`, et le JPEG est écrit dans `production/` après approbation.
+
 ## Contrôles pris en charge
 
 - Titre exact, `projectId` et `draftId` tirés de `Info.md` et comparés au brouillon CapCut sélectionné.
+- Format 9:16 ou 16:9; le canevas ne peut changer automatiquement que si aucune piste ne contient de segment et qu’aucun matériel média n’est présent.
 - De 1 à 100 MP4, ordre de scène et durées variables; le total doit correspondre au manifeste.
 - Résolution, cadence, durée et présence audio vérifiées sur les fichiers réels avec `ffprobe`.
 - CapCut fermé, schéma 360000 pris en charge, canevas vertical 9:16 correspondant, piste au nom unique.
@@ -348,7 +351,7 @@ Leçons de la première production (à réutiliser) :
 - Le rendu overlay HyperFrames doit conserver l’alpha ProRes 4444; vérifier le pix_fmt réel avec ffprobe (`yuva*` attendu).
 - Un MOV alpha est validé en extrayant son canal alpha (`ffmpeg -vf alphaextract`) : le contenu doit y apparaître, sinon l'incrustation serait invisible ou inversée.
 - Composer l'aperçu par segments fenêtres puis concat par le FILTRE `concat` (pas le demuxer) : les étiquettes de flux doivent être `[i:v][i:a]` avec l'index réel d'entrée, sinon le filtre échoue silencieusement sur certains builds.
-- ffmpeg-static Windows peut n'avoir ni `libx264` ni encoder de JPEG : utiliser `libopenh264` et le PNG. Depuis le 2026-09-27, `--preview` n'échoue plus jamais le rendu : si l'aperçu MP4 échoue (ex. `libx264` absent), le script `video:overlay-render` bascule sur une image PNG composée (décodage ProRes → PNG, sans `libx264`), et si celle-ci échoue aussi, il consigne un avertissement dans le rapport et continue — un `.mov` valide, le `overlay-render-report.json` et le `capcut-overlay-manifest.json` sont toujours écrits.
+- `video:overlay-render` utilise d’abord le chemin FFmpeg fourni par Desktop (`TRACK_CONTENT_DESKTOP_FFMPEG_PATH`), puis `FFMPEG_BIN`, le binaire local `ffmpeg-static` et enfin FFmpeg dans le `PATH`. Pour les aperçus, il interroge les encodeurs disponibles et choisit `libx264`, `libopenh264`, `h264_mf` ou `mpeg4` avec les options adaptées. Si aucun MP4 ne peut être encodé, il produit une image PNG de repli; si cela échoue aussi, il consigne l’avertissement dans le rapport et continue — les MOV ProRes, le `overlay-render-report.json` et le `capcut-overlay-manifest.json` restent écrits.
 
 ## Rendre les outils plus rapides pour les prochains agents
 
@@ -364,13 +367,15 @@ Leçons de la première production (à réutiliser) :
 
 ## HyperFrames dans Track Content Desktop
 
-Le module Desktop expose les commandes allowlistées `hyperframes.preflight` et `hyperframes.render`, avec les entrées fermées `projectId` et `quality` (`preview` ou `final`). Le rendu exige l’approbation dans la GUI, un bail partagé `heavy-render`, la composition locale et les dépendances embarquées. Le runner ne lance jamais `pnpm dlx`, ne télécharge pas Chrome et ne contacte aucun service cloud.
+Le module Desktop expose les commandes allowlistées `hyperframes.preflight` et `hyperframes.render`, avec les entrées fermées `projectId` et `quality` (`preview` ou `final`). Le rendu exige une approbation à usage unique, un bail partagé `heavy-render`, la composition locale et les dépendances embarquées. Il peut être approuvé dans la GUI, ou depuis la conversation avec `pnpm run agent:scripts -- approve-run hyperframes.render --project-id <projectId> --approval-text <autorisation> --input projectId=<projectId> --input quality=preview`; remplace `preview` par `final` si cette qualité est demandée. Cette seconde voie est explicitement autorisée dans l’entrée de registre et inscrit le texte d’approbation avec l’empreinte des paramètres. Le runner ne lance jamais `pnpm dlx`, ne télécharge pas Chrome et ne contacte aucun service cloud.
 
 Les résultats du module utilisent les actions partagées Desktop : lecteur MP4/WebM intégré, lecture/copie des rapports limitée à 4 Mio avec SHA-256 et export par blocs sans écrasement, exécutés en arrière-plan. L’historique du module affiche toutes les opérations du projet actif; une durée sans horodatage mesuré reste inconnue.
 
 La GUI peut copier une requête agent v1 prête à planifier. Les contrats sont [`hyperframes-request.v1.schema.json`](../../native/track-content-desktop/schemas/hyperframes-request.v1.schema.json) et [`hyperframes-response.v1.schema.json`](../../native/track-content-desktop/schemas/hyperframes-response.v1.schema.json); ils conservent la version, le `projectId` et la qualité choisie.
 
 La composition de référence livrée se trouve dans `native/track-content-desktop/resources/hyperframes-lab/`. Son manifeste de distribution requis est [`native/track-content-desktop/resources/runtime-requirements.json`](../../native/track-content-desktop/resources/runtime-requirements.json). L’installateur doit fournir HyperFrames `0.8.41`, Chrome Headless Shell et FFmpeg aux chemins indiqués par ce manifeste; en leur absence, le précontrôle renvoie les blocages sans commencer le rendu.
+
+Le runner n’active le MP4 direct que si un encodeur matériel H.264 passe un encodage réel et si FFmpeg fournit aussi `libx264`, utilisé par l’assemblage MP4 de HyperFrames `0.8.41`. Une build FFmpeg LGPL peut fournir QSV/NVENC/AMF sans `libx264`; dans ce cas, le rendu doit rester en WebM puis être transcodé en MP4 par le runner avec un encodeur H.264 logiciel disponible. Un test matériel réussi seul ne prouve donc pas que l’assemblage MP4 complet fonctionnera.
 
 Pour examiner les entrées déclarées ou préparer un contrôle depuis le gestionnaire d’agents :
 
@@ -380,7 +385,7 @@ pnpm run hyperframes:desktop -- show hyperframes.preflight
 pnpm run hyperframes:desktop -- plan hyperframes.preflight --project-id $projectId --input projectId=$projectId --input quality=preview
 ```
 
-Un plan CLI n’autorise pas le rendu. La GUI native conserve la décision humaine avant `hyperframes.render`; les reçus MP4, WebM et JSON sont vérifiés puis enregistrés dans Opérations et résultats.
+Un plan CLI n’autorise pas le rendu. Une approbation explicite de l’utilisateur est transmise soit par la GUI native, soit par `approve-run` après accord dans la conversation; dans les deux cas, le reçu est lié au projet et aux paramètres. Les reçus MP4, WebM et JSON sont vérifiés puis enregistrés dans Opérations et résultats.
 
 ## Paroles et transcription dans Track Content Desktop
 
@@ -416,6 +421,15 @@ pnpm run vectorize:desktop -- show vectorize.export
 
 Le workspace **Motion HyperFrames** de `/tools` utilise maintenant HyperFrames pour ses 121 templates classiques et 2 recettes spécialisées (chaîne multi-outils et audio/cartes animées). Le catalogue, les filtres, les cartes, les paramètres du storyboard et les formats restent partagés. Les brouillons déjà enregistrés dans l’ancien champ `templateVideo` sont lus comme solution de migration; les nouvelles modifications sont enregistrées dans `hyperframesTemplateVideo`. Accès direct : `/tools?tool=motion-hyperframes`.
 
-Les compositions sont générées en TypeScript avec des modules séparés pour les props, le timing déterministe, le markup HTML, les styles Tailwind/CSS et l’animation GSAP. `pnpm run hyperframes:motion-css` compile le CSS partagé. Les templates Motion, Texte dynamique, Quiz vidéo, séquences Motion, Vectorization Test, Vectorize, Mocap Stickman, Formation Codex, overlays et Stickman Demo sont convertis en compositions HyperFrames; les sources, points d’entrée et dépendances Remotion correspondants sont supprimés. Les rendus Motion terminés sont enregistrés dans les résultats du projet. Le service de rendu vérifie que le navigateur headless peut ouvrir une page avant de le sélectionner, car la présence de `icudtl.dat` ne suffit pas à garantir le lancement de certains caches Chrome.
+Les compositions sont générées en TypeScript avec des modules séparés pour les props, le timing déterministe, le markup HTML, les styles Tailwind/CSS et l’animation GSAP. `pnpm run hyperframes:motion-css` compile le CSS partagé. Les templates Motion, Texte dynamique, Quiz vidéo, séquences Motion, Vectorization Test, Vectorize, Mocap Stickman, Formation Codex, overlays et Stickman Demo disposent de compositions HyperFrames. Lors de l’audit du 7 octobre, les sources Remotion converties et leurs runners/bootstrap ont été retirés. `package.json` et `pnpm-lock.yaml` ne déclarent plus Remotion. Après le retrait des snapshots du virtual store par pnpm, les 16 répertoires physiques orphelins sous `node_modules/@remotion` ont été supprimés avec l’autorisation explicite de l’utilisateur; `node_modules/remotion`, `node_modules/@remotion` et les snapshots Remotion sont maintenant absents. Les rendus Motion terminés sont enregistrés dans les résultats du projet. Le service de rendu vérifie que le navigateur headless peut ouvrir une page avant de le sélectionner, car la présence de `icudtl.dat` ne suffit pas à garantir le lancement de certains caches Chrome.
 
-La migration a été auditée sur les rendus complets des compositions fixes, les quatre overlays ProRes alpha, le typecheck, la génération Tailwind, le lint HyperFrames et les tests de contrat ciblés. La comparaison overlay Remotion/HyperFrames sur une scène donne un SSIM global de 0,979902; toutes les scènes ont ensuite passé les contrôles de codec alpha, résolution et durée. Les rendus de validation sont conservés sous `work/`; ils ne remplacent aucun livrable de production. La comparaison des templates Motion reste une recette synthétique sans média : le rendu HyperFrames présente de légères différences de rastérisation et les autres recettes avec médias réels restent à comparer.
+Les comparaisons visuelles disponibles sont : Motion synthétique (SSIM 0,980914), Motion Sequences sans média (0,981296 sur 9 captures reconstruites depuis le calendrier Remotion historique), scène house-5s-pro sur fixture (0,976106 sur 10 captures, minimum 0,968978), Overlay (0,979902), Mocap Stickman (0,935065), Dynamic Text `clean-captions` (0,976118 sur 181 images; les six autres templates ont 7 captures chacun, moyennes de 0,946019 à 0,969591), Vectorization Test (0,988803 sur 150 images), Vectorize (0,938028 sur 9 captures), Codex Training (0,933916 sur 8 captures), Stickman Demo (0,916369 sur 8 captures) et les 9 variantes Quiz (90 captures, moyennes de 0,905703 à 0,910814; les contrôles HyperFrames sont sans erreur). Le seuil est la moyenne de 0,90 par composition; des captures Quiz prises pendant la révélation sont individuellement sous ce seuil. La comparaison house-5s-pro reprend la formule de l’ancien composant avec une vidéo de fixture, pas le média du brouillon réel. Les recettes Motion avec médias réels restent à comparer. Les exports complets de validation Codex Training et Stickman Demo sont maintenant réussis : chacun compte 1 800 images, dure 60 s en 1080×1920 à 30 i/s, et leur MP4 HyperFrames est conservé sous `work/`. Les captures de contrôle aux secondes 5, 30 et 55 ont été inspectées. L’ancienne limite FFmpeg d’HyperFrames (600 000 ms) interrompait l’encodage après une capture complète; `tools/hyperframes-render-service.mjs` porte maintenant le délai à 30 minutes et active l’encodage par lots. Le parseur de progression accepte les retours chariot. Après validation, le bundle Remotion compilé du Codex a été supprimé; les anciens rendus de production et leurs manifestes restent historiques et ne sont pas remplacés. Les validations n’ont pas exécuté de tests applicatifs.
+
+Les validations complètes peuvent être lancées depuis Track Content Desktop ou par `approve-run` pour les deux actions autorisées dans le registre. `approve-run` exige un `--project-id` explicite et le texte d’autorisation de l’utilisateur; le reçu est lié au script, au projet et à l’empreinte des paramètres. Le runner permet aux rendus `heavy-render` d’attendre jusqu’à deux heures pour le budget partagé. Exemple avec un délai CLI de quatre heures, couvrant l’attente et le rendu :
+
+```powershell
+pnpm run agent:scripts -- approve-run video.codex-training-validation-render --project-id cli-local --approval-text "J’autorise le rendu de validation Codex dans work/codex-training-hyperframes-validation avant suppression des éléments Remotion correspondants." --wait-timeout-ms 14400000
+pnpm run agent:scripts -- approve-run video.stickman-demo-validation-render --project-id cli-local --approval-text "J’autorise le rendu de validation Stickman dans work/stickman-demo-hyperframes-validation avant suppression des éléments Remotion correspondants." --wait-timeout-ms 14400000
+```
+
+Ces actions utilisent des dossiers fixes sous `work/`, le verrou `heavy-render` et l’annulation Desktop. Un rendu peut durer jusqu’à 90 minutes; le runner peut attendre jusqu’à deux heures pour obtenir les ressources, et l’exemple CLI laisse quatre heures pour couvrir la file et le rendu. Elles ne remplacent aucun livrable dans `project/00000004/production/` ou `public/demos/` et ne touchent à aucun brouillon CapCut. HyperFrames garde temporairement son artefact de service sous `public/demos/hyperframes-renders/`, que le runner supprime après un rendu réussi; les MP4, WebM et manifestes finaux de validation restent sous `work/`. Le job Codex `1309e305-ff22-48df-8869-b428bf7585cb` correspond à une ancienne tentative interrompue par le redémarrage du service; il ne représente pas l’export complet réussi documenté ci-dessus.

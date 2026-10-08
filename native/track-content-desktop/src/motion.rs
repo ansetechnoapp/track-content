@@ -282,7 +282,7 @@ pub fn read_sequence_render_request(
     }
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
-        .ok_or_else(|| "LOCALAPPDATA est absent; la demande Motion WebM est refusée.".to_owned())?;
+        .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); la demande Motion WebM est refusée.".to_owned())?;
     let request_root = local_app_data
         .join("TrackContent")
         .join("Desktop")
@@ -402,7 +402,7 @@ pub fn save_outputs(request: &MotionExportRequest) -> Result<SavedOutputs, Strin
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; impossible d’enregistrer les résultats Motion.".to_owned()
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); impossible d’enregistrer les résultats Motion.".to_owned()
         })?;
     let project_hash = format!("{:x}", sha2::Sha256::digest(request.project_id.as_bytes()));
     let operation_id = format!("motion-export-{}", uuid::Uuid::new_v4().simple());
@@ -700,7 +700,7 @@ fn validate_webm_file(
 
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
-        .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
+        .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned())?;
     let desktop_root = local_app_data.join("TrackContent").join("Desktop");
     let canonical_desktop = desktop_root
         .canonicalize()
@@ -864,7 +864,7 @@ pub fn validate_sequence_preflight(
     }
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
-        .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
+        .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned())?;
     let project_hash = format!("{:x}", sha2::Sha256::digest(request.project_id.as_bytes()));
     let expected_directory = local_app_data
         .join("TrackContent")
@@ -967,7 +967,7 @@ fn unix_time_ms() -> i64 {
 fn verify_snapshot_assets(snapshot: &MotionSnapshot) -> Result<(), String> {
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
-        .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
+        .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned())?;
     let desktop_root = local_app_data
         .join("TrackContent")
         .join("Desktop")

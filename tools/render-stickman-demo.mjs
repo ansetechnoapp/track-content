@@ -12,8 +12,9 @@ import { resourceLeaseEnvironment, withResourceLease } from "./resource-schedule
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const DEMO_DIRECTORY = path.join(PROJECT_ROOT, "public", "demos");
 const WORK_DIRECTORY = path.join(PROJECT_ROOT, "work", "stickman-demo");
-const RESOURCE_REQUEST = Object.freeze({ profile: "render", memoryMiB: 4096, cpuThreads: 2, locks: ["heavy-render"] });
+const RESOURCE_REQUEST = Object.freeze({ profile: "render", memoryMiB: 2304, cpuThreads: 3, locks: ["heavy-render"] });
 const FFMPEG_TIMEOUT_MS = 30 * 60 * 1000;
+const HYPERFRAMES_RENDER_TIMEOUT_MS = 70 * 60 * 1000;
 const args = process.argv.slice(2);
 
 function argValue(name) {
@@ -63,7 +64,9 @@ async function render() {
   const validationRun = Boolean(argValue("--output-dir"));
   const outputPath = path.join(outputDirectory, "stickman-productivite-60s-v2.mp4");
   const manifestPath = path.join(outputDirectory, "stickman-productivite-60s-v2.json");
-  const webmPath = path.join(WORK_DIRECTORY, "stickman-productivite-60s-hyperframes.webm");
+  const webmPath = validationRun
+    ? path.join(outputDirectory, "stickman-productivite-60s-hyperframes.webm")
+    : path.join(WORK_DIRECTORY, "stickman-productivite-60s-hyperframes.webm");
   await Promise.all([mkdir(outputDirectory, { recursive: true }), mkdir(WORK_DIRECTORY, { recursive: true })]);
 
   const { resolveRuntime } = await import("./hyperframes-native-runner.mjs");
@@ -72,7 +75,7 @@ async function render() {
   await Promise.all([stat(runtime.ffmpeg), stat(runtime.browser), stat(ffprobe)]);
 
   const compositionHtml = buildStickmanDemoHyperFramesComponent({ stylesheetHref: "vendor/tailwind.css", gsapHref: "vendor/gsap.min.js" });
-  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
+  const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender, shouldCleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
   const ownerId = "stickman-demo-hyperframes";
   const queued = await createHyperFramesCompositionRender({
     projectId: ownerId,
@@ -99,10 +102,10 @@ async function render() {
     while (job.status === "queued" || job.status === "running") {
       const now = Date.now();
       if (job.status === "queued" && now >= queueDeadline) throw new Error("Le rendu HyperFrames Stickman a attendu plus de 35 minutes le bail de ressources partagé.");
-      if (job.status === "running" && renderDeadline && now >= renderDeadline) throw new Error("Le rendu HyperFrames Stickman a dépassé le délai de 45 minutes après son démarrage.");
+      if (job.status === "running" && renderDeadline && now >= renderDeadline) throw new Error(`Le rendu HyperFrames Stickman a dépassé le délai de ${HYPERFRAMES_RENDER_TIMEOUT_MS / 60_000} minutes après son démarrage.`);
       if (job.status === "running" && renderStarted === null) {
         renderStarted = now;
-        renderDeadline = now + 45 * 60 * 1000;
+        renderDeadline = now + HYPERFRAMES_RENDER_TIMEOUT_MS;
       }
       await new Promise((resolve) => setTimeout(resolve, 400));
       job = await getHyperFramesRender(queued.jobId, ownerId);
@@ -145,7 +148,9 @@ async function render() {
     await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
     process.stdout.write(`${JSON.stringify({ outputPath, manifestPath, ...info, sizeBytes: outputStats.size, validationRun }, null, 2)}\n`);
   } finally {
-    if (job.status !== "queued" && job.status !== "running") await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
+    // Keep failed jobs in work/ so the CLI error, phase and trace survive for diagnosis.
+    // Successful validation outputs are disposable and can still be cleaned immediately.
+    if (shouldCleanupHyperFramesRender(job)) await cleanupHyperFramesRender(queued.jobId, ownerId).catch(() => undefined);
   }
 }
 

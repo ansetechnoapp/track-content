@@ -60,7 +60,7 @@ impl TrackContentApp {
         let mut play_requested = false;
         let mut stop_requested = false;
         let mut close_requested = false;
-        ui.group(|ui| {
+        crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Comparer les sorties audio du run").strong());
             ui.small("Choisis de deux à quatre fichiers audio déjà produits par ce run. Desktop vérifie leurs empreintes et prépare une lecture commune; aucun nouveau traitement n’est lancé.");
             if candidates.is_empty() {

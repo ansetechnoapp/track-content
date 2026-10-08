@@ -675,7 +675,7 @@ pub fn save_outputs(request: &ExportRequest) -> Result<SavedOutputs, String> {
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être enregistrés."
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les résultats Desktop ne peuvent pas être enregistrés."
                 .to_owned()
         })?;
     let desktop_root = local_app_data.join("TrackContent").join("Desktop");
@@ -755,7 +755,7 @@ pub fn save_automation_recipe(request: &ExportRequest) -> Result<SavedOutputs, S
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
         .ok_or_else(|| {
-            "LOCALAPPDATA est absent; les résultats Desktop ne peuvent pas être enregistrés."
+            "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); les résultats Desktop ne peuvent pas être enregistrés."
                 .to_owned()
         })?;
     let desktop_root = local_app_data.join("TrackContent").join("Desktop");
@@ -766,8 +766,9 @@ pub fn save_automation_recipe(request: &ExportRequest) -> Result<SavedOutputs, S
         .join("motion-templates")
         .join(&project_hash[..24])
         .join(&operation_id);
-    std::fs::create_dir_all(&result_dir)
-        .map_err(|error| format!("Impossible de préparer la recette Motion HyperFrames : {error}"))?;
+    std::fs::create_dir_all(&result_dir).map_err(|error| {
+        format!("Impossible de préparer la recette Motion HyperFrames : {error}")
+    })?;
     let recipe = request.draft.automation_recipe()?;
     let bytes = serde_json::to_vec_pretty(&recipe)
         .map_err(|error| format!("Recette Motion invalide : {error}"))?;
@@ -958,7 +959,7 @@ pub fn save_render_receipt(
         .ok_or_else(|| "Taille du MP4 Motion absente ou nulle.".to_owned())?;
     let local_app_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
-        .ok_or_else(|| "LOCALAPPDATA est absent.".to_owned())?;
+        .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR).".to_owned())?;
     let desktop_root = local_app_data
         .join("TrackContent")
         .join("Desktop")
