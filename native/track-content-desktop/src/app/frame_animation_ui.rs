@@ -239,11 +239,35 @@ impl TrackContentApp {
         ui.label("Inspecter la timeline, extraire les captures, choisir un template, rendre le MP4 et l’ajouter sur une nouvelle piste du brouillon lié.");
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Projet actif verrouillé").strong());
-            ui.label(format!("projectId : {}", if self.shell.project_id.is_empty() { "aucun" } else { &self.shell.project_id }));
-            ui.label(format!("draftId : {}", if self.shell.draft_id.is_empty() { "aucune liaison" } else { &self.shell.draft_id }));
-            if let Some(project) = &active { ui.small(format!("Titre Studio : {} · titre CapCut : {}", project.title, project.capcut_title.as_deref().unwrap_or("non lié"))); }
-            if !link_ready { ui.colored_label(crate::ui_theme::warning(ui), "Choisis un projet lié à un seul draftId dont le titre Studio correspond exactement au titre CapCut."); }
-            if ui.button("Changer le projet actif…").clicked() { self.shell.screen = Screen::Projects; }
+            ui.label(format!(
+                "projectId : {}",
+                if self.shell.project_id.is_empty() {
+                    "aucun"
+                } else {
+                    &self.shell.project_id
+                }
+            ));
+            ui.label(format!(
+                "draftId : {}",
+                if self.shell.draft_id.is_empty() {
+                    "aucune liaison"
+                } else {
+                    &self.shell.draft_id
+                }
+            ));
+            if let Some(project) = &active {
+                ui.small(format!(
+                    "Titre Studio : {} · titre CapCut : {}",
+                    project.title,
+                    project.capcut_title.as_deref().unwrap_or("non lié")
+                ));
+            }
+            if !link_ready {
+                ui.colored_label(crate::ui_theme::warning(ui), "Choisis un projet lié à un seul draftId dont le titre Studio correspond exactement au titre CapCut.");
+            }
+            if ui.button("Changer le projet actif…").clicked() {
+                self.shell.screen = Screen::Projects;
+            }
         });
         if !link_ready {
             self.render_module_action_shortcuts(ui, "frame-animation");
@@ -347,45 +371,113 @@ impl TrackContentApp {
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Vidéos visibles dans le brouillon").strong());
             ui.small("Inspecte le brouillon puis coche explicitement les médias. Aucune sélection n’est déduite automatiquement.");
-            let media = self.frame_animation.report.as_ref().and_then(|report| report.get("media")).and_then(Value::as_array).cloned().unwrap_or_default();
+            let media = self
+                .frame_animation
+                .report
+                .as_ref()
+                .and_then(|report| report.get("media"))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             if media.is_empty() {
                 ui.label("Aucun rapport chargé.");
                 if ui.button("Inspecter le brouillon CapCut").clicked() {
-                    self.shell.module_action_id = "capcut.frame-animation-inspect".to_owned(); self.scripts.selected_id = self.shell.module_action_id.clone();
+                    self.shell.module_action_id = "capcut.frame-animation-inspect".to_owned();
+                    self.scripts.selected_id = self.shell.module_action_id.clone();
                 }
             } else {
-                egui::ScrollArea::vertical().max_height(230.0).show(ui, |ui| {
-                    for item in &media {
-                        let Some(media_id) = item.get("mediaId").and_then(Value::as_str) else { continue };
-                        let blockers = item.get("blockers").and_then(Value::as_array).cloned().unwrap_or_default();
-                        let blocked = !blockers.is_empty() || item.get("available").and_then(Value::as_bool) != Some(true);
-                        let mut selected = self.frame_animation.selected_ids.contains(media_id);
-                        let label = format!("{} · {} portion(s) · {}", item.get("name").and_then(Value::as_str).unwrap_or("Vidéo sans nom"),
-                            item.get("occurrenceCount").and_then(Value::as_u64).unwrap_or(0),
-                            item.get("duration").and_then(Value::as_f64).map(|seconds| format!("{seconds:.1} s")).unwrap_or_else(|| "durée inconnue".to_owned()));
-                        if ui.add_enabled(!blocked, egui::Checkbox::new(&mut selected, label)).changed() {
-                            if selected {
-                                if self.frame_animation.mode == "single" { self.frame_animation.selected_ids.clear(); }
-                                self.frame_animation.selected_ids.insert(media_id.to_owned());
-                            } else { self.frame_animation.selected_ids.remove(media_id); }
-                            invalidate_jobs = true;
+                egui::ScrollArea::vertical()
+                    .max_height(230.0)
+                    .show(ui, |ui| {
+                        for item in &media {
+                            let Some(media_id) = item.get("mediaId").and_then(Value::as_str) else {
+                                continue;
+                            };
+                            let blockers = item
+                                .get("blockers")
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default();
+                            let blocked = !blockers.is_empty()
+                                || item.get("available").and_then(Value::as_bool) != Some(true);
+                            let mut selected = self.frame_animation.selected_ids.contains(media_id);
+                            let label = format!(
+                                "{} · {} portion(s) · {}",
+                                item.get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("Vidéo sans nom"),
+                                item.get("occurrenceCount")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0),
+                                item.get("duration")
+                                    .and_then(Value::as_f64)
+                                    .map(|seconds| format!("{seconds:.1} s"))
+                                    .unwrap_or_else(|| "durée inconnue".to_owned())
+                            );
+                            if ui
+                                .add_enabled(!blocked, egui::Checkbox::new(&mut selected, label))
+                                .changed()
+                            {
+                                if selected {
+                                    if self.frame_animation.mode == "single" {
+                                        self.frame_animation.selected_ids.clear();
+                                    }
+                                    self.frame_animation
+                                        .selected_ids
+                                        .insert(media_id.to_owned());
+                                } else {
+                                    self.frame_animation.selected_ids.remove(media_id);
+                                }
+                                invalidate_jobs = true;
+                            }
+                            if blocked {
+                                for blocker in blockers.iter().filter_map(Value::as_str) {
+                                    ui.colored_label(crate::ui_theme::error(ui), blocker);
+                                }
+                            }
+                            if let Some(warnings) = item.get("warnings").and_then(Value::as_array) {
+                                for warning in warnings.iter().filter_map(Value::as_str) {
+                                    ui.colored_label(crate::ui_theme::warning(ui), warning);
+                                }
+                            }
                         }
-                        if blocked { for blocker in blockers.iter().filter_map(Value::as_str) { ui.colored_label(crate::ui_theme::error(ui), blocker); } }
-                        if let Some(warnings) = item.get("warnings").and_then(Value::as_array) {
-                            for warning in warnings.iter().filter_map(Value::as_str) { ui.colored_label(crate::ui_theme::warning(ui), warning); }
-                        }
-                    }
-                });
+                    });
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Tout sélectionner").clicked() {
-                        self.frame_animation.selected_ids = media.iter().filter(|item| item.get("available").and_then(Value::as_bool) == Some(true)
-                            && item.get("blockers").and_then(Value::as_array).is_none_or(Vec::is_empty))
-                            .filter_map(|item| item.get("mediaId").and_then(Value::as_str).map(str::to_owned)).collect();
-                        if self.frame_animation.mode == "single" { self.frame_animation.selected_ids = self.frame_animation.selected_ids.iter().take(1).cloned().collect(); }
+                        self.frame_animation.selected_ids = media
+                            .iter()
+                            .filter(|item| {
+                                item.get("available").and_then(Value::as_bool) == Some(true)
+                                    && item
+                                        .get("blockers")
+                                        .and_then(Value::as_array)
+                                        .is_none_or(Vec::is_empty)
+                            })
+                            .filter_map(|item| {
+                                item.get("mediaId")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .collect();
+                        if self.frame_animation.mode == "single" {
+                            self.frame_animation.selected_ids = self
+                                .frame_animation
+                                .selected_ids
+                                .iter()
+                                .take(1)
+                                .cloned()
+                                .collect();
+                        }
                         invalidate_jobs = true;
                     }
-                    if ui.button("Tout désélectionner").clicked() { self.frame_animation.selected_ids.clear(); invalidate_jobs = true; }
-                    ui.label(format!("{} vidéo(s) sélectionnée(s)", self.frame_animation.selected_ids.len()));
+                    if ui.button("Tout désélectionner").clicked() {
+                        self.frame_animation.selected_ids.clear();
+                        invalidate_jobs = true;
+                    }
+                    ui.label(format!(
+                        "{} vidéo(s) sélectionnée(s)",
+                        self.frame_animation.selected_ids.len()
+                    ));
                 });
             }
         });
@@ -921,12 +1013,22 @@ impl TrackContentApp {
             crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Piste ajoutée au brouillon CapCut lié").strong());
                 if let Some(target) = result.pointer("/result/target") {
-                    ui.label(format!("{} · draftId {}", result.pointer("/result/audit/appendedTrack").and_then(Value::as_str).unwrap_or("Animation des captures"), target.get("draftId").and_then(Value::as_str).unwrap_or("—")));
+                    ui.label(format!(
+                        "{} · draftId {}",
+                        result
+                            .pointer("/result/audit/appendedTrack")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Animation des captures"),
+                        target.get("draftId").and_then(Value::as_str).unwrap_or("—")
+                    ));
                     ui.small(format!("Brouillon exact : {} · pistes existantes conservées : {} · miroirs synchronisés : {}",
                         result.pointer("/result/audit/sameDraft").and_then(Value::as_bool).unwrap_or(false),
                         result.pointer("/result/audit/existingTracksPreserved").and_then(Value::as_bool).unwrap_or(false),
                         result.pointer("/result/audit/mirrorsInSync").and_then(Value::as_bool).unwrap_or(false)));
-                    if ui.button("Copier le reçu d’insertion").clicked() { ui.ctx().copy_text(serde_json::to_string_pretty(&result).unwrap_or_default()); }
+                    if ui.button("Copier le reçu d’insertion").clicked() {
+                        ui.ctx()
+                            .copy_text(serde_json::to_string_pretty(&result).unwrap_or_default());
+                    }
                 }
             });
         }

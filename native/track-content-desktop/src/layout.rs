@@ -193,7 +193,10 @@ fn finite_clamp(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_UTILITY_PANEL_HEIGHT, DockPosition, LayoutPreferences, LayoutSurface};
+    use super::{
+        DEFAULT_CONTEXT_WIDTH, DEFAULT_UTILITY_PANEL_HEIGHT, DockPosition, LayoutPreferences,
+        LayoutSurface,
+    };
     use eframe::egui;
 
     fn show_resizable_utility_panel(

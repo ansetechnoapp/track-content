@@ -15,7 +15,7 @@ Cette itération corrige les écarts relevés en comparant le code natif, les ca
 
 La capture Voix est une fixture synthétique active avec texte vide, aucune prise locale et registre de décisions en chargement. L’image de proposition conserve les options et gardes de cette fixture. La page est recomposée en deux workflows lisibles : nettoyage local, puis narration TTS. Le formulaire de narration expose ses sélecteurs, six réglages et deux actions dans le même espace de travail.
 
-La capture Vectorize montre le projet et sa liaison synthétiques valides, la lecture CapCut pas encore lancée et aucune image sélectionnée. Les actions du registre restent désactivées. Cette variante complète la maquette v5 « sans projet »; les deux images représentent des états distincts, pas une divergence du code.
+La capture Vectorize montre le projet et sa liaison synthétiques valides, la lecture CapCut pas encore lancée et aucune image sélectionnée. Les boutons du registre sont actifs pour choisir une action et ouvrir son formulaire; les commandes de précontrôle et de lancement du formulaire restent soumises aux gardes. Cette variante complète la maquette v5 « sans projet »; les deux images représentent des états distincts, pas une divergence du code.
 
 ## Statut
 

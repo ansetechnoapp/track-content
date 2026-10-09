@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-home-projectless-code-capture-mockup-comparison",
+  "capturedAt": "2026-10-08",
+  "surface": "native Track Content Desktop — Accueil agents; React /tools not included",
+  "owner": "native/track-content-desktop/src/app/home_dashboard_ui.rs::home_screen",
+  "buildFeature": "gui-diagnostics",
+  "executableSha256": "25dc05e30e6712f1ee75dcb18abcf9345b8158e10ce0f33c12666db3df995eaa",
+  "viewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "baselineCapture": {
+    "path": "home-current-v523-projectless.png",
+    "sha256": "e46eb88c25456cdf50f41fd86a425e60816c687c19cdc914638048bdb74142f6",
+    "width": 1600,
+    "height": 1000,
+    "profile": "isolated under TEMP",
+    "projectRoot": "empty synthetic root under TEMP",
+    "projectId": "none",
+    "appearance": "Auto; Windows detected light",
+    "density": "Standard",
+    "counts": {
+      "recentPlans": 0,
+      "scriptRuns": 0,
+      "activeScripts": 0,
+      "unresolvedIssues": 0
+    },
+    "guiInteractionsEnabled": false
+  },
+  "mockup": {
+    "path": "../../v5.23-agent-control-room/native/home-projectless-control-room.png",
+    "sha256": "c6fbd512a4f355df89dbae759b0588313be5a52eb6a4d032e7e5b9f1f1f10f4b",
+    "width": 1600,
+    "height": 1000,
+    "state": "projectless-auto-light-standard-zero-activity",
+    "intentionalDifferences": [
+      "The metric values move into four readable tiles.",
+      "The three live data groups share equal dashboard columns.",
+      "The projectless states and actions remain source-aligned; no demo project or result is added."
+    ]
+  },
+  "implementationCapture": {
+    "path": "home-current-v523-final.png",
+    "sha256": "1dcabc79a37881152e2a6cd601515164f7a97eeaf39f32c31aee3b0a8f8ef467",
+    "width": 1600,
+    "height": 1000,
+    "executableSha256": "1ac4cd8c03aff3450c1c7b712791ce19593a486c8049f08d6db3963553dcfcc2",
+    "state": "same isolated projectless profile; no GUI interactions"
+  },
+  "implementation": {
+    "status": "implemented",
+    "file": "../../../../../native/track-content-desktop/src/app/home_dashboard_ui.rs",
+    "preserved": [
+      "Project and plan selection rules",
+      "Four existing quick actions and their destinations",
+      "Live metric sources and counts",
+      "Plan, issue, and script-run actions"
+    ],
+    "responsiveLayout": "four metric tiles and three equal work areas at wide widths; two-column and one-column fallbacks below"
+  },
+  "safetyAndReview": {
+    "productionProjectRegistryRead": false,
+    "productionDatabaseRead": false,
+    "syntheticProjectRootOnly": true,
+    "plansCreated": 0,
+    "runsCreated": 0,
+    "tasksCreated": 0,
+    "operationsCreated": 0,
+    "mediaFilesOpened": 0,
+    "externalActionsRun": 0,
+    "actionParityTested": false,
+    "visualInspectionComplete": true,
+    "visualInspectionScope": "Final post-build projectless framebuffer compared with the v5.23 mockup at 1600×1000; exact values, disabled CTA, empty states, action labels, responsive card composition and native shell controls checked against home_dashboard_ui.rs and shell_ui.rs.",
+    "releasePackageTested": false
+  }
+}

@@ -22,10 +22,12 @@ mod dossier_ui;
 mod dynamic_text_ui;
 #[path = "app/frame_animation_ui.rs"]
 mod frame_animation_ui;
-#[path = "app/hyperframes_ui.rs"]
-mod hyperframes_ui;
+#[path = "app/history_screen_ui.rs"]
+mod history_screen_ui;
 #[path = "app/home_dashboard_ui.rs"]
 mod home_dashboard_ui;
+#[path = "app/hyperframes_ui.rs"]
+mod hyperframes_ui;
 #[path = "app/media_ui.rs"]
 mod media_ui;
 #[path = "app/media_viewer_ui.rs"]
@@ -882,6 +884,13 @@ fn builtin_compilation_templates() -> Vec<Value> {
         json!({"version":1,"id":"clean-cards","name":"Cartes propres","kind":"clean-cards","clipSeconds":2.25,"rhythm":"steady","transition":"border"}),
     ]
 }
+
+/// Voix Edge TTS appliquée quand aucune voix n'est précisée : `female` vaut
+/// `fr-FR-VivienneMultilingualNeural` en français. Règle et portée dans
+/// `memory/agents/03-video-capcut-medias.md` (« Voix de synthèse »), défaut
+/// technique partagé avec `TTS_DEFAULT_VOICE_KEY` de
+/// `tools/tts-voice-catalog.mjs`.
+const VOICE_TTS_DEFAULT_VOICE: &str = "female";
 
 fn voice_tts_default_settings() -> BTreeMap<String, i32> {
     voice_tts_profile_settings("natural")

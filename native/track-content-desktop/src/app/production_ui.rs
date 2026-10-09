@@ -1,42 +1,9 @@
 //! Production plan and operation history screens.
 
-use super::{
-    ArtifactAction, ArtifactRecord, Command, RunPlan, RunSummary, TrackContentApp, Value, egui,
-    format_duration, format_timestamp, local_desktop_artifact_path,
-};
+use super::{RunPlan, TrackContentApp, Value, egui, format_duration};
 
 impl TrackContentApp {
     pub(super) fn production_screen(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Préparer une production");
-        ui.label(
-            "Choisis un profil éditorial et ses règles de ressources avant de construire le plan.",
-        );
-        ui.add_space(16.0);
-        let choices: Vec<(usize, String)> = self
-            .shell
-            .recipes
-            .iter()
-            .enumerate()
-            .map(|(index, recipe)| (index, recipe.title.clone()))
-            .collect();
-        let selected_label = choices
-            .iter()
-            .find(|(index, _)| *index == self.shell.selected_recipe)
-            .map(|(_, title)| title.as_str())
-            .unwrap_or("Aucune recette");
-        egui::ComboBox::from_label("Profil de production")
-            .selected_text(selected_label)
-            .show_ui(ui, |ui| {
-                for (index, title) in choices {
-                    if ui
-                        .selectable_value(&mut self.shell.selected_recipe, index, title)
-                        .changed()
-                    {
-                        self.shell.current_plan = None;
-                        self.shell.error = None;
-                    }
-                }
-            });
         let Some(recipe) = self.selected_recipe() else {
             ui.colored_label(
                 crate::ui_theme::error(ui),
@@ -44,84 +11,430 @@ impl TrackContentApp {
             );
             return;
         };
+        if self.shell.current_plan.is_none() && self.shell.production_stage > 1 {
+            self.shell.production_stage = 1;
+        }
+        let active_project_title = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id)
+            .map(|project| project.title.clone());
+        let project_title_matches = active_project_title
+            .as_deref()
+            .is_some_and(|title| title == self.shell.project_title);
+        let (ready_to_build, blockers) = self.production_readiness(&recipe);
+
+        ui.label(
+            egui::RichText::new("ATELIER NATIF · NOUVELLE PRODUCTION")
+                .small()
+                .strong(),
+        );
+        ui.heading("Choisir une recette et préparer son plan");
+        ui.label("Le plan reste lié au projectId actif. Aucune étape de production ne démarre depuis cette préparation.");
+        ui.add_space(10.0);
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(if self.shell.project_id.is_empty() {
+                            "CONTEXTE REQUIS"
+                        } else {
+                            "PROJET ACTIF"
+                        })
+                        .small()
+                        .strong(),
+                    );
+                    ui.strong(
+                        active_project_title
+                            .as_deref()
+                            .unwrap_or("Aucun projet actif"),
+                    );
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.small("projectId");
+                    ui.label(if self.shell.project_id.is_empty() {
+                        "aucun"
+                    } else {
+                        self.shell.project_id.as_str()
+                    });
+                });
+                if ui.button("Changer de projet actif…").clicked() {
+                    self.shell.screen = super::Screen::Projects;
+                }
+                if !project_title_matches {
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        "Le titre du plan devra correspondre exactement au projet actif.",
+                    );
+                }
+            });
+        });
+        ui.add_space(10.0);
+
+        let stages = ["Profil", "Brief et sources", "Plan", "Revue humaine"];
+        let plan_exists = self.shell.current_plan.is_some();
+        ui.columns(stages.len(), |columns| {
+            for (index, title) in stages.iter().enumerate() {
+                let enabled = index < 2 || plan_exists;
+                let step_width = columns[index].available_width();
+                if columns[index]
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(format!("0{}  {title}", index + 1))
+                            .selected(index == self.shell.production_stage)
+                            .min_size(egui::vec2(step_width, 38.0)),
+                    )
+                    .clicked()
+                {
+                    self.shell.production_stage = index;
+                }
+            }
+        });
+        ui.add_space(10.0);
+
+        match self.shell.production_stage {
+            0 => self.render_recipe_catalog(ui, &recipe),
+            1 => self.render_production_brief(
+                ui,
+                &recipe,
+                active_project_title.as_deref(),
+                ready_to_build,
+                &blockers,
+            ),
+            2 => {
+                if let Some(plan) = self.shell.current_plan.clone() {
+                    self.show_plan(ui, &plan);
+                } else {
+                    ui.label("Enregistre le brief et les sources avant d’afficher le plan.");
+                }
+            }
+            _ => {
+                if let Some(plan) = self.shell.current_plan.clone() {
+                    self.show_human_review(ui, &plan);
+                } else {
+                    ui.label("La revue humaine apparaîtra après la préparation d’un plan.");
+                }
+            }
+        }
+        if let Some(error) = &self.shell.error {
+            ui.colored_label(crate::ui_theme::error(ui), error);
+        }
+        if let Some(notice) = &self.shell.notice {
+            ui.colored_label(crate::ui_theme::success(ui), notice);
+        }
+    }
+
+    fn production_readiness(&self, recipe: &super::RecipeManifest) -> (bool, Vec<String>) {
+        let mut blockers = Vec::new();
+        let active_project = self
+            .project_catalog
+            .projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id);
+        if self.shell.project_id.trim().is_empty()
+            || self.shell.project_id == "desktop-global"
+            || active_project.is_none()
+        {
+            blockers.push("Sélectionner un projet actif".to_owned());
+        } else if active_project.is_some_and(|project| project.title != self.shell.project_title) {
+            blockers.push("Confirmer le titre exact du projet actif".to_owned());
+        }
+        if self.shell.brief.trim().is_empty() {
+            blockers.push("Décrire le résultat attendu".to_owned());
+        }
+        for input in &recipe.inputs {
+            let value = self
+                .shell
+                .input_values
+                .get(&input.id)
+                .map(String::as_str)
+                .unwrap_or_default()
+                .trim();
+            if value.is_empty() {
+                if input.required {
+                    blockers.push(format!("Fournir {}", input.label));
+                }
+                continue;
+            }
+        }
+        (blockers.is_empty(), blockers)
+    }
+
+    fn render_recipe_catalog(&mut self, ui: &mut egui::Ui, selected: &super::RecipeManifest) {
+        let recipes = self.shell.recipes.clone();
+        let width = ui.available_width();
+        if width >= 1120.0 {
+            ui.columns(4, |columns| {
+                for column_index in 0..3 {
+                    columns[column_index].vertical(|ui| {
+                        for (index, recipe) in recipes
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, _)| index % 3 == column_index)
+                        {
+                            self.render_recipe_option(ui, index, recipe);
+                        }
+                    });
+                }
+                self.render_recipe_detail(&mut columns[3], selected);
+            });
+        } else if width >= 720.0 {
+            ui.columns(2, |columns| {
+                egui::ScrollArea::vertical()
+                    .id_salt("production-profile-catalog")
+                    .max_height(680.0)
+                    .show(&mut columns[0], |ui| {
+                        for (index, recipe) in recipes.iter().enumerate() {
+                            self.render_recipe_option(ui, index, recipe);
+                        }
+                    });
+                self.render_recipe_detail(&mut columns[1], selected);
+            });
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("production-profile-catalog-narrow")
+                .max_height(420.0)
+                .show(ui, |ui| {
+                    for (index, recipe) in recipes.iter().enumerate() {
+                        self.render_recipe_option(ui, index, recipe);
+                    }
+                });
+            self.render_recipe_detail(ui, selected);
+        }
+    }
+
+    fn render_recipe_option(
+        &mut self,
+        ui: &mut egui::Ui,
+        index: usize,
+        recipe: &super::RecipeManifest,
+    ) {
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            let is_selected = index == self.shell.selected_recipe;
+            let label = format!("{}\n\n{}", recipe.title, recipe.summary);
+            if ui
+                .add_sized(
+                    [ui.available_width(), 116.0],
+                    egui::Button::new(label).selected(is_selected).wrap(),
+                )
+                .clicked()
+                && !is_selected
+            {
+                self.shell.selected_recipe = index;
+                self.shell.current_plan = None;
+                self.shell.production_stage = 0;
+                self.shell.error = None;
+                self.shell.notice = None;
+                self.shell.input_values.clear();
+            }
+            ui.small(&recipe.content_family);
+        });
+        ui.add_space(5.0);
+    }
+
+    fn render_recipe_detail(&mut self, ui: &mut egui::Ui, selected: &super::RecipeManifest) {
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(egui::RichText::new("FICHE DU PROFIL").small().strong());
+            ui.heading(&selected.title);
+            ui.label(format!("Version {}", selected.version));
+            ui.label(&selected.summary);
+            ui.separator();
+            ui.label(egui::RichText::new("APPROCHE").small().strong());
+            ui.label(&selected.production_approach);
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new("RÈGLE DES SOURCES").small().strong());
+            ui.label(selected.media_mode.to_string());
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new("PRÉPARATION").small().strong());
+            ui.label(format!(
+                "{} étape(s) · {} source(s) requise(s)",
+                selected.tasks.len(),
+                selected
+                    .inputs
+                    .iter()
+                    .filter(|input| input.required)
+                    .count()
+            ));
+            ui.add_space(12.0);
+            if ui
+                .add_sized(
+                    [ui.available_width(), 42.0],
+                    egui::Button::new("Continuer vers le brief"),
+                )
+                .clicked()
+            {
+                self.shell.production_stage = 1;
+            }
+            ui.small("Les profils et leurs règles proviennent du catalogue natif.");
+        });
+    }
+
+    fn render_production_brief(
+        &mut self,
+        ui: &mut egui::Ui,
+        recipe: &super::RecipeManifest,
+        active_project_title: Option<&str>,
+        ready_to_build: bool,
+        blockers: &[String],
+    ) {
+        if ui.available_width() >= 760.0 {
+            ui.columns(2, |columns| {
+                self.render_brief_editor(&mut columns[0], recipe, active_project_title);
+                self.render_source_inputs(&mut columns[1], recipe, blockers);
+            });
+        } else {
+            self.render_brief_editor(ui, recipe, active_project_title);
+            ui.add_space(8.0);
+            self.render_source_inputs(ui, recipe, blockers);
+        }
         ui.add_space(8.0);
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new(&recipe.content_family).strong());
-            ui.label(format!("Approche : {}", recipe.production_approach));
-            ui.label(format!("Règle des ressources : {}", recipe.media_mode));
-            ui.label(&recipe.summary);
+            ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(if ready_to_build {
+                            "PRÊT À CONSTRUIRE"
+                        } else {
+                            "PLAN BLOQUÉ"
+                        })
+                        .small()
+                        .strong(),
+                    );
+                    ui.label(if ready_to_build {
+                        "Le contexte exact, le brief et les champs requis sont renseignés; les chemins seront revérifiés."
+                    } else {
+                        "Complète les éléments signalés avant d’enregistrer le plan."
+                    });
+                });
+                if ui
+                    .add_enabled(
+                        ready_to_build,
+                        egui::Button::new("Construire et enregistrer le plan"),
+                    )
+                    .clicked()
+                {
+                    self.create_plan();
+                }
+            });
         });
-        ui.add_space(16.0);
-        ui.label(egui::RichText::new("Projet").strong());
-        ui.add(
-            egui::TextEdit::singleline(&mut self.shell.project_title).hint_text("Titre du projet"),
-        );
-        ui.add_space(10.0);
-        ui.label(egui::RichText::new("Résultat attendu").strong());
-        ui.add(
-            egui::TextEdit::multiline(&mut self.shell.brief)
-                .desired_rows(4)
-                .hint_text("Décris ce que le public doit apprendre, comprendre ou voir."),
-        );
+    }
 
-        if !recipe.inputs.is_empty() {
-            ui.add_space(16.0);
-            ui.label(egui::RichText::new("Sources nécessaires").strong());
-            for input in &recipe.inputs {
-                ui.add_space(5.0);
-                let value = self.shell.input_values.entry(input.id.clone()).or_default();
-                ui.horizontal(|ui| {
-                    let requirement = if input.required {
-                        "À fournir"
+    fn render_brief_editor(
+        &mut self,
+        ui: &mut egui::Ui,
+        recipe: &super::RecipeManifest,
+        active_project_title: Option<&str>,
+    ) {
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "PROFIL SÉLECTIONNÉ · {} v{}",
+                    recipe.title, recipe.version
+                ))
+                .small()
+                .strong(),
+            );
+            ui.heading("Brief de production");
+            ui.label(&recipe.summary);
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("PROJET ACTIF").small().strong());
+                ui.label(active_project_title.unwrap_or("Aucun projet actif"));
+                if ui.small_button("Changer…").clicked() {
+                    self.shell.screen = super::Screen::Projects;
+                }
+            });
+            ui.small(format!(
+                "projectId : {}",
+                if self.shell.project_id.is_empty() {
+                    "aucun"
+                } else {
+                    &self.shell.project_id
+                }
+            ));
+            ui.label("Titre exact du projet");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.shell.project_title)
+                    .hint_text("Titre du projet actif"),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new("RÉSULTAT ATTENDU · OBLIGATOIRE")
+                    .small()
+                    .strong(),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut self.shell.brief)
+                    .desired_rows(7)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Décris ce que le public doit apprendre, comprendre ou voir."),
+            );
+            ui.small("Le brief est enregistré dans le plan natif avec son projectId.");
+        });
+    }
+
+    fn render_source_inputs(
+        &mut self,
+        ui: &mut egui::Ui,
+        recipe: &super::RecipeManifest,
+        blockers: &[String],
+    ) {
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.label(egui::RichText::new("SOURCES NÉCESSAIRES").small().strong());
+            if recipe.inputs.is_empty() {
+                ui.heading("Aucune source requise");
+                ui.label("Cette recette prépare son plan sans média fourni par l’utilisateur.");
+            } else {
+                for input in &recipe.inputs {
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new(&input.label).strong());
+                    ui.small(if input.required {
+                        "Obligatoire"
                     } else if input.agent_can_create {
                         "Facultative · l’agent peut la créer"
                     } else {
                         "Facultative"
-                    };
-                    ui.label(requirement);
-                    ui.vertical(|ui| {
-                        ui.label(&input.label);
-                        match input.kind {
-                            crate::domain::InputKind::Text => {
-                                ui.add(
-                                    egui::TextEdit::multiline(value)
-                                        .desired_rows(3)
-                                        .desired_width(ui.available_width())
-                                        .hint_text("Notes complémentaires"),
-                                );
-                            }
-                            _ => {
-                                ui.add(
-                                    egui::TextEdit::singleline(value)
-                                        .desired_width(ui.available_width())
-                                        .hint_text("Chemin complet du fichier ou du dossier"),
-                                );
-                            }
-                        }
-                        ui.small(&input.description);
                     });
-                });
+                    let value = self.shell.input_values.entry(input.id.clone()).or_default();
+                    match input.kind {
+                        crate::domain::InputKind::Text => {
+                            ui.add(
+                                egui::TextEdit::multiline(value)
+                                    .desired_rows(3)
+                                    .desired_width(f32::INFINITY)
+                                    .hint_text("Notes complémentaires"),
+                            );
+                        }
+                        _ => {
+                            ui.add(
+                                egui::TextEdit::singleline(value)
+                                    .desired_width(f32::INFINITY)
+                                    .hint_text("Chemin complet du fichier ou du dossier"),
+                            );
+                            ui.small("Le chemin sera vérifié au moment de construire le plan.");
+                        }
+                    }
+                    ui.small(&input.description);
+                }
             }
-        } else {
-            ui.add_space(16.0);
-            ui.label("Aucun média source n’est requis pour préparer cette recette.");
-        }
-        ui.add_space(14.0);
-        if ui.button("Construire et enregistrer le plan").clicked() {
-            self.create_plan();
-        }
-        if let Some(error) = &self.shell.error {
-            ui.add_space(8.0);
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = &self.shell.notice {
-            ui.add_space(8.0);
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
-        if let Some(plan) = self.shell.current_plan.clone() {
-            ui.add_space(20.0);
-            self.show_plan(ui, &plan);
-        }
+            ui.separator();
+            ui.label(egui::RichText::new("CONTRÔLE DES SOURCES").small().strong());
+            if blockers.is_empty() {
+                ui.colored_label(
+                    crate::ui_theme::success(ui),
+                    "Projet exact, brief et champs de sources renseignés.",
+                );
+            } else {
+                for blocker in blockers {
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        format!("À compléter · {blocker}"),
+                    );
+                }
+            }
+        });
     }
 
     fn show_plan(&mut self, ui: &mut egui::Ui, plan: &RunPlan) {
@@ -148,6 +461,9 @@ impl TrackContentApp {
         });
         ui.horizontal(|ui| {
             ui.label(format!("État : {}", plan.status));
+            if ui.button("Revue humaine").clicked() {
+                self.shell.production_stage = 3;
+            }
             if ui.button("Recharger le plan").clicked() {
                 self.reload_current_run(&plan.run_id);
             }
@@ -175,59 +491,60 @@ impl TrackContentApp {
                 }
             }
         });
-        egui::Grid::new("planned-tasks")
-            .striped(true)
-            .num_columns(7)
-            .show(ui, |ui| {
-                ui.strong("Ordre");
-                ui.strong("Étape");
-                ui.strong("Traitement");
-                ui.strong("État");
-                ui.strong("Verrous");
-                ui.strong("Budget déclaré");
-                ui.strong("Durée");
-                ui.end_row();
-                for task in &plan.tasks {
-                    ui.label(task.sequence.to_string());
-                    ui.vertical(|ui| {
-                        ui.label(&task.title);
-                        ui.small(&task.id);
-                        if let Some(operation) = task.local_operation {
-                            ui.small(operation.to_string());
-                        }
-                        if task.result.is_some() {
-                            ui.small("Résultat enregistré — détails disponibles ci-dessous");
-                        }
-                        if let Some(error) = &task.error {
-                            ui.colored_label(crate::ui_theme::error(ui), error);
-                        }
-                    });
-                    ui.label(task.executor.to_string());
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new("DÉPENDANCES ET ÉTAT DES ÉTAPES")
+                .small()
+                .strong(),
+        );
+        for task in &plan.tasks {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(format!("{:02}", task.sequence)).strong());
+                    ui.heading(&task.title);
                     ui.label(&task.status);
-                    ui.label(if task.resource_locks.is_empty() {
-                        "—".to_owned()
-                    } else {
-                        task.resource_locks.join(", ")
-                    });
-                    ui.label(
-                        task.resource_estimate
-                            .as_ref()
-                            .map(|estimate| {
-                                format!(
-                                    "{} Mio · {} thread(s)",
-                                    estimate.memory_mib, estimate.cpu_threads
-                                )
-                            })
-                            .unwrap_or_else(|| "—".to_owned()),
-                    );
-                    ui.label(
+                });
+                ui.small(format!("{} · {}", task.id, task.executor));
+                if task.depends_on.is_empty() {
+                    ui.small("Étape initiale du graphe");
+                } else {
+                    let dependencies = task.depends_on.join(" · ");
+                    ui.small(format!("Dépend de : {dependencies}"));
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.small(format!(
+                        "Verrous : {}",
+                        if task.resource_locks.is_empty() {
+                            "aucun".to_owned()
+                        } else {
+                            task.resource_locks.join(", ")
+                        }
+                    ));
+                    if let Some(estimate) = &task.resource_estimate {
+                        ui.small(format!(
+                            "Budget estimé : {} Mio · {} thread(s)",
+                            estimate.memory_mib, estimate.cpu_threads
+                        ));
+                    }
+                    ui.small(format!(
+                        "Durée : {}",
                         task.duration_ms
                             .map(format_duration)
-                            .unwrap_or_else(|| "—".to_owned()),
-                    );
-                    ui.end_row();
+                            .unwrap_or_else(|| "—".to_owned())
+                    ));
+                });
+                if let Some(operation) = task.local_operation {
+                    ui.small(format!("Contrôle local : {operation}"));
+                }
+                if let Some(error) = &task.error {
+                    ui.colored_label(crate::ui_theme::error(ui), error);
+                }
+                if task.result.is_some() {
+                    ui.small("Résultat enregistré — détails disponibles ci-dessous");
                 }
             });
+            ui.add_space(5.0);
+        }
         let measured_operations: Vec<u64> = plan
             .tasks
             .iter()
@@ -271,40 +588,109 @@ impl TrackContentApp {
                     });
             }
         }
-        for task in plan.tasks.iter().filter(|task| {
-            task.executor == crate::domain::ExecutorKind::HumanReview
-                && task.status == "awaiting_review"
-        }) {
+        ui.small(format!("Identifiant : {}", plan.run_id));
+    }
+
+    fn show_human_review(&mut self, ui: &mut egui::Ui, plan: &RunPlan) {
+        let plan_matches_active = self.plan_matches_active_project(plan);
+        ui.label(
+            egui::RichText::new("ATELIER NATIF · 04 · REVUE")
+                .small()
+                .strong(),
+        );
+        ui.heading("Revue humaine");
+        ui.label("Lis les résultats associés aux étapes du plan. Une décision ne change pas les fichiers de production.");
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| {
+                    ui.small("PLAN LIÉ");
+                    ui.strong(&plan.project_title);
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.small("ÉTAT");
+                    ui.label(&plan.status);
+                });
+                ui.vertical(|ui| {
+                    ui.small("IDENTIFIANT");
+                    ui.label(&plan.run_id);
+                });
+                ui.small("Les chemins et les gardes métier sont revérifiés au moment de l’enregistrement.");
+            });
+            if !plan_matches_active {
+                ui.colored_label(
+                    crate::ui_theme::warning(ui),
+                    "Lecture seule : ce plan n’est pas lié au projectId actif exact.",
+                );
+            }
+        });
+        let review_tasks: Vec<_> = plan
+            .tasks
+            .iter()
+            .filter(|task| task.executor == crate::domain::ExecutorKind::HumanReview)
+            .cloned()
+            .collect();
+        if review_tasks.is_empty() {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.heading("Aucune revue humaine dans cette recette");
+                ui.label("Le catalogue natif ne déclare pas d’étape de décision pour ce plan.");
+            });
+        }
+        for task in review_tasks {
             let dependencies_ready = task.depends_on.iter().all(|dependency| {
                 plan.tasks
                     .iter()
                     .any(|candidate| candidate.id == *dependency && candidate.status == "completed")
             });
-            if !dependencies_ready {
-                continue;
-            }
-            ui.add_space(10.0);
             crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.heading("Revue humaine requise");
-                ui.label("Lis les résultats agent ci-dessus, puis décide si ce plan peut être conservé pour la suite.");
-                let note = self.shell.review_notes.entry(task.id.clone()).or_default();
-                ui.add(egui::TextEdit::multiline(note)
-                    .desired_rows(3)
-                    .desired_width(ui.available_width())
-                    .hint_text("Note facultative si tu approuves; obligatoire si tu refuses."));
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(plan_matches_active, egui::Button::new("Approuver le plan")).clicked() { self.decide_review(&task.id, true); }
-                    if ui.add_enabled(plan_matches_active, egui::Button::new("Refuser cette version")).clicked() { self.decide_review(&task.id, false); }
-                });
+                ui.label(egui::RichText::new("DÉCISION ATTENDUE").small().strong());
+                ui.heading(&task.title);
+                ui.label(format!("État : {}", task.status));
+                if !dependencies_ready {
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        "La revue attend la fin de toutes ses dépendances.",
+                    );
+                    ui.small(format!("Dépend de : {}", task.depends_on.join(" · ")));
+                } else if task.status == "awaiting_review" {
+                    ui.label("Lis les résultats du plan, puis confirme ou refuse cette version.");
+                    let note = self.shell.review_notes.entry(task.id.clone()).or_default();
+                    ui.add(
+                        egui::TextEdit::multiline(note)
+                            .desired_rows(4)
+                            .desired_width(ui.available_width())
+                            .hint_text(
+                                "Note facultative si tu approuves; obligatoire si tu refuses.",
+                            ),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(
+                                plan_matches_active,
+                                egui::Button::new("Approuver le plan"),
+                            )
+                            .clicked()
+                        {
+                            self.decide_review(&task.id, true);
+                        }
+                        if ui
+                            .add_enabled(
+                                plan_matches_active,
+                                egui::Button::new("Refuser cette version"),
+                            )
+                            .clicked()
+                        {
+                            self.decide_review(&task.id, false);
+                        }
+                    });
+                } else {
+                    ui.label("La décision enregistrée est visible dans l’état du plan.");
+                }
             });
         }
-        if let Some(error) = &self.shell.error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
+        if ui.button("← Retour au plan").clicked() {
+            self.shell.production_stage = 2;
         }
-        if let Some(notice) = &self.shell.notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
-        ui.small(format!("Identifiant : {}", plan.run_id));
     }
 
     fn show_sound_effect_cues(&self, ui: &mut egui::Ui, result: &Value) {
@@ -378,367 +764,6 @@ impl TrackContentApp {
     }
 
     pub(super) fn history_screen(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Opérations et résultats");
-        ui.label(format!(
-            "Plans natifs sur cet ordinateur et exécutions de scripts du projet actif ({})",
-            if self.shell.project_id.is_empty() {
-                "desktop-global"
-            } else {
-                self.shell.project_id.as_str()
-            }
-        ));
-        ui.label("Les plans et les scripts sont conservés par leurs stockages existants. Les sorties média restent sur disque; seuls les chemins déclarés par un moteur peuvent être consultés ici.");
-        ui.add_space(8.0);
-        let mut available_statuses = vec!["Tous".to_owned()];
-        available_statuses.extend(self.shell.history.iter().map(|run| run.status.clone()));
-        available_statuses.extend(
-            self.scripts
-                .history
-                .iter()
-                .filter_map(|run| run.get("status").and_then(Value::as_str).map(str::to_owned)),
-        );
-        available_statuses.extend(
-            self.shell
-                .operations
-                .iter()
-                .map(|operation| operation.status.clone()),
-        );
-        available_statuses.sort();
-        available_statuses.dedup();
-        if !available_statuses
-            .iter()
-            .any(|status| status == &self.shell.operations_status)
-        {
-            self.shell.operations_status = "Tous".to_owned();
-        }
-        ui.horizontal(|ui| {
-            ui.label("Rechercher");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.shell.operations_search)
-                    .hint_text("projet, recette, script ou identifiant…")
-                    .desired_width(360.0),
-            );
-            ui.label("Statut");
-            egui::ComboBox::from_id_salt("operations-status-filter")
-                .selected_text(&self.shell.operations_status)
-                .show_ui(ui, |ui| {
-                    for status in &available_statuses {
-                        ui.selectable_value(
-                            &mut self.shell.operations_status,
-                            status.clone(),
-                            status,
-                        );
-                    }
-                });
-            if ui.button("Actualiser").clicked() {
-                self.refresh_operations();
-            }
-        });
-        ui.small(format!(
-            "{} plan(s) natif(s) chargés · {} exécution(s) de script dans le périmètre actif",
-            self.shell.history.len(),
-            self.scripts.history.len()
-        ));
-        ui.add_space(10.0);
-
-        let query = self.shell.operations_search.trim().to_lowercase();
-        let status_filter = self.shell.operations_status.clone();
-        let mut artifact_action_error = None;
-        let mut artifact_action_notice = None;
-        let mut requested_artifact_job: Option<(ArtifactRecord, ArtifactAction)> = None;
-        let mut requested_audio_preview: Option<(String, String, String)> = None;
-        let native_runs: Vec<RunSummary> = self
-            .shell
-            .history
-            .iter()
-            .filter(|run| {
-                (status_filter == "Tous" || run.status == status_filter)
-                    && (query.is_empty()
-                        || run.project_title.to_lowercase().contains(&query)
-                        || run.recipe_id.to_lowercase().contains(&query)
-                        || run.run_id.to_lowercase().contains(&query)
-                        || run.status.to_lowercase().contains(&query))
-            })
-            .cloned()
-            .collect();
-        let script_runs: Vec<(usize, String, String)> = self
-            .scripts
-            .history
-            .iter()
-            .enumerate()
-            .filter_map(|(index, run)| {
-                let run_status = run
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown");
-                let run_id = run.get("runId").and_then(Value::as_str).unwrap_or_default();
-                let script_id = run
-                    .get("scriptId")
-                    .and_then(Value::as_str)
-                    .unwrap_or("script inconnu");
-                let error = run.get("error").and_then(Value::as_str).unwrap_or("");
-                let matches_status = status_filter == "Tous" || run_status == status_filter;
-                let matches_query = query.is_empty()
-                    || script_id.to_lowercase().contains(&query)
-                    || run_id.to_lowercase().contains(&query)
-                    || run_status.to_lowercase().contains(&query)
-                    || error.to_lowercase().contains(&query);
-                (matches_status && matches_query)
-                    .then(|| (index, run_id.to_owned(), script_id.to_owned()))
-            })
-            .collect();
-
-        ui.columns(2, |columns| {
-            columns[0].group(|ui| {
-                ui.label(egui::RichText::new(format!("Plans natifs · {}", native_runs.len())).strong());
-                if native_runs.is_empty() { ui.small("Aucun plan ne correspond aux filtres."); }
-                egui::ScrollArea::vertical().id_salt("history-native-plans").max_height(370.0).show(ui, |ui| {
-                    for run in &native_runs {
-                        crate::ui_theme::workspace_panel(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.strong(&run.project_title);
-                                ui.label(format!("{} · v{}", run.recipe_id, run.recipe_version));
-                                ui.label(&run.status);
-                                if ui.button("Ouvrir le plan").clicked() { self.open_run(&run.run_id); }
-                            });
-                            ui.small(format!("{} · {}", run.run_id, format_timestamp(run.created_at_ms)));
-                        });
-                        ui.add_space(5.0);
-                    }
-                });
-            });
-            columns[1].group(|ui| {
-                ui.label(egui::RichText::new(format!("Scripts agents · {}", script_runs.len())).strong());
-                if self.scripts.bridge.is_none() {
-                    ui.colored_label(crate::ui_theme::warning(ui), "Le registre Node n’est pas disponible dans cette installation.");
-                } else if self.scripts.history.is_empty() {
-                    ui.small("Aucune exécution de script dans le périmètre actif, ou l’historique est encore en chargement.");
-                }
-                let mut selected_script_id = None;
-                egui::ScrollArea::vertical().id_salt("history-agent-scripts").max_height(370.0).show(ui, |ui| {
-                    for (index, run_id, script_id) in &script_runs {
-                        let run = &self.scripts.history[*index];
-                        let status = run.get("status").and_then(Value::as_str).unwrap_or("unknown");
-                        let created = run.get("createdAt").and_then(Value::as_str).unwrap_or("date inconnue");
-                        crate::ui_theme::workspace_panel(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.strong(script_id);
-                                ui.label(status);
-                                if ui.selectable_label(self.scripts.run.as_ref().and_then(|item| item.get("runId")).and_then(Value::as_str) == Some(run_id.as_str()), "Détails").clicked() {
-                                    selected_script_id = Some(run_id.clone());
-                                }
-                            });
-                            ui.small(format!("{created} · {run_id}"));
-                            if let Some(error) = run.get("error").and_then(Value::as_str) { ui.colored_label(crate::ui_theme::error(ui), error); }
-                        });
-                        ui.add_space(5.0);
-                    }
-                });
-                if let Some(run_id) = selected_script_id {
-                    if let Some(run) = self.scripts.history.iter().find(|item| item.get("runId").and_then(Value::as_str) == Some(run_id.as_str())) {
-                        self.scripts.run = Some(run.clone());
-                    }
-                }
-            });
-        });
-
-        if !self.shell.project_id.trim().is_empty() {
-            ui.add_space(10.0);
-            ui.columns(2, |columns| {
-                columns[0].group(|ui| {
-                    ui.label(egui::RichText::new(format!("Opérations persistées · {}", self.shell.operations.iter().filter(|operation| {
-                        (status_filter == "Tous" || operation.status == status_filter)
-                            && (query.is_empty() || operation.tool_id.to_lowercase().contains(&query)
-                                || operation.operation_id.to_lowercase().contains(&query)
-                                || operation.status.to_lowercase().contains(&query)
-                                || operation.error.as_deref().unwrap_or("").to_lowercase().contains(&query))
-                    }).count())).strong());
-                    if self.shell.operations.is_empty() { ui.small("Aucune opération n’est enregistrée pour ce projet."); }
-                    egui::ScrollArea::vertical().id_salt("history-project-operations").max_height(330.0).show(ui, |ui| {
-                        for operation in self.shell.operations.iter().filter(|operation| {
-                            (status_filter == "Tous" || operation.status == status_filter)
-                                && (query.is_empty() || operation.tool_id.to_lowercase().contains(&query)
-                                    || operation.operation_id.to_lowercase().contains(&query)
-                                    || operation.status.to_lowercase().contains(&query)
-                                    || operation.error.as_deref().unwrap_or("").to_lowercase().contains(&query))
-                        }) {
-                            crate::ui_theme::workspace_panel(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.strong(&operation.tool_id);
-                                    ui.label(&operation.status);
-                                    if ui.small_button("Copier les sorties JSON").clicked() {
-                                        ui.ctx().copy_text(serde_json::to_string_pretty(&operation.outputs).unwrap_or_default());
-                                    }
-                                });
-                                ui.small(format!("{} · {}", operation.operation_id, format_timestamp(operation.created_at_ms)));
-                                if let Some(error) = &operation.error { ui.colored_label(crate::ui_theme::error(ui), error); }
-                                ui.monospace(serde_json::to_string_pretty(&operation.outputs).unwrap_or_default());
-                            });
-                            ui.add_space(4.0);
-                        }
-                    });
-                });
-                columns[1].group(|ui| {
-                    ui.label(egui::RichText::new(format!("Artefacts persistés · {}", self.shell.artifacts.iter().filter(|artifact| {
-                        query.is_empty() || artifact.name.to_lowercase().contains(&query)
-                            || artifact.tool_id.to_lowercase().contains(&query)
-                            || artifact.artifact_id.to_lowercase().contains(&query)
-                            || artifact.kind.to_lowercase().contains(&query)
-                            || artifact.storage_ref.to_lowercase().contains(&query)
-                            || artifact.sha256.to_lowercase().contains(&query)
-                    }).count())).strong());
-                    if self.shell.artifacts.is_empty() { ui.small("Aucun artefact n’est enregistré pour ce projet."); }
-                    egui::ScrollArea::vertical().id_salt("history-project-artifacts").max_height(330.0).show(ui, |ui| {
-                        for artifact in self.shell.artifacts.iter().filter(|artifact| {
-                            query.is_empty() || artifact.name.to_lowercase().contains(&query)
-                                || artifact.tool_id.to_lowercase().contains(&query)
-                                || artifact.artifact_id.to_lowercase().contains(&query)
-                                || artifact.kind.to_lowercase().contains(&query)
-                                || artifact.storage_ref.to_lowercase().contains(&query)
-                                || artifact.sha256.to_lowercase().contains(&query)
-                        }) {
-                            crate::ui_theme::workspace_panel(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.strong(&artifact.name);
-                                    ui.label(format!("{} · {}", artifact.kind, artifact.mime_type));
-                                    if ui.small_button("Copier la référence").clicked() { ui.ctx().copy_text(artifact.storage_ref.clone()); }
-                                    if ui.small_button("Enregistrer une copie…").clicked() {
-                                        if let Some(destination) = rfd::FileDialog::new().set_title("Enregistrer le résultat")
-                                            .set_file_name(&artifact.name).save_file() {
-                                            requested_artifact_job = Some((artifact.clone(), ArtifactAction::Export(destination)));
-                                        }
-                                    }
-                                    if ui.small_button("Ouvrir").clicked() {
-                                        match local_desktop_artifact_path(&artifact.storage_ref) {
-                                            Ok(path) => match Command::new("explorer.exe").arg(path).spawn() {
-                                                Ok(_) => artifact_action_notice = Some(format!("Ouverture demandée : {}", artifact.name)),
-                                                Err(error) => artifact_action_error = Some(format!("Impossible d’ouvrir l’artefact : {error}")),
-                                            },
-                                            Err(error) => artifact_action_error = Some(error),
-                                        }
-                                    }
-                                    if ui.small_button("Afficher le dossier").clicked() {
-                                        match local_desktop_artifact_path(&artifact.storage_ref) {
-                                            Ok(path) => match Command::new("explorer.exe").arg("/select,").arg(path).spawn() {
-                                                Ok(_) => artifact_action_notice = Some(format!("Dossier de « {} » affiché.", artifact.name)),
-                                                Err(error) => artifact_action_error = Some(format!("Impossible d’afficher le dossier de l’artefact : {error}")),
-                                            },
-                                            Err(error) => artifact_action_error = Some(error),
-                                        }
-                                    }
-                                    let is_video = artifact.kind.eq_ignore_ascii_case("video")
-                                        || artifact.mime_type.to_ascii_lowercase().starts_with("video/")
-                                        || std::path::Path::new(&artifact.storage_ref).extension().and_then(|extension| extension.to_str())
-                                            .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "mp4" | "webm" | "mov" | "mkv" | "avi"));
-                                    if is_video && ui.small_button("Aperçu intégré").clicked() {
-                                        requested_artifact_job = Some((artifact.clone(), ArtifactAction::Video));
-                                    }
-                                    let is_image = artifact.kind.eq_ignore_ascii_case("image")
-                                        || artifact.mime_type.to_ascii_lowercase().starts_with("image/");
-                                    if is_image && ui.small_button("Aperçu image").clicked() {
-                                        requested_artifact_job = Some((artifact.clone(), ArtifactAction::Image));
-                                    }
-                                    let is_audio = artifact.kind.eq_ignore_ascii_case("audio")
-                                        || artifact.mime_type.to_ascii_lowercase().starts_with("audio/")
-                                        || std::path::Path::new(&artifact.storage_ref).extension().and_then(|extension| extension.to_str())
-                                            .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "opus" | "wma"));
-                                    if is_audio && ui.small_button("Écouter dans Desktop").clicked() {
-                                        requested_audio_preview = Some((artifact.name.clone(), artifact.storage_ref.clone(), artifact.sha256.clone()));
-                                    }
-                                    let text_extension = std::path::Path::new(&artifact.storage_ref)
-                                        .extension().and_then(|extension| extension.to_str())
-                                        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "json" | "txt" | "md" | "srt" | "vtt" | "csv"));
-                                    if text_extension && ui.small_button("Copier le contenu").clicked() {
-                                        requested_artifact_job = Some((artifact.clone(), ArtifactAction::Text { copy: true }));
-                                    }
-                                });
-                                ui.small(format!("{} · {} · SHA-256 {}", artifact.tool_id, artifact.artifact_id, artifact.sha256));
-                                ui.monospace(&artifact.storage_ref);
-                                if let Some(prompt) = &artifact.prompt {
-                                    ui.horizontal(|ui| {
-                                        ui.label("Prompt enregistré");
-                                        if ui.small_button("Copier le prompt").clicked() { ui.ctx().copy_text(prompt.clone()); }
-                                    });
-                                    ui.monospace(prompt);
-                                }
-                            });
-                            ui.add_space(4.0);
-                        }
-                    });
-                });
-            });
-        }
-        if let Some((artifact, action)) = requested_artifact_job {
-            self.start_artifact_job(&artifact, action);
-        }
-        if let Some((name, storage_ref, expected_sha256)) = requested_audio_preview {
-            self.start_artifact_audio_preview(name, storage_ref, expected_sha256);
-        }
-        self.artifact_audio_preview_screen(ui);
-        if let Some((name, texture)) = &self.artifacts.image_preview {
-            ui.add_space(12.0);
-            crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.heading(format!("Aperçu intégré · {name}"));
-                ui.add(
-                    egui::Image::new((texture.id(), texture.size_vec2()))
-                        .max_width(900.0)
-                        .max_height(620.0),
-                );
-                ui.small("Image décodée dans Desktop · limite 20 Mio et 24 mégapixels.");
-            });
-        }
-        if let Some(error) = artifact_action_error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = artifact_action_notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
-
-        if let Some(run) = &self.scripts.run {
-            ui.add_space(10.0);
-            crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Détail du script sélectionné").strong());
-                    ui.label(format!("{} · {} · {}", run.get("scriptId").and_then(Value::as_str).unwrap_or("—"), run.get("status").and_then(Value::as_str).unwrap_or("—"), run.get("runId").and_then(Value::as_str).unwrap_or("—")));
-                });
-                if let Some(error) = run.get("error").and_then(Value::as_str) { ui.colored_label(crate::ui_theme::error(ui), error); }
-                if let Some(steps) = run.get("steps").and_then(Value::as_array) {
-                    ui.label("Étapes");
-                    for step in steps {
-                        ui.small(format!("{} · {}", step.get("label").and_then(Value::as_str).or_else(|| step.get("stepId").and_then(Value::as_str)).unwrap_or("étape"), step.get("status").and_then(Value::as_str).unwrap_or("—")));
-                    }
-                }
-                if let Some(outputs) = run.get("outputs") {
-                    ui.label("Sorties déclarées par le moteur");
-                    ui.monospace(serde_json::to_string_pretty(outputs).unwrap_or_default());
-                } else {
-                    ui.small("Ce moteur n’a pas enregistré de références d’artefacts pour cette exécution.");
-                }
-                if let Some(logs) = run.get("logs").and_then(Value::as_array) {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("Journaux · {} ligne(s)", logs.len()));
-                        if ui.button("Copier les journaux").clicked() {
-                            let text = logs.iter().map(|entry| format!("{} [{}] {}", entry.get("timestamp").and_then(Value::as_str).unwrap_or(""), entry.get("stream").and_then(Value::as_str).unwrap_or(""), entry.get("message").and_then(Value::as_str).unwrap_or(""))).collect::<Vec<_>>().join("\n");
-                            ui.ctx().copy_text(text);
-                        }
-                    });
-                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                        for entry in logs.iter().rev().take(100).rev() {
-                            let message = entry.get("message").and_then(Value::as_str).unwrap_or("");
-                            ui.horizontal(|ui| {
-                                ui.monospace(message);
-                                if !message.is_empty() && ui.small_button("Copier").clicked() { ui.ctx().copy_text(message.to_owned()); }
-                            });
-                        }
-                    });
-                }
-            });
-        }
-        if let Some(error) = &self.shell.error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = &self.shell.notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
+        self.history_screen_redesigned(ui);
     }
 }

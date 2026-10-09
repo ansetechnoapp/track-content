@@ -1358,10 +1358,7 @@ impl TrackContentApp {
                                     egui::Color32::TRANSPARENT
                                 })
                                 .stroke(if selected {
-                                    egui::Stroke::new(
-                                        1.0,
-                                        ui.visuals().selection.stroke.color,
-                                    )
+                                    egui::Stroke::new(1.0, ui.visuals().selection.stroke.color)
                                 } else {
                                     egui::Stroke::NONE
                                 })
@@ -1416,7 +1413,7 @@ impl TrackContentApp {
                         }
                     });
                 });
-            });
+        });
         let mut tools_departure_authorized = false;
         if let Some(index) = activate_tab_index {
             tools_departure_authorized |= self.request_tab_activation(index);
@@ -1550,145 +1547,157 @@ impl TrackContentApp {
                     .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(egui::Margin::symmetric(14, 12))
                     .show(ui, |ui| {
-                ui.set_width(width.clamp(260.0, 360.0));
-                ui.set_min_height(available.height());
-                ui.add_space(5.0);
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new("Bibliothèque").size(19.0).strong());
-                        ui.small("Modules de production · ressources Stickman");
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::shell_icons::icon_button(
-                            ui,
-                            crate::shell_icons::Icon::Close,
-                            false,
-                            true,
-                            "Fermer la bibliothèque",
-                            egui::vec2(28.0, 28.0),
-                            None,
-                        )
-                        .clicked()
-                        {
-                            close_library = true;
-                        }
-                    });
-                });
-                ui.separator();
-                let mut clear_module_search = false;
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.shell.module_search)
-                            .desired_width(ui.available_width() - 30.0)
-                            .hint_text("Rechercher un module ou une ressource…"),
-                    );
-                    if !self.shell.module_search.is_empty() && ui.small_button("×").clicked() {
-                        clear_module_search = true;
-                    }
-                });
-                if clear_module_search {
-                    self.shell.module_search.clear();
-                }
-                let module_matches = crate::tool_catalog::search_modules(&self.shell.module_search);
-                let reference_matches =
-                    crate::tool_catalog::search_reference_pages(&self.shell.module_search);
-                ui.small(format!(
-                    "{} module(s) · {} ressource(s)",
-                    module_matches.len(),
-                    reference_matches.len()
-                ));
-                let mut current_tab_navigation = None;
-                let mut new_tab_navigation = None;
-                egui::ScrollArea::vertical()
-                    .id_salt("sidebar-modules-and-references")
-                    .max_height((ui.available_height() - 110.0).max(120.0))
-                    .show(ui, |ui| {
-                        for module in &module_matches {
-                            let selected = self.shell.screen == Screen::Module
-                                && self.shell.selected_tool_id == module.id;
-                            ui.horizontal(|ui| {
-                                if crate::shell_icons::icon_button(
-                                    ui,
-                                    crate::shell_icons::Icon::NewTab,
-                                    false,
-                                    true,
-                                    "Ouvrir ce module dans un nouvel onglet",
-                                    egui::vec2(20.0, 20.0),
-                                    None,
-                                )
-                                .clicked()
-                                {
-                                    new_tab_navigation = Some(WorkspaceTab::module(module.id));
-                                }
-                                if ui
-                                    .selectable_label(selected, module.title)
-                                    .on_hover_text("Ouvrir ce module dans l’onglet courant")
+                        ui.set_width(width.clamp(260.0, 360.0));
+                        ui.set_min_height(available.height());
+                        ui.add_space(5.0);
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new("Bibliothèque").size(19.0).strong());
+                                ui.small("Modules de production · ressources Stickman");
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if crate::shell_icons::icon_button(
+                                        ui,
+                                        crate::shell_icons::Icon::Close,
+                                        false,
+                                        true,
+                                        "Fermer la bibliothèque",
+                                        egui::vec2(28.0, 28.0),
+                                        None,
+                                    )
                                     .clicked()
-                                {
-                                    current_tab_navigation = Some(WorkspaceTab::module(module.id));
+                                    {
+                                        close_library = true;
+                                    }
+                                },
+                            );
+                        });
+                        ui.separator();
+                        let mut clear_module_search = false;
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.shell.module_search)
+                                    .desired_width(ui.available_width() - 30.0)
+                                    .hint_text("Rechercher un module ou une ressource…"),
+                            );
+                            if !self.shell.module_search.is_empty()
+                                && ui.small_button("×").clicked()
+                            {
+                                clear_module_search = true;
+                            }
+                        });
+                        if clear_module_search {
+                            self.shell.module_search.clear();
+                        }
+                        let module_matches =
+                            crate::tool_catalog::search_modules(&self.shell.module_search);
+                        let reference_matches =
+                            crate::tool_catalog::search_reference_pages(&self.shell.module_search);
+                        ui.small(format!(
+                            "{} module(s) · {} ressource(s)",
+                            module_matches.len(),
+                            reference_matches.len()
+                        ));
+                        let mut current_tab_navigation = None;
+                        let mut new_tab_navigation = None;
+                        egui::ScrollArea::vertical()
+                            .id_salt("sidebar-modules-and-references")
+                            .max_height((ui.available_height() - 110.0).max(120.0))
+                            .show(ui, |ui| {
+                                for module in &module_matches {
+                                    let selected = self.shell.screen == Screen::Module
+                                        && self.shell.selected_tool_id == module.id;
+                                    ui.horizontal(|ui| {
+                                        if crate::shell_icons::icon_button(
+                                            ui,
+                                            crate::shell_icons::Icon::NewTab,
+                                            false,
+                                            true,
+                                            "Ouvrir ce module dans un nouvel onglet",
+                                            egui::vec2(20.0, 20.0),
+                                            None,
+                                        )
+                                        .clicked()
+                                        {
+                                            new_tab_navigation =
+                                                Some(WorkspaceTab::module(module.id));
+                                        }
+                                        if ui
+                                            .selectable_label(selected, module.title)
+                                            .on_hover_text("Ouvrir ce module dans l’onglet courant")
+                                            .clicked()
+                                        {
+                                            current_tab_navigation =
+                                                Some(WorkspaceTab::module(module.id));
+                                        }
+                                    });
+                                }
+                                if module_matches.is_empty() {
+                                    ui.small("Aucun module correspondant.");
+                                }
+                                if !reference_matches.is_empty() {
+                                    ui.separator();
+                                    ui.small("RESSOURCES STICKMAN");
+                                }
+                                for page in &reference_matches {
+                                    let selected = self.shell.screen == Screen::Reference
+                                        && self.shell.selected_reference_id == page.id;
+                                    ui.horizontal(|ui| {
+                                        if crate::shell_icons::icon_button(
+                                            ui,
+                                            crate::shell_icons::Icon::NewTab,
+                                            false,
+                                            true,
+                                            "Ouvrir cette ressource dans un nouvel onglet",
+                                            egui::vec2(20.0, 20.0),
+                                            None,
+                                        )
+                                        .clicked()
+                                        {
+                                            new_tab_navigation =
+                                                Some(WorkspaceTab::reference(page.id));
+                                        }
+                                        if ui
+                                            .selectable_label(selected, page.title)
+                                            .on_hover_text(
+                                                "Ouvrir cette ressource dans l’onglet courant",
+                                            )
+                                            .clicked()
+                                        {
+                                            current_tab_navigation =
+                                                Some(WorkspaceTab::reference(page.id));
+                                        }
+                                    });
                                 }
                             });
+                        if let Some(target) = new_tab_navigation {
+                            self.open_new_tab(target);
+                        } else if let Some(target) = current_tab_navigation {
+                            self.navigate_current_tab(target);
                         }
-                        if module_matches.is_empty() {
-                            ui.small("Aucun module correspondant.");
-                        }
-                        if !reference_matches.is_empty() {
+                        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                             ui.separator();
-                            ui.small("RESSOURCES STICKMAN");
-                        }
-                        for page in &reference_matches {
-                            let selected = self.shell.screen == Screen::Reference
-                                && self.shell.selected_reference_id == page.id;
-                            ui.horizontal(|ui| {
-                                if crate::shell_icons::icon_button(
-                                    ui,
-                                    crate::shell_icons::Icon::NewTab,
-                                    false,
-                                    true,
-                                    "Ouvrir cette ressource dans un nouvel onglet",
-                                    egui::vec2(20.0, 20.0),
-                                    None,
-                                )
-                                .clicked()
+                            if let Some(active) = self
+                                .project_catalog
+                                .projects
+                                .iter()
+                                .find(|project| project.project_id == self.shell.project_id)
+                            {
+                                let label = if active.project_id == "gui-fixture"
+                                    && active.draft_id.as_deref() == Some("GUI-FIXTURE-DRAFT")
                                 {
-                                    new_tab_navigation = Some(WorkspaceTab::reference(page.id));
-                                }
-                                if ui
-                                    .selectable_label(selected, page.title)
-                                    .on_hover_text("Ouvrir cette ressource dans l’onglet courant")
-                                    .clicked()
-                                {
-                                    current_tab_navigation = Some(WorkspaceTab::reference(page.id));
-                                }
-                            });
-                        }
-                    });
-                if let Some(target) = new_tab_navigation {
-                    self.open_new_tab(target);
-                } else if let Some(target) = current_tab_navigation {
-                    self.navigate_current_tab(target);
-                }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.separator();
-                    if let Some(active) = self
-                        .project_catalog
-                        .projects
-                        .iter()
-                        .find(|project| project.project_id == self.shell.project_id)
-                    {
-                        let label = if active.project_id == "gui-fixture"
-                            && active.draft_id.as_deref() == Some("GUI-FIXTURE-DRAFT")
-                        {
-                            "Démonstration"
-                        } else {
-                            "Projet actif"
-                        };
-                        ui.small(format!("{label} · {}", active.title));
-                    } else {
-                        ui.small("Aucun projet actif");
-                    }
-                    ui.small("Rust · egui · SQLite");
-                });
+                                    "Démonstration"
+                                } else {
+                                    "Projet actif"
+                                };
+                                ui.small(format!("{label} · {}", active.title));
+                            } else {
+                                ui.small("Aucun projet actif");
+                            }
+                            ui.small("Rust · egui · SQLite");
+                        });
                     });
             });
         if close_library {
@@ -2080,5 +2089,4 @@ impl TrackContentApp {
             });
         Some((output.response.rect.height(), max_height, output.inner))
     }
-
 }

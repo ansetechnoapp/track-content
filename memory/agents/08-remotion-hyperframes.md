@@ -1,12 +1,28 @@
-# HyperFrames et historique de migration
+# Moteur de rendu vidéo officiel et historique de migration
 
 Consignes permanentes extraites de la racine et classées par thème. Voir [l’index des consignes](./INDEX.md) pour les frontières de responsabilité.
 
-## Moteur de composition vidéo actif
+## Décision officielle : Canvas 2D + WebCodecs
 
-- HyperFrames est le moteur de composition vidéo du dépôt. Ne pas réintroduire de dépendance, runner, bootstrap ou nouvelle composition Remotion.
-- Les composants HyperFrames restent en TypeScript sans JSX. Séparer strictement props et logique de données, markup HTML, styles Tailwind/CSS et animation CSS/GSAP; les helpers de timing sont purs, déterministes et seekable.
-- Préserver le comportement visible, les médias, la cadence, les transitions et la durée lors d’une évolution. Rechercher une primitive HyperFrames adaptée avant de réécrire un effet visuel nommé; consigner les écarts observés.
-- Les anciennes sources Remotion ont été converties puis supprimées. Si une demande explicite porte un jour sur une source historique, appliquer le workflow `remotion-to-hyperframes`, vérifier le contrat HyperFrames et comparer les rendus de référence avant de retirer cette source.
-- Les anciens MP4/MOV et manifestes de production conservent leur provenance réelle. Ne pas les renommer ni prétendre qu’ils ont été rendus par HyperFrames sans nouveau rendu vérifié.
+- Le moteur canonique de composition vidéo de Track Content est un rendu déterministe **Canvas 2D + WebCodecs H.264**, exécuté dans le Chrome Headless Shell déjà livré avec le logiciel. L’image de chaque frame est dessinée sur Canvas, puis remise directement à `VideoEncoder`; le temps d’une frame dépend d’un index/frame ou d’un temps explicite, jamais de délais `sleep`.
+- La méthode ne requiert pas Playwright. Le runner du logiciel orchestre Chrome headless, la progression, l’annulation, les ressources et les reçus; il ne pilote pas une interface Web. L’accélération matérielle est demandée et rapportée à partir de ce que Chrome a réellement sélectionné, sans la présumer.
+- WebCodecs encode le flux vidéo. FFmpeg demeure l’outil de finition pour le muxage AAC de l’audio, les conversions explicitement requises et les contrôles FFprobe/lecture complète; il ne réencode pas chaque frame du rendu Canvas en fonctionnement normal.
+- Ce moteur sert à composer les scènes graphiques et animations générées dans Track Content. Il ne remplace ni CapCut comme éditeur final, ni les outils dédiés à la capture, à la voix, aux médias importés ou aux opérations de montage.
+- **Aucune nouvelle composition ne doit être créée pour HyperFrames.** Les compositions, modèles et runners HyperFrames déjà présents sont désormais le chemin historique à migrer; conserver leurs sources, reçus et sorties comme références tant que la parité Canvas n’est pas validée.
+- État honnête de l’intégration au 9 octobre 2026 : la décision d’architecture est officielle, mais le runner natif existant appelle encore HyperFrames. Le test Canvas/WebCodecs disponible est synthétique et n’est pas encore un rendu de composition réelle avec audio. Ne pas décrire l’application comme déjà migrée ni annoncer un gain de production établi. La migration du runner, des modèles et de leurs interfaces doit remplacer les points d’entrée HyperFrames avant que l’exécution ne soit exclusivement Canvas/WebCodecs.
+
+## Contrat des compositions Canvas
+
+- Séparer les données de composition, le dessin Canvas et l’orchestration de rendu. Le code de frame est déterministe, sans état caché dépendant de l’ordre d’appel, et permet de rendre directement n’importe quelle frame.
+- Fixer dimensions, cadence, durée, ordre des calques, polices, profils colorimétriques et règles d’alpha dans un manifeste versionné. Le même manifeste alimente l’aperçu et le rendu final; seule la résolution ou le niveau de qualité déclaré peut varier.
+- Préserver visuels, médias, cadence, transitions, durée et synchronisation audio lors de la migration. Comparer des frames échantillonnées et l’export complet avant de retirer un chemin HyperFrames historique.
+- Tous les rendus lourds passent par `tools/resource-scheduler.mjs`, réservent `heavy-render`, inscrivent les processus enfants, appliquent l’annulation et publient un reçu lié au projet et à la somme SHA-256 des entrées.
+- Le précontrôle doit vérifier Chrome, la disponibilité réelle de H.264 WebCodecs, FFmpeg/FFprobe, l’audio, la destination, l’espace, les identifiants projet et le bail avant de démarrer le rendu.
+
+## HyperFrames, Remotion et historique
+
+- HyperFrames n’est plus le moteur officiel pour de nouvelles compositions. Ne pas ajouter de dépendance, runner, bootstrap ou nouveau contenu HyperFrames; les points d’entrée existants restent transitoirement accessibles pour les productions historiques jusqu’à leur migration et doivent être signalés comme legacy.
+- Toute découverte fortuite de Remotion encore exploitable — dépendance dans `package.json`, import, composition, script de rendu ou fixture — doit être évaluée pour migration vers le moteur officiel Canvas/WebCodecs; retirer le code et les dépendances Remotion uniquement après validation de la parité visuelle et sonore. L’interdiction porte sur le code exécutable, pas sur les traces de preuve : les skills `.agents/skills/remotion-to-hyperframes/` et `.agents/skills/hyperframes*`, les médias conservant leur provenance, les commits, journaux et notes historiques ne sont pas nettoyés.
+- Les anciennes sources Remotion déjà migrées restent supprimées. Toute reprise explicite d’une source historique suit le contrat Canvas officiel, garde le fichier source intact et compare les rendus de référence avant de clôturer la migration.
+- Les anciens MP4/MOV et manifestes conservent leur provenance réelle. Ne pas les renommer ni prétendre qu’ils ont été rendus par Canvas/WebCodecs sans nouveau rendu vérifié.
 - Conserver l’état vérifiable et les limites de parité dans `memory/index.md` et le compte rendu daté; respecter le scheduler partagé pour tout rendu.

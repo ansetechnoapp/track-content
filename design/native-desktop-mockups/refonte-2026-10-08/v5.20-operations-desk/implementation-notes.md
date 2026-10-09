@@ -20,18 +20,18 @@
 
 ## Écarts constatés
 
-À l’état projectless, `history_screen` fournit deux colonnes pour les plans et scripts, puis garde hors écran la plupart des sorties projet. Avec un projet actif, il ajoute deux autres listes indépendantes. Les quatre zones scrollables et les panneaux de détail se suivent; la capture fraîche vide montre principalement quatre compteurs et un vaste espace libre. La maquette v5 précédente conservait une page dans le même shell et de grandes cartes empilées; elle ne résolvait pas la surcharge de sections quand les données arrivent.
+Avant la refonte, `history_screen` fournissait deux colonnes pour les plans et scripts, puis gardait hors écran la plupart des sorties projet. Avec un projet actif, il ajoutait deux autres listes indépendantes. Les quatre zones scrollables et panneaux de détail se suivaient; la capture vide montrait quatre compteurs et un vaste espace libre. L’implémentation v5.24 remplace ces sections parallèles par une collection chronologique filtrable et un inspecteur sélectionné.
 
-Le journal unifié et le filtre de source sont une proposition de composition; le code actuel ne regroupe pas encore les trois familles dans une même collection. Leur ordre, les badges de statut, les nombres et les lignes d’exemple des maquettes ne décrivent aucune donnée de production. Ils servent à montrer comment les sources et identifiants natifs resteraient distincts dans une liste commune.
+Le journal unifié et le filtre de source sont maintenant implémentés. Les badges, compteurs et lignes d’exemple des maquettes ne décrivent aucune donnée de production. L’implémentation conserve les identifiants et sources natifs dans une ligne commune sans fusionner leurs portées de persistance.
 
-La maquette d’artefact déplace l’aperçu vidéo du dock droit vers une zone de travail dédiée. Le lecteur conserve les contrôles natifs et l’inspecteur garde les actions associées à la référence locale. Une implémentation devrait préserver `RightPanelTab::ArtifactPreview` ou fournir une navigation équivalente, sans copier automatiquement le fichier média.
+L’implémentation conserve les actions natives d’artefact et leurs destinations d’aperçu existantes. Le déplacement proposé de la vidéo du dock droit vers une zone de travail dédiée n’est pas encore réalisé; aucun média n’a été ouvert pendant les captures v5.24.
 
 ## Capture de diagnostic
 
-`history-current-v520-active.png` vient de `packaging/test-gui-snapshots.mjs` avec les arguments surface `history`, projet `active`, taille `1600x1000`. Ce harnais ouvre un profil temporaire séparé, crée le projet synthétique `gui-fixture`, désactive les interactions et contrôle que la révision reste 1 et qu’aucun plan ou décision humaine n’a été créé. L’environnement `TRACK_CONTENT_PROJECT_ROOT` a été dirigé vers un registre synthétique sous `%TEMP%`; le registre réel du dépôt n’a pas été consulté. La capture n’atteste ni la parité des commandes ni les parcours de lecture/export réels.
+Les captures v5.24 ont été prises avant et après implémentation avec le binaire `gui-diagnostics`, la surface `history`, taille `1600x1000`, un profil temporaire séparé et une racine projet synthétique sous `%TEMP%`. Le projet actif `gui-fixture` reste à la révision 1. Les interactions sont désactivées; le registre de production n’a pas été consulté. Les empreintes sont consignées dans le [manifeste](../observations/build-current/history-current-v524-manifest.json). La capture ne prouve ni la parité d’action ni les parcours d’aperçu/export.
 
 Les aperçus de runs et d’artefacts sont des illustrations synthétiques; aucun run, tâche, opération, artefact ou fichier vidéo n’a été créé ou ouvert. Voir le [manifeste](../observations/build-current/history-current-v520-manifest.json).
 
 ## Périmètre
 
-Seul l’écran natif Opérations et résultats est couvert ici. Le reste de la navigation native et les docks sont dans la refonte globale. React métier `/tools` reste explicitement exclu; la WebView2 native et le shell Outils web restent inclus. Aucun code Rust ou React n’a été modifié dans cette tranche et aucun test n’a été lancé.
+Cette tranche implémente l’écran natif Opérations et résultats. Les états de données non vides et les commandes réelles restent à vérifier. React métier `/tools` reste explicitement exclu; WebView2 native et shell Outils web restent inclus. `cargo check` et le build diagnostic passent; aucun test automatisé n’a été lancé.

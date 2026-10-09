@@ -91,16 +91,46 @@ impl TrackContentApp {
         ui.add_space(12.0);
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Contexte d’exécution").strong());
-            let active = self.project_catalog.projects.iter().find(|project| project.project_id == self.shell.project_id);
-            ui.label(format!("projectId : {}", if self.shell.project_id.is_empty() { "aucun" } else { self.shell.project_id.as_str() }));
-            ui.label(format!("draftId : {}", if self.shell.draft_id.is_empty() { "aucune liaison" } else { self.shell.draft_id.as_str() }));
-            if let Some(active) = active { ui.small(format!("Projet : {} · révision {} · source {}", active.title, active.current_revision, active.source)); }
-            if ui.button("Changer le projet actif…").clicked() { self.shell.screen = Screen::Projects; }
+            let active = self
+                .project_catalog
+                .projects
+                .iter()
+                .find(|project| project.project_id == self.shell.project_id);
+            ui.label(format!(
+                "projectId : {}",
+                if self.shell.project_id.is_empty() {
+                    "aucun"
+                } else {
+                    self.shell.project_id.as_str()
+                }
+            ));
+            ui.label(format!(
+                "draftId : {}",
+                if self.shell.draft_id.is_empty() {
+                    "aucune liaison"
+                } else {
+                    self.shell.draft_id.as_str()
+                }
+            ));
+            if let Some(active) = active {
+                ui.small(format!(
+                    "Projet : {} · révision {} · source {}",
+                    active.title, active.current_revision, active.source
+                ));
+            }
+            if ui.button("Changer le projet actif…").clicked() {
+                self.shell.screen = Screen::Projects;
+            }
             if module.requires_project && self.shell.project_id.trim().is_empty() {
                 ui.colored_label(crate::ui_theme::warning(ui), "Ce module demande un projectId. Aucun projet n’est encore sélectionné dans le prototype natif.");
             }
-            if matches!(module.id, "capcut" | "reuse" | "frame-animation") && self.shell.draft_id.trim().is_empty() {
-                ui.colored_label(crate::ui_theme::warning(ui), "Ce parcours demande aussi un draftId CapCut explicite.");
+            if matches!(module.id, "capcut" | "reuse" | "frame-animation")
+                && self.shell.draft_id.trim().is_empty()
+            {
+                ui.colored_label(
+                    crate::ui_theme::warning(ui),
+                    "Ce parcours demande aussi un draftId CapCut explicite.",
+                );
             }
         });
         ui.add_space(12.0);
@@ -158,25 +188,52 @@ impl TrackContentApp {
             let mut open_backup = false;
             let mut retry_registration = false;
             crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.label(egui::RichText::new("Résultat natif · précontrôle et conversion").strong());
+                ui.label(
+                    egui::RichText::new("Résultat natif · précontrôle et conversion").strong(),
+                );
                 if let Some(result) = &result {
-                    ui.label(format!("{} · draftId {}", result.get("status").and_then(Value::as_str).unwrap_or("résultat"),
-                        result.pointer("/target/draftId").and_then(Value::as_str).or_else(|| result.pointer("/result/draftId").and_then(Value::as_str)).unwrap_or("—")));
-                    egui::ScrollArea::vertical().max_height(250.0).show(ui, |ui| {
-                        ui.add(egui::TextEdit::multiline(&mut result_text).interactive(false).code_editor().desired_width(f32::INFINITY));
-                    });
+                    ui.label(format!(
+                        "{} · draftId {}",
+                        result
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .unwrap_or("résultat"),
+                        result
+                            .pointer("/target/draftId")
+                            .and_then(Value::as_str)
+                            .or_else(|| result.pointer("/result/draftId").and_then(Value::as_str))
+                            .unwrap_or("—")
+                    ));
+                    egui::ScrollArea::vertical()
+                        .max_height(250.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut result_text)
+                                    .interactive(false)
+                                    .code_editor()
+                                    .desired_width(f32::INFINITY),
+                            );
+                        });
                     ui.horizontal_wrapped(|ui| {
                         copied = ui.button("Copier le rapport affiché").clicked();
-                        if report_path.is_some() { open_report = ui.button("Ouvrir le rapport JSON").clicked(); }
-                        if backup_path.is_some() { open_backup = ui.button("Ouvrir la sauvegarde CapCut").clicked(); }
+                        if report_path.is_some() {
+                            open_report = ui.button("Ouvrir le rapport JSON").clicked();
+                        }
+                        if backup_path.is_some() {
+                            open_backup = ui.button("Ouvrir la sauvegarde CapCut").clicked();
+                        }
                     });
                     if self.capture.caption_conversion_result_error.is_some() {
-                        retry_registration = ui.button("Réessayer l’enregistrement du résultat").clicked();
+                        retry_registration = ui
+                            .button("Réessayer l’enregistrement du résultat")
+                            .clicked();
                     }
                 } else {
                     ui.label("Lance d’abord le précontrôle ou la conversion depuis les commandes ci-dessus. Le run sélectionné restera consultable ici après son retour.");
                 }
-                if let Some(error) = result_error { ui.colored_label(crate::ui_theme::error(ui), error); }
+                if let Some(error) = result_error {
+                    ui.colored_label(crate::ui_theme::error(ui), error);
+                }
             });
             if copied {
                 ui.ctx().copy_text(result_text.clone());

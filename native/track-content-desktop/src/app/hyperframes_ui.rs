@@ -1,9 +1,9 @@
 //! HyperFrames rendering progress and result UI.
 
 use super::{
-    egui, json, local_desktop_artifact_path, parse_run_timestamp_ms, ArtifactAction,
-    ArtifactRecord, Database, Digest, Duration, Instant, OperationRecord, PathBuf, Screen,
-    TrackContentApp, Value,
+    ArtifactAction, ArtifactRecord, Database, Digest, Duration, Instant, OperationRecord, PathBuf,
+    Screen, TrackContentApp, Value, egui, json, local_desktop_artifact_path,
+    parse_run_timestamp_ms,
 };
 
 impl TrackContentApp {

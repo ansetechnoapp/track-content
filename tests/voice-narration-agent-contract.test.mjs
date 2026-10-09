@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { approvedVoiceSelection, validateGeneratedResult } from "../tools/generate-voice-narration.mjs";
 import { agentScriptNeedsHumanApproval } from "../tools/agent-script-runner.mjs";
+import { getAgentScript } from "../tools/agent-script-registry.mjs";
 
 function approvedAuditionFixture({ decisionIds = ["a1", "a2"], decision = "approved" } = {}) {
   const audition = (artifactId, sampleLabel) => ({
@@ -118,8 +119,15 @@ test("la narration complète publiée est en attente dans le centre de revue et 
   assert.match(runner, /résultat audio restera en attente de votre revue/);
 });
 
-test("l’exception d’exécution CLI est limitée à la narration liée à une approbation de voix", () => {
+test("l’exception d’exécution CLI couvre la narration liée à une approbation de voix et la génération d’auditions", () => {
   assert.equal(agentScriptNeedsHumanApproval("audio.voice-narration"), false);
-  assert.equal(agentScriptNeedsHumanApproval("audio.voice-audition"), true);
+  assert.equal(agentScriptNeedsHumanApproval("audio.voice-audition"), false);
   assert.equal(agentScriptNeedsHumanApproval("audio.tts-generate"), true);
+
+  const audition = getAgentScript("audio.voice-audition");
+  assert.equal(audition.risk, "write");
+  assert.equal(audition.registerProjectArtifacts, true);
+  assert.equal(audition.reviewApprovalRequired, undefined);
+  assert.equal(audition.desktopApprovalOnly, undefined);
+  assert.ok(audition.resources.locks.includes("voice-tts"));
 });

@@ -1074,16 +1074,108 @@ impl TrackContentApp {
         ui.heading("Vectoriser une illustration");
         ui.label("Choisis une image déjà présente dans le brouillon CapCut lié. L’inspection ne modifie pas le brouillon.");
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("Projet lié").strong());
-            ui.label(format!("projectId : {} · draftId : {}", if self.shell.project_id.is_empty() { "aucun" } else { &self.shell.project_id }, if self.shell.draft_id.is_empty() { "aucune liaison" } else { &self.shell.draft_id }));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Projet lié").strong());
+                ui.label(format!(
+                    "projectId : {} · draftId : {}",
+                    if self.shell.project_id.is_empty() {
+                        "aucun"
+                    } else {
+                        &self.shell.project_id
+                    },
+                    if self.shell.draft_id.is_empty() {
+                        "aucune liaison"
+                    } else {
+                        &self.shell.draft_id
+                    }
+                ));
+                if ui.button("Changer de projet actif…").clicked() {
+                    self.shell.screen = Screen::Projects;
+                }
+            });
             if let Some(project) = &active {
-                ui.small(format!("Titre Studio : {} · titre CapCut : {}", project.title, project.capcut_title.as_deref().unwrap_or("non lié")));
+                ui.small(format!(
+                    "Titre Studio : {} · titre CapCut : {}",
+                    project.title,
+                    project.capcut_title.as_deref().unwrap_or("non lié")
+                ));
             }
-            if !link_ready { ui.colored_label(crate::ui_theme::warning(ui), "Choisis un projet lié au brouillon CapCut exact et dont les titres Studio/CapCut correspondent."); }
-            if ui.button("Changer de projet actif…").clicked() { self.shell.screen = Screen::Projects; }
+            if !link_ready {
+                ui.colored_label(crate::ui_theme::warning(ui), "Choisis un projet lié au brouillon CapCut exact et dont les titres Studio/CapCut correspondent.");
+            }
         });
+
+        let report = self.vectorize.sources_report.clone();
+        let photos = report
+            .as_ref()
+            .and_then(|report| report.get("images"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|image| image.get("kind").and_then(Value::as_str) == Some("photo"))
+            .cloned()
+            .collect::<Vec<_>>();
+        let selected_photo = photos.iter().find(|image| {
+            image.get("mediaId").and_then(Value::as_str)
+                == Some(self.vectorize.selected_media_id.as_str())
+        });
+        let selected_photo_available = selected_photo
+            .is_some_and(|image| image.get("available").and_then(Value::as_bool) == Some(true));
         ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
+
+        let width = ui.available_width();
+        if width >= 1060.0 {
+            ui.columns(3, |columns| {
+                self.render_vectorize_resources(
+                    &mut columns[0],
+                    link_ready,
+                    report.as_ref(),
+                    &photos,
+                    600.0,
+                );
+                self.render_vectorize_canvas(&mut columns[1], selected_photo, 600.0);
+                self.render_vectorize_inspector(&mut columns[2], selected_photo_available, 600.0);
+            });
+        } else if width >= 700.0 {
+            ui.columns(2, |columns| {
+                self.render_vectorize_resources(
+                    &mut columns[0],
+                    link_ready,
+                    report.as_ref(),
+                    &photos,
+                    380.0,
+                );
+                self.render_vectorize_canvas(&mut columns[1], selected_photo, 380.0);
+            });
+            ui.add_space(8.0);
+            self.render_vectorize_inspector(ui, selected_photo_available, 0.0);
+        } else {
+            self.render_vectorize_resources(ui, link_ready, report.as_ref(), &photos, 0.0);
+            ui.add_space(8.0);
+            self.render_vectorize_canvas(ui, selected_photo, 0.0);
+            ui.add_space(8.0);
+            self.render_vectorize_inspector(ui, selected_photo_available, 0.0);
+        }
+
+        self.render_vectorize_feedback(ui);
+        self.render_vectorize_preflight(ui);
+        self.render_vectorize_result(ui);
+        self.render_vectorize_artifacts(ui);
+        self.artifact_video_preview_screen(ui);
+    }
+
+    fn render_vectorize_resources(
+        &mut self,
+        ui: &mut egui::Ui,
+        link_ready: bool,
+        report: Option<&Value>,
+        photos: &[Value],
+        min_height: f32,
+    ) {
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.set_min_height(min_height);
+            ui.label(egui::RichText::new("Ressources").small().strong());
+            ui.heading("Images du brouillon");
             if ui
                 .add_enabled(
                     link_ready && !self.vectorize.loading,
@@ -1097,7 +1189,7 @@ impl TrackContentApp {
             {
                 self.request_vectorize_sources();
             }
-            if let Some(report) = &self.vectorize.sources_report {
+            if let Some(report) = report {
                 ui.small(format!(
                     "Lecture confirmée : {} · empreinte {}",
                     report
@@ -1109,28 +1201,14 @@ impl TrackContentApp {
                         .and_then(Value::as_str)
                         .unwrap_or("—")
                 ));
-            }
-        });
-        if let Some(report) = &self.vectorize.sources_report {
-            let photos = report
-                .get("images")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|image| image.get("kind").and_then(Value::as_str) == Some("photo"))
-                .cloned()
-                .collect::<Vec<_>>();
-            ui.add_space(8.0);
-            ui.heading("Images du brouillon CapCut");
-            if photos.is_empty() {
-                ui.label("Aucune image n’a été trouvée dans les ressources du brouillon lié.");
-            } else {
-                let context = ui.ctx().clone();
-                ui.columns(2, |columns| {
+                if photos.is_empty() {
+                    ui.add_space(12.0);
+                    ui.label("Aucune image n’a été trouvée dans les ressources du brouillon lié.");
+                } else {
                     egui::ScrollArea::vertical()
-                        .max_height(390.0)
-                        .show(&mut columns[0], |ui| {
-                            for image in &photos {
+                        .max_height(520.0)
+                        .show(ui, |ui| {
+                            for image in photos {
                                 let media_id = image
                                     .get("mediaId")
                                     .and_then(Value::as_str)
@@ -1164,15 +1242,14 @@ impl TrackContentApp {
                                         label,
                                     )
                                     .clicked()
+                                    && self.vectorize.selected_media_id != media_id
                                 {
-                                    if self.vectorize.selected_media_id != media_id {
-                                        self.vectorize.selected_media_id = media_id.to_owned();
-                                        self.vectorize.preview = None;
-                                        self.vectorize.error = None;
-                                        self.invalidate_vectorize_preflight();
-                                    }
+                                    self.vectorize.selected_media_id = media_id.to_owned();
+                                    self.vectorize.preview = None;
+                                    self.vectorize.error = None;
+                                    self.invalidate_vectorize_preflight();
                                 }
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     if ui.small_button("Copier le nom").clicked() {
                                         ui.ctx().copy_text(file_name.to_owned());
                                     }
@@ -1180,16 +1257,50 @@ impl TrackContentApp {
                                         ui.ctx().copy_text(media_id.to_owned());
                                     }
                                 });
+                                ui.add_space(3.0);
                             }
                         });
-                    let selected = photos.iter().find(|image| {
-                        image.get("mediaId").and_then(Value::as_str)
-                            == Some(self.vectorize.selected_media_id.as_str())
+                }
+            } else {
+                ui.add_space(18.0);
+                ui.vertical_centered(|ui| {
+                    ui.heading("Aucune lecture effectuée");
+                    ui.label("Les photos disponibles apparaîtront ici après l’actualisation du brouillon lié.");
+                    if !link_ready {
+                        ui.colored_label(crate::ui_theme::warning(ui), "Choisis un projet lié avant de lire les ressources CapCut.");
+                    }
+                });
+            }
+            ui.add_space(6.0);
+            ui.small("La source CapCut reste intacte.");
+        });
+    }
+
+    fn render_vectorize_canvas(
+        &mut self,
+        ui: &mut egui::Ui,
+        selected: Option<&Value>,
+        min_height: f32,
+    ) {
+        let context = ui.ctx().clone();
+        if selected.is_some() {
+            self.load_vectorize_preview(&context);
+        }
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.set_min_height(min_height);
+            ui.label(egui::RichText::new("Aperçu").small().strong());
+            ui.heading("Source sélectionnée");
+            egui::Frame::canvas(ui.style())
+                .inner_margin(egui::Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_min_height(if min_height > 0.0 {
+                        (min_height - 120.0).max(300.0)
+                    } else {
+                        250.0
                     });
                     if let Some(selected) = selected {
-                        self.load_vectorize_preview(&context);
-                        columns[1].vertical(|ui| {
-                            ui.heading(
+                        ui.vertical_centered(|ui| {
+                            ui.label(
                                 selected
                                     .get("fileName")
                                     .and_then(Value::as_str)
@@ -1198,7 +1309,7 @@ impl TrackContentApp {
                             if let Some((_, texture)) = &self.vectorize.preview {
                                 ui.add(
                                     egui::Image::new((texture.id(), texture.size_vec2()))
-                                        .max_width(600.0)
+                                        .max_width(ui.available_width())
                                         .max_height(520.0),
                                 );
                             } else if selected.get("available").and_then(Value::as_bool)
@@ -1222,10 +1333,96 @@ impl TrackContentApp {
                                     .unwrap_or_else(|| "?".to_owned())
                             ));
                         });
+                    } else {
+                        let stage_height = if min_height > 0.0 {
+                            (min_height - 120.0).max(300.0)
+                        } else {
+                            250.0
+                        };
+                        ui.add_space((stage_height * 0.5 - 26.0).max(0.0));
+                        ui.vertical_centered(|ui| {
+                            ui.heading("Aucune image sélectionnée");
+                            ui.label("Actualise les ressources, puis sélectionne une photo disponible pour l’afficher ici.");
+                        });
                     }
                 });
+            ui.separator();
+            ui.label("L’inspection ne modifie pas le brouillon CapCut.");
+        });
+    }
+
+    fn render_vectorize_inspector(
+        &mut self,
+        ui: &mut egui::Ui,
+        selected_photo_available: bool,
+        min_height: f32,
+    ) {
+        crate::ui_theme::workspace_panel(ui, |ui| {
+            ui.set_min_height(min_height);
+            ui.label(egui::RichText::new("Inspecteur").small().strong());
+            ui.heading("Réglages du traitement");
+            let mut settings_changed = false;
+            ui.label("Profil");
+            egui::ComboBox::from_id_salt("native-vectorize-profile")
+                .selected_text(match self.vectorize.profile.as_str() {
+                    "personnage-plat" => "Personnage plat",
+                    "logo" => "Logo",
+                    "noir-et-blanc" => "Noir et blanc",
+                    _ => "Illustration couleur",
+                })
+                .show_ui(ui, |ui| {
+                    for (id, label) in [
+                        ("illustration-couleur", "Illustration couleur"),
+                        ("personnage-plat", "Personnage plat"),
+                        ("logo", "Logo"),
+                        ("noir-et-blanc", "Noir et blanc"),
+                    ] {
+                        settings_changed |= ui
+                            .selectable_value(&mut self.vectorize.profile, id.to_owned(), label)
+                            .changed();
+                    }
+                });
+            ui.label("Prompt associé (facultatif)");
+            settings_changed |= ui
+                .add(
+                    egui::TextEdit::multiline(&mut self.vectorize.prompt)
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Décris l’illustration, son usage et l’étape de production…"),
+                )
+                .changed();
+            if self.vectorize.prompt.encode_utf16().count() > 600 {
+                let mut used = 0;
+                self.vectorize.prompt.retain(|character| {
+                    let character_units = character.len_utf16();
+                    if used + character_units > 600 {
+                        return false;
+                    }
+                    used += character_units;
+                    true
+                });
+                settings_changed = true;
             }
-        }
+            ui.horizontal_wrapped(|ui| {
+                ui.small(format!(
+                    "{} / 600 unités",
+                    self.vectorize.prompt.encode_utf16().count()
+                ));
+                if ui.button("Copier le prompt").clicked() {
+                    ui.ctx().copy_text(self.vectorize.prompt.clone());
+                }
+            });
+            if settings_changed {
+                self.invalidate_vectorize_preflight();
+            }
+            if !selected_photo_available {
+                ui.colored_label(crate::ui_theme::warning(ui), "Sélectionne une photo disponible du brouillon pour lancer le précontrôle Vectorize.");
+            }
+            self.render_module_action_shortcuts(ui, "vectorize");
+        });
+    }
+
+    fn render_vectorize_feedback(&self, ui: &mut egui::Ui) {
         if let Some(error) = &self.vectorize.error {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
@@ -1268,79 +1465,9 @@ impl TrackContentApp {
                 }
             });
         }
-        let selected_photo_available = self
-            .vectorize
-            .sources_report
-            .as_ref()
-            .and_then(|report| report.get("images"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .any(|image| {
-                image.get("mediaId").and_then(Value::as_str)
-                    == Some(self.vectorize.selected_media_id.as_str())
-                    && image.get("kind").and_then(Value::as_str) == Some("photo")
-                    && image.get("available").and_then(Value::as_bool) == Some(true)
-            });
-        ui.add_space(10.0);
-        crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.heading("Réglages du traitement");
-            let mut settings_changed = false;
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Profil");
-                egui::ComboBox::from_id_salt("native-vectorize-profile")
-                    .selected_text(match self.vectorize.profile.as_str() {
-                        "personnage-plat" => "Personnage plat",
-                        "logo" => "Logo",
-                        "noir-et-blanc" => "Noir et blanc",
-                        _ => "Illustration couleur",
-                    })
-                    .show_ui(ui, |ui| {
-                        for (id, label) in [
-                            ("illustration-couleur", "Illustration couleur"),
-                            ("personnage-plat", "Personnage plat"),
-                            ("logo", "Logo"),
-                            ("noir-et-blanc", "Noir et blanc"),
-                        ] {
-                            settings_changed |= ui
-                                .selectable_value(&mut self.vectorize.profile, id.to_owned(), label)
-                                .changed();
-                        }
-                    });
-            });
-            ui.label("Prompt associé (facultatif)");
-            settings_changed |= ui
-                .add(
-                    egui::TextEdit::multiline(&mut self.vectorize.prompt)
-                        .desired_rows(3)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Décris l’illustration, son usage et l’étape de production…"),
-                )
-                .changed();
-            if self.vectorize.prompt.encode_utf16().count() > 600 {
-                let mut used = 0;
-                self.vectorize.prompt.retain(|character| {
-                    let character_units = character.len_utf16();
-                    if used + character_units > 600 {
-                        return false;
-                    }
-                    used += character_units;
-                    true
-                });
-                settings_changed = true;
-            }
-            ui.small(format!(
-                "{} / 600 unités",
-                self.vectorize.prompt.encode_utf16().count()
-            ));
-            if ui.button("Copier le prompt").clicked() {
-                ui.ctx().copy_text(self.vectorize.prompt.clone());
-            }
-            if settings_changed {
-                self.invalidate_vectorize_preflight();
-            }
-        });
+    }
 
+    fn render_vectorize_preflight(&self, ui: &mut egui::Ui) {
         if let Some(preflight) = &self.vectorize.preflight {
             ui.add_space(8.0);
             crate::ui_theme::workspace_panel(ui, |ui| {
@@ -1375,6 +1502,9 @@ impl TrackContentApp {
                 }
             });
         }
+    }
+
+    fn render_vectorize_result(&mut self, ui: &mut egui::Ui) {
         if let Some(result) = self.vectorize.result.clone() {
             ui.add_space(8.0);
             crate::ui_theme::workspace_panel(ui, |ui| {
@@ -1430,6 +1560,9 @@ impl TrackContentApp {
                 }
             });
         }
+    }
+
+    fn render_vectorize_artifacts(&mut self, ui: &mut egui::Ui) {
         let vectorize_artifacts = self
             .shell
             .artifacts
@@ -1502,11 +1635,5 @@ impl TrackContentApp {
                 );
             });
         }
-        ui.add_space(8.0);
-        if !selected_photo_available {
-            ui.colored_label(crate::ui_theme::warning(ui), "Sélectionne une photo disponible du brouillon pour lancer le précontrôle Vectorize.");
-        }
-        self.artifact_video_preview_screen(ui);
-        self.render_module_action_shortcuts(ui, "vectorize");
     }
 }

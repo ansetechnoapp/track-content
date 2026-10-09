@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "title": "Scripts agents v5.18 — comparaison après implémentation",
+  "capturedAt": "2026-10-09",
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "finalExecutableSha256": "ab7e29dfc6b12860ee4707f823e60b4e1b92f1c1441b6dcebd40459788370826",
+  "buildFeature": "gui-diagnostics",
+  "theme": "Auto, rendu clair dans le profil temporaire",
+  "activeCatalogCount": 97,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "captures": [
+    {
+      "image": "module-scripts-current-v518-before.png",
+      "phase": "before-implementation",
+      "projectState": "active",
+      "viewportPoints": {
+        "width": 1600,
+        "height": 1000
+      },
+      "executableSha256": "62557ebf0604cb745f906721f754ff9df95f0b0e1445307b50301aadf7bd2824",
+      "sha256": "02eaf08ba690a752361820ce6fe9bcd40a3abb09b75776891f14fff7db849361",
+      "fixtureRevisionUnchanged": true
+    },
+    {
+      "image": "module-scripts-current-v518-active-final.png",
+      "phase": "after-implementation",
+      "projectState": "active",
+      "viewportPoints": {
+        "width": 1600,
+        "height": 1000
+      },
+      "executableSha256": "ab7e29dfc6b12860ee4707f823e60b4e1b92f1c1441b6dcebd40459788370826",
+      "sha256": "c95c7c80628a8592400490bfec87be3da021d092be68b841c333ea7f1542801e",
+      "fixtureRevisionUnchanged": true
+    },
+    {
+      "image": "module-scripts-current-v518-projectless-final.png",
+      "phase": "after-implementation",
+      "projectState": "projectless",
+      "viewportPoints": {
+        "width": 1600,
+        "height": 1000
+      },
+      "executableSha256": "ab7e29dfc6b12860ee4707f823e60b4e1b92f1c1441b6dcebd40459788370826",
+      "sha256": "283b155570493acbbae5cf64ec2439e173d2f90707f6f0f4c5416f290eb86337",
+      "fixtureRevisionUnchanged": true
+    },
+    {
+      "image": "module-scripts-current-v518-active-narrow-final.png",
+      "phase": "after-implementation",
+      "projectState": "active",
+      "viewportPoints": {
+        "width": 980,
+        "height": 680
+      },
+      "executableSha256": "ab7e29dfc6b12860ee4707f823e60b4e1b92f1c1441b6dcebd40459788370826",
+      "sha256": "0e896df54c94fed4ff3a838c9ffea4fa67261b3ea43a54e286f9a1f64c1ea67d",
+      "fixtureRevisionUnchanged": true
+    }
+  ],
+  "visualInspectionComplete": true,
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "scriptActionsExecuted": false,
+  "actionParityTested": false,
+  "humanApprovalTested": false,
+  "releasePackageTested": false,
+  "notes": [
+    "Les captures après implémentation couvrent le catalogue actif, projectless et une fenêtre de 980 × 680.",
+    "Les écrans de plan, confirmation, exécution, erreur et reprise n’ont pas été actionnés; aucun script n’a été lancé.",
+    "Le registre courant expose 97 actions; la proposition initiale en indiquait 95.",
+    "Les images ont été inspectées visuellement après compilation du binaire référencé."
+  ]
+}

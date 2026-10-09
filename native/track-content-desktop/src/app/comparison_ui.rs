@@ -4,10 +4,10 @@
 //! this module owns the Comparison-specific workflow layered on those shared facilities.
 
 use super::{
-    comparison_pick_file, egui, json, local_desktop_artifact_path, mpsc, project_tool_artifacts,
-    worker, Arc, ArtifactAction, ArtifactRecord, AtomicBool, ComparisonImportMessage,
+    Arc, ArtifactAction, ArtifactRecord, AtomicBool, ComparisonImportMessage,
     ComparisonProbeMessage, ComparisonProbeTarget, Database, OperationRecord, Ordering, PathBuf,
-    Screen, SystemTime, TrackContentApp, TryRecvError, Value, UNIX_EPOCH,
+    Screen, SystemTime, TrackContentApp, TryRecvError, UNIX_EPOCH, Value, comparison_pick_file,
+    egui, json, local_desktop_artifact_path, mpsc, project_tool_artifacts, worker,
 };
 
 #[derive(Debug)]

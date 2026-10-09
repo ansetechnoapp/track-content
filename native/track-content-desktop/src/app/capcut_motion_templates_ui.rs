@@ -1116,14 +1116,46 @@ impl TrackContentApp {
             }
             if let Some(pipeline) = template.get("pipeline") {
                 crate::ui_theme::workspace_panel(ui, |ui| {
-                    ui.strong(pipeline.get("label").and_then(Value::as_str).unwrap_or("Chaîne multi-outils"));
-                    ui.label(pipeline.get("description").and_then(Value::as_str).unwrap_or(""));
-                    for (index, stage) in pipeline.get("stages").and_then(Value::as_array).into_iter().flatten().enumerate() {
-                        ui.small(format!("{:02}. {} · {} -> {} · {}", index + 1,
-                            stage.get("label").and_then(Value::as_str).unwrap_or("Outil"),
-                            stage.get("role").and_then(Value::as_str).unwrap_or("Rôle non renseigné"),
-                            stage.get("output").and_then(Value::as_str).unwrap_or("Sortie non renseignée"),
-                            if stage.get("activation").and_then(Value::as_str) == Some("toujours") { "toujours actif" } else { "selon module" }));
+                    ui.strong(
+                        pipeline
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Chaîne multi-outils"),
+                    );
+                    ui.label(
+                        pipeline
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                    );
+                    for (index, stage) in pipeline
+                        .get("stages")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                    {
+                        ui.small(format!(
+                            "{:02}. {} · {} -> {} · {}",
+                            index + 1,
+                            stage
+                                .get("label")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Outil"),
+                            stage
+                                .get("role")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Rôle non renseigné"),
+                            stage
+                                .get("output")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Sortie non renseignée"),
+                            if stage.get("activation").and_then(Value::as_str) == Some("toujours") {
+                                "toujours actif"
+                            } else {
+                                "selon module"
+                            }
+                        ));
                     }
                     ui.colored_label(crate::ui_theme::warning(ui), "La chaîne décrit les outils et sorties attendus; chaque moteur spécialisé doit être précontrôlé séparément avant exécution.");
                 });

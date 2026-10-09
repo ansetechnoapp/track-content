@@ -1,38 +1,35 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=1920, height=1080">
-    <script src="vendor/gsap.min.js"></script>
-    <link rel="stylesheet" href="styles.css">
-  </head>
-  <body>
-    <main data-hf-id="hf-t1lr" id="root" class="clip" data-composition-id="scene-04" data-start="0" data-duration="8.9333333333" data-width="1920" data-height="1080">
-      <section data-hf-id="hf-j5zu" id="scene" class="clip scene" data-start="0" data-duration="8.9333333333" data-width="1920" data-height="1080">
-        <div data-hf-id="hf-2mey" class="claude-choice">
-          <svg data-hf-id="hf-dwc9" class="pointer" viewBox="0 0 64 76" aria-hidden="true">
-            <path data-hf-id="hf-yon8" d="M5 4 L57 40 L35 43 L46 68 L35 74 L23 48 L9 65 Z" fill="#d97b5d" stroke="#f3f1eb" stroke-width="4" stroke-linejoin="round" />
-          </svg>
-          <div data-hf-id="hf-brzo" class="claude-pill">Claude</div>
-        </div>
-        <div data-hf-id="hf-eox9" class="browser-window">
-          <div data-hf-id="hf-eqve" class="browser-top">
-            <i data-hf-id="hf-d6ya" class="browser-dot"></i><i data-hf-id="hf-odva" class="browser-dot"></i><i data-hf-id="hf-os6b" class="browser-dot"></i>
-          </div>
-        </div>
-      </section>
-    </main>
-    <script>
-      const tl = gsap.timeline({ paused: true });
-      tl.fromTo(".claude-choice", { scale: .94, opacity: 0 }, { scale: 1, opacity: 1, duration: .36, ease: "power2.out" }, .22);
-      tl.to(".pointer", { x: 42, y: 31, duration: .38, ease: "power1.inOut" }, .62);
-      tl.to(".claude-pill", { scale: .96, duration: .12, yoyo: true, repeat: 1, ease: "power1.inOut" }, 1.08);
-      tl.to(".claude-choice", { opacity: 0, duration: .34, ease: "power1.in" }, 2.25);
-      tl.fromTo(".browser-window", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: .56, ease: "power2.out" }, 4.85);
-      tl.to("#scene", { opacity: 0, duration: .4, ease: "power1.in" }, 8.5333333333);
-      window.__timelines = window.__timelines || {};
-      window.__timelines["scene-04"] = tl;
-      tl.seek(0);
-    </script>
-  </body>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=1920,height=1080"><script src="vendor/gsap.min.js"></script><link rel="stylesheet" href="styles.css"></head>
+<body>
+<main id="root" class="clip" data-composition-id="scene-04" data-start="0" data-duration="5" data-width="1920" data-height="1080">
+<section id="scene" class="clip scene" data-start="0" data-duration="5" data-width="1920" data-height="1080">
+  <svg class="octopus octo-hero" viewBox="0 0 240 210" aria-hidden="true">
+    <ellipse class="octo-shadow" cx="128" cy="186" rx="78" ry="10"/>
+    <path class="octo-top" d="M49 48L76 26L184 26L161 48Z"/><path class="octo-side" d="M49 48L76 26V132L49 145Z"/><path class="octo-front" d="M76 38H184V133H76Z"/>
+    <path class="octo-limb" d="M50 70H30V108H50ZM184 70H207V108H184Z"/><path class="octo-limb" d="M66 132H85V168H66ZM94 132H113V170H94ZM125 132H144V170H125ZM154 132H173V168H154Z"/>
+    <rect class="octo-dark" x="96" y="68" width="12" height="15"/><rect class="octo-dark" x="148" y="68" width="12" height="15"/>
+  </svg>
+  <svg class="mascot-trail" viewBox="0 0 420 190" aria-hidden="true"><path d="M8 152H260L322 46" fill="none" stroke="#252422" stroke-width="7"/><path d="M304 38h37v9h-37z" fill="#d77b5c"/><path d="M304 34h37v5h-37z" fill="#cabcae"/></svg>
+  <svg class="cursor-mark" viewBox="0 0 54 68" aria-hidden="true"><path d="M5 4L46 32L28 35L37 57L28 61L18 40L8 53Z" fill="#20201f" stroke="#f5f3ee" stroke-width="3" stroke-linejoin="round"/></svg>
+  <div class="claude-chip">Claude</div>
+  <div class="browser-frame web-preview">
+    <div class="browser-head"><i></i><i></i><i></i><span class="url"></span></div>
+    <div class="web-body"><div class="web-canvas"><div class="web-title"></div><div class="web-copy" style="width:130px"></div><div class="web-copy" style="width:180px"></div><div class="web-art"><i></i></div><div class="web-button"></div><div class="selection-outline"></div><div class="web-cursor"></div></div><div class="claude-sidepanel"><div class="side-brand"><i></i>Claude</div><div class="side-line"></div><div class="side-line" style="width:80%"></div><div class="side-line" style="width:92%"></div></div></div>
+  </div>
+</section>
+</main>
+<script>
+const tl=gsap.timeline({paused:true});
+tl.fromTo(".octo-hero",{opacity:0,scale:.92},{opacity:1,scale:1,duration:.42,ease:"power2.out"},0);
+tl.fromTo(".mascot-trail",{opacity:0},{opacity:1,duration:.28},.72);
+tl.fromTo(".cursor-mark",{opacity:0,x:-14,y:10},{opacity:1,x:0,y:0,duration:.3,ease:"power2.out"},1.28);
+tl.fromTo(".claude-chip",{opacity:0,scale:.9},{opacity:1,scale:1,duration:.35,ease:"power2.out"},1.58);
+tl.to(".cursor-mark",{x:72,y:-56,duration:.34,ease:"power1.inOut"},2.1);
+tl.fromTo(".web-preview",{opacity:0,scale:.97},{opacity:1,scale:1,duration:.45,ease:"power2.out"},3.55);
+tl.to(".octo-hero,.mascot-trail,.cursor-mark,.claude-chip",{opacity:0,duration:.34,ease:"power1.in"},3.75);
+tl.to("#scene",{opacity:0,duration:.3,ease:"power1.in"},4.7);
+window.__timelines=window.__timelines||{};window.__timelines["scene-04"]=tl;tl.seek(0);
+</script>
+</body>
 </html>

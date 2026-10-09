@@ -107,7 +107,7 @@ async function createManifest(args) {
     height: canvas.height,
     fps: 30,
     durationSeconds,
-    renderer: "Rendu local HyperFrames; piste assemblée dans CapCut",
+    renderer: "Rendu local Canvas 2D + WebCodecs H.264; piste assemblée dans CapCut",
     clips: media,
     generatedAt: new Date().toISOString(),
   };

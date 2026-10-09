@@ -27,7 +27,7 @@ import { createVectorizeJob, createVectorizeSource, getVectorizeJob, getVectoriz
 import { cloneSpeechCapcutProject, createComparisonCapcutProject, createEmptyCapcutProject as createEmptyCapcutDraft, createSpeechCapcutProject, findLatestComparisonSource, importComparisonAudio, importComparisonIntroMotion, importComparisonSource } from "./capcut-comparison-service.mjs";
 import { buildTtsToneFilter, edgeTtsProsodyArgs, resolveTtsSettings } from "./tts-controls.mjs";
 import { detectTtsLanguage } from "./tts-language-detection.mjs";
-import { TTS_LANGUAGE_KEYS, TTS_LANGUAGE_PROFILES, TTS_VOICE_KEYS } from "./tts-voice-catalog.mjs";
+import { TTS_DEFAULT_VOICE_KEY, TTS_LANGUAGE_KEYS, TTS_LANGUAGE_PROFILES, TTS_VOICE_KEYS } from "./tts-voice-catalog.mjs";
 import { VOICE_HUMS, VOICE_PACES, VOICE_SOURCES, polishVoiceFile } from "./voice-polish-core.mjs";
 import { buildWordSrt, validateWordCues, wordTimingAudit } from "./word-subtitles.mjs";
 import { countTtsWords } from "./tts-text-audit.mjs";
@@ -704,7 +704,7 @@ function ttsLanguage(value) {
 }
 
 function ttsVoice(value, language, text) {
-  const voiceKey = String(value || "male");
+  const voiceKey = String(value || TTS_DEFAULT_VOICE_KEY);
   if (!TTS_VOICE_KEYS.has(voiceKey)) throw new HttpError("Voix invalide : choisissez une voix proposée.", 400);
   const requestedLanguage = ttsLanguage(language);
   const detection = requestedLanguage === "auto" ? detectTtsLanguage(text) : { language: requestedLanguage, confidence: "manual" };

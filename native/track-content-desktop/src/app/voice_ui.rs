@@ -2,12 +2,13 @@
 
 use super::{
     ArtifactAction, ArtifactRecord, BTreeSet, Database, Digest, Duration, Instant, OpenOptions,
-    Path, PathBuf, Read, Receiver, Screen, Sha256, TrackContentApp, TryRecvError, Value,
-    VoiceComparisonPlayer, VoiceComparisonPreview, Write, comparison_pick_file, egui,
-    is_uuid_v4_identifier, json, local_desktop_artifact_path, local_voice_request_metadata,
-    local_voice_tts_settings, mpsc, saved_voice_auditions, voice_polish_candidate_paths,
-    voice_tts_default_batch_settings, voice_tts_default_settings, voice_tts_preflight_matches,
-    voice_tts_preflight_request_id, voice_tts_profile_settings, voice_tts_signature,
+    Path, PathBuf, Read, Receiver, Screen, Sha256, TrackContentApp, TryRecvError,
+    VOICE_TTS_DEFAULT_VOICE, Value, VoiceComparisonPlayer, VoiceComparisonPreview, Write,
+    comparison_pick_file, egui, is_uuid_v4_identifier, json, local_desktop_artifact_path,
+    local_voice_request_metadata, local_voice_tts_settings, mpsc, saved_voice_auditions,
+    voice_polish_candidate_paths, voice_tts_default_batch_settings, voice_tts_default_settings,
+    voice_tts_preflight_matches, voice_tts_preflight_request_id, voice_tts_profile_settings,
+    voice_tts_signature,
 };
 
 impl TrackContentApp {
@@ -22,7 +23,7 @@ impl TrackContentApp {
         self.voice.tts_purpose = "audition".to_owned();
         self.voice.tts_approved_audition_request_id = None;
         self.voice.tts_language = "auto".to_owned();
-        self.voice.tts_voice = "male".to_owned();
+        self.voice.tts_voice = VOICE_TTS_DEFAULT_VOICE.to_owned();
         self.voice.tts_profile = "natural".to_owned();
         self.voice.tts_settings = voice_tts_default_settings();
         self.voice.tts_batch_mode = false;
@@ -143,7 +144,7 @@ impl TrackContentApp {
             self.voice.tts_voice = request
                 .get("voice")
                 .and_then(Value::as_str)
-                .unwrap_or("male")
+                .unwrap_or(VOICE_TTS_DEFAULT_VOICE)
                 .to_owned();
             self.voice.tts_batch_mode =
                 request.get("schema_version").and_then(Value::as_u64) == Some(2);
@@ -539,7 +540,10 @@ impl TrackContentApp {
                 });
             }
             if self.voice.review_loaded_project_id.is_empty() {
-                ui.colored_label(crate::ui_theme::warning(ui), "Choisissez un projet pour consulter ses demandes de validation.");
+                ui.colored_label(
+                    crate::ui_theme::warning(ui),
+                    "Choisissez un projet pour consulter ses demandes de validation.",
+                );
             }
             if let Some(error) = &self.voice.review_error {
                 ui.colored_label(crate::ui_theme::error(ui), error);
@@ -1479,7 +1483,10 @@ impl TrackContentApp {
                     }
                 }
                 if ui
-                    .add_enabled(!active && !self.voice.polish_input_path.is_empty(), egui::Button::new("Choisir le dossier de sortie…"))
+                    .add_enabled(
+                        !active && !self.voice.polish_input_path.is_empty(),
+                        egui::Button::new("Choisir le dossier de sortie…"),
+                    )
                     .clicked()
                 {
                     if let Some(directory) = rfd::FileDialog::new()
@@ -1495,9 +1502,15 @@ impl TrackContentApp {
                 ui.label("Aucun enregistrement sélectionné.");
             } else {
                 ui.small(format!("Source : {}", self.voice.polish_input_path));
-                ui.small(format!("Dossier de sortie : {}", self.voice.polish_output_directory));
+                ui.small(format!(
+                    "Dossier de sortie : {}",
+                    self.voice.polish_output_directory
+                ));
                 if self.voice.polish_output_path.is_empty() {
-                    ui.colored_label(crate::ui_theme::warning(ui), "Aucun chemin de sortie libre n’est disponible.");
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        "Aucun chemin de sortie libre n’est disponible.",
+                    );
                 } else {
                     ui.small(format!("Nouveau WAV : {}", self.voice.polish_output_path));
                     ui.small(format!("Rapport : {}", self.voice.polish_report_path));
@@ -1506,7 +1519,9 @@ impl TrackContentApp {
             if active {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Nettoyage local en cours; les chemins restent verrouillés jusqu’à la fin.");
+                    ui.label(
+                        "Nettoyage local en cours; les chemins restent verrouillés jusqu’à la fin.",
+                    );
                 });
             }
             if let Some(error) = &self.voice.polish_error {
@@ -1532,13 +1547,30 @@ impl TrackContentApp {
                 self.shell.module_action_id = "audio.voice-polish".to_owned();
                 self.scripts.selected_id = self.shell.module_action_id.clone();
                 self.scripts.inputs.clear();
-                self.scripts.inputs.insert("inputAudio".to_owned(), self.voice.polish_input_path.clone());
-                self.scripts.inputs.insert("outputAudio".to_owned(), self.voice.polish_output_path.clone());
-                self.scripts.inputs.insert("reportPath".to_owned(), self.voice.polish_report_path.clone());
-                self.scripts.inputs.insert("voiceSource".to_owned(), "recorded".to_owned());
-                self.scripts.inputs.insert("voicePace".to_owned(), "normal".to_owned());
-                self.scripts.inputs.insert("hum".to_owned(), "auto".to_owned());
-                self.scripts.inputs.insert("declip".to_owned(), "off".to_owned());
+                self.scripts.inputs.insert(
+                    "inputAudio".to_owned(),
+                    self.voice.polish_input_path.clone(),
+                );
+                self.scripts.inputs.insert(
+                    "outputAudio".to_owned(),
+                    self.voice.polish_output_path.clone(),
+                );
+                self.scripts.inputs.insert(
+                    "reportPath".to_owned(),
+                    self.voice.polish_report_path.clone(),
+                );
+                self.scripts
+                    .inputs
+                    .insert("voiceSource".to_owned(), "recorded".to_owned());
+                self.scripts
+                    .inputs
+                    .insert("voicePace".to_owned(), "normal".to_owned());
+                self.scripts
+                    .inputs
+                    .insert("hum".to_owned(), "auto".to_owned());
+                self.scripts
+                    .inputs
+                    .insert("declip".to_owned(), "off".to_owned());
                 self.scripts.plan = None;
                 self.voice.polish_error = None;
             }
@@ -1780,7 +1812,7 @@ impl TrackContentApp {
         if !matches!(self.voice.tts_language.as_str(), "auto" | "fr")
             && self.voice.tts_voice == "henri"
         {
-            self.voice.tts_voice = "male".to_owned();
+            self.voice.tts_voice = VOICE_TTS_DEFAULT_VOICE.to_owned();
             controls_changed = true;
         }
         if self.voice.tts_voice == "henri" && self.voice.tts_language == "auto" {
@@ -1977,24 +2009,57 @@ impl TrackContentApp {
                 .cloned();
             let signature = voice_tts_signature(&self.shell.project_id, &audition);
             crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.label(egui::RichText::new("Audition à écouter avant la narration complète").strong());
-                ui.label(format!("{} · {} s · {} repères mot à mot", audition.get("voiceLabel").and_then(Value::as_str).unwrap_or("Edge TTS"), audition.get("durationSeconds").and_then(Value::as_f64).unwrap_or(0.0), audition.pointer("/wordTimingAudit/cueCount").and_then(Value::as_u64).unwrap_or(0)));
+                ui.label(
+                    egui::RichText::new("Audition à écouter avant la narration complète").strong(),
+                );
+                ui.label(format!(
+                    "{} · {} s · {} repères mot à mot",
+                    audition
+                        .get("voiceLabel")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Edge TTS"),
+                    audition
+                        .get("durationSeconds")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0),
+                    audition
+                        .pointer("/wordTimingAudit/cueCount")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                ));
                 if let Some(audio) = &audio {
-                    if ui.button("Ouvrir l’audition avec le lecteur associé").clicked() {
-                        self.reveal_desktop_path(PathBuf::from(&audio.storage_ref).as_path(), false);
+                    if ui
+                        .button("Ouvrir l’audition avec le lecteur associé")
+                        .clicked()
+                    {
+                        self.reveal_desktop_path(
+                            PathBuf::from(&audio.storage_ref).as_path(),
+                            false,
+                        );
                         self.voice.tts_audition_opened_request_id = Some(audition_id.clone());
                     }
                 } else {
-                    ui.colored_label(crate::ui_theme::warning(ui), "Le MP3 de cette audition n’est pas disponible dans les résultats Desktop.");
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        "Le MP3 de cette audition n’est pas disponible dans les résultats Desktop.",
+                    );
                 }
-                if self.voice.tts_audition_opened_request_id.as_deref() == Some(audition_id.as_str()) {
+                if self.voice.tts_audition_opened_request_id.as_deref()
+                    == Some(audition_id.as_str())
+                {
                     ui.small("Écoute l’extrait dans le lecteur audio, puis confirme seulement si la voix et la diction conviennent.");
-                    if ui.button("J’ai écouté et je valide cette audition").clicked() {
+                    if ui
+                        .button("J’ai écouté et je valide cette audition")
+                        .clicked()
+                    {
                         self.approve_voice_tts_audition(&audition);
                     }
                 }
                 if signature.is_some() && self.voice.tts_approved_signature == signature {
-                    ui.colored_label(crate::ui_theme::success(ui), "Audition écoutée et validée pour cette voix et ces réglages.");
+                    ui.colored_label(
+                        crate::ui_theme::success(ui),
+                        "Audition écoutée et validée pour cette voix et ces réglages.",
+                    );
                 }
             });
         }
@@ -2007,77 +2072,155 @@ impl TrackContentApp {
             }
             let mut selection_changes = Vec::new();
             for (result, artifact) in &audition_candidates {
-                let request_id = result.get("requestId").and_then(Value::as_str).unwrap_or_default().to_owned();
+                let request_id = result
+                    .get("requestId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
                 let was_selected = self.voice.comparison_selection.contains(&request_id);
                 let mut selected = was_selected;
                 ui.push_id(request_id.clone(), |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.checkbox(&mut selected, "Comparer");
-                        ui.strong(result.get("voiceLabel").and_then(Value::as_str).unwrap_or("Edge TTS"));
-                        ui.label(format!("{} · {} · {} s", result.get("profile").and_then(Value::as_str).unwrap_or("profil inconnu"),
-                            result.get("language").and_then(Value::as_str).unwrap_or("langue inconnue"),
-                            result.get("durationSeconds").and_then(Value::as_f64).unwrap_or(0.0)));
-                        if ui.small_button("Copier le chemin").clicked() { ui.ctx().copy_text(artifact.storage_ref.clone()); }
+                        ui.strong(
+                            result
+                                .get("voiceLabel")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Edge TTS"),
+                        );
+                        ui.label(format!(
+                            "{} · {} · {} s",
+                            result
+                                .get("profile")
+                                .and_then(Value::as_str)
+                                .unwrap_or("profil inconnu"),
+                            result
+                                .get("language")
+                                .and_then(Value::as_str)
+                                .unwrap_or("langue inconnue"),
+                            result
+                                .get("durationSeconds")
+                                .and_then(Value::as_f64)
+                                .unwrap_or(0.0)
+                        ));
+                        if ui.small_button("Copier le chemin").clicked() {
+                            ui.ctx().copy_text(artifact.storage_ref.clone());
+                        }
                         if ui.small_button("Ouvrir seul").clicked() {
-                            self.reveal_desktop_path(PathBuf::from(&artifact.storage_ref).as_path(), false);
+                            self.reveal_desktop_path(
+                                PathBuf::from(&artifact.storage_ref).as_path(),
+                                false,
+                            );
                             self.voice.tts_audition_opened_request_id = Some(request_id.clone());
                         }
                     });
-                    if self.voice.tts_audition_opened_request_id.as_deref() == Some(request_id.as_str())
-                        && ui.button("J’ai écouté ce profil et je le valide pour la narration").clicked()
+                    if self.voice.tts_audition_opened_request_id.as_deref()
+                        == Some(request_id.as_str())
+                        && ui
+                            .button("J’ai écouté ce profil et je le valide pour la narration")
+                            .clicked()
                     {
                         self.approve_voice_tts_audition(result);
                     }
                 });
-                if selected != was_selected { selection_changes.push((request_id, selected)); }
+                if selected != was_selected {
+                    selection_changes.push((request_id, selected));
+                }
             }
             for (request_id, selected) in selection_changes {
                 if selected {
                     if self.voice.comparison_selection.len() < 4 {
                         self.voice.comparison_selection.insert(request_id);
                     } else {
-                        self.voice.comparison_error = Some("Le comparatif simultané accepte au maximum quatre auditions.".to_owned());
+                        self.voice.comparison_error = Some(
+                            "Le comparatif simultané accepte au maximum quatre auditions."
+                                .to_owned(),
+                        );
                     }
                 } else {
                     self.voice.comparison_selection.remove(&request_id);
                 }
             }
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{} audition(s) sélectionnée(s)", self.voice.comparison_selection.len()));
-                if ui.add_enabled((2..=4).contains(&self.voice.comparison_selection.len()) && !self.voice.comparison_loading,
-                    egui::Button::new("Préparer le comparatif")).clicked() {
+                ui.label(format!(
+                    "{} audition(s) sélectionnée(s)",
+                    self.voice.comparison_selection.len()
+                ));
+                if ui
+                    .add_enabled(
+                        (2..=4).contains(&self.voice.comparison_selection.len())
+                            && !self.voice.comparison_loading,
+                        egui::Button::new("Préparer le comparatif"),
+                    )
+                    .clicked()
+                {
                     self.start_voice_comparison();
                 }
                 if self.voice.comparison_loading {
                     ui.spinner();
                     ui.label("Vérification SHA-256 et préparation séquentielle des lecteurs…");
                 }
-                if ui.add_enabled(self.voice.comparison_players.len() >= 2,
-                    egui::Button::new("Tout écouter en même temps")).clicked() { self.play_voice_comparison(); }
-                if ui.add_enabled(!self.voice.comparison_players.is_empty(),
-                    egui::Button::new("Arrêter tout")).clicked() { self.stop_voice_comparison(); }
-                if ui.add_enabled(!self.voice.comparison_players.is_empty(),
-                    egui::Button::new("Fermer les lecteurs")).clicked() { self.close_voice_comparison(); }
+                if ui
+                    .add_enabled(
+                        self.voice.comparison_players.len() >= 2,
+                        egui::Button::new("Tout écouter en même temps"),
+                    )
+                    .clicked()
+                {
+                    self.play_voice_comparison();
+                }
+                if ui
+                    .add_enabled(
+                        !self.voice.comparison_players.is_empty(),
+                        egui::Button::new("Arrêter tout"),
+                    )
+                    .clicked()
+                {
+                    self.stop_voice_comparison();
+                }
+                if ui
+                    .add_enabled(
+                        !self.voice.comparison_players.is_empty(),
+                        egui::Button::new("Fermer les lecteurs"),
+                    )
+                    .clicked()
+                {
+                    self.close_voice_comparison();
+                }
             });
             let mut volume_errors = Vec::new();
             for candidate in &mut self.voice.comparison_players {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(&candidate.label);
-                    ui.small(format!("#{}", candidate.request_id.chars().take(8).collect::<String>()));
+                    ui.small(format!(
+                        "#{}",
+                        candidate.request_id.chars().take(8).collect::<String>()
+                    ));
                     let mut volume = candidate.player.volume_percent();
-                    if ui.add(egui::Slider::new(&mut volume, 0..=100).text("Volume")).changed() {
-                        if let Err(error) = candidate.player.set_volume_percent(volume) { volume_errors.push(error); }
+                    if ui
+                        .add(egui::Slider::new(&mut volume, 0..=100).text("Volume"))
+                        .changed()
+                    {
+                        if let Err(error) = candidate.player.set_volume_percent(volume) {
+                            volume_errors.push(error);
+                        }
                     }
                     let duration = candidate.player.duration_ms();
                     if duration > 0 {
                         let position = candidate.player.position_ms();
-                        ui.add(egui::ProgressBar::new(position as f32 / duration as f32)
-                            .text(format!("{} / {} s", position / 1_000, duration / 1_000)));
+                        ui.add(
+                            egui::ProgressBar::new(position as f32 / duration as f32)
+                                .text(format!("{} / {} s", position / 1_000, duration / 1_000)),
+                        );
                     }
                 });
             }
-            if !volume_errors.is_empty() { self.voice.comparison_error = Some(volume_errors.join(" · ")); }
-            if let Some(error) = &self.voice.comparison_error { ui.colored_label(crate::ui_theme::error(ui), error); }
+            if !volume_errors.is_empty() {
+                self.voice.comparison_error = Some(volume_errors.join(" · "));
+            }
+            if let Some(error) = &self.voice.comparison_error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
         });
         if let Some(result) = &self.voice.tts_result {
             let mut serialized = serde_json::to_string_pretty(result).unwrap_or_default();
@@ -2161,27 +2304,66 @@ impl TrackContentApp {
             crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.label(egui::RichText::new("Synchroniser dans le brouillon CapCut lié").strong());
                 if let Some(project) = project {
-                    ui.label(format!("{} · projectId {} · draftId {} · révision {}", project.title, project.project_id,
-                        project.draft_id.as_deref().unwrap_or("aucune liaison"), project.current_revision));
+                    ui.label(format!(
+                        "{} · projectId {} · draftId {} · révision {}",
+                        project.title,
+                        project.project_id,
+                        project.draft_id.as_deref().unwrap_or("aucune liaison"),
+                        project.current_revision
+                    ));
                 }
                 ui.small("Le précontrôle vérifie le brouillon exact. Après validation, l’application ajoute deux nouvelles pistes au brouillon actuellement lié et sauvegarde les miroirs avant l’écriture.");
                 ui.horizontal(|ui| {
                     ui.label("Décalage de la voix");
-                    offset_changed = ui.add_enabled(!voice_run_active, egui::DragValue::new(&mut self.voice.sync_offset_seconds)
-                        .range(0.0..=86_400.0).speed(0.1).suffix(" s")).changed();
+                    offset_changed = ui
+                        .add_enabled(
+                            !voice_run_active,
+                            egui::DragValue::new(&mut self.voice.sync_offset_seconds)
+                                .range(0.0..=86_400.0)
+                                .speed(0.1)
+                                .suffix(" s"),
+                        )
+                        .changed();
                     ui.label("Repères texte et piste audio suivent le même décalage.");
                 });
                 match (&audio, &report) {
                     (Some(audio), Some(report)) => {
-                        ui.small(format!("MP3 : {} · Rapport Edge TTS : {} · requestId {}", audio.name, report.name, request_id));
-                        prepare_sync = ui.add_enabled(link_ready && !voice_run_active, egui::Button::new("Préparer le précontrôle de synchronisation CapCut")).clicked();
+                        ui.small(format!(
+                            "MP3 : {} · Rapport Edge TTS : {} · requestId {}",
+                            audio.name, report.name, request_id
+                        ));
+                        prepare_sync = ui
+                            .add_enabled(
+                                link_ready && !voice_run_active,
+                                egui::Button::new(
+                                    "Préparer le précontrôle de synchronisation CapCut",
+                                ),
+                            )
+                            .clicked();
                     }
-                    _ => { ui.colored_label(crate::ui_theme::warning(ui), "Le MP3 ou le rapport de cette narration n’est pas disponible dans les résultats Desktop."); }
+                    _ => {
+                        ui.colored_label(crate::ui_theme::warning(ui), "Le MP3 ou le rapport de cette narration n’est pas disponible dans les résultats Desktop.");
+                    }
                 }
-                if !link_ready { ui.colored_label(crate::ui_theme::warning(ui), "Une liaison projectId/draftId avec titres strictement identiques est requise."); }
+                if !link_ready {
+                    ui.colored_label(crate::ui_theme::warning(ui), "Une liaison projectId/draftId avec titres strictement identiques est requise.");
+                }
                 if let Some(preflight) = &self.voice.sync_preflight {
-                    ui.small(format!("Précontrôle prêt · brouillon {} · décalage {} s · empreinte {}", preflight.get("draftId").and_then(Value::as_str).unwrap_or("—"),
-                        preflight.get("offsetSeconds").and_then(Value::as_f64).unwrap_or(0.0), preflight.get("fingerprint").and_then(Value::as_str).unwrap_or("—")));
+                    ui.small(format!(
+                        "Précontrôle prêt · brouillon {} · décalage {} s · empreinte {}",
+                        preflight
+                            .get("draftId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("—"),
+                        preflight
+                            .get("offsetSeconds")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0),
+                        preflight
+                            .get("fingerprint")
+                            .and_then(Value::as_str)
+                            .unwrap_or("—")
+                    ));
                     ui.small("L’étape d’application exige un plan à jour puis une confirmation explicite dans Track Content Desktop.");
                 }
             });

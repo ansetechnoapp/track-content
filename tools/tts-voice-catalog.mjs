@@ -49,8 +49,13 @@ export const TTS_LANGUAGE_PROFILES = Object.freeze({
 export const TTS_LANGUAGE_KEYS = new Set(Object.keys(TTS_LANGUAGE_PROFILES));
 export const TTS_VOICE_KEYS = new Set(["male", "female", "henri"]);
 
+// Voix appliquée quand aucune voix n’est précisée : en français, la clé « female »
+// est fr-FR-VivienneMultilingualNeural. Règle et portée dans
+// memory/agents/03-video-capcut-medias.md (§ « Voix de synthèse »).
+export const TTS_DEFAULT_VOICE_KEY = "female";
+
 export function resolveTtsVoice(value, language, text) {
-  const voiceKey = String(value || "male");
+  const voiceKey = String(value || TTS_DEFAULT_VOICE_KEY);
   if (!TTS_VOICE_KEYS.has(voiceKey)) throw new Error("Voix invalide : choisissez une voix proposée.");
   const requestedLanguage = String(language || "auto");
   if (requestedLanguage !== "auto" && !TTS_LANGUAGE_KEYS.has(requestedLanguage)) {

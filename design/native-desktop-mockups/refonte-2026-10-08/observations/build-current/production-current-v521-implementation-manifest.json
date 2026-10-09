@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "title": "Nouvelle production v5.21 — captures après implémentation",
+  "capturedAt": "2026-10-09",
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executableSha256": "62557ebf0604cb745f906721f754ff9df95f0b0e1445307b50301aadf7bd2824",
+  "buildFeature": "gui-diagnostics",
+  "theme": "Auto, rendu clair dans le profil temporaire",
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "captures": [
+    {
+      "image": "production-current-v521-active-final.png",
+      "source": "gui-diagnostics read-only framebuffer capture",
+      "projectState": "active",
+      "stage": "recipe-catalog",
+      "viewportPoints": {
+        "width": 1600,
+        "height": 1000
+      },
+      "sha256": "466de7543b8973602013272c861daa73f1018d09c00018552241b2d44b926a72",
+      "fixtureRevisionUnchanged": true
+    },
+    {
+      "image": "production-current-v521-projectless-final.png",
+      "source": "gui-diagnostics read-only framebuffer capture",
+      "projectState": "projectless",
+      "stage": "recipe-catalog",
+      "viewportPoints": {
+        "width": 1600,
+        "height": 1000
+      },
+      "sha256": "98408785d9212aa524e926c317e9e43a41910f3e32e8c9fdefc9b567bce8d3e3",
+      "fixtureRevisionUnchanged": true
+    },
+    {
+      "image": "production-current-v521-brief-active-final.png",
+      "source": "gui-diagnostics read-only framebuffer capture",
+      "projectState": "active",
+      "stage": "brief-and-sources",
+      "viewportPoints": {
+        "width": 1600,
+        "height": 1000
+      },
+      "sha256": "03f6458b220ddb2c2acb3c16a5b4bc356b6ccd4a100b3ac3decaf0af5508a4d2",
+      "fixtureRevisionUnchanged": true
+    },
+    {
+      "image": "production-current-v521-brief-projectless-final.png",
+      "source": "gui-diagnostics read-only framebuffer capture",
+      "projectState": "projectless",
+      "stage": "brief-and-sources",
+      "viewportPoints": {
+        "width": 1600,
+        "height": 1000
+      },
+      "sha256": "f286e41c920e103dbee904eead0e7dd5184bf42d74dcec91688c1a0a08771f29",
+      "fixtureRevisionUnchanged": true
+    },
+    {
+      "image": "production-current-v521-active-narrow-final.png",
+      "source": "gui-diagnostics read-only framebuffer capture",
+      "projectState": "active",
+      "stage": "recipe-catalog",
+      "viewportPoints": {
+        "width": 980,
+        "height": 680
+      },
+      "sha256": "b6388d9da93d11cc8624b5377ff3987c57184e4a4117490ba53caefc8a1feb3b",
+      "fixtureRevisionUnchanged": true
+    },
+    {
+      "image": "production-current-v521-brief-active-narrow-final.png",
+      "source": "gui-diagnostics read-only framebuffer capture",
+      "projectState": "active",
+      "stage": "brief-and-sources",
+      "viewportPoints": {
+        "width": 980,
+        "height": 680
+      },
+      "sha256": "643be0dba7fd859470cd79bd102722b41607b771740a43829d0911d78c32214b",
+      "fixtureRevisionUnchanged": true
+    }
+  ],
+  "visualInspectionComplete": true,
+  "fixtureRevisionUnchanged": true,
+  "mediaOpened": false,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "runsTasksOrOperationsCreated": false,
+  "actionParityTested": false,
+  "humanApprovalTested": false,
+  "releasePackageTested": false,
+  "notes": [
+    "Les captures actives utilisent uniquement la fixture synthétique gui-fixture; aucune base de production n'a été lue.",
+    "Les captures étroites montrent le haut de la zone de travail; la suite de la bibliothèque et le bas du formulaire se consultent par défilement.",
+    "Les vues de plan enregistré et de revue humaine n'ont pas été créées ni capturées."
+  ]
+}

@@ -1085,35 +1085,82 @@ impl TrackContentApp {
         }
 
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new(format!("Vidéos du projet CapCut lié · {}", self.speech.sources.len())).strong());
+            ui.label(
+                egui::RichText::new(format!(
+                    "Vidéos du projet CapCut lié · {}",
+                    self.speech.sources.len()
+                ))
+                .strong(),
+            );
             if self.speech.sources.is_empty() {
                 ui.small("Actualise les vidéos pour charger les sources du brouillon lié. Aucune vidéo externe n’est acceptée par cette analyse.");
             }
             let sources = self.speech.sources.clone();
-            egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| {
-                for source in &sources {
-                    let media_id = source.get("mediaId").and_then(Value::as_str).unwrap_or_default();
-                    let file_name = source.get("fileName").and_then(Value::as_str).unwrap_or("Vidéo CapCut");
-                    let duration = source.get("duration").and_then(Value::as_f64).unwrap_or_default();
-                    let width = source.get("width").and_then(Value::as_u64).unwrap_or_default();
-                    let height = source.get("height").and_then(Value::as_u64).unwrap_or_default();
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.selectable_label(self.speech.selected_media_id == media_id, file_name).clicked() {
-                            if self.speech.selected_media_id != media_id {
-                                self.speech.preview_image = None;
-                                self.speech.preview_texture = None;
-                                self.speech.preview_error = None;
+            egui::ScrollArea::vertical()
+                .max_height(190.0)
+                .show(ui, |ui| {
+                    for source in &sources {
+                        let media_id = source
+                            .get("mediaId")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let file_name = source
+                            .get("fileName")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Vidéo CapCut");
+                        let duration = source
+                            .get("duration")
+                            .and_then(Value::as_f64)
+                            .unwrap_or_default();
+                        let width = source
+                            .get("width")
+                            .and_then(Value::as_u64)
+                            .unwrap_or_default();
+                        let height = source
+                            .get("height")
+                            .and_then(Value::as_u64)
+                            .unwrap_or_default();
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .selectable_label(
+                                    self.speech.selected_media_id == media_id,
+                                    file_name,
+                                )
+                                .clicked()
+                            {
+                                if self.speech.selected_media_id != media_id {
+                                    self.speech.preview_image = None;
+                                    self.speech.preview_texture = None;
+                                    self.speech.preview_error = None;
+                                }
+                                self.speech.selected_media_id = media_id.to_owned();
+                                self.speech.preflight = None;
                             }
-                            self.speech.selected_media_id = media_id.to_owned();
-                            self.speech.preflight = None;
-                        }
-                        ui.small(format!("{duration:.2} s · {width}×{height} · {} occurrence(s)", source.get("occurrenceCount").and_then(Value::as_u64).unwrap_or_default()));
-                        if !media_id.is_empty() && ui.small_button("Copier mediaId").clicked() { ui.ctx().copy_text(media_id.to_owned()); }
-                    });
-                }
-            });
-            if let Some(source) = self.speech.sources.iter().find(|item| item.get("mediaId").and_then(Value::as_str) == Some(self.speech.selected_media_id.as_str())) {
-                ui.small(format!("Sélection : {} · mediaId {}", source.get("fileName").and_then(Value::as_str).unwrap_or("Vidéo"), self.speech.selected_media_id));
+                            ui.small(format!(
+                                "{duration:.2} s · {width}×{height} · {} occurrence(s)",
+                                source
+                                    .get("occurrenceCount")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or_default()
+                            ));
+                            if !media_id.is_empty() && ui.small_button("Copier mediaId").clicked() {
+                                ui.ctx().copy_text(media_id.to_owned());
+                            }
+                        });
+                    }
+                });
+            if let Some(source) = self.speech.sources.iter().find(|item| {
+                item.get("mediaId").and_then(Value::as_str)
+                    == Some(self.speech.selected_media_id.as_str())
+            }) {
+                ui.small(format!(
+                    "Sélection : {} · mediaId {}",
+                    source
+                        .get("fileName")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Vidéo"),
+                    self.speech.selected_media_id
+                ));
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -1260,8 +1307,17 @@ impl TrackContentApp {
             ui.label(egui::RichText::new("Séparation sur copie · plan en lecture seule").strong());
             match &separation_plan {
                 Ok(ranges) => {
-                    ui.label(format!("{} plage(s) parlée(s) classée(s); le reste reste dans la catégorie RESTE.", ranges.len()));
-                    if ui.add_enabled(context_matches, egui::Button::new("Copier le plan de séparation JSON")).clicked() {
+                    ui.label(format!(
+                        "{} plage(s) parlée(s) classée(s); le reste reste dans la catégorie RESTE.",
+                        ranges.len()
+                    ));
+                    if ui
+                        .add_enabled(
+                            context_matches,
+                            egui::Button::new("Copier le plan de séparation JSON"),
+                        )
+                        .clicked()
+                    {
                         let plan = json!({
                             "format": "track-content-speech-separation-plan-v1",
                             "schemaVersion": 1,
@@ -1273,11 +1329,14 @@ impl TrackContentApp {
                             "ranges": ranges,
                             "capcutWritePerformed": false,
                         });
-                        ui.ctx().copy_text(serde_json::to_string_pretty(&plan).unwrap_or_default());
+                        ui.ctx()
+                            .copy_text(serde_json::to_string_pretty(&plan).unwrap_or_default());
                     }
                     ui.small("Ce plan reprend uniquement les plages marquées « retirer » et leur contexte visuel confirmé; il n’écrit pas dans CapCut.");
                 }
-                Err(reason) => { ui.colored_label(crate::ui_theme::warning(ui), reason); }
+                Err(reason) => {
+                    ui.colored_label(crate::ui_theme::warning(ui), reason);
+                }
             }
         });
         for warning in &preflight.warnings {
@@ -1514,7 +1573,13 @@ impl TrackContentApp {
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Séparer sur une copie CapCut").strong());
             ui.small(format!("Desktop précontrôlera « {exact_title} », créera une copie portant ce titre exact et appliquera trois pistes sur cette copie. Le brouillon source sera vérifié intact; la liaison changera après validation du rapport."));
-            if ui.add_enabled(separation_ready, egui::Button::new("Préparer la copie et le précontrôle CapCut")).clicked() {
+            if ui
+                .add_enabled(
+                    separation_ready,
+                    egui::Button::new("Préparer la copie et le précontrôle CapCut"),
+                )
+                .clicked()
+            {
                 self.plan_speech_separation_copy_action();
             }
             if !separation_ready {

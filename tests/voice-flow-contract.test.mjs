@@ -128,3 +128,26 @@ test("la génération expose un timecode exact pour chaque mot et une sortie SRT
   assert.match(subtitles, /buildWordSrt/);
   assert.match(subtitles, /word-boundary-exact/);
 });
+
+test("la voix par défaut du projet est Vivienne et vient d’un propriétaire unique", async () => {
+  const [panel, server, catalog, auditions, registry] = await Promise.all([
+    readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/tts-voice-catalog.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/generate-voice-auditions.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(catalog, /export const TTS_DEFAULT_VOICE_KEY = "female";/);
+  assert.match(catalog, /String\(value \|\| TTS_DEFAULT_VOICE_KEY\)/);
+  assert.match(server, /String\(value \|\| TTS_DEFAULT_VOICE_KEY\)/);
+  assert.match(panel, /import \{ TTS_DEFAULT_VOICE_KEY \} from "\.\.\/\.\.\/tools\/tts-voice-catalog\.mjs"/);
+  assert.match(panel, /useState<TtsVoice>\(TTS_DEFAULT_VOICE_KEY\)/);
+  assert.match(auditions, /args\.get\("--voices"\) \|\| TTS_DEFAULT_VOICE_KEY/);
+  assert.match(registry, /--manifest <manifest\.json> \[--voices <all\|male\|female\|henri>\]/);
+
+  const { resolveTtsVoice } = await import("../tools/tts-voice-catalog.mjs");
+  assert.equal(resolveTtsVoice("", "fr", "Bonjour tout le monde").id, "fr-FR-VivienneMultilingualNeural");
+  assert.equal(resolveTtsVoice(undefined, "auto", "Bonjour tout le monde").id, "fr-FR-VivienneMultilingualNeural");
+  assert.equal(resolveTtsVoice("", "en", "Hello everyone").id, "en-US-AvaMultilingualNeural");
+});

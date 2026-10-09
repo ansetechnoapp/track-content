@@ -90,18 +90,13 @@ impl TrackContentApp {
 
         ui.add_space(16.0);
         let project_ribbon = egui::Frame::new()
-            .fill(ui.visuals().faint_bg_color)
+            .fill(ui.visuals().window_fill())
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(12)
             .inner_margin(egui::Margin::symmetric(16, 12))
             .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.allocate_ui(egui::vec2(4.0, 56.0), |ui| {
-                        ui.painter().rect_filled(
-                            ui.max_rect(),
-                            egui::CornerRadius::same(2),
-                            crate::ui_theme::accent(ui),
-                        );
-                    });
-                    ui.add_space(8.0);
                     ui.vertical(|ui| {
                         let project_label = if is_diagnostic_fixture {
                             "DÉMONSTRATION"
@@ -168,19 +163,16 @@ impl TrackContentApp {
         let mut open_reference = false;
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Projets").clicked() {
+            if home_action_button(ui, "Projets").clicked() {
                 open_projects = true;
             }
-            if ui.small_button("Voir les exécutions").clicked() {
+            if home_action_button(ui, "Voir les exécutions").clicked() {
                 open_history = true;
             }
-            if ui
-                .small_button("Consulter les ressources Stickman")
-                .clicked()
-            {
+            if home_action_button(ui, "Consulter les ressources Stickman").clicked() {
                 open_reference = true;
             }
-            if ui.small_button("Actualiser le suivi").clicked() {
+            if home_action_button(ui, "Actualiser le suivi").clicked() {
                 refresh = true;
             }
         });
@@ -198,69 +190,151 @@ impl TrackContentApp {
             self.refresh_home_snapshot();
         }
 
-        ui.add_space(12.0);
+        ui.add_space(14.0);
         let project_plan_count = recent_plan_runs.len();
-        ui.horizontal(|ui| {
-            home_metric(
-                ui,
+        let metrics = [
+            (
                 "PLANS RÉCENTS",
-                &project_plan_count.to_string(),
+                project_plan_count.to_string(),
                 "liés au projet actif",
-            );
-            ui.separator();
-            home_metric(
-                ui,
+            ),
+            (
                 "EXÉCUTIONS",
-                &self.scripts.history.len().to_string(),
+                self.scripts.history.len().to_string(),
                 "historique de scripts",
-            );
-            ui.separator();
-            home_metric(ui, "ACTIVES", &active_scripts.to_string(), "en cours");
-            ui.separator();
-            home_metric(
-                ui,
+            ),
+            ("ACTIVES", active_scripts.to_string(), "en cours"),
+            (
                 "À REPRENDRE",
-                &issues.len().to_string(),
+                issues.len().to_string(),
                 "erreurs non résolues",
-            );
+            ),
+        ];
+        let metric_columns = if ui.available_width() >= 1_100.0 {
+            4
+        } else if ui.available_width() >= 520.0 {
+            2
+        } else {
+            1
+        };
+        ui.columns(metric_columns, |columns| {
+            for (index, (label, value, detail)) in metrics.iter().enumerate() {
+                home_metric(&mut columns[index % metric_columns], label, value, detail);
+            }
         });
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(12.0);
+        ui.add_space(16.0);
 
         let content_width = ui.available_width();
-        if content_width >= 920.0 {
+        if content_width >= 1_300.0 {
+            ui.columns(3, |columns| {
+                home_panel(&mut columns[0], 420.0, |ui| {
+                    show_home_plan(ui, self, active_project.is_some(), dashboard_plan.as_ref());
+                });
+                home_panel(&mut columns[1], 420.0, |ui| {
+                    show_home_executions(ui, self, &recent_plan_runs, active_scripts);
+                });
+                home_panel(&mut columns[2], 420.0, |ui| {
+                    show_home_issues(ui, self, &issues);
+                });
+            });
+        } else if content_width >= 920.0 {
             ui.columns(2, |columns| {
-                show_home_plan(
-                    &mut columns[0],
-                    self,
-                    active_project.is_some(),
-                    dashboard_plan.as_ref(),
-                );
-                show_home_issues(&mut columns[1], self, &issues);
+                home_panel(&mut columns[0], 280.0, |ui| {
+                    show_home_plan(ui, self, active_project.is_some(), dashboard_plan.as_ref());
+                });
+                home_panel(&mut columns[1], 280.0, |ui| {
+                    show_home_issues(ui, self, &issues);
+                });
+            });
+            ui.add_space(12.0);
+            home_panel(ui, 250.0, |ui| {
+                show_home_executions(ui, self, &recent_plan_runs, active_scripts);
             });
         } else {
-            show_home_plan(ui, self, active_project.is_some(), dashboard_plan.as_ref());
+            home_panel(ui, 240.0, |ui| {
+                show_home_plan(ui, self, active_project.is_some(), dashboard_plan.as_ref());
+            });
             ui.add_space(16.0);
-            show_home_issues(ui, self, &issues);
+            home_panel(ui, 240.0, |ui| {
+                show_home_executions(ui, self, &recent_plan_runs, active_scripts);
+            });
+            ui.add_space(16.0);
+            home_panel(ui, 240.0, |ui| {
+                show_home_issues(ui, self, &issues);
+            });
         }
-
-        ui.add_space(18.0);
-        show_home_executions(ui, self, &recent_plan_runs, active_scripts);
     }
 }
 
+fn home_action_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(label)
+            .fill(ui.visuals().window_fill())
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(7)
+            .min_size(egui::vec2(0.0, 38.0)),
+    )
+}
+
+fn home_primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.add_sized(
+            egui::vec2(190.0, 38.0),
+            egui::Button::new(
+                egui::RichText::new(label)
+                    .strong()
+                    .color(crate::ui_theme::accent_text(ui)),
+            )
+            .fill(crate::ui_theme::accent(ui))
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(7),
+        )
+    })
+    .inner
+}
+
+fn home_panel(ui: &mut egui::Ui, min_height: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(ui.visuals().window_fill())
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(12)
+        .inner_margin(egui::Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.set_min_height(min_height);
+            add_contents(ui);
+        });
+}
+
 fn home_metric(ui: &mut egui::Ui, label: &str, value: &str, detail: &str) {
-    ui.vertical(|ui| {
-        ui.label(
-            egui::RichText::new(label)
-                .size(10.0)
-                .strong()
-                .color(ui.visuals().weak_text_color()),
-        );
-        ui.label(egui::RichText::new(value).size(23.0).strong());
-        ui.small(detail);
-    });
+    egui::Frame::new()
+        .fill(ui.visuals().window_fill())
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(label)
+                            .size(10.0)
+                            .strong()
+                            .color(ui.visuals().weak_text_color()),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(value).size(24.0).strong());
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(detail)
+                                .size(11.0)
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                    });
+                });
+            });
+        });
 }
 
 fn show_home_plan(
@@ -270,14 +344,15 @@ fn show_home_plan(
     dashboard_plan: Option<&crate::domain::RunPlan>,
 ) {
     ui.label(
-        egui::RichText::new("PLAN ET TÂCHES")
+        egui::RichText::new("PLANIFICATION")
             .size(11.0)
             .strong()
             .color(crate::ui_theme::accent(ui)),
     );
-    ui.add_space(6.0);
+    ui.label(egui::RichText::new("Plan et tâches").size(18.0).strong());
+    ui.add_space(10.0);
     ui.separator();
-    ui.add_space(8.0);
+    ui.add_space(12.0);
     if let Some(plan) = dashboard_plan {
         let progress = summarize_task_statuses(plan.tasks.iter().map(|task| task.status.as_str()));
         ui.label(
@@ -326,12 +401,21 @@ fn show_home_plan(
                 }
             });
         }
-        if ui.button("Ouvrir ce plan ›").clicked() {
+        if home_primary_button(ui, "Ouvrir ce plan ›").clicked() {
             app.open_run(&plan.run_id);
         }
     } else if !has_active_project {
-        ui.label("Choisis un projet actif pour afficher ses plans et tâches.");
-        if ui.small_button("Ouvrir les projets ›").clicked() {
+        egui::Frame::new()
+            .fill(ui.visuals().faint_bg_color)
+            .corner_radius(9)
+            .inner_margin(egui::Margin::symmetric(14, 18))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(70.0);
+                ui.label("Choisis un projet actif pour afficher ses plans et tâches.");
+            });
+        ui.add_space(12.0);
+        if home_primary_button(ui, "Ouvrir les projets ›").clicked() {
             app.navigate_to_primary(Screen::Projects);
         }
     } else if let Some(run) = app
@@ -346,7 +430,7 @@ fn show_home_plan(
             run.recipe_id, run.project_title, run.status
         ));
         ui.small("Le détail des tâches n’a pas pu être chargé.");
-        if ui.button("Ouvrir le dernier plan ›").clicked() {
+        if home_primary_button(ui, "Ouvrir le dernier plan ›").clicked() {
             app.open_run(&run.run_id);
         }
     } else {
@@ -356,52 +440,72 @@ fn show_home_plan(
 }
 
 fn show_home_issues(ui: &mut egui::Ui, app: &mut TrackContentApp, issues: &[String]) {
-    egui::Frame::new()
-        .fill(ui.visuals().faint_bg_color)
-        .inner_margin(egui::Margin::symmetric(14, 12))
-        .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(format!("À REPRENDRE · {}", issues.len()))
-                    .size(10.0)
-                    .strong()
-                    .color(if issues.is_empty() {
-                        crate::ui_theme::success(ui)
-                    } else {
-                        crate::ui_theme::error(ui)
-                    }),
-            );
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new("Échecs et validations à reprendre").size(17.0).strong());
-            ui.separator();
-            if issues.is_empty() {
-                ui.label(
-                    egui::RichText::new(
-                        "Aucun échec non résolu. Les anciennes tentatives restent dans l’historique.",
-                    )
-                    .color(ui.visuals().weak_text_color()),
-                );
+    ui.label(
+        egui::RichText::new(format!("À REPRENDRE · {}", issues.len()))
+            .size(11.0)
+            .strong()
+            .color(if issues.is_empty() {
+                crate::ui_theme::success(ui)
             } else {
-                egui::ScrollArea::vertical()
-                    .id_salt("home-unresolved-issues")
-                    .max_height(270.0)
-                    .show(ui, |ui| {
-                        for issue in issues {
-                            ui.horizontal_top(|ui| {
-                                ui.label(
-                                    egui::RichText::new("●")
-                                        .color(crate::ui_theme::error(ui)),
-                                );
-                                ui.label(issue);
-                            });
-                            ui.separator();
-                        }
+                crate::ui_theme::error(ui)
+            }),
+    );
+    ui.label(
+        egui::RichText::new("Échecs et validations à reprendre")
+            .size(18.0)
+            .strong(),
+    );
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(12.0);
+    if issues.is_empty() {
+        egui::Frame::new()
+            .fill(ui.visuals().faint_bg_color)
+            .corner_radius(9)
+            .inner_margin(egui::Margin::symmetric(14, 18))
+            .show(ui, |ui| {
+                let empty_width = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(empty_width, 70.0),
+                    egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                    |ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                "Aucun échec non résolu. Les anciennes tentatives restent dans l’historique.",
+                            )
+                            .color(ui.visuals().weak_text_color()),
+                        );
+                    },
+                );
+            });
+    } else {
+        egui::ScrollArea::vertical()
+            .id_salt("home-unresolved-issues")
+            .max_height(270.0)
+            .show(ui, |ui| {
+                for issue in issues {
+                    ui.horizontal_top(|ui| {
+                        ui.label(egui::RichText::new("●").color(crate::ui_theme::error(ui)));
+                        ui.label(issue);
                     });
-            }
-            if ui.small_button("Consulter tous les résultats ›").clicked() {
-                app.shell.screen = Screen::History;
-                app.refresh_operations();
-            }
-        });
+                    ui.separator();
+                }
+            });
+    }
+    ui.add_space(12.0);
+    if ui
+        .add(
+            egui::Button::new("Consulter tous les résultats ›")
+                .fill(ui.visuals().window_fill())
+                .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+                .corner_radius(7)
+                .min_size(egui::vec2(0.0, 38.0)),
+        )
+        .clicked()
+    {
+        app.shell.screen = Screen::History;
+        app.refresh_operations();
+    }
 }
 
 fn show_home_executions(
@@ -411,7 +515,7 @@ fn show_home_executions(
     active_scripts: usize,
 ) {
     ui.label(
-        egui::RichText::new("EXÉCUTIONS RÉCENTES")
+        egui::RichText::new("ACTIVITÉ LOCALE")
             .size(11.0)
             .strong()
             .color(crate::ui_theme::accent(ui)),
@@ -430,7 +534,9 @@ fn show_home_executions(
             ));
         });
     });
+    ui.add_space(8.0);
     ui.separator();
+    ui.add_space(12.0);
 
     for run in recent_plan_runs {
         ui.horizontal_wrapped(|ui| {
@@ -450,7 +556,26 @@ fn show_home_executions(
             "Le registre de scripts agents n’est pas disponible.",
         );
     } else if app.scripts.history.is_empty() {
-        ui.small("Aucune exécution de script récente dans le périmètre actif.");
+        egui::Frame::new()
+            .fill(ui.visuals().faint_bg_color)
+            .corner_radius(9)
+            .inner_margin(egui::Margin::symmetric(12, 26))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                let empty_width = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(empty_width, 70.0),
+                    egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                    |ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                "Aucune exécution de script récente dans le périmètre actif.",
+                            )
+                            .color(ui.visuals().weak_text_color()),
+                        );
+                    },
+                );
+            });
     } else {
         let recent_scripts = app
             .scripts

@@ -21,6 +21,7 @@ fn is_known_surface(surface: &str) -> bool {
             | "projects"
             | "history"
             | "production"
+            | "production-brief"
             | "import"
             | "sites"
             | "sites-favorites-manager"

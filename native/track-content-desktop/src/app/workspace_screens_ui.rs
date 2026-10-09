@@ -65,7 +65,11 @@ impl TrackContentApp {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.heading("Paramètres et informations");
+                ui.label(
+                    egui::RichText::new("Paramètres et informations")
+                        .size(28.0)
+                        .strong(),
+                );
                 ui.label("Préférences propres à ce profil Windows; le projet actif et les règles CapCut ne sont pas modifiés ici.");
                 ui.add_space(16.0);
 
@@ -100,7 +104,11 @@ impl TrackContentApp {
 
     fn settings_preferences_column(&mut self, ui: &mut egui::Ui) {
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("Thème de l’application").strong());
+            ui.label(
+                egui::RichText::new("Thème de l’application")
+                    .size(18.0)
+                    .strong(),
+            );
             ui.small("Automatique suit le thème des applications défini dans Windows.");
             let mut selected_appearance = None;
             ui.horizontal_wrapped(|ui| {
@@ -132,7 +140,11 @@ impl TrackContentApp {
 
         ui.add_space(12.0);
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("Densité de l’interface").strong());
+            ui.label(
+                egui::RichText::new("Densité de l’interface")
+                    .size(18.0)
+                    .strong(),
+            );
             ui.small("Compact réduit l’espacement des contrôles. Standard conserve la présentation actuelle.");
             let mut selected_density = None;
             ui.horizontal(|ui| {
@@ -168,7 +180,11 @@ impl TrackContentApp {
         let mut terminal_dock = self.workspaces.terminal_workspace.position();
         let mut reset_layout = false;
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("Disposition des panneaux").strong());
+            ui.label(
+                egui::RichText::new("Disposition des panneaux")
+                    .size(18.0)
+                    .strong(),
+            );
             ui.small("Ces préférences sont propres à l’application. Masquer le terminal ne ferme pas sa session.");
             ui.checkbox(&mut navigation_visible, "Bibliothèque de modules ouverte");
             ui.checkbox(&mut context_visible, "Contexte inspecteur à droite");
@@ -214,15 +230,19 @@ impl TrackContentApp {
             self.shell.layout_preferences.right_panel_visible = right_panel_visible;
             self.shell.layout_preferences.terminal_visible = terminal_visible;
             self.shell.layout_preferences.terminal_dock = terminal_dock;
-            self.workspaces.terminal_workspace.set_visible(terminal_visible);
-            self.workspaces.terminal_workspace.set_position(terminal_dock);
+            self.workspaces
+                .terminal_workspace
+                .set_visible(terminal_visible);
+            self.workspaces
+                .terminal_workspace
+                .set_position(terminal_dock);
             self.mark_layout_preferences_dirty();
         }
     }
 
     fn settings_information_column(&mut self, ui: &mut egui::Ui) {
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("Projet actif").strong());
+            ui.label(egui::RichText::new("Projet actif").size(18.0).strong());
             if self.shell.project_id.is_empty() {
                 ui.label("Aucun projet sélectionné. Choisis un projet dans Projets.");
             } else {
@@ -245,7 +265,11 @@ impl TrackContentApp {
 
         ui.add_space(12.0);
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("Dossier des données locales").strong());
+            ui.label(
+                egui::RichText::new("Dossier des données locales")
+                    .size(18.0)
+                    .strong(),
+            );
             match crate::desktop_data::local_root_os().map(std::path::PathBuf::from) {
                 Some(local_app_data) => {
                     let data_directory = local_app_data.join("TrackContent").join("Desktop");
@@ -281,9 +305,14 @@ impl TrackContentApp {
 
         ui.add_space(12.0);
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("À propos").strong());
-            ui.label(format!("Track Content Desktop · version {}", env!("CARGO_PKG_VERSION")));
-            ui.small("Les projets et artefacts restent dans le dossier local après désinstallation.");
+            ui.label(egui::RichText::new("À propos").size(18.0).strong());
+            ui.label(format!(
+                "Track Content Desktop · version {}",
+                env!("CARGO_PKG_VERSION")
+            ));
+            ui.small(
+                "Les projets et artefacts restent dans le dossier local après désinstallation.",
+            );
         });
     }
 
@@ -414,9 +443,20 @@ impl TrackContentApp {
                     if project.project_id == self.shell.project_id {
                         ui.colored_label(crate::ui_theme::success(ui), "ACTIF");
                     }
-                    if self.project_catalog.projects.iter().any(|native| native.project_id == project.project_id) {
+                    if self
+                        .project_catalog
+                        .projects
+                        .iter()
+                        .any(|native| native.project_id == project.project_id)
+                    {
                         if ui.button("Activer").clicked() {
-                            if let Some(native) = self.project_catalog.projects.iter().find(|native| native.project_id == project.project_id).cloned() {
+                            if let Some(native) = self
+                                .project_catalog
+                                .projects
+                                .iter()
+                                .find(|native| native.project_id == project.project_id)
+                                .cloned()
+                            {
                                 self.activate_project(&native);
                             }
                         }
@@ -429,12 +469,17 @@ impl TrackContentApp {
                 ui.small(format!(
                     "draftId CapCut : {} · titre observé : {}",
                     project.draft_id.as_deref().unwrap_or("absent"),
-                    project.observed_capcut_title.as_deref().unwrap_or("absent de l’inventaire")
+                    project
+                        .observed_capcut_title
+                        .as_deref()
+                        .unwrap_or("absent de l’inventaire")
                 ));
                 ui.colored_label(
                     if project.link_status != "verified" {
                         crate::ui_theme::error(ui)
-                    } else if self.project_catalog.registry_sync_state == ProjectRegistrySyncUiState::Succeeded {
+                    } else if self.project_catalog.registry_sync_state
+                        == ProjectRegistrySyncUiState::Succeeded
+                    {
                         crate::ui_theme::success(ui)
                     } else {
                         ui.visuals().weak_text_color()
@@ -449,14 +494,21 @@ impl TrackContentApp {
                         "verified" => "Liaison CapCut vérifiée par identifiant et titre exact",
                         "unverified" => "Vérification de la liaison CapCut en attente",
                         "missing" => "Liaison CapCut absente de l’inventaire",
-                        "archived_unavailable" => "Brouillon CapCut indisponible pour ce projet archivé",
+                        "archived_unavailable" => {
+                            "Brouillon CapCut indisponible pour ce projet archivé"
+                        }
                         _ => "Liaison CapCut bloquée; identité conservée sans la modifier",
                     },
                 );
                 if let Some(issue) = &project.link_issue {
                     ui.small(issue);
                 }
-                if !self.project_catalog.projects.iter().any(|native| native.project_id == project.project_id) {
+                if !self
+                    .project_catalog
+                    .projects
+                    .iter()
+                    .any(|native| native.project_id == project.project_id)
+                {
                     ui.small("L’identité et le dossier sont disponibles; les révisions métier natives ne sont pas importées automatiquement.");
                 }
             });
@@ -588,9 +640,15 @@ impl TrackContentApp {
             crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.heading("Reçu d’import");
                 ui.label(format!("{} projets · {} révisions au total dont {} checkpoints historiques · {} liaisons · {} conflits conservés · {} liaisons bloquées", report.projects_imported, report.revisions_added, report.history_revisions_added, report.links_added, report.conflicts_preserved, report.blocked_links));
-                if report.idempotent_replay { ui.label("Cette source avait déjà été importée; aucune donnée n’a été réécrite."); }
+                if report.idempotent_replay {
+                    ui.label(
+                        "Cette source avait déjà été importée; aucune donnée n’a été réécrite.",
+                    );
+                }
                 if ui.button("Copier le reçu JSON").clicked() {
-                    if let Ok(json) = serde_json::to_string_pretty(report) { ui.ctx().copy_text(json); }
+                    if let Ok(json) = serde_json::to_string_pretty(report) {
+                        ui.ctx().copy_text(json);
+                    }
                 }
             });
         }
@@ -622,8 +680,12 @@ impl TrackContentApp {
                     preview.local_storage_key_count, preview.indexed_database_count, preview.indexed_store_count, preview.indexed_record_count, preview.tool_runs_found, preview.project_versions_found,
                     preview.embedded_binary_bytes as f64 / 1_048_576.0, preview.local_conflicts, preview.blocked_links));
                 ui.small(format!("Empreinte : {}", preview.source_fingerprint));
-                if ui.button("Confirmer l’import navigateur").clicked() { self.apply_browser_import(); }
-                if ui.button("Effacer cet aperçu").clicked() { self.project_catalog.browser_preview = None; }
+                if ui.button("Confirmer l’import navigateur").clicked() {
+                    self.apply_browser_import();
+                }
+                if ui.button("Effacer cet aperçu").clicked() {
+                    self.project_catalog.browser_preview = None;
+                }
             });
         }
         if let Some(report) = &self.project_catalog.browser_report {
@@ -636,7 +698,9 @@ impl TrackContentApp {
                     report.links_added, report.binary_files_imported, report.binary_bytes_imported,
                     if report.idempotent_replay { " · déjà importé" } else { "" }));
                 if ui.button("Copier le reçu navigateur JSON").clicked() {
-                    if let Ok(json) = serde_json::to_string_pretty(report) { ui.ctx().copy_text(json); }
+                    if let Ok(json) = serde_json::to_string_pretty(report) {
+                        ui.ctx().copy_text(json);
+                    }
                 }
             });
         }

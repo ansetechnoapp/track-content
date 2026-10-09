@@ -1,26 +1,33 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=1920, height=1080">
-    <script src="vendor/gsap.min.js"></script>
-    <link rel="stylesheet" href="styles.css">
-  </head>
-  <body>
-    <main data-hf-id="hf-5p0n" id="root" class="clip" data-composition-id="scene-03" data-start="0" data-duration="8.6666666667" data-width="1920" data-height="1080">
-      <section data-hf-id="hf-hjlp" id="scene" class="clip scene" data-start="0" data-duration="8.6666666667" data-width="1920" data-height="1080">
-        <div data-hf-id="hf-svx2" class="success-check">
-          <svg data-hf-id="hf-ithg" viewBox="0 0 100 100" aria-hidden="true"><path data-hf-id="hf-i4by" d="M23 51 L42 69 L77 31" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" /></svg>
-        </div>
-      </section>
-    </main>
-    <script>
-      const tl = gsap.timeline({ paused: true });
-      tl.fromTo(".success-check", { scale: .74, opacity: 0 }, { scale: 1, opacity: 1, duration: .48, ease: "power2.out" }, 3.7);
-      tl.to("#scene", { opacity: 0, duration: .4, ease: "power1.in" }, 8.2666666667);
-      window.__timelines = window.__timelines || {};
-      window.__timelines["scene-03"] = tl;
-      tl.seek(0);
-    </script>
-  </body>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=1920,height=1080"><script src="vendor/gsap.min.js"></script><link rel="stylesheet" href="styles.css"></head>
+<body>
+<main id="root" class="clip" data-composition-id="scene-03" data-start="0" data-duration="6.8" data-width="1920" data-height="1080">
+<section id="scene" class="clip scene" data-start="0" data-duration="6.8" data-width="1920" data-height="1080">
+  <div class="terminal-card">
+    <div class="terminal-top"><i></i><i></i><i></i><span class="terminal-avatar"></span><span class="terminal-brand">Claude Code v2.1.289</span></div>
+    <div class="terminal-sub">Fable 5.1 · ~/acme/checkout</div>
+    <div class="terminal-rule"></div>
+    <div class="terminal-command"><b>›</b> <span>fix the flaky checkout test</span><i class="title-caret" style="display:inline-block;height:20px;width:2px;vertical-align:middle;background:#eee"></i></div>
+    <div class="terminal-status">● Update(checkout.test.ts)</div>
+    <div class="diff"><div class="remove">−  await sleep(2000)</div><div class="add">+  await order.settled()</div><div class="add">+  expect(order.total).toBe(42)</div><div style="margin-top:13px;color:#a5a49e">✓ 45 passed</div></div>
+  </div>
+  <div class="task-list"><div class="terminal-top"><i></i><i></i><i></i></div><div class="task-title">Tasks</div><div><span class="task-check">☑</span><s>Reproduce the flake</s></div><div><span class="task-check">☑</span><s>Fix the race in checkout</s></div><div><span class="task-check">☑</span><s>Run the suite</s></div></div>
+  <div class="orange-dot terminal-pixel"></div>
+</section>
+</main>
+<script>
+const tl=gsap.timeline({paused:true});
+tl.fromTo(".terminal-card",{opacity:0,scale:.98},{opacity:1,scale:1,duration:.4,ease:"power2.out"},0);
+tl.fromTo(".terminal-command span",{opacity:.1},{opacity:1,duration:.45,ease:"none"},.74);
+tl.fromTo(".terminal-status",{opacity:0},{opacity:1,duration:.25},1.85);
+tl.fromTo(".diff",{opacity:0,y:8},{opacity:1,y:0,duration:.38,ease:"power2.out"},2.55);
+tl.to(".terminal-card",{opacity:0,duration:.28,ease:"power1.in"},4.15);
+tl.fromTo(".task-list",{opacity:0,scale:.98},{opacity:1,scale:1,duration:.38,ease:"power2.out"},4.3);
+tl.to(".task-list",{opacity:0,duration:.28},5.36);
+tl.fromTo(".terminal-pixel",{opacity:0,scale:.25},{opacity:1,scale:1,duration:.28,ease:"power2.out"},5.78);
+tl.to("#scene",{opacity:0,duration:.3,ease:"power1.in"},6.48);
+window.__timelines=window.__timelines||{};window.__timelines["scene-03"]=tl;tl.seek(0);
+</script>
+</body>
 </html>

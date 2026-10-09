@@ -3,6 +3,7 @@
 import { useScopedToolRun } from "../features/studio/use-tools-owner-scope";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { TTS_DEFAULT_VOICE_KEY } from "../../tools/tts-voice-catalog.mjs";
 import { readableErrorMessage } from "../domain/errors";
 import { AUDIO_PIPELINE_STATE_LABELS } from "../domain/audacity-pipeline";
 import { useAudioPipelineStatusQuery, useCreateToolsArtifactMutation } from "../store/api";
@@ -171,7 +172,7 @@ export default function VoicePolishPanel({ embedded = false, studioProjectId = "
   const [message, setMessage] = useState<string | null>(null);
   const [voiceServerState, setVoiceServerState] = useState<"checking" | "ready" | "offline">("checking");
   const [ttsText, setTtsText] = useState("");
-  const [ttsVoice, setTtsVoice] = useState<TtsVoice>("male");
+  const [ttsVoice, setTtsVoice] = useState<TtsVoice>(TTS_DEFAULT_VOICE_KEY);
   const [ttsLanguage, setTtsLanguage] = useState<TtsLanguage>("auto");
   const [ttsStatus, setTtsStatus] = useState<TtsStatus>("idle");
   const [ttsBatches, setTtsBatches] = useState<TtsBatchEntry[]>([]);

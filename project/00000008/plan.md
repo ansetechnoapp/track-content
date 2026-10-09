@@ -1,47 +1,41 @@
 # Plan de production — dossier 00000008
 
+## Classification et profil de production
+
+- **Classification confirmée :** animation promotionnelle de produit autour de Claude et de Fable 5.5. L’objectif déclaré dans `users.md` est de produire une vidéo de même nature que la référence, ou meilleure.
+- **Format vérifié sur la référence :** 16:9, 1280 × 720, 30 i/s, 57,733 s. Le canevas de dessin interne est 1920 × 1080 et est réduit à la taille de sortie.
+- **Profil retenu :** scènes vectorielles dessinées et animées image par image en Canvas 2D, encodage H.264 avec WebCodecs et muxage FFmpeg. La génération directe d’images n’est pas utilisée; la règle « 12 images par scène » de Google Flow ne concerne pas ce flux.
+- **Destination et canal :** à préciser; aucune destination de publication confirmée.
+
 ## État
 
-- **Statut :** refonte après l’échec qualitatif de la première composition (note donnée par l’utilisateur : 5/20).
-- **Erreur comprise :** j’avais inventé une histoire de jardin / « Idea Fair » et rempli l’image de cartes d’interface. Cela ne correspondait pas à la vidéo source, dont les plans sont minimalistes et centrés sur un seul symbole ou objet.
-- **Nouvelle direction :** reproduire honnêtement la cadence visuelle et le ton de la référence à partir de repères observables, en dessinant des formes SVG/CSS originales et en les animant dans HyperFrames.
-- **Méthode :** HTML/CSS/SVG/GSAP locaux. Pas de génération directe d’image, pas d’images fixes générées pour les scènes, et pas de flux Google Flow. La consigne « 12 images par scène » ne s’applique pas à cette production, comme l’a précisé l’utilisateur.
-- **Format conservé :** 16:9, 1920 × 1080, 30 i/s, 57,733 s; sept compositions avec six chevauchements de 12 images.
+- La première réalisation reste **rejetée à 5/20**. Elle ne constitue pas la version actuelle ni un livrable final.
+- **Dernier aperçu de travail :** `production/canvas-webcodecs/renders/b8fd25b6-f157-40b8-8710-3831fdea0ac9-preview.mp4` (run `agent-run-7df460be-a7c6-4a1b-b6aa-9aabefc15545`).
+- **Rapport de rendu :** `C:\Users\kevin\.track-content\TrackContent\Desktop\artifacts\canvas-webcodecs\c665cc65f2735d4cc0d2ed0a\b8fd25b6-f157-40b8-8710-3831fdea0ac9-preview.json`.
+- Caractéristiques confirmées : 1280 × 720, 30 i/s, 1 732 images, 57,733 s, H.264 High, BT.709 limité. SHA-256 du MP4 : `9351a8b71aa49229de4b36b4c72bdfd142bc6ec1c5c156920affd5c718a41064`; SHA-256 de la composition : `93c1855a0ca849fe57d5a79d281719f65c746b22407de0f4ff3221ba241c3b0b`.
+- Le rapport confirme que l’AAC stéréo 48 kHz est copié depuis la référence. La piste n’a pas été écoutée; aucune conclusion sur le mixage ou le calage musical n’est établie.
 
-## Référence observée
+## Travail intégré
 
-- Fichier fourni : A calm product promo animation for Claude- a Fable 5.5 video.mp4.
-- Métadonnées mesurées : H.264, 1280 × 720, 30 i/s, 57,733 s; audio AAC stéréo à 48 kHz.
-- Une planche de douze échantillons répartis sur toute la vidéo est disponible dans production/reference-contact-sheet.jpg.
-- Les observations directes et les limites d’analyse sont documentées dans production/source-review.md.
-- Le contact sheet sert exclusivement à la comparaison. Il n’est pas intégré au montage et n’est pas un jeu d’images générées.
-- L’audio source n’a pas encore été écouté; aucune équivalence sonore n’est revendiquée.
+- Pictogrammes d’interface, marque et contrôles repris en tracés Canvas; fond avec dégradé subtil et dither déterministe; ombres douces; détails animés dans les scènes qui restent à l’écran.
+- La mascotte 3D utilise maintenant des pattes cubiques droites au lieu des bras en éventail. La rotation principale suit la référence (un tour de 43,0 à 43,8 s puis stabilisation), avec un modelé moins brillant, des yeux élargis et un raccord 42,8–43,0 s calé aux mêmes indices de frame.
+- Le personnage pixel a été redessiné aux proportions mesurées sur les frames 726 et 1284 : tête plus haute, bras latéraux plus courts, pieds moins longs, bords francs et centre vertical réaligné. Le graphique a été élargi en hauteur pour correspondre à la carte de la source; les barres suivent leur ordre d’apparition et la courbe reprend ses cinq repères circulaires.
+- Le raccord pixel → volume de 24,333 à 24,367 s a également été resynchronisé image par image; le logo de fin reste visible jusqu’à la dernière frame au lieu de s’effacer prématurément.
+- Le terminal montre `Claude Code v2.1.289`, `Fable 5.5`, `~/acme/checkout` et « 45 passed ». Le sélecteur montre Fable 5.5, Opus 5.5, Sonnet 5.5 et Haiku 4.5. Les totaux du tableur sont 6 247, 6 661, 7 415 et 8 157.
+- Le tableur aligne ses chiffres à droite; le navigateur vide conserve trois points de chargement; les fins de phrase et le mot-symbole se chevauchent par fondu plutôt que de laisser un écran vide.
 
-## Storyboard retenu
+## Relecture et éléments de preuve
 
-1. **0–8,27 s :** champ de saisie « hello » avec commandes discrètes; fondu vers un symbole radial orange centré.
-2. **7,87–16,27 s :** capsule blanche arrondie, puis fenêtre blanche vide avec trois points colorés.
-3. **15,87–24,53 s :** coche blanche dans un disque vert olive.
-4. **24,13–33,07 s :** pointeur vers la capsule orange « Claude », puis fenêtre blanche vide.
-5. **32,67–41,33 s :** symbole radial relié à huit pictogrammes pastel; il cède la place au petit personnage pixelisé.
-6. **40,93–49,60 s :** personnage pixelisé centré, puis fond presque vide.
-7. **49,20–57,73 s :** phrase serif finale, puis symbole radial orange et wordmark Claude.
+- Les preuves v8 comparent la mascotte à 10 i/s sur 24,2–26,1 s (20 paires) et 42,2–45,4 s (33 paires), par mêmes indices de frame. Elles ne couvrent pas la nouvelle correction b8fd autour de 42,9–44,5 s. Pour b8fd, sept images appariées à des temps repères entre 42,90 et 44,50 s sont conservées sous `production/canvas-webcodecs/review-evidence/2026-10-09/v9-mascot-*.png`; elles ont confirmé le retour au pixel vers 44,1 s et le retrait du fantôme à 44,5 s, tout en révélant une entrée 3D trop précoce à 42,9 s et un carré final trop petit.
+- Le centre de l’image a été contrôlé en grand sur dix secondes, de 47,7 à 57,7 s sur v8, avec 21 paires à 2 i/s. Cette passe a révélé le fondu de sortie prématuré du mot-symbole; il a été supprimé. La scène de fin n’a pas été touchée depuis v8, mais la passe n’a pas été regénérée sur b8fd; les différences typographiques restent visibles.
+- Les preuves de cette passe sont dans `production/canvas-webcodecs/review-evidence/2026-10-09/`.
+- Les porteurs d’attention codés par plan sont consignés dans `production/canvas-webcodecs/quality-review.md` : curseur de saisie, tracé et point du graphique, cartes qui respirent, réseau qui bouge, barres vocales, points de chargement, curseurs de terminal et JSON, bras de la mascotte, sélection du tableur, contrôles de diapositive, points de réflexion, cases de la grille, rayons et léger mouvement des slogans et du mot-symbole.
 
-Ces plages viennent du montage HyperFrames; les captures source espacées de cinq secondes ne donnent pas le découpage exact des plans.
+## Travail restant avant validation
 
-## Réalisation et contrôle
+1. Parcourir visuellement le fichier courant en continu, d’abord sans son; les planches et échantillons ne remplacent pas cette lecture.
+2. Écouter la source et l’aperçu pour juger rythme, niveaux et appuis. Cette écoute n’a pas été réalisée; la bande-son n’est pas validée.
+3. Réduire les écarts visuels restants : géométrie et proportions de la mascotte, détails des interfaces reconstruites, correspondance typographique et transitions objet-à-objet.
+4. La comparaison complète à 10 i/s et la lecture continue portent encore sur des versions antérieures; produire ces contrôles sur le fichier b8fd avant toute validation. Recaler d’abord l’entrée 3D trop précoce à 42,9 s et la taille du carré orange.
 
-- **Terminé :** audit du projet et du brouillon CapCut lié; comparaison de la première réalisation à la planche source.
-- **Terminé :** remplacement de l’histoire inventée par les motifs visuels effectivement observés.
-- **En cours :** composition des sept scènes en SVG/CSS/GSAP; contrôle de l’aperçu, des raccords et des textes.
-- **À faire :** contrôle HyperFrames complet, rendu MP4, lecture visuelle de plusieurs repères du fichier rendu et corrections éventuelles.
-- **À faire :** comparer l’audio source si un chemin local d’écoute/inspection est disponible, puis traiter le bed audio en conséquence.
-- **À faire :** inscrire le rendu dans le brouillon CapCut lié via l’exporteur protégé du projet et vérifier le résultat.
-
-## Intégrité
-
-La nouvelle vidéo est une recréation animée, pas un export de la source. Les pictogrammes, le personnage et le symbole radial sont redessinés en SVG. Le contact sheet n’est jamais décrit comme une génération d’images. La qualité finale ne sera pas déclarée acquise avant inspection du MP4 exporté.
-
-## Incident de précontrôle résolu
-
-Le premier rendu protégé n’a pas lancé Chromium : le résolveur ne reconnaissait pas les libellés canoniques dans Info.md parce que la mise à jour de ce fichier avait supprimé les accents de code autour de projectId et draftId. J’ai restauré les libellés exacts. Le résolveur local retourne maintenant le dossier 00000008 et sa composition HyperFrames; le précontrôle protégé confirme l’identité Studio, la liaison CapCut, le navigateur local et FFmpeg.
+Ne pas déclarer la vidéo terminée, ne pas produire de rendu final et ne pas importer cette version dans CapCut avant la fin des contrôles. L’ancien média provisoire reste dans le brouillon CapCut; il n’est pas remplacé par cette prévisualisation.

@@ -228,6 +228,15 @@ function hasApprovedVoiceReviewGate(script) {
     && script.desktopApprovalOnly !== true;
 }
 
+function hasVoiceAuditionGate(script) {
+  return script.id === "audio.voice-audition"
+    && script.risk === "write"
+    && script.registerProjectArtifacts === true
+    && script.resources?.locks?.includes("voice-tts")
+    && script.reviewApprovalRequired === undefined
+    && script.desktopApprovalOnly !== true;
+}
+
 export function agentScriptNeedsHumanApproval(scriptId) {
   const script = getAgentScript(scriptId);
   if (!script) throw new Error("Script agent inconnu.");
@@ -245,6 +254,13 @@ export function agentScriptNeedsHumanApproval(scriptId) {
   // native Desktop database. Keep this exception tied to its exact registered
   // script, approval gate, output registration, and scheduler lock.
   if (hasApprovedVoiceReviewGate(script)) return false;
+  // Voice policy (memory/agents/03-video-capcut-medias.md, « Voix de synthèse »)
+  // pre-authorizes audio generation: an audition is a short extract published
+  // as `pending` in the shared review register, with the default voice when none
+  // is specified. It registers new project artifacts only and never mutates
+  // CapCut or the native Desktop database, so no separate permission is needed;
+  // the user still owns every listen-and-validate decision.
+  if (hasVoiceAuditionGate(script)) return false;
   return !allScriptsAreReadOnly(script);
 }
 

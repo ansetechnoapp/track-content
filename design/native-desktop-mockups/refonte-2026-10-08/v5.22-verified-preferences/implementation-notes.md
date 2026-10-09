@@ -12,7 +12,7 @@ Capture fraîche du binaire `gui-diagnostics` SHA-256 `d5c5aa458fe9df936b15a070d
 
 ## Correspondance code–capture–maquette
 
-| Contrôle | Capture/build actuel | Proposition |
+| Contrôle | Capture de départ | Rendu natif implémenté |
 |---|---|---|
 | Thème et densité | Clair, Sombre, Automatique; détection du thème Windows lorsque Auto; Standard et Compact. | Mêmes libellés, même sélection et même état détecté. |
 | Disposition | `Bibliothèque de modules ouverte`, `Contexte inspecteur à droite`, `Panneau latéral droit visible`, `Panneau Terminal visible`; `En bas` ou `À droite`; `Réinitialiser la disposition`. | Les quatre états capturés sont respectés; le bouton et les deux positions restent distincts. La maquette n’ajoute pas `Terminal à gauche`. |
@@ -23,9 +23,11 @@ Capture fraîche du binaire `gui-diagnostics` SHA-256 `d5c5aa458fe9df936b15a070d
 
 L’ancienne maquette [v5 Paramètres](../v5-focus-workspace/native/settings-default.png) omettait les cases de disposition et le contexte des IDs, et dessinait une option `Terminal à gauche` non présente dans le code. Elle est conservée comme archive, pas comme référence d’implémentation. La maquette v5.22 corrige ces écarts.
 
-## Proposition de structure
+## Implémentation et validation
 
-Garder chaque contrôle dans `settings_screen` et déplacer son rendu en deux zones, sans modifier son callback ni son propriétaire. Réutiliser `save_ui_appearance`, `save_ui_density`, `reset_layout_preferences`, `mark_layout_preferences_dirty` et les commandes de copie/ouverture existantes. Les erreurs de sauvegarde/résolution gardent leurs couleurs et leur texte actuels. Le réarrangement n’introduit aucune nouvelle préférence ni écriture.
+`settings_screen` distribue les préférences à gauche et le contexte du projet/profil local à droite lorsque le contenu disponible atteint 920 points; sur une largeur inférieure, les mêmes groupes reviennent à une seule colonne. Le titre de page et les titres de sections ont une hiérarchie plus affirmée. Les callbacks existants `save_ui_appearance`, `save_ui_density`, `reset_layout_preferences`, `mark_layout_preferences_dirty`, la copie des IDs et l’ouverture/copie du dossier local sont conservés. Aucune préférence ni écriture nouvelle n’est ajoutée. Les erreurs et retours gardent leurs messages existants.
+
+`cargo check --locked --jobs 2 --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop` et le build `--features gui-diagnostics` passent avec le verrou scheduler partagé `cargo-target:native-track-content-desktop`. La [capture post-implémentation](../observations/build-current/settings-current-v522-final.png) a été prise en profil isolé sans interaction. Aucune action de Paramètres n’a été exercée; l’égalité visuelle ne prouve pas encore la parité interactive. La route React `/tools` n’a pas été modifiée.
 
 ## Mouvement
 

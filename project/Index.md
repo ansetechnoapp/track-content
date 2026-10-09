@@ -4,15 +4,15 @@ Registre local des dossiers et de leur correspondance avec Track Content Studio 
 
 Le classement par type de contenu est une **vue calculée** de ce registre : l'autorité du type est le champ `Type de contenu` du projet Studio, recopié dans chaque `Info.md`. Aucun dossier-projet n'est déplacé, renommé ou regroupé physiquement selon son type; les dossiers restent des identifiants numériques immuables à la racine. Les paragraphes qui suivent sont rédigés à la main ; tout le reste de la page est généré par `tools/project-dossier-manager.mjs`.
 
-## État du registre — 2026-10-08
+## État du registre — 2026-10-09
 
 | Mesure | Résultat observé |
 |---|---:|
-| Dossiers-projets à la racine | 8 |
-| Projets Studio dans la base D1 locale | 8 |
-| Projets CapCut trouvés sur le PC | 26 |
-| Dossiers dont la correspondance Studio est documentée | 8 |
-| Dossiers dont le type de contenu est confirmé | 6 |
+| Dossiers-projets à la racine | 9 |
+| Projets Studio dans la base D1 locale | 9 |
+| Projets CapCut trouvés sur le PC | 27 |
+| Dossiers dont la correspondance Studio est documentée | 9 |
+| Dossiers dont le type de contenu est confirmé | 5 |
 
 La parité consignée est de 6 dossiers pour 6 projets Studio. Les correspondances des deux premiers dossiers ont été attribuées une seule fois par ordre de création Studio, car leurs fichiers étaient vides; cette convention de migration ne prouve pas un ancien lien. Les dossiers `00000003` et `00000004` ont été créés avec leur projet Studio et leur brouillon CapCut sous le même titre exact, puis les identifiants ont été relus dans les services locaux. Le 26 septembre 2026, l’audit a confirmé 5 dossiers ↔ 5 projets Studio sans erreur.
 
@@ -33,7 +33,8 @@ Les tables « Dossiers locaux », « Répertoire par type », « Projets Studio 
 | [00000005](./00000005/Info.md) | `0925` | Vidéo explainer avec illustrations et animations synchronisées au discours | `projet-2152ed50-75a9-479e-91f4-1517190770c9` | `AC58AB6D-0E56-48b5-AF45-E4E7A58BF8CD` | Studio ↔ CapCut vérifiée; brouillon CapCut exact préexistant réutilisé |
 | [00000006](./00000006/Info.md) | `0927` | Réaction documentée | `projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d` | `4BAA8E76-A93B-438a-9657-D2B1F4A18A4A` | Studio ↔ CapCut vérifiée; brouillon CapCut exact préexistant réutilisé |
 | [00000007](./00000007/Info.md) | `Le buffet du raton laveur` | Non classé | `projet-ca9c7ef9-bc08-4380-8806-57d02259d6b6` | `B9F6C8CE-CD4E-4660-96E1-27EC142AA80F` | Studio ↔ CapCut vérifiée; création locale par script |
-| [00000008](./00000008/Info.md) | `A calm product promo animation for Claude- a Fable 5.5 video` | Test comparatif | `projet-7364f9b0-7114-43cd-87ce-2e768c5039eb` | `297D66A0-CA21-447D-818A-5EA881DC02EB` | Studio ↔ CapCut vérifiée; création locale par script |
+| [00000008](./00000008/Info.md) | `A calm product promo animation for Claude- a Fable 5.5 video` | Non classé | `projet-7364f9b0-7114-43cd-87ce-2e768c5039eb` | `297D66A0-CA21-447D-818A-5EA881DC02EB` | Studio ↔ CapCut vérifiée; création locale par script |
+| [00000009](./00000009/Info.md) | `Une minute pour commencer` | Non classé | `projet-3f424433-6d23-4ac7-8b78-56d34be295d7` | `94D1C057-99FA-46FE-BF50-E5D052FBC705` | Studio ↔ CapCut vérifiée; création locale par script |
 
 ## Répertoire par type
 
@@ -42,11 +43,10 @@ Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n�
 | Type de contenu | Statut | Dossiers |
 |---|---|---|
 | Réaction documentée |  | [00000006](./00000006/Info.md) |
-| Test comparatif |  | [00000008](./00000008/Info.md) |
 | Transformation avant / après |  | [00000002](./00000002/Info.md), [00000003](./00000003/Info.md) |
 | Tutoriel |  | [00000004](./00000004/Info.md) |
 | Vidéo explainer avec illustrations et animations synchronisées au discours |  | [00000005](./00000005/Info.md) |
-| Non classés | type à confirmer | [00000001](./00000001/Info.md), [00000007](./00000007/Info.md) |
+| Non classés | type à confirmer | [00000001](./00000001/Info.md), [00000007](./00000007/Info.md), [00000008](./00000008/Info.md), [00000009](./00000009/Info.md) |
 
 ## Projets Studio et CapCut observés dans la base locale
 
@@ -60,6 +60,7 @@ Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n�
 | `La discipline bat la motivation` | `projet-0e75c0b0-fc58-4341-a72b-9cc23c87f952` | `DED06DD1-9616-4ac0-AB0B-E3DDF4A78D84` | Actif |
 | `Le buffet du raton laveur` | `projet-ca9c7ef9-bc08-4380-8806-57d02259d6b6` | `B9F6C8CE-CD4E-4660-96E1-27EC142AA80F` | Actif |
 | `Maison dans la forêt` | `projet-5c3f3d60-6c94-4061-af22-78567e96cd5c` | `7900113B-A39C-40E1-9791-198FD3D29032` | Actif |
+| `Une minute pour commencer` | `projet-3f424433-6d23-4ac7-8b78-56d34be295d7` | `94D1C057-99FA-46FE-BF50-E5D052FBC705` | Actif |
 
 ## Mise à jour
 
@@ -67,8 +68,8 @@ Après toute modification, vérifier que chaque dossier apparaît une seule fois
 
 ## Compteur de dossiers
 
-- Dernier identifiant attribué : `00000008`
-- Prochain identifiant : `00000009`
+- Dernier identifiant attribué : `00000009`
+- Prochain identifiant : `00000010`
 
 Calcul : `prochain = max(dernier identifiant attribué, plus grand identifiant de dossier existant) + 1`. Le compteur ne baisse jamais, même si un dossier manque; les numéros archivés restent réservés.
 

@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-compilation-empty-and-projectless-redesign",
+  "capturedAt": "2026-10-09",
+  "buildFeature": "gui-diagnostics",
+  "viewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "diagnosticTheme": "Automatic; host rendered light. The native references supplied by the user use dark mode.",
+  "before": {
+    "executableSha256": "7a0cf59c3cdfe76d1dee12be762d38f095a3dbad072092318467491d3704352a",
+    "captures": [
+      {
+        "state": "active-synthetic-linked-project-no-report",
+        "path": "module-compilation-current-v525-active.png",
+        "sha256": "11c4ae0545a1b01734937907f5a80d37bda365a166580dc0a84f0024d4a20b52",
+        "width": 1600,
+        "height": 1000
+      },
+      {
+        "state": "projectless",
+        "path": "module-compilation-current-v525-projectless.png",
+        "sha256": "b8b9e12c3158a6022850d4509bcd4805e9d244ddcb6f0e2a1a07c3795d87987a",
+        "width": 1600,
+        "height": 1000
+      }
+    ]
+  },
+  "after": {
+    "executable": "native/track-content-desktop/target/debug/track-content-desktop.exe",
+    "executableSha256": "ed0527ee6a19dc1c9edb9594372adc3cac8693b29f735d314bfdd37b5e8f6799",
+    "captures": [
+      {
+        "state": "active-synthetic-linked-project-no-report",
+        "path": "module-compilation-current-v525-active-final.png",
+        "sha256": "280f4a2ce2213ab7c7437f64c41441e69b63016af3741e640e489e3b5574b459",
+        "width": 1600,
+        "height": 1000,
+        "projectId": "gui-fixture",
+        "draftId": "GUI-FIXTURE-DRAFT",
+        "titlesMatch": true,
+        "mediaCount": 0,
+        "reportLoaded": false,
+        "inspectionEnabled": true,
+        "refreshEnabled": false
+      },
+      {
+        "state": "projectless",
+        "path": "module-compilation-current-v525-projectless-final.png",
+        "sha256": "35c4a38e81a8fbe83e902a639c269a7d1ae956a6d390704a27bccfde3e89c900",
+        "width": 1600,
+        "height": 1000,
+        "projectId": null,
+        "draftId": null,
+        "inspectionEnabled": false,
+        "refreshEnabled": false
+      }
+    ]
+  },
+  "mockups": [
+    {
+      "state": "linked-empty-report-workbench",
+      "path": "../../v5.14-compilation-control/native/compilation-active-linked-empty-report.png",
+      "sha256": "b328a5e0c29e78142a51fe076baec8234ec0eb22f03af5e418a853dbd37d68e6",
+      "width": 1600,
+      "height": 1000
+    },
+    {
+      "state": "project-required-gate",
+      "path": "../../v5.14-compilation-control/native/compilation-needs-project.png",
+      "sha256": "13c66cf290cb3b82f2620ee0549a74c80986de517ae3b663b1e33eeab900c2e2",
+      "width": 1600,
+      "height": 1000
+    }
+  ],
+  "syntheticFixture": {
+    "profileAndProjectRoot": "isolated under TEMP",
+    "projectState": "active synthetic fixture for active capture; absent for projectless capture",
+    "projectRevision": 1,
+    "media": 0,
+    "inspectionReport": false,
+    "runs": 0,
+    "tasks": 0,
+    "operationsCreated": 0,
+    "productionActionsRun": false,
+    "fixtureRevisionUnchanged": true
+  },
+  "implementation": {
+    "source": "native/track-content-desktop/src/app/compilation_ui.rs::compilation_module_screen",
+    "redesignedStates": [
+      "projectless context gate with linkage requirements",
+      "active linked draft with no inspection report"
+    ],
+    "preservedActionsAndGuards": [
+      "Choisir un projet natif… navigates to Projets",
+      "Inspecter le draft et ses médias requires a non-empty draftId and exact Studio/CapCut title match",
+      "Actualiser l’inspection remains disabled until an initial report exists",
+      "verification of a mismatched link navigates to Projets"
+    ],
+    "reportLoadedWorkflow": "Still uses the existing composition and requires a separate capture/design pass.",
+    "reactToolsPageOpenedOrModified": false
+  },
+  "review": {
+    "productionProjectRegistryRead": false,
+    "productionDatabaseRead": false,
+    "guiInteractionsEnabled": false,
+    "actionParityTested": false,
+    "releasePackageTested": false,
+    "visualInspectionComplete": true,
+    "visualInspectionScope": "Compared fresh before and after active-linked empty-report and projectless captures with the two v5.14 mockups. Report-loaded, preflight, run, and result states were not captured.",
+    "cargoCheck": "passed",
+    "cargoBuildGuiDiagnostics": "passed",
+    "automatedTestsRun": false
+  }
+}

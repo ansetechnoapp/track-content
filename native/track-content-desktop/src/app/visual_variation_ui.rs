@@ -231,59 +231,136 @@ impl TrackContentApp {
         });
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Contexte verrouillé").strong());
-            ui.label(format!("projectId : {}", if self.shell.project_id.is_empty() { "aucun" } else { self.shell.project_id.as_str() }));
-            ui.label(format!("draftId : {}", if self.shell.draft_id.is_empty() { "aucune liaison" } else { self.shell.draft_id.as_str() }));
+            ui.label(format!(
+                "projectId : {}",
+                if self.shell.project_id.is_empty() {
+                    "aucun"
+                } else {
+                    self.shell.project_id.as_str()
+                }
+            ));
+            ui.label(format!(
+                "draftId : {}",
+                if self.shell.draft_id.is_empty() {
+                    "aucune liaison"
+                } else {
+                    self.shell.draft_id.as_str()
+                }
+            ));
             if let Some(project) = &active {
-                ui.small(format!("Titre Studio : {} · titre CapCut : {}", project.title, project.capcut_title.as_deref().unwrap_or("non lié")));
+                ui.small(format!(
+                    "Titre Studio : {} · titre CapCut : {}",
+                    project.title,
+                    project.capcut_title.as_deref().unwrap_or("non lié")
+                ));
             }
             if !link_ready {
                 ui.colored_label(crate::ui_theme::warning(ui), "Choisis un projet dont le draftId est lié et dont les titres Studio et CapCut correspondent exactement.");
             }
-            if ui.button("Changer de projet actif…").clicked() { self.shell.screen = Screen::Projects; }
+            if ui.button("Changer de projet actif…").clicked() {
+                self.shell.screen = Screen::Projects;
+            }
         });
 
         ui.add_space(8.0);
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(egui::RichText::new("Médias vidéo du brouillon").strong());
             ui.small("Inspecte d’abord le brouillon. Coche explicitement chaque vidéo à traiter comme média réutilisé ou hybride; aucune vidéo n’est sélectionnée par défaut.");
-            let media = self.visual_variation.report.as_ref()
-                .and_then(|report| report.get("media")).and_then(Value::as_array).cloned().unwrap_or_default();
+            let media = self
+                .visual_variation
+                .report
+                .as_ref()
+                .and_then(|report| report.get("media"))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             if media.is_empty() {
                 ui.label("Aucun rapport chargé. Utilise l’action d’inspection ci-dessous.");
             } else {
                 let mut changed = false;
-                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-                    for item in &media {
-                        let Some(media_id) = item.get("mediaId").and_then(Value::as_str) else { continue; };
-                        let mut selected = self.visual_variation.selected_ids.contains(media_id);
-                        let label = format!("{} · {} occurrence(s) · {}", item.get("name").and_then(Value::as_str).unwrap_or("Vidéo sans nom"),
-                            item.get("occurrenceCount").and_then(Value::as_u64).unwrap_or(0),
-                            if item.get("available").and_then(Value::as_bool) == Some(true) { "source disponible" } else { "source absente" });
-                        if ui.checkbox(&mut selected, label).changed() {
-                            if selected { self.visual_variation.selected_ids.insert(media_id.to_owned()); }
-                            else { self.visual_variation.selected_ids.remove(media_id); }
-                            changed = true;
+                egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        for item in &media {
+                            let Some(media_id) = item.get("mediaId").and_then(Value::as_str) else {
+                                continue;
+                            };
+                            let mut selected =
+                                self.visual_variation.selected_ids.contains(media_id);
+                            let label = format!(
+                                "{} · {} occurrence(s) · {}",
+                                item.get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("Vidéo sans nom"),
+                                item.get("occurrenceCount")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0),
+                                if item.get("available").and_then(Value::as_bool) == Some(true) {
+                                    "source disponible"
+                                } else {
+                                    "source absente"
+                                }
+                            );
+                            if ui.checkbox(&mut selected, label).changed() {
+                                if selected {
+                                    self.visual_variation
+                                        .selected_ids
+                                        .insert(media_id.to_owned());
+                                } else {
+                                    self.visual_variation.selected_ids.remove(media_id);
+                                }
+                                changed = true;
+                            }
+                            ui.small(format!(
+                                "{} · {} · miroir {}",
+                                item.get("fileName").and_then(Value::as_str).unwrap_or("—"),
+                                item.get("duration")
+                                    .and_then(Value::as_f64)
+                                    .map(|value| format!("{value:.1} s"))
+                                    .unwrap_or_else(|| "durée inconnue".to_owned()),
+                                if item.get("mirrored").and_then(Value::as_bool) == Some(true) {
+                                    "actif"
+                                } else {
+                                    "inactif ou mixte"
+                                }
+                            ));
                         }
-                        ui.small(format!("{} · {} · miroir {}", item.get("fileName").and_then(Value::as_str).unwrap_or("—"),
-                            item.get("duration").and_then(Value::as_f64).map(|value| format!("{value:.1} s")).unwrap_or_else(|| "durée inconnue".to_owned()),
-                            if item.get("mirrored").and_then(Value::as_bool) == Some(true) { "actif" } else { "inactif ou mixte" }));
-                    }
-                });
+                    });
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Tout sélectionner").clicked() {
-                        self.visual_variation.selected_ids = media.iter().filter_map(|item| item.get("mediaId").and_then(Value::as_str).map(str::to_owned)).collect();
+                        self.visual_variation.selected_ids = media
+                            .iter()
+                            .filter_map(|item| {
+                                item.get("mediaId")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .collect();
                         changed = true;
                     }
                     if ui.button("Tout désélectionner").clicked() {
                         self.visual_variation.selected_ids.clear();
                         changed = true;
                     }
-                    ui.label(format!("{} sélectionnée(s)", self.visual_variation.selected_ids.len()));
+                    ui.label(format!(
+                        "{} sélectionnée(s)",
+                        self.visual_variation.selected_ids.len()
+                    ));
                 });
                 if changed {
                     self.visual_variation.preflight = None;
                     self.scripts.plan = None;
-                    self.scripts.inputs.insert("mediaIds".to_owned(), serde_json::to_string(&self.visual_variation.selected_ids.iter().collect::<Vec<_>>()).unwrap_or_else(|_| "[]".to_owned()));
+                    self.scripts.inputs.insert(
+                        "mediaIds".to_owned(),
+                        serde_json::to_string(
+                            &self
+                                .visual_variation
+                                .selected_ids
+                                .iter()
+                                .collect::<Vec<_>>(),
+                        )
+                        .unwrap_or_else(|_| "[]".to_owned()),
+                    );
                 }
             }
         });
@@ -357,23 +434,51 @@ impl TrackContentApp {
             if let Some(receipt) = watcher_receipt {
                 ui.separator();
                 if let Some(watcher) = receipt.get("watcher").filter(|value| !value.is_null()) {
-                    let status = watcher.get("status").and_then(Value::as_str).unwrap_or("unknown");
+                    let status = watcher
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown");
                     ui.label(format!("État : {}", visual_watcher_status_label(status)));
-                    ui.small(format!("Médias suivis : {} · dernier append : {}",
-                        watcher.get("mediaIds").and_then(Value::as_array).map(Vec::len).unwrap_or(0),
-                        watcher.get("lastOperationId").and_then(Value::as_str).unwrap_or("aucun")));
-                    let stale_binding = watcher.get("draftId").and_then(Value::as_str) != Some(self.shell.draft_id.as_str())
-                        || watcher.get("projectTitle").and_then(Value::as_str) != active.as_ref().map(|project| project.title.as_str());
-                    if stale_binding && watcher.get("enabled").and_then(Value::as_bool) == Some(true) {
+                    ui.small(format!(
+                        "Médias suivis : {} · dernier append : {}",
+                        watcher
+                            .get("mediaIds")
+                            .and_then(Value::as_array)
+                            .map(Vec::len)
+                            .unwrap_or(0),
+                        watcher
+                            .get("lastOperationId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("aucun")
+                    ));
+                    let stale_binding = watcher.get("draftId").and_then(Value::as_str)
+                        != Some(self.shell.draft_id.as_str())
+                        || watcher.get("projectTitle").and_then(Value::as_str)
+                            != active.as_ref().map(|project| project.title.as_str());
+                    if stale_binding
+                        && watcher.get("enabled").and_then(Value::as_bool) == Some(true)
+                    {
                         ui.colored_label(crate::ui_theme::warning(ui), "Cette configuration active pointe vers un ancien draft ou titre. Arrête-la avant de démarrer la surveillance sur la liaison actuelle.");
                     } else if stale_binding {
-                        ui.small("Configuration conservée pour un ancien draft; elle est inactive.");
+                        ui.small(
+                            "Configuration conservée pour un ancien draft; elle est inactive.",
+                        );
                     }
-                    if let Some(error) = watcher.get("error").and_then(Value::as_str).filter(|error| !error.is_empty()) {
+                    if let Some(error) = watcher
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .filter(|error| !error.is_empty())
+                    {
                         ui.colored_label(crate::ui_theme::error(ui), error);
                     }
                     if let Some(last_result) = watcher.get("lastResult") {
-                        ui.small(format!("Dernier résultat : {}", last_result.get("status").and_then(Value::as_str).unwrap_or("reçu conservé")));
+                        ui.small(format!(
+                            "Dernier résultat : {}",
+                            last_result
+                                .get("status")
+                                .and_then(Value::as_str)
+                                .unwrap_or("reçu conservé")
+                        ));
                     }
                 } else {
                     ui.label("Aucune surveillance enregistrée pour ce projet.");
@@ -381,7 +486,8 @@ impl TrackContentApp {
                 if let Some(service) = receipt.get("service") {
                     let running = service.get("running").and_then(Value::as_bool) == Some(true);
                     let heartbeat_at = service.get("heartbeatAtMs").and_then(Value::as_i64);
-                    let heartbeat_stale = heartbeat_at.is_some_and(visual_watcher_heartbeat_is_stale);
+                    let heartbeat_stale =
+                        heartbeat_at.is_some_and(visual_watcher_heartbeat_is_stale);
                     let worker_label = if !running {
                         "arrêté ou non démarré"
                     } else if heartbeat_stale {
@@ -394,14 +500,27 @@ impl TrackContentApp {
                         ui.small(format!("PID {pid}"));
                     }
                     if let Some(heartbeat) = heartbeat_at {
-                        ui.small(format!("Dernier signal : {}", visual_watcher_heartbeat_label(heartbeat)));
+                        ui.small(format!(
+                            "Dernier signal : {}",
+                            visual_watcher_heartbeat_label(heartbeat)
+                        ));
                     }
                 }
                 if receipt.get("pendingAppend").and_then(Value::as_bool) == Some(true) {
-                    ui.colored_label(crate::ui_theme::warning(ui), "Un append déjà engagé se termine ou restaure sa sauvegarde avant l’arrêt.");
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        "Un append déjà engagé se termine ou restaure sa sauvegarde avant l’arrêt.",
+                    );
                 }
-                if receipt.get("pendingResourceAdmission").and_then(Value::as_bool) == Some(true) {
-                    ui.colored_label(crate::ui_theme::warning(ui), "Arrêt en attente : le worker quitte avant de demander un bail d’écriture.");
+                if receipt
+                    .get("pendingResourceAdmission")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        "Arrêt en attente : le worker quitte avant de demander un bail d’écriture.",
+                    );
                 }
             } else {
                 ui.label("État non chargé. Sélectionne « Consulter l’état » dans les actions natives, puis exécute l’action de lecture.");

@@ -1,45 +1,34 @@
 # Scripts agents — comparaison code, capture et v5.18
 
-## Éléments vérifiés
+## Baseline comparée
 
-- Exécutable `gui-diagnostics`, SHA-256 `d5c5aa458fe9df936b15a070d3dc3c0a05f45bcdf3c34a9b4d182d695f0ce021`, capture 1600 × 1000. Le thème diagnostique automatique est rendu clair par l’hôte; les propositions reprennent le thème sombre des références natives utilisateur.
-- Écran : [`script_ui.rs`](../../../../native/track-content-desktop/src/app/script_ui.rs), `script_module_screen` et les gestionnaires de réponses; registre : [`agent-script-registry.mjs`](../../../../tools/agent-script-registry.mjs); pont : [`script-bridge.mjs`](../../../../native/track-content-desktop/script-bridge.mjs).
-- Le registre contient 99 entrées, dont quatre portent une raison de désactivation. Le pont natif les filtre; le catalogue affiché dans l’application expose donc 95 actions.
-- La [capture fraîche du build actuel](../observations/build-current/module-scripts-current-v518-active.png) est prise avec la fixture active synthétique `gui-fixture` / `GUI-FIXTURE-DRAFT`. Aucun bouton n’a été actionné. La capture charge le catalogue et l’historique en lecture seule; elle vérifie zéro run, zéro tâche et une révision projet inchangée.
-- Les maquettes sont des propositions de présentation. La prévisualisation du plan HyperFrames et la vue d’exécution emploient des valeurs/journaux synthétiques clairement signalés; elles ne représentent aucun résultat système.
+Avant l’implémentation, la capture fraîche [du build actuel](../observations/build-current/module-scripts-current-v518-before.png) montrait un écran en deux panneaux : catalogue à gauche, fiche/formulaire/précontrôle/exécution/historique réunis à droite. Le build était `gui-diagnostics`, SHA-256 `62557ebf0604cb745f906721f754ff9df95f0b0e1445307b50301aadf7bd2824`, à 1600 × 1000. Le catalogue courant avait 97 actions alors que les propositions d’octobre et leur ancien manifeste en indiquaient 95. La fixture `gui-fixture` / `GUI-FIXTURE-DRAFT` était synthétique, sans média ni vrai brouillon; aucun bouton n’a été actionné.
 
-## Code courant confronté à la capture
+La source est [`script_ui.rs`](../../../../native/track-content-desktop/src/app/script_ui.rs), gestionnaire `script_module_screen` et réponses du pont; l’état appartient à `ScriptUiState` dans [`app_state.rs`](../../../../native/track-content-desktop/src/app/app_state.rs). Le registre autoritatif est [`agent-script-registry.mjs`](../../../../tools/agent-script-registry.mjs), servi par [`script-bridge.mjs`](../../../../native/track-content-desktop/script-bridge.mjs). Le pont filtre les entrées désactivées; les compteurs de l’écran sont calculés depuis sa réponse, sans liste d’actions figée dans l’UI.
 
-| Point | Code et rendu actuels |
-|---|---|
-| Parcours | La page affiche en même temps le catalogue, les détails et les paramètres. La recherche porte sur id, nom, famille, description et point d’entrée; le registre est plafonné à 100 éléments. Le bouton actualise le registre. |
-| Catalogue observé | 95 lignes disponibles. La première entrée `runtime.node-version` est présélectionnée après le chargement; la fiche affiche description, risque, durée, ressources et sorties prévues. |
-| Précontrôle | `scripts.plan` résout les entrées et commandes. Le lancement est autorisé seulement si le plan correspond encore aux paramètres. Tout changement demande un nouveau précontrôle. |
-| Accord | Les écritures et rendus exigent l’accord humain indiqué par le plan. L’application obtient un reçu d’approbation, puis lance la commande fermée; le pont vérifie à nouveau script, projet et empreinte des paramètres. |
-| Exécution | `queued`/`running` déclenche une lecture d’état régulière. L’action d’annulation ne s’affiche que pour ces états; les messages du journal sont copiables et les erreurs sont visibles. L’historique se charge séparément. Le MP4 HyperFrames terminé peut demander un aperçu dans le panneau droit si son artefact vérifié est disponible. |
-| Barre latérale | Le dock projet natif reste ouvert dans la capture et réduit l’espace de travail. Le panneau de droite expose le contexte/état du module; il n’est pas un terminal libre. |
+## Correspondance et comportement livré
 
-## Écart fonctionnel à corriger
+| Partie | Baseline observée | Implémentation v5.18 |
+|---|---|---|
+| Sélection | Recherche catalogue et liste de 97 actions dans un panneau, détails et paramètres dans l’autre. | Étape Catalogue avec famille, liste d’actions filtrée et fiche dédiée; trois panneaux à grande largeur. En fenêtre étroite, famille dans un sélecteur puis liste et fiche côte à côte. Recherche/famille ne remplacent pas la sélection active. |
+| Paramètres | Paramètres et précontrôle cohabitaient avec catalogue et exécution. La vue directe rendait aussi les champs `hidden`. | Formulaire associé à la fiche sélectionnée. Les champs internes ne sont pas éditables : `projectId` vient du projet Desktop actif, les valeurs masquées déclarées par le registre gardent leur défaut. Les champs liés CapCut et Motion restent verrouillés sur leur contexte natif. Les champs requis vides bloquent la demande de plan. |
+| Précontrôle | La commande `plan` renvoyait les paramètres résolus et la commande allowlistée. | Étape séparée. Le plan exact est affiché avant lancement; la comparaison vérifie l’action, `resolved_inputs`, le `projectId` exact utilisé pour créer le plan et les identifiants brouillon/demande liés. Un changement de projet invalide donc aussi un plan sans champ projet explicite. Une erreur de pont arrête l’indicateur d’attente et permet de réessayer. |
+| Confirmation | L’accord était combiné au panneau de paramètres et activé par défaut dans l’état UI. | Écran de revue distinct, empreinte/commande/sorties visibles et case d’autorisation initialement décochée. L’accord moteur est demandé uniquement après cette action utilisateur; le bouton reste bloqué tant que le plan n’est plus identique ou que le reçu arrive. Un reçu retardé est ignoré si action, projet ou paramètres ont changé; revenir au plan annule aussi l’attente locale. |
+| Résultats | État courant, annulation, journaux, sorties, historique et aperçu MP4 cohabitaient avec le formulaire. | Étape dédiée aux données retournées par le moteur; journal copiable, sortie exacte, recherche d’historique séparée, choix d’une exécution passée et aperçu MP4 vérifié conservés. Pendant `queued`/`running`, l’étape Résultats reste active et l’annulation est visible. Aucun pourcentage synthétique n’est ajouté. |
 
-Le registre marque certains champs comme `hidden: true`. `script_module_screen` parcourt pourtant toutes les définitions de `inputs` sans tester `hidden`; dans l’état courant, `projectId` et `quality` de `hyperframes.render` sont donc rendus comme des champs de formulaire. Ce n’est pas cohérent avec leur contrat interne.
+## Capture après implémentation
 
-La proposition traite les champs internes comme des valeurs liées à la cible active, en lecture seule. La qualité affichée doit venir du paramètre résolu réel et de la commande précontrôlée. L’accord n’active le bouton qu’après que le plan correspond aux mêmes valeurs. Cette correction devra garder le contrôle d’empreinte déjà présent dans le pont; elle n’est pas implémentée ici.
+Les images du [manifeste de comparaison](../observations/build-current/module-scripts-current-v518-implementation-manifest.json) viennent du build final `gui-diagnostics`, SHA-256 `ab7e29dfc6b12860ee4707f823e60b4e1b92f1c1441b6dcebd40459788370826`. Les états capturés sont :
 
-## Comparaison aux anciennes propositions
+- [Catalogue actif synthétique, 1600 × 1000](../observations/build-current/module-scripts-current-v518-active-final.png)
+- [Catalogue sans projet actif, 1600 × 1000](../observations/build-current/module-scripts-current-v518-projectless-final.png)
+- [Catalogue actif, 980 × 680](../observations/build-current/module-scripts-current-v518-active-narrow-final.png)
+- [Écran avant implémentation](../observations/build-current/module-scripts-current-v518-before.png)
 
-- L’ancienne image v5 [`module-scripts.png`](../v5-focus-workspace/native/module-scripts.png) présente un espace générique « Tasks » et des cartes de détails. Elle ne représente ni les 95 commandes allowlistées, ni les paramètres déclaratifs, ni le reçu d’accord, les journaux, l’annulation ou l’historique. Elle ne constitue pas une référence d’implémentation.
-- La v5.18 remplace le split de formulaire par un explorateur à trois panneaux — familles, catalogue filtrable et fiche d’action — puis fait passer une action choisie dans un runbook dédié. Le plan et l’accord sont réunis dans une étape de revue; les sorties et journaux ont une vue de suivi propre.
-- Les quatre étapes sont des repères de navigation, pas de nouvelles capacités d’exécution. Les états du moteur restent la source des badges et du journal. Aucun pourcentage de progression n’est proposé.
+Le profil diagnostique rend le thème `Auto` en clair. La capture étroite montre le haut du catalogue et sa zone défilante; elle ne représente pas un écran complet en hauteur. La fixture n’a pas changé. Aucun script, précontrôle, accord humain, run ou rendu n’a été lancé/créé.
 
-## États à maintenir dans la réalisation
+## Vérifications et limites
 
-1. Catalogue en chargement, vide, erreur de pont, recherche sans résultat, action sélectionnée et registre actualisé.
-2. Formulaire généré depuis le schéma; champs `hidden` liés et non éditables; validation des valeurs; plan manquant, plan périmé après modification, plan valide et paramètres refusés.
-3. Accord requis ou inutile, reçu expiré/refusé, paramètres modifiés après accord, démarrage refusé et actions incompatibles désactivées.
-4. États `queued`, `running`, annulation demandée, annulation terminée, succès, échec, sorties manquantes, détail d’une exécution historique et aperçu MP4 disponible/absent.
+`cargo check --features gui-diagnostics`, le build ciblé, `rustfmt --check` et `git diff --check` passent. Aucun test n’a été lancé. Les images actives, projectless et étroites ont été reprises depuis ce binaire puis inspectées visuellement; elles valident la disposition du catalogue, pas les étapes postérieures. Le précontrôle réel, l’erreur de validation, le reçu d’accord, l’exécution, l’annulation, les journaux réels, la reprise et l’aperçu MP4 restent à valider avec des parcours dédiés. Le thème sombre natif de la capture utilisateur n’a pas été observé après implémentation.
 
-## Mouvement
-
-Conserver les positions des panneaux et du scroll quand une fiche change. Transition légère de sélection (120–160 ms), puis apparition du plan après une réponse valide. Les statuts et journaux changent seulement sur événements moteur; la maquette d’exécution n’ajoute aucun indicateur numérique. « Annuler » reste visible pendant le nettoyage. Les erreurs et la confirmation ne s’effacent pas avec une animation. Respecter le réglage de réduction des animations.
-
-`actionParityTested`, `humanApprovalTested` et `releasePackageTested` restent faux. Il s’agit d’une revue visuelle/code, pas d’une validation d’exécution.
+Les changements d’étape sont immédiats; aucun mouvement d’interface n’a été ajouté. La transition de 120–160 ms reste une recommandation non livrée, car l’application n’expose pas de réglage de réduction du mouvement pour cette page. La page React métier `/tools` n’a pas été modifiée; le shell natif Outils web, WebView2 et docks ne sont pas dans cette tranche.

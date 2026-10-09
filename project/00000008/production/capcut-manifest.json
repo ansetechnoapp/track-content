@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "localProjectId": "00000008",
+  "projectId": "projet-7364f9b0-7114-43cd-87ce-2e768c5039eb",
+  "draftId": "297D66A0-CA21-447D-818A-5EA881DC02EB",
+  "title": "A calm product promo animation for Claude- a Fable 5.5 video",
+  "trackName": "Track Content · Fable 5.5 · Recréation Canvas · 2026-10-09",
+  "format": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "durationSeconds": 57.733,
+  "renderer": "Rendu local Canvas 2D + WebCodecs H.264; piste assemblée dans CapCut",
+  "clips": [
+    {
+      "scene": 1,
+      "title": "claude-fable-recreation-canvas-final",
+      "durationSeconds": 57.733,
+      "sourceDurationSeconds": 57.733,
+      "file": "production/capcut-media/claude-fable-recreation-canvas-final.mp4",
+      "fileName": "claude-fable-recreation-canvas-final.mp4",
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "hasAudio": true
+    }
+  ],
+  "generatedAt": "2026-10-09T00:34:16.677Z"
+}

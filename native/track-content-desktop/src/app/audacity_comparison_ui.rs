@@ -71,9 +71,15 @@ impl TrackContentApp {
                 if ui.checkbox(&mut selected, name).changed() {
                     if selected {
                         if self.audacity.comparison.selection.len() < 4 {
-                            self.audacity.comparison.selection.insert(storage_ref.clone());
+                            self.audacity
+                                .comparison
+                                .selection
+                                .insert(storage_ref.clone());
                         } else {
-                            self.audacity.comparison.error = Some("La comparaison accepte au maximum quatre sorties audio.".to_owned());
+                            self.audacity.comparison.error = Some(
+                                "La comparaison accepte au maximum quatre sorties audio."
+                                    .to_owned(),
+                            );
                         }
                     } else {
                         self.audacity.comparison.selection.remove(storage_ref);
@@ -81,38 +87,89 @@ impl TrackContentApp {
                 }
             }
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{} sortie(s) sélectionnée(s)", self.audacity.comparison.selection.len()));
-                if ui.add_enabled((2..=4).contains(&self.audacity.comparison.selection.len()) && !self.audacity.comparison.loading,
-                    egui::Button::new("Préparer A/B")).clicked() { start_requested = true; }
+                ui.label(format!(
+                    "{} sortie(s) sélectionnée(s)",
+                    self.audacity.comparison.selection.len()
+                ));
+                if ui
+                    .add_enabled(
+                        (2..=4).contains(&self.audacity.comparison.selection.len())
+                            && !self.audacity.comparison.loading,
+                        egui::Button::new("Préparer A/B"),
+                    )
+                    .clicked()
+                {
+                    start_requested = true;
+                }
                 if self.audacity.comparison.loading {
                     ui.spinner();
                     ui.label("Vérification SHA-256 et préparation séquentielle des lecteurs…");
                 }
-                if ui.add_enabled(self.audacity.comparison.players.len() >= 2,
-                    egui::Button::new("Tout lire ensemble")).clicked() { play_requested = true; }
-                if ui.add_enabled(!self.audacity.comparison.players.is_empty(),
-                    egui::Button::new("Arrêter tout")).clicked() { stop_requested = true; }
-                if ui.add_enabled(!self.audacity.comparison.players.is_empty(),
-                    egui::Button::new("Fermer la comparaison")).clicked() { close_requested = true; }
+                if ui
+                    .add_enabled(
+                        self.audacity.comparison.players.len() >= 2,
+                        egui::Button::new("Tout lire ensemble"),
+                    )
+                    .clicked()
+                {
+                    play_requested = true;
+                }
+                if ui
+                    .add_enabled(
+                        !self.audacity.comparison.players.is_empty(),
+                        egui::Button::new("Arrêter tout"),
+                    )
+                    .clicked()
+                {
+                    stop_requested = true;
+                }
+                if ui
+                    .add_enabled(
+                        !self.audacity.comparison.players.is_empty(),
+                        egui::Button::new("Fermer la comparaison"),
+                    )
+                    .clicked()
+                {
+                    close_requested = true;
+                }
             });
             let mut volume_errors = Vec::new();
             for candidate in &mut self.audacity.comparison.players {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(&candidate.label);
-                    if ui.small_button("Copier la référence").clicked() { ui.ctx().copy_text(candidate.storage_ref.clone()); }
+                    if ui.small_button("Copier la référence").clicked() {
+                        ui.ctx().copy_text(candidate.storage_ref.clone());
+                    }
                     let mut volume = candidate.player.volume_percent();
-                    if ui.add(egui::Slider::new(&mut volume, 0..=100).text("Volume")).changed() {
-                        if let Err(error) = candidate.player.set_volume_percent(volume) { volume_errors.push(error); }
+                    if ui
+                        .add(egui::Slider::new(&mut volume, 0..=100).text("Volume"))
+                        .changed()
+                    {
+                        if let Err(error) = candidate.player.set_volume_percent(volume) {
+                            volume_errors.push(error);
+                        }
                     }
                     let duration = candidate.player.duration_ms();
                     if duration > 0 {
-                        ui.add(egui::ProgressBar::new(candidate.player.position_ms() as f32 / duration as f32)
-                            .text(format!("{} / {} s", candidate.player.position_ms() / 1_000, duration / 1_000)));
+                        ui.add(
+                            egui::ProgressBar::new(
+                                candidate.player.position_ms() as f32 / duration as f32,
+                            )
+                            .text(format!(
+                                "{} / {} s",
+                                candidate.player.position_ms() / 1_000,
+                                duration / 1_000
+                            )),
+                        );
                     }
                 });
             }
-            if !volume_errors.is_empty() { self.audacity.comparison.error = Some(volume_errors.join(" · ")); }
-            if let Some(error) = &self.audacity.comparison.error { ui.colored_label(crate::ui_theme::error(ui), error); }
+            if !volume_errors.is_empty() {
+                self.audacity.comparison.error = Some(volume_errors.join(" · "));
+            }
+            if let Some(error) = &self.audacity.comparison.error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
         });
         if start_requested {
             let selected = candidates

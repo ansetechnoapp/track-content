@@ -55,5 +55,40 @@
     "visualInspectionScope": "Fresh current-build settings capture and corrected redesigned settings mockup checked at 1600×1000; controls and captured values compared against workspace_screens_ui.rs and shell_ui.rs. The correction removes illustrative-only badges/category labels and matches the captured navigation-library state.",
     "actionParityTested": false,
     "releasePackageTested": false
+  },
+  "postImplementationCapture": {
+    "state": "projectless-auto-light-standard-navigation-library-closed-after-settings-layout-and-typography",
+    "path": "settings-current-v522-final.png",
+    "sha256": "da0ffc61059a91c62161a5c2d8afb42382a438f8847d297f70f748d6438c8c7b",
+    "width": 1600,
+    "height": 1000,
+    "executableSha256": "25dc05e30e6712f1ee75dcb18abcf9345b8158e10ce0f33c12666db3df995eaa",
+    "profile": "same isolated synthetic profile under TEMP as the baseline capture",
+    "projectRoot": "empty synthetic root under TEMP",
+    "projectId": "none",
+    "appearance": "Auto; Windows detected light",
+    "density": "Standard",
+    "layout": {
+      "navigationVisible": false,
+      "contextVisible": false,
+      "rightPanelVisible": true,
+      "terminalVisible": false,
+      "terminalDock": "Bottom"
+    },
+    "guiInteractionsEnabled": false,
+    "visualInspection": "Compared to v5.22 mockup; preference values, projectless message, local synthetic path and available actions align. The live heading hierarchy is now stronger, and cards remain separate panels."
+  },
+  "implementation": {
+    "surface": "native Track Content Desktop settings only",
+    "file": "native/track-content-desktop/src/app/workspace_screens_ui.rs",
+    "changes": [
+      "Preferences and application context use responsive two-column layout, falling back to one column on narrower content widths.",
+      "Page title and section headings use stronger type hierarchy.",
+      "Existing settings persistence, layout reset, project ID copy, local path copy/open and feedback behaviors are preserved."
+    ],
+    "cargoCheck": "passed with --locked --jobs 2 under shared cargo-target:native-track-content-desktop lease",
+    "guiDiagnosticsBuild": "passed with --locked --jobs 2 --features gui-diagnostics under shared cargo-target:native-track-content-desktop lease",
+    "reactToolsRouteChanged": false,
+    "actionsExercised": false
   }
 }

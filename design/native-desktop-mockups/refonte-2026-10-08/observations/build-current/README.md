@@ -10,8 +10,8 @@ Ces captures prouvent uniquement le rendu de la page et de l’état indiqués. 
 |---|---|
 | Accueil · aucun projet actif | [home-current-fixture.png](home-current-fixture.png) |
 | Projets · registre vide, première synchronisation en attente | [projects-fixture.png](projects-fixture.png) |
-| Opérations et résultats · état initial isolé | [history-current-fixture.png](history-current-fixture.png) · [build actuel, fixture synthétique active](history-current-v520-active.png) · [manifeste v5.20](history-current-v520-manifest.json) |
-| Nouvelle production · profil par défaut et champs sans projet (ancienne capture conservée) | [production-current-fixture.png](production-current-fixture.png) |
+| Opérations et résultats · état initial isolé | [history-current-fixture.png](history-current-fixture.png) · [avant v5.24](history-current-v524-active-empty.png) · [après, projet actif](history-current-v524-active-empty-final.png) · [après, projectless](history-current-v524-projectless-final.png) · [manifeste v5.24](history-current-v524-manifest.json) |
+| Nouvelle production · ancienne capture projectless conservée | [production-current-fixture.png](production-current-fixture.png) · [avant v5.21](production-current-v521-projectless.png) · [après, catalogue actif](production-current-v521-active-final.png) · [après, brief actif](production-current-v521-brief-active-final.png) · [manifeste après implémentation](production-current-v521-implementation-manifest.json) |
 | Import · état initial | [import-current-fixture.png](import-current-fixture.png) |
 | Sites et médias · WebView vide | [sites-current-fixture.png](sites-current-fixture.png) |
 | Sites · erreur de lecture des favoris | [sites-favorites-error-current-fixture.png](sites-favorites-error-current-fixture.png) |
@@ -42,14 +42,18 @@ Ces captures prouvent uniquement le rendu de la page et de l’état indiqués. 
 | Quiz vidéo | [module-quiz-video-current-fixture.png](module-quiz-video-current-fixture.png) |
 | Animation des captures CapCut | [module-frame-animation-current-fixture.png](module-frame-animation-current-fixture.png) |
 | Variations visuelles | [module-visual-variation-current-fixture.png](module-visual-variation-current-fixture.png) |
-| Compilation rapide | [module-compilation-current-fixture.png](module-compilation-current-fixture.png) |
+| Compilation rapide | [avant v5.25, actif](module-compilation-current-v525-active.png) · [avant v5.25, projectless](module-compilation-current-v525-projectless.png) · [après v5.25, actif](module-compilation-current-v525-active-final.png) · [après v5.25, projectless](module-compilation-current-v525-projectless-final.png) · [manifeste v5.25](module-compilation-current-v525-manifest.json) |
 | HyperFrames | [module-hyperframes-current-fixture.png](module-hyperframes-current-fixture.png) |
 | Vectoriser une illustration | [module-vectorize-current-fixture.png](module-vectorize-current-fixture.png) |
 
 ## Compilation rapide · capture recoupée au code courant — 8 octobre 2026
 
 Les captures [sans projet](module-compilation-current-v514-empty.png) et [avec liaison synthétique, sans rapport](module-compilation-current-v514-active.png) viennent du binaire `gui-diagnostics` SHA-256 `d5c5aa458fe9df936b15a070d3dc3c0a05f45bcdf3c34a9b4d182d695f0ce021`, à 1600 × 1000. Elles ont été reprises après avoir constaté que `module-compilation-current-fixture.png` précédait de plusieurs heures la version actuelle de `compilation_ui.rs`; l’ancienne capture est conservée mais n’est plus preuve du rendu courant. La fixture active est `gui-fixture` / `GUI-FIXTURE-DRAFT`, sans média ni inspection. Aucun bouton n’a été actionné; révision 1, zéro run/tâche. Voir le [manifeste v5.14](module-compilation-current-v514-manifest.json).
-| Scripts agents | [capture historique](module-scripts-current-fixture.png) · [build actuel avec la fixture active](module-scripts-current-v518-active.png) · [manifeste v5.18](module-scripts-current-v518-manifest.json) |
+
+## Compilation rapide · comparaison après refonte v5.25 · 9 octobre 2026
+
+Les captures [avant avec liaison synthétique](module-compilation-current-v525-active.png) et [avant sans projet](module-compilation-current-v525-projectless.png) viennent du binaire `gui-diagnostics` SHA-256 `7a0cf59c3cdfe76d1dee12be762d38f095a3dbad072092318467491d3704352a`. Les captures [après avec liaison synthétique](module-compilation-current-v525-active-final.png) et [après sans projet](module-compilation-current-v525-projectless-final.png) viennent du binaire SHA-256 `ed0527ee6a19dc1c9edb9594372adc3cac8693b29f735d314bfdd37b5e8f6799`. Toutes sont en 1600 × 1000; profils temporaires, `gui-fixture` révision 1, zéro média, rapport, run, tâche ou action de production. Le [manifeste v5.25](module-compilation-current-v525-manifest.json) consigne les empreintes et les gardes. Seuls les états projectless et actif sans rapport ont été réorganisés; le parcours après inspection reste à reprendre.
+| Scripts agents | [capture historique](module-scripts-current-fixture.png) · [avant v5.18](module-scripts-current-v518-before.png) · [après, actif](module-scripts-current-v518-active-final.png) · [après, sans projet](module-scripts-current-v518-projectless-final.png) · [après, étroit](module-scripts-current-v518-active-narrow-final.png) · [manifeste de comparaison](module-scripts-current-v518-implementation-manifest.json) |
 | Dossiers et prompts | [ancienne capture de base](module-dossiers-current-fixture.png) · [projectless v5.17](module-dossiers-current-v517-projectless-clean.png) · [fixture active, liste non sélectionnée](module-dossiers-current-v517-active-list-clean.png) · [manifeste v5.17](module-dossiers-current-v517-manifest.json) |
 | Classification des médias | [capture projectless v5.16](module-media-current-v516-empty.png) · [fixture active sans média](module-media-current-v516-active.png) · [manifeste](module-media-current-v516-manifest.json) · [capture historique antérieure au code courant](module-media-current-fixture.png) |
 
@@ -92,7 +96,11 @@ Ces captures proviennent du build `gui-diagnostics` indiqué dans [active-state-
 | Écran | État capturé | Capture |
 |---|---|---|
 | Voix | Fixture active; registre partagé en chargement; texte TTS vide; aucune prise locale sélectionnée. Le bas des réglages/actions est hors champ. | [module-voice-active-fixture.png](module-voice-active-fixture.png) |
-| Vectorize | Fixture active et liaison exacte; actualisation CapCut disponible; aucun rapport ni image sélectionnée; actions de rendu désactivées. | [module-vectorize-active-fixture.png](module-vectorize-active-fixture.png) |
+| Vectorize | Capture historique avant refonte : fixture active, aucun rapport ni image sélectionnée. Les boutons visibles sont des sélecteurs de formulaire actifs, pas des commandes de rendu. | [module-vectorize-active-fixture.png](module-vectorize-active-fixture.png) |
+
+## Vectorize · comparaison après refonte v5.26 · 9 octobre 2026
+
+Les captures [après avec liaison synthétique](module-vectorize-current-v526-linked-final.png) et [après sans projet](module-vectorize-current-v526-projectless-final.png) viennent du même build `gui-diagnostics`, SHA-256 `c54f58fd560cd898a4b5e5efa4bd84dac05d5b4706732ad6b3d8b296d29e916b`, à 1600 × 1000. Les colonnes Ressources, Aperçu et Inspecteur sont alignées; le message du plateau est centré et les trois sélecteurs restent visibles. La fixture active `gui-fixture` / `GUI-FIXTURE-DRAFT` ne contient aucun média, le rapport n’est pas chargé et sa révision reste 1. Aucun formulaire ou contrôle d’action n’a été ouvert. La garde projectless désactive l’actualisation et conserve les sélecteurs. Profils et racines isolés sous `%TEMP%`; zéro plan, run, tâche, décision ou commande exécutée. Voir le [manifeste avec empreintes](module-vectorize-current-v526-manifest.json) et les [notes code–capture–maquette](../../v5.26-vectorize-canvas-workspace/implementation-notes.md).
 
 ## Intégration web `/tools`
 
@@ -124,13 +132,17 @@ Les captures [sans projet](module-media-current-v516-empty.png) et [avec la fixt
 
 Les captures [sans projet et sans dossier](module-dossiers-current-v517-projectless-clean.png) et [avec la fixture synthétique active et un dossier non sélectionné](module-dossiers-current-v517-active-list-clean.png) viennent du build `gui-diagnostics` SHA-256 `d5c5aa458fe9df936b15a070d3dc3c0a05f45bcdf3c34a9b4d182d695f0ce021`, viewport 1600 × 1000. Les deux racines `project/` sont temporaires et isolées; la racine active contient uniquement le faux dossier `00000001`. Aucun document n’a été ouvert, aucune importation/création ni audit n’a été lancé, et aucun `project/` réel n’a été consulté. Le chemin d’import est un placeholder. La capture active montre que le dock d’informations réduit et masque une partie de la colonne d’import. Voir le [manifeste avec empreintes](module-dossiers-current-v517-manifest.json) et la [comparaison v5.17](../../v5.17-dossier-studio/implementation-notes.md).
 
-## Scripts agents · capture actuelle avec fixture synthétique · 8 octobre 2026
+## Scripts agents · comparaison avant/après v5.18 · 9 octobre 2026
 
-La [capture fraîche du build](module-scripts-current-v518-active.png) vient du binaire `gui-diagnostics` SHA-256 `d5c5aa458fe9df936b15a070d3dc3c0a05f45bcdf3c34a9b4d182d695f0ce021`, viewport 1600 × 1000. Le projet `gui-fixture` et le brouillon lié sont synthétiques. L’application charge les 95 actions disponibles; aucun plan, accord, run, tâche ou opération n’a été créé. Le thème diagnostique `Automatique` apparaît clair; les propositions v5.18 suivent les références natives sombres. Voir le [manifeste et les empreintes](module-scripts-current-v518-manifest.json) et les [maquettes v5.18](../../v5.18-agent-script-ops/README.md).
+La [baseline active](module-scripts-current-v518-before.png) montre la liste/formulaire côte à côte du binaire de diagnostic SHA-256 `62557ebf0604cb745f906721f754ff9df95f0b0e1445307b50301aadf7bd2824`. Les captures après refonte [actif](module-scripts-current-v518-active-final.png), [sans projet](module-scripts-current-v518-projectless-final.png) et [étroit](module-scripts-current-v518-active-narrow-final.png) viennent du build SHA-256 `ab7e29dfc6b12860ee4707f823e60b4e1b92f1c1441b6dcebd40459788370826`. La fixture active et son brouillon restent synthétiques; le registre actuel fournit 97 actions, et aucun plan ou script n’a été exécuté. Le thème Auto apparaît clair. Les étapes de précontrôle, confirmation, run et erreur n’ont pas été actionnées ni capturées. Voir le [manifeste détaillé](module-scripts-current-v518-implementation-manifest.json), les [notes v5.18](../../v5.18-agent-script-ops/README.md) et la [baseline historique conservée](module-scripts-current-v518-manifest.json).
 
 ## Projets et import natif · racine synthétique isolée · 8 octobre 2026
 
 Les captures [Projets avec fixtures](projects-current-v519-active.png) et [Import sans source sélectionnée](import-current-v519-empty-sources.png) viennent du build `gui-diagnostics` SHA-256 `d5c5aa458fe9df936b15a070d3dc3c0a05f45bcdf3c34a9b4d182d695f0ce021`, viewport 1600 × 1000. `TRACK_CONTENT_PROJECT_ROOT` pointait vers une racine synthétique isolée sous `%TEMP%`, créée pour ce diagnostic; le registre de production n’a pas été lu. La fixture active et les entrées d’exemple sont synthétiques. Aucune synchronisation manuelle, création, importation ou activation n’a été déclenchée; zéro run, tâche et opération. Le thème Auto apparaît clair. Voir le [manifeste des deux captures et des six propositions](projects-current-v519-manifest.json) et les [maquettes v5.19](../../v5.19-project-control/README.md).
+
+## Opérations et résultats · comparaison avant/après v5.24 · 9 octobre 2026
+
+La capture [avant implémentation](history-current-v524-active-empty.png) et la capture [après avec projet synthétique actif](history-current-v524-active-empty-final.png) sont comparées à 1600 × 1000. La capture [projectless après implémentation](history-current-v524-projectless-final.png) documente les portées distinctes : plans natifs et scripts `desktop-global` restent consultables, opérations et artefacts attendent un projet actif. Le profil et le registre sont isolés sous TEMP; le projet synthétique reste à la révision 1, sans run, tâche, opération, artefact ni média ouvert. Les deux captures après viennent du binaire `gui-diagnostics` SHA-256 `7a0cf59c3cdfe76d1dee12be762d38f095a3dbad072092318467491d3704352a`. Le [manifeste v5.24](history-current-v524-manifest.json) conserve les empreintes des images, du binaire et des maquettes de référence. Aucune interaction n’a été exécutée; la parité d’action et les états non vides restent à vérifier.
 
 ## Opérations et résultats · historique actif vide · 8 octobre 2026
 
@@ -143,3 +155,17 @@ La capture fraîche [Paramètres projectless](settings-current-v522.png) provien
 ## Nouvelle production · captures actuelles, actif synthétique et projectless · 8 octobre 2026
 
 Les captures [avec projet synthétique](production-current-v521-active.png) et [sans projet](production-current-v521-projectless.png) proviennent du build `gui-diagnostics` SHA-256 `d5c5aa458fe9df936b15a070d3dc3c0a05f45bcdf3c34a9b4d182d695f0ce021`, viewport 1600 × 1000. Les deux profils sont isolés sous `%TEMP%`; aucune base ou racine de production n’a été lue. Aucun plan, décision humaine, run, tâche ou opération n’a été créé, aucun média réel n’a été ouvert et aucune action GUI n’a été activée. Voir le [manifeste et les empreintes](production-current-v521-manifest.json) et les [propositions v5.21](../../v5.21-production-flow/README.md).
+
+## Nouvelle production · rendu après refonte v5.21 · 9 octobre 2026
+
+Six captures du nouveau parcours proviennent du binaire `gui-diagnostics` SHA-256 `62557ebf0604cb745f906721f754ff9df95f0b0e1445307b50301aadf7bd2824`. Elles couvrent le [catalogue avec projet actif](production-current-v521-active-final.png), le [catalogue projectless](production-current-v521-projectless-final.png), le [brief actif](production-current-v521-brief-active-final.png), le [brief projectless](production-current-v521-brief-projectless-final.png), le [catalogue à 980 × 680](production-current-v521-active-narrow-final.png) et le [brief à 980 × 680](production-current-v521-brief-active-narrow-final.png). Le profil projectless et le `projectId gui-fixture` actif sont synthétiques, sous `%TEMP%`; thème Auto rendu clair. Aucun plan, tâche, run, média ou décision n’a été créé. Les vues Plan et Revue nécessitant un état persistant ne sont pas capturées. Le [manifeste avec dimensions, empreintes et limites](production-current-v521-implementation-manifest.json) complète les [notes de la refonte](../../v5.21-production-flow/implementation-notes.md).
+
+
+La capture [Paramètres post-implémentation](settings-current-v522-final.png) vient du build `gui-diagnostics` compilé après la réorganisation en colonnes et le renforcement des titres. Elle reprend le même profil TEMP projectless que la capture de départ. SHA-256 de l’image et du binaire dans [le manifeste v5.22](settings-current-v522-manifest.json); aucune interaction n’a été simulée.
+
+
+La capture fraîche [Accueil agents projectless v5.23](home-current-v523-projectless.png) vient du binaire natif `gui-diagnostics` SHA-256 `25dc05e30e6712f1ee75dcb18abcf9345b8158e10ce0f33c12666db3df995eaa`, en 1600 × 1000. Le profil et la racine projet sont synthétiques et sous TEMP; tous les compteurs sont nuls et le CTA de plan reste désactivé. Le [manifeste](home-current-v523-manifest.json) documente les empreintes, sans interaction.
+
+La capture [Accueil après implémentation v5.23](home-current-v523-final.png) vient du build natif `gui-diagnostics` SHA-256 `1ac4cd8c03aff3450c1c7b712791ce19593a486c8049f08d6db3963553dcfcc2`, en 1600 × 1000. Elle réutilise le profil synthétique projectless; aucun projet, plan, run, tâche ou erreur n’a été ajouté. L’image est empreintée dans le [manifeste v5.23](home-current-v523-manifest.json).
+
+Les captures [Opérations avant v5.24](history-current-v524-active-empty.png), [après avec fixture active](history-current-v524-active-empty-final.png) et [après projectless](history-current-v524-projectless-final.png) comparent le journal initial aux deux états du nouvel écran natif. Le [manifeste v5.24](history-current-v524-manifest.json) consigne l’exécutable, les empreintes, la fixture et les limites de validation.

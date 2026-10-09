@@ -47,4 +47,6 @@ Ce mouvement reste une proposition à vérifier dans egui. Aucun réglage « ré
 
 ## États restant à examiner
 
-Rapport réel, médias lisibles, choix/réordonnancement, édition du modèle, durées, précontrôle, ajout au draft exact, erreurs, progression et résultat restent à capturer avant une implémentation de ces états. La maquette ne prouve pas la parité des actions, l’accès à CapCut ni le rendu après refonte. Aucun test n’a été lancé.
+Le rendu natif v5.25 implémente uniquement la garde projectless et l’état actif lié sans rapport. Le ruban projet expose les IDs et titres actuels; la garde conserve `Choisir un projet natif…` et l’inspection reste activée seulement si le `draftId` est non vide et les titres identiques. `Actualiser l’inspection` reste désactivé avant un premier rapport. Les deux captures post-build en 1600 × 1000 sont dans le [manifeste v5.25](../observations/build-current/module-compilation-current-v525-manifest.json).
+
+Rapport chargé, médias lisibles, choix/réordonnancement, édition du modèle, durées, précontrôle, ajout au draft exact, erreurs, progression et résultat restent à capturer et à réorganiser. Le corps de l’écran après réception d’un rapport conserve encore la composition antérieure. Les captures ne prouvent pas la parité des actions ni l’accès à CapCut. `cargo check` et le build `gui-diagnostics` passent; aucun test automatisé n’a été lancé.

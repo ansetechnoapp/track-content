@@ -1,31 +1,50 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=1920, height=1080">
-    <script src="vendor/gsap.min.js"></script>
-    <link rel="stylesheet" href="styles.css">
-  </head>
-  <body>
-    <main data-hf-id="hf-rhaf" id="root" class="clip" data-composition-id="scene-02" data-start="0" data-duration="8.4" data-width="1920" data-height="1080">
-      <section data-hf-id="hf-jfm6" id="scene" class="clip scene" data-start="0" data-duration="8.4" data-width="1920" data-height="1080">
-        <div data-hf-id="hf-5hq9" class="white-pill"></div>
-        <div data-hf-id="hf-eox9" class="browser-window">
-          <div data-hf-id="hf-eqve" class="browser-top">
-            <i data-hf-id="hf-d6ya" class="browser-dot"></i><i data-hf-id="hf-odva" class="browser-dot"></i><i data-hf-id="hf-os6b" class="browser-dot"></i>
-          </div>
-        </div>
-      </section>
-    </main>
-    <script>
-      const tl = gsap.timeline({ paused: true });
-      tl.fromTo(".white-pill", { scaleX: .88, opacity: 0 }, { scaleX: 1, opacity: 1, duration: .42, ease: "power2.out" }, 1.65);
-      tl.to(".white-pill", { opacity: 0, duration: .3, ease: "power1.in" }, 3.72);
-      tl.fromTo(".browser-window", { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: .58, ease: "power2.out" }, 4.18);
-      tl.to("#scene", { opacity: 0, duration: .4, ease: "power1.in" }, 8.0);
-      window.__timelines = window.__timelines || {};
-      window.__timelines["scene-02"] = tl;
-      tl.seek(0);
-    </script>
-  </body>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=1920,height=1080"><script src="vendor/gsap.min.js"></script><link rel="stylesheet" href="styles.css"></head>
+<body>
+<main id="root" class="clip" data-composition-id="scene-02" data-start="0" data-duration="9.5" data-width="1920" data-height="1080">
+<section id="scene" class="clip scene" data-start="0" data-duration="9.5" data-width="1920" data-height="1080">
+  <div class="hello-lines"><svg class="starburst" viewBox="0 0 100 100" aria-hidden="true"><path class="burst-path" d="M50 50L50 13M50 50L24 24M50 50L13 49M50 50L23 75M50 50L50 87M50 50L76 75M50 50L87 51M50 50L77 24"/></svg><span style="width:260px"></span><span style="width:230px"></span><span style="width:180px"></span></div>
+  <div class="chart-card">
+    <div class="chart-head"><i class="line"></i><i class="switch"></i></div>
+    <div class="chart-plot"><i class="chart-bar" style="--h:82px"></i><i class="chart-bar" style="--h:125px"></i><i class="chart-bar" style="--h:98px"></i><i class="chart-bar" style="--h:105px"></i><i class="chart-bar" style="--h:165px"></i>
+      <svg class="chart-line" viewBox="0 0 520 205" preserveAspectRatio="none"><polyline points="28,122 132,84 235,108 335,58 442,25 490,6"/><circle cx="28" cy="122" r="5"/><circle cx="132" cy="84" r="5"/><circle cx="235" cy="108" r="5"/><circle cx="335" cy="58" r="5"/><circle cx="442" cy="25" r="5"/></svg>
+    </div>
+  </div>
+  <div class="work-cards"><div class="work-card"><i class="tiny-icon"></i><i class="text-line" style="width:90px"></i><i class="text-line" style="width:110px"></i><i class="text-line" style="width:75px"></i><label>Docs</label></div><div class="work-card"><i class="tiny-icon"></i><div class="visual"></div><label>Slides</label></div><div class="work-card"><i class="tiny-icon"></i><div class="visual"></div><label>Design</label></div></div>
+  <div class="search-pill"><i class="search-icon"></i><span>how do octopuses do it?</span></div>
+  <svg class="network-small" viewBox="0 0 470 470" aria-hidden="true">
+    <g><line x1="235" y1="235" x2="235" y2="40"/><line x1="235" y1="235" x2="373" y2="94"/><line x1="235" y1="235" x2="430" y2="235"/><line x1="235" y1="235" x2="375" y2="375"/><line x1="235" y1="235" x2="235" y2="430"/><line x1="235" y1="235" x2="95" y2="375"/><line x1="235" y1="235" x2="40" y2="235"/><line x1="235" y1="235" x2="95" y2="95"/></g>
+    <g fill="#fff"><circle cx="235" cy="40" r="22"/><circle cx="373" cy="94" r="22"/><circle cx="430" cy="235" r="22"/><circle cx="375" cy="375" r="22"/><circle cx="235" cy="430" r="22"/><circle cx="95" cy="375" r="22"/><circle cx="40" cy="235" r="22"/><circle cx="95" cy="95" r="22"/></g>
+    <g fill="#d77b5c"><circle cx="235" cy="235" r="23"/><path d="M235 218l3 14 12-8-8 12 14 3-14 3 8 12-12-8-3 14-3-14-12 8 8-12-14-3 14-3-8-12 12 8z" fill="#fff7f0"/></g>
+    <g fill="#97a0a1"><circle cx="235" cy="33" r="4"/><circle cx="380" cy="94" r="4"/><circle cx="430" cy="235" r="4"/><circle cx="380" cy="375" r="4"/><circle cx="235" cy="430" r="4"/><circle cx="95" cy="375" r="4"/><circle cx="40" cy="235" r="4"/><circle cx="95" cy="95" r="4"/></g>
+  </svg>
+  <div class="voice-wave"><i style="--h:27px"></i><i style="--h:43px"></i><i style="--h:70px"></i><i style="--h:42px"></i><i style="--h:25px"></i></div>
+  <div class="orange-dot"></div>
+  <div class="phone"><div class="phone-logo"><svg class="starburst burst-white" viewBox="0 0 100 100"><path class="burst-path" d="M50 50L50 17M50 50L27 27M50 50L17 50M50 50L27 73M50 50L50 83M50 50L73 73M50 50L83 50M50 50L73 27M50 50L38 18M50 50L62 82M50 50L18 38M50 50L82 62"/></svg></div></div>
+</section>
+</main>
+<script>
+const tl=gsap.timeline({paused:true});
+tl.fromTo(".hello-lines",{opacity:0},{opacity:1,duration:.25},0);
+tl.to(".hello-lines",{opacity:0,duration:.28},.82);
+tl.fromTo(".chart-card",{opacity:0,scale:.97},{opacity:1,scale:1,duration:.38,ease:"power2.out"},.92);
+tl.fromTo(".chart-bar",{scaleY:.18},{scaleY:1,stagger:.08,duration:.42,ease:"power2.out"},1.12);
+tl.fromTo(".chart-line",{opacity:0},{opacity:1,duration:.36},1.45);
+tl.to(".chart-card",{opacity:0,scale:.98,duration:.3},2.05);
+tl.fromTo(".work-cards",{opacity:0,y:14},{opacity:1,y:0,duration:.38,ease:"power2.out"},2.22);
+tl.to(".work-cards",{opacity:0,scale:.98,duration:.28},3.12);
+tl.fromTo(".search-pill",{opacity:0,scaleX:.94},{opacity:1,scaleX:1,duration:.35,ease:"power2.out"},3.24);
+tl.to(".search-pill",{opacity:0,duration:.25},4.28);
+tl.fromTo(".network-small",{opacity:0,scale:.94},{opacity:1,scale:1,duration:.44,ease:"power2.out"},4.48);
+tl.to(".network-small",{opacity:0,scale:.97,duration:.26},5.5);
+tl.fromTo(".voice-wave",{opacity:0,scale:.8},{opacity:1,scale:1,duration:.32,ease:"back.out(1.4)"},5.7);
+tl.to(".voice-wave",{opacity:0,scale:.75,duration:.25},6.5);
+tl.fromTo(".orange-dot",{opacity:0,scale:.25},{opacity:1,scale:1,duration:.25,ease:"power2.out"},6.72);
+tl.to(".orange-dot",{opacity:0,scale:.3,duration:.22},7.34);
+tl.fromTo(".phone",{opacity:0,y:18},{opacity:1,y:0,duration:.42,ease:"power2.out"},7.48);
+tl.to("#scene",{opacity:0,duration:.32,ease:"power1.in"},9.15);
+window.__timelines=window.__timelines||{};window.__timelines["scene-02"]=tl;tl.seek(0);
+</script>
+</body>
 </html>

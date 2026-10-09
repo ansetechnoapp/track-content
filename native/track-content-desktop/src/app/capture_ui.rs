@@ -912,63 +912,69 @@ impl TrackContentApp {
             self.capture.sources_selected_media_id.clone(),
         );
         crate::ui_theme::workspace_panel(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Sélection");
-            let mut mode = self
-                .scripts
-                .inputs
-                .get("mode")
-                .cloned()
-                .unwrap_or_else(|| "interval".to_owned());
-            egui::ComboBox::from_id_salt("captures-mode")
-                .selected_text(match mode.as_str() {
-                    "scene" => "Changements de scène",
-                    _ => "Intervalle régulier",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut mode, "interval".to_owned(), "Intervalle régulier");
-                    ui.selectable_value(&mut mode, "scene".to_owned(), "Changements de scène");
-                });
-            self.scripts.inputs.insert("mode".to_owned(), mode.clone());
-            if mode == "interval" {
-                ui.label("Secondes entre les captures");
-                let mut interval = self
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Sélection");
+                let mut mode = self
                     .scripts
                     .inputs
-                    .get("intervalSeconds")
-                    .and_then(|value| value.parse::<f64>().ok())
-                    .unwrap_or(2.0);
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut interval)
-                            .speed(0.5)
-                            .range(0.1..=300.0)
-                            .fixed_decimals(1),
-                    )
-                    .changed()
-                {
-                    self.scripts
+                    .get("mode")
+                    .cloned()
+                    .unwrap_or_else(|| "interval".to_owned());
+                egui::ComboBox::from_id_salt("captures-mode")
+                    .selected_text(match mode.as_str() {
+                        "scene" => "Changements de scène",
+                        _ => "Intervalle régulier",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut mode,
+                            "interval".to_owned(),
+                            "Intervalle régulier",
+                        );
+                        ui.selectable_value(&mut mode, "scene".to_owned(), "Changements de scène");
+                    });
+                self.scripts.inputs.insert("mode".to_owned(), mode.clone());
+                if mode == "interval" {
+                    ui.label("Secondes entre les captures");
+                    let mut interval = self
+                        .scripts
                         .inputs
-                        .insert("intervalSeconds".to_owned(), interval.to_string());
-                }
-            } else {
-                ui.small("L’intervalle reste mémorisé mais ne change pas la détection de scène.");
-            }
-            ui.label("Captures par planche");
-            let density = self
-                .scripts
-                .inputs
-                .entry("capturesPerSheet".to_owned())
-                .or_insert_with(|| "6".to_owned());
-            egui::ComboBox::from_id_salt("captures-density")
-                .selected_text(density.as_str())
-                .show_ui(ui, |ui| {
-                    for choice in ["4", "6", "9"] {
-                        ui.selectable_value(density, choice.to_owned(), choice);
+                        .get("intervalSeconds")
+                        .and_then(|value| value.parse::<f64>().ok())
+                        .unwrap_or(2.0);
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut interval)
+                                .speed(0.5)
+                                .range(0.1..=300.0)
+                                .fixed_decimals(1),
+                        )
+                        .changed()
+                    {
+                        self.scripts
+                            .inputs
+                            .insert("intervalSeconds".to_owned(), interval.to_string());
                     }
-                });
-        });
-        ui.small("Le précontrôle valide la vidéo CapCut sélectionnée, les paramètres et la commande allowlistée. Le moteur revérifie le fichier, le décodage et FFmpeg avant l’extraction; un bail de rendu partagé est réservé pour toute la tâche.");
+                } else {
+                    ui.small(
+                        "L’intervalle reste mémorisé mais ne change pas la détection de scène.",
+                    );
+                }
+                ui.label("Captures par planche");
+                let density = self
+                    .scripts
+                    .inputs
+                    .entry("capturesPerSheet".to_owned())
+                    .or_insert_with(|| "6".to_owned());
+                egui::ComboBox::from_id_salt("captures-density")
+                    .selected_text(density.as_str())
+                    .show_ui(ui, |ui| {
+                        for choice in ["4", "6", "9"] {
+                            ui.selectable_value(density, choice.to_owned(), choice);
+                        }
+                    });
+            });
+            ui.small("Le précontrôle valide la vidéo CapCut sélectionnée, les paramètres et la commande allowlistée. Le moteur revérifie le fichier, le décodage et FFmpeg avant l’extraction; un bail de rendu partagé est réservé pour toute la tâche.");
         });
 
         let current_inputs = json!(self.scripts.inputs);
@@ -1009,119 +1015,119 @@ impl TrackContentApp {
         let mut request_start = false;
         let mut request_cancel = false;
         crate::ui_theme::workspace_panel(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    link_ready && selected_source_ready,
-                    egui::Button::new("Valider les paramètres"),
-                )
-                .clicked()
-            {
-                request_plan = true;
-            }
-            ui.checkbox(
-                &mut self.scripts.write_confirmed,
-                "Confirmer le rendu local",
-            );
-            if ui
-                .add_enabled(
-                    plan_matches_inputs
-                        && link_ready
-                        && selected_source_ready
-                        && self.scripts.write_confirmed
-                        && !active,
-                    egui::Button::new("Démarrer les captures"),
-                )
-                .clicked()
-            {
-                request_start = true;
-            }
-            if active && ui.button("Annuler").clicked() {
-                request_cancel = true;
-            }
-        });
-        if !plan_matches_inputs && self.scripts.plan.is_some() {
-            ui.colored_label(
-                crate::ui_theme::warning(ui),
-                "Les paramètres ont changé. Valide-les à nouveau avant le rendu.",
-            );
-        }
-        if request_plan {
-            let inputs = self
-                .scripts
-                .inputs
-                .iter()
-                .map(|(key, value)| (key.clone(), json!(value)))
-                .collect::<serde_json::Map<_, _>>();
-            self.send_script_request(
-                "scripts.plan",
-                "plan",
-                json!({"script_id": SCRIPT_ID, "inputs": inputs}),
-            );
-        }
-        if request_start {
-            let inputs = self
-                .scripts
-                .inputs
-                .iter()
-                .map(|(key, value)| (key.clone(), json!(value)))
-                .collect::<serde_json::Map<_, _>>();
-            let payload = json!({"script_id": SCRIPT_ID, "project_id": if self.shell.project_id.is_empty() { "desktop-global" } else { self.shell.project_id.as_str() }, "inputs": inputs});
-            self.scripts.pending_approval = Some(payload.clone());
-            self.send_script_request("scripts.approve", "approve", payload);
-        }
-        if request_cancel {
-            if let Some(run) = &self.scripts.run {
-                self.send_script_request(
-                    "scripts.cancel",
-                    "cancel",
-                    json!({"run_id": run.get("runId"), "project_id": run.get("projectId")}),
-                );
-            }
-        }
-        if let Some(plan) = &self.scripts.plan {
-            crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.label(egui::RichText::new("Précontrôle du registre").strong());
-                if let Some(commands) = plan.get("resolved_commands") {
-                    ui.monospace(serde_json::to_string_pretty(commands).unwrap_or_default());
-                }
-                if let Some(resources) = plan
-                    .get("script")
-                    .and_then(|script| script.get("resources"))
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        link_ready && selected_source_ready,
+                        egui::Button::new("Valider les paramètres"),
+                    )
+                    .clicked()
                 {
-                    ui.small(format!("Bail estimé : {resources}"));
+                    request_plan = true;
+                }
+                ui.checkbox(
+                    &mut self.scripts.write_confirmed,
+                    "Confirmer le rendu local",
+                );
+                if ui
+                    .add_enabled(
+                        plan_matches_inputs
+                            && link_ready
+                            && selected_source_ready
+                            && self.scripts.write_confirmed
+                            && !active,
+                        egui::Button::new("Démarrer les captures"),
+                    )
+                    .clicked()
+                {
+                    request_start = true;
+                }
+                if active && ui.button("Annuler").clicked() {
+                    request_cancel = true;
                 }
             });
-        }
-        if let Some(run) = &self.scripts.run {
-            if run.get("scriptId").and_then(Value::as_str) == Some(SCRIPT_ID) {
+            if !plan_matches_inputs && self.scripts.plan.is_some() {
+                ui.colored_label(
+                    crate::ui_theme::warning(ui),
+                    "Les paramètres ont changé. Valide-les à nouveau avant le rendu.",
+                );
+            }
+            if request_plan {
+                let inputs = self
+                    .scripts
+                    .inputs
+                    .iter()
+                    .map(|(key, value)| (key.clone(), json!(value)))
+                    .collect::<serde_json::Map<_, _>>();
+                self.send_script_request(
+                    "scripts.plan",
+                    "plan",
+                    json!({"script_id": SCRIPT_ID, "inputs": inputs}),
+                );
+            }
+            if request_start {
+                let inputs = self
+                    .scripts
+                    .inputs
+                    .iter()
+                    .map(|(key, value)| (key.clone(), json!(value)))
+                    .collect::<serde_json::Map<_, _>>();
+                let payload = json!({"script_id": SCRIPT_ID, "project_id": if self.shell.project_id.is_empty() { "desktop-global" } else { self.shell.project_id.as_str() }, "inputs": inputs});
+                self.scripts.pending_approval = Some(payload.clone());
+                self.send_script_request("scripts.approve", "approve", payload);
+            }
+            if request_cancel {
+                if let Some(run) = &self.scripts.run {
+                    self.send_script_request(
+                        "scripts.cancel",
+                        "cancel",
+                        json!({"run_id": run.get("runId"), "project_id": run.get("projectId")}),
+                    );
+                }
+            }
+            if let Some(plan) = &self.scripts.plan {
                 crate::ui_theme::workspace_panel(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.strong("Exécution");
-                        ui.label(run.get("status").and_then(Value::as_str).unwrap_or("—"));
-                        if active {
-                            ui.spinner();
-                        }
-                    });
-                    if let Some(error) = run.get("error").and_then(Value::as_str) {
-                        ui.colored_label(crate::ui_theme::error(ui), error);
+                    ui.label(egui::RichText::new("Précontrôle du registre").strong());
+                    if let Some(commands) = plan.get("resolved_commands") {
+                        ui.monospace(serde_json::to_string_pretty(commands).unwrap_or_default());
                     }
-                    ui.small(format!(
-                        "{} · {}",
-                        run.get("runId").and_then(Value::as_str).unwrap_or("—"),
-                        run.get("createdAt")
-                            .and_then(Value::as_str)
-                            .unwrap_or("date inconnue")
-                    ));
+                    if let Some(resources) = plan
+                        .get("script")
+                        .and_then(|script| script.get("resources"))
+                    {
+                        ui.small(format!("Bail estimé : {resources}"));
+                    }
                 });
             }
-        }
-        if let Some(error) = &self.capture.result_error {
-            ui.colored_label(crate::ui_theme::error(ui), error);
-        }
-        if let Some(notice) = &self.capture.result_notice {
-            ui.colored_label(crate::ui_theme::success(ui), notice);
-        }
+            if let Some(run) = &self.scripts.run {
+                if run.get("scriptId").and_then(Value::as_str) == Some(SCRIPT_ID) {
+                    crate::ui_theme::workspace_panel(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong("Exécution");
+                            ui.label(run.get("status").and_then(Value::as_str).unwrap_or("—"));
+                            if active {
+                                ui.spinner();
+                            }
+                        });
+                        if let Some(error) = run.get("error").and_then(Value::as_str) {
+                            ui.colored_label(crate::ui_theme::error(ui), error);
+                        }
+                        ui.small(format!(
+                            "{} · {}",
+                            run.get("runId").and_then(Value::as_str).unwrap_or("—"),
+                            run.get("createdAt")
+                                .and_then(Value::as_str)
+                                .unwrap_or("date inconnue")
+                        ));
+                    });
+                }
+            }
+            if let Some(error) = &self.capture.result_error {
+                ui.colored_label(crate::ui_theme::error(ui), error);
+            }
+            if let Some(notice) = &self.capture.result_notice {
+                ui.colored_label(crate::ui_theme::success(ui), notice);
+            }
         });
         if let (Some(report), Some(report_path)) = (
             self.capture.report.clone(),

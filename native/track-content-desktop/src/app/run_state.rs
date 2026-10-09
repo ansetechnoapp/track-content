@@ -51,6 +51,7 @@ impl TrackContentApp {
                         Some("Le plan a été enregistré sur cet ordinateur.".to_owned());
                     self.shell.current_plan = Some(plan);
                     self.shell.review_notes.clear();
+                    self.shell.production_stage = 2;
                 }
                 Err(error) => self.shell.error = Some(error),
             },
@@ -260,6 +261,7 @@ impl TrackContentApp {
                 self.shell.input_values = plan.inputs.clone();
                 self.shell.review_notes.clear();
                 self.shell.current_plan = Some(plan);
+                self.shell.production_stage = 2;
                 self.shell.screen = Screen::Production;
                 self.shell.error = None;
                 self.shell.notice = Some(

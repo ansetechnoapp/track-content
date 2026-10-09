@@ -622,8 +622,24 @@ impl TrackContentApp {
 
     pub(super) fn compilation_module_screen(&mut self, ui: &mut egui::Ui) {
         self.sync_compilation_inputs();
-        ui.heading("Compilation rapide");
-        ui.label("Sélection explicite des plans, modèle réglable et ajout contrôlé d’une piste au brouillon CapCut lié.");
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new("ATELIER · CAPCUT")
+                        .size(10.0)
+                        .strong()
+                        .color(crate::ui_theme::accent(ui)),
+                );
+                ui.heading("Compilation rapide");
+                ui.label(
+                    egui::RichText::new(
+                        "Compose une piste à partir des plans visibles du brouillon lié.",
+                    )
+                    .color(ui.visuals().weak_text_color()),
+                );
+            });
+        });
+        ui.add_space(10.0);
         let project_context = self
             .project_catalog
             .projects
@@ -647,20 +663,48 @@ impl TrackContentApp {
         let can_inspect = project_context.as_ref().is_some_and(|context| context.4);
         if let Some((project_id, draft_id, title, capcut_title, _)) = &project_context {
             crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.label(egui::RichText::new("Projet actif · liaison CapCut").strong());
-                ui.label(format!("projectId : {project_id}"));
-                ui.label(format!(
-                    "draftId lié : {}",
-                    if draft_id.is_empty() {
-                        "aucune liaison"
-                    } else {
-                        draft_id
-                    }
-                ));
-                ui.label(format!(
-                    "Titre Studio : {title} · titre CapCut : {capcut_title}"
-                ));
+                ui.horizontal_wrapped(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("PROJET ACTIF")
+                                .size(10.0)
+                                .strong()
+                                .color(crate::ui_theme::accent(ui)),
+                        );
+                        ui.label(egui::RichText::new(title).size(19.0).strong());
+                        ui.small(format!("projectId · {project_id}"));
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("LIAISON CAPCUT")
+                                .size(10.0)
+                                .strong()
+                                .color(if can_inspect {
+                                    crate::ui_theme::success(ui)
+                                } else {
+                                    crate::ui_theme::warning(ui)
+                                }),
+                        );
+                        ui.label(if draft_id.is_empty() {
+                            "Aucun brouillon lié"
+                        } else {
+                            "Brouillon CapCut lié"
+                        });
+                        ui.small(format!(
+                            "draftId · {}",
+                            if draft_id.is_empty() {
+                                "aucun"
+                            } else {
+                                draft_id
+                            }
+                        ));
+                        ui.small(format!("Titre Studio · {title}"));
+                        ui.small(format!("Titre CapCut · {capcut_title}"));
+                    });
+                });
                 if !can_inspect {
+                    ui.add_space(8.0);
                     ui.colored_label(
                         crate::ui_theme::error(ui),
                         "La compilation exige un draftId non vide et un titre CapCut identique.",
@@ -672,42 +716,197 @@ impl TrackContentApp {
             });
         } else {
             crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.label(
-                    egui::RichText::new("CONTEXTE REQUIS")
-                        .small()
-                        .color(crate::ui_theme::warning(ui)),
-                );
-                ui.heading("Projet et brouillon requis");
-                ui.label(
-                    "Inspecte un brouillon CapCut lié à un projet natif avant de choisir les plans ou de lancer la compilation.",
-                );
-                if ui.button("Choisir un projet natif…").clicked() {
-                    self.shell.screen = Screen::Projects;
+                ui.set_min_height(255.0);
+                let wide = ui.available_width() >= 900.0;
+                if wide {
+                    ui.columns(2, |columns| {
+                        columns[0].vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new("CONTEXTE REQUIS")
+                                    .size(10.0)
+                                    .strong()
+                                    .color(crate::ui_theme::warning(ui)),
+                            );
+                            ui.add_space(6.0);
+                            ui.heading("Projet et brouillon requis");
+                            ui.label(
+                                "Inspecte un brouillon CapCut lié à un projet natif avant de choisir les plans ou de lancer la compilation.",
+                            );
+                            ui.add_space(16.0);
+                            if ui.button("Choisir un projet natif…").clicked() {
+                                self.shell.screen = Screen::Projects;
+                            }
+                        });
+                        columns[1].vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new("LIAISON NÉCESSAIRE")
+                                    .size(10.0)
+                                    .strong()
+                                    .color(crate::ui_theme::accent(ui)),
+                            );
+                            ui.add_space(8.0);
+                            ui.strong("Projet natif");
+                            ui.weak("Brouillon CapCut lié");
+                            ui.weak("Titres Studio et CapCut identiques");
+                            ui.add_space(12.0);
+                            ui.small(
+                                "Les commandes d’inspection restent désactivées tant que cette liaison n’est pas vérifiée.",
+                            );
+                        });
+                    });
+                } else {
+                    ui.label(
+                        egui::RichText::new("CONTEXTE REQUIS")
+                            .size(10.0)
+                            .strong()
+                            .color(crate::ui_theme::warning(ui)),
+                    );
+                    ui.heading("Projet et brouillon requis");
+                    ui.label(
+                        "Inspecte un brouillon CapCut lié à un projet natif avant de choisir les plans ou de lancer la compilation.",
+                    );
+                    if ui.button("Choisir un projet natif…").clicked() {
+                        self.shell.screen = Screen::Projects;
+                    }
+                    ui.separator();
+                    ui.label(
+                        "Liaison nécessaire · projet natif, brouillon lié, titres identiques.",
+                    );
                 }
             });
         }
 
-        ui.add_space(10.0);
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    can_inspect,
-                    egui::Button::new("Inspecter le draft et ses médias"),
-                )
-                .clicked()
-            {
-                self.start_compilation_action("inspect");
+        if self.compilation.report.is_none() {
+            ui.add_space(10.0);
+            if project_context.is_some() {
+                if ui.available_width() >= 900.0 {
+                    ui.columns(2, |columns| {
+                        crate::ui_theme::workspace_panel(&mut columns[0], |ui| {
+                            ui.set_min_height(245.0);
+                            ui.label(
+                                egui::RichText::new("01 · INSPECTION CAPCUT")
+                                    .size(10.0)
+                                    .strong()
+                                    .color(crate::ui_theme::accent(ui)),
+                            );
+                            ui.add_space(8.0);
+                            ui.heading("Brouillon lié");
+                            ui.label(
+                                "L’inspection est en lecture seule. Elle charge l’inventaire du brouillon CapCut associé.",
+                            );
+                            ui.add_space(16.0);
+                            ui.horizontal_wrapped(|ui| {
+                                if ui
+                                    .add_enabled(
+                                        can_inspect,
+                                        egui::Button::new("Inspecter le draft et ses médias"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.start_compilation_action("inspect");
+                                }
+                                if ui
+                                    .add_enabled(
+                                        false,
+                                        egui::Button::new("Actualiser l’inspection"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.start_compilation_action("inspect");
+                                }
+                            });
+                            if !can_inspect {
+                                ui.add_space(10.0);
+                                ui.colored_label(
+                                    crate::ui_theme::warning(ui),
+                                    "Vérifie le draftId et l’égalité exacte des titres dans Projets.",
+                                );
+                            } else {
+                                ui.add_space(8.0);
+                                ui.small("L’actualisation devient disponible après réception d’un premier rapport.");
+                            }
+                        });
+                        crate::ui_theme::workspace_panel(&mut columns[1], |ui| {
+                            ui.set_min_height(245.0);
+                            ui.label(
+                                egui::RichText::new("02 · INVENTAIRE")
+                                    .size(10.0)
+                                    .strong()
+                                    .color(crate::ui_theme::accent(ui)),
+                            );
+                            ui.add_space(8.0);
+                            ui.heading("CapCut · lecture seule");
+                            ui.separator();
+                            ui.add_space(16.0);
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("▤").size(26.0));
+                                ui.vertical(|ui| {
+                                    ui.strong("Aucun rapport chargé");
+                                    ui.small("L’inventaire apparaîtra après une inspection réelle.");
+                                });
+                            });
+                            ui.add_space(18.0);
+                            ui.small("Les commandes de sélection, de modèle et de précontrôle apparaîtront avec le rapport.");
+                        });
+                    });
+                } else {
+                    crate::ui_theme::workspace_panel(ui, |ui| {
+                        ui.label(egui::RichText::new("01 · INSPECTION CAPCUT").strong());
+                        ui.heading("Brouillon lié");
+                        ui.label("L’inspection est en lecture seule. Elle charge l’inventaire du brouillon CapCut associé.");
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .add_enabled(
+                                    can_inspect,
+                                    egui::Button::new("Inspecter le draft et ses médias"),
+                                )
+                                .clicked()
+                            {
+                                self.start_compilation_action("inspect");
+                            }
+                            ui.add_enabled(false, egui::Button::new("Actualiser l’inspection"));
+                        });
+                    });
+                    crate::ui_theme::workspace_panel(ui, |ui| {
+                        ui.label(egui::RichText::new("02 · INVENTAIRE").strong());
+                        ui.heading("CapCut · lecture seule");
+                        ui.strong("Aucun rapport chargé");
+                        ui.small("L’inventaire apparaîtra après une inspection réelle.");
+                    });
+                }
+            } else {
+                crate::ui_theme::workspace_panel(ui, |ui| {
+                    ui.label(egui::RichText::new("INSPECTION").strong());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_enabled(
+                            false,
+                            egui::Button::new("Inspecter le draft et ses médias"),
+                        );
+                        ui.add_enabled(false, egui::Button::new("Actualiser l’inspection"));
+                        ui.weak("Liaison CapCut exacte requise pour activer l’inspection.");
+                    });
+                });
             }
-            if ui
-                .add_enabled(
-                    can_inspect && self.compilation.report.is_some(),
-                    egui::Button::new("Actualiser l’inspection"),
-                )
-                .clicked()
-            {
-                self.start_compilation_action("inspect");
-            }
-        });
+        } else {
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        can_inspect,
+                        egui::Button::new("Inspecter le draft et ses médias"),
+                    )
+                    .clicked()
+                {
+                    self.start_compilation_action("inspect");
+                }
+                if ui
+                    .add_enabled(can_inspect, egui::Button::new("Actualiser l’inspection"))
+                    .clicked()
+                {
+                    self.start_compilation_action("inspect");
+                }
+            });
+        }
 
         if let Some(report) = self.compilation.report.clone() {
             crate::ui_theme::workspace_panel(ui, |ui| {

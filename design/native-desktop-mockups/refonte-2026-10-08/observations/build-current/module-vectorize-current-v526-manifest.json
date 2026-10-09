@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "screen": "Vectorize — atelier de sources, aperçu et inspecteur",
+  "date": "2026-10-09",
+  "executableSha256": "c54f58fd560cd898a4b5e5efa4bd84dac05d5b4706732ad6b3d8b296d29e916b",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "viewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "theme": "Auto (clair sur le poste de capture)",
+  "fixture": "Profiles et racines isolés sous %TEMP%; gui-fixture / GUI-FIXTURE-DRAFT synthétiques, sans média.",
+  "captures": [
+    {
+      "state": "linked-empty",
+      "path": "module-vectorize-current-v526-linked-final.png",
+      "sha256": "b681850b944cca4dec62ebb26fab2bba7d0f6814c0094c693e6678b6aed7a555",
+      "width": 1600,
+      "height": 1000,
+      "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-a2Lx0E",
+      "projectState": "active",
+      "fixtureRevisionUnchanged": true
+    },
+    {
+      "state": "projectless",
+      "path": "module-vectorize-current-v526-projectless-final.png",
+      "sha256": "7e28332fd7b1228ace310128d5b571f55a5e6067ea5831b22c8d9b148e5db786",
+      "width": 1600,
+      "height": 1000,
+      "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-7jbqdg",
+      "projectState": "empty",
+      "fixtureRevisionUnchanged": true
+    }
+  ],
+  "visualInspectionComplete": true,
+  "actionParityTested": false,
+  "commandsExecuted": false,
+  "agentPlansOrHumanDecisionsCreated": false,
+  "interactionOrMediaStateCoverage": "Aucun rapport de ressources; aucun média, précontrôle, rendu, résultat ou formulaire de commande ouvert."
+}
