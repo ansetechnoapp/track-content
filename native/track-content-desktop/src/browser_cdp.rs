@@ -10,11 +10,13 @@ pub const WEBVIEW2_BROWSER_ARGUMENTS: &str =
 pub fn catalog() -> Value {
     json!({
         "enabled": true,
-        "mode": "always_on",
+        "mode": "per_surface",
         "protocol": "Chrome DevTools Protocol (CDP)",
         "endpoint_discovery_command": "browser cdp",
-        "port_assignment": "automatic_per_webview",
-        "surfaces": ["tools", "sites"]
+        "port_assignment": "automatic_per_surface",
+        "surfaces": ["tools", "chrome_sites"],
+        "tools": {"mode":"always_on","engine":"WebView2"},
+        "chrome_sites": {"mode":"explicit_media_mode","manual_sign_in":"cdp_disabled"}
     })
 }
 
@@ -24,10 +26,10 @@ pub fn status() -> Result<Value, String> {
         "schema_version": 1,
         "protocol": "Chrome DevTools Protocol (CDP)",
         "enabled": true,
-        "mode": "always_on",
+        "mode": "per_surface",
         "surfaces": [
             surface_status(&data_dir, "tools", "tools-profile"),
-            surface_status(&data_dir, "sites", "sites-profile")
+            crate::sites::chrome_browser_status()
         ]
     }))
 }
@@ -38,7 +40,11 @@ fn surface_status(data_dir: &Path, id: &str, profile: &str) -> Value {
     let contents = fs::read_to_string(&active_port_file);
     let parsed = contents.ok().and_then(|contents| {
         let mut lines = contents.lines();
-        let port = lines.next()?.parse::<u16>().ok().filter(|port| *port != 0)?;
+        let port = lines
+            .next()?
+            .parse::<u16>()
+            .ok()
+            .filter(|port| *port != 0)?;
         Some((port, lines.next().map(str::to_owned)))
     });
 

@@ -4,6 +4,8 @@ Date de décision : **3 octobre 2026**. Version du plan : **1.4**, mise à jour 
 
 **Statut au 4 octobre 2026 : première tranche de code livrée; jalon quotidien non encore accepté.** Le Desktop expose `/tools`, partage une seule WebView active avec Sites, vérifie une session de développement/D1 local et attend une confirmation de sauvegarde avant de quitter Tools. Le shell contient maintenant un sélecteur toujours visible « Atelier natif / Outils web » et restaure le dernier écran natif utilisé pendant la session courante. Ce choix d’écran n’est pas enregistré entre les lancements. Le helper s’attache à une instance compatible, refuse de tuer une application inconnue sur le port et tolère l’indisponibilité de services facultatifs. Les contrats et la conversion Reuse sont validés sur tests/fixtures synthétiques; l’interface Windows, le lancement réel des services, les documents dans la WebView et le parcours quotidien avec un brouillon exact restent à vérifier. Le statut détaillé est maintenu dans [desktop-hybrid-validation.md](desktop-hybrid-validation.md).
 
+**Mise à jour navigateur du 10 octobre 2026 :** l’ancienne WebView partagée de Sites a été remplacée par CEF 154 / Chromium 154, avec une BrowserView native enfant dans Sites; Outils web garde Wry/WebView2. Le runtime CEF sandboxé et le binaire natif compilent, et l’assembleur recopie les ressources. L’ouverture visuelle, la saisie/presse-papiers, la connexion Google et les extensions doivent encore être qualifiées dans une vraie fenêtre. Voir [Sites et médias](sites-integration.md) et [le compte rendu](../../../memory/2026-10-09/google-flow-login-browser.md).
+
 Le mandat est de conserver le travail natif, utiliser l’interface `/tools` dans le logiciel Windows et poursuivre les améliorations depuis le dossier de travail unique. L’intégration ne dépend pas de la parité complète des 18 modules ni d’un installateur universel.
 
 Le plan d’évolution de la coque native et des panneaux gauche/droit/bas est détaillé dans [desktop-panel-layout-plan.md](desktop-panel-layout-plan.md). Il complète ce plan sans modifier les contrats de persistance ni les parcours `/tools` et Sites.
@@ -26,7 +28,7 @@ Les constats suivants portent sur le code et les documents consultés. Les rappo
 |---|---|---|
 | Fenêtre et navigation | `main.rs` lance eframe; `app.rs` gère les écrans, onglets et `project_id` natif. La barre regroupe les destinations ouvertes, marque l’onglet actif et reste visible pendant l’affichage de `/tools`; la sélection du mode et l’écran natif de retour restent limités à la session. | Qualifier le rendu Windows et les transitions; ne pas persister le mode ou l’écran à travers les lancements dans ce lot |
 | WebView | `sites.rs` construit une Wry 0.57 avec `build_as_child(frame)`, bornes et visibilité | Réutiliser le mécanisme Windows; extraire les responsabilités communes |
-| Navigateurs intégrés | Sites et Outils web acceptent tout domaine HTTP/HTTPS; CDP est toujours actif par vue et chaque endpoint dynamique est donné par `browser cdp` | Contrôle direct des pages pour les agents, sans allowlist ni approbation CDP distincte |
+| Navigateurs intégrés — état du 10 octobre | Sites CEF Chrome style et Outils web WebView2 acceptent les URL HTTP/HTTPS; CDP est actif sur Outils et sur Sites seulement en mode médias, signalés par `browser cdp` | Contrôle direct des pages lorsque l’endpoint correspondant est exposé, sans allowlist ni approbation distincte |
 | Téléchargements Sites | Extensions image/vidéo seulement, destination `site-downloads` | Cette politique ne convient pas aux TXT, Markdown, JSON, SRT, VTT ou ZIP de `/tools` |
 | Page web | `/tools` est dynamique, appelle `requireChatGPTUser`, charge `UnifiedStudioShell` | Conserver un serveur Vinext et ses API; une simple copie HTML ne suffit pas |
 | Lanceur local | `tools/dev-local.mjs`, port application 3100 par défaut; vidéo 8788, Speech 8789, dossiers 8790 | Réutiliser les services; corriger le cycle de lancement avant de l’embarquer |
@@ -213,11 +215,11 @@ Le passage à `vinext start`/mode production n’est pas qualifié dans ce plan 
 
 ### 6.1 Navigation ouverte et accès CDP permanent
 
-Les vues Tools et Sites acceptent toute URL HTTP/HTTPS sans identifiant intégré. CDP utilise un port dynamique propre à chaque profil et reste activé à chaque création de WebView; `browser cdp` lit `DevToolsActivePort` et renvoie les endpoints actifs. Les agents pilotent les pages directement par le protocole, sans allowlist ou approbation supplémentaire.
+Outils web et Sites acceptent toute URL HTTP/HTTPS sans identifiant intégré. Outils web garde CDP; Sites expose un port dynamique seulement après le passage explicite au mode médias, et `browser cdp` renvoie les endpoints actifs correspondants. Les agents pilotent les pages par le protocole lorsque cet endpoint est disponible, sans allowlist ou approbation supplémentaire.
 
-Les URL hors HTTP/HTTPS, les identifiants intégrés et les fenêtres séparées restent gérés par les callbacks de la vue. Le contrôle CDP de la page active ne dépend pas du catalogue des fournisseurs. Les profils Tools et Sites restent séparés; aucun cookie Chrome externe ne passe dans le profil.
+Les profils Tools et Sites restent séparés; aucune connexion Chrome externe n’est importée. Le mode connexion manuelle de Sites ne publie pas CDP; les limitations et la qualification du Chrome runtime CEF figurent dans le guide Sites.
 
-Sites et Outils web acceptent tout domaine HTTP/HTTPS. Les favoris peuvent être ajoutés, renommés, réordonnés et supprimés sans devenir une liste de domaines autorisés. Les commandes API `sites` restent un parcours métier séparé; CDP fournit le contrôle direct de toutes les pages actives.
+Sites et Outils web acceptent tout domaine HTTP/HTTPS. Les favoris peuvent être ajoutés, renommés, réordonnés et supprimés sans devenir une liste de domaines autorisés. Les commandes API `sites` restent un parcours métier séparé; CDP fournit le contrôle direct uniquement sur les surfaces et modes où l’endpoint est ouvert.
 
 ### 6.2 Export et copie
 

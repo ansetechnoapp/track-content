@@ -88,6 +88,8 @@ const ANALYSIS_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const TTS_JOB_TTL_MS = Number.parseInt(process.env.TRACK_TTS_TTL_MS || String(24 * 60 * 60 * 1000), 10);
 const COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_SPEECH_TIMEOUT_MS || String(15 * 60 * 1000), 10);
 const TTS_COMMAND_TIMEOUT_MS = Number.parseInt(process.env.TRACK_TTS_TIMEOUT_MS || String(5 * 60 * 1000), 10);
+const TTS_RESOURCE_WAIT_TIMEOUT_MS = Number.parseInt(process.env.TRACK_TTS_RESOURCE_WAIT_TIMEOUT_MS || "30000", 10);
+const TTS_PROCESS_RESOURCES = Object.freeze({ profile: "speech-inference", memoryMiB: 256, cpuThreads: 1, locks: [] });
 const TTS_API_VERSION = "word-sync-v3";
 const SPEECH_ANALYSIS_VERSION = "word-timecodes-v6-visual-context-speech-only";
 const SPEECH_WORK_ROOT = process.env.TRACK_SPEECH_WORK_ROOT?.trim()
@@ -397,6 +399,7 @@ async function runCommand(command, args, cwd, options = {}) {
     maxStdoutBytes: 100000,
     maxStderrBytes: 20000,
     resources: options.resources || { profile: "render", memoryMiB: 6144, cpuThreads: 2, locks: ["heavy-render", "capcut-write"] },
+    waitTimeoutMs: options.waitTimeoutMs,
   });
   if (result.code !== 0) {
     const error = new Error(`${command} a échoué (${result.code ?? "code inconnu"}). ${result.stderr.trim()}`);
@@ -938,7 +941,11 @@ async function generateTts(request) {
       ...edgeTtsProsodyArgs(settings),
       "--write-media", rawOutputPath,
       "--write-metadata", wordCuePath,
-    ], process.cwd(), { timeoutMs: TTS_COMMAND_TIMEOUT_MS });
+    ], process.cwd(), {
+      timeoutMs: TTS_COMMAND_TIMEOUT_MS,
+      waitTimeoutMs: TTS_RESOURCE_WAIT_TIMEOUT_MS,
+      resources: TTS_PROCESS_RESOURCES,
+    });
     const toneFilter = buildTtsToneFilter(settings);
     if (toneFilter) {
       await runCommand(resolveFfmpegCommand(), [
@@ -948,7 +955,11 @@ async function generateTts(request) {
         "-af", toneFilter,
         "-c:a", "libmp3lame", "-q:a", "2",
         outputPath,
-      ], process.cwd(), { timeoutMs: TTS_COMMAND_TIMEOUT_MS });
+      ], process.cwd(), {
+        timeoutMs: TTS_COMMAND_TIMEOUT_MS,
+        waitTimeoutMs: TTS_RESOURCE_WAIT_TIMEOUT_MS,
+        resources: TTS_PROCESS_RESOURCES,
+      });
     } else {
       await rename(rawOutputPath, outputPath);
     }

@@ -1,0 +1,13 @@
+{
+  "action": "media.search",
+  "provider": "pixabay",
+  "params": {
+    "query": "person thinking starting work at desk",
+    "per_page": 12,
+    "page": 1,
+    "media_type": "videos"
+  },
+  "request_id": "00000009-pixabay-search-hesitation-01",
+  "schema_version": 1,
+  "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7"
+}

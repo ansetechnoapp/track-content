@@ -79,6 +79,14 @@ if ([string]::IsNullOrWhiteSpace($OutputRoot)) { $OutputRoot = Join-Path $deskto
 $runtime = (Resolve-Path -LiteralPath $RuntimeRoot -ErrorAction SilentlyContinue)
 if (-not $runtime) { throw "Runtime autonome absent : $RuntimeRoot. L'assembleur ne télécharge aucun moteur." }
 $runtime = $runtime.Path
+$cefVersion = '154.0.34'
+$cefFiles = @('track-content-browser.exe', 'track-content-browser.dll', 'libcef.dll', 'icudtl.dat', 'resources.pak', 'runtime.json', 'CREDITS.html', 'locales/en-US.pak')
+foreach ($cefFile in $cefFiles) {
+    $cefPath = Join-Path $runtime "cef/$cefVersion/$cefFile"
+    if (-not (Test-Path -LiteralPath $cefPath -PathType Leaf)) {
+        throw "Composant navigateur absent : $cefPath. Construire browser-runtime/build.mjs avant l'assemblage."
+    }
+}
 
 function Require-File([string] $RelativePath) {
     $path = Join-Path $runtime $RelativePath
@@ -253,6 +261,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $runtime $runtimeFile) -Destination $runtimeDestination
     }
     Copy-Tree (Join-Path $runtime 'python') (Join-Path $runtimeDestination 'python')
+    Copy-Tree (Join-Path $runtime "cef/$cefVersion") (Join-Path $runtimeDestination "cef/$cefVersion")
     Copy-Item -LiteralPath (Join-Path $runtime 'runtime-provenance.json') -Destination $runtimeDestination
     $resourceDestination = Join-Path $stage 'resources'
     Copy-Tree (Join-Path $desktopRoot 'resources') $resourceDestination
@@ -341,6 +350,9 @@ try {
     $criticalFiles = @(
         $launcher,
         'runtime/node.exe', 'runtime/bun.exe', 'runtime/ffmpeg.exe', 'runtime/ffprobe.exe', 'runtime/python/python.exe', 'runtime/runtime-provenance.json',
+        'runtime/cef/154.0.34/track-content-browser.exe', 'runtime/cef/154.0.34/track-content-browser.dll',
+        'runtime/cef/154.0.34/libcef.dll', 'runtime/cef/154.0.34/icudtl.dat', 'runtime/cef/154.0.34/resources.pak',
+        'runtime/cef/154.0.34/runtime.json', 'runtime/cef/154.0.34/CREDITS.html', 'runtime/cef/154.0.34/locales/en-US.pak',
         'native/track-content-desktop/script-bridge.mjs',
         'native/track-content-desktop/resource-supervisor.mjs',
         'native/track-content-desktop/sites-resource-supervisor.mjs',

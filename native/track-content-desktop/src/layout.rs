@@ -7,6 +7,10 @@ pub const DEFAULT_TERMINAL_RIGHT_WIDTH: f32 = 500.0;
 pub const DEFAULT_TERMINAL_HEIGHT: f32 = 300.0;
 pub const DEFAULT_UTILITY_PANEL_HEIGHT: f32 = 228.0;
 pub const MIN_CENTER_WIDTH: f32 = 420.0;
+pub const MIN_CONTEXT_WIDTH: f32 = 260.0;
+pub const MIN_TERMINAL_RIGHT_WIDTH: f32 = 330.0;
+pub const MAX_RIGHT_PANEL_WIDTH: f32 = 840.0;
+pub const MAX_INSPECTOR_WIDTH: f32 = 420.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -76,12 +80,17 @@ impl LayoutPreferences {
             220.0,
             340.0,
         );
-        self.context_width = finite_clamp(self.context_width, DEFAULT_CONTEXT_WIDTH, 260.0, 420.0);
+        self.context_width = finite_clamp(
+            self.context_width,
+            DEFAULT_CONTEXT_WIDTH,
+            MIN_CONTEXT_WIDTH,
+            MAX_RIGHT_PANEL_WIDTH,
+        );
         self.terminal_right_width = finite_clamp(
             self.terminal_right_width,
             DEFAULT_TERMINAL_RIGHT_WIDTH,
-            330.0,
-            840.0,
+            MIN_TERMINAL_RIGHT_WIDTH,
+            MAX_RIGHT_PANEL_WIDTH,
         );
         self.terminal_height =
             finite_clamp(self.terminal_height, DEFAULT_TERMINAL_HEIGHT, 170.0, 660.0);
@@ -92,6 +101,24 @@ impl LayoutPreferences {
             380.0,
         );
         self
+    }
+
+    pub fn set_right_panel_width(&mut self, width: f32, terminal_right: bool) {
+        if terminal_right {
+            self.terminal_right_width = finite_clamp(
+                width,
+                DEFAULT_TERMINAL_RIGHT_WIDTH,
+                MIN_TERMINAL_RIGHT_WIDTH,
+                MAX_RIGHT_PANEL_WIDTH,
+            );
+        } else {
+            self.context_width = finite_clamp(
+                width,
+                DEFAULT_CONTEXT_WIDTH,
+                MIN_CONTEXT_WIDTH,
+                MAX_RIGHT_PANEL_WIDTH,
+            );
+        }
     }
 
     pub fn effective(&self, surface: LayoutSurface, available_width: f32) -> EffectiveLayout {
@@ -198,6 +225,31 @@ mod tests {
         LayoutSurface,
     };
     use eframe::egui;
+
+    #[test]
+    fn browser_dock_width_survives_serialization_and_normalization() {
+        let mut preferences = LayoutPreferences::default();
+        for width in [260.0, 500.0, 720.0, 840.0] {
+            preferences.set_right_panel_width(width, false);
+            let restored: LayoutPreferences =
+                serde_json::from_str(&serde_json::to_string(&preferences).unwrap()).unwrap();
+            assert_eq!(restored.normalized().context_width, width);
+        }
+        preferences.set_right_panel_width(950.0, false);
+        assert_eq!(preferences.context_width, super::MAX_RIGHT_PANEL_WIDTH);
+        preferences.set_right_panel_width(f32::NAN, false);
+        assert_eq!(preferences.context_width, DEFAULT_CONTEXT_WIDTH);
+    }
+
+    #[test]
+    fn resizing_shared_right_host_updates_only_its_owner() {
+        let mut preferences = LayoutPreferences::default();
+        preferences.set_right_panel_width(720.0, false);
+        preferences.set_right_panel_width(600.0, true);
+        let restored = preferences.normalized();
+        assert_eq!(restored.context_width, 720.0);
+        assert_eq!(restored.terminal_right_width, 600.0);
+    }
 
     fn show_resizable_utility_panel(
         ctx: &egui::Context,

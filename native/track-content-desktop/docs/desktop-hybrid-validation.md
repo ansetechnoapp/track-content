@@ -1,5 +1,13 @@
 # Validation de la première tranche Desktop hybride
 
+## Addendum navigateur CEF — 10 octobre 2026
+
+Le compte rendu historique ci-dessous décrit la tranche `/tools`; ses anciennes mentions d’un seul hôte WebView pour Tools/Sites ne décrivent plus l’architecture actuelle de Sites. Outils web conserve Wry/WebView2. Sites dispose maintenant du composant CEF documenté dans [sites-integration.md](sites-integration.md).
+
+Le runtime public CEF 154 / Chromium 154 se construit avec le bootstrap Windows, le sandbox, les ressources et `CREDITS.html`. La compilation Release du composant a réussi sous le scheduler et le verrou Cargo partagé; la compilation debug native a aussi réussi après correction d’un import `eframe::egui`. L’assembleur précontrôle et copie `runtime/cef/154.0.34`, sans inclure le cache CEF. Aucun assemblage ZIP ni test automatisé n’a été exécuté pour ce changement.
+
+La maquette et le code indiquent une vue enfant sans doublon de barre Chrome. Le rendu effectif, focus, frappe, IME, presse-papiers, connexion Google, gestion des extensions et import Flow n’ont pas été observés dans une fenêtre native. La compilation ne vaut pas validation de ces parcours.
+
 Date : **4 octobre 2026**. Périmètre retenu : usage hybride quotidien avec `/tools` local intégré, atelier Rust conservé, et parcours Reuse ciblé; parité native complète et distribution reportées.
 
 ## Résultat

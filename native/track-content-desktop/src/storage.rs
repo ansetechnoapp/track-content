@@ -151,7 +151,7 @@ pub struct ProjectRegistrySyncReceipt {
     pub idempotent_replay: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct OperationRecord {
     pub operation_id: String,
     pub project_id: String,
@@ -168,7 +168,7 @@ pub struct OperationRecord {
     pub duration_ms: Option<i64>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ArtifactRecord {
     pub artifact_id: String,
     pub project_id: String,
@@ -1775,6 +1775,16 @@ impl Database {
         artifacts: &[ArtifactRecord],
     ) -> Result<(), String> {
         self.save_operation_and_artifacts_with_revision(operation, artifacts, None)
+    }
+
+    /// A browser batch keeps the project and revision selected when it started.
+    pub fn save_operation_and_artifacts_at_revision(
+        &mut self,
+        operation: &OperationRecord,
+        artifacts: &[ArtifactRecord],
+        expected_revision: i64,
+    ) -> Result<(), String> {
+        self.save_operation_and_artifacts_with_revision(operation, artifacts, Some(expected_revision))
     }
 
     fn save_operation_and_artifacts_with_revision(

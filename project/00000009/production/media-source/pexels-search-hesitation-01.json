@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "request_id": "00000009-pexels-search-hesitation-01",
+  "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "provider": "pexels",
+  "params": {
+    "query": "person sitting at desk thinking starting work",
+    "page": 1,
+    "media_type": "videos",
+    "per_page": 12
+  },
+  "action": "media.search"
+}

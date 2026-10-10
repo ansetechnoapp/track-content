@@ -11,6 +11,7 @@
     "dev:app": "vinext dev",
     "video:server": "node tools/video-render-server.mjs",
     "video:contact-sheets": "node tools/contact-sheet-native-runner.mjs",
+    "video:canvas-render": "node tools/agent-script-manager.mjs",
     "capcut:frame-animation": "node tools/agent-script-manager.mjs",
     "capcut:comparison": "node tools/agent-script-manager.mjs",
     "capcut:compilation": "node tools/agent-script-manager.mjs",

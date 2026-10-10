@@ -3372,6 +3372,12 @@ impl eframe::App for TrackContentApp {
             self.workspaces.sites_workspace.selected_provider = provider;
         }
         self.tick_motion_preview(ctx);
+        if let Some(project_id) = self.workspaces.sites_workspace.take_imported_project()
+            && self.media.loaded_project_id == project_id
+            && !self.media.dirty
+        {
+            self.media.loaded_project_id.clear();
+        }
         if self.stickman.stickman_player.external_video_path.is_some()
             && self.stickman.stickman_player.playing
         {
@@ -3540,16 +3546,15 @@ impl eframe::App for TrackContentApp {
         }
         let mut sites_browser_rect = None;
         let mut tools_browser_rect = None;
-        if let Some(width) = self.render_right_panel(ctx, effective_layout, &mut sites_browser_rect)
-        {
-            if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary)) {
-                if effective_layout.terminal_visible
-                    && terminal_dock_at_frame_start == crate::layout::DockPosition::Right
-                {
-                    self.shell.layout_preferences.terminal_right_width = width.clamp(330.0, 840.0);
-                } else {
-                    self.shell.layout_preferences.context_width = width.clamp(260.0, 420.0);
-                }
+        let right_panel_layout =
+            self.render_right_panel(ctx, effective_layout, &mut sites_browser_rect);
+        if let Some(panel) = right_panel_layout {
+            if let Some(width) = panel.resized_width {
+                self.shell.layout_preferences.set_right_panel_width(
+                    width,
+                    effective_layout.terminal_visible
+                        && terminal_dock_at_frame_start == crate::layout::DockPosition::Right,
+                );
                 self.mark_layout_preferences_dirty();
             }
         }
@@ -3672,7 +3677,8 @@ impl eframe::App for TrackContentApp {
         {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
-        let browser_in_right_panel = self.shell.right_panel_browser_open
+        let browser_in_right_panel = self.shell.screen != Screen::Sites
+            && self.shell.right_panel_browser_open
             && self.shell.right_panel_tab == RightPanelTab::Browser
             && self.shell.screen != Screen::Tools;
         if self.shell.screen == Screen::Sites || browser_in_right_panel {

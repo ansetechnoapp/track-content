@@ -118,9 +118,10 @@ tools/.codex-temp-*
 **/.hyperframes/frame-packets/
 **/.hyperframes/frame-comments.json
 
-# Preuves de revue du moteur Canvas/WebCodecs : captures et journaux régénérés à
-# chaque run, rangés dans un dossier horodaté. Rien d'éditorial à suivre.
-/project/00000008/production/canvas-webcodecs/review-evidence/
+# Preuves de revue générées par les runs du moteur vidéo (Canvas/WebCodecs, captures,
+# journaux, contact sheets) : régénérées à chaque run, rien d'éditorial à suivre.
+# Un seul motif pour tous les projets, sinon la liste s'allonge d'un chemin à chaque 000000XX.
+**/review-evidence/
 
 # Sorties de runs d'agent et de diagnostic du logiciel natif (captures, logs de tests)
 /native/track-content-desktop/gui-diagnostics-*/

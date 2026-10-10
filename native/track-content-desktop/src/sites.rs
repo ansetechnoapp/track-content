@@ -12,9 +12,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[cfg(windows)]
 use wry::WebViewBuilderExtWindows;
 
+#[cfg(test)]
+#[path = "sites/dock_ui_tests.rs"]
+mod dock_ui_tests;
 #[path = "sites/favorites.rs"]
 mod favorites;
 use favorites::{FavoritesManager, FavoritesOutcome, normalize_navigation_url};
+#[cfg(windows)]
+#[path = "sites/flow_browser.rs"]
+mod flow_browser;
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024;
@@ -188,11 +194,22 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
+pub fn chrome_browser_status() -> Value {
+    #[cfg(windows)]
+    {
+        flow_browser::cdp_status()
+    }
+    #[cfg(not(windows))]
+    {
+        json!({"id":"chrome_sites","connection_status":"unsupported_platform","endpoint":Value::Null})
+    }
+}
+
 pub fn catalog() -> Value {
     json!({
         "schema_version": 1,
         "module": {"id": "sites", "title": "Sites et médias", "historical_module_count": 18},
-        "browser": {"embedded": true, "engine": "WebView2 via Wry 0.57.0", "profile": "Track Content Desktop local profile", "runtime_check": "performed when opening the integrated view", "browser_extension_required": false, "user_navigation": {"schemes": ["http", "https"], "host_restriction": "none", "page_automation": true}, "cdp_access": crate::browser_cdp::catalog(), "favorites": {"initial_sites": ["meta-ai", "google-flow", "google-vids", "pexels", "pixabay"], "editable": true, "persistent": true}},
+        "browser": {"embedded": true, "engine": "CEF Chrome style", "window_mode":"cef_set_as_child", "embedding_live_verified":false, "embedding_diagnostic":"browser cdp: chrome_sites.embedding.verified", "profile": "Track Content Desktop separate persistent CEF profile", "browser_extension_required": false, "browser_extensions":"chrome_runtime_support_unverified", "user_navigation": {"schemes": ["http", "https"], "host_restriction": "none", "page_automation": "cdp_in_media_mode"}, "media": {"selection":"click_multiple_displayed_media", "project_import":true,"site_download_capture":true,"zip_media_import":true,"live_verified":false}, "cdp_access": crate::browser_cdp::catalog(), "google_flow": {"manual_sign_in_mode":"no_cdp", "media_mode":"cdp", "google_sign_in_verified": false}, "favorites": {"initial_sites": ["meta-ai", "google-flow", "google-vids", "pexels", "pixabay"], "editable": true, "persistent": true}},
         "providers": PROVIDERS.iter().map(|provider| {
             let actions = provider.capabilities.iter().map(|action| {
                 let ready = matches!((provider.id, *action),
@@ -201,12 +218,12 @@ pub fn catalog() -> Value {
                 json!({"id": action, "ready": ready, "status": if ready {"available_with_api_key"} else {"unavailable_adapter_not_verified"}})
             }).collect::<Vec<_>>();
             json!({"id": provider.id, "title": provider.title, "url": provider.url,
-                   "authentication": if matches!(provider.id, "pexels" | "pixabay") {"windows_credential_manager_api_key"} else {"user_sign_in_inside_embedded_view"},
+                   "authentication": match provider.id { "pexels" | "pixabay" => "windows_credential_manager_api_key", "google-flow" | "google-vids" => "user_google_sign_in_cef_manual_mode_live_unverified", _ => "user_sign_in_cef_component" },
                    "actions": actions})
         }).collect::<Vec<_>>(),
         "commands": ["browser cdp", "sites catalog", "sites runtime", "sites open <provider>", "sites preflight <request.json>", "sites submit <request.json>", "sites task <request_id>", "sites pause <request_id>", "sites resume <request_id>", "sites cancel <request_id>"],
         "request": {"schema_version": 1, "required": ["schema_version", "request_id", "project_id", "provider", "action", "params"]},
-        "constraints": ["Sites JSON requests use the verified media adapters; browser pages are controlled directly through always-on CDP.", "Generation adapters remain unavailable until their signed-in workflows are verified.", "No quota purchase or paid tier is initiated."]
+        "constraints": ["Sites JSON requests retain their verified media adapters. Native Sites uses the installed browser; media mode is controlled through CDP without an extension.", "Manual Google sign-in uses the same dedicated profile without CDP. Live sign-in, window placement and imports still require qualification.", "Direct selection imports displayed sources; use the site's own download for originals, blob media or segmented videos.", "Generation adapters remain unavailable until their signed-in workflows are verified.", "No quota purchase or paid tier is initiated."]
     })
 }
 
@@ -226,14 +243,19 @@ fn check_webview_runtime() -> Result<String, String> {
 }
 
 pub fn runtime_status() -> Value {
-    match check_webview_runtime() {
+    let mut status = match check_webview_runtime() {
         Ok(version) => {
             json!({"schema_version":1,"available":true,"version":version,"automatic_download":false})
         }
         Err(message) => {
             json!({"schema_version":1,"available":false,"message":message,"automatic_download":false})
         }
+    };
+    #[cfg(windows)]
+    {
+        status["sites_browser"] = flow_browser::runtime_status();
     }
+    status
 }
 
 pub fn provider(provider_id: &str) -> Result<&'static Provider, String> {
@@ -1702,6 +1724,10 @@ pub struct Workspace {
     database_error_message: Option<String>,
     #[cfg(windows)]
     browser: EmbeddedBrowser,
+    #[cfg(windows)]
+    flow_browser: flow_browser::FlowBrowser,
+    #[cfg(windows)]
+    flow_mode: bool,
 }
 
 impl Default for Workspace {
@@ -1727,11 +1753,63 @@ impl Default for Workspace {
             database_error_message: None,
             #[cfg(windows)]
             browser: EmbeddedBrowser::default(),
+            #[cfg(windows)]
+            flow_browser: flow_browser::FlowBrowser::default(),
+            #[cfg(windows)]
+            flow_mode: false,
         }
     }
 }
 
 impl Workspace {
+    fn request_browser_open(&mut self) {
+        if self.address.trim().is_empty() {
+            self.address = self.favorites.selected_url().unwrap_or_default();
+        }
+        #[cfg(windows)]
+        if !self.address_edited
+            && normalize_navigation_url(&self.address)
+                .ok()
+                .is_some_and(|url| url.host_str() == Some("accounts.google.com"))
+            && let Some(favorite) = self.favorites.selected_url()
+            && let Some(destination) = flow_browser::destination(&favorite)
+        {
+            self.address = destination;
+        }
+        self.open_requested = true;
+    }
+
+    #[cfg(windows)]
+    fn browser_navigation_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &mut EmbeddedWebViewHost,
+        compact: bool,
+    ) {
+        for (label, tooltip) in [("←", "Retour"), ("→", "Avancer"), ("↻", "Recharger")] {
+            let button = egui::Button::new(label);
+            let button = if compact { button.small() } else { button };
+            let response = ui.add_enabled(
+                !self.flow_mode || self.flow_browser.navigation_ready(),
+                button,
+            );
+            let response = response.on_hover_text(if self.flow_mode { tooltip } else { tooltip });
+            if response.clicked() {
+                let result = match label {
+                    "←" if self.flow_mode => self.flow_browser.navigation("back"),
+                    "→" if self.flow_mode => self.flow_browser.navigation("forward"),
+                    _ if self.flow_mode => self.flow_browser.navigation("reload"),
+                    "←" => self.browser.back(host),
+                    "→" => self.browser.forward(host),
+                    _ => self.browser.reload(host),
+                };
+                if let Err(error) = result {
+                    self.last_error = Some(error);
+                }
+            }
+        }
+    }
+
     #[cfg(feature = "gui-diagnostics")]
     pub fn prepare_diagnostic_favorites_manager_open(&mut self) {
         self.favorites.prepare_diagnostic_manager_open();
@@ -1740,6 +1818,18 @@ impl Workspace {
     #[cfg(feature = "gui-diagnostics")]
     pub fn prepare_diagnostic_favorites_unavailable(&mut self) {
         self.favorites.prepare_diagnostic_unavailable();
+    }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn prepare_diagnostic_browser(&mut self, url: &str) {
+        self.flow_browser.prepare_diagnostic_controlled();
+        self.address = url.to_owned();
+        self.request_browser_open();
+    }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn diagnostic_browser_placement(&self) -> Result<Option<Value>, String> {
+        self.flow_browser.diagnostic_placement()
     }
 
     fn ensure_favorites_loaded(&mut self) {
@@ -1805,6 +1895,18 @@ impl Workspace {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context, project_id: &str) -> Option<String> {
+        #[cfg(windows)]
+        if let Err(error) = self.flow_browser.poll(project_id) {
+            self.last_error = Some(error);
+        }
+        #[cfg(windows)]
+        if !self.address_edited
+            && self.pending_navigation.is_none()
+            && !self.open_requested
+            && let Some(page) = self.flow_browser.current_page()
+        {
+            self.address = page.to_owned();
+        }
         if let Some((job_id, receiver)) = &self.worker {
             match receiver.try_recv() {
                 Ok(Ok(())) => {
@@ -1916,41 +2018,22 @@ impl Workspace {
         self.ensure_favorites_loaded();
         ui.heading("Sites et médias");
         ui.label("Navigue sur le Web et garde tes sites fréquents en favoris.");
-        ui.small("CDP access : toujours activé. Endpoint : browser cdp.");
+        ui.small("Navigateur intégré · profil de connexion conservé.");
         ui.add_space(8.0);
         let mut favorites_outcome = FavoritesOutcome::default();
         ui.horizontal_wrapped(|ui| {
             favorites_outcome = self.favorites.render_toolbar(ui, &self.address);
             if ui.button("Ouvrir le site").clicked() {
-                if self.address.trim().is_empty() {
-                    self.address = self.favorites.selected_url().unwrap_or_default();
-                }
-                self.open_requested = true;
+                self.request_browser_open();
             }
             #[cfg(windows)]
-            {
-                if ui.button("←").on_hover_text("Retour").clicked() {
-                    if let Err(error) = self.browser.back(host) {
-                        self.last_error = Some(error);
-                    }
-                }
-                if ui.button("→").on_hover_text("Avancer").clicked() {
-                    if let Err(error) = self.browser.forward(host) {
-                        self.last_error = Some(error);
-                    }
-                }
-                if ui.button("↻").on_hover_text("Recharger").clicked() {
-                    if let Err(error) = self.browser.reload(host) {
-                        self.last_error = Some(error);
-                    }
-                }
-            }
+            self.browser_navigation_ui(ui, host, false);
         });
         self.apply_favorites_outcome(favorites_outcome);
         let favorites_outcome = self.favorites.render_manager(ui.ctx(), &self.address);
         self.apply_favorites_outcome(favorites_outcome);
         ui.horizontal(|ui| {
-            ui.label("Adresse web");
+            ui.label("Adresse de destination");
             let address_width = (ui.available_width() - 68.0).max(80.0);
             let changed = ui
                 .add(
@@ -1964,7 +2047,12 @@ impl Workspace {
                 self.pending_navigation = Some(self.address.clone());
             }
         });
-        ui.small("Tous les domaines sont accessibles en HTTP ou HTTPS. CDP permet aux agents de piloter la page ouverte.");
+        #[cfg(windows)]
+        if self.flow_mode {
+            self.flow_browser.controls_ui(ui);
+        } else {
+            ui.small("Tous les domaines sont accessibles en HTTP ou HTTPS. CDP permet aux agents de piloter la WebView2 ouverte.");
+        }
         if project_id.trim().is_empty() {
             ui.colored_label(
                 crate::ui_theme::warning(ui),
@@ -1992,7 +2080,7 @@ impl Workspace {
                             painter.rect_filled(response.rect, 5.0, browser_ui.visuals().faint_bg_color);
                             painter.rect_stroke(response.rect, 5.0, browser_ui.visuals().widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
                             painter.text(response.rect.center(), egui::Align2::CENTER_CENTER,
-                                "Choisis un favori ou saisis une adresse Web, puis clique sur Ouvrir.", egui::FontId::proportional(15.0), browser_ui.visuals().text_color());
+                                if self.flow_mode { self.flow_browser.status() } else { "Choisis un favori ou saisis une adresse Web, puis clique sur Ouvrir." }, egui::FontId::proportional(15.0), browser_ui.visuals().text_color());
                         }
                     }
                     #[cfg(not(windows))]
@@ -2011,59 +2099,62 @@ impl Workspace {
         browser_rect
     }
 
-    /// Renders the user's favorites in the compact right dock, reusing the Sites WebView/profile.
+    /// Renders Sites favorites and the owned Chromium component in the right dock.
     pub fn compact_browser_ui(
         &mut self,
         ui: &mut egui::Ui,
         host: &mut EmbeddedWebViewHost,
+        reserve_resize_grip: bool,
     ) -> Option<egui::Rect> {
         self.ensure_favorites_loaded();
         let mut favorites_outcome = FavoritesOutcome::default();
         ui.horizontal_wrapped(|ui| {
             favorites_outcome = self.favorites.render_toolbar(ui, &self.address);
             if ui.button("Ouvrir").clicked() {
-                if self.address.trim().is_empty() {
-                    self.address = self.favorites.selected_url().unwrap_or_default();
-                }
-                self.open_requested = true;
+                self.request_browser_open();
             }
             #[cfg(windows)]
-            {
-                if ui.small_button("←").on_hover_text("Retour").clicked() {
-                    if let Err(error) = self.browser.back(host) {
-                        self.last_error = Some(error);
-                    }
-                }
-                if ui.small_button("→").on_hover_text("Avancer").clicked() {
-                    if let Err(error) = self.browser.forward(host) {
-                        self.last_error = Some(error);
-                    }
-                }
-                if ui.small_button("↻").on_hover_text("Recharger").clicked() {
-                    if let Err(error) = self.browser.reload(host) {
-                        self.last_error = Some(error);
-                    }
-                }
-            }
+            self.browser_navigation_ui(ui, host, true);
         });
         self.apply_favorites_outcome(favorites_outcome);
         let favorites_outcome = self.favorites.render_manager(ui.ctx(), &self.address);
         self.apply_favorites_outcome(favorites_outcome);
+        #[cfg(windows)]
+        let media_controls_inline =
+            self.flow_mode && self.flow_browser.is_controlled() && ui.available_width() >= 520.0;
         ui.horizontal(|ui| {
-            let width = (ui.available_width() - 48.0).max(90.0);
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.address)
-                    .desired_width(width)
-                    .hint_text("https://exemple.com"),
-            );
-            self.address_edited |= response.changed();
-            if ui.button("Aller").clicked()
-                || (response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)))
-            {
-                self.pending_navigation = Some(self.address.clone());
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                #[cfg(windows)]
+                if media_controls_inline {
+                    self.flow_browser.media_toolbar_buttons_rtl_ui(ui);
+                }
+
+                // Allocate the actual buttons before the TextEdit. The address
+                // uses whatever width remains, keeping the dock stable while its
+                // resize handle is dragged.
+                let go = ui.button("Aller").clicked();
+                let response = ui.add_sized(
+                    egui::vec2(ui.available_width().max(0.0), ui.spacing().interact_size.y),
+                    egui::TextEdit::singleline(&mut self.address).hint_text("https://exemple.com"),
+                );
+                self.address_edited |= response.changed();
+                if go
+                    || (response.lost_focus()
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter)))
+                {
+                    self.pending_navigation = Some(self.address.clone());
+                }
+            });
         });
         ui.small("Navigation sur tous les domaines en HTTP ou HTTPS.");
+        #[cfg(windows)]
+        if self.flow_mode {
+            if media_controls_inline {
+                self.flow_browser.controls_status_ui(ui);
+            } else {
+                self.flow_browser.compact_controls_ui(ui);
+            }
+        }
         if let Some(error) = self.last_error.as_deref() {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
@@ -2084,7 +2175,11 @@ impl Workspace {
             painter.text(
                 response.rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Choisis un favori ou saisis une adresse Web.",
+                if self.flow_mode {
+                    self.flow_browser.status()
+                } else {
+                    "Choisis un favori ou saisis une adresse Web."
+                },
                 egui::FontId::proportional(14.0),
                 ui.visuals().text_color(),
             );
@@ -2101,7 +2196,14 @@ impl Workspace {
         }
         #[cfg(windows)]
         {
-            Some(response.rect)
+            // The CEF child HWND receives native pointer input above egui.
+            // Keep the SidePanel's drag target clear when this browser is docked.
+            let mut browser_rect = response.rect;
+            if reserve_resize_grip {
+                let inset = ui.style().interaction.resize_grab_radius_side + 2.0;
+                browser_rect.min.x = (browser_rect.min.x + inset).min(browser_rect.max.x);
+            }
+            Some(browser_rect)
         }
         #[cfg(not(windows))]
         {
@@ -2219,18 +2321,22 @@ impl Workspace {
                 ui.label("Connecte-toi dans la page intégrée. L’envoi de prompts et la récupération des originaux restent désactivés jusqu’à la validation du parcours connecté.");
             }
             "google-flow" => {
-                ui.label("Connecte-toi dans la page intégrée. La génération Flow reste désactivée jusqu’à validation du projet, du quota gratuit et du téléchargement MP4.");
+                ui.label("Ouvre le favori Google Flow pour te connecter dans le navigateur intégré. La génération par agent reste désactivée jusqu’à validation du projet, du quota gratuit et du téléchargement MP4.");
             }
             "google-vids" => {
-                ui.label("Connecte-toi dans la page intégrée. Préparation, export et disponibilité au compte restent à vérifier avant activation.");
+                ui.label("La connexion Google Vids utilise le mode Connexion Google du navigateur complet. La préparation et l’export par l’agent restent à valider avant activation.");
             }
             _ => {}
         }
         ui.separator();
         #[cfg(windows)]
         {
-            ui.small(&self.browser.status);
-            if self.browser.automation_suspended {
+            ui.small(if self.flow_mode {
+                self.flow_browser.status()
+            } else {
+                &self.browser.status
+            });
+            if !self.flow_mode && self.browser.automation_suspended {
                 ui.colored_label(
                     crate::ui_theme::warning(ui),
                     "Navigation de page détectée; CDP reste activé pour cette vue.",
@@ -2305,6 +2411,17 @@ impl Workspace {
         });
     }
 
+    pub fn take_imported_project(&mut self) -> Option<String> {
+        #[cfg(windows)]
+        {
+            return self.flow_browser.take_imported_project();
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+
     #[cfg(windows)]
     pub fn sync_browser(
         &mut self,
@@ -2316,9 +2433,54 @@ impl Workspace {
     ) {
         if !visible {
             self.browser.sync(false, None, host);
+            if let Err(error) = self.flow_browser.sync(ctx, frame, false, None) {
+                self.last_error = Some(error);
+            }
             return;
         }
         let previous_error = self.last_error.clone();
+        let request = self
+            .pending_navigation
+            .as_deref()
+            .or_else(|| self.open_requested.then_some(self.address.as_str()));
+        if let Some(request) = request {
+            if let Some(destination) = flow_browser::destination(request) {
+                self.pending_navigation = None;
+                self.open_requested = false;
+                self.flow_mode = true;
+                self.address = destination;
+                self.address_edited = false;
+                host.suspend(Surface::Sites);
+                self.last_error = self.flow_browser.open(&self.address).err();
+            } else {
+                if self.flow_mode
+                    && let Err(error) = normalize_navigation_url(request)
+                {
+                    self.pending_navigation = None;
+                    self.open_requested = false;
+                    self.last_error = Some(error);
+                    ctx.request_repaint();
+                    return;
+                }
+                self.flow_mode = false;
+            }
+        }
+        let popup_open = egui::Popup::is_any_open(ctx)
+            || ctx.memory(|memory| memory.top_modal_layer().is_some())
+            || self.favorites.manager_is_open();
+        if let Err(error) = self
+            .flow_browser
+            .sync(ctx, frame, self.flow_mode && !popup_open, rect)
+        {
+            self.last_error = Some(error);
+        }
+        if self.flow_mode {
+            self.browser.sync(false, None, host);
+            if self.last_error != previous_error {
+                ctx.request_repaint();
+            }
+            return;
+        }
         if self.browser.was_opened
             && !host.has_view(Surface::Sites)
             && !self.open_requested

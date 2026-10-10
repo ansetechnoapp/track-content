@@ -1,5 +1,23 @@
 **Ce fichier contient des remarques très importantes pour vous aider à mieux réaliser le montage vidéo de ce projet, mais aussi d'autres projets à l'avenir.**
 
+## Retour sur le rendu `2d69cffb-…-final.mp4`
+
+> Chemin : `project/00000009/production/canvas-webcodecs/renders/2d69cffb-82ab-4884-a090-a61b1998784e-final.mp4`
+
+**Constat — le problème principal : la vidéo n'est composée que de texte à l'écran, sans aucun média réel.**
+
+**Ce qui manque**
+
+- des **images réelles** : personnes, objets ou lieux concrètement évoqués par la narration ;
+- des **vidéos courtes libres de droit en arrière-plan**, pour porter l'ambiance de chaque plan ;
+- des **illustrations** qui donnent une forme visuelle aux idées énoncées.
+
+**Le principe à retenir**
+
+- Une **légende de texte n'est pas un contenu visuel** : projeter du texte à l'écran ne vaut pas l'illustrer.
+- **Chaque segment de narration s'accompagne toujours d'une illustration** (image, vidéo ou élément graphique) qui en porte le sens et l'émotion.
+- Le texte vient **renforcer** l'image, jamais la remplacer.
+
 ## Objectif
 
 Créer une vidéo de motivation **entièrement de manière autonome** — sujet, écriture, audio, visuels, montage et motion design.
@@ -24,3 +42,4 @@ Créer une vidéo de motivation **entièrement de manière autonome** — sujet,
 ## Conseil
 
 S'appuyer sur l'expérience des autres projets du registre pour élever le niveau de cette vidéo.
+

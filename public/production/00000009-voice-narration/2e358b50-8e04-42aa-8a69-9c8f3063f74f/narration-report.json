@@ -1,0 +1,865 @@
+{
+  "schema_version": 1,
+  "request_id": "2e358b50-8e04-42aa-8a69-9c8f3063f74f",
+  "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "source_text_path": "project/00000009/production/narration-v1.txt",
+  "source_text_sha256": "228838ce83e935189ecc23b47ebb33a6bd9c8e41a8470ec77e75b04360ac14af",
+  "engine": "edge-tts",
+  "voice": {
+    "key": "female",
+    "id": "fr-FR-VivienneMultilingualNeural",
+    "label": "Voix féminine · Vivienne"
+  },
+  "language": "fr",
+  "profile": "natural",
+  "settings": {
+    "rate": 2,
+    "pitch": 0,
+    "volume": 0,
+    "bass": 0,
+    "presence": 0,
+    "brilliance": 0
+  },
+  "approved_audition": {
+    "batch_id": "20261009102827946-6d993336",
+    "decision_artifact_id": "voice-review-3b88b560-b35b-47c6-9a32-a395ce88f319",
+    "artifact_ids": [
+      "voice-audition-1c778b2a-96b6-41e9-b48d-e32280ac97a9",
+      "voice-audition-30628933-809d-401e-933f-40dfd6ad09e6"
+    ]
+  },
+  "text_audit": {
+    "characterCount": 798,
+    "wordCount": 136,
+    "paragraphCount": 5,
+    "textHash": "228838ce83e935189ecc23b47ebb33a6bd9c8e41a8470ec77e75b04360ac14af"
+  },
+  "service_text_audit_warning": "Le compteur de mots du service Edge TTS (137) diffère de l’audit canonique (136); l’empreinte, le nombre de caractères et les paragraphes correspondent exactement au texte source.",
+  "service_word_count": 137,
+  "audio_audit": {
+    "byteCount": 257328,
+    "durationSeconds": 42.89,
+    "sha256": "8ebc15d60ed106380ea0cf32c949f072c3bc069527c7a2ab623a46ac5480571b"
+  },
+  "word_timing_audit": {
+    "cueCount": 134,
+    "firstStartSeconds": 0.098,
+    "lastEndSeconds": 42.599,
+    "pauseSeconds": 9.34,
+    "syncMode": "word-boundary-exact"
+  },
+  "word_timing_status": "partial",
+  "word_timing_warning": "134 repères mot par mot pour 136 mots selon l’audit canonique. Le compteur de mots du service Edge TTS (137) diffère de l’audit canonique (136); l’empreinte, le nombre de caractères et les paragraphes correspondent exactement au texte source. Ne pas utiliser le SRT provisoire dans le montage.",
+  "word_cues": [
+    {
+      "index": 0,
+      "text": "Tu",
+      "startUs": 98041,
+      "durationUs": 98041
+    },
+    {
+      "index": 1,
+      "text": "attends",
+      "startUs": 196083,
+      "durationUs": 220583
+    },
+    {
+      "index": 2,
+      "text": "peut-être",
+      "startUs": 416666,
+      "durationUs": 428916
+    },
+    {
+      "index": 3,
+      "text": "de",
+      "startUs": 845583,
+      "durationUs": 85791
+    },
+    {
+      "index": 4,
+      "text": "te",
+      "startUs": 931375,
+      "durationUs": 110291
+    },
+    {
+      "index": 5,
+      "text": "sentir",
+      "startUs": 1041666,
+      "durationUs": 330875
+    },
+    {
+      "index": 6,
+      "text": "prêt",
+      "startUs": 1372541,
+      "durationUs": 343125
+    },
+    {
+      "index": 7,
+      "text": "D’avoir",
+      "startUs": 2083333,
+      "durationUs": 306375
+    },
+    {
+      "index": 8,
+      "text": "plus",
+      "startUs": 2389708,
+      "durationUs": 220583
+    },
+    {
+      "index": 9,
+      "text": "d’énergie",
+      "startUs": 2610291,
+      "durationUs": 576000
+    },
+    {
+      "index": 10,
+      "text": "plus",
+      "startUs": 3443625,
+      "durationUs": 183833
+    },
+    {
+      "index": 11,
+      "text": "de",
+      "startUs": 3627458,
+      "durationUs": 147041
+    },
+    {
+      "index": 12,
+      "text": "temps",
+      "startUs": 3774500,
+      "durationUs": 269625
+    },
+    {
+      "index": 13,
+      "text": "moins",
+      "startUs": 4362750,
+      "durationUs": 122541
+    },
+    {
+      "index": 14,
+      "text": "de",
+      "startUs": 4485291,
+      "durationUs": 122541
+    },
+    {
+      "index": 15,
+      "text": "doutes",
+      "startUs": 4607833,
+      "durationUs": 416666
+    },
+    {
+      "index": 16,
+      "text": "Mais",
+      "startUs": 5404416,
+      "durationUs": 110291
+    },
+    {
+      "index": 17,
+      "text": "si",
+      "startUs": 5514708,
+      "durationUs": 122541
+    },
+    {
+      "index": 18,
+      "text": "tu",
+      "startUs": 5637250,
+      "durationUs": 134791
+    },
+    {
+      "index": 19,
+      "text": "attends",
+      "startUs": 5772041,
+      "durationUs": 220583
+    },
+    {
+      "index": 20,
+      "text": "que",
+      "startUs": 5992666,
+      "durationUs": 110291
+    },
+    {
+      "index": 21,
+      "text": "tout",
+      "startUs": 6102958,
+      "durationUs": 110291
+    },
+    {
+      "index": 22,
+      "text": "soit",
+      "startUs": 6213250,
+      "durationUs": 134791
+    },
+    {
+      "index": 23,
+      "text": "parfait",
+      "startUs": 6348041,
+      "durationUs": 490208
+    },
+    {
+      "index": 24,
+      "text": "tu",
+      "startUs": 7156875,
+      "durationUs": 110291
+    },
+    {
+      "index": 25,
+      "text": "peux",
+      "startUs": 7267166,
+      "durationUs": 98041
+    },
+    {
+      "index": 26,
+      "text": "rester",
+      "startUs": 7365208,
+      "durationUs": 281833
+    },
+    {
+      "index": 27,
+      "text": "immobile",
+      "startUs": 7647041,
+      "durationUs": 379916
+    },
+    {
+      "index": 28,
+      "text": "longtemps",
+      "startUs": 8026958,
+      "durationUs": 416666
+    },
+    {
+      "index": 29,
+      "text": "Aujourd’hui",
+      "startUs": 8786750,
+      "durationUs": 539208
+    },
+    {
+      "index": 30,
+      "text": "ne",
+      "startUs": 9632333,
+      "durationUs": 85791
+    },
+    {
+      "index": 31,
+      "text": "change",
+      "startUs": 9718125,
+      "durationUs": 232833
+    },
+    {
+      "index": 32,
+      "text": "pas",
+      "startUs": 9951000,
+      "durationUs": 110291
+    },
+    {
+      "index": 33,
+      "text": "toute",
+      "startUs": 10061291,
+      "durationUs": 159291
+    },
+    {
+      "index": 34,
+      "text": "ta",
+      "startUs": 10220583,
+      "durationUs": 110291
+    },
+    {
+      "index": 35,
+      "text": "vie",
+      "startUs": 10330875,
+      "durationUs": 281875
+    },
+    {
+      "index": 36,
+      "text": "Choisis",
+      "startUs": 10956875,
+      "durationUs": 465666
+    },
+    {
+      "index": 37,
+      "text": "une",
+      "startUs": 11422541,
+      "durationUs": 98041
+    },
+    {
+      "index": 38,
+      "text": "seule",
+      "startUs": 11520583,
+      "durationUs": 159333
+    },
+    {
+      "index": 39,
+      "text": "chose",
+      "startUs": 11679916,
+      "durationUs": 232833
+    },
+    {
+      "index": 40,
+      "text": "qui",
+      "startUs": 11912750,
+      "durationUs": 134791
+    },
+    {
+      "index": 41,
+      "text": "compte",
+      "startUs": 12047541,
+      "durationUs": 477958
+    },
+    {
+      "index": 42,
+      "text": "Ouvre",
+      "startUs": 12856125,
+      "durationUs": 306375
+    },
+    {
+      "index": 43,
+      "text": "le",
+      "startUs": 13162500,
+      "durationUs": 85791
+    },
+    {
+      "index": 44,
+      "text": "document",
+      "startUs": 13248291,
+      "durationUs": 539208
+    },
+    {
+      "index": 45,
+      "text": "Mets",
+      "startUs": 14154416,
+      "durationUs": 122541
+    },
+    {
+      "index": 46,
+      "text": "tes",
+      "startUs": 14276958,
+      "durationUs": 122541
+    },
+    {
+      "index": 47,
+      "text": "chaussures",
+      "startUs": 14399500,
+      "durationUs": 588250
+    },
+    {
+      "index": 48,
+      "text": "Écris",
+      "startUs": 15319625,
+      "durationUs": 343125
+    },
+    {
+      "index": 49,
+      "text": "la",
+      "startUs": 15662750,
+      "durationUs": 85791
+    },
+    {
+      "index": 50,
+      "text": "première",
+      "startUs": 15748541,
+      "durationUs": 318625
+    },
+    {
+      "index": 51,
+      "text": "phrase",
+      "startUs": 16067166,
+      "durationUs": 514708
+    },
+    {
+      "index": 52,
+      "text": "Commence",
+      "startUs": 16912250,
+      "durationUs": 355375
+    },
+    {
+      "index": 53,
+      "text": "petit",
+      "startUs": 17267666,
+      "durationUs": 465666
+    },
+    {
+      "index": 54,
+      "text": "mais",
+      "startUs": 18051958,
+      "durationUs": 61291
+    },
+    {
+      "index": 55,
+      "text": "commence",
+      "startUs": 18113250,
+      "durationUs": 343125
+    },
+    {
+      "index": 56,
+      "text": "pour",
+      "startUs": 18456375,
+      "durationUs": 147041
+    },
+    {
+      "index": 57,
+      "text": "de",
+      "startUs": 18603416,
+      "durationUs": 85791
+    },
+    {
+      "index": 58,
+      "text": "vrai",
+      "startUs": 18689208,
+      "durationUs": 343125
+    },
+    {
+      "index": 59,
+      "text": "Pendant",
+      "startUs": 19375000,
+      "durationUs": 232833
+    },
+    {
+      "index": 60,
+      "text": "60 secondes",
+      "startUs": 19607833,
+      "durationUs": 845583
+    },
+    {
+      "index": 61,
+      "text": "ne",
+      "startUs": 20784333,
+      "durationUs": 61250
+    },
+    {
+      "index": 62,
+      "text": "négocie",
+      "startUs": 20845583,
+      "durationUs": 379916
+    },
+    {
+      "index": 63,
+      "text": "pas",
+      "startUs": 21225500,
+      "durationUs": 122541
+    },
+    {
+      "index": 64,
+      "text": "avec",
+      "startUs": 21348041,
+      "durationUs": 208333
+    },
+    {
+      "index": 65,
+      "text": "le",
+      "startUs": 21556375,
+      "durationUs": 61291
+    },
+    {
+      "index": 66,
+      "text": "résultat",
+      "startUs": 21617666,
+      "durationUs": 551458
+    },
+    {
+      "index": 67,
+      "text": "Respire",
+      "startUs": 22524500,
+      "durationUs": 698541
+    },
+    {
+      "index": 68,
+      "text": "Fais",
+      "startUs": 23554916,
+      "durationUs": 208333
+    },
+    {
+      "index": 69,
+      "text": "le",
+      "startUs": 23763250,
+      "durationUs": 85750
+    },
+    {
+      "index": 70,
+      "text": "premier",
+      "startUs": 23849000,
+      "durationUs": 281875
+    },
+    {
+      "index": 71,
+      "text": "geste",
+      "startUs": 24130875,
+      "durationUs": 477958
+    },
+    {
+      "index": 72,
+      "text": "puis",
+      "startUs": 24829416,
+      "durationUs": 171583
+    },
+    {
+      "index": 73,
+      "text": "le",
+      "startUs": 25001000,
+      "durationUs": 98000
+    },
+    {
+      "index": 74,
+      "text": "suivant",
+      "startUs": 25099000,
+      "durationUs": 465666
+    },
+    {
+      "index": 75,
+      "text": "Même",
+      "startUs": 25919125,
+      "durationUs": 220583
+    },
+    {
+      "index": 76,
+      "text": "lentement",
+      "startUs": 26139708,
+      "durationUs": 490208
+    },
+    {
+      "index": 77,
+      "text": "tu",
+      "startUs": 26850500,
+      "durationUs": 134791
+    },
+    {
+      "index": 78,
+      "text": "avances",
+      "startUs": 26985291,
+      "durationUs": 526958
+    },
+    {
+      "index": 79,
+      "text": "Tu",
+      "startUs": 27843625,
+      "durationUs": 147041
+    },
+    {
+      "index": 80,
+      "text": "n’as",
+      "startUs": 27990666,
+      "durationUs": 98041
+    },
+    {
+      "index": 81,
+      "text": "pas",
+      "startUs": 28088708,
+      "durationUs": 134791
+    },
+    {
+      "index": 82,
+      "text": "besoin",
+      "startUs": 28223541,
+      "durationUs": 318625
+    },
+    {
+      "index": 83,
+      "text": "de",
+      "startUs": 28542166,
+      "durationUs": 85791
+    },
+    {
+      "index": 84,
+      "text": "promettre",
+      "startUs": 28627958,
+      "durationUs": 477916
+    },
+    {
+      "index": 85,
+      "text": "6 mois",
+      "startUs": 29105875,
+      "durationUs": 465708
+    },
+    {
+      "index": 86,
+      "text": "Tu",
+      "startUs": 29938708,
+      "durationUs": 85791
+    },
+    {
+      "index": 87,
+      "text": "as",
+      "startUs": 30024500,
+      "durationUs": 49000
+    },
+    {
+      "index": 88,
+      "text": "seulement",
+      "startUs": 30073541,
+      "durationUs": 330875
+    },
+    {
+      "index": 89,
+      "text": "besoin",
+      "startUs": 30404416,
+      "durationUs": 281875
+    },
+    {
+      "index": 90,
+      "text": "de",
+      "startUs": 30686291,
+      "durationUs": 98041
+    },
+    {
+      "index": 91,
+      "text": "choisir",
+      "startUs": 30784333,
+      "durationUs": 441166
+    },
+    {
+      "index": 92,
+      "text": "ce",
+      "startUs": 31225500,
+      "durationUs": 85791
+    },
+    {
+      "index": 93,
+      "text": "que",
+      "startUs": 31311291,
+      "durationUs": 98041
+    },
+    {
+      "index": 94,
+      "text": "tu",
+      "startUs": 31409333,
+      "durationUs": 122541
+    },
+    {
+      "index": 95,
+      "text": "feras",
+      "startUs": 31531875,
+      "durationUs": 245083
+    },
+    {
+      "index": 96,
+      "text": "dans",
+      "startUs": 31776958,
+      "durationUs": 98041
+    },
+    {
+      "index": 97,
+      "text": "la",
+      "startUs": 31875000,
+      "durationUs": 85791
+    },
+    {
+      "index": 98,
+      "text": "minute",
+      "startUs": 31960791,
+      "durationUs": 281875
+    },
+    {
+      "index": 99,
+      "text": "qui",
+      "startUs": 32242666,
+      "durationUs": 134791
+    },
+    {
+      "index": 100,
+      "text": "vient",
+      "startUs": 32377458,
+      "durationUs": 306375
+    },
+    {
+      "index": 101,
+      "text": "Quand",
+      "startUs": 33014708,
+      "durationUs": 134791
+    },
+    {
+      "index": 102,
+      "text": "elle",
+      "startUs": 33149500,
+      "durationUs": 183833
+    },
+    {
+      "index": 103,
+      "text": "sera",
+      "startUs": 33333333,
+      "durationUs": 232833
+    },
+    {
+      "index": 104,
+      "text": "passée",
+      "startUs": 33566166,
+      "durationUs": 453416
+    },
+    {
+      "index": 105,
+      "text": "tu",
+      "startUs": 34326000,
+      "durationUs": 134791
+    },
+    {
+      "index": 106,
+      "text": "auras",
+      "startUs": 34460791,
+      "durationUs": 122541
+    },
+    {
+      "index": 107,
+      "text": "quelque",
+      "startUs": 34583333,
+      "durationUs": 269625
+    },
+    {
+      "index": 108,
+      "text": "chose",
+      "startUs": 34852958,
+      "durationUs": 257333
+    },
+    {
+      "index": 109,
+      "text": "que",
+      "startUs": 35110291,
+      "durationUs": 85791
+    },
+    {
+      "index": 110,
+      "text": "l’attente",
+      "startUs": 35196083,
+      "durationUs": 404416
+    },
+    {
+      "index": 111,
+      "text": "ne",
+      "startUs": 35600500,
+      "durationUs": 122541
+    },
+    {
+      "index": 112,
+      "text": "t’offre",
+      "startUs": 35723041,
+      "durationUs": 281875
+    },
+    {
+      "index": 113,
+      "text": "jamais",
+      "startUs": 36004916,
+      "durationUs": 367666
+    },
+    {
+      "index": 114,
+      "text": "un",
+      "startUs": 36642166,
+      "durationUs": 110291
+    },
+    {
+      "index": 115,
+      "text": "début",
+      "startUs": 36752458,
+      "durationUs": 392166
+    },
+    {
+      "index": 116,
+      "text": "Et",
+      "startUs": 37476458,
+      "durationUs": 159333
+    },
+    {
+      "index": 117,
+      "text": "demain",
+      "startUs": 37635791,
+      "durationUs": 404416
+    },
+    {
+      "index": 118,
+      "text": "tu",
+      "startUs": 38309791,
+      "durationUs": 122541
+    },
+    {
+      "index": 119,
+      "text": "pourras",
+      "startUs": 38432333,
+      "durationUs": 232833
+    },
+    {
+      "index": 120,
+      "text": "recommencer",
+      "startUs": 38665208,
+      "durationUs": 698541
+    },
+    {
+      "index": 121,
+      "text": "Pas",
+      "startUs": 39694625,
+      "durationUs": 208333
+    },
+    {
+      "index": 122,
+      "text": "parce",
+      "startUs": 39902958,
+      "durationUs": 208333
+    },
+    {
+      "index": 123,
+      "text": "que",
+      "startUs": 40111291,
+      "durationUs": 85750
+    },
+    {
+      "index": 124,
+      "text": "tu",
+      "startUs": 40197041,
+      "durationUs": 122541
+    },
+    {
+      "index": 125,
+      "text": "te",
+      "startUs": 40319625,
+      "durationUs": 134791
+    },
+    {
+      "index": 126,
+      "text": "sens",
+      "startUs": 40454416,
+      "durationUs": 147041
+    },
+    {
+      "index": 127,
+      "text": "prêt",
+      "startUs": 40601458,
+      "durationUs": 355375
+    },
+    {
+      "index": 128,
+      "text": "Parce",
+      "startUs": 41287750,
+      "durationUs": 245083
+    },
+    {
+      "index": 129,
+      "text": "que",
+      "startUs": 41532833,
+      "durationUs": 85791
+    },
+    {
+      "index": 130,
+      "text": "tu",
+      "startUs": 41618625,
+      "durationUs": 110291
+    },
+    {
+      "index": 131,
+      "text": "as",
+      "startUs": 41728916,
+      "durationUs": 36750
+    },
+    {
+      "index": 132,
+      "text": "déjà",
+      "startUs": 41765666,
+      "durationUs": 245083
+    },
+    {
+      "index": 133,
+      "text": "commencé",
+      "startUs": 42010791,
+      "durationUs": 588250
+    }
+  ],
+  "files": {
+    "audio": "narration-v1.mp3",
+    "subtitles": "narration-v1.srt"
+  },
+  "started_at": "2026-10-09T11:02:56.347Z",
+  "completed_at": "2026-10-09T11:03:01.773Z"
+}

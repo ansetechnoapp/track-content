@@ -6,8 +6,8 @@ mod app;
 mod artifact_access;
 mod artifact_jobs;
 mod audio_preview;
-mod browser_cdp;
 mod bottom_panel;
+mod browser_cdp;
 mod capcut_workspace;
 mod catalog;
 mod comparison;
@@ -239,6 +239,17 @@ fn resume_enabled_visual_variation_watchers() {
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    if args
+        .first()
+        .is_some_and(|argument| argument == "--gui-dock-resize-check")
+    {
+        if args.len() != 2 {
+            eprintln!("Usage : --gui-dock-resize-check <rapport.json absolu sous work/>.");
+            std::process::exit(2);
+        }
+        return gui_diagnostics::dock_resize::run(&args[1]);
+    }
     #[cfg(feature = "gui-diagnostics")]
     if args
         .first()

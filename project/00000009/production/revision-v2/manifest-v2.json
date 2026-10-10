@@ -1,0 +1,14 @@
+{
+  "format": "track-content-canvas-webcodecs-manifest",
+  "schemaVersion": 1,
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "composition": "production/revision-v2/composition-v2.mjs",
+  "audio": "production/revision-v2/narration-v2-shortened-approved.mp3",
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "durationSeconds": 60
+  },
+  "assets": []
+}

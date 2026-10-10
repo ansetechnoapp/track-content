@@ -4,6 +4,12 @@ use super::{Screen, TrackContentApp, Value, egui, summarize_task_statuses};
 
 impl TrackContentApp {
     pub(super) fn home_screen(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(16, 0))
+            .show(ui, |ui| self.home_dashboard_contents(ui));
+    }
+
+    fn home_dashboard_contents(&mut self, ui: &mut egui::Ui) {
         self.refresh_home_snapshot_if_needed();
 
         let active_project = self
@@ -49,42 +55,8 @@ impl TrackContentApp {
             .count();
         let issues = unresolved_home_issues(self, dashboard_plan.as_ref());
 
-        let mut create_plan = false;
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new("Espace de production des agents")
-                        .size(26.0)
-                        .strong(),
-                );
-                ui.label(
-                    egui::RichText::new(
-                        "Prépare les plans, garde le contexte projet visible et retrouve chaque module de production.",
-                    )
-                    .size(14.0)
-                    .color(ui.visuals().weak_text_color()),
-                );
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let button = egui::Button::new(
-                    egui::RichText::new("＋  Créer un plan agent")
-                        .strong()
-                        .color(crate::ui_theme::accent_text(ui)),
-                )
-                .fill(crate::ui_theme::accent(ui))
-                .stroke(egui::Stroke::NONE)
-                .min_size(egui::vec2(196.0, 42.0));
-                create_plan = ui
-                    .add_enabled(active_project.is_some(), button)
-                    .on_hover_text(if active_project.is_some() {
-                        "Ouvrir Nouvelle production pour préparer un plan lié au projet actif."
-                    } else {
-                        "Choisis un projet avant de créer un plan."
-                    })
-                    .clicked();
-            });
-        });
-        if create_plan {
+        let (create_plan, _) = home_header(ui, active_project.is_some());
+        if create_plan.clicked() {
             self.navigate_to_primary(Screen::Production);
         }
 
@@ -262,6 +234,98 @@ impl TrackContentApp {
             home_panel(ui, 240.0, |ui| {
                 show_home_issues(ui, self, &issues);
             });
+        }
+    }
+}
+
+/// The text column cannot consume the action's width. Small workspaces stack
+/// the action below the complete title/help block instead of painting over it.
+fn home_header(ui: &mut egui::Ui, has_project: bool) -> (egui::Response, egui::Rect) {
+    fn text(ui: &mut egui::Ui) {
+        ui.label(
+            egui::RichText::new("Espace de production des agents")
+                .size(26.0)
+                .strong(),
+        );
+        ui.label(egui::RichText::new("Prépare les plans, garde le contexte projet visible et retrouve chaque module de production.")
+            .size(14.0).color(ui.visuals().weak_text_color()));
+    }
+    fn action(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
+        let button = egui::Button::new(
+            egui::RichText::new("＋  Créer un plan agent")
+                .strong()
+                .color(crate::ui_theme::accent_text(ui)),
+        )
+        .fill(crate::ui_theme::accent(ui))
+        .stroke(egui::Stroke::NONE)
+        .min_size(egui::vec2(196.0, 42.0));
+        ui.add_enabled(enabled, button).on_hover_text(if enabled {
+            "Ouvrir Nouvelle production pour préparer un plan lié au projet actif."
+        } else {
+            "Choisis un projet avant de créer un plan."
+        })
+    }
+    if ui.available_width() < 900.0 {
+        let text_rect = ui.vertical(text).response.rect;
+        ui.add_space(8.0);
+        (action(ui, has_project), text_rect)
+    } else {
+        let text_width = ui.available_width() - 196.0 - ui.spacing().item_spacing.x;
+        ui.horizontal(|ui| {
+            let text_rect = ui
+                .allocate_ui_with_layout(
+                    egui::vec2(text_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_max_width(text_width);
+                        ui.set_min_width(text_width);
+                        text(ui);
+                    },
+                )
+                .response
+                .rect;
+            (action(ui, has_project), text_rect)
+        })
+        .inner
+    }
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+    #[test]
+    fn title_help_and_action_do_not_overlap_at_dock_widths() {
+        for width in [300.0, 420.0, 640.0, 899.0, 900.0, 1100.0] {
+            for enabled in [false, true] {
+                let ctx = egui::Context::default();
+                for _ in 0..3 {
+                    let _ = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width, 600.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                let available = ui.max_rect();
+                                let (button, text) = home_header(ui, enabled);
+                                assert!(
+                                    !button.rect.intersects(text),
+                                    "width {width}: {text:?}, {:?}",
+                                    button.rect
+                                );
+                                assert!(
+                                    available.contains_rect(text)
+                                        && available.contains_rect(button.rect)
+                                );
+                                assert_eq!(button.enabled(), enabled);
+                            });
+                        },
+                    );
+                }
+            }
         }
     }
 }
@@ -486,7 +550,7 @@ fn show_home_issues(ui: &mut egui::Ui, app: &mut TrackContentApp, issues: &[Stri
                 for issue in issues {
                     ui.horizontal_top(|ui| {
                         ui.label(egui::RichText::new("●").color(crate::ui_theme::error(ui)));
-                        ui.label(issue);
+                        ui.add(egui::Label::new(issue).truncate());
                     });
                     ui.separator();
                 }

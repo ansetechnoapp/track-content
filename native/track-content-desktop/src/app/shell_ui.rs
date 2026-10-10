@@ -5,6 +5,10 @@ use super::{
     Value, WorkspaceTab, egui,
 };
 
+pub(super) struct RightPanelLayout {
+    pub(super) resized_width: Option<f32>,
+}
+
 impl TrackContentApp {
     fn workspace_tab_label(
         &self,
@@ -350,9 +354,12 @@ impl TrackContentApp {
     }
 
     pub(super) fn effective_layout(&self, ctx: &egui::Context) -> crate::layout::EffectiveLayout {
-        let browser_right_panel = (self.shell.right_panel_browser_open
-            && self.shell.right_panel_tab == RightPanelTab::Browser)
-            || self.shell.pending_right_panel_tab == Some(RightPanelTab::Browser);
+        // Sites already owns a full browser workspace. Keep the compact dock
+        // from allocating a second viewport over the same CEF surface.
+        let browser_right_panel = self.shell.screen != Screen::Sites
+            && ((self.shell.right_panel_browser_open
+                && self.shell.right_panel_tab == RightPanelTab::Browser)
+                || self.shell.pending_right_panel_tab == Some(RightPanelTab::Browser));
         let artifact_preview_right_panel = self.shell.right_panel_tab
             == RightPanelTab::ArtifactPreview
             && self.artifact_video_preview_available();
@@ -453,10 +460,12 @@ impl TrackContentApp {
             self.shell.screen != Screen::Sites && self.shell.layout_preferences.context_visible;
         let show_terminal = self.workspaces.terminal_workspace.is_open()
             && self.workspaces.terminal_workspace.position() == crate::layout::DockPosition::Right;
-        let show_browser = self.shell.right_panel_browser_open
+        let show_browser = self.shell.screen != Screen::Sites
+            && self.shell.right_panel_browser_open
             && self.shell.right_panel_tab == RightPanelTab::Browser
             && self.shell.screen != Screen::Tools;
-        let pending_browser = self.shell.pending_right_panel_tab == Some(RightPanelTab::Browser);
+        let pending_browser = self.shell.screen != Screen::Sites
+            && self.shell.pending_right_panel_tab == Some(RightPanelTab::Browser);
         let show_artifact_preview = self.shell.right_panel_tab == RightPanelTab::ArtifactPreview
             && self.artifact_video_preview_available();
         let show_media_viewer = self.media_viewer.open;
@@ -1711,46 +1720,79 @@ impl TrackContentApp {
             .id_salt("workbench-context-panel")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.label(
-                    egui::RichText::new("CONTEXTE ACTIF")
-                        .size(10.5)
-                        .strong()
-                        .color(egui::Color32::from_rgb(100, 116, 139)),
-                );
-                ui.heading(self.screen_context_title());
-                ui.add_space(8.0);
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(16, 14))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(
+                            egui::RichText::new("CONTEXTE ACTIF")
+                                .size(10.5)
+                                .strong()
+                                .color(crate::ui_theme::accent(ui)),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(self.screen_context_title())
+                                .size(18.0)
+                                .strong(),
+                        );
 
-                if self.shell.screen == Screen::Module {
-                    if let Some(module) =
-                        crate::tool_catalog::find_module(&self.shell.selected_tool_id)
-                    {
-                        ui.label(egui::RichText::new(module.category).strong());
-                        ui.label(module.summary);
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new("État natif").strong());
-                        ui.label(module.native_status);
-                    } else {
-                        ui.label("Aucun module reconnu n’est sélectionné.");
-                    }
-                    ui.separator();
-                }
+                        if self.shell.screen == Screen::Module {
+                            ui.add_space(10.0);
+                            if let Some(module) =
+                                crate::tool_catalog::find_module(&self.shell.selected_tool_id)
+                            {
+                                ui.label(egui::RichText::new(module.category).strong());
+                                ui.label(module.summary);
+                                ui.add_space(8.0);
+                                ui.label(egui::RichText::new("État natif").strong());
+                                ui.label(module.native_status);
+                            } else {
+                                ui.label("Aucun module reconnu n’est sélectionné.");
+                            }
+                        }
 
-                ui.label(egui::RichText::new("Projet actif").strong());
-                if let Some(project) = self
-                    .project_catalog
-                    .projects
-                    .iter()
-                    .find(|project| project.project_id == self.shell.project_id)
-                {
-                    ui.label(&project.title);
-                    ui.small(if project.draft_id.is_some() {
-                        "Un projet CapCut est associé."
-                    } else {
-                        "Aucun projet CapCut associé."
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.add_space(12.0);
+                        ui.label(
+                            egui::RichText::new("Projet actif")
+                                .size(11.0)
+                                .strong()
+                                .color(crate::ui_theme::accent(ui)),
+                        );
+                        ui.add_space(5.0);
+                        if let Some(project) = self
+                            .project_catalog
+                            .projects
+                            .iter()
+                            .find(|project| project.project_id == self.shell.project_id)
+                        {
+                            ui.label(egui::RichText::new(&project.title).size(16.0).strong());
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(if project.draft_id.is_some() {
+                                    "Un projet CapCut est associé."
+                                } else {
+                                    "Aucun projet CapCut associé."
+                                })
+                                .size(12.0)
+                                .color(
+                                    if project.draft_id.is_some() {
+                                        crate::ui_theme::success(ui)
+                                    } else {
+                                        ui.visuals().weak_text_color()
+                                    },
+                                ),
+                            );
+                        } else {
+                            ui.label(
+                                egui::RichText::new("Aucun projet actif.")
+                                    .size(13.0)
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                        }
                     });
-                } else {
-                    ui.label("Aucun projet actif.");
-                }
             });
     }
 
@@ -1774,18 +1816,20 @@ impl TrackContentApp {
         ctx: &egui::Context,
         effective: crate::layout::EffectiveLayout,
         sites_browser_rect: &mut Option<egui::Rect>,
-    ) -> Option<f32> {
+    ) -> Option<RightPanelLayout> {
         let show_context = effective.context_visible;
         let show_terminal = self.workspaces.terminal_workspace.is_open()
             && self.workspaces.terminal_workspace.position() == crate::layout::DockPosition::Right;
-        let show_browser = self.shell.right_panel_browser_open
+        let show_browser = self.shell.screen != Screen::Sites
+            && self.shell.right_panel_browser_open
             && self.shell.right_panel_tab == RightPanelTab::Browser
             && self.shell.screen != Screen::Tools;
         let show_artifact_preview = self.shell.right_panel_tab == RightPanelTab::ArtifactPreview
             && self.artifact_video_preview_available();
         let show_media_viewer =
             self.shell.right_panel_tab == RightPanelTab::MediaViewer && self.media_viewer.open;
-        let pending_browser = self.shell.pending_right_panel_tab == Some(RightPanelTab::Browser);
+        let pending_browser = self.shell.screen != Screen::Sites
+            && self.shell.pending_right_panel_tab == Some(RightPanelTab::Browser);
         if !effective.right_panel_visible
             || (!show_context
                 && !show_terminal
@@ -1798,7 +1842,16 @@ impl TrackContentApp {
             return None;
         }
 
-        let width = effective.right_panel_width;
+        let max_width = if show_terminal || show_browser || show_media_viewer {
+            crate::layout::MAX_RIGHT_PANEL_WIDTH
+        } else {
+            crate::layout::MAX_INSPECTOR_WIDTH
+        };
+        let width = if self.shell.right_panel_focused {
+            effective.right_panel_width
+        } else {
+            effective.right_panel_width.min(max_width)
+        };
         let terminal_tab_selected =
             show_terminal && self.shell.right_panel_tab == RightPanelTab::Terminal;
         let browser_tab_selected = show_browser;
@@ -1824,17 +1877,15 @@ impl TrackContentApp {
             .default_width(width)
             .min_width(if self.shell.right_panel_focused {
                 width
-            } else if terminal_tab_selected {
-                330.0
+            } else if show_terminal {
+                crate::layout::MIN_TERMINAL_RIGHT_WIDTH
             } else {
-                260.0
+                crate::layout::MIN_CONTEXT_WIDTH
             })
             .max_width(if self.shell.right_panel_focused {
                 width
-            } else if terminal_tab_selected || browser_tab_selected || show_media_viewer {
-                840.0
             } else {
-                420.0
+                max_width
             })
             .resizable(!self.shell.right_panel_focused)
             .frame(egui::Frame::new().fill(if terminal_tab_selected {
@@ -1843,6 +1894,7 @@ impl TrackContentApp {
                 ctx.style().visuals.panel_fill
             }))
             .show(ctx, |ui| {
+                ui.take_available_space();
                 let mut requested_tab = None;
                 let mut add_terminal = false;
                 let mut add_browser = false;
@@ -1977,7 +2029,11 @@ impl TrackContentApp {
                     ui.heading("Navigateur intégré");
                     ui.small("Ouvre un favori ou saisis une adresse HTTP/HTTPS. Tous les domaines sont accessibles.");
                     *sites_browser_rect = self.workspaces.sites_workspace
-                        .compact_browser_ui(ui, &mut self.workspaces.webview_host);
+                        .compact_browser_ui(
+                            ui,
+                            &mut self.workspaces.webview_host,
+                            !self.shell.right_panel_focused,
+                        );
                 } else if show_artifact_preview {
                     egui::ScrollArea::vertical()
                         .id_salt("right-panel-artifact-video-preview")
@@ -2026,7 +2082,13 @@ impl TrackContentApp {
                 }
             });
         let actual_width = output.response.rect.width();
-        ((actual_width - width).abs() > 1.0).then_some(actual_width)
+        let dragging = !self.shell.right_panel_focused
+            && ctx
+                .read_response(egui::Id::new(panel_id).with("__resize"))
+                .is_some_and(|response| response.dragged());
+        Some(RightPanelLayout {
+            resized_width: (dragging && (actual_width - width).abs() > 1.0).then_some(actual_width),
+        })
     }
 
     pub(super) fn render_bottom_terminal(

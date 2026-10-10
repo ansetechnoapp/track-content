@@ -1,6 +1,16 @@
 # Réforme qualité du code — référence et plan
 
-Mis à jour le **8 octobre 2026**. Ce document conserve les pratiques retenues et ordonne les lots de réforme du dépôt. Il est révisé à la fin de chaque lot; `memory/index.md` renvoie aux comptes rendus datés qui conservent les preuves et incidents.
+Mis à jour le **10 octobre 2026**. Ce document conserve les pratiques retenues et ordonne les lots de réforme du dépôt. Il est révisé à la fin de chaque lot; `memory/index.md` renvoie aux comptes rendus datés qui conservent les preuves et incidents.
+
+### Correction ciblée du dock droit
+
+La géométrie et les bornes restent propriétaires de `sites.rs`, `shell_ui.rs` et `layout.rs`; la capture manuelle a été retirée de la façade `app.rs` et de l’état du shell. Les tests des contrôles réels sont isolés dans `sites/dock_ui_tests.rs`; le banc shell/CEF est dans `gui_diagnostics/dock_resize.rs`, derrière la feature de diagnostic. Suite 283/0/1 et contrôle natif automatique 800 → 500 → 720 réussis. Ce lot ciblé ne clôt pas les autres extractions ou la qualification de saisie Google. Voir les [preuves et limites](../../../memory/2026-10-10/desktop-right-panel-resize.md).
+
+## Navigateur enfant CEF — 10 octobre 2026
+
+La frontière Sites est désormais divisée en `src/sites/flow_browser` pour le cycle de session, le mode CDP, le contrôleur média, l’interface et le processus HWND, puis `browser-runtime/` pour le contrat JSON partagé, le transport loopback et l’hôte CEF. L’hôte crée son propre BrowserView enfant via le SDK, garde le sandbox et accepte uniquement les commandes natives bornées. L’ancienne fenêtre Chrome réparentée par `SetParent`, les commandes WM_APPCOMMAND de ce prototype et ses hypothèses de focus ont été retirées.
+
+Le composant Cargo autonome verrouillé compile Release dans `.tmp/cef`; le runtime versionné est généré séparément dans `runtime/cef/154.0.34` et intégré au chemin de staging du packager. La reconstruction `cargo build --locked --offline` du binaire natif debug a aussi réussi après correction de l’import de `eframe::egui`. `node --check`, `rustfmt --check` ciblé et le parseur PowerShell réussissent. Aucun test ajouté/exécuté, aucune compilation de paquet, aucun essai de fenêtre ni authentification réelle. Cette absence limite les conclusions sur input, Google et extensions.
 
 ## Portée et état observé
 
@@ -116,6 +126,7 @@ Les lots futurs restent des portes de décision : leur analyse détaillée préc
 
 ## État d’avancement
 
+- **Frontière Sites/Chrome ajoutée le 9 octobre 2026, qualification en fenêtre en attente.** Le cycle du navigateur installé et son profil sont dans `sites/flow_browser.rs`; l’hébergement enfant Win32 est dans `embed.rs`, l’identité de processus/HWND dans `windows.rs`. CDP, contrôleur, téléchargements/reprise, sélecteur JS, import borné et interface ont leurs modules dans `sites/flow_browser/`. Le premier propriétaire de fenêtre superposée a été rejeté par l’utilisateur et remplacé par un viewport WS_CHILD/SetParent, avec garde DPI et diagnostic d’ascendance réelle. `sites.rs` conserve le routage; `storage.rs` expose la transaction de lot à révision vérifiée. Le raccordement à `app.rs` invalide seulement un catalogue média propre après import. Les blocs FFI documentent leurs préconditions. Cette addition ne clôt aucun lot de réforme ni la validation Google. Voir le [compte rendu Flow](../../../memory/2026-10-09/google-flow-login-browser.md) et le [parcours Sites](sites-integration.md).
 - **L0 à L8 terminés le 7 octobre 2026.** Voir [le compte rendu Rust initial](../../../memory/2026-10-07/rust-quality-reform.md), [l’audit transversal](../../../memory/2026-10-07/project-quality-audit.md), [les extractions L3 et L4](../../../memory/2026-10-07/rust-quality-l3-audacity-extraction.md), [les contrats d’erreur L5](../../../memory/2026-10-07/rust-quality-l5-error-contracts.md), [les domaines CLI L6a](../../../memory/2026-10-07/rust-quality-l6a-cli-domains.md), [l’orchestration CLI L6b](../../../memory/2026-10-07/rust-quality-l6b-cli-orchestration.md), [la revue FFI L7](../../../memory/2026-10-07/rust-quality-l7-ffi.md) et [les portes de qualité L8](../../../memory/2026-10-07/rust-quality-l8-quality-gates.md).
 - **L3b à L3e terminés le 7 octobre 2026.** Les méthodes d’interface sont réparties dans 19 sous-modules, les états ont des propriétaires de domaine et les opérations projet/import et plan/run sont dans deux modules de coordination dédiés.
 - **L9a à L9f terminés le 7 octobre 2026.** Les hooks URL/session, réconciliation CapCut, catalogue média, cycle Desktop, proxys API et protocole WebView2 sont séparés et vérifiés selon les critères de leurs rapports. L’apparence réelle et les services externes ne sont pas attestés.

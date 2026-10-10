@@ -43,6 +43,20 @@ pub struct FavoritesManager {
 }
 
 impl FavoritesManager {
+    #[cfg(test)]
+    pub(super) fn for_ui_test() -> Self {
+        Self {
+            favorites: default_favorites(),
+            loaded: true,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn manager_is_open(&self) -> bool {
+        self.manager_open
+    }
+
     #[cfg(feature = "gui-diagnostics")]
     pub fn prepare_diagnostic_manager_open(&mut self) {
         self.manager_open = true;

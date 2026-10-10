@@ -1,5 +1,15 @@
 # Maquettes de Track Content Desktop
 
+Correction ciblée du 10 octobre: [titre d’accueil adaptatif](resize-fix-2026-10-10/README.md), maquette créée et revue avant le correctif du chevauchement avec le bouton. Le [rapport de validation](../../memory/2026-10-10/desktop-cef-white-render.md) lie les captures natives avant/après.
+
+## Navigateur unique — 9 octobre 2026
+
+La [maquette du navigateur intégré](sites-browser-2026-10-09/README.md) répond aux captures rejetant le cadre Chrome, la marge grise et les problèmes de frappe/collage. Elle conserve les commandes natives; le document du site occupe tout le panneau. La comparaison code/captures et la revue de l’image sont consignées. La nouvelle vue CEF reste à observer en fenêtre; cette maquette ne prouve pas une connexion Google.
+
+## Dock Navigateur — commandes médias près de « Aller » — 10 octobre 2026
+
+La [maquette, l’audit et la preuve native après implémentation](sites-browser-controls-2026-10-10/README.md) retirent « Connexion Google » du dock Navigateur et déplacent « Sélectionner les médias » et « Importer (N) » sur la ligne d’adresse, à côté de « Aller ». Le test natif confirme le rendu du dock et 240 mouvements continus de redimensionnement sans viewport blanc.
+
 ## Refonte complète — 8 octobre 2026
 
 La demande couvre toutes les interfaces natives de Track Content Desktop. Le shell natif « Outils web », sa WebView2 et ses docks restent inclus; les pages métier React `/tools` sont explicitement laissées de côté à la demande de l’utilisateur. La galerie de base v5 comprend 37 vues : destinations, ressources Stickman, 18 modules, navigation et docks. Les variantes auditées v5.1 à v5.20 ajoutent des états de modules, le registre des projets et le journal unifié des opérations/résultats. La v5.18 Scripts agents est maintenant implémentée en catalogue trois zones et parcours séparé de précontrôle/confirmation/résultats. La tranche v5.21 reprend Nouvelle production en catalogue de recettes, préparation gardée, graphe de dépendances et revue humaine; v5.22 refond Paramètres, v5.23 l’Accueil, v5.24 le journal Opérations, et v5.25 les états initiaux de Compilation rapide. La v5.26 redessine Vectorize en atelier de ressources, aperçu et inspecteur après comparaison des captures fraîches. Les écrans qui exigent un projet ne doivent pas être débloqués en modifiant les données de production. À la demande du 8 octobre, les destinations primaires sont déplacées dans le rail; le catalogue des modules s’ouvre depuis l’entrée `Modules`.

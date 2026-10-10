@@ -1,0 +1,27 @@
+{
+  "batchId": "20261009102827946-6d993336",
+  "projectFolderId": "00000009",
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "profile": "natural",
+  "voices": [
+    "female"
+  ],
+  "results": [
+    {
+      "artifactId": "voice-audition-1c778b2a-96b6-41e9-b48d-e32280ac97a9",
+      "sample": "Ouverture du script",
+      "voice": "Voix féminine · Vivienne",
+      "profile": "natural",
+      "durationSeconds": 8.78,
+      "audioUrl": "/production/00000009-voice-auditions/20261009102827946-6d993336/opening-female-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-30628933-809d-401e-933f-40dfd6ad09e6",
+      "sample": "Passage avec les nombres",
+      "voice": "Voix féminine · Vivienne",
+      "profile": "natural",
+      "durationSeconds": 13.68,
+      "audioUrl": "/production/00000009-voice-auditions/20261009102827946-6d993336/numbers-female-natural.mp3"
+    }
+  ]
+}

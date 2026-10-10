@@ -8,7 +8,7 @@ Sur ce poste de développement, le raccourci Windows « Track Content Desktop »
 
 Le profil commun est `%USERPROFILE%\.track-content\TrackContent\Desktop`; la CLI retourne son chemin dans `synchronization.data_dir`. L’ancien AppData peut être redirigé par Codex AppX. Les listes lisent directement `project/`, y compris quand `synchronization.verified=false`; aucun lien CapCut ne doit alors être traité comme vérifié. Les services locaux sont démarrés/attachés automatiquement. Les changements d’archive ou de liaison gardent leurs parcours dédiés, et l’import métier natif reste explicite.
 
-La CLI native locale expose les commandes du catalogue et les opérations Desktop. Les agents connectent aussi directement aux WebView2 Sites et Outils web : CDP est toujours activé et `browser cdp` renvoie le point de connexion de chaque vue active. Le protocole donne aux agents le contrôle direct de toute page HTTP/HTTPS ouverte, sans allowlist ni approbation CDP distincte. La CLI native elle-même ne reçoit pas de commande shell libre.
+La CLI native locale expose les commandes du catalogue et les opérations Desktop. Les Outils web locaux utilisent WebView2 avec CDP; Sites utilise un composant intégré CEF Chrome style. `browser cdp` ne renvoie l’endpoint Sites qu’en mode médias, après connexion manuelle. Le protocole donne alors aux agents le contrôle de la page active sans allowlist ni approbation distincte. La CLI native elle-même ne reçoit pas de commande shell libre.
 
 ## Démarrage avec peu de contexte
 

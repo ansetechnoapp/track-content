@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "localProjectId": "00000009",
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "draftId": "94D1C057-99FA-46FE-BF50-E5D052FBC705",
+  "title": "Une minute pour commencer",
+  "format": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "durationSeconds": 60,
+  "trackName": "Track Content · Une minute pour commencer",
+  "clips": [
+    {
+      "scene": 1,
+      "file": "production/canvas-webcodecs/renders/2d69cffb-82ab-4884-a090-a61b1998784e-final.mp4",
+      "durationSeconds": 60,
+      "sourceDurationSeconds": 60,
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "hasAudio": true
+    }
+  ]
+}

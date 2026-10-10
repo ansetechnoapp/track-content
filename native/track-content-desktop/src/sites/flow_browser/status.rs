@@ -1,0 +1,96 @@
+//! Discovery verifies process/window ownership, separately from live UI and login.
+use super::{
+    cdp, embed, profile, read_record,
+    windows::{self, BrowserProcess},
+};
+use serde_json::{Value, json};
+
+pub(super) fn status() -> Value {
+    let result = (|| {
+        let profile = profile()?;
+        let executable = embed::executable()?;
+        let mut value = json!({"id":"chrome_sites","engine":"CEF Chrome style",
+            "user_data_dir":profile,"google_sign_in_verified":false,
+            "browser_extensions":"chrome_runtime_support_unverified",
+            "embedding":{"mode":"cef_set_as_child","verified":false,"input_live_verified":false},
+            "endpoint":Value::Null,"websocket_endpoint":Value::Null});
+        let Some(record) = read_record(&profile.join("session.json"))? else {
+            value["connection_status"] = json!("browser_not_started");
+            return Ok(value);
+        };
+        let process = BrowserProcess::open(record.process_id, &executable)?;
+        if record.executable != executable
+            || process
+                .as_ref()
+                .is_none_or(|p| p.created_at != record.process_created_at)
+        {
+            value["connection_status"] = json!("browser_not_running");
+            return Ok(value);
+        }
+        if let Some(window) = record.window {
+            let parent = record.parent_window as _;
+            let child = window as _;
+            value["embedding"]["verified"] =
+                json!(embed::embedded(child, parent, record.process_id));
+            match windows::child_placement(parent, child) {
+                Ok(actual) => {
+                    value["embedding"]["actual_bounds_parent_px"] = json!({
+                        "x": actual.x,
+                        "y": actual.y,
+                        "width": actual.width,
+                        "height": actual.height
+                    });
+                    value["embedding"]["parent_client_size_px"] = json!({
+                        "width": actual.parent_width,
+                        "height": actual.parent_height
+                    });
+                    value["embedding"]["visible"] = json!(actual.visible);
+                    if let Some(requested) = record.requested_bounds {
+                        let scale = actual.dpi as f64 / 96.0;
+                        let expected =
+                            [requested.x, requested.y, requested.width, requested.height]
+                                .map(|value| (value as f64 * scale).round() as i32);
+                        value["embedding"]["requested_bounds_dip"] = json!({
+                            "x": requested.x,
+                            "y": requested.y,
+                            "width": requested.width,
+                            "height": requested.height
+                        });
+                        value["embedding"]["placement_verified"] = json!(
+                            (actual.x - expected[0]).abs() <= 2
+                                && (actual.y - expected[1]).abs() <= 2
+                                && (actual.width - expected[2]).abs() <= 2
+                                && (actual.height - expected[3]).abs() <= 2
+                        );
+                    } else {
+                        value["embedding"]["placement_verified"] = Value::Null;
+                    }
+                }
+                Err(message) => value["embedding"]["placement_error"] = json!(message),
+            }
+        }
+        if !record.controlled {
+            value["cdp_access"] = json!("disabled_during_manual_sign_in");
+            value["connection_status"] = json!("manual_browser");
+            return Ok(value);
+        }
+        value["cdp_access"] = json!("enabled_in_media_mode");
+        match cdp::endpoint(&profile) {
+            Ok(endpoint) => {
+                let url = url::Url::parse(&endpoint).map_err(|e| e.to_string())?;
+                value["endpoint"] = json!(format!(
+                    "http://127.0.0.1:{}",
+                    url.port().ok_or("Port Chromium absent.")?
+                ));
+                value["websocket_endpoint"] = json!(endpoint);
+                value["connection_status"] = json!("recorded_endpoint_process_verified");
+            }
+            Err(e) => {
+                value["connection_status"] = json!("endpoint_unavailable");
+                value["message"] = json!(e);
+            }
+        }
+        Ok::<_, String>(value)
+    })();
+    result.unwrap_or_else(|error| json!({"id":"chrome_sites","engine":"CEF Chrome style","connection_status":"unavailable","endpoint":Value::Null,"message":error}))
+}

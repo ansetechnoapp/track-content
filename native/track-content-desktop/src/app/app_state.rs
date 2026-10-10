@@ -1459,4 +1459,31 @@ impl TrackContentApp {
         }
         Ok(app)
     }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn prepare_browser_dock_diagnostic(&mut self, url: &str) {
+        self.shell.layout_preferences.context_width = 800.0;
+        self.shell.layout_preferences.terminal_visible = false;
+        self.shell.layout_preferences.context_visible = false;
+        self.shell.layout_preferences.right_panel_visible = true;
+        self.shell.right_panel_tab = RightPanelTab::Browser;
+        self.shell.right_panel_browser_open = true;
+        self.workspaces
+            .sites_workspace
+            .prepare_diagnostic_browser(url);
+    }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn browser_dock_diagnostic_state(&self, ctx: &egui::Context) -> Result<Value, String> {
+        let rect =
+            egui::containers::panel::PanelState::load(ctx, egui::Id::new("workbench-right-panel"))
+                .map(|state| state.rect);
+        Ok(serde_json::json!({
+            "panel":rect.map(|rect| serde_json::json!({"x":rect.min.x,"y":rect.min.y,"width":rect.width(),"height":rect.height()})),
+            "saved_width":self.shell.layout_preferences.context_width,
+            "browser":self.workspaces.sites_workspace.diagnostic_browser_placement()?,
+            "pointer":ctx.input(|input| serde_json::json!({"down":input.pointer.primary_down(),"pos":input.pointer.interact_pos().map(|pos|[pos.x,pos.y])})),
+            "resize":ctx.read_response(egui::Id::new("workbench-right-panel").with("__resize")).map(|response|serde_json::json!({"hovered":response.hovered(),"dragged":response.dragged(),"rect":[response.rect.min.x,response.rect.min.y,response.rect.max.x,response.rect.max.y]})),
+        }))
+    }
 }

@@ -1,5 +1,13 @@
 //! Opt-in native framebuffer diagnostics, unavailable in ordinary builds.
-//! No UI interactions or approval records are synthesized.
+//! Snapshot mode neutralizes input; the separate dock check posts mouse messages.
+//! No approval records are synthesized.
+
+#[cfg(windows)]
+#[path = "gui_diagnostics/dock_pixels.rs"]
+mod dock_pixels;
+#[cfg(windows)]
+#[path = "gui_diagnostics/dock_resize.rs"]
+pub mod dock_resize;
 
 use crate::app::TrackContentApp;
 use eframe::egui;

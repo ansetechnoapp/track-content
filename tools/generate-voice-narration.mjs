@@ -9,7 +9,7 @@ import { countTtsWords } from "./tts-text-audit.mjs";
 import { loadToolsProjectArtifacts, resolveReviewGroup } from "./voice-review-client.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const SPEECH_SERVER = "http://127.0.0.1:8789";
+const SPEECH_SERVER = String(process.env.TRACK_TTS_SERVER_URL || "http://127.0.0.1:8789").replace(/\/+$/u, "");
 const MAX_NARRATION_CHARACTERS = 20_000;
 const PROFILES = Object.freeze({
   natural: { rate: 2, pitch: 0, volume: 0, bass: 0, presence: 0, brilliance: 0 },
@@ -156,8 +156,12 @@ export function validateGeneratedResult(generated, expected, voice) {
     || JSON.stringify(generated.settings) !== JSON.stringify(expected.settings)) {
     throw new Error("Le reçu du moteur ne correspond pas à la voix, à la langue, au profil ou aux réglages approuvés.");
   }
-  for (const key of ["characterCount", "wordCount", "paragraphCount", "textHash"]) {
+  for (const key of ["characterCount", "paragraphCount", "textHash"]) {
     if (generated.textAudit?.[key] !== expectedAudit[key]) throw new Error(`L’audit du texte Edge TTS diffère (${key}); aucun résultat ne sera publié.`);
+  }
+  const serviceWordCount = generated.textAudit?.wordCount;
+  if (!Number.isSafeInteger(serviceWordCount) || serviceWordCount < 0) {
+    throw new Error("L’audit Edge TTS ne contient pas un compteur de mots valide.");
   }
   if (!generated.jobId || !/^tts-[a-f0-9-]+$/i.test(generated.jobId)
     || !Array.isArray(generated.wordCues) || generated.wordCues.length < 1 || generated.wordCues.length > expectedAudit.wordCount
@@ -186,6 +190,10 @@ export function validateGeneratedResult(generated, expected, voice) {
   }
   return {
     textAudit: expectedAudit,
+    serviceWordCount,
+    textAuditWarning: serviceWordCount === expectedAudit.wordCount
+      ? ""
+      : `Le compteur de mots du service Edge TTS (${serviceWordCount}) diffère de l’audit canonique (${expectedAudit.wordCount}); l’empreinte, le nombre de caractères et les paragraphes correspondent exactement au texte source.`,
     wordTimingStatus: generated.wordCues.length === expectedAudit.wordCount ? "complete" : "partial",
   };
 }
@@ -243,6 +251,9 @@ async function main() {
   const startedAt = new Date().toISOString();
   const generated = await requestNarration({ text, voiceKey: approval.voiceKey, language: approval.language, settings: approval.settings, owner: runnerOwner });
   const generatedAudit = validateGeneratedResult(generated, { ...approval, text }, voice);
+  const wordTimingWarning = generatedAudit.wordTimingStatus === "partial"
+    ? `${generated.wordCues.length} repères mot par mot pour ${generatedAudit.textAudit.wordCount} mots selon l’audit canonique. ${generatedAudit.textAuditWarning ? `${generatedAudit.textAuditWarning} ` : ""}Ne pas utiliser le SRT provisoire dans le montage.`
+    : "";
   const [audioBytes, subtitleBytes] = await Promise.all([
     downloadBytes(new URL(generated.audioUrl, SPEECH_SERVER), "MP3 Edge TTS", runnerOwner),
     downloadBytes(new URL(generated.subtitleUrl, SPEECH_SERVER), "SRT Edge TTS", runnerOwner),
@@ -286,13 +297,15 @@ async function main() {
         decision_artifact_id: approval.decisionArtifactId,
         artifact_ids: approval.auditionArtifactIds,
       },
-      text_audit: generated.textAudit,
+      text_audit: generatedAudit.textAudit,
+      ...(generatedAudit.textAuditWarning ? {
+        service_text_audit_warning: generatedAudit.textAuditWarning,
+        service_word_count: generatedAudit.serviceWordCount,
+      } : {}),
       audio_audit: audioAudit,
       word_timing_audit: generated.wordTimingAudit,
       word_timing_status: generatedAudit.wordTimingStatus,
-      ...(generatedAudit.wordTimingStatus === "partial"
-        ? { word_timing_warning: `${generated.wordCues.length} repères mot par mot pour ${generated.textAudit.wordCount} mots. Ne pas utiliser ce SRT provisoire dans le montage.` }
-        : {}),
+      ...(wordTimingWarning ? { word_timing_warning: wordTimingWarning } : {}),
       word_cues: generated.wordCues,
       files: { audio: audioName, subtitles: subtitleName },
       started_at: startedAt,
@@ -321,12 +334,14 @@ async function main() {
         downloadName: audioName,
         subtitleDownloadName: subtitleName,
         audioAudit,
-        textAudit: generated.textAudit,
+        textAudit: generatedAudit.textAudit,
         wordTimingAudit: generated.wordTimingAudit,
         wordTimingStatus: generatedAudit.wordTimingStatus,
-        ...(generatedAudit.wordTimingStatus === "partial"
-          ? { wordTimingWarning: `${generated.wordCues.length} repères mot par mot pour ${generated.textAudit.wordCount} mots. Ce SRT provisoire n’est pas prêt pour le montage.` }
-          : {}),
+        ...(generatedAudit.textAuditWarning ? {
+          textAuditWarning: generatedAudit.textAuditWarning,
+          serviceWordCount: generatedAudit.serviceWordCount,
+        } : {}),
+        ...(wordTimingWarning ? { wordTimingWarning } : {}),
       },
       metadata: {
         action: "voice-narration",
@@ -345,9 +360,7 @@ async function main() {
         textHash: expected.textHash,
         sourceBatchId: auditionBatchId,
         wordTimingStatus: generatedAudit.wordTimingStatus,
-        ...(generatedAudit.wordTimingStatus === "partial"
-          ? { wordTimingWarning: `${generated.wordCues.length} repères mot par mot pour ${generated.textAudit.wordCount} mots. Ce SRT provisoire n’est pas prêt pour le montage.` }
-          : {}),
+        ...(wordTimingWarning ? { wordTimingWarning } : {}),
       },
     });
     console.log(JSON.stringify({
@@ -359,7 +372,7 @@ async function main() {
       profile: approval.profile,
       engine: "edge-tts",
       duration_seconds: audioAudit.durationSeconds,
-      word_count: generated.textAudit.wordCount,
+      word_count: generatedAudit.textAudit.wordCount,
       word_timing_status: generatedAudit.wordTimingStatus,
       artifact_id: artifact.artifact?.artifactId || `voice-narration-${requestId}`,
       review_group_id: requestId,

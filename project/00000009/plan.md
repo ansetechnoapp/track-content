@@ -2,16 +2,17 @@
 
 ## Classification et profil de production
 
-- **Statut :** proposition initiale, fondée sur le brief de `users.md`.
+- **Statut :** master v2 rendu et contrôlé après le retour de l’utilisateur sur la v1. Le canal reste à confirmer et le format 9:16 reste provisoire.
 - **Type éditorial principal :** vidéo de motivation racontée autour d’un premier petit pas. « Récit fictif / conceptuel » est une piste de classification de travail; le type Studio reste « À préciser » tant qu’une valeur prise en charge n’est pas confirmée.
 - **Approche de production :** création originale, sans vidéo de référence ni média déjà fourni.
 - **Forme narrative :** narration en voix off, explicitement demandée; pas de présentateur prévu à ce stade.
-- **Approche visuelle et montage :** médias libres de droits recherchés après le texte et l’audio, combinés à du motion design. Chaque plan et chaque maintien doit garder un porteur d’attention en mouvement; aucun cadre entièrement statique.
-- **Profil retenu :** récit court guidé par la voix, avec des médias d’illustration et une métaphore visuelle qui évolue. CapCut reste l’éditeur final; aucun générateur d’image ou de vidéo n’est choisi.
+- **Approche visuelle v1 :** graphisme animé original Canvas, avec beaucoup de texte et sans médias réels; l’utilisateur juge cette approche insuffisamment illustrative. Le retour est consigné dans [users.md](./users.md).
+- **Approche visuelle v2 réalisée :** chaque passage est porté par une scène dessinée (personne, pièce, carnet, geste d’écriture, respiration, calendrier, seuil), le texte restant secondaire. Le mouvement continue tout au long du film. Aucun média stock n’a été récupéré; les illustrations dessinées ne sont pas qualifiées de médias réels.
+- **Profil retenu :** récit court guidé par la voix, avec des scènes illustrées et des gestes concrets. Le master v1 Canvas 2D + WebCodecs reste historique; ne pas l’utiliser comme livrable v2.
 - **Faits qui justifient ces choix :** durée demandée de 60 secondes, liberté de sujet et ordre imposé texte → audio → recherche de visuels dans `users.md`; priorité donnée au motion design continu.
-- **Ressources présentes :** brief utilisateur; projet CapCut vide créé et lié.
-- **Ressources manquantes :** narration, audio, images et vidéos, références visuelles, storyboard et choix du format de diffusion.
-- **Décisions qui bloquent la mise en page :** ratio d’image et destination de publication absents du brief. Les noter avant le storyboard détaillé et la recherche d’assets à cadrer.
+- **Ressources présentes :** brief utilisateur; texte v2 raccourci approuvé; audio Vivienne v2 approuvé (59,64 s); illustrations Canvas v2; composition et storyboard v2; master MP4 v2 vérifié; master v1 conservé historiquement.
+- **Ressources manquantes :** médias de stock (précontrôle Sites bloqué); choix du canal/destination et confirmation du format.
+- **Décisions de mise en page :** destination de publication absente du brief. Le master et le brouillon CapCut sont en vertical 9:16, 1080 × 1920, 30 i/s; ce format est un choix provisoire de production et le canal n’est pas confirmé.
 
 ## Concept de travail — proposition
 
@@ -19,19 +20,46 @@ Une personne attend de se sentir prête devant une tâche trop grande. L’image
 
 La métaphore peut partir d’un point ou d’un trait isolé qui devient un chemin rythmé. Palette, typographie, scènes et mouvements précis restent à concevoir après le script et le choix du format. Dans chaque plan, un seul élément domine l’attention à la fois; les autres couches restent discrètes et vivantes.
 
+## Texte et voix — version v1 approuvée
+
+- Script complet : [narration-v1.txt](./production/narration-v1.txt).
+- Longueur : environ 136 mots, calibrés pour une minute avec des pauses brèves.
+- Statut : texte approuvé explicitement par l’utilisateur; audio complet approuvé et enregistré dans le registre vocal.
+- Audio : voix française Vivienne, 42,89 s; artefact `2e358b50-8e04-42aa-8a69-9c8f3063f74f`.
+- Les repères automatiques couvrent 134 des 136 mots canoniques. Ils ont servi au placement des éléments graphiques; aucun SRT ni sous-titre n’a été fabriqué à partir de ce minutage partiel.
+- Fin : l’audio approuvé reste intact; une conclusion visuelle animée prolonge le master jusqu’à 60 s, conformément au choix de l’utilisateur. Pas de musique ajoutée.
+
+## Révision v2 — texte approuvé et rendu synchronisé
+
+- Le constat utilisateur est confirmé : le flux MP4 v1 dure 60 s, mais la voix parlée ne dure que 42,89 s; la fin muette n’est pas une narration synchronisée sur une minute.
+- Le texte v2 de 191 mots avait été approuvé, mais la prise Vivienne durait 61,92 s; elle est écartée. La version raccourcie retire « Une ligne suffit. Un pas aussi. » et compte 185 mots : [texte approuvé](./production/revision-v2/narration-v2-shortened-proposed.txt).
+- L’audio complet Vivienne `f02c0065-d0b5-4509-9773-3eb316ad0f4f` a été approuvé dans la revue vocale. Il dure 59,64 s; le dernier repère vocal se termine à 59,376 s. Le service n’a fourni que 183 repères sur 185 mots : le SRT partiel ne sera pas utilisé comme sous-titres. Les cinq scènes sont calées sur les fins audibles des paragraphes.
+- Le MP3 approuvé et son rapport sont conservés sous `production/revision-v2/`; le manifeste v2 pointe vers ce MP3. Le master final dure 60,000 s, avec seulement 0,36 s de queue après le MP3 source.
+- Le storyboard illustré est réalisé : [storyboard v2](./production/revision-v2/storyboard-v2-proposed.md). Personnes, pièce, carnet, respiration, calendrier et marche portent les passages; le texte reste en appui.
+- Master v2 : [MP4 final](./production/canvas-webcodecs/renders/8c267d0b-b3f5-4544-bfaa-f8d671604354-final.mp4). Il dure 60,000 s (1 800 images, 30 i/s); la piste AAC dure 60,000 s et le MP3 source approuvé 59,640 s. SHA-256 MP4 : `e6132c02e44e06226e8d50c4f5d35800835a853e153a30af87bcee84f6c2a919`.
+- La [planche finale](./production/revision-v2-final-contact-sheet.jpg) a été examinée. FFprobe et le décodage complet FFmpeg confirment l’intégrité technique; les détails figurent dans [quality-review.md](./production/quality-review.md).
+- Le précontrôle officiel des médias stock est bloqué (clé Pexels/Pixabay absente; `projects list` confirme la bibliothèque Desktop non vérifiée, car `runtime/node.exe` manque). Toute acquisition réelle attend la résolution de cette dépendance; les visuels dessinés ne seront pas présentés comme des photos ou vidéos.
+
 ## Étapes
 
-- [ ] 1. Écrire d’abord la narration originale, puis la minuter pour une durée totale de 60 secondes.
-- [ ] 2. Préparer une audition vocale Edge TTS et attendre le choix utilisateur dans « À écouter et valider »; ne générer la narration complète qu’après la décision approuvée.
-- [ ] 3. Après le texte et l’audio, rechercher des images et, si elles servent le récit, des vidéos d’illustration réutilisables gratuitement. Consigner pour chaque média sa source, son auteur, ses conditions d’utilisation et l’attribution demandée.
-- [ ] 4. Fixer le format, découper la narration en scènes et concevoir les mouvements, raccords et porteurs d’attention.
-- [ ] 5. Préparer les médias, les intégrer dans CapCut et construire le motion design sans plan immobile.
-- [ ] 6. Relire l’image en grand, les maintiens, puis le montage muet et sonorisé; corriger et documenter les écarts.
-- [ ] 7. Vérifier le résultat final et confirmer l’export dans CapCut ainsi que sa destination.
+- [x] 1. Écrire la narration originale v1 avant toute recherche visuelle; texte transmis pour confirmation.
+- [x] 2. Générer la voix complète après l’approbation du texte; audio approuvé par l’utilisateur.
+- [x] 3. Après le texte et l’audio, retenir des visuels graphiques originaux faute de connecteur média disponible; aucun média externe à attribuer.
+- [x] 4. Découper la narration en scènes et concevoir mouvements, raccords et porteurs d’attention; canevas 9:16 provisoire.
+- [x] 5. Construire et rendre le motion design v1, puis importer ce master historique dans une nouvelle piste du brouillon CapCut lié.
+- [x] 6. Contrôler la durée de conteneur de la v1; ce contrôle était insuffisant, car la durée parlée n’a pas été comparée à la durée vidéo. Le retour utilisateur a révélé le défaut; voir [quality-review.md](./production/quality-review.md).
+- [x] 7. Faire approuver le texte v2 de 191 mots et mesurer la narration : le MP3 fait 61,92 s et la parole va jusqu’à 61,619 s; cette prise est trop longue pour la cible.
+- [x] 8. Faire approuver le texte raccourci, générer l’audio complet Vivienne, vérifier sa durée et obtenir l’approbation de l’utilisateur.
+- [x] 9. Créer des illustrations originales pour chaque passage après le précontrôle Sites bloqué; elles ne sont pas présentées comme des médias réels.
+- [x] 10. Rendre le MP4 v2 et contrôler ses dimensions, codecs, cadence, durées, SHA-256, décodage intégral et échantillons visuels. Le master Canvas/WebCodecs est le fichier vidéo livré; l’export natif CapCut reste indisponible.
 
 ## Progression et décisions ouvertes
 
 - Initialisation du dossier, de la liaison Studio/CapCut et de la projection Desktop : terminée et auditée le 9 octobre 2026.
-- Aucun script, audio, média, storyboard ou rendu n’a encore été produit.
-- Format et destination : à préciser avant la conception détaillée des visuels.
+- Texte v1 et audio source approuvés; master MP4 v1 de 60 s et clip CapCut conservés historiquement. Le retour utilisateur a depuis rejeté ce résultat comme livrable : la parole est de 42,89 s et les visuels sont trop textuels.
+- Révision v2 rendue et contrôlée; le texte raccourci de 185 mots et l’audio Vivienne de 59,64 s ont été approuvés. La narration se termine à 59,376 s; les scènes sont recalées sur les cinq fins de paragraphe.
+- Le moteur générique Canvas 2D + WebCodecs a produit et décodé la composition propre au projet. Les caractéristiques, empreinte, revue visuelle, état CapCut et limites de validation sont dans [quality-review.md](./production/quality-review.md).
+- Le SRT est absent volontairement puisque les repères disponibles ne couvrent pas tous les mots; aucune musique ni média tiers n’a été ajouté.
+- Format provisoire : vertical 9:16; destination/canal non confirmé. Le master MP4 local est livré comme sortie Canvas/WebCodecs, pas comme export natif CapCut.
+- Audit du registre après la production : écart entre le nom du dossier CapCut retourné et le titre attendu, ainsi qu’entre l’inventaire CapCut et le statut SQLite Desktop; résolution d’identité à traiter séparément, sans modification automatique.
 - Lire les retours dans [users.md](./users.md) avant chaque nouvelle passe.

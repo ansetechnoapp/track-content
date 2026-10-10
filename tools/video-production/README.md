@@ -2,6 +2,18 @@
 
 > **Moteur officiel pour les nouvelles compositions** : Canvas 2D + WebCodecs H.264 dans Chrome Headless Shell, sans Playwright. Lire la [décision et le rôle de chaque couche](../../memory/2026-10-09/canvas-webcodecs-engine-decision.md). Les procédures HyperFrames ci-dessous décrivent encore des intégrations historiques en cours de migration; ne pas créer de nouvelle composition sur ce chemin ni conclure que le runner natif a déjà basculé.
 
+## Rendu Canvas/WebCodecs piloté par manifeste
+
+Le script partagé `video.canvas-webcodecs-manifest-render` rend la composition JavaScript propre au projet dans Canvas 2D, encode les images avec WebCodecs H.264, ajoute la narration AAC et vérifie le MP4 complet. Le manifeste se trouve sous `project/<id>/production/`, et tous ses chemins d’entrée restent confinés au dossier canonique du projet. Il décrit `format: "track-content-canvas-webcodecs-manifest"`, `schemaVersion: 1`, `projectId`, `composition` (`.js` ou `.mjs` autonome), `audio`, `output` (`width`, `height`, `fps`, `durationSeconds`) et `assets` (jusqu’à huit images PNG/JPEG/WebP ou vidéos MP4/WebM, avec `id`, `type`, `path`, `sourceUrl`, `author` et `license`). La composition exporte `renderFrame(ctx, frameIndex, timeSeconds, assets, config)`; un asset image expose `image`, un asset vidéo expose `element`, `durationSeconds` et `await seek(timeSeconds)`. FFmpeg sert uniquement au mux et aux contrôles. L’aperçu garde le ratio et utilise la moitié de la résolution finale.
+
+Après avoir vérifié le manifeste et obtenu les validations éditoriales nécessaires, lancer uniquement par le gestionnaire protégé :
+
+```powershell
+pnpm run video:canvas-render -- approve-run video.canvas-webcodecs-manifest-render --project-id projet-<id> --approval-text "Autorisation explicite de rendre la composition Canvas/WebCodecs du projet." --input projectId=projet-<id> --input manifestPath=project/00000009/production/canvas-webcodecs/manifest.json --input quality=preview
+```
+
+Remplacer `preview` par `final` pour la définition de sortie complète. Le script exige le bail partagé `heavy-render`, les binaires locaux Chrome Headless Shell/FFmpeg/FFprobe, une narration audio présente et l’identité `projectId`/`draftId` vérifiée dans `Info.md`. Il écrit des fichiers au nom unique dans les artefacts Desktop et sous `production/canvas-webcodecs/renders/`.
+
 ## Création et correction d’identité des productions
 
 `pnpm run project:dossiers -- preview --title "Titre exact"`, puis `create` avec le même titre et les faits connus, utilisent le gestionnaire canonique journalisé. Le gestionnaire démarre/attache les services et vérifie la projection Desktop avant succès; une interruption se reprend avec le même titre. Les commandes natives équivalentes sont `projects preview-create "Titre exact"` et `projects create "Titre exact" --confirm`.
