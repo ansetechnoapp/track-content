@@ -1,0 +1,116 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { access, mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const desktopRoot = fileURLToPath(new URL('../', import.meta.url));
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function findExecutable(explicit) {
+  let update;
+  if (!explicit && !process.env.TRACK_CONTENT_DESKTOP_EXE) {
+    try {
+      const record = JSON.parse(await readFile(path.join(desktopRoot, 'target/agent-updates/latest.json'), 'utf8'));
+      const relative = path.relative(path.join(desktopRoot, 'target/agent-updates'), record.executable);
+      if (record.schema_version !== 1 || !relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) || path.basename(record.executable) !== 'track-content-desktop.exe') throw new Error('Pointeur de mise à jour Desktop invalide.');
+      update = record.executable;
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  const candidates = explicit ? [explicit] : [process.env.TRACK_CONTENT_DESKTOP_EXE,
+    update,
+    path.join(desktopRoot, 'target/debug/track-content-desktop.exe'), path.join(desktopRoot, 'track-content-desktop.exe'),
+    path.join(desktopRoot, '../../track-content-desktop.exe'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs/TrackContentDesktop/track-content-desktop.exe')].filter(Boolean);
+  for (const candidate of candidates) {
+    if (!path.isAbsolute(candidate)) throw new Error('Le chemin du binaire Desktop doit être absolu.');
+    try { await access(candidate); return candidate; } catch { /* Try the next known layout. */ }
+  }
+  throw new Error('Binaire Desktop absent; compiler dans le dépôt ou fournir --executable <chemin absolu>.');
+}
+
+export async function native(executable, args, { timeoutMs = 40_000, env = process.env } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, ['--compact', ...args], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const output = [], errors = []; let bytes = 0, errorBytes = 0, failure;
+    const stop = (error) => { failure ||= error; child.kill(); };
+    const timer = setTimeout(() => stop(new Error('La commande CLI a dépassé son délai.')), timeoutMs);
+    child.stdout.on('data', (chunk) => { bytes += chunk.length; if (bytes > 4 * 1024 * 1024) stop(new Error('Sortie CLI supérieure à 4 Mio.')); else output.push(chunk); });
+    child.stderr.on('data', (chunk) => { errorBytes += chunk.length; if (errorBytes > 512 * 1024) stop(new Error('Diagnostic CLI supérieur à 512 Kio.')); else errors.push(chunk); });
+    child.on('error', (error) => { clearTimeout(timer); reject(error); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (failure) return reject(failure);
+      const stdout = Buffer.concat(output).toString('utf8'), stderr = Buffer.concat(errors).toString('utf8');
+      if (code !== 0) {
+        let detail = stderr.trim(); try { detail = JSON.parse(detail).error?.message || detail; } catch { /* Keep the original diagnostic. */ }
+        return reject(new Error(detail || `CLI interrompue (${code}).`));
+      }
+      try { resolve(JSON.parse(stdout)); } catch (error) { reject(new Error(`Réponse CLI JSON illisible : ${error.message}`)); }
+    });
+  });
+}
+
+export async function selectSession(executable, requested) {
+  const status = await native(executable, ['desktop', 'status']);
+  if (status.protocol !== 'track-content-desktop-live' || status.schema_version !== 1) throw new Error('Binaire incompatible avec le canal Desktop live.');
+  if (requested) {
+    const session = status.sessions.find((value) => value.session_id === requested);
+    if (!session) throw new Error('Session Desktop absente ou expirée.');
+    if (session.state.live_contract_revision !== 1) throw new Error('Cette fenêtre utilise une version précédente du pont; relancer le binaire courant avant de la piloter.');
+    return session;
+  }
+  if (status.sessions.length !== 1) throw new Error(status.sessions.length ? 'Plusieurs fenêtres sont ouvertes; fournir --session-id.' : 'Aucune fenêtre Desktop accessible. Ouvrir le binaire courant.');
+  if (status.sessions[0].state.live_contract_revision !== 1) throw new Error('Cette fenêtre utilise une version précédente du pont; relancer le binaire courant avant de la piloter.');
+  return status.sessions[0];
+}
+
+export async function readJson(file) {
+  const handle = await open(file, 'r');
+  try {
+    const buffer = Buffer.alloc(128 * 1024 + 1); let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, null);
+      if (!bytesRead) break; offset += bytesRead;
+    }
+    if (offset > 128 * 1024) throw new Error('Demande JSON supérieure à 128 Kio.');
+    return JSON.parse(buffer.subarray(0, offset).toString('utf8').replace(/^\uFEFF/, ''));
+  } finally { await handle.close(); }
+}
+
+export async function submit(executable, input, options = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Une demande JSON objet est requise.');
+  const session = await selectSession(executable, input.session_id || options.sessionId);
+  const request = { schema_version: 1, request_id: randomUUID(), timeout_ms: 15_000, agent_id: options.agentId || 'local-agent', ...input, session_id: session.session_id };
+  const dataRoot = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR || (process.env.USERPROFILE && path.join(process.env.USERPROFILE, '.track-content/TrackContent/Desktop'));
+  if (!dataRoot || !path.isAbsolute(dataRoot)) throw new Error('Profil Desktop local introuvable.');
+  const directory = path.join(dataRoot, 'agent-requests'); await mkdir(directory, { recursive: true });
+  const temporary = path.join(directory, `${randomUUID()}.json`);
+  let receipt, primaryError;
+  try {
+    await writeFile(temporary, JSON.stringify(request), { flag: 'wx', mode: 0o600 });
+    receipt = await native(executable, ['desktop', 'command', temporary]);
+  } catch (error) { primaryError = error; throw error; }
+  finally { await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw new Error(`${primaryError ? `${primaryError.message}; ` : ''}Nettoyage du fichier de commande ${temporary} : ${error.message}`, { cause: primaryError || error }); }); }
+  const deadline = Date.now() + request.timeout_ms + 2_000;
+  while (['queued', 'running'].includes(receipt.status)) {
+    if (!receipt.session_live || Date.now() > deadline) {
+      const error = new Error(`Commande ${request.request_id} sans accusé final; relire desktop result avant toute reprise.`);
+      error.receipt = receipt; throw error;
+    }
+    await delay(200); receipt = await native(executable, ['desktop', 'result', request.request_id]);
+  }
+  if (receipt.status !== 'completed') { const error = new Error(receipt.result?.error || 'Commande refusée.'); error.receipt = receipt; throw error; }
+  return receipt;
+}
+
+export async function watch(executable, options, after = 0, emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)) {
+  if (!Number.isSafeInteger(after) || after < 0) throw new Error('Curseur d’événements invalide.');
+  const session = await selectSession(executable, options.sessionId);
+  for (;;) {
+    const page = await native(executable, ['desktop', 'events', session.session_id, String(after), '30000']);
+    for (const event of page.events) emit({ schema_version: 1, session_id: session.session_id, ...event });
+    after = page.next_event_id;
+    if (!page.session_live || options.once) return { session_id: session.session_id, next_event_id: after, session_live: page.session_live };
+  }
+}

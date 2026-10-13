@@ -108,6 +108,13 @@ impl TrackContentApp {
     }
 
     pub(super) fn activate_project(&mut self, project: &NativeProjectSummary) {
+        if self.workspaces.sites_workspace.media_import_busy() {
+            self.shell.error = Some(
+                "Le projet cible reste figé jusqu’à la fin de l’import et de sa vérification."
+                    .to_owned(),
+            );
+            return;
+        }
         let project_id = project.project_id.clone();
         let draft_id = project.draft_id.clone().unwrap_or_default();
         match Database::open()

@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 
 function canRun(command, args = ["--version"]) {
-  const result = spawnSync(command, args, { stdio: "ignore", windowsHide: true });
+  const result = spawnSync(command, args, { stdio: "ignore", windowsHide: true, timeout: 5000 });
   return !result.error && (result.status === 0 || result.status === 1);
 }
 

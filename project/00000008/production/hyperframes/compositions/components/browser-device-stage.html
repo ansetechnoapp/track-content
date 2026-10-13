@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <!--
   browser-device-stage -- HyperFrames video primitive (product demo / stage)
 
@@ -55,25 +55,20 @@
   LITERAL "browser-device-stage" key. All state is set with explicit
   endpoints (gsap.set + fromTo) so any seek order lands identical frames.
 -->
-<html
-  lang="en"
-  data-composition-id="browser-device-stage"
-  data-composition-duration="5"
-  data-composition-variables='[
-    { "id": "chrome", "type": "enum", "role": "content", "label": "Chrome", "description": "Device frame drawn around the screen slot.", "default": "browser", "options": [{ "value": "browser", "label": "Browser" }, { "value": "window", "label": "Window" }, { "value": "phone", "label": "Phone" }] },
-    { "id": "title", "type": "string", "role": "content", "label": "Title", "description": "Address pill text (browser) or title bar text (window).", "default": "app.example.com" },
-    { "id": "swap_at", "type": "number", "role": "content", "label": "Swap at", "description": "Seconds from mount start to swap to the second screen. 0 disables the swap.", "default": 0, "min": 0, "max": 30, "step": 0.1, "unit": "s" },
-    { "id": "accent", "type": "enum", "role": "style", "label": "Accent", "description": "Token the skeleton accent elements ride.", "default": "green", "options": [{ "value": "green", "label": "Green" }, { "value": "blue", "label": "Blue" }, { "value": "violet", "label": "Violet" }] },
-    { "id": "exit", "type": "enum", "role": "style", "label": "Exit", "description": "Optional departure. None holds the final frame.", "default": "none", "options": [{ "value": "none", "label": "None" }, { "value": "fade", "label": "Fade" }, { "value": "up", "label": "Up" }] }
-  ]'
->
+<html lang="en" data-composition-id="browser-device-stage" data-composition-duration="5" data-composition-variables="[
+    { &quot;id&quot;: &quot;chrome&quot;, &quot;type&quot;: &quot;enum&quot;, &quot;role&quot;: &quot;content&quot;, &quot;label&quot;: &quot;Chrome&quot;, &quot;description&quot;: &quot;Device frame drawn around the screen slot.&quot;, &quot;default&quot;: &quot;browser&quot;, &quot;options&quot;: [{ &quot;value&quot;: &quot;browser&quot;, &quot;label&quot;: &quot;Browser&quot; }, { &quot;value&quot;: &quot;window&quot;, &quot;label&quot;: &quot;Window&quot; }, { &quot;value&quot;: &quot;phone&quot;, &quot;label&quot;: &quot;Phone&quot; }] },
+    { &quot;id&quot;: &quot;title&quot;, &quot;type&quot;: &quot;string&quot;, &quot;role&quot;: &quot;content&quot;, &quot;label&quot;: &quot;Title&quot;, &quot;description&quot;: &quot;Address pill text (browser) or title bar text (window).&quot;, &quot;default&quot;: &quot;app.example.com&quot; },
+    { &quot;id&quot;: &quot;swap_at&quot;, &quot;type&quot;: &quot;number&quot;, &quot;role&quot;: &quot;content&quot;, &quot;label&quot;: &quot;Swap at&quot;, &quot;description&quot;: &quot;Seconds from mount start to swap to the second screen. 0 disables the swap.&quot;, &quot;default&quot;: 0, &quot;min&quot;: 0, &quot;max&quot;: 30, &quot;step&quot;: 0.1, &quot;unit&quot;: &quot;s&quot; },
+    { &quot;id&quot;: &quot;accent&quot;, &quot;type&quot;: &quot;enum&quot;, &quot;role&quot;: &quot;style&quot;, &quot;label&quot;: &quot;Accent&quot;, &quot;description&quot;: &quot;Token the skeleton accent elements ride.&quot;, &quot;default&quot;: &quot;green&quot;, &quot;options&quot;: [{ &quot;value&quot;: &quot;green&quot;, &quot;label&quot;: &quot;Green&quot; }, { &quot;value&quot;: &quot;blue&quot;, &quot;label&quot;: &quot;Blue&quot; }, { &quot;value&quot;: &quot;violet&quot;, &quot;label&quot;: &quot;Violet&quot; }] },
+    { &quot;id&quot;: &quot;exit&quot;, &quot;type&quot;: &quot;enum&quot;, &quot;role&quot;: &quot;style&quot;, &quot;label&quot;: &quot;Exit&quot;, &quot;description&quot;: &quot;Optional departure. None holds the final frame.&quot;, &quot;default&quot;: &quot;none&quot;, &quot;options&quot;: [{ &quot;value&quot;: &quot;none&quot;, &quot;label&quot;: &quot;None&quot; }, { &quot;value&quot;: &quot;fade&quot;, &quot;label&quot;: &quot;Fade&quot; }, { &quot;value&quot;: &quot;up&quot;, &quot;label&quot;: &quot;Up&quot; }] }
+  ]">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="UTF-8">
     <title>Browser Device Stage</title>
   </head>
   <body>
     <template>
-      <div id="root" data-composition-id="browser-device-stage" data-duration="5" data-fps="30">
+      <div data-hf-id="hf-6rq0" id="root" data-composition-id="browser-device-stage" data-duration="5" data-fps="30">
         <style>
           *,
           *::before,
@@ -442,55 +437,49 @@
           }
         </style>
 
-        <div
-          id="browser-device-stage-clip"
-          class="bds-clip clip"
-          data-start="0"
-          data-duration="5"
-          data-track-index="0"
-        >
-          <div class="bds-stage">
-            <div class="bds-device" role="img" aria-label="App screen in device chrome">
-              <div class="bds-bar">
-                <span class="bds-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="bds-pill"></span>
-                <span class="bds-bartitle"></span>
+        <div data-hf-id="hf-8jjm" id="browser-device-stage-clip" class="bds-clip clip" data-start="0" data-duration="5" data-track-index="0">
+          <div data-hf-id="hf-vaa8" class="bds-stage">
+            <div data-hf-id="hf-25xt" class="bds-device" role="img" aria-label="App screen in device chrome">
+              <div data-hf-id="hf-9dz1" class="bds-bar">
+                <span data-hf-id="hf-tzc8" class="bds-dots" aria-hidden="true"><i data-hf-id="hf-wt6k"></i><i data-hf-id="hf-zeb8"></i><i data-hf-id="hf-y7e5"></i></span>
+                <span data-hf-id="hf-ptbu" class="bds-pill"></span>
+                <span data-hf-id="hf-rwkw" class="bds-bartitle"></span>
               </div>
-              <span class="bds-notch" aria-hidden="true"></span>
-              <div class="bds-screen">
-                <div class="bds-screen-a">
-                  <div class="bds-skel" aria-hidden="true">
-                    <div class="bds-skel-top">
-                      <span class="bds-skel-mark"></span>
-                      <span class="bds-skel-line"></span>
-                      <span class="bds-skel-line"></span>
-                      <span class="bds-skel-spring"></span>
-                      <span class="bds-skel-chip"></span>
-                      <span class="bds-skel-avatar"></span>
+              <span data-hf-id="hf-qe8q" class="bds-notch" aria-hidden="true"></span>
+              <div data-hf-id="hf-uhc6" class="bds-screen">
+                <div data-hf-id="hf-76q4" class="bds-screen-a">
+                  <div data-hf-id="hf-ya6u" class="bds-skel" aria-hidden="true">
+                    <div data-hf-id="hf-w8lt" class="bds-skel-top">
+                      <span data-hf-id="hf-r7bw" class="bds-skel-mark"></span>
+                      <span data-hf-id="hf-bzll" class="bds-skel-line"></span>
+                      <span data-hf-id="hf-dxhp" class="bds-skel-line"></span>
+                      <span data-hf-id="hf-sw1k" class="bds-skel-spring"></span>
+                      <span data-hf-id="hf-jrap" class="bds-skel-chip"></span>
+                      <span data-hf-id="hf-hn0w" class="bds-skel-avatar"></span>
                     </div>
-                    <div class="bds-skel-body">
-                      <div class="bds-skel-side">
-                        <span class="bds-skel-line"></span>
-                        <span class="bds-skel-line"></span>
-                        <span class="bds-skel-line"></span>
-                        <span class="bds-skel-line"></span>
-                        <span class="bds-skel-line"></span>
+                    <div data-hf-id="hf-rd5w" class="bds-skel-body">
+                      <div data-hf-id="hf-t461" class="bds-skel-side">
+                        <span data-hf-id="hf-f4es" class="bds-skel-line"></span>
+                        <span data-hf-id="hf-eq3r" class="bds-skel-line"></span>
+                        <span data-hf-id="hf-fx0u" class="bds-skel-line"></span>
+                        <span data-hf-id="hf-fipt" class="bds-skel-line"></span>
+                        <span data-hf-id="hf-gpmw" class="bds-skel-line"></span>
                       </div>
-                      <div class="bds-skel-main">
-                        <span class="bds-skel-heading"></span>
-                        <span class="bds-skel-sub"></span>
-                        <div class="bds-skel-cards">
-                          <div class="bds-skel-card">
-                            <span class="bds-skel-line"></span>
-                            <span class="bds-skel-block"></span>
+                      <div data-hf-id="hf-q6zb" class="bds-skel-main">
+                        <span data-hf-id="hf-lhtf" class="bds-skel-heading"></span>
+                        <span data-hf-id="hf-2g4j" class="bds-skel-sub"></span>
+                        <div data-hf-id="hf-g8o5" class="bds-skel-cards">
+                          <div data-hf-id="hf-g4rm" class="bds-skel-card">
+                            <span data-hf-id="hf-gbbv" class="bds-skel-line"></span>
+                            <span data-hf-id="hf-2r9e" class="bds-skel-block"></span>
                           </div>
-                          <div class="bds-skel-card">
-                            <span class="bds-skel-line"></span>
-                            <span class="bds-skel-block"></span>
+                          <div data-hf-id="hf-kw06" class="bds-skel-card">
+                            <span data-hf-id="hf-hi8y" class="bds-skel-line"></span>
+                            <span data-hf-id="hf-n5d2" class="bds-skel-block"></span>
                           </div>
-                          <div class="bds-skel-card">
-                            <span class="bds-skel-line"></span>
-                            <span class="bds-skel-block"></span>
+                          <div data-hf-id="hf-lab7" class="bds-skel-card">
+                            <span data-hf-id="hf-h3xx" class="bds-skel-line"></span>
+                            <span data-hf-id="hf-njo3" class="bds-skel-block"></span>
                           </div>
                         </div>
                       </div>

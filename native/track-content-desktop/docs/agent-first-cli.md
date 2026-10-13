@@ -1,5 +1,7 @@
 # Contrat d’utilisation agent-first
 
+Le [guide de pilotage live](agent-first/live-control.md) décrit le canal `desktop`, le helper commun aux agents, la conversation dans la fenêtre, les entrées natives et les captures. Les commandes métier ci-dessous restent complémentaires.
+
 ## Création commune et profil partagé — 5 octobre 2026
 
 Sur ce poste de développement, le raccourci Windows « Track Content Desktop » pointe désormais vers `C:\Users\kevin\Allproject\track_content\native\track-content-desktop\target\debug\track-content-desktop.exe`. L’ancien paquet installé du 2 octobre n’a pas ce coordinateur. Utiliser ce binaire source pour les commandes agent tant qu’un nouveau paquet n’a pas été distribué.
@@ -65,6 +67,31 @@ Le contrat de sortie `next-task` est défini dans [`../schemas/agent-next-task.v
 - Les réponses sont bornées, mais la CLI ne calcule ni ne fixe un budget de tokens par fournisseur. Ne publier un chiffre de tokens qu’avec un tokenizer et un modèle déterminés.
 
 Les erreurs ordinaires gardent le code stable `command_failed` et le message détaillé. Les conflits de réservation sont codés `task_claimed` avec `retryable: true`; une réservation invalide est codée `invalid_task_claim`. L’application ne prétend pas classer comme réessayables les autres erreurs tant qu’elle ne peut pas le décider avec certitude.
+
+## Studio de montage et demandes de correction
+
+Le Studio est la troisième section de Desktop, après Atelier natif et Outils web. Il utilise les projets canoniques existants et reste distinct de l’ancienne route web `/studio`. Un agent peut présenter un MP4 H.264/AAC, consulter les commentaires image par image, réserver un lot de corrections, présenter une nouvelle version et proposer un résultat pour chaque remarque. Seul l’utilisateur peut valider ou rouvrir une correction.
+
+Découvrir le contrat avec `agent capabilities editing-studio` ou `tool editing-studio`. Les commandes exigent toujours un `project_id` explicite :
+
+```powershell
+& $TrackContentCli --compact editing-studio renders $ProjectId 0 25
+& $TrackContentCli --compact editing-studio versions $ProjectId $RenderId 0 25
+& $TrackContentCli --compact editing-studio comments $ProjectId $VersionId 0 100
+& $TrackContentCli --compact editing-studio frames $ProjectId $VersionId 0 100
+& $TrackContentCli --compact editing-studio corrections list $ProjectId 0 25
+& $TrackContentCli --compact editing-studio corrections next $ProjectId --claim 'agent-instance-id'
+```
+
+`frames` renvoie les triplets paginés `frame_index`, `pts` et `timestamp_us` issus de l’index FFprobe de la version. Utiliser ces valeurs ensemble pour indiquer une image de vérification; le dépôt les recalcule et refuse les triplets incohérents. Les commandes de lecture vérifient que la version appartient au projet déclaré et que le média est toujours identique à son empreinte SHA-256.
+
+Pour présenter le premier rendu, écrire une requête conforme à [`../schemas/editing-studio-present.v1.schema.json`](../schemas/editing-studio-present.v1.schema.json). Déclarer `schema_version: 1`, un `request_id` stable pour les reprises, le projet, `origin: "agent"`, `agent_id`, le SHA-256 et exactement un `artifact_id` ou un chemin local. Pour une première présentation, donner `name`; pour une nouvelle version, donner `render_id` et `expected_previous_version_id`. Les versions d’un même rendu sont numérotées sans écraser les précédentes. Une demande de correction ajoute aussi `correction_batch_id`; le bail du lot doit être actif et détenu par cet agent.
+
+Après `corrections next`, lire `corrections show <project-id> <batch-id>` pour recevoir la copie figée de chaque remarque, avec son texte et son image de preuve. Le bail dure 15 minutes; le renouveler avec `corrections renew` pendant le travail, ou le libérer avec `corrections release` lorsqu’il est abandonné.
+
+Avant de corriger, conserver aussi les consignes générales existantes : `projects show <project-id>` fournit le `folder_id`, puis `dossiers show <folder_id>` expose les documents canoniques, dont `users.md`. Lire ces notes et la copie figée du lot; le Studio ne remplace pas `users.md` et son export de commentaires ne le réécrit pas.
+
+Pour une correction, présenter d’abord le nouveau MP4 lié à la demande et fondé sur sa version de départ. Puis remettre un JSON conforme à [`../schemas/editing-studio-correction-submit.v1.schema.json`](../schemas/editing-studio-correction-submit.v1.schema.json) avec `editing-studio corrections submit <result.json>`. Chaque résultat cite le `comment_id` et la `comment_revision` figés par le lot. `outcome: "corrected"` exige une explication et l’index, le PTS et le temps exacts de l’image dans la nouvelle version; `outcome: "blocked"` exige une cause. Une remise partielle libère le bail et peut être reprise par un agent, qui ne pourra traiter que les remarques sans résultat. Une réponse agent ne marque jamais une remarque comme résolue.
 
 ## Import métier D1
 

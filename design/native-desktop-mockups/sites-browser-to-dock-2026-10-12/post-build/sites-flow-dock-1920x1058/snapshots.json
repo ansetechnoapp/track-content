@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\release\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1058
+  },
+  "projectState": "active",
+  "executableSha256": "ecaa411e67b404d6adcb6141883de7c977d2faf49a64a3525fe0af9ebe65a29f",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-JWLH8l",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "sites-flow-dock",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\sites-browser-to-dock-2026-10-12\\post-build\\sites-flow-dock-1920x1058\\sites-flow-dock.png",
+      "sha256": "a5f22db397b03fc52a915d092f6c94981cba8edc28b151070466baba6f8e3c7e",
+      "width": 1920,
+      "height": 1058
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

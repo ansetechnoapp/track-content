@@ -1,5 +1,37 @@
 # Maquettes de Track Content Desktop
 
+## Conversation et pilotage des agents — 12–13 octobre 2026
+
+La [maquette et la spécification du panneau Agents](agent-link-2026-10-12/README.md) précèdent l’implémentation. Le canal commun et sa validation sont décrits dans le [guide live](../../native/track-content-desktop/docs/agent-first/live-control.md).
+
+## Sites et médias — navigateur dans le panneau droit — 12 octobre 2026
+
+La [maquette pré-code, la spécification et les captures post-build](sites-browser-to-dock-2026-10-12/README.md) réservent l’écran central à la recherche et aux tâches média; les favoris, l’adresse, le navigateur Sites et la sélection Flow sont dans l’unique onglet Navigateur du panneau droit.
+
+## Entrée Sites et médias dans le rail — 12 octobre 2026
+
+La [maquette pré-code, la spécification et la revue](sites-rail-entry-2026-10-12/README.md) placent **Sites et médias** dans le rail gauche, sous Paramètres, et gardent l’écran hors du sélecteur des espaces principaux.
+
+## Retrait du raccourci Outils web du rail — 13 octobre 2026
+
+La [maquette, la spécification et la revue](remove-tools-rail-shortcut-2026-10-13/README.md) retirent le doublon **Outils web** du rail; l’accès reste dans le sélecteur supérieur et les onglets.
+
+## Sélecteur d’espace principal — 12 octobre 2026
+
+Le [sélecteur implémenté, sa spécification et ses captures avant/après](primary-surface-selector-2026-10-12/README.md) regroupent `Atelier natif`, `Outils web`, `Studio de montage` et `HyperFrames Studio`; le contrôle fermé ne montre que l’espace actif.
+
+## Retrait du raccourci Bibliothèque supérieur — 11 octobre 2026
+
+La [maquette pré-code, la spécification et la capture diagnostique post-build](library-shortcut-removal-2026-10-11/README.md) retirent l’icône Navigation de la barre supérieure de l’Atelier natif. L’accès Bibliothèque du rail gauche et la commande du menu `Affichage` restent disponibles. Le snapshot post-build confirme le bandeau avec un accueil synthétique projectless en thème clair; l’identité du build de la capture utilisateur n’est pas connue.
+
+## Commande d’agrandissement du panneau droit — 11 octobre 2026
+
+La [capture live, la maquette pré-code et la spécification](right-panel-expand-control-2026-10-11/README.md) déplacent l’icône d’agrandissement après les onglets du panneau droit vers son bord supérieur droit. Le test egui couvre quatre largeurs et les états agrandi/restauré; la capture du profil isolé n’ouvre pas le panneau droit, donc le nouvel alignement reste à observer visuellement dans cet état.
+
+## Contexte actif hors du dock — 11 octobre 2026
+
+La [maquette, la fiche flottante et la notification](context-active-popover-2026-10-11/README.md) retirent « Infos projet » du panneau droit. L’icône Contexte ouvre les détails au survol ou au clic; les changements de contexte affichent une notification cliquable qui disparaît après trois secondes. L’audit de suivi a supprimé une dernière réservation de largeur héritée et ajouté des tests de migration; les captures finales incluent la troncature d’un titre long.
+
 Correction ciblée du 10 octobre: [titre d’accueil adaptatif](resize-fix-2026-10-10/README.md), maquette créée et revue avant le correctif du chevauchement avec le bouton. Le [rapport de validation](../../memory/2026-10-10/desktop-cef-white-render.md) lie les captures natives avant/après.
 
 ## Navigateur unique — 9 octobre 2026
@@ -9,6 +41,10 @@ La [maquette du navigateur intégré](sites-browser-2026-10-09/README.md) répon
 ## Dock Navigateur — commandes médias près de « Aller » — 10 octobre 2026
 
 La [maquette, l’audit et la preuve native après implémentation](sites-browser-controls-2026-10-10/README.md) retirent « Connexion Google » du dock Navigateur et déplacent « Sélectionner les médias » et « Importer (N) » sur la ligne d’adresse, à côté de « Aller ». Le test natif confirme le rendu du dock et 240 mouvements continus de redimensionnement sans viewport blanc.
+
+## Sélection, import vérifié et médias du projet — 10 octobre 2026
+
+La [maquette ciblée, ses états et ses deux sources WEBP réelles](project-media-import-2026-10-10/README.md) précèdent les changements de cette tranche. Elle complète le placement existant près de « Aller », retire le bouton Google redondant, rend le résultat d’import vérifiable et ajoute une galerie rattachée au projet exact. Les maquettes sont une spécification visuelle, pas une preuve UI; les captures du build et les contrôles d’import seront ajoutés après réalisation.
 
 ## Refonte complète — 8 octobre 2026
 
@@ -94,6 +130,10 @@ La capture du build précédant cette modification sert de base. Le rail conserv
 - [Spécification et correspondance icône/destination](refonte-2026-10-08/observations/navigation-rail-icons.md)
 - [Référence UI/UX canonique](../../native/track-content-desktop/docs/interface-ui-ux-reference.md)
 
+## Ordre du rail de navigation — 11 octobre 2026
+
+À la demande de l’utilisateur, « Bibliothèque des modules et ressources » passe en première position au-dessus d’Accueil agents. La proposition pré-code conserve l’accueil sélectionné, les autres destinations dans leur ordre existant et Paramètres après le séparateur final. La [capture live, la maquette et la spécification](navigation-rail-order-2026-10-11/README.md) documentent la correspondance avec le code et les points d’acceptation. Le changement est implémenté et compilé; la [capture live post-build](navigation-rail-order-2026-10-11/after-live.png) confirme la nouvelle séquence dans la fenêtre Windows.
+
 ## Itération 2 — shell demandé
 
 ![Accueil avec barre de menu, onglets et trois icônes](02-shell-menus-onglets-brouillon.png)
@@ -144,4 +184,42 @@ La capture native du gestionnaire a montré que les glyphes `↑` et `↓` de r�
 
 Cette correction est appliquée et vérifiée dans la [capture native du gestionnaire corrigé](../../work/sites-favorites-audit-2026-10-08/favorites-manager-corrected.png). Le rapport d’[audit Sites et favoris](../../native/track-content-desktop/docs/desktop-hybrid-validation.md) contient aussi les captures de l’écran normal et de l’erreur de stockage.
 
+## Panneau commun repositionnable — 11 octobre 2026
 
+Les maquettes [en bas et à droite](unified-work-panel-2026-10-11/README.md) rassemblent les onglets Terminal, Journal, Ports et Sortie avec les vues conditionnelles Navigateur, Aperçu vidéo et Média. Les captures utilisateur ont été conservées comme référence de contenu et d’état; les maquettes montrent le même contenu et les mêmes sessions dans les deux positions.
+
+La [proposition Accueil du panneau](unified-work-panel-2026-10-11/panel-launcher-spec.md) remplace la rangée d’onglets par un sélecteur adjacent au bouton `+` conservé. Le nouvel accueil classe les vues d’après leur usage local, ouvre l’activité récente existante et résume les compteurs réels du tableau de bord.
+
+## Raccourcis du panneau commun — 11 octobre 2026
+
+La [spécification et les captures avant/après](work-panel-dock-shortcuts-2026-10-11/README.md) retirent le libellé **Panneau** et le menu **Position**, puis ajoutent une icône de dock inférieur à côté de l’icône droite. Les captures du build vérifient les deux orientations dans l’atelier natif et Outils web.
+
+## Accueil et onglets multiples du panneau commun — 11 octobre 2026
+
+La [spécification, les maquettes corrigées et les captures post-build](work-panel-multi-tabs-2026-10-11/README.md) montrent **Accueil seul au démarrage**, puis Navigateur ouvert explicitement. Navigateur vient en premier après Accueil; Terminal, Journal, Ports et Sortie restent fermés jusqu’à une demande. Les onglets ouverts conservent leur état et leur activité en arrière-plan jusqu’à leur fermeture. Les captures contrôlent les deux docks, le thème sombre et le panneau droit à largeur minimale.
+
+## HyperFrames Studio intégré — 12 octobre 2026
+
+La [proposition pré-code](hyperframes-studio-embed-2026-10-12/README.md) ajoute une destination native qui embarque http://localhost:3002/. Elle inclut l’état connecté et l’état hors ligne; le contenu d’éditeur montré est synthétique et ne reprend pas la composition locale observée.
+
+
+
+## Studio de montage — proposition pré-code — 11 octobre 2026
+
+La proposition [Studio de revue 1280 × 820](studio-de-montage-2026-10-11/README.md) et sa [spécification d’implémentation](studio-de-montage-2026-10-11/implementation-spec.md) ajoutent le panneau de commentaires à droite et la troisième section du logiciel. Le projet, le rendu et la remarque montrés sont des données synthétiques étiquetées. La capture native avant proposition est conservée pour vérifier le shell.
+
+## Chevauchement du Studio et du panneau inférieur — 12 octobre 2026
+
+La [correction du chevauchement](studio-de-montage-2026-10-11/bottom-panel-overlap-2026-10-12/README.md) conserve le lecteur et la timeline au-dessus du panneau partagé même quand Accueil est ouvert en bas. Elle inclut un mockup pré-code, le diagnostic de la cause, les détails d’implémentation et une capture post-build de l’état vide.
+
+## Sélecteur de projet du Studio — 12 octobre 2026
+
+La [correction du menu recouvert par le lecteur](studio-project-picker-overlay-2026-10-12/README.md) garde la liste de projets au premier plan. Le WebView2 ne s’affiche pas à vide et se masque temporairement quand le popup est ouvert.
+
+## Studio de montage — proposition d’éditeur multipiste — 12 octobre 2026
+
+La comparaison avec les captures HyperFrames et le code du Studio actuel est consignée dans [la proposition Compositions/Assets](studio-de-montage-pro-2026-10-12/README.md). Les maquettes montrent aussi l’état Rendus conservé et la largeur compacte. Les séquences, médias, clips, statuts et remarques sont synthétiques. **Compositions, Assets, montage multipiste et export de timeline sont proposés et non implémentés**; les décisions de données et de moteur figurent dans la [spécification](studio-de-montage-pro-2026-10-12/implementation-spec.md).
+
+## Ancrage du panneau dans les studios — 13 octobre 2026
+
+La [proposition d’état](studio-panel-dock-2026-10-13/README.md) sélectionne l’icône du panneau à droite et désactive l’icône du dock inférieur dans **Studio de montage** et **HyperFrames Studio**. Elle inclut les captures avant/après du build diagnostique et note l’écart entre la capture utilisateur et l’état du code courant.

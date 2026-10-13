@@ -2,6 +2,7 @@
 
 mod agent_cli;
 mod agent_contract;
+mod agent_runtime;
 mod app;
 mod artifact_access;
 mod artifact_jobs;
@@ -15,10 +16,12 @@ mod desktop_data;
 mod domain;
 mod dossiers;
 mod dynamic_text;
+mod editing_studio;
 mod frame_animation;
 #[cfg(feature = "gui-diagnostics")]
 mod gui_diagnostics;
 mod hyperframes_resources;
+mod hyperframes_studio;
 mod layout;
 mod media;
 mod migration;
@@ -43,6 +46,7 @@ mod tools_web_workspace;
 mod ui_theme;
 mod voice_review;
 mod webview_host;
+mod work_panel;
 mod worker;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,11 +248,47 @@ fn main() -> eframe::Result {
         .first()
         .is_some_and(|argument| argument == "--gui-dock-resize-check")
     {
-        if args.len() != 2 {
-            eprintln!("Usage : --gui-dock-resize-check <rapport.json absolu sous work/>.");
+        if !matches!(args.len(), 2..=4)
+            || args
+                .get(2)
+                .is_some_and(|dock| !matches!(dock.as_str(), "bottom" | "right"))
+            || (args.len() == 4
+                && !matches!(
+                    args[3].as_str(),
+                    "home"
+                        | "terminal"
+                        | "journal"
+                        | "ports"
+                        | "output"
+                        | "browser"
+                        | "browser-geometry"
+                        | "artifact-preview"
+                        | "media-viewer"
+                ))
+        {
+            eprintln!(
+                "Usage : --gui-dock-resize-check <rapport.json absolu sous work/> [bottom|right] [home|terminal|journal|ports|output|browser|browser-geometry|artifact-preview|media-viewer]."
+            );
             std::process::exit(2);
         }
-        return gui_diagnostics::dock_resize::run(&args[1]);
+        let dock = if args.get(2).is_some_and(|dock| dock == "bottom") {
+            crate::layout::DockPosition::Bottom
+        } else {
+            crate::layout::DockPosition::Right
+        };
+        let tab = match args.get(3).map(String::as_str).unwrap_or("browser") {
+            "home" => crate::work_panel::Tab::Home,
+            "terminal" => crate::work_panel::Tab::Terminal,
+            "journal" => crate::work_panel::Tab::Journal,
+            "ports" => crate::work_panel::Tab::Ports,
+            "output" => crate::work_panel::Tab::Output,
+            "browser" | "browser-geometry" => crate::work_panel::Tab::Browser,
+            "artifact-preview" => crate::work_panel::Tab::ArtifactPreview,
+            "media-viewer" => crate::work_panel::Tab::MediaViewer,
+            _ => unreachable!("tab names validated above"),
+        };
+        let validate_pixels = args.get(3).is_none_or(|tab| tab == "browser");
+        return gui_diagnostics::dock_resize::run(&args[1], dock, tab, validate_pixels);
     }
     #[cfg(feature = "gui-diagnostics")]
     if args

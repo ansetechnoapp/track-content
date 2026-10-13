@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:/Users/kevin/Allproject/track_content/native/track-content-desktop/target/debug/track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1280,
+    "height": 820
+  },
+  "projectState": "active",
+  "executableSha256": "039af330dbc9b30369eda049822f0611cbca8ccb622c43064c9951f774a7fe63",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-ZoPmrC",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-generated-h264-aac-video-and-frame-review",
+  "studioFixture": "review",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-terminal",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-de-montage-2026-10-11\\post-build-captures-2026-10-12\\studio-terminal-1280x820-final-r2\\editing-studio-terminal.png",
+      "sha256": "040f6fe5aa6b78869bdae99b6d9d89d0e4e502031fb062cc72f4eba7cd3a4a50",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

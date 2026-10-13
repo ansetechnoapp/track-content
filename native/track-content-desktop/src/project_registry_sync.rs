@@ -49,7 +49,9 @@ fn canonical_root() -> Result<PathBuf, String> {
 }
 
 /// Read identities without a web service or a database mutation.
-pub fn read_canonical_projects(cached: &[ProjectRegistryProjection]) -> Result<Vec<ProjectRegistryProjection>, String> {
+pub fn read_canonical_projects(
+    cached: &[ProjectRegistryProjection],
+) -> Result<Vec<ProjectRegistryProjection>, String> {
     let root = canonical_root()?;
     let mut projects = Vec::new();
     let mut ids = HashSet::new();
@@ -57,31 +59,63 @@ pub fn read_canonical_projects(cached: &[ProjectRegistryProjection]) -> Result<V
     for entry in fs::read_dir(&root).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
         let folder_id = entry.file_name().to_string_lossy().into_owned();
-        if folder_id.len() < 8 || !folder_id.bytes().all(|byte| byte.is_ascii_digit()) { continue; }
-        if !entry.file_type().map_err(|error| error.to_string())?.is_dir() {
+        if folder_id.len() < 8 || !folder_id.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        if !entry
+            .file_type()
+            .map_err(|error| error.to_string())?
+            .is_dir()
+        {
             return Err(format!("{folder_id} n’est pas un dossier régulier."));
         }
-        let contents = fs::read_to_string(entry.path().join("Info.md")).map_err(|error| format!("{folder_id}/Info.md : {error}"))?;
+        let contents = fs::read_to_string(entry.path().join("Info.md"))
+            .map_err(|error| format!("{folder_id}/Info.md : {error}"))?;
         let project_id = info_value(&contents, "- Identifiant Studio (`projectId`)");
         let title = info_value(&contents, "- Titre exact du projet");
         let draft = info_value(&contents, "- Identifiant CapCut (`draftId`)");
         let draft_id = (!draft.is_empty()).then_some(draft);
-        if project_id.is_empty() || title.is_empty() || !ids.insert(project_id.clone())
-            || draft_id.as_ref().is_some_and(|draft| !drafts.insert(draft.clone())) {
-            return Err(format!("Identité canonique absente ou dupliquée dans {folder_id}."));
+        if project_id.is_empty()
+            || title.is_empty()
+            || !ids.insert(project_id.clone())
+            || draft_id
+                .as_ref()
+                .is_some_and(|draft| !drafts.insert(draft.clone()))
+        {
+            return Err(format!(
+                "Identité canonique absente ou dupliquée dans {folder_id}."
+            ));
         }
-        let archived = info_value(&contents, "- État de la liaison").to_lowercase().starts_with("studio archivé")
+        let archived = info_value(&contents, "- État de la liaison")
+            .to_lowercase()
+            .starts_with("studio archivé")
             || info_value(&contents, "- Statut du projet").to_lowercase() == "archivé";
-        let observed = cached.iter().find(|row| row.folder_id == folder_id && row.project_id == project_id
-            && row.title == title && row.draft_id == draft_id && row.archived == archived);
+        let observed = cached.iter().find(|row| {
+            row.folder_id == folder_id
+                && row.project_id == project_id
+                && row.title == title
+                && row.draft_id == draft_id
+                && row.archived == archived
+        });
         projects.push(ProjectRegistryProjection {
-            folder_id, project_id, title, draft_id, archived,
-            link_status: observed.map(|row| row.link_status.clone()).unwrap_or_else(|| "unverified".to_owned()),
+            folder_id,
+            project_id,
+            title,
+            draft_id,
+            archived,
+            link_status: observed
+                .map(|row| row.link_status.clone())
+                .unwrap_or_else(|| "unverified".to_owned()),
             observed_capcut_title: observed.and_then(|row| row.observed_capcut_title.clone()),
             link_issue: observed.and_then(|row| row.link_issue.clone()),
         });
     }
-    projects.sort_by(|left, right| left.folder_id.len().cmp(&right.folder_id.len()).then(left.folder_id.cmp(&right.folder_id)));
+    projects.sort_by(|left, right| {
+        left.folder_id
+            .len()
+            .cmp(&right.folder_id.len())
+            .then(left.folder_id.cmp(&right.folder_id))
+    });
     Ok(projects)
 }
 

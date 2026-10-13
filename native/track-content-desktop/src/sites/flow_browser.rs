@@ -147,6 +147,10 @@ pub(super) struct FlowBrowser {
     project: Option<media_import::Project>,
     last_project_poll: Option<Instant>,
     imported_project: Option<String>,
+    last_report_operation_id: String,
+    project_media_request: Option<(String, Option<String>)>,
+    project_selection_request: bool,
+    show_report_details: bool,
     resume_picker_after_mode_switch: bool,
 }
 
@@ -173,12 +177,36 @@ impl FlowBrowser {
     pub fn status(&self) -> &str {
         &self.status
     }
+
+    #[cfg(feature = "gui-diagnostics")]
+    pub fn diagnostic_state(&self) -> serde_json::Value {
+        serde_json::json!({
+            "controlled": self.controlled,
+            "pending_open": self.pending_open,
+            "closing": self.closing_started.is_some(),
+            "requested_url": self.requested_url,
+            "status": self.status,
+            "has_session": self.session.is_some(),
+            "has_controller": self.controller.is_some()
+        })
+    }
+
     pub fn poll(&mut self, project_id: &str) -> Result<(), String> {
         if let Some(controller) = self.controller.as_mut() {
             controller.poll();
-            if let Some(project) = controller.state.imported_project.take() {
-                self.imported_project = Some(project);
+            if let Some(report) = controller.state.import_report.as_ref()
+                && report.operation_id != self.last_report_operation_id
+            {
+                self.last_report_operation_id = report.operation_id.clone();
+                self.imported_project = Some(report.project_id.clone());
             }
+        }
+        if self
+            .controller
+            .as_ref()
+            .is_some_and(|controller| controller.state.phase.busy())
+        {
+            return Ok(());
         }
         if self
             .last_project_poll
@@ -194,7 +222,7 @@ impl FlowBrowser {
                 Ok(project) => Some(project),
                 Err(e) => {
                     self.project = None;
-                    if let Some(controller) = &self.controller {
+                    if let Some(controller) = &mut self.controller {
                         controller.send(controller::Command::Project(None))?;
                     }
                     return Err(e);
@@ -204,7 +232,7 @@ impl FlowBrowser {
         let changed = self.project.as_ref().map(|p| (&p.project_id, p.revision))
             != next.as_ref().map(|p| (&p.project_id, p.revision));
         if changed {
-            if let Some(controller) = &self.controller {
+            if let Some(controller) = &mut self.controller {
                 controller.send(controller::Command::Project(next.clone()))?;
             }
             self.project = next;
@@ -214,6 +242,13 @@ impl FlowBrowser {
 
     pub fn take_imported_project(&mut self) -> Option<String> {
         self.imported_project.take()
+    }
+    pub fn take_project_media_request(&mut self) -> Option<(String, Option<String>)> {
+        self.project_media_request.take()
+    }
+
+    pub fn take_project_selection_request(&mut self) -> bool {
+        std::mem::take(&mut self.project_selection_request)
     }
     pub fn current_page(&self) -> Option<&str> {
         self.session
@@ -226,7 +261,15 @@ impl FlowBrowser {
             && self
                 .controller
                 .as_ref()
-                .is_some_and(|c| c.state.connected && !c.state.busy)
+                .is_some_and(|c| c.state.connected && !c.state.phase.busy())
+    }
+    pub fn import_busy(&self) -> bool {
+        self.controller.as_ref().is_some_and(|controller| {
+            controller.state.phase.busy() || controller.state.pending_import.is_some()
+        })
+    }
+    pub fn navigation_locked(&self) -> bool {
+        self.closing_started.is_some() || self.resume_picker_after_mode_switch || self.import_busy()
     }
     pub fn navigation_ready(&self) -> bool {
         self.closing_started.is_none()
@@ -234,7 +277,10 @@ impl FlowBrowser {
                 .session
                 .as_ref()
                 .is_some_and(|s| s.component.window.is_some())
-            && !self.controller.as_ref().is_some_and(|c| c.state.busy)
+            && !self
+                .controller
+                .as_ref()
+                .is_some_and(|c| c.state.phase.busy())
     }
     pub fn navigation(&self, action: &str) -> Result<(), String> {
         let session = self
@@ -248,8 +294,15 @@ impl FlowBrowser {
         })
     }
 
-    fn switch_mode(&mut self, controlled: bool) -> Result<(), String> {
-        if self.controller.as_ref().is_some_and(|c| c.state.busy) {
+    pub(super) fn switch_mode(&mut self, controlled: bool) -> Result<(), String> {
+        if self.controlled == controlled {
+            return Ok(());
+        }
+        if self
+            .controller
+            .as_ref()
+            .is_some_and(|c| c.state.phase.busy())
+        {
             return Err("Attends la fin de l’import avant de changer de mode.".into());
         }
         if self.closing_started.is_some() {
@@ -269,6 +322,26 @@ impl FlowBrowser {
             self.status = "Changement de mode · fermeture du navigateur…".into();
         } else {
             self.pending_open = true;
+        }
+        Ok(())
+    }
+
+    pub fn retry_close_transition(&mut self) -> Result<(), String> {
+        let Some(started) = self.closing_started else {
+            return Ok(());
+        };
+        if started.elapsed() <= STARTUP_TIMEOUT {
+            return Ok(());
+        }
+        if let Some(session) = &self.session {
+            session.component.send(Command::Close)?;
+            self.closing_started = Some(Instant::now());
+            self.status =
+                "Nouvelle demande de fermeture envoyée au composant CEF; attente de sa sortie."
+                    .to_owned();
+        } else {
+            self.pending_open = true;
+            self.closing_started = None;
         }
         Ok(())
     }
@@ -388,11 +461,20 @@ impl FlowBrowser {
                 .transpose()?
                 .unwrap_or(false);
             if !alive {
+                // Release the profile lock only after the CEF host process has exited.
+                // A transport reset during this requested close is expected; do not
+                // poll its socket or discard the pending mode/URL/selection intent.
                 self.session.take();
                 self.closing_started = None;
                 self.pending_open = true;
-            } else if started.elapsed() > STARTUP_TIMEOUT {
-                self.status = "Le navigateur attend sa fermeture. Termine ses téléchargements ou son dialogue ouvert.".into();
+                self.status =
+                    "Fermeture CEF confirmée · reprise du profil et de la page demandée.".into();
+            } else {
+                if started.elapsed() > STARTUP_TIMEOUT {
+                    self.status = "Le composant CEF n’a pas confirmé sa fermeture après 30 secondes. Réessaie la fermeture ou attends; aucun processus ne sera arrêté de force.".into();
+                }
+                ctx.request_repaint_after(Duration::from_millis(150));
+                return Ok(());
             }
         }
         if self.pending_open
@@ -421,11 +503,11 @@ impl FlowBrowser {
                 self.status = if self.controlled {
                     "Navigateur intégré · sélection et import des médias disponibles."
                 } else {
-                    "Navigateur intégré · connecte-toi puis clique sur Commencer la sélection."
+                    "Navigateur intégré · ouvre Flow, puis clique sur Sélectionner les médias."
                 }
                 .into();
                 if self.controlled && self.controller.is_none() {
-                    let controller = controller::Controller::start(profile()?);
+                    let mut controller = controller::Controller::start(profile()?);
                     controller.send(controller::Command::Project(self.project.clone()))?;
                     self.controller = Some(controller);
                 }
@@ -452,18 +534,35 @@ impl FlowBrowser {
             session.record.requested_bounds = requested_bounds;
             write_record(&session.record_path, &session.record)?;
         }
+        if self.controlled && is_google_login_page(&session.component.page) {
+            self.resume_picker_after_mode_switch = false;
+            self.switch_mode(false)?;
+            self.status = "Page de connexion Google détectée · sélection suspendue. Termine la connexion dans cette page, retourne dans Flow, puis clique sur Sélectionner les médias.".to_owned();
+            ctx.request_repaint_after(Duration::from_millis(150));
+            return Ok(());
+        }
         if self.resume_picker_after_mode_switch && self.controls_ready() {
             match self
                 .controller
-                .as_ref()
+                .as_mut()
                 .map(|controller| controller.send(controller::Command::Picker(true)))
             {
                 Some(Ok(())) => self.resume_picker_after_mode_switch = false,
-                Some(Err(error)) => self.status = error,
+                Some(Err(error)) => {
+                    self.status = error;
+                    self.resume_picker_after_mode_switch = false;
+                }
                 None => {}
             }
         }
         ctx.request_repaint_after(Duration::from_millis(150));
         Ok(())
     }
+}
+
+fn is_google_login_page(page: &str) -> bool {
+    url::Url::parse(page).ok().is_some_and(|url| {
+        url.host_str()
+            .is_some_and(|host| host.eq_ignore_ascii_case("accounts.google.com"))
+    })
 }

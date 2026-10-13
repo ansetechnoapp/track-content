@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <!--
   avatar-cloud: HyperFrames video primitive (effects / holdable / prove)
 
@@ -43,28 +43,19 @@
   window.__hyperframes.getVariables(), which merges declarations with host
   data-variable-values overrides.
 -->
-<html
-  lang="en"
-  data-composition-variables='[
-    { "id": "avatarCount", "type": "number", "role": "layout", "label": "Avatar count", "description": "Number of lettermark avatars in the network cloud.", "default": 10, "min": 6, "max": 16, "step": 1 },
-    { "id": "showLinks", "type": "enum", "role": "content", "label": "Show links", "description": "Show or hide the connecting network lines.", "default": "yes", "options": [{ "value": "yes", "label": "Yes" }, { "value": "no", "label": "No" }] },
-    { "id": "label", "type": "string", "role": "content", "label": "Proof label", "description": "Community proof copy shown in the center hub.", "default": "50k builders" }
-  ]'
->
+<html lang="en" data-composition-variables="[
+    { &quot;id&quot;: &quot;avatarCount&quot;, &quot;type&quot;: &quot;number&quot;, &quot;role&quot;: &quot;layout&quot;, &quot;label&quot;: &quot;Avatar count&quot;, &quot;description&quot;: &quot;Number of lettermark avatars in the network cloud.&quot;, &quot;default&quot;: 10, &quot;min&quot;: 6, &quot;max&quot;: 16, &quot;step&quot;: 1 },
+    { &quot;id&quot;: &quot;showLinks&quot;, &quot;type&quot;: &quot;enum&quot;, &quot;role&quot;: &quot;content&quot;, &quot;label&quot;: &quot;Show links&quot;, &quot;description&quot;: &quot;Show or hide the connecting network lines.&quot;, &quot;default&quot;: &quot;yes&quot;, &quot;options&quot;: [{ &quot;value&quot;: &quot;yes&quot;, &quot;label&quot;: &quot;Yes&quot; }, { &quot;value&quot;: &quot;no&quot;, &quot;label&quot;: &quot;No&quot; }] },
+    { &quot;id&quot;: &quot;label&quot;, &quot;type&quot;: &quot;string&quot;, &quot;role&quot;: &quot;content&quot;, &quot;label&quot;: &quot;Proof label&quot;, &quot;description&quot;: &quot;Community proof copy shown in the center hub.&quot;, &quot;default&quot;: &quot;50k builders&quot; }
+  ]">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="UTF-8">
     <title>Avatar Cloud</title>
     <!-- Metadata only. Mounting discards everything outside <template>. -->
   </head>
   <body>
     <template>
-      <div
-        id="root"
-        data-composition-id="avatar-cloud"
-        data-start="0"
-        data-duration="5"
-        data-fps="30"
-      >
+      <div data-hf-id="hf-hhb1" id="root" data-composition-id="avatar-cloud" data-start="0" data-duration="5" data-fps="30">
         <style>
           *,
           *::before,
@@ -231,25 +222,13 @@
           }
         </style>
 
-        <div
-          id="avatar-cloud-clip"
-          class="ac-clip clip"
-          data-start="0"
-          data-duration="5"
-          data-track-index="0"
-        >
-          <section class="ac-stage" aria-label="Community network proof">
-            <svg
-              class="ac-links"
-              viewBox="0 0 1000 600"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-              focusable="false"
-            ></svg>
-            <div class="ac-avatar-layer" aria-hidden="true"></div>
-            <div class="ac-hub">
-              <span class="ac-kicker">Community</span>
-              <span class="ac-label"></span>
+        <div data-hf-id="hf-5o2i" id="avatar-cloud-clip" class="ac-clip clip" data-start="0" data-duration="5" data-track-index="0">
+          <section data-hf-id="hf-o2ub" class="ac-stage" aria-label="Community network proof">
+            <svg data-hf-id="hf-s8j2" class="ac-links" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false" />
+            <div data-hf-id="hf-6qxl" class="ac-avatar-layer" aria-hidden="true"></div>
+            <div data-hf-id="hf-u0hu" class="ac-hub">
+              <span data-hf-id="hf-34je" class="ac-kicker">Community</span>
+              <span data-hf-id="hf-s9ug" class="ac-label"></span>
             </div>
           </section>
         </div>

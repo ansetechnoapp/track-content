@@ -1,6 +1,9 @@
 use serde_json::{Value, json};
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
+use std::time::Duration;
 
 /// Wry replaces its default browser arguments when this is set, so preserve its
 /// default feature flags while enabling a per-WebView CDP port.
@@ -14,8 +17,10 @@ pub fn catalog() -> Value {
         "protocol": "Chrome DevTools Protocol (CDP)",
         "endpoint_discovery_command": "browser cdp",
         "port_assignment": "automatic_per_surface",
-        "surfaces": ["tools", "chrome_sites"],
+        "surfaces": ["tools", "editing_studio", "hyperframes_studio", "chrome_sites"],
         "tools": {"mode":"always_on","engine":"WebView2"},
+        "editing_studio": {"mode":"when_open","engine":"WebView2","profile":"dedicated"},
+        "hyperframes_studio": {"mode":"when_open","engine":"WebView2","profile":"hyperframes-studio-profile","url":"http://localhost:3002/"},
         "chrome_sites": {"mode":"explicit_media_mode","manual_sign_in":"cdp_disabled"}
     })
 }
@@ -29,6 +34,8 @@ pub fn status() -> Result<Value, String> {
         "mode": "per_surface",
         "surfaces": [
             surface_status(&data_dir, "tools", "tools-profile"),
+            surface_status(&data_dir, "editing_studio", "editing-studio-profile"),
+            surface_status(&data_dir, "hyperframes_studio", "hyperframes-studio-profile"),
             crate::sites::chrome_browser_status()
         ]
     }))
@@ -49,17 +56,19 @@ fn surface_status(data_dir: &Path, id: &str, profile: &str) -> Value {
     });
 
     match parsed {
-        Some((port, websocket_path)) => json!({
-            "id": id,
-            "cdp_access": "enabled",
-            "connection_status": "available",
-            "endpoint": format!("http://127.0.0.1:{port}"),
-            "port": port,
-            "websocket_path": websocket_path,
-            "user_data_dir": user_data_dir,
-            "endpoint_file": active_port_file
-        }),
-        None => json!({
+        Some((port, websocket_path)) if cdp_endpoint_is_live(port, websocket_path.as_deref()) => {
+            json!({
+                "id": id,
+                "cdp_access": "enabled",
+                "connection_status": "available",
+                "endpoint": format!("http://127.0.0.1:{port}"),
+                "port": port,
+                "websocket_path": websocket_path,
+                "user_data_dir": user_data_dir,
+                "endpoint_file": active_port_file
+            })
+        }
+        _ => json!({
             "id": id,
             "cdp_access": "enabled",
             "connection_status": "webview_not_started",
@@ -70,4 +79,34 @@ fn surface_status(data_dir: &Path, id: &str, profile: &str) -> Value {
             "endpoint_file": active_port_file
         }),
     }
+}
+
+fn cdp_endpoint_is_live(port: u16, websocket_path: Option<&str>) -> bool {
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(200)) else {
+        return false;
+    };
+    if stream
+        .set_read_timeout(Some(Duration::from_millis(250)))
+        .is_err()
+        || stream
+            .write_all(
+                b"GET /json/version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            )
+            .is_err()
+    {
+        return false;
+    }
+    let mut response = Vec::new();
+    if stream.take(8192).read_to_end(&mut response).is_err() {
+        return false;
+    }
+    let response = String::from_utf8_lossy(&response);
+    let Some((headers, body)) = response.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let endpoint_is_live = headers.lines().next().is_some_and(|status| {
+        status.starts_with("HTTP/1.1 200") || status.starts_with("HTTP/1.0 200")
+    });
+    endpoint_is_live && websocket_path.is_none_or(|path| !path.is_empty() && body.contains(path))
 }

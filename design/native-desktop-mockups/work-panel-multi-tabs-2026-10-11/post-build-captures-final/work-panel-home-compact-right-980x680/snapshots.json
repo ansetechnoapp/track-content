@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\context-active-review\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 680
+  },
+  "projectState": "empty",
+  "executableSha256": "b4bde6057ec783da94122a7127593dc014b503e84ccbeac2a47e061575ba028e",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-dMbami",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "work-panel-home-compact-right",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\work-panel-multi-tabs-2026-10-11\\post-build-captures-final\\work-panel-home-compact-right-980x680\\work-panel-home-compact-right.png",
+      "sha256": "c008163e1c1863808fd8e61ed481029ad3375c0c94989e2461a2a7f25a69aff6",
+      "width": 980,
+      "height": 680
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

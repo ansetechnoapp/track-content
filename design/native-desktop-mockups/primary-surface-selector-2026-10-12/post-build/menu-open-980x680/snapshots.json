@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 680
+  },
+  "projectState": "empty",
+  "executableSha256": "fc2bbb8c7682885be115708f5cd73239e55a1a13c5c4f46c1847cca082382e48",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-7PSz0E",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "primary-section-open",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\primary-surface-selector-2026-10-12\\post-build\\menu-open-980x680\\primary-section-open.png",
+      "sha256": "a5fc8e4832399a8c62e80ef1b542986684682aac6cf95b9ccccba7450eb704bf",
+      "width": 980,
+      "height": 680
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

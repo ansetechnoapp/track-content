@@ -12,6 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[cfg(windows)]
 use wry::WebViewBuilderExtWindows;
 
+#[path = "sites/agent_control.rs"]
+mod agent_control;
 #[cfg(test)]
 #[path = "sites/dock_ui_tests.rs"]
 mod dock_ui_tests;
@@ -26,6 +28,14 @@ const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024;
 const TOOL_ID: &str = "sites";
 const KEYRING_SERVICE: &str = "TrackContentDesktop";
+
+fn flow_media_controls_inline(flow_mode: bool, available_width: f32) -> bool {
+    flow_mode && available_width >= 520.0
+}
+
+fn navigation_controls_enabled(navigation_locked: bool) -> bool {
+    !navigation_locked
+}
 
 fn combine_secondary_error(primary: &str, context: &str, secondary: &str) -> String {
     format!("{primary} {context} : {secondary}")
@@ -451,12 +461,23 @@ pub fn delete_api_key(provider_id: &str) -> Result<(), String> {
     Err("La gestion des clés Sites requiert Windows.".to_owned())
 }
 
-fn preflight(request: &SiteRequest, database: &Database) -> Result<Value, String> {
-    let action = validate_action(request)?;
-    let project_exists = database
+fn site_project_exists(database: &Database, project_id: &str) -> Result<bool, String> {
+    if database
         .list_projects()?
         .iter()
-        .any(|project| project.project_id == request.project_id);
+        .any(|project| project.project_id == project_id)
+    {
+        return Ok(true);
+    }
+    Ok(database
+        .list_project_registry(false)?
+        .iter()
+        .any(|project| project.project_id == project_id))
+}
+
+fn preflight(request: &SiteRequest, database: &Database) -> Result<Value, String> {
+    let action = validate_action(request)?;
+    let project_exists = site_project_exists(database, &request.project_id)?;
     let provider_info = provider(&request.provider)?;
     let mut blockers = Vec::<String>::new();
     if !project_exists {
@@ -591,6 +612,19 @@ fn enqueue_validated(database: &mut Database, request: SiteRequest) -> Result<Va
             .map_err(|error| format!("Lecture idempotente Sites non validée : {error}"))?;
         return Ok(json!({"schema_version":1,"existing":true,"job":row}));
     }
+    if let Some(cached_job) = cached_search_job(&tx, &request, now)? {
+        let cached_from_request_id = cached_job.request_id.clone();
+        tx.commit()
+            .map_err(|error| format!("Cache de recherche Sites non validé : {error}"))?;
+        return Ok(json!({
+            "schema_version": 1,
+            "existing": true,
+            "cache_hit": true,
+            "requested_request_id": request.request_id,
+            "cached_from_request_id": cached_from_request_id,
+            "job": cached_job
+        }));
+    }
     let job_id = uuid::Uuid::new_v4().to_string();
     tx.execute(
         "INSERT INTO site_jobs(job_id,request_id,project_id,provider,action,request_json,status,status_message,created_at_ms,updated_at_ms)
@@ -602,6 +636,68 @@ fn enqueue_validated(database: &mut Database, request: SiteRequest) -> Result<Va
     let job = get_job(database, &request.request_id)?
         .ok_or_else(|| "La tâche Sites nouvellement créée n’a pas pu être relue.".to_owned())?;
     Ok(json!({"schema_version":1,"existing":false,"job":job}))
+}
+
+const MEDIA_SEARCH_CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+
+#[derive(Debug, PartialEq, Eq)]
+struct SearchCacheKey {
+    media_type: String,
+    query: String,
+    per_page: u8,
+    page: u16,
+}
+
+fn search_cache_key(request: &SiteRequest) -> Option<SearchCacheKey> {
+    if request.action != "media.search"
+        || !matches!(request.provider.as_str(), "pexels" | "pixabay")
+    {
+        return None;
+    }
+    let params: SearchParams = serde_json::from_value(request.params.clone()).ok()?;
+    Some(SearchCacheKey {
+        media_type: params.media_type,
+        query: params.query,
+        per_page: params.per_page.unwrap_or(20).min(20),
+        page: params.page.unwrap_or(1),
+    })
+}
+
+fn cached_search_job(
+    transaction: &rusqlite::Transaction<'_>,
+    request: &SiteRequest,
+    now: i64,
+) -> Result<Option<SiteJob>, String> {
+    let Some(wanted_key) = search_cache_key(request) else {
+        return Ok(None);
+    };
+    let completed_after = now.saturating_sub(MEDIA_SEARCH_CACHE_TTL_MS);
+    let mut statement = transaction
+        .prepare(
+            "SELECT job_id,request_id,project_id,provider,action,status,status_message,failure_code,outputs_json,submission_uncertain,created_at_ms,started_at_ms,completed_at_ms,request_json
+             FROM site_jobs
+             WHERE project_id=?1 AND provider=?2 AND action='media.search' AND status='completed'
+               AND outputs_json IS NOT NULL AND completed_at_ms>=?3 AND completed_at_ms<=?4
+             ORDER BY completed_at_ms DESC LIMIT 250",
+        )
+        .map_err(|error| format!("Impossible de préparer le cache de recherches Sites : {error}"))?;
+    let candidates = statement
+        .query_map(
+            params![request.project_id, request.provider, completed_after, now],
+            |row| Ok((row_to_site_job(row)?, row.get::<_, String>(13)?)),
+        )
+        .map_err(|error| format!("Impossible de lire le cache de recherches Sites : {error}"))?;
+    for candidate in candidates {
+        let (job, stored_request) = candidate
+            .map_err(|error| format!("Entrée du cache de recherches Sites illisible : {error}"))?;
+        let Ok(stored_request) = serde_json::from_str::<SiteRequest>(&stored_request) else {
+            continue;
+        };
+        if search_cache_key(&stored_request).as_ref() == Some(&wanted_key) {
+            return Ok(Some(job));
+        }
+    }
+    Ok(None)
 }
 
 fn row_to_site_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<SiteJob> {
@@ -744,6 +840,9 @@ fn transition_job_in_database(
 
 pub fn open_provider(provider_id: &str) -> Result<Value, String> {
     let provider = provider(provider_id)?;
+    if let Some(receipt) = agent_control::open_provider_live(provider)? {
+        return Ok(receipt);
+    }
     let database = Database::open()?;
     let request_id = format!("open-{}", uuid::Uuid::new_v4().simple());
     database
@@ -925,7 +1024,7 @@ fn search_media(provider_id: &str, params: &SearchParams) -> Result<Value, Strin
         )?,
         ("pexels", "videos") => api_request(
             client
-                .get("https://api.pexels.com/videos/search")
+                .get("https://api.pexels.com/v1/videos/search")
                 .header("Authorization", key)
                 .query(&[
                     ("query", &params.query),
@@ -1211,7 +1310,7 @@ fn write_stream_to_staging<R: Read>(
         .map_err(|error| format!("Impossible de créer le fichier temporaire du média : {error}"))?;
     let mut sha = Sha256::new();
     let mut count = 0_u64;
-    let mut buffer = [0_u8; 1024 * 1024];
+    let mut buffer = vec![0_u8; 1024 * 1024];
     let result = (|| -> Result<(), String> {
         loop {
             check_control(count, declared_size)?;
@@ -1301,7 +1400,7 @@ fn hash_existing_download(path: &Path) -> Result<(u64, String), String> {
         .map_err(|error| format!("Lecture du média finalisé existant impossible : {error}"))?;
     let mut sha = Sha256::new();
     let mut count = 0_u64;
-    let mut buffer = [0_u8; 1024 * 1024];
+    let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
         let read = file.read(&mut buffer).map_err(|error| {
             format!("download_failed: relecture du média finalisé interrompue : {error}")
@@ -1762,6 +1861,17 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    fn navigation_controls_enabled(&self) -> bool {
+        #[cfg(windows)]
+        {
+            navigation_controls_enabled(self.flow_browser.navigation_locked())
+        }
+        #[cfg(not(windows))]
+        {
+            true
+        }
+    }
+
     fn request_browser_open(&mut self) {
         if self.address.trim().is_empty() {
             self.address = self.favorites.selected_url().unwrap_or_default();
@@ -1821,6 +1931,13 @@ impl Workspace {
     }
 
     #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn prepare_diagnostic_flow_toolbar(&mut self) {
+        self.flow_browser.prepare_diagnostic_flow_toolbar();
+        self.flow_mode = true;
+        self.address = "https://flow.google.com/".to_owned();
+    }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
     pub fn prepare_diagnostic_browser(&mut self, url: &str) {
         self.flow_browser.prepare_diagnostic_controlled();
         self.address = url.to_owned();
@@ -1830,6 +1947,14 @@ impl Workspace {
     #[cfg(all(windows, feature = "gui-diagnostics"))]
     pub fn diagnostic_browser_placement(&self) -> Result<Option<Value>, String> {
         self.flow_browser.diagnostic_placement()
+    }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn diagnostic_flow_browser_state(&self) -> Value {
+        serde_json::json!({
+            "flow": self.flow_browser.diagnostic_state(),
+            "last_error": self.last_error
+        })
     }
 
     fn ensure_favorites_loaded(&mut self) {
@@ -2009,94 +2134,42 @@ impl Workspace {
         opened_provider
     }
 
-    pub fn ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        project_id: &str,
-        host: &mut EmbeddedWebViewHost,
-    ) -> Option<egui::Rect> {
-        self.ensure_favorites_loaded();
-        ui.heading("Sites et médias");
-        ui.label("Navigue sur le Web et garde tes sites fréquents en favoris.");
-        ui.small("Navigateur intégré · profil de connexion conservé.");
-        ui.add_space(8.0);
-        let mut favorites_outcome = FavoritesOutcome::default();
-        ui.horizontal_wrapped(|ui| {
-            favorites_outcome = self.favorites.render_toolbar(ui, &self.address);
-            if ui.button("Ouvrir le site").clicked() {
-                self.request_browser_open();
-            }
-            #[cfg(windows)]
-            self.browser_navigation_ui(ui, host, false);
-        });
-        self.apply_favorites_outcome(favorites_outcome);
-        let favorites_outcome = self.favorites.render_manager(ui.ctx(), &self.address);
-        self.apply_favorites_outcome(favorites_outcome);
-        ui.horizontal(|ui| {
-            ui.label("Adresse de destination");
-            let address_width = (ui.available_width() - 68.0).max(80.0);
-            let changed = ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.address)
-                        .desired_width(address_width)
-                        .hint_text("https://exemple.com"),
-                )
-                .changed();
-            self.address_edited |= changed;
-            if ui.button("Aller").clicked() {
-                self.pending_navigation = Some(self.address.clone());
-            }
-        });
-        #[cfg(windows)]
-        if self.flow_mode {
-            self.flow_browser.controls_ui(ui);
-        } else {
-            ui.small("Tous les domaines sont accessibles en HTTP ou HTTPS. CDP permet aux agents de piloter la WebView2 ouverte.");
-        }
-        if project_id.trim().is_empty() {
-            ui.colored_label(
-                crate::ui_theme::warning(ui),
-                "Sélectionne un projet natif avant de rechercher ou d’enregistrer des médias.",
-            );
-        }
+    pub fn ui(&mut self, ui: &mut egui::Ui, project_id: &str) {
+        egui::ScrollArea::vertical()
+            .id_salt("sites-media-workspace")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.heading("Sites et médias");
+                ui.label("Recherche de vidéos et d’images pour le projet actif.");
+                ui.small("Navigateur, favoris et sélection Flow : panneau droit → Navigateur.");
+                ui.add_space(8.0);
+                if project_id.trim().is_empty() {
+                    ui.colored_label(
+                        crate::ui_theme::warning(ui),
+                        "Sélectionne un projet natif avant de rechercher ou d’enregistrer des médias.",
+                    );
+                    ui.add_space(6.0);
+                }
 
-        let full_size = ui.available_size_before_wrap();
-        let browser_width = (full_size.x * 0.69)
-            .max(320.0)
-            .min((full_size.x - 280.0).max(0.0));
-        let mut browser_rect = None;
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(browser_width, full_size.y),
-                egui::Layout::top_down(egui::Align::Min),
-                |browser_ui| {
-                    let available = browser_ui.available_size();
-                    let response = browser_ui.allocate_response(available, egui::Sense::hover());
-                    browser_rect = Some(response.rect);
-                    #[cfg(windows)]
-                    {
-                        if !host.has_view(Surface::Sites) {
-                            let painter = browser_ui.painter_at(response.rect);
-                            painter.rect_filled(response.rect, 5.0, browser_ui.visuals().faint_bg_color);
-                            painter.rect_stroke(response.rect, 5.0, browser_ui.visuals().widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
-                            painter.text(response.rect.center(), egui::Align2::CENTER_CENTER,
-                                if self.flow_mode { self.flow_browser.status() } else { "Choisis un favori ou saisis une adresse Web, puis clique sur Ouvrir." }, egui::FontId::proportional(15.0), browser_ui.visuals().text_color());
-                        }
-                    }
-                    #[cfg(not(windows))]
-                    {
-                        browser_ui.centered_and_justified(|ui| ui.label("La vue intégrée WebView2 est disponible dans la cible Windows du logiciel."));
-                    }
-                },
-            );
-            ui.separator();
-            ui.allocate_ui_with_layout(
-                egui::vec2((full_size.x - browser_width - 12.0).max(0.0), full_size.y),
-                egui::Layout::top_down(egui::Align::Min),
-                |panel| self.side_panel(panel, project_id),
-            );
-        });
-        browser_rect
+                if ui.available_width() >= 960.0 {
+                    ui.columns(2, |columns| {
+                        crate::ui_theme::workspace_panel(&mut columns[0], |panel| {
+                            self.search_panel(panel, project_id)
+                        });
+                        crate::ui_theme::workspace_panel(&mut columns[1], |panel| {
+                            self.tasks_panel(panel, project_id)
+                        });
+                    });
+                } else {
+                    crate::ui_theme::workspace_panel(ui, |panel| {
+                        self.search_panel(panel, project_id)
+                    });
+                    ui.add_space(10.0);
+                    crate::ui_theme::workspace_panel(ui, |panel| {
+                        self.tasks_panel(panel, project_id)
+                    });
+                }
+            });
     }
 
     /// Renders Sites favorites and the owned Chromium component in the right dock.
@@ -2104,24 +2177,30 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         host: &mut EmbeddedWebViewHost,
-        reserve_resize_grip: bool,
+        reserve_resize_grip: Option<crate::layout::DockPosition>,
     ) -> Option<egui::Rect> {
         self.ensure_favorites_loaded();
+        let navigation_enabled = self.navigation_controls_enabled();
         let mut favorites_outcome = FavoritesOutcome::default();
-        ui.horizontal_wrapped(|ui| {
-            favorites_outcome = self.favorites.render_toolbar(ui, &self.address);
-            if ui.button("Ouvrir").clicked() {
-                self.request_browser_open();
-            }
-            #[cfg(windows)]
-            self.browser_navigation_ui(ui, host, true);
+        ui.add_enabled_ui(navigation_enabled, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                favorites_outcome = self.favorites.render_toolbar(ui, &self.address);
+                if ui.button("Ouvrir").clicked() {
+                    self.request_browser_open();
+                }
+                #[cfg(windows)]
+                self.browser_navigation_ui(ui, host, true);
+            });
         });
         self.apply_favorites_outcome(favorites_outcome);
-        let favorites_outcome = self.favorites.render_manager(ui.ctx(), &self.address);
+        let mut favorites_outcome = FavoritesOutcome::default();
+        ui.add_enabled_ui(navigation_enabled, |ui| {
+            favorites_outcome = self.favorites.render_manager(ui.ctx(), &self.address);
+        });
         self.apply_favorites_outcome(favorites_outcome);
         #[cfg(windows)]
         let media_controls_inline =
-            self.flow_mode && self.flow_browser.is_controlled() && ui.available_width() >= 520.0;
+            flow_media_controls_inline(self.flow_mode, ui.available_width());
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 #[cfg(windows)]
@@ -2132,10 +2211,14 @@ impl Workspace {
                 // Allocate the actual buttons before the TextEdit. The address
                 // uses whatever width remains, keeping the dock stable while its
                 // resize handle is dragged.
-                let go = ui.button("Aller").clicked();
+                let go = ui
+                    .add_enabled(navigation_enabled, egui::Button::new("Aller"))
+                    .clicked();
                 let response = ui.add_sized(
                     egui::vec2(ui.available_width().max(0.0), ui.spacing().interact_size.y),
-                    egui::TextEdit::singleline(&mut self.address).hint_text("https://exemple.com"),
+                    egui::TextEdit::singleline(&mut self.address)
+                        .hint_text("Adresse de destination · https://exemple.com")
+                        .interactive(navigation_enabled),
                 );
                 self.address_edited |= response.changed();
                 if go
@@ -2152,7 +2235,15 @@ impl Workspace {
             if media_controls_inline {
                 self.flow_browser.controls_status_ui(ui);
             } else {
-                self.flow_browser.compact_controls_ui(ui);
+                self.flow_browser.controls_ui(ui);
+            }
+        } else {
+            ui.small(&self.browser.status);
+            if self.browser.automation_suspended {
+                ui.colored_label(
+                    crate::ui_theme::warning(ui),
+                    "Navigation de page détectée; le contrôle automatisé est suspendu.",
+                );
             }
         }
         if let Some(error) = self.last_error.as_deref() {
@@ -2199,9 +2290,16 @@ impl Workspace {
             // The CEF child HWND receives native pointer input above egui.
             // Keep the SidePanel's drag target clear when this browser is docked.
             let mut browser_rect = response.rect;
-            if reserve_resize_grip {
+            if let Some(dock) = reserve_resize_grip {
                 let inset = ui.style().interaction.resize_grab_radius_side + 2.0;
-                browser_rect.min.x = (browser_rect.min.x + inset).min(browser_rect.max.x);
+                match dock {
+                    crate::layout::DockPosition::Right => {
+                        browser_rect.min.x = (browser_rect.min.x + inset).min(browser_rect.max.x);
+                    }
+                    crate::layout::DockPosition::Bottom => {
+                        browser_rect.min.y = (browser_rect.min.y + inset).min(browser_rect.max.y);
+                    }
+                }
             }
             Some(browser_rect)
         }
@@ -2211,8 +2309,9 @@ impl Workspace {
         }
     }
 
-    fn side_panel(&mut self, ui: &mut egui::Ui, project_id: &str) {
-        ui.heading("Agent et résultats");
+    fn search_panel(&mut self, ui: &mut egui::Ui, project_id: &str) {
+        ui.heading("Recherche de médias");
+        ui.label("Trouve des vidéos ou des images avec le fournisseur sélectionné.");
         let mut selected_provider = self.selected_provider.clone();
         ui.horizontal(|ui| {
             ui.label("Fournisseur d’agent");
@@ -2232,7 +2331,7 @@ impl Workspace {
             self.selected_provider = selected_provider;
             self.api_key_input.clear();
         }
-        ui.small("Ce fournisseur concerne les actions d’agent; le navigateur peut visiter n’importe quel site Web.");
+        ui.small("La navigation Web et les favoris sont dans le panneau droit, onglet Navigateur.");
         match self.selected_provider.as_str() {
             "pexels" | "pixabay" => {
                 let key_status = api_key_saved(&self.selected_provider)
@@ -2246,7 +2345,7 @@ impl Workspace {
                     .unwrap_or("Gestionnaire Windows indisponible");
                 ui.small(key_status);
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.api_key_input).password(true).hint_text("clé API").desired_width(ui.available_width() - 75.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.api_key_input).password(true).hint_text("clé API").desired_width((ui.available_width() - 100.0).max(80.0)));
                     if ui.button("Enregistrer").clicked() {
                         match save_api_key(&self.selected_provider, &self.api_key_input) {
                             Ok(()) => { self.api_key_input.clear(); self.last_notice = Some("Clé stockée dans le Gestionnaire d’informations d’identification Windows.".to_owned()); self.last_error = None; }
@@ -2306,6 +2405,13 @@ impl Workspace {
                         params: json!({"media_type":self.search_media_type,"query":self.search_query,"per_page":20}),
                     };
                     match submit_request(request) {
+                        Ok(result) if result["cache_hit"] == true => {
+                            self.last_notice = Some(format!(
+                                "Résultats récents réutilisés ({}) sans nouvel appel API.",
+                                result["cached_from_request_id"].as_str().unwrap_or("cache")
+                            ));
+                            self.last_error = None;
+                        }
                         Ok(_) => {
                             self.last_notice = Some(
                                 "Recherche mise en file; le scheduler partagé la lancera."
@@ -2318,30 +2424,15 @@ impl Workspace {
                 }
             }
             "meta-ai" => {
-                ui.label("Connecte-toi dans la page intégrée. L’envoi de prompts et la récupération des originaux restent désactivés jusqu’à la validation du parcours connecté.");
+                ui.label("Connecte-toi dans le Navigateur du panneau droit. L’envoi de prompts et la récupération des originaux restent désactivés jusqu’à la validation du parcours connecté.");
             }
             "google-flow" => {
-                ui.label("Ouvre le favori Google Flow pour te connecter dans le navigateur intégré. La génération par agent reste désactivée jusqu’à validation du projet, du quota gratuit et du téléchargement MP4.");
+                ui.label("Ouvre le favori Google Flow dans le Navigateur du panneau droit. La génération par agent reste désactivée jusqu’à validation du projet, du quota gratuit et du téléchargement MP4.");
             }
             "google-vids" => {
-                ui.label("La connexion Google Vids utilise le mode Connexion Google du navigateur complet. La préparation et l’export par l’agent restent à valider avant activation.");
+                ui.label("Connecte-toi à Google Vids dans le Navigateur du panneau droit. La préparation et l’export par l’agent restent à valider avant activation.");
             }
             _ => {}
-        }
-        ui.separator();
-        #[cfg(windows)]
-        {
-            ui.small(if self.flow_mode {
-                self.flow_browser.status()
-            } else {
-                &self.browser.status
-            });
-            if !self.flow_mode && self.browser.automation_suspended {
-                ui.colored_label(
-                    crate::ui_theme::warning(ui),
-                    "Navigation de page détectée; CDP reste activé pour cette vue.",
-                );
-            }
         }
         if let Some(error) = &self.last_error {
             ui.colored_label(crate::ui_theme::error(ui), error);
@@ -2355,6 +2446,9 @@ impl Workspace {
             ui.small(notice);
         }
         ui.separator();
+    }
+
+    fn tasks_panel(&mut self, ui: &mut egui::Ui, project_id: &str) {
         ui.horizontal(|ui| {
             ui.label("Tâches");
             if self.worker.is_some() {
@@ -2419,6 +2513,39 @@ impl Workspace {
         #[cfg(not(windows))]
         {
             None
+        }
+    }
+
+    pub fn media_import_busy(&self) -> bool {
+        #[cfg(windows)]
+        {
+            return self.flow_browser.import_busy();
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    pub fn take_project_media_request(&mut self) -> Option<(String, Option<String>)> {
+        #[cfg(windows)]
+        {
+            return self.flow_browser.take_project_media_request();
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+
+    pub fn take_project_selection_request(&mut self) -> bool {
+        #[cfg(windows)]
+        {
+            return self.flow_browser.take_project_selection_request();
+        }
+        #[cfg(not(windows))]
+        {
+            false
         }
     }
 
@@ -2651,7 +2778,7 @@ impl EmbeddedBrowser {
         let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
             .with_additional_browser_args(crate::browser_cdp::WEBVIEW2_BROWSER_ARGUMENTS)
             .with_url(initial_url.as_str())
-            .with_bounds(browser_bounds(rect))
+            .with_bounds(crate::webview_host::browser_bounds(rect))
             .with_focused(true)
             .with_navigation_handler(move |target| {
                 if normalize_navigation_url(&target).is_ok() {
@@ -2745,7 +2872,7 @@ impl EmbeddedBrowser {
             }
         } else if let Some(view) = host.view(Surface::Sites) {
             let geometry_ready = if let Some(rect) = rect {
-                match view.set_bounds(browser_bounds(rect)) {
+                match view.set_bounds(crate::webview_host::browser_bounds(rect)) {
                     Ok(()) => true,
                     Err(error) => {
                         self.status =
@@ -2789,7 +2916,7 @@ impl EmbeddedBrowser {
                 BrowserEvent::Popup(url) => {
                     self.automation_suspended = true;
                     self.status = format!(
-                        "La page a demandé une fenêtre séparée ({url}); cette version conserve une seule vue et a bloqué la fenêtre. Termine la connexion dans la page intégrée si possible."
+                        "La page a demandé une fenêtre séparée ({url}); cette version conserve une seule vue et a bloqué la fenêtre. Termine la connexion dans le Navigateur du panneau droit si possible."
                     );
                 }
                 BrowserEvent::DownloadBlocked(url) => {
@@ -2866,14 +2993,6 @@ fn self_dummy_browser_event(
     .map_err(|_| ())
 }
 
-#[cfg(windows)]
-fn browser_bounds(rect: egui::Rect) -> wry::Rect {
-    wry::Rect {
-        position: wry::dpi::LogicalPosition::new(rect.left().max(0.0), rect.top().max(0.0)).into(),
-        size: wry::dpi::LogicalSize::new(rect.width().max(1.0), rect.height().max(1.0)).into(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -2881,7 +3000,7 @@ mod tests {
         claim_next_job, cleanup_after_failure, cleanup_partial_downloads, combine_secondary_error,
         enqueue_validated, existing_request_response, get_job, hash_existing_download,
         host_allowed, normalize_navigation_url, read_search_result, recover_interrupted,
-        row_to_site_job, runtime_status, safe_media_url, safe_url_label,
+        row_to_site_job, runtime_status, safe_media_url, safe_url_label, site_project_exists,
         transition_job_in_database, validate_action, write_stream_to_staging,
     };
     use crate::storage::Database;
@@ -3204,6 +3323,107 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM site_jobs", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 1);
+        drop(database);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn completed_pixabay_searches_are_reused_for_24_hours_by_exact_request_scope() {
+        let root = test_root();
+        let mut database = Database::open_at(&root).unwrap();
+        add_project(&database, "project-1");
+        add_project(&database, "project-2");
+        let original_request = request(
+            "pixabay",
+            "media.search",
+            json!({"media_type":"videos","query":"deep forest","per_page":20,"page":1}),
+        );
+        enqueue_validated(&mut database, original_request.clone()).unwrap();
+        let completed_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        database.connection.execute(
+            "UPDATE site_jobs SET status='completed',outputs_json=?1,completed_at_ms=?2,updated_at_ms=?2 WHERE request_id=?3",
+            rusqlite::params![json!({"items":[]}).to_string(), completed_at_ms, original_request.request_id],
+        ).unwrap();
+
+        let repeated_request = SiteRequest {
+            request_id: "req-2".into(),
+            ..original_request.clone()
+        };
+        let reused = enqueue_validated(&mut database, repeated_request).unwrap();
+        assert_eq!(reused["cache_hit"], true);
+        assert_eq!(reused["requested_request_id"], "req-2");
+        assert_eq!(reused["cached_from_request_id"], "req-1");
+        assert_eq!(reused["job"]["request_id"], "req-1");
+
+        let changed_query = SiteRequest {
+            request_id: "req-3".into(),
+            params: json!({"media_type":"videos","query":"forest at sunrise","per_page":20,"page":1}),
+            ..original_request.clone()
+        };
+        assert_eq!(
+            enqueue_validated(&mut database, changed_query).unwrap()["existing"],
+            false
+        );
+
+        let other_project = SiteRequest {
+            request_id: "req-4".into(),
+            project_id: "project-2".into(),
+            ..original_request.clone()
+        };
+        assert_eq!(
+            enqueue_validated(&mut database, other_project).unwrap()["existing"],
+            false
+        );
+
+        let expired_at_ms = completed_at_ms - super::MEDIA_SEARCH_CACHE_TTL_MS - 1;
+        database
+            .connection
+            .execute(
+                "UPDATE site_jobs SET completed_at_ms=?1 WHERE request_id='req-1'",
+                [expired_at_ms],
+            )
+            .unwrap();
+        let expired_request = SiteRequest {
+            request_id: "req-5".into(),
+            ..original_request
+        };
+        let expired = enqueue_validated(&mut database, expired_request).unwrap();
+        assert_eq!(expired["existing"], false);
+        assert_ne!(expired["job"]["request_id"], "req-1");
+
+        let count: i64 = database
+            .connection
+            .query_row("SELECT COUNT(*) FROM site_jobs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 4);
+        drop(database);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn media_preflight_accepts_active_canonical_registry_projects() {
+        let root = test_root();
+        let database = Database::open_at(&root).unwrap();
+        add_project(&database, "legacy-native-project");
+        database.connection.execute(
+            "INSERT INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,source_fingerprint,updated_at_ms)
+             VALUES('00000099','canonical-registry-project','Canonical registry project','draft-99',0,'verified',?1,1)",
+            ["a".repeat(64)],
+        ).unwrap();
+        database.connection.execute(
+            "INSERT INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,source_fingerprint,updated_at_ms)
+             VALUES('00000100','archived-registry-project','Archived registry project','draft-100',1,'verified',?1,1)",
+            ["b".repeat(64)],
+        ).unwrap();
+
+        assert!(site_project_exists(&database, "legacy-native-project").unwrap());
+        assert!(site_project_exists(&database, "canonical-registry-project").unwrap());
+        assert!(!site_project_exists(&database, "archived-registry-project").unwrap());
+        assert!(!site_project_exists(&database, "unknown-project").unwrap());
+
         drop(database);
         let _ = std::fs::remove_dir_all(root);
     }

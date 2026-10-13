@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="700" viewBox="0 0 1050 700">
+  <defs>
+    <style>
+      .ui { font-family: "Segoe UI", Arial, sans-serif; fill: #263238; }
+      .muted { fill: #68797a; }
+      .small { font-size: 13px; }
+      .icon { fill: none; stroke: #526466; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .active { fill: #edf2df; stroke: #7b9d3a; stroke-width: 1; }
+      .accent { stroke: #769633; }
+    </style>
+  </defs>
+  <rect width="1050" height="700" fill="#f5f7f1"/>
+  <rect x="0" y="0" width="1050" height="46" fill="#f1f2ef"/>
+  <line x1="0" y1="46" x2="1050" y2="46" stroke="#d5ddda"/>
+  <text class="ui small" x="90" y="28">Onglets ouverts</text>
+  <rect class="active" x="166" y="8" width="184" height="30" rx="5"/>
+  <circle class="icon accent" cx="185" cy="23" r="7"/>
+  <path class="icon accent" d="M178 23h14M185 16c4 4 4 10 0 14M185 16c-4 4-4 10 0 14"/>
+  <text class="ui small" x="201" y="27">Sites et médias</text>
+  <text class="ui muted small" x="879" y="28">Sélecteur des espaces principaux</text>
+  <rect class="active" x="875" y="43" width="158" height="32" rx="4"/>
+  <text class="ui small" x="889" y="64">Atelier natif</text>
+  <path class="icon" d="M1012 56l5 5 5-5"/>
+
+  <rect x="0" y="47" width="76" height="653" fill="#f6f8f3"/>
+  <line x1="75.5" y1="47" x2="75.5" y2="700" stroke="#d3dcda"/>
+  <g class="icon">
+    <rect x="33" y="73" width="10" height="10" rx="1"/><path d="M31 70h14v16H31z"/>
+    <path d="M32 136l6-6 6 6M34 135v7h8v-7"/>
+    <path d="M31 188h13v10H31zM31 188l6.5 5 6.5-5"/>
+    <path d="M32 241v-8l6-4 6 4v8h-12zM36 241v-5h4v5"/>
+    <circle cx="38" cy="289" r="7"/><path d="M38 284v5l4 3"/>
+    <rect x="32" y="334" width="12" height="8" rx="1"/><path d="M34 338h8M35 342v3M41 342v3"/>
+    <path d="M38 407a8 8 0 1 0 0 16 8 8 0 1 0 0-16zM38 403v4M38 423v4M30 415h-4M50 415h-4M32.3 409.3l-2.8-2.8M46.5 423.5l-2.8-2.8M43.7 409.3l2.8-2.8M29.5 423.5l2.8-2.8"/>
+  </g>
+  <line x1="14" y1="376" x2="62" y2="376" stroke="#c9d3d0"/>
+  <line x1="14" y1="455" x2="62" y2="455" stroke="#c9d3d0"/>
+  <rect class="active" x="13" y="476" width="50" height="42" rx="7"/>
+  <g class="icon accent">
+    <circle cx="38" cy="497" r="8"/>
+    <path d="M30 497h16M38 489c4 4 4 12 0 16M38 489c-4 4-4 12 0 16"/>
+  </g>
+  <text class="ui small" x="88" y="112">Maquette d’implantation — écran Sites et médias</text>
+  <text class="ui muted small" x="88" y="137">L’onglet actif reste visible en haut; l’accès dédié est ajouté sous Paramètres dans le rail.</text>
+  <rect x="88" y="160" width="920" height="492" rx="8" fill="#eef2e9" stroke="#d2dcd7"/>
+  <text class="ui" x="112" y="207" font-size="20">Sites et médias</text>
+  <text class="ui muted small" x="112" y="232">L’espace conserve son navigateur, ses favoris et ses outils média.</text>
+  <rect x="112" y="252" width="635" height="350" rx="5" fill="#e9efe5" stroke="#d0d9d2"/>
+  <text class="ui muted" x="211" y="432" font-size="16">Navigateur intégré</text>
+  <line x1="769" y1="252" x2="769" y2="602" stroke="#d0d9d2"/>
+  <text class="ui" x="793" y="281" font-size="17">Agent et résultats</text>
+  <text class="ui muted small" x="793" y="307">Recherche et enregistrement de médias</text>
+  <text class="ui muted small" x="793" y="334">du projet actif.</text>
+  <path d="M50 532v25" stroke="#197b55" stroke-width="2" stroke-dasharray="4 4"/>
+  <text x="88" y="682" fill="#197b55" font-family="Segoe UI, Arial, sans-serif" font-size="12">Nouvelle entrée du rail : icône Sites · infobulle « Sites et médias »</text>
+</svg>

@@ -10,11 +10,13 @@ Ce dossier rassemble les consignes transversales qui étaient développées dans
 | Budget, espace de travail et automatisation | [02-budget-automatisation.md](./02-budget-automatisation.md) | Coûts, dépôt unique, portée des surfaces, scripts et dépendances |
 | Modularité du code, tous langages | [09-modularite.md](./09-modularite.md) | Toute modification de code, découpage des responsabilités et suivi des grandes zones restantes |
 | CapCut, vidéo et médias | [03-video-capcut-medias.md](./03-video-capcut-medias.md) | Montage, voix, ressources, prompts, finition des petits détails, chemins exécutables et accès aux livrables |
+| Recherche de médias, B-roll et repérage timecodé | [10-recherche-medias-broll.md](./10-recherche-medias-broll.md) | Recherche via Sites, provenance et licences, références YouTube/Clip.Cafe, transcription locale et points de coupe |
 | Identité et liaison des projets de production | [04-identite-projets-production.md](./04-identite-projets-production.md) | Vocabulaire, unicité et titre exact pour la liaison CapCut |
 | Mémoire et notes | [05-memoire-et-notes.md](./05-memoire-et-notes.md) | Lecture de mémoire, rapports, propriété des règles et notes éditoriales |
 | Application web | [06-application-web.md](./06-application-web.md) | React, Redux Toolkit, RTK Query et persistance |
 | Logiciel de bureau | [07-logiciel-de-bureau.md](./07-logiciel-de-bureau.md) | Cible hybride native/WebView2, outils autorisés, flux agents et mesures |
 | Moteur vidéo Canvas/WebCodecs; historique HyperFrames et Remotion | [08-remotion-hyperframes.md](./08-remotion-hyperframes.md) | Rendu déterministe, migration unique, critères de parité et provenance historique |
+| Motion design | [11-motion-design.md](./11-motion-design.md) | Toute conception, animation, correction ou revue de scènes vidéo graphiques; méthode et bibliothèque du skill local |
 
 ## Autres autorités du dépôt
 

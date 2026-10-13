@@ -13,6 +13,51 @@ const MAX_BATCH_BYTES: u64 = 2 * MAX_FILE_BYTES;
 const TOOL_ID: &str = "sites-browser";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+pub(super) struct ImportFailure {
+    pub selection_index: usize,
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(super) struct FileVerification {
+    pub path: String,
+    pub bytes: Option<u64>,
+    pub expected_sha256: String,
+    pub actual_sha256: Option<String>,
+    pub project_reference_matches: bool,
+    pub present: bool,
+    pub size_matches: bool,
+    pub hash_matches: bool,
+    pub preview_supported: Option<bool>,
+    pub dimensions: Option<(u32, u32)>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(super) struct ImportedMedia {
+    pub artifact: ArtifactRecord,
+    pub verification: FileVerification,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(super) struct ImportReport {
+    pub operation_id: String,
+    pub project_id: String,
+    pub project_title: String,
+    pub requested_count: usize,
+    pub saved_count: usize,
+    pub deduplicated_count: usize,
+    pub failed_count: usize,
+    pub verified: bool,
+    pub directory: String,
+    pub artifacts: Vec<ImportedMedia>,
+    pub failures: Vec<ImportFailure>,
+    pub cleanup_warnings: Vec<String>,
+    pub completed_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Project {
     pub project_id: String,
     pub title: String,
@@ -43,6 +88,28 @@ pub(super) fn clean_url(input: &str) -> String {
     let _ = url.set_username("");
     let _ = url.set_password(None);
     url.to_string()
+}
+
+pub(super) fn declared_body_length(resource: &serde_json::Value) -> Option<u64> {
+    let headers = resource.get("headers")?.as_object()?;
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value)
+    };
+    let content_encoding = header("content-encoding")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("identity"));
+    if content_encoding.is_some() {
+        return None;
+    }
+    header("content-length").and_then(|value| {
+        value
+            .as_u64()
+            .or_else(|| value.as_str()?.trim().parse::<u64>().ok())
+    })
 }
 
 fn now_ms() -> i64 {
@@ -119,16 +186,21 @@ pub(super) struct Batch {
     quality: &'static str,
     started_at: i64,
     bytes: u64,
+    requested_count: usize,
+    deduplicated_count: usize,
+    retrying: bool,
     artifacts: Vec<ArtifactRecord>,
-    failures: Vec<serde_json::Value>,
+    failures: Vec<ImportFailure>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
     operation: OperationRecord,
     artifacts: Vec<ArtifactRecord>,
     expected_revision: i64,
+    #[serde(default)]
+    report: Option<ImportReport>,
 }
 
 impl Batch {
@@ -173,18 +245,111 @@ impl Batch {
             quality,
             started_at: now_ms(),
             bytes: 0,
+            requested_count: usize::from(quality == "site_download"),
+            deduplicated_count: 0,
+            retrying: false,
             artifacts: Vec::new(),
             failures: Vec::new(),
         })
+    }
+
+    pub fn set_requested_count(&mut self, count: usize) {
+        self.requested_count = count;
+    }
+
+    pub fn operation_id(&self) -> &str {
+        &self.operation_id
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    pub fn reverify(
+        project: Project,
+        page: &str,
+        operation_id: &str,
+    ) -> Result<ImportReport, String> {
+        let batch = Self::with_id(project, page, "displayed_source", operation_id.to_owned())?;
+        batch.resume_receipt()
+    }
+
+    pub fn retry(
+        project: Project,
+        page: &str,
+        quality: &'static str,
+        operation_id: &str,
+        retry_indexes: &[usize],
+    ) -> Result<Self, String> {
+        let mut batch = Self::with_id(project, page, quality, operation_id.to_owned())?;
+        let receipt_path = batch.directory.join("import-receipt.json");
+        let file = File::open(&receipt_path).map_err(|error| {
+            format!(
+                "Le reçu de l’opération {} est indisponible : {error}",
+                operation_id
+            )
+        })?;
+        let receipt: Receipt = serde_json::from_reader(file.take(4 * 1024 * 1024))
+            .map_err(|_| "Le reçu de reprise est illisible; les fichiers conservés.".to_owned())?;
+        if receipt.operation.operation_id != operation_id
+            || receipt.operation.project_id != batch.project.project_id
+            || receipt.operation.tool_id != TOOL_ID
+            || receipt.expected_revision != batch.project.revision
+        {
+            return Err("Le projet ou sa révision diffère du reçu; reprise refusée.".to_owned());
+        }
+        let previous = receipt.report.unwrap_or(ImportReport {
+            operation_id: receipt.operation.operation_id.clone(),
+            project_id: receipt.operation.project_id.clone(),
+            project_title: batch.project.title.clone(),
+            requested_count: receipt.artifacts.len(),
+            saved_count: receipt.artifacts.len(),
+            deduplicated_count: 0,
+            failed_count: 0,
+            verified: false,
+            directory: batch.directory.to_string_lossy().into_owned(),
+            artifacts: Vec::new(),
+            failures: Vec::new(),
+            cleanup_warnings: Vec::new(),
+            completed_at_ms: now_ms(),
+        });
+        if retry_indexes.iter().any(|index| {
+            !previous
+                .failures
+                .iter()
+                .any(|failure| failure.selection_index == *index)
+        }) {
+            return Err(
+                "La reprise doit viser uniquement les médias en échec de cette opération."
+                    .to_owned(),
+            );
+        }
+        batch.started_at = receipt
+            .operation
+            .started_at_ms
+            .unwrap_or(receipt.operation.created_at_ms);
+        batch.retrying = true;
+        batch.requested_count = previous.requested_count;
+        batch.deduplicated_count = previous.deduplicated_count;
+        batch.artifacts = receipt.artifacts;
+        batch.failures = previous
+            .failures
+            .into_iter()
+            .filter(|failure| !retry_indexes.contains(&failure.selection_index))
+            .collect();
+        Ok(batch)
     }
 
     pub fn has_receipt(&self) -> bool {
         self.directory.join("import-receipt.json").is_file()
     }
 
-    pub fn note_failure(&mut self, index: usize, reason: &str) {
-        self.failures
-            .push(json!({"selection_index":index,"reason":reason}));
+    pub fn note_failure(&mut self, index: usize, name: &str, reason: &str) {
+        self.failures.push(ImportFailure {
+            selection_index: index,
+            name: name.to_owned(),
+            reason: reason.to_owned(),
+        });
     }
 
     pub fn stage<R: Read>(
@@ -193,13 +358,23 @@ impl Batch {
         name: &str,
         stop: &AtomicBool,
     ) -> Result<Option<ArtifactRecord>, String> {
+        self.stage_with_expected_bytes(reader, name, stop, None)
+    }
+
+    pub fn stage_with_expected_bytes<R: Read>(
+        &mut self,
+        reader: R,
+        name: &str,
+        stop: &AtomicBool,
+        expected_bytes: Option<u64>,
+    ) -> Result<Option<ArtifactRecord>, String> {
         if self.artifacts.len() >= 100 {
             return Err("Un import est limité à 100 médias.".to_owned());
         }
         let temporary = self
             .directory
             .join(format!("{}.part", uuid::Uuid::new_v4().simple()));
-        let result = self.stage_inner(reader, name, stop, &temporary);
+        let result = self.stage_inner(reader, name, stop, expected_bytes, &temporary);
         if temporary.exists() {
             fs::remove_file(&temporary).map_err(|error| {
                 format!("Nettoyage du fichier partiel échoué : {error}; import : {result:?}")
@@ -213,6 +388,8 @@ impl Batch {
                 .any(|existing| existing.sha256 == artifact.sha256)
             {
                 self.artifacts.push(artifact.clone());
+            } else {
+                self.deduplicated_count += 1;
             }
         }
         Ok(artifact)
@@ -223,6 +400,7 @@ impl Batch {
         mut reader: R,
         name: &str,
         stop: &AtomicBool,
+        expected_bytes: Option<u64>,
         temporary: &Path,
     ) -> Result<Option<ArtifactRecord>, String> {
         let mut output = OpenOptions::new()
@@ -260,6 +438,12 @@ impl Batch {
                 .write_all(&buffer[..count])
                 .map_err(|error| format!("Écriture du média échouée : {error}"))?;
             digest.update(&buffer[..count]);
+        }
+        if expected_bytes.is_some_and(|expected| expected != length) {
+            return Err(format!(
+                "Téléchargement incomplet : {length} octets reçus, alors que le serveur en a déclaré {}.",
+                expected_bytes.unwrap_or_default()
+            ));
         }
         self.bytes += length;
         let Some((kind, mime, extension)) = media_format(&header) else {
@@ -365,27 +549,19 @@ impl Batch {
         Ok(())
     }
 
-    pub fn commit(self) -> Result<(usize, String), String> {
-        if self.has_receipt() {
+    pub fn commit(self) -> Result<ImportReport, String> {
+        if self.has_receipt() && !self.retrying {
             return self.resume_receipt();
         }
-        if self.artifacts.is_empty() {
-            return Err("Aucun média reconnu dans le téléchargement.".to_owned());
-        }
         let completed = now_ms();
-        let operation = OperationRecord {
-            operation_id: self.operation_id,
+        let mut operation = OperationRecord {
+            operation_id: self.operation_id.clone(),
             project_id: self.project.project_id.clone(),
-            draft_id: self.project.draft_id,
+            draft_id: self.project.draft_id.clone(),
             tool_id: TOOL_ID.to_owned(),
-            status: if self.failures.is_empty() {
-                "completed"
-            } else {
-                "partial"
-            }
-            .to_owned(),
+            status: "verifying".to_owned(),
             settings: json!({"quality":self.quality,"revision":self.project.revision}),
-            inputs: json!({"source_page":self.page}),
+            inputs: json!({"source_page":self.page,"requested_count":self.requested_count}),
             outputs: json!({"artifacts":self.artifacts.iter().map(|item| &item.artifact_id).collect::<Vec<_>>(),
                 "failures":self.failures}),
             error: None,
@@ -394,45 +570,165 @@ impl Batch {
             completed_at_ms: Some(completed),
             duration_ms: Some(completed - self.started_at),
         };
-        // Keep a real receipt for recovery if SQLite rejects a changed/archived project.
-        let receipt = self.directory.join("import-receipt.json");
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&receipt)
-            .map_err(|error| format!("Reçu d’import impossible : {error}"))?;
-        serde_json::to_writer_pretty(
-            &mut file,
-            &json!({"operation":operation,
-            "artifacts":self.artifacts,"expected_revision":self.project.revision}),
+        let mut report = ImportReport {
+            operation_id: self.operation_id.clone(),
+            project_id: self.project.project_id.clone(),
+            project_title: self.project.title.clone(),
+            requested_count: self.requested_count,
+            saved_count: self.artifacts.len(),
+            deduplicated_count: self.deduplicated_count,
+            failed_count: self.failures.len(),
+            verified: false,
+            directory: self.directory.to_string_lossy().into_owned(),
+            artifacts: Vec::new(),
+            failures: self.failures.clone(),
+            cleanup_warnings: Vec::new(),
+            completed_at_ms: completed,
+        };
+        let receipt_path = self.directory.join("import-receipt.json");
+        write_receipt(
+            &receipt_path,
+            &operation,
+            &self.artifacts,
+            self.project.revision,
+            &report,
         )
-        .map_err(|error| format!("Reçu d’import illisible : {error}"))?;
-        file.sync_all().map_err(|error| error.to_string())?;
-        Database::open()?
-            .save_operation_and_artifacts_at_revision(
+        .map_err(|error| {
+            format!(
+                "Reçu d’import impossible : {error}. Fichiers conservés dans {}.",
+                self.directory.display()
+            )
+        })?;
+
+        // First commit the receipt and exact project references atomically. A
+        // separate Database::open below proves the result from a fresh reader.
+        let persist = if self.artifacts.is_empty() {
+            Database::open()?.save_operation_record_at_revision(&operation, self.project.revision)
+        } else {
+            Database::open()?.save_operation_and_artifacts_at_revision(
                 &operation,
                 &self.artifacts,
                 self.project.revision,
             )
-            .map_err(|error| {
-                format!(
-                    "{error} Médias et reçu conservés dans {}.",
-                    self.directory.display()
-                )
+        };
+        persist.map_err(|error| {
+            format!(
+                "{error} Le rattachement au projet n’est pas confirmé; fichiers et reçu conservés dans {}.",
+                self.directory.display()
+            )
+        })?;
+
+        let fresh = Database::open()?;
+        let database_artifacts = fresh.list_artifacts(&self.project.project_id)?;
+        let database_operations = fresh.list_operations(&self.project.project_id)?;
+        let attached_operation = database_operations
+            .iter()
+            .find(|candidate| candidate.operation_id == self.operation_id);
+        let canonical_directory = self
+            .directory
+            .canonicalize()
+            .map_err(|error| format!("Relecture du dossier d’import impossible : {error}"))?;
+        for artifact in &self.artifacts {
+            let database_reference_matches = database_artifacts.iter().any(|saved| {
+                saved.artifact_id == artifact.artifact_id
+                    && saved.project_id == self.project.project_id
+                    && saved.tool_id == artifact.tool_id
+                    && saved.sha256 == artifact.sha256
+                    && saved.storage_ref == artifact.storage_ref
+            }) && attached_operation
+                .is_some_and(|saved| operation_contains_artifact(saved, &artifact.artifact_id));
+            let verification =
+                verify_artifact(artifact, &canonical_directory, database_reference_matches);
+            if !is_verified(&verification) {
+                report.failed_count += 1;
+                report.failures.push(ImportFailure {
+                    selection_index: 0,
+                    name: artifact.name.clone(),
+                    reason: verification.error.clone().unwrap_or_else(|| {
+                        "La relecture du fichier, de son empreinte ou de son rattachement a échoué.".to_owned()
+                    }),
+                });
+            }
+            report.artifacts.push(ImportedMedia {
+                artifact: artifact.clone(),
+                verification,
+            });
+        }
+        report.verified = !report.artifacts.is_empty()
+            && report
+                .artifacts
+                .iter()
+                .all(|item| is_verified(&item.verification));
+        let verified_count = report
+            .artifacts
+            .iter()
+            .filter(|item| is_verified(&item.verification))
+            .count();
+        operation.status = if report.verified && report.failed_count == 0 {
+            "completed"
+        } else if verified_count > 0 {
+            "partial"
+        } else {
+            "failed"
+        }
+        .to_owned();
+        operation.error = if report.failed_count > 0 {
+            Some(format!(
+                "{} média(s) demandent une reprise ou une vérification.",
+                report.failed_count
+            ))
+        } else {
+            None
+        };
+        operation.outputs = serde_json::to_value(&report)
+            .map_err(|error| format!("Rapport d’import illisible : {error}"))?;
+        let mut finalizer = Database::open()?;
+        finalizer.save_operation_record(&operation).map_err(|error| {
+            format!(
+                "Les fichiers ont été rattachés, mais le résultat final n’a pas pu être inscrit : {error}. Dossier : {}.",
+                self.directory.display()
+            )
+        })?;
+        if let Err(error) = write_receipt(
+            &receipt_path,
+            &operation,
+            &self.artifacts,
+            self.project.revision,
+            &report,
+        ) {
+            let warning = format!("La mise à jour finale du reçu a échoué : {error}");
+            report.cleanup_warnings.push(warning);
+            operation.outputs = serde_json::to_value(&report)
+                .map_err(|error| format!("Rapport d’import illisible : {error}"))?;
+            finalizer.save_operation_record(&operation).map_err(|save_error| {
+                format!("{}; le rapport SQLite n’a pas pu conserver cet avertissement : {save_error}", report.cleanup_warnings[0])
             })?;
-        Ok((self.artifacts.len(), self.project.project_id))
+        }
+
+        // Confirm the terminal operation/report on another fresh connection.
+        let confirmed = Database::open()?;
+        let confirmed_operations = confirmed.list_operations(&self.project.project_id)?;
+        let saved_report = confirmed_operations
+            .iter()
+            .find(|saved| saved.operation_id == self.operation_id)
+            .ok_or("L’opération n’apparaît pas dans la relecture finale SQLite.")?;
+        if saved_report.outputs["operation_id"].as_str() != Some(&self.operation_id) {
+            return Err(
+                "Le rapport final relu dans SQLite ne correspond pas à cette opération.".to_owned(),
+            );
+        }
+        Ok(report)
     }
 
-    fn resume_receipt(self) -> Result<(usize, String), String> {
+    fn resume_receipt(self) -> Result<ImportReport, String> {
         let file = File::open(self.directory.join("import-receipt.json"))
             .map_err(|error| error.to_string())?;
-        let receipt: Receipt = serde_json::from_reader(file.take(2 * 1024 * 1024))
+        let receipt: Receipt = serde_json::from_reader(file.take(4 * 1024 * 1024))
             .map_err(|_| "Reçu d’import conservé mais illisible.")?;
         if receipt.operation.operation_id != self.operation_id
             || receipt.operation.project_id != self.project.project_id
             || receipt.operation.tool_id != TOOL_ID
             || receipt.expected_revision != self.project.revision
-            || receipt.artifacts.is_empty()
             || receipt.artifacts.len() > 100
         {
             return Err(
@@ -444,49 +740,576 @@ impl Batch {
             .directory
             .canonicalize()
             .map_err(|error| error.to_string())?;
-        let mut total = 0;
+        let mut report = receipt.report.unwrap_or(ImportReport {
+            operation_id: receipt.operation.operation_id.clone(),
+            project_id: receipt.operation.project_id.clone(),
+            project_title: self.project.title.clone(),
+            requested_count: receipt.artifacts.len(),
+            saved_count: receipt.artifacts.len(),
+            deduplicated_count: 0,
+            failed_count: 0,
+            verified: false,
+            directory: self.directory.to_string_lossy().into_owned(),
+            artifacts: Vec::new(),
+            failures: Vec::new(),
+            cleanup_warnings: Vec::new(),
+            completed_at_ms: now_ms(),
+        });
+        if report.operation_id != self.operation_id || report.project_id != self.project.project_id
+        {
+            return Err(
+                "Le rapport conservé appartient à une autre opération ou un autre projet."
+                    .to_owned(),
+            );
+        }
+        report
+            .failures
+            .retain(|failure| failure.selection_index > 0);
+        let database = Database::open()?;
+        let stored_artifacts = database.list_artifacts(&self.project.project_id)?;
+        let stored_operation = database
+            .list_operations(&self.project.project_id)?
+            .into_iter()
+            .find(|operation| operation.operation_id == self.operation_id);
+        report.artifacts.clear();
+        report.failed_count = report.failures.len();
         for artifact in &receipt.artifacts {
-            let path = Path::new(&artifact.storage_ref);
-            let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
             if artifact.project_id != self.project.project_id
                 || artifact.tool_id != TOOL_ID
                 || !artifact
                     .artifact_id
                     .starts_with(&format!("{}-", self.operation_id))
-                || metadata.file_type().is_symlink()
-                || !metadata.is_file()
-                || path
-                    .canonicalize()
-                    .map_err(|error| error.to_string())?
-                    .parent()
-                    != Some(directory.as_path())
-                || metadata.len() > MAX_FILE_BYTES
             {
-                return Err("Un média du reçu est invalide; fichiers conservés.".to_owned());
+                return Err(
+                    "Un média du reçu appartient à un autre projet ou outil; fichiers conservés."
+                        .to_owned(),
+                );
             }
-            total += metadata.len();
-            if total > MAX_BATCH_BYTES {
-                return Err("Le reçu dépasse la taille d’un lot.".to_owned());
+            let database_reference_matches = stored_artifacts.iter().any(|saved| {
+                saved.artifact_id == artifact.artifact_id
+                    && saved.project_id == self.project.project_id
+                    && saved.sha256 == artifact.sha256
+                    && saved.storage_ref == artifact.storage_ref
+            }) && stored_operation.as_ref().is_some_and(
+                |operation| operation_contains_artifact(operation, &artifact.artifact_id),
+            );
+            let verification = verify_artifact(artifact, &directory, database_reference_matches);
+            if !is_verified(&verification) {
+                report.failed_count += 1;
+                report.failures.push(ImportFailure {
+                    selection_index: 0,
+                    name: artifact.name.clone(),
+                    reason: verification
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "Vérification du reçu échouée.".to_owned()),
+                });
             }
-            let mut file = File::open(path).map_err(|error| error.to_string())?;
-            let mut digest = Sha256::new();
-            let mut buffer = vec![0_u8; 256 * 1024];
-            loop {
-                let count = file.read(&mut buffer).map_err(|error| error.to_string())?;
-                if count == 0 {
-                    break;
-                }
-                digest.update(&buffer[..count]);
-            }
-            if format!("{:x}", digest.finalize()) != artifact.sha256 {
-                return Err("Un média a changé depuis son reçu; reprise suspendue.".to_owned());
-            }
+            report.artifacts.push(ImportedMedia {
+                artifact: artifact.clone(),
+                verification,
+            });
         }
-        Database::open()?.save_operation_and_artifacts_at_revision(
-            &receipt.operation,
+        report.verified = !report.artifacts.is_empty()
+            && report
+                .artifacts
+                .iter()
+                .all(|item| is_verified(&item.verification));
+        let operation_was_stored = stored_operation.is_some();
+        let mut operation = stored_operation.unwrap_or_else(|| receipt.operation.clone());
+        operation.status = if report.verified && report.failed_count == 0 {
+            "completed"
+        } else if report
+            .artifacts
+            .iter()
+            .any(|item| is_verified(&item.verification))
+        {
+            "partial"
+        } else {
+            "failed"
+        }
+        .to_owned();
+        operation.error = (report.failed_count > 0).then(|| {
+            format!(
+                "{} média(s) demandent une reprise ou une vérification.",
+                report.failed_count
+            )
+        });
+        operation.outputs = serde_json::to_value(&report)
+            .map_err(|error| format!("Rapport de reprise illisible : {error}"))?;
+        if !operation_was_stored {
+            if receipt.artifacts.is_empty() {
+                Database::open()?
+                    .save_operation_record_at_revision(&operation, receipt.expected_revision)?;
+            } else {
+                Database::open()?.save_operation_and_artifacts_at_revision(
+                    &operation,
+                    &receipt.artifacts,
+                    receipt.expected_revision,
+                )?;
+            }
+        } else {
+            Database::open()?.save_operation_record(&operation)?;
+        }
+        write_receipt(
+            &self.directory.join("import-receipt.json"),
+            &operation,
             &receipt.artifacts,
             receipt.expected_revision,
+            &report,
         )?;
-        Ok((receipt.artifacts.len(), self.project.project_id))
+        Ok(report)
+    }
+}
+
+pub fn persist_report(report: &ImportReport) -> Result<(), String> {
+    let mut database = Database::open()?;
+    let mut operation = database
+        .list_operations(&report.project_id)?
+        .into_iter()
+        .find(|operation| {
+            operation.operation_id == report.operation_id
+                && operation.project_id == report.project_id
+                && operation.tool_id == TOOL_ID
+        })
+        .ok_or("L’opération d’import n’est plus présente dans ce projet.")?;
+    operation.outputs = serde_json::to_value(report)
+        .map_err(|error| format!("Rapport d’import illisible : {error}"))?;
+    database.save_operation_record(&operation)?;
+
+    let receipt_path = Path::new(&report.directory).join("import-receipt.json");
+    if receipt_path.is_file() {
+        let file = File::open(&receipt_path).map_err(|error| error.to_string())?;
+        let receipt: Receipt = serde_json::from_reader(file.take(4 * 1024 * 1024))
+            .map_err(|_| "Reçu d’import conservé mais illisible.")?;
+        if receipt.operation.operation_id != report.operation_id
+            || receipt.operation.project_id != report.project_id
+        {
+            return Err(
+                "Le reçu n’appartient pas à cette opération; avertissement non archivé.".to_owned(),
+            );
+        }
+        write_receipt(
+            &receipt_path,
+            &operation,
+            &receipt.artifacts,
+            receipt.expected_revision,
+            report,
+        )?;
+    }
+
+    let confirmed = Database::open()?
+        .list_operations(&report.project_id)?
+        .into_iter()
+        .find(|saved| saved.operation_id == report.operation_id)
+        .ok_or("Rapport mis à jour mais absent de la relecture SQLite.")?;
+    if confirmed.outputs != serde_json::to_value(report).map_err(|error| error.to_string())? {
+        return Err("Le rapport mis à jour diffère de sa relecture SQLite.".to_owned());
+    }
+    Ok(())
+}
+
+fn write_receipt(
+    path: &Path,
+    operation: &OperationRecord,
+    artifacts: &[ArtifactRecord],
+    expected_revision: i64,
+    report: &ImportReport,
+) -> Result<(), String> {
+    let parent = path.parent().ok_or("Dossier du reçu manquant.")?;
+    let temporary = parent.join(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temporary)
+        .map_err(|error| error.to_string())?;
+    serde_json::to_writer_pretty(
+        &mut file,
+        &Receipt {
+            operation: operation.clone(),
+            artifacts: artifacts.to_vec(),
+            expected_revision,
+            report: Some(report.clone()),
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    file.sync_all().map_err(|error| error.to_string())?;
+    drop(file);
+    replace_file(&temporary, path).map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        error.to_string()
+    })
+}
+
+#[cfg(windows)]
+fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    unsafe extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+    let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+    let destination: Vec<u16> = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    // SAFETY: Both paths are NUL-terminated and remain alive for this call.
+    if unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            destination.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+    fs::rename(source, destination)
+}
+
+fn verify_artifact(
+    artifact: &ArtifactRecord,
+    directory: &Path,
+    project_reference_matches: bool,
+) -> FileVerification {
+    let path = Path::new(&artifact.storage_ref);
+    let mut verification = FileVerification {
+        path: artifact.storage_ref.clone(),
+        bytes: None,
+        expected_sha256: artifact.sha256.clone(),
+        actual_sha256: None,
+        project_reference_matches,
+        present: false,
+        size_matches: false,
+        hash_matches: false,
+        preview_supported: None,
+        dimensions: None,
+        error: None,
+    };
+    let result = (|| -> Result<(), String> {
+        let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err("La référence ne désigne pas un fichier ordinaire.".to_owned());
+        }
+        let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+        if canonical.parent() != Some(directory) {
+            return Err("Le fichier n’est pas dans le dossier de cette opération.".to_owned());
+        }
+        if metadata.len() > MAX_FILE_BYTES {
+            return Err("Le fichier dépasse la limite de vérification de 1 Gio.".to_owned());
+        }
+        verification.present = true;
+        verification.bytes = Some(metadata.len());
+        let expected_bytes = artifact.metadata["bytes"].as_u64();
+        verification.size_matches =
+            expected_bytes.is_none_or(|expected| expected == metadata.len());
+        let mut file = File::open(&canonical).map_err(|error| error.to_string())?;
+        let mut digest = Sha256::new();
+        let mut buffer = vec![0; 256 * 1024];
+        loop {
+            let count = file.read(&mut buffer).map_err(|error| error.to_string())?;
+            if count == 0 {
+                break;
+            }
+            digest.update(&buffer[..count]);
+        }
+        let actual = format!("{:x}", digest.finalize());
+        verification.hash_matches = actual.eq_ignore_ascii_case(&artifact.sha256);
+        verification.actual_sha256 = Some(actual);
+        if artifact.kind == "image" {
+            match path.extension().and_then(|value| value.to_str()) {
+                Some("png" | "jpg" | "jpeg" | "bmp" | "webp") => {
+                    let mut reader = image::ImageReader::open(&canonical)
+                        .map_err(|error| error.to_string())?
+                        .with_guessed_format()
+                        .map_err(|error| error.to_string())?;
+                    let mut limits = image::Limits::default();
+                    limits.max_image_width = Some(10_000);
+                    limits.max_image_height = Some(10_000);
+                    limits.max_alloc = Some(512 * 1024 * 1024);
+                    reader.limits(limits);
+                    let decoded = reader.decode().map_err(|error| {
+                        format!("Décodage complet de l’image impossible : {error}")
+                    })?;
+                    verification.dimensions = Some(image::GenericImageView::dimensions(&decoded));
+                    verification.preview_supported = Some(true);
+                }
+                _ => {
+                    // GIF and AVIF are recognized as image files, but their
+                    // decoders are not bundled. Keep them accessible while
+                    // reporting that native preview is unavailable.
+                    verification.preview_supported = Some(false);
+                }
+            }
+        }
+        if !verification.project_reference_matches {
+            return Err(
+                "Le fichier n’est pas rattaché au bon projet dans une nouvelle lecture SQLite."
+                    .to_owned(),
+            );
+        }
+        if !verification.size_matches {
+            return Err(
+                "La taille du fichier ne correspond pas aux métadonnées enregistrées.".to_owned(),
+            );
+        }
+        if !verification.hash_matches {
+            return Err("L’empreinte SHA-256 du fichier ne correspond pas au reçu.".to_owned());
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        verification.error = Some(error);
+    }
+    verification
+}
+
+fn is_verified(verification: &FileVerification) -> bool {
+    verification.present
+        && verification.size_matches
+        && verification.hash_matches
+        && verification.project_reference_matches
+        && verification.error.is_none()
+}
+
+fn operation_contains_artifact(operation: &OperationRecord, artifact_id: &str) -> bool {
+    operation.outputs["artifacts"]
+        .as_array()
+        .is_some_and(|artifacts| {
+            artifacts.iter().any(|entry| {
+                entry.as_str() == Some(artifact_id)
+                    || entry["artifact"]["artifact_id"].as_str() == Some(artifact_id)
+            })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image_artifact(path: &Path, bytes: &[u8]) -> ArtifactRecord {
+        ArtifactRecord {
+            artifact_id: "browser-test-image".to_owned(),
+            project_id: "project-test".to_owned(),
+            tool_id: TOOL_ID.to_owned(),
+            kind: "image".to_owned(),
+            name: "fixture.png".to_owned(),
+            mime_type: "image/png".to_owned(),
+            storage_ref: path.to_string_lossy().into_owned(),
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+            prompt: None,
+            metadata: json!({"bytes": bytes.len()}),
+            created_at_ms: 1,
+            updated_at_ms: 1,
+        }
+    }
+
+    fn operation() -> OperationRecord {
+        OperationRecord {
+            operation_id: "browser-test-operation".to_owned(),
+            project_id: "project-test".to_owned(),
+            draft_id: None,
+            tool_id: TOOL_ID.to_owned(),
+            status: "verifying".to_owned(),
+            settings: json!({}),
+            inputs: json!({}),
+            outputs: json!({"artifacts": []}),
+            error: None,
+            created_at_ms: 1,
+            started_at_ms: Some(1),
+            completed_at_ms: None,
+            duration_ms: None,
+        }
+    }
+
+    fn report(project_title: &str) -> ImportReport {
+        ImportReport {
+            operation_id: "browser-test-operation".to_owned(),
+            project_id: "project-test".to_owned(),
+            project_title: project_title.to_owned(),
+            requested_count: 1,
+            saved_count: 0,
+            deduplicated_count: 0,
+            failed_count: 1,
+            verified: false,
+            directory: String::new(),
+            artifacts: Vec::new(),
+            failures: Vec::new(),
+            cleanup_warnings: Vec::new(),
+            completed_at_ms: 1,
+        }
+    }
+
+    #[test]
+    fn durable_receipt_is_atomically_replaced_when_an_operation_is_reverified() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-receipt-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("import-receipt.json");
+        let operation = operation();
+        let artifacts = Vec::new();
+
+        write_receipt(&path, &operation, &artifacts, 4, &report("Projet avant")).unwrap();
+        write_receipt(
+            &path,
+            &operation,
+            &artifacts,
+            4,
+            &report("Projet revérifié"),
+        )
+        .unwrap();
+
+        let saved: Receipt = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.report.unwrap().project_title, "Projet revérifié");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn verification_checks_presence_size_hash_and_project_reference() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-file-verification-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("fixture.bin");
+        let contents = b"durable media fixture";
+        fs::write(&path, contents).unwrap();
+        let canonical_directory = directory.canonicalize().unwrap();
+        let artifact = ArtifactRecord {
+            artifact_id: "browser-test-operation-1".to_owned(),
+            project_id: "project-test".to_owned(),
+            tool_id: TOOL_ID.to_owned(),
+            kind: "file".to_owned(),
+            name: "fixture.bin".to_owned(),
+            mime_type: "application/octet-stream".to_owned(),
+            storage_ref: path.to_string_lossy().into_owned(),
+            sha256: format!("{:x}", Sha256::digest(contents)),
+            prompt: None,
+            metadata: json!({"bytes": contents.len()}),
+            created_at_ms: 1,
+            updated_at_ms: 1,
+        };
+
+        let verified = verify_artifact(&artifact, &canonical_directory, true);
+        assert!(is_verified(&verified));
+        assert_eq!(verified.bytes, Some(contents.len() as u64));
+        assert!(verified.hash_matches);
+        assert!(verified.project_reference_matches);
+        assert!(!is_verified(&verify_artifact(
+            &artifact,
+            &canonical_directory,
+            false
+        )));
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn supported_images_must_decode_completely_before_they_are_verified() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-image-verification-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("fixture.png");
+        let mut valid_png = Vec::new();
+        image::DynamicImage::new_rgba8(2, 2)
+            .write_to(
+                &mut std::io::Cursor::new(&mut valid_png),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        fs::write(&path, &valid_png).unwrap();
+        let canonical_directory = directory.canonicalize().unwrap();
+        let valid_artifact = image_artifact(&path, &valid_png);
+        let valid = verify_artifact(&valid_artifact, &canonical_directory, true);
+        assert!(is_verified(&valid));
+        assert_eq!(valid.dimensions, Some((2, 2)));
+        assert_eq!(valid.preview_supported, Some(true));
+
+        // A PNG through the complete IHDR chunk passes a dimensions-only
+        // check, even though its image payload and IEND are missing.
+        let truncated_png = &valid_png[..33];
+        fs::write(&path, truncated_png).unwrap();
+        let truncated_artifact = image_artifact(&path, truncated_png);
+        let truncated = verify_artifact(&truncated_artifact, &canonical_directory, true);
+        assert!(!is_verified(&truncated));
+        assert!(truncated.hash_matches);
+        assert!(truncated.error.is_some());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn declared_content_length_is_case_insensitive_and_ignored_for_encoded_bodies() {
+        assert_eq!(
+            declared_body_length(&json!({"headers": {"Content-Length": "42"}})),
+            Some(42)
+        );
+        assert_eq!(
+            declared_body_length(&json!({"headers": {"content-length": 42}})),
+            Some(42)
+        );
+        assert_eq!(
+            declared_body_length(&json!({
+                "headers": {"content-length": "42", "Content-Encoding": "gzip"}
+            })),
+            None
+        );
+    }
+
+    #[test]
+    fn staging_rejects_a_body_shorter_than_its_reliable_http_length() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-short-body-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgba8(1, 1)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut batch = Batch {
+            project: Project {
+                project_id: "project-test".to_owned(),
+                title: "Projet test".to_owned(),
+                revision: 1,
+                draft_id: None,
+            },
+            directory: directory.clone(),
+            operation_id: "browser-test-short-body".to_owned(),
+            page: "https://example.test/".to_owned(),
+            quality: "displayed_source",
+            started_at: 1,
+            bytes: 0,
+            requested_count: 1,
+            deduplicated_count: 0,
+            retrying: false,
+            artifacts: Vec::new(),
+            failures: Vec::new(),
+        };
+        let error = batch
+            .stage_with_expected_bytes(
+                std::io::Cursor::new(&png),
+                "fixture.png",
+                &AtomicBool::new(false),
+                Some(png.len() as u64 + 10),
+            )
+            .unwrap_err();
+        assert!(error.contains("Téléchargement incomplet"));
+        assert_eq!(batch.bytes, 0);
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+
+        fs::remove_dir_all(directory).unwrap();
     }
 }

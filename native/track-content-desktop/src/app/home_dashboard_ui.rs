@@ -572,7 +572,7 @@ fn show_home_issues(ui: &mut egui::Ui, app: &mut TrackContentApp, issues: &[Stri
     }
 }
 
-fn show_home_executions(
+pub(super) fn show_home_executions(
     ui: &mut egui::Ui,
     app: &mut TrackContentApp,
     recent_plan_runs: &[crate::domain::RunSummary],
@@ -690,7 +690,7 @@ fn status_color(ui: &egui::Ui, status: &str) -> egui::Color32 {
     }
 }
 
-fn unresolved_home_issues(
+pub(super) fn unresolved_home_issues(
     app: &TrackContentApp,
     dashboard_plan: Option<&crate::domain::RunPlan>,
 ) -> Vec<String> {

@@ -8,10 +8,12 @@ Ce fichier reste le marqueur de racine du dépôt et l’entrée vers les consig
 | Budget, dossier unique, automatisation et dépendances | [02-budget-automatisation.md](memory/agents/02-budget-automatisation.md) |
 | Modularité du code, tous langages | [09-modularite.md](memory/agents/09-modularite.md) |
 | CapCut, production vidéo, finition des petits détails, médias, prompts et interface de résultats | [03-video-capcut-medias.md](memory/agents/03-video-capcut-medias.md) |
+| Recherche de médias, B-roll, licences et repérage timecodé | [10-recherche-medias-broll.md](memory/agents/10-recherche-medias-broll.md) |
 | Identité des projets et liaison CapCut | [04-identite-projets-production.md](memory/agents/04-identite-projets-production.md) |
 | Mémoire opérationnelle et notes éditoriales | [05-memoire-et-notes.md](memory/agents/05-memoire-et-notes.md) |
 | Architecture React et Redux de l’application web | [06-application-web.md](memory/agents/06-application-web.md) |
 | Logiciel natif de bureau et intégration WebView2 | [07-logiciel-de-bureau.md](memory/agents/07-logiciel-de-bureau.md) |
 | Moteur vidéo Canvas/WebCodecs — HyperFrames historique, Remotion interdit | [08-remotion-hyperframes.md](memory/agents/08-remotion-hyperframes.md) |
+| Motion design — méthode de conception, chorégraphie, exemples et critique visuelle obligatoires | [11-motion-design.md](memory/agents/11-motion-design.md) |
 
 Les consignes du registre de production restent dans [project/AGENTS.md](project/AGENTS.md) et [project/Index.md](project/Index.md). Pour les commandes, suivre leurs guides et registres indiqués dans l’index thématique.

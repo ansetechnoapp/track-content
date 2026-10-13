@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\studio-overlap-review\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1080
+  },
+  "projectState": "active",
+  "executableSha256": "8985cf8e3c3fb06c04abbf3ce1ca1df72596e6bdc2fa36cc0113cb1bca5b75bc",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-o6NbLB",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "editing-studio-project-picker",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-project-picker-overlay-2026-10-12\\post-build-captures\\project-picker-1920x1080\\editing-studio-project-picker.png",
+      "sha256": "84e7d99be91de5108d9bd8a95837133e60ae39e430ff5ff82d8e4bb996da72c8",
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

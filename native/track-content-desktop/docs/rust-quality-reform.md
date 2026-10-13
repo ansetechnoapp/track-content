@@ -2,6 +2,10 @@
 
 Mis à jour le **10 octobre 2026**. Ce document conserve les pratiques retenues et ordonne les lots de réforme du dépôt. Il est révisé à la fin de chaque lot; `memory/index.md` renvoie aux comptes rendus datés qui conservent les preuves et incidents.
 
+### Ajout modulaire du pilotage live — 13 octobre 2026
+
+La nouvelle frontière est divisée entre contrat/persistance `agent_runtime/`, commandes/entrées/rendu `app/agent_runtime_{state,input,ui}.rs` et adaptateurs externes `agent-control/`. La façade possède seulement les hooks. Le builder de mise à jour partage la même source et le verrou Cargo; il publie une image vérifiée sans arrêter une fenêtre ouverte. Tests **334/0/1** et intégration **28/28**; détails, incidents et limites dans le [compte rendu](../../../memory/2026-10-13/desktop-agent-live-control.md). Les grandes zones restantes restent au plan ci-dessous.
+
 ### Correction ciblée du dock droit
 
 La géométrie et les bornes restent propriétaires de `sites.rs`, `shell_ui.rs` et `layout.rs`; la capture manuelle a été retirée de la façade `app.rs` et de l’état du shell. Les tests des contrôles réels sont isolés dans `sites/dock_ui_tests.rs`; le banc shell/CEF est dans `gui_diagnostics/dock_resize.rs`, derrière la feature de diagnostic. Suite 283/0/1 et contrôle natif automatique 800 → 500 → 720 réussis. Ce lot ciblé ne clôt pas les autres extractions ou la qualification de saisie Google. Voir les [preuves et limites](../../../memory/2026-10-10/desktop-right-panel-resize.md).

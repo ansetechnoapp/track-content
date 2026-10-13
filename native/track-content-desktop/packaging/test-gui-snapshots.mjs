@@ -8,8 +8,8 @@ import { runLocalCommand } from "../../../tools/local-process.mjs";
 const values = new Map();
 for (let index = 2; index < process.argv.length; index += 2) {
   const key = process.argv[index];
-  if (!["--executable", "--output-dir", "--working-dir", "--surface", "--size", "--project-state"].includes(key) || values.has(key) || !process.argv[index + 1]) {
-    throw new Error("Arguments fermés : --executable, --output-dir, --working-dir, et éventuellement --surface/--size/--project-state.");
+  if (!["--executable", "--output-dir", "--working-dir", "--surface", "--size", "--project-state", "--studio-fixture"].includes(key) || values.has(key) || !process.argv[index + 1]) {
+    throw new Error("Arguments fermés : --executable, --output-dir, --working-dir, et éventuellement --surface/--size/--project-state/--studio-fixture.");
   }
   values.set(key, process.argv[index + 1]);
 }
@@ -20,28 +20,30 @@ if (![executable, outputDir, cwd].every((value) => value && path.isAbsolute(valu
 if (!/^(?:track-content-desktop|TrackContentDesktop)\.exe$/iu.test(path.basename(executable))) throw new Error("Binaire Desktop attendu.");
 await stat(executable);
 await stat(cwd);
-await mkdir(outputDir); // Never replace a previous report.
 const profile = await mkdtemp(path.join(os.tmpdir(), "track-native-gui-test-"));
 const local = path.join(profile, "LocalAppData");
 const data = path.join(local, "TrackContent/Desktop");
 await mkdir(data, { recursive: true });
 const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data };
 const run = (args) => runLocalCommand(executable, args, { cwd, additionalEnv,
-  resources: { memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic"] }, timeoutMs: 60_000, maxStdoutBytes: 2 * 1024 * 1024 });
+  resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, maxStdoutBytes: 2 * 1024 * 1024 });
 const initialized = await run(["operations", "gui-fixture"]);
 if (initialized.code !== 0) throw new Error(initialized.stderr);
 const catalog = await run(["tools"]);
 if (catalog.code !== 0) throw new Error(catalog.stderr);
 const tools = JSON.parse(catalog.stdout);
-const surfaces = ["home", "projects", "history", "production", "production-brief", "import", "sites", "settings", "tools", "tools-recovery", "tools-terminal", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
+const surfaces = ["home", "primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-flow-dock", "settings", "tools", "tools-recovery", "tools-terminal", "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
 const requestedSurface = values.get("--surface");
 if (requestedSurface && !surfaces.includes(requestedSurface)) throw new Error("Surface absente du catalogue.");
 const requestedSize = values.get("--size") || "1280x820";
-const supportedSizes = new Map([["980x680", [980, 680]], ["1280x820", [1280, 820]], ["1600x1000", [1600, 1000]]]);
+const supportedSizes = new Map([["980x680", [980, 680]], ["1280x820", [1280, 820]], ["1600x1000", [1600, 1000]], ["1920x1058", [1920, 1058]], ["1920x1080", [1920, 1080]]]);
 const [width, height] = supportedSizes.get(requestedSize) || [];
-if (!width || !height) throw new Error("Tailles prises en charge : 980x680, 1280x820 ou 1600x1000 points egui.");
+if (!width || !height) throw new Error("Tailles prises en charge : 980x680, 1280x820, 1600x1000, 1920x1058 ou 1920x1080 points egui.");
 const projectState = values.get("--project-state") || "active";
 if (!["active", "empty"].includes(projectState)) throw new Error("États projet pris en charge : active ou empty.");
+const studioFixture = values.get("--studio-fixture") || "empty";
+if (!["empty", "review"].includes(studioFixture)) throw new Error("Fixtures Studio prises en charge : empty ou review.");
+await mkdir(outputDir); // Never replace a previous report; validate arguments before creating it.
 const databasePath = path.join(data, "track-content.db");
 const db = new DatabaseSync(databasePath);
 const now = Date.now();
@@ -49,6 +51,7 @@ const title = "Diagnostic natif — fixture synthétique";
 db.prepare("INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?,?,1,'native',?,?)").run("gui-fixture", title, now, now);
 db.prepare("INSERT INTO project_revisions(project_id,revision,title,content_json,source,created_at_ms) VALUES(?,1,?,?,'native',?)").run("gui-fixture", title, JSON.stringify({ media: [] }), now);
 db.prepare("INSERT INTO capcut_links(project_id,draft_id,studio_title,capcut_title,linked_at_ms) VALUES(?,?,?,?,?)").run("gui-fixture", "GUI-FIXTURE-DRAFT", title, title, now);
+db.prepare("INSERT OR IGNORE INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,observed_capcut_title,link_issue,source_fingerprint,updated_at_ms) VALUES(?,?,?, ?,0,'missing',NULL,NULL,?,?)").run("gui-fixture-folder", "gui-fixture", title, "GUI-FIXTURE-DRAFT", "gui-fixture-source", now);
 if (projectState === "active") {
   db.prepare("INSERT INTO app_settings(setting_key,value_json,updated_at_ms) VALUES('active_project_id',?,?)").run(JSON.stringify("gui-fixture"), now);
 }
@@ -63,6 +66,61 @@ db.prepare("INSERT INTO app_settings(setting_key,value_json,updated_at_ms) VALUE
   terminal_right_width: 500,
   terminal_height: 300,
 }), now);
+if (studioFixture === "review") {
+  const studioRoot = path.join(data, "editing-studio");
+  const mediaDir = path.join(studioRoot, "renders", "render-fixture");
+  const proofDir = path.join(studioRoot, "proofs");
+  await mkdir(mediaDir, { recursive: true });
+  await mkdir(proofDir, { recursive: true });
+  const videoPath = path.join(mediaDir, "version-1.mp4");
+  const generated = await runLocalCommand("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24",
+    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "3",
+    "-c:v", "libopenh264", "-b:v", "1M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", videoPath], {
+    cwd, additionalEnv, timeoutMs: 120_000, maxStdoutBytes: 256 * 1024,
+    resources: { profile: "render", memoryMiB: 1024, cpuThreads: 2, locks: ["native:editing-studio-media"] },
+  });
+  if (generated.code !== 0) throw new Error(`Création de la vidéo synthétique impossible : ${generated.stderr}`);
+  const probe = await runLocalCommand("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", videoPath], {
+    cwd, additionalEnv, timeoutMs: 30_000, maxStdoutBytes: 2 * 1024 * 1024,
+    resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: ["native:editing-studio-media"] },
+  });
+  if (probe.code !== 0) throw new Error(`Lecture des métadonnées synthétiques impossible : ${probe.stderr}`);
+  const probed = JSON.parse(probe.stdout);
+  const video = probed.streams.find((stream) => stream.codec_type === "video");
+  if (!video || video.codec_name !== "h264") throw new Error("La fixture Studio exige un encodeur H.264 FFmpeg.");
+  const ratio = (value) => value.split("/").map(Number);
+  const [fpsNum, fpsDen] = ratio(video.avg_frame_rate);
+  const [timeBaseNum, timeBaseDen] = ratio(video.time_base);
+  const frameProbe = await runLocalCommand("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_frames",
+    "-show_entries", "frame=best_effort_timestamp", "-of", "csv=p=0", videoPath], {
+    cwd, additionalEnv, timeoutMs: 30_000, maxStdoutBytes: 4 * 1024 * 1024,
+    resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: ["native:editing-studio-media"] },
+  });
+  if (frameProbe.code !== 0) throw new Error(`Index synthétique des images impossible : ${frameProbe.stderr}`);
+  const framePts = frameProbe.stdout.trim().split(/\r?\n/u).map((value) => BigInt(value.trim()));
+  if (!framePts.length || !fpsNum || !fpsDen || !timeBaseNum || !timeBaseDen) throw new Error("L’index FFprobe de la fixture est incomplet.");
+  const frameIndex = Math.min(Math.floor(framePts.length / 3), framePts.length - 1);
+  const selector = ["select=eq(n", String.fromCharCode(92), `,${frameIndex})`].join("");
+  const proofPath = path.join(proofDir, `frame-${frameIndex}.png`);
+  const extracted = await runLocalCommand("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", videoPath,
+    "-map", "0:v:0", "-vf", selector, "-frames:v", "1", proofPath], {
+    cwd, additionalEnv, timeoutMs: 30_000, maxStdoutBytes: 256 * 1024,
+    resources: { profile: "light", memoryMiB: 256, cpuThreads: 1, locks: ["native:editing-studio-media"] },
+  });
+  if (extracted.code !== 0) throw new Error(`Image de référence synthétique indisponible : ${extracted.stderr}`);
+  const mediaHash = createHash("sha256").update(await readFile(videoPath)).digest("hex");
+  const proofHash = createHash("sha256").update(await readFile(proofPath)).digest("hex");
+  const timestampUs = Number((framePts[frameIndex] - framePts[0]) * BigInt(timeBaseNum) * 1_000_000n / BigInt(timeBaseDen));
+  const durationUs = Math.max(Math.round(Number(probed.format.duration) * 1_000_000), timestampUs);
+  const versionId = "version-fixture-1";
+  const commentId = "comment-fixture-1";
+  db.prepare("INSERT INTO studio_renders(render_id,project_id,name,created_at_ms) VALUES(?,?,?,?)").run("render-fixture", "gui-fixture", "Rendu de démonstration", now);
+  db.prepare("INSERT INTO studio_versions(version_id,render_id,version_number,previous_version_id,storage_path,sha256,duration_us,width,height,frame_count,fps_num,fps_den,time_base_num,time_base_den,codec,origin,artifact_id,request_id,correction_batch_id,created_at_ms) VALUES(?, ?,1,NULL,?,?,?,?,?,?,?,?,?,?,'h264','agent',NULL,?,NULL,?)").run(versionId, "render-fixture", videoPath, mediaHash, durationUs, video.width, video.height, framePts.length, fpsNum, fpsDen, timeBaseNum, timeBaseDen, "gui-studio-fixture-v1", now);
+  db.prepare("INSERT INTO studio_comments(comment_id,version_id,frame_index,pts,time_base_num,time_base_den,timestamp_us,proof_path,proof_sha256,body,status,revision,selected_for_batch,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,'needs_correction',1,0,?,?)").run(commentId, versionId, frameIndex, Number(framePts[frameIndex]), timeBaseNum, timeBaseDen, timestampUs, proofPath, proofHash, "Le sujet est trop proche du bord à cet instant.", now, now);
+  db.prepare("INSERT INTO studio_comment_revisions(comment_id,revision,body,actor,created_at_ms) VALUES(?,1,?,'user',?)").run(commentId, "Le sujet est trop proche du bord à cet instant.", now);
+  db.prepare("INSERT INTO studio_events(project_id,entity_type,entity_id,actor,event_type,payload_json,created_at_ms) VALUES('gui-fixture','version',?,'diagnostic','presented','{}',?)").run(versionId, now);
+}
 db.close();
 const snapshots = [];
 const manifestPath = path.join(outputDir, "snapshots.json");
@@ -70,7 +128,8 @@ const manifest = { schemaVersion: 1, purpose: "native-read-only-framebuffer-diag
   requestedViewportPoints: { width, height },
   projectState,
   executableSha256: createHash("sha256").update(await readFile(executable)).digest("hex"), profile,
-  buildFeature: "gui-diagnostics", releasePackageTested: false, fixture: "synthetic-project-with-no-media-or-real-draft",
+  buildFeature: "gui-diagnostics", releasePackageTested: false,
+  fixture: studioFixture === "review" ? "synthetic-project-with-generated-h264-aac-video-and-frame-review" : "synthetic-project-with-no-media-or-real-draft", studioFixture,
   humanApprovalTested: false, actionParityTested: false, visualInspectionComplete: false, snapshots };
 for (const surface of requestedSurface ? [requestedSurface] : surfaces) {
   const destination = path.join(outputDir, `${surface}.png`);

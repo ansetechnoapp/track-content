@@ -6,10 +6,10 @@
 - Titre exact du projet : `Une minute pour commencer`
 - Identifiant Studio (`projectId`) : `projet-3f424433-6d23-4ac7-8b78-56d34be295d7`
 - Identifiant CapCut (`draftId`) : `94D1C057-99FA-46FE-BF50-E5D052FBC705`
-- Titre affiché par le service CapCut : `Une minute pour commencer`; le dernier audit lit le dossier lié sous le nom `Une-minute-pour-commencer-1791541241422-830e728c`.
-- État de la liaison : identifiants Studio/CapCut connus et association précédemment vérifiée; l’audit du registre du 2026-10-09 signale une divergence de dossier CapCut et de statut Desktop, à résoudre séparément.
+- Titre affiché par le service CapCut : `Une minute pour commencer`; le nom technique du dossier CapCut a été réaligné sur ce titre le 2026-10-12.
+- État de la liaison : les `projectId` et `draftId` canoniques ont été conservés; l’audit du registre du 2026-10-12 confirme la synchronisation globale et `projects list` indique `verified: true`.
 - Date de liaison connue : 2026-10-09T10:20:42.304Z
-- Dernier contrôle : 2026-10-09
+- Dernier contrôle : 2026-10-12; audit du registre synchronisé et projection Desktop vérifiée.
 
 ## Production
 
@@ -39,7 +39,7 @@
 - Master v1 Canvas/WebCodecs : [fichier historique](./production/canvas-webcodecs/renders/2d69cffb-82ab-4884-a090-a61b1998784e-final.mp4). Il ne constitue pas la vidéo prête demandée.
 - Le master v1 avait été importé comme un clip vidéo avec audio dans la piste CapCut `Track Content · Une minute pour commencer`; aucune v2 n’a été ajoutée.
 - Révision v2 terminée : le texte raccourci de 185 mots et l’audio Vivienne complet sont approuvés. Le MP3 dure 59,64 s; son dernier repère vocal est à 59,376 s. Le master [MP4 final](./production/canvas-webcodecs/renders/8c267d0b-b3f5-4544-bfaa-f8d671604354-final.mp4) dure 60,000 s, fait 1080 × 1920 à 30 i/s et a été décodé intégralement. La [planche finale](./production/revision-v2-final-contact-sheet.jpg) a été examinée.
-- Les médias réels Pexels/Pixabay restent bloqués : clé API absente et synchronisation de la bibliothèque Desktop non vérifiée, car son `runtime/node.exe` est absent. Les illustrations dessinées proposées ne sont pas présentées comme des photos ou des vidéos réelles.
-- Le master livré est un rendu local Canvas/WebCodecs, pas un export natif CapCut. Le brouillon CapCut contient toujours le clip v1; le moteur d’export natif exact est désactivé et l’audit de liaison relève une divergence de dossier/titre et de statut Desktop.
-- Audit final du registre : divergence entre le nom du dossier CapCut et le titre attendu, et statut de liaison SQLite Desktop différent de l’inventaire CapCut; aucune identité n’a été modifiée.
+- Les médias réels Pexels/Pixabay restent bloqués faute de clé API dans le Gestionnaire d’informations d’identification Windows. Les essais du 2026-10-12 n’ont déclenché aucune recherche ni aucun téléchargement. Le runtime Node Desktop est présent dans `native/track-content-desktop/runtime/node.exe` et la synchronisation Desktop est vérifiée; les illustrations dessinées ne sont pas présentées comme des médias réels.
+- Le master livré est un rendu local Canvas/WebCodecs, pas un export natif CapCut. Le brouillon CapCut contient toujours le clip v1; le moteur d’export natif exact reste désactivé. La correction du titre CapCut n’a modifié que deux fichiers de métadonnées; la timeline et le clip n’ont pas été touchés.
+- Correction du registre le 2026-10-12 : le rapprochement contrôlé a réaligné le titre du brouillon CapCut sur le titre canonique, sans changer les identifiants. L’audit indique maintenant « synchronisé » et la projection Desktop est vérifiée.
 - Contrôle détaillé : [quality-review.md](./production/quality-review.md).

@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <!--
   typed-prompt: HyperFrames video primitive (product demo / typing)
 
@@ -42,28 +42,23 @@
   styled via #root only, and registers one paused timeline under the literal
   "typed-prompt" key.
 -->
-<html
-  lang="en"
-  data-composition-id="typed-prompt"
-  data-composition-duration="4"
-  data-composition-variables='[
-    { "id": "text", "type": "string", "role": "content", "label": "Text", "description": "The prompt that gets typed.", "default": "Generate a product launch video" },
-    { "id": "prompt_glyph", "type": "string", "role": "style", "label": "Prompt glyph", "description": "Leading glyph before the typed line. Empty string hides it.", "default": ">" },
-    { "id": "cadence", "type": "enum", "role": "timing", "label": "Cadence", "description": "Keystroke rhythm: uniform fixed steps or seeded human chunks.", "default": "human", "options": [{ "value": "uniform", "label": "Uniform" }, { "value": "human", "label": "Human" }] },
-    { "id": "caret", "type": "enum", "role": "style", "label": "Caret", "description": "Blink runs integer sine cycles during typing then goes solid.", "default": "blink", "options": [{ "value": "blink", "label": "Blink" }, { "value": "solid", "label": "Solid" }] },
-    { "id": "correction", "type": "string", "role": "content", "label": "Correction", "description": "Mistyped word typed in place of the final word, then backspaced and corrected. Empty disables.", "default": "" },
-    { "id": "cues", "type": "string", "role": "timing", "label": "Cues", "description": "Comma-separated seconds relative to mount start; cue N anchors the start of word N. Empty uses the authored rhythm.", "default": "" },
-    { "id": "accent", "type": "enum", "role": "style", "label": "Accent", "description": "Color of the prompt glyph and caret.", "default": "green", "options": [{ "value": "green", "label": "Green" }, { "value": "blue", "label": "Blue" }, { "value": "violet", "label": "Violet" }] },
-    { "id": "exit", "type": "enum", "role": "timing", "label": "Exit", "description": "Outgoing transition. Frame roots own transitions; none holds the end frame.", "default": "none", "options": [{ "value": "none", "label": "None" }, { "value": "fade", "label": "Fade" }, { "value": "up", "label": "Up" }] }
-  ]'
->
+<html lang="en" data-composition-id="typed-prompt" data-composition-duration="4" data-composition-variables="[
+    { &quot;id&quot;: &quot;text&quot;, &quot;type&quot;: &quot;string&quot;, &quot;role&quot;: &quot;content&quot;, &quot;label&quot;: &quot;Text&quot;, &quot;description&quot;: &quot;The prompt that gets typed.&quot;, &quot;default&quot;: &quot;Generate a product launch video&quot; },
+    { &quot;id&quot;: &quot;prompt_glyph&quot;, &quot;type&quot;: &quot;string&quot;, &quot;role&quot;: &quot;style&quot;, &quot;label&quot;: &quot;Prompt glyph&quot;, &quot;description&quot;: &quot;Leading glyph before the typed line. Empty string hides it.&quot;, &quot;default&quot;: &quot;>&quot; },
+    { &quot;id&quot;: &quot;cadence&quot;, &quot;type&quot;: &quot;enum&quot;, &quot;role&quot;: &quot;timing&quot;, &quot;label&quot;: &quot;Cadence&quot;, &quot;description&quot;: &quot;Keystroke rhythm: uniform fixed steps or seeded human chunks.&quot;, &quot;default&quot;: &quot;human&quot;, &quot;options&quot;: [{ &quot;value&quot;: &quot;uniform&quot;, &quot;label&quot;: &quot;Uniform&quot; }, { &quot;value&quot;: &quot;human&quot;, &quot;label&quot;: &quot;Human&quot; }] },
+    { &quot;id&quot;: &quot;caret&quot;, &quot;type&quot;: &quot;enum&quot;, &quot;role&quot;: &quot;style&quot;, &quot;label&quot;: &quot;Caret&quot;, &quot;description&quot;: &quot;Blink runs integer sine cycles during typing then goes solid.&quot;, &quot;default&quot;: &quot;blink&quot;, &quot;options&quot;: [{ &quot;value&quot;: &quot;blink&quot;, &quot;label&quot;: &quot;Blink&quot; }, { &quot;value&quot;: &quot;solid&quot;, &quot;label&quot;: &quot;Solid&quot; }] },
+    { &quot;id&quot;: &quot;correction&quot;, &quot;type&quot;: &quot;string&quot;, &quot;role&quot;: &quot;content&quot;, &quot;label&quot;: &quot;Correction&quot;, &quot;description&quot;: &quot;Mistyped word typed in place of the final word, then backspaced and corrected. Empty disables.&quot;, &quot;default&quot;: &quot;&quot; },
+    { &quot;id&quot;: &quot;cues&quot;, &quot;type&quot;: &quot;string&quot;, &quot;role&quot;: &quot;timing&quot;, &quot;label&quot;: &quot;Cues&quot;, &quot;description&quot;: &quot;Comma-separated seconds relative to mount start; cue N anchors the start of word N. Empty uses the authored rhythm.&quot;, &quot;default&quot;: &quot;&quot; },
+    { &quot;id&quot;: &quot;accent&quot;, &quot;type&quot;: &quot;enum&quot;, &quot;role&quot;: &quot;style&quot;, &quot;label&quot;: &quot;Accent&quot;, &quot;description&quot;: &quot;Color of the prompt glyph and caret.&quot;, &quot;default&quot;: &quot;green&quot;, &quot;options&quot;: [{ &quot;value&quot;: &quot;green&quot;, &quot;label&quot;: &quot;Green&quot; }, { &quot;value&quot;: &quot;blue&quot;, &quot;label&quot;: &quot;Blue&quot; }, { &quot;value&quot;: &quot;violet&quot;, &quot;label&quot;: &quot;Violet&quot; }] },
+    { &quot;id&quot;: &quot;exit&quot;, &quot;type&quot;: &quot;enum&quot;, &quot;role&quot;: &quot;timing&quot;, &quot;label&quot;: &quot;Exit&quot;, &quot;description&quot;: &quot;Outgoing transition. Frame roots own transitions; none holds the end frame.&quot;, &quot;default&quot;: &quot;none&quot;, &quot;options&quot;: [{ &quot;value&quot;: &quot;none&quot;, &quot;label&quot;: &quot;None&quot; }, { &quot;value&quot;: &quot;fade&quot;, &quot;label&quot;: &quot;Fade&quot; }, { &quot;value&quot;: &quot;up&quot;, &quot;label&quot;: &quot;Up&quot; }] }
+  ]">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="UTF-8">
     <title>Typed Prompt</title>
   </head>
   <body>
     <template>
-      <div id="root" data-composition-id="typed-prompt" data-duration="4" data-fps="30">
+      <div data-hf-id="hf-o93s" id="root" data-composition-id="typed-prompt" data-duration="4" data-fps="30">
         <style>
           *,
           *::before,
@@ -139,19 +134,11 @@
           }
         </style>
 
-        <div
-          id="typed-prompt-clip"
-          class="tp-clip clip"
-          data-start="0"
-          data-duration="4"
-          data-track-index="0"
-        >
-          <div class="tp-stage" role="img">
-            <div class="tp-shell">
-              <span class="tp-glyph" aria-hidden="true"></span>
-              <span class="tp-line" aria-hidden="true"
-                ><span class="tp-text"></span><span class="tp-caret"></span
-              ></span>
+        <div data-hf-id="hf-t0x5" id="typed-prompt-clip" class="tp-clip clip" data-start="0" data-duration="4" data-track-index="0">
+          <div data-hf-id="hf-1z4v" class="tp-stage" role="img">
+            <div data-hf-id="hf-z7ct" class="tp-shell">
+              <span data-hf-id="hf-qy53" class="tp-glyph" aria-hidden="true"></span>
+              <span data-hf-id="hf-khnx" class="tp-line" aria-hidden="true"><span data-hf-id="hf-rxqr" class="tp-text"></span><span data-hf-id="hf-b99z" class="tp-caret"></span></span>
             </div>
           </div>
         </div>

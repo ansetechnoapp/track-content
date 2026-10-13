@@ -639,6 +639,14 @@ async function audioPipelineRun(runId, request) {
   return Response.json({ run });
 }
 
+function liveness() {
+  return Response.json({
+    service: "speech-removal",
+    processReady: true,
+    capabilities: ["capcut.project-inventory.v1"],
+  }, { headers: { "Cache-Control": "no-store" } });
+}
+
 async function health() {
   if (Date.now() < healthCache.expiresAt) return new Response(healthCache.body, { status: healthCache.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
   const status = engineStatus();
@@ -4106,7 +4114,8 @@ const server = createServer(async (request, response) => {
     const audacityWatcherStateMatch = pathname.match(/^\/api\/audacity\/watchers\/([^/]+)\/state$/);
     const legacySpeechProjectRoute = Boolean(projectFileMatch || projectCapcutActionMatch || projectActionMatch || projectActivationMatch || projectDetailMatch);
     let result;
-    if (request.method === "GET" && pathname === "/health") result = await health();
+    if (request.method === "GET" && pathname === "/health/liveness") result = liveness();
+    else if (request.method === "GET" && pathname === "/health") result = await health();
     else if (request.method === "GET" && pathname === "/api/speech/voice-polish/health") result = voicePolishHealth();
     else if (request.method === "GET" && pathname === "/api/speech/tts/health") result = ttsHealth();
     else if (request.method === "GET" && pathname === "/api/speech/projects") result = Response.json({ error: "Les espaces speech autonomes ont été supprimés. Utilisez la bibliothèque CapCut réelle.", code: "CAPCUT_MIGRATION_REQUIRED" }, { status: 410 });

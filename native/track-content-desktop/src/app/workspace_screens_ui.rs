@@ -1,8 +1,8 @@
 //! Settings, projects, imports, references, and stickman screens.
 
 use super::{
-    Command, Database, ProjectRegistrySyncUiState, RightPanelTab, STICKMAN_PREVIEW_DURATION_MS,
-    Screen, TrackContentApp, egui, mpsc,
+    Command, Database, ProjectRegistrySyncUiState, STICKMAN_PREVIEW_DURATION_MS, Screen,
+    TrackContentApp, egui, mpsc,
 };
 
 impl TrackContentApp {
@@ -174,10 +174,8 @@ impl TrackContentApp {
 
         ui.add_space(12.0);
         let mut navigation_visible = self.shell.layout_preferences.navigation_visible;
-        let mut context_visible = self.shell.layout_preferences.context_visible;
-        let mut right_panel_visible = self.shell.layout_preferences.right_panel_visible;
-        let mut terminal_visible = self.workspaces.terminal_workspace.is_open();
-        let mut terminal_dock = self.workspaces.terminal_workspace.position();
+        let mut panel_visible = self.shell.layout_preferences.panel_visible;
+        let mut panel_dock = self.shell.layout_preferences.panel_dock;
         let mut reset_layout = false;
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.label(
@@ -185,20 +183,18 @@ impl TrackContentApp {
                     .size(18.0)
                     .strong(),
             );
-            ui.small("Ces préférences sont propres à l’application. Masquer le terminal ne ferme pas sa session.");
+            ui.small("Ces préférences sont propres à l’application. Masquer le panneau conserve ses sessions.");
             ui.checkbox(&mut navigation_visible, "Bibliothèque de modules ouverte");
-            ui.checkbox(&mut context_visible, "Contexte inspecteur à droite");
-            ui.checkbox(&mut right_panel_visible, "Panneau latéral droit visible");
-            ui.checkbox(&mut terminal_visible, "Panneau Terminal visible");
+            ui.checkbox(&mut panel_visible, "Panneau commun visible");
             ui.horizontal_wrapped(|ui| {
-                ui.label("Position du terminal");
+                ui.label("Position du panneau");
                 ui.selectable_value(
-                    &mut terminal_dock,
+                    &mut panel_dock,
                     crate::layout::DockPosition::Bottom,
                     "En bas",
                 );
                 ui.selectable_value(
-                    &mut terminal_dock,
+                    &mut panel_dock,
                     crate::layout::DockPosition::Right,
                     "À droite",
                 );
@@ -210,32 +206,15 @@ impl TrackContentApp {
         if reset_layout {
             self.reset_layout_preferences();
         } else if navigation_visible != self.shell.layout_preferences.navigation_visible
-            || context_visible != self.shell.layout_preferences.context_visible
-            || right_panel_visible != self.shell.layout_preferences.right_panel_visible
-            || terminal_visible != self.shell.layout_preferences.terminal_visible
-            || terminal_dock != self.shell.layout_preferences.terminal_dock
+            || panel_visible != self.shell.layout_preferences.panel_visible
+            || panel_dock != self.shell.layout_preferences.panel_dock
         {
-            let opening_empty_right_panel = right_panel_visible
-                && !self.shell.layout_preferences.right_panel_visible
-                && !context_visible
-                && !(terminal_visible && terminal_dock == crate::layout::DockPosition::Right)
-                && !self.shell.right_panel_browser_open
-                && self.shell.pending_right_panel_tab != Some(RightPanelTab::Browser);
-            if opening_empty_right_panel {
-                context_visible = true;
-                self.shell.right_panel_tab = RightPanelTab::Context;
-            }
             self.shell.layout_preferences.navigation_visible = navigation_visible;
-            self.shell.layout_preferences.context_visible = context_visible;
-            self.shell.layout_preferences.right_panel_visible = right_panel_visible;
-            self.shell.layout_preferences.terminal_visible = terminal_visible;
-            self.shell.layout_preferences.terminal_dock = terminal_dock;
+            self.shell.layout_preferences.panel_visible = panel_visible;
             self.workspaces
-                .terminal_workspace
-                .set_visible(terminal_visible);
-            self.workspaces
-                .terminal_workspace
-                .set_position(terminal_dock);
+                .panel
+                .set_dock(&mut self.shell.layout_preferences, panel_dock);
+            self.workspaces.panel.set_visible(panel_visible);
             self.mark_layout_preferences_dirty();
         }
     }
@@ -319,6 +298,9 @@ impl TrackContentApp {
     pub(super) fn projects_screen(&mut self, ui: &mut egui::Ui) {
         ui.heading("Projets");
         ui.label("Les projets sont lus directement depuis le registre project/. Leur synchronisation est vérifiée automatiquement.");
+        if !self.project_catalog.gallery_project_id.is_empty() {
+            self.project_media_gallery_ui(ui);
+        }
         if let Ok(root) = crate::project_root::discover_canonical_project_root() {
             ui.small(format!("Registre canonique : {}", root.display()));
         }
@@ -430,6 +412,7 @@ impl TrackContentApp {
         }
         let project_rows = self.project_catalog.registry_projects.clone();
         let archived_rows = self.project_catalog.archived_registry_projects.clone();
+        let project_activation_blocked = self.workspaces.sites_workspace.media_import_busy();
         ui.small("Fais défiler cette page pour voir tous les projets et les archives.");
         for project in &project_rows {
             crate::ui_theme::workspace_panel(ui, |ui| {
@@ -449,7 +432,10 @@ impl TrackContentApp {
                         .iter()
                         .any(|native| native.project_id == project.project_id)
                     {
-                        if ui.button("Activer").clicked() {
+                        if ui
+                            .add_enabled(!project_activation_blocked, egui::Button::new("Activer"))
+                            .clicked()
+                        {
                             if let Some(native) = self
                                 .project_catalog
                                 .projects
@@ -460,6 +446,9 @@ impl TrackContentApp {
                                 self.activate_project(&native);
                             }
                         }
+                    }
+                    if ui.button("Médias du projet").clicked() {
+                        self.open_project_media_gallery(&project.project_id, None);
                     }
                 });
                 ui.small(format!(
@@ -521,6 +510,9 @@ impl TrackContentApp {
                     ui.horizontal(|ui| {
                         ui.strong(&project.title);
                         ui.colored_label(ui.visuals().weak_text_color(), "ARCHIVÉ");
+                        if ui.button("Médias du projet").clicked() {
+                            self.open_project_media_gallery(&project.project_id, None);
+                        }
                     });
                     ui.small(format!(
                         "Dossier {} · projectId {}",

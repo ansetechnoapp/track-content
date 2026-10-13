@@ -12,6 +12,7 @@ pub enum Icon {
     Settings,
     Context,
     RightPanel,
+    BottomPanel,
     FocusPanel,
     RestorePanel,
     Terminal,
@@ -30,7 +31,6 @@ pub enum Icon {
     NewTab,
     Download,
     Plus,
-    BottomPanel,
 }
 
 fn point(rect: egui::Rect, x: f32, y: f32) -> egui::Pos2 {
@@ -217,6 +217,15 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             line(painter, rect, &[(0.73, 0.36), (0.82, 0.36)], stroke);
             line(painter, rect, &[(0.73, 0.50), (0.82, 0.50)], stroke);
             line(painter, rect, &[(0.73, 0.64), (0.82, 0.64)], stroke);
+        }
+        Icon::BottomPanel => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.10, 0.16), point(rect, 0.90, 0.84)),
+                stroke,
+            );
+            line(painter, rect, &[(0.11, 0.60), (0.89, 0.60)], stroke);
+            line(painter, rect, &[(0.26, 0.73), (0.74, 0.73)], stroke);
         }
         Icon::FocusPanel => {
             line(
@@ -430,15 +439,6 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
         Icon::Plus => {
             line(painter, rect, &[(0.50, 0.18), (0.50, 0.82)], stroke);
             line(painter, rect, &[(0.18, 0.50), (0.82, 0.50)], stroke);
-        }
-        Icon::BottomPanel => {
-            outline_rect(
-                painter,
-                egui::Rect::from_min_max(point(rect, 0.12, 0.14), point(rect, 0.88, 0.86)),
-                stroke,
-            );
-            line(painter, rect, &[(0.14, 0.58), (0.86, 0.58)], stroke);
-            line(painter, rect, &[(0.24, 0.72), (0.76, 0.72)], stroke);
         }
     }
 }

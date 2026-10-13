@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\context-active-review\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 980,
+    "height": 680
+  },
+  "projectState": "empty",
+  "executableSha256": "07595a2e212d35cfb1b92fbb35f83ecf08499a49ef47b9df29daa179517922a8",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-1nuOfc",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "work-panel-home-right",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\unified-work-panel-2026-10-11\\audit-postfix-2026-10-11\\work-panel-home-right-980x680\\work-panel-home-right.png",
+      "sha256": "4234e46a02ee1af541bdf0384caf1a14c47c129c3f11d891d1adc20fb7111b8f",
+      "width": 980,
+      "height": 680
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

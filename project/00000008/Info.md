@@ -11,7 +11,7 @@
 
 ## Production
 
-- **Statut :** aperçu de reprise non validé; la première réalisation reste rejetée à 5/20.
+- **Statut :** aperçu de reprise non validé; la première réalisation reste rejetée à 5/20 (retour de l’utilisateur du 8 octobre 2026 à 15:18:44, heure locale UTC+01:00; détail et preuve dans `users.md`).
 - **Dernier aperçu de travail :** `production/canvas-webcodecs/renders/b8fd25b6-f157-40b8-8710-3831fdea0ac9-preview.mp4` (1280 × 720, 30 i/s, 57,733 s). SHA-256 : `9351a8b71aa49229de4b36b4c72bdfd142bc6ec1c5c156920affd5c718a41064`. Rapport : `C:\Users\kevin\.track-content\TrackContent\Desktop\artifacts\canvas-webcodecs\c665cc65f2735d4cc0d2ed0a\b8fd25b6-f157-40b8-8710-3831fdea0ac9-preview.json`.
 - **Ancien média provisoire :** `production/canvas-webcodecs/renders/58e1f253-d616-4290-86f4-c3f4c1ed9dc1-final.mp4`. Il reste conservé dans le dossier et dans la piste CapCut de 2026-10-09; il ne représente pas la version à livrer.
 - **Moteur :** TypeScript + Canvas 2D + WebCodecs H.264, avec FFmpeg pour le muxage et les contrôles.

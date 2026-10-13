@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Track Content Desktop running-window command v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "request_id", "session_id", "agent_id", "command"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "request_id": {"$ref": "#/$defs/id"},
+    "session_id": {"$ref": "#/$defs/id"},
+    "agent_id": {"$ref": "#/$defs/id"},
+    "expected_project_id": {"anyOf": [{"$ref": "#/$defs/id"}, {"const": ""}, {"type": "null"}]},
+    "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 60000, "default": 15000},
+    "command": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["action", "destination"], "properties": {"action": {"const": "navigate"}, "destination": {"$ref": "#/$defs/id"}}},
+        {"type": "object", "additionalProperties": false, "required": ["action", "project_id"], "properties": {"action": {"const": "select_project"}, "project_id": {"$ref": "#/$defs/id"}}},
+        {"type": "object", "additionalProperties": false, "required": ["action", "tab"], "properties": {"action": {"const": "panel"}, "tab": {"$ref": "#/$defs/id"}}},
+        {"type": "object", "additionalProperties": false, "required": ["action", "url"], "properties": {"action": {"const": "browser_navigate"}, "url": {"type": "string", "pattern": "^https?://"}}},
+        {"type": "object", "additionalProperties": false, "required": ["action", "controlled"], "properties": {"action": {"const": "browser_mode"}, "controlled": {"type": "boolean"}}},
+        {"type": "object", "additionalProperties": false, "required": ["action"], "properties": {"action": {"const": "refresh"}}},
+        {"type": "object", "additionalProperties": false, "required": ["action"], "properties": {"action": {"const": "snapshot"}}},
+        {"type": "object", "additionalProperties": false, "required": ["action","expected_destination","event"], "properties": {"action": {"const": "input"}, "expected_destination": {"$ref":"#/$defs/id"}, "event":{"$ref":"#/$defs/inputEvent"}}},
+        {"type": "object", "additionalProperties": false, "required": ["action", "text"], "properties": {"action": {"const": "message"}, "text": {"type": "string", "minLength": 1, "maxLength": 32768}, "project_id": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}, "reveal": {"type": "boolean", "default": true}, "links": {"type": "array", "maxItems": 20, "items": {"type": "object", "additionalProperties": false, "required": ["label", "url"], "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 200}, "url": {"type": "string", "pattern": "^https?://"}}}}}}
+      ]
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[A-Za-z0-9._:-]+$"},
+    "coordinate":{"type":"number","minimum":0,"maximum":20000},
+    "delta":{"type":"number","minimum":-10000,"maximum":10000},
+    "inputEvent":{"oneOf":[
+      {"type":"object","additionalProperties":false,"required":["type","x","y"],"properties":{"type":{"const":"click"},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"}}},
+      {"type":"object","additionalProperties":false,"required":["type","x","y","phase"],"properties":{"type":{"const":"pointer"},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"phase":{"enum":["move","down","up"]}}},
+      {"type":"object","additionalProperties":false,"required":["type","text"],"properties":{"type":{"const":"text"},"text":{"type":"string","minLength":1,"maxLength":32768}}},
+      {"type":"object","additionalProperties":false,"required":["type","key"],"properties":{"type":{"const":"key"},"key":{"$ref":"#/$defs/id"},"modifiers":{"type":"object","additionalProperties":false,"properties":{"ctrl":{"type":"boolean"},"shift":{"type":"boolean"},"alt":{"type":"boolean"}}}}},
+      {"type":"object","additionalProperties":false,"required":["type","x","y","delta_x","delta_y"],"properties":{"type":{"const":"scroll"},"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"delta_x":{"$ref":"#/$defs/delta"},"delta_y":{"$ref":"#/$defs/delta"}}}
+    ]}
+  }
+}

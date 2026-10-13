@@ -4,7 +4,7 @@
 
 Ce compte rendu décrit un état antérieur du projet, avant le retour utilisateur à 5/20 et la reprise de finition. Le fichier appelé « Livrable » ci-dessous est un ancien rendu, pas l’aperçu courant ni une validation. Pour l’état à la pause et les leçons transversales, consulter `project-00000008-lecons-production-video.md`.
 
-Le 9 octobre 2026, l’utilisateur a évalué à 5/20 la première version et l’a jugée loin de la vidéo source. Il a clarifié que « 12 images par scène » ne s’applique pas à ce type de production et relève surtout de Google Flow. Il faut distinguer la génération directe d’un bitmap du dessin algorithmique de chaque frame.
+Le 8 octobre 2026 à 15:18:44 (heure locale UTC+01:00, message utilisateur de la session Codex `01a11b45-b428-7273-9e70-8624fde49a81`), l’utilisateur a évalué à 5/20 la première version et l’a jugée loin de la vidéo source. Il a clarifié à 15:26:15 le même jour que « 12 images par scène » ne s’applique pas à ce type de production et relève surtout de Google Flow. Il faut distinguer la génération directe d’un bitmap du dessin algorithmique de chaque frame. Erreur de datation corrigée ici : cette note inscrivait le retour au 9 octobre parce qu’elle a été rédigée après minuit; l’horodatage du journal de session fait foi.
 
 ## Production
 

@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <!--
   logo-brand-close: HyperFrames video primitive (brand close)
 
@@ -31,25 +31,20 @@
   box, establishes the container query basis, has no data-width or data-height,
   and registers one paused timeline under the literal logo-brand-close key.
 -->
-<html
-  lang="en"
-  data-composition-id="logo-brand-close"
-  data-composition-duration="4"
-  data-composition-variables='[
-    { "id": "wordmark", "type": "string", "role": "content", "label": "Wordmark", "description": "Brand name whose letters cascade into the centered lockup.", "default": "HYPERFRAMES" },
-    { "id": "tagline", "type": "string", "role": "content", "label": "Tagline", "description": "Optional tagline that settles beneath the wordmark. Empty hides it.", "default": "Write HTML. Render video." },
-    { "id": "url", "type": "string", "role": "content", "label": "URL", "description": "Optional mono URL line beneath the tagline. Empty hides it.", "default": "hyperframes.heygen.com" },
-    { "id": "accent", "type": "enum", "role": "style", "label": "Accent", "description": "Contract color used by the brand period at the end of the wordmark.", "default": "green", "options": [{ "value": "green", "label": "Green" }, { "value": "blue", "label": "Blue" }, { "value": "violet", "label": "Violet" }] },
-    { "id": "exit", "type": "enum", "role": "style", "label": "Exit", "description": "Optional departure. Films end on the still hold, so the default is none.", "default": "none", "options": [{ "value": "none", "label": "None" }, { "value": "fade", "label": "Fade" }, { "value": "up", "label": "Up" }] }
-  ]'
->
+<html lang="en" data-composition-id="logo-brand-close" data-composition-duration="4" data-composition-variables="[
+    { &quot;id&quot;: &quot;wordmark&quot;, &quot;type&quot;: &quot;string&quot;, &quot;role&quot;: &quot;content&quot;, &quot;label&quot;: &quot;Wordmark&quot;, &quot;description&quot;: &quot;Brand name whose letters cascade into the centered lockup.&quot;, &quot;default&quot;: &quot;HYPERFRAMES&quot; },
+    { &quot;id&quot;: &quot;tagline&quot;, &quot;type&quot;: &quot;string&quot;, &quot;role&quot;: &quot;content&quot;, &quot;label&quot;: &quot;Tagline&quot;, &quot;description&quot;: &quot;Optional tagline that settles beneath the wordmark. Empty hides it.&quot;, &quot;default&quot;: &quot;Write HTML. Render video.&quot; },
+    { &quot;id&quot;: &quot;url&quot;, &quot;type&quot;: &quot;string&quot;, &quot;role&quot;: &quot;content&quot;, &quot;label&quot;: &quot;URL&quot;, &quot;description&quot;: &quot;Optional mono URL line beneath the tagline. Empty hides it.&quot;, &quot;default&quot;: &quot;hyperframes.heygen.com&quot; },
+    { &quot;id&quot;: &quot;accent&quot;, &quot;type&quot;: &quot;enum&quot;, &quot;role&quot;: &quot;style&quot;, &quot;label&quot;: &quot;Accent&quot;, &quot;description&quot;: &quot;Contract color used by the brand period at the end of the wordmark.&quot;, &quot;default&quot;: &quot;green&quot;, &quot;options&quot;: [{ &quot;value&quot;: &quot;green&quot;, &quot;label&quot;: &quot;Green&quot; }, { &quot;value&quot;: &quot;blue&quot;, &quot;label&quot;: &quot;Blue&quot; }, { &quot;value&quot;: &quot;violet&quot;, &quot;label&quot;: &quot;Violet&quot; }] },
+    { &quot;id&quot;: &quot;exit&quot;, &quot;type&quot;: &quot;enum&quot;, &quot;role&quot;: &quot;style&quot;, &quot;label&quot;: &quot;Exit&quot;, &quot;description&quot;: &quot;Optional departure. Films end on the still hold, so the default is none.&quot;, &quot;default&quot;: &quot;none&quot;, &quot;options&quot;: [{ &quot;value&quot;: &quot;none&quot;, &quot;label&quot;: &quot;None&quot; }, { &quot;value&quot;: &quot;fade&quot;, &quot;label&quot;: &quot;Fade&quot; }, { &quot;value&quot;: &quot;up&quot;, &quot;label&quot;: &quot;Up&quot; }] }
+  ]">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="UTF-8">
     <title>Logo Brand Close</title>
   </head>
   <body>
     <template>
-      <div id="root" data-composition-id="logo-brand-close" data-duration="4" data-fps="30">
+      <div data-hf-id="hf-gx71" id="root" data-composition-id="logo-brand-close" data-duration="4" data-fps="30">
         <style>
           *,
           *::before,
@@ -140,17 +135,11 @@
           }
         </style>
 
-        <div
-          id="logo-brand-close-clip"
-          class="lbc-clip clip"
-          data-start="0"
-          data-duration="4"
-          data-track-index="0"
-        >
-          <div class="lbc-lockup">
-            <h2 class="lbc-wordmark"></h2>
-            <p class="lbc-tagline"></p>
-            <p class="lbc-url"></p>
+        <div data-hf-id="hf-85il" id="logo-brand-close-clip" class="lbc-clip clip" data-start="0" data-duration="4" data-track-index="0">
+          <div data-hf-id="hf-ww7c" class="lbc-lockup">
+            <h2 data-hf-id="hf-y9cy" class="lbc-wordmark"></h2>
+            <p data-hf-id="hf-wt5h" class="lbc-tagline"></p>
+            <p data-hf-id="hf-vsh4" class="lbc-url"></p>
           </div>
         </div>
 

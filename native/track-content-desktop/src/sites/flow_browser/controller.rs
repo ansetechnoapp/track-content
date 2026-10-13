@@ -20,34 +20,144 @@ use std::time::{Duration, Instant};
 struct Media {
     url: String,
     name: String,
+    #[serde(default)]
+    selection_index: usize,
 }
 
 pub(super) enum Command {
     Project(Option<media_import::Project>),
     Picker(bool),
     Import(media_import::Project),
+    RetryImport {
+        project: media_import::Project,
+        operation_id: String,
+        selection_indexes: Vec<usize>,
+    },
+    Reverify {
+        project: media_import::Project,
+        operation_id: String,
+    },
 }
 
 enum Event {
     Ready,
-    Page(String),
-    Selection(bool, usize),
-    Busy(bool),
-    Notice(String),
-    Imported(usize, String),
-    Error(String),
+    Page {
+        project_id: String,
+        page: String,
+    },
+    Selection {
+        project_id: String,
+        page: String,
+        picking: bool,
+        selected: usize,
+    },
+    Busy {
+        context: EventContext,
+        busy: bool,
+    },
+    ImportProgress {
+        context: EventContext,
+        current: usize,
+        total: usize,
+    },
+    Verifying(EventContext),
+    ImportStarted {
+        context: EventContext,
+        operation_id: String,
+        directory: String,
+    },
+    Imported {
+        context: EventContext,
+        report: media_import::ImportReport,
+    },
+    Error {
+        context: Option<EventContext>,
+        error: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EventContext {
+    project_id: String,
+    page: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum Phase {
+    #[default]
+    Disconnected,
+    Ready,
+    PreparingSelection,
+    Selecting {
+        selected: usize,
+    },
+    PausingSelection {
+        selected: usize,
+    },
+    Paused {
+        selected: usize,
+    },
+    Importing {
+        current: usize,
+        total: usize,
+    },
+    Verifying,
+    Succeeded,
+    Partial {
+        selected: usize,
+    },
+    Failed {
+        selected: usize,
+    },
+}
+
+impl Phase {
+    pub fn selected(&self) -> usize {
+        match self {
+            Self::Selecting { selected }
+            | Self::PausingSelection { selected }
+            | Self::Paused { selected }
+            | Self::Partial { selected }
+            | Self::Failed { selected } => *selected,
+            _ => 0,
+        }
+    }
+
+    pub fn picking(&self) -> bool {
+        matches!(self, Self::Selecting { .. } | Self::PausingSelection { .. })
+    }
+
+    pub fn busy(&self) -> bool {
+        matches!(
+            self,
+            Self::PreparingSelection
+                | Self::PausingSelection { .. }
+                | Self::Importing { .. }
+                | Self::Verifying
+        )
+    }
+
+    pub fn import_in_progress(&self) -> bool {
+        matches!(self, Self::Importing { .. } | Self::Verifying)
+    }
 }
 
 #[derive(Default)]
 pub(super) struct State {
     pub connected: bool,
-    pub picking: bool,
-    pub selected: usize,
-    pub busy: bool,
+    pub phase: Phase,
     pub page: String,
     pub notice: String,
     pub error: Option<String>,
-    pub imported_project: Option<String>,
+    pub import_report: Option<media_import::ImportReport>,
+    pub pending_import: Option<PendingImport>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PendingImport {
+    pub project_id: String,
+    pub operation_id: String,
+    pub directory: String,
 }
 
 pub(super) struct Controller {
@@ -55,6 +165,7 @@ pub(super) struct Controller {
     receiver: mpsc::Receiver<Event>,
     stop: Arc<AtomicBool>,
     project: Arc<RwLock<Option<media_import::Project>>>,
+    expected_project_id: String,
     pub state: State,
 }
 
@@ -68,7 +179,10 @@ impl Controller {
         let worker_project = project.clone();
         std::thread::spawn(move || {
             if let Err(error) = run(profile, commands, &events, &worker_stop, worker_project) {
-                let _ = events.send(Event::Error(error));
+                let _ = events.send(Event::Error {
+                    context: None,
+                    error,
+                });
             }
         });
         Self {
@@ -76,22 +190,84 @@ impl Controller {
             receiver,
             stop,
             project,
+            expected_project_id: String::new(),
             state: State::default(),
         }
     }
 
-    pub fn send(&self, command: Command) -> Result<(), String> {
-        if let Command::Project(project) = &command {
-            // Capture the GUI's current project at event reception, including
-            // events read during another batch's protocol requests.
+    pub fn send(&mut self, command: Command) -> Result<(), String> {
+        let mut next_phase = None;
+        let starts_new_import =
+            matches!(&command, Command::Import(_) | Command::RetryImport { .. });
+        let project_update = if let Command::Project(project) = &command {
+            if self.state.phase.busy() || self.state.pending_import.is_some() {
+                return Err(
+                    "Le projet cible reste figé tant que l’import ou sa reprise n’est pas confirmé."
+                        .to_owned(),
+                );
+            }
+            next_phase = Some(Phase::Ready);
+            Some(project.clone())
+        } else if let Command::Picker(enabled) = &command {
+            if *enabled && self.state.pending_import.is_some() {
+                return Err("Reprends d’abord la vérification de l’import en attente.".to_owned());
+            }
+            next_phase = Some(if *enabled {
+                Phase::PreparingSelection
+            } else {
+                Phase::PausingSelection {
+                    selected: self.state.phase.selected(),
+                }
+            });
+            None
+        } else if let Command::Import(_) | Command::RetryImport { .. } = &command {
+            if self.state.pending_import.is_some() {
+                return Err("Reprends d’abord l’opération d’import en attente.".to_owned());
+            }
+            next_phase = Some(Phase::Importing {
+                current: 0,
+                total: self.state.phase.selected(),
+            });
+            None
+        } else if matches!(&command, Command::Reverify { .. }) {
+            next_phase = Some(Phase::Verifying);
+            None
+        } else {
+            None
+        };
+        self.sender.try_send(command).map_err(|_| {
+            "Le navigateur traite déjà une commande; réessaie dans un instant.".to_owned()
+        })?;
+        if let Some(project) = project_update {
+            // Keep browser-download event attribution aligned with the command
+            // only after the worker accepted the project change.
+            self.expected_project_id = project
+                .as_ref()
+                .map(|project| project.project_id.clone())
+                .unwrap_or_default();
             *self
                 .project
                 .write()
-                .map_err(|_| "Contexte projet du navigateur indisponible.")? = project.clone();
+                .map_err(|_| "Contexte projet du navigateur indisponible.")? = project;
+            self.state.import_report = None;
+            self.state.pending_import = None;
+            self.state.error = None;
+            self.state.notice.clear();
         }
-        self.sender.try_send(command).map_err(|_| {
-            "Le navigateur traite déjà une commande; réessaie dans un instant.".to_owned()
-        })
+        if matches!(&next_phase, Some(Phase::PreparingSelection)) {
+            self.state.import_report = None;
+            self.state.error = None;
+            self.state.notice.clear();
+        }
+        if starts_new_import {
+            self.state.import_report = None;
+            self.state.error = None;
+            self.state.notice.clear();
+        }
+        if let Some(phase) = next_phase {
+            self.state.phase = phase;
+        }
+        Ok(())
     }
 
     pub fn poll(&mut self) {
@@ -100,35 +276,163 @@ impl Controller {
                 Ok(Event::Ready) => {
                     self.state.connected = true;
                     self.state.error = None;
+                    self.state.phase = Phase::Ready;
                 }
-                Ok(Event::Page(page)) => {
-                    self.state.page = page;
+                Ok(Event::Page { project_id, page }) => {
+                    if project_id == self.expected_project_id {
+                        if !self.state.phase.import_in_progress() {
+                            if self.state.page != page {
+                                self.state.phase = Phase::Ready;
+                            }
+                            self.state.page = page;
+                        }
+                    }
                 }
-                Ok(Event::Selection(picking, selected)) => {
-                    self.state.picking = picking;
-                    self.state.selected = selected;
+                Ok(Event::Selection {
+                    project_id,
+                    page,
+                    picking,
+                    selected,
+                }) => {
+                    if project_id == self.expected_project_id
+                        && page == self.state.page
+                        && !matches!(self.state.phase, Phase::Importing { .. } | Phase::Verifying)
+                    {
+                        self.state.connected = true;
+                        self.state.phase = if picking {
+                            Phase::Selecting { selected }
+                        } else if selected > 0 {
+                            Phase::Paused { selected }
+                        } else {
+                            Phase::Ready
+                        };
+                    }
                 }
-                Ok(Event::Busy(busy)) => {
-                    self.state.busy = busy;
+                Ok(Event::Busy { context, busy }) if self.context_is_current(&context) => {
+                    if busy {
+                        if !matches!(self.state.phase, Phase::Importing { total, .. } if total > 0)
+                        {
+                            self.state.phase = Phase::Importing {
+                                current: 0,
+                                total: 0,
+                            };
+                        }
+                    } else if matches!(self.state.phase, Phase::Importing { .. } | Phase::Verifying)
+                    {
+                        self.state.phase = Phase::Ready;
+                    }
                 }
-                Ok(Event::Notice(notice)) => {
-                    self.state.notice = notice;
+                Ok(Event::Busy { .. }) => {}
+                Ok(Event::ImportProgress {
+                    context,
+                    current,
+                    total,
+                }) if self.context_is_current(&context) => {
+                    self.state.phase = Phase::Importing { current, total };
+                    self.state.notice = format!("Média {current} sur {total} · import en cours…");
                 }
-                Ok(Event::Imported(count, project)) => {
-                    self.state.notice = format!("{count} média(s) enregistré(s) dans le projet.");
-                    self.state.imported_project = Some(project);
+                Ok(Event::ImportProgress { .. }) => {}
+                Ok(Event::Verifying(context)) if self.context_is_current(&context) => {
+                    self.state.phase = Phase::Verifying;
+                    self.state.notice = "Vérification des fichiers enregistrés…".to_owned();
                 }
-                Ok(Event::Error(error)) => {
+                Ok(Event::Verifying(_)) => {}
+                Ok(Event::ImportStarted {
+                    context,
+                    operation_id,
+                    directory,
+                }) if self.context_is_current(&context) => {
+                    self.state.pending_import = Some(PendingImport {
+                        project_id: context.project_id,
+                        operation_id,
+                        directory,
+                    });
+                }
+                Ok(Event::ImportStarted { .. }) => {}
+                Ok(Event::Imported { context, report }) => {
+                    if !self.context_is_current(&context) || report.project_id != context.project_id
+                    {
+                        continue;
+                    }
+                    self.state.notice = if report.verified && report.failed_count == 0 {
+                        format!(
+                            "{} média(s) enregistrés et vérifiés dans « {} ». ",
+                            report.saved_count, report.project_title
+                        )
+                    } else if report.saved_count > 0 {
+                        format!(
+                            "Import partiel · {} média(s) vérifié(s), {} échec(s) dans « {} ». ",
+                            report
+                                .artifacts
+                                .iter()
+                                .filter(|item| item.verification.present
+                                    && item.verification.hash_matches
+                                    && item.verification.size_matches
+                                    && item.verification.project_reference_matches)
+                                .count(),
+                            report.failed_count,
+                            report.project_title
+                        )
+                    } else {
+                        format!(
+                            "Aucun média n’a pu être enregistré dans « {} ». ",
+                            report.project_title
+                        )
+                    };
+                    let retryable = report
+                        .failures
+                        .iter()
+                        .filter(|failure| failure.selection_index > 0)
+                        .count();
+                    self.state.phase = if report.verified && report.failed_count == 0 {
+                        Phase::Succeeded
+                    } else if report.saved_count > 0 {
+                        Phase::Partial {
+                            selected: retryable,
+                        }
+                    } else {
+                        Phase::Failed {
+                            selected: retryable,
+                        }
+                    };
+                    self.state.import_report = Some(report);
+                    self.state.pending_import = None;
+                    self.state.error = None;
+                }
+                Ok(Event::Error { context, error }) => {
+                    if context
+                        .as_ref()
+                        .is_some_and(|context| !self.context_is_current(context))
+                    {
+                        continue;
+                    }
+                    let selected = match self.state.phase {
+                        Phase::Importing { total, .. } => total,
+                        _ => self.state.phase.selected(),
+                    };
+                    if self
+                        .state
+                        .pending_import
+                        .as_ref()
+                        .is_some_and(|pending| !has_import_receipt(&pending.directory))
+                    {
+                        self.state.pending_import = None;
+                    }
                     self.state.error = Some(error);
-                    self.state.busy = false;
+                    self.state.phase = Phase::Failed { selected };
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.state.connected = false;
+                    self.state.phase = Phase::Disconnected;
                     break;
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
             }
         }
+    }
+
+    fn context_is_current(&self, context: &EventContext) -> bool {
+        context.project_id == self.expected_project_id && context.page == self.state.page
     }
 }
 
@@ -212,7 +516,7 @@ fn run(
         match commands.try_recv() {
             Ok(command) => {
                 if let Err(error) = worker.command(command, stop) {
-                    let _ = events.send(Event::Error(error));
+                    worker.emit_error(error);
                 }
             }
             Err(mpsc::TryRecvError::Disconnected) => break,
@@ -221,14 +525,21 @@ fn run(
         if last_snapshot.elapsed() >= Duration::from_millis(750) {
             last_snapshot = Instant::now();
             if let Err(error) = worker.snapshot() {
-                let _ = events.send(Event::Notice(error));
+                worker.emit_error(error);
                 // A detached/closed tab is recovered on the next snapshot.
                 worker.session = None;
             }
         }
-        if let Some(event) = worker.client.next_event()? {
-            if let Err(error) = worker.event(event, stop) {
-                let _ = events.send(Event::Error(error));
+        match worker.client.next_event() {
+            Ok(Some(event)) => {
+                if let Err(error) = worker.event(event, stop) {
+                    worker.emit_error(error);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                worker.emit_error(error);
+                break;
             }
         }
     }
@@ -249,6 +560,24 @@ fn is_page_allowed(input: &str) -> bool {
 }
 
 impl Worker {
+    fn event_context(&self) -> EventContext {
+        EventContext {
+            project_id: self
+                .project
+                .as_ref()
+                .map(|project| project.project_id.clone())
+                .unwrap_or_default(),
+            page: self.page.clone(),
+        }
+    }
+
+    fn emit_error(&self, error: String) {
+        let _ = self.events.send(Event::Error {
+            context: Some(self.event_context()),
+            error,
+        });
+    }
+
     fn call_page(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let session = self
             .session
@@ -306,11 +635,10 @@ impl Worker {
         }
         self.selection.clear();
         self.picking = false;
-        let _ = self.events.send(Event::Selection(false, 0));
         if active.len() > 1 {
             return Err("Plusieurs pages du navigateur sont actives. Termine la fenêtre de connexion avant de sélectionner les médias.".to_owned());
         }
-        Err("La sélection attend un site HTTP/HTTPS. Pour te reconnecter à Google, utilise Connexion Google.".to_owned())
+        Err("Aucune page HTTP/HTTPS disponible pour contrôler la sélection. Termine la connexion dans la page intégrée, retourne dans Flow, puis réessaie.".to_owned())
     }
 
     fn snapshot(&mut self) -> Result<(), String> {
@@ -321,7 +649,11 @@ impl Worker {
                 .call("Target.detachFromTarget", json!({"sessionId":session}));
         }
         self.attach_active_page()?;
-        let _ = self.events.send(Event::Page(self.page.clone()));
+        let context = self.event_context();
+        let _ = self.events.send(Event::Page {
+            project_id: context.project_id.clone(),
+            page: self.page.clone(),
+        });
         let snapshot = self.picker("status")?;
         self.picking = snapshot["active"].as_bool().unwrap_or(false);
         self.selection = serde_json::from_value(snapshot["items"].clone())
@@ -329,9 +661,12 @@ impl Worker {
         if self.selection.len() > 100 {
             return Err("Sélection limitée à 100 médias.".to_owned());
         }
-        let _ = self
-            .events
-            .send(Event::Selection(self.picking, self.selection.len()));
+        let _ = self.events.send(Event::Selection {
+            project_id: context.project_id,
+            page: self.page.clone(),
+            picking: self.picking,
+            selected: self.selection.len(),
+        });
         Ok(())
     }
 
@@ -357,6 +692,29 @@ impl Worker {
         Ok(result["result"]["value"].clone())
     }
 
+    fn picker_keep(&mut self, retained_urls: &[String]) -> Result<(), String> {
+        let token = self
+            .project
+            .as_ref()
+            .map(|project| project.project_id.as_str())
+            .unwrap_or("");
+        let expression = format!(
+            "{}({}, {}, {})",
+            include_str!("picker.js"),
+            serde_json::to_string("keep").map_err(|error| error.to_string())?,
+            serde_json::to_string(token).map_err(|error| error.to_string())?,
+            serde_json::to_string(retained_urls).map_err(|error| error.to_string())?
+        );
+        let result = self.call_page(
+            "Runtime.evaluate",
+            json!({"expression":expression,"returnByValue":true}),
+        )?;
+        if result.get("exceptionDetails").is_some() {
+            return Err("La page n’a pas pu conserver les médias en échec.".to_owned());
+        }
+        Ok(())
+    }
+
     fn command(&mut self, command: Command, stop: &AtomicBool) -> Result<(), String> {
         match command {
             Command::Project(project) => {
@@ -373,7 +731,6 @@ impl Worker {
                 self.recover_downloads(stop)?;
                 self.picking = false;
                 self.selection.clear();
-                let _ = self.events.send(Event::Selection(false, 0));
             }
             Command::Picker(enabled) => {
                 if enabled && self.project.is_none() {
@@ -384,19 +741,92 @@ impl Worker {
                 self.snapshot()?;
             }
             Command::Import(project) => {
-                self.snapshot()?;
+                self.start_import(project, None, None, stop)?;
+            }
+            Command::RetryImport {
+                project,
+                operation_id,
+                selection_indexes,
+            } => {
+                self.start_import(project, Some(operation_id), Some(selection_indexes), stop)?;
+            }
+            Command::Reverify {
+                project,
+                operation_id,
+            } => {
                 if self.project.as_ref().map(|bound| &bound.project_id) != Some(&project.project_id)
                 {
-                    return Err("Le projet a changé; sélectionne à nouveau les médias.".to_owned());
+                    return Err("Le projet a changé; la vérification est suspendue.".to_owned());
                 }
-                if self.selection.is_empty() {
-                    return Err("Clique sur les médias à importer dans la page.".to_owned());
-                }
-                let _ = self.events.send(Event::Busy(true));
-                let result = self.import_selection(project, stop);
-                let _ = self.events.send(Event::Busy(false));
-                result?;
+                let context = self.event_context();
+                let _ = self.events.send(Event::Busy {
+                    context: context.clone(),
+                    busy: true,
+                });
+                let _ = self.events.send(Event::Verifying(context.clone()));
+                let result = media_import::Batch::reverify(project, &self.page, &operation_id);
+                let _ = self.events.send(Event::Busy {
+                    context: context.clone(),
+                    busy: false,
+                });
+                let report = match result {
+                    Ok(report) => report,
+                    Err(error) => {
+                        let _ = self.events.send(Event::Error {
+                            context: Some(context),
+                            error,
+                        });
+                        return Ok(());
+                    }
+                };
+                let _ = self.events.send(Event::Imported { context, report });
             }
+        }
+        Ok(())
+    }
+
+    fn start_import(
+        &mut self,
+        project: media_import::Project,
+        operation_id: Option<String>,
+        selection_indexes: Option<Vec<usize>>,
+        stop: &AtomicBool,
+    ) -> Result<(), String> {
+        self.snapshot()?;
+        if self.project.as_ref().map(|bound| &bound.project_id) != Some(&project.project_id) {
+            return Err("Le projet a changé; sélectionne à nouveau les médias.".to_owned());
+        }
+        // Snapshot first, then pause the picker while preserving its set. This
+        // makes Importer usable directly from the active selection.
+        self.picker("pause")?;
+        self.picking = false;
+        let selected = if let Some(indexes) = selection_indexes {
+            self.selection
+                .iter()
+                .filter(|item| indexes.contains(&item.selection_index))
+                .cloned()
+                .collect::<Vec<_>>()
+        } else {
+            self.selection.clone()
+        };
+        if selected.is_empty() {
+            return Err("Aucun média retenu n’est disponible pour cette importation.".to_owned());
+        }
+        let context = self.event_context();
+        let _ = self.events.send(Event::Busy {
+            context: context.clone(),
+            busy: true,
+        });
+        let result = self.import_selection(project, selected, operation_id, stop);
+        let _ = self.events.send(Event::Busy {
+            context: context.clone(),
+            busy: false,
+        });
+        if let Err(error) = result {
+            let _ = self.events.send(Event::Error {
+                context: Some(context),
+                error,
+            });
         }
         Ok(())
     }
@@ -404,39 +834,88 @@ impl Worker {
     fn import_selection(
         &mut self,
         project: media_import::Project,
+        selection: Vec<Media>,
+        operation_id: Option<String>,
         stop: &AtomicBool,
     ) -> Result<(), String> {
-        let mut batch = media_import::Batch::new(project, &self.page, "displayed_source")?;
-        let selection = self.selection.clone();
+        let mut batch = if let Some(operation_id) = operation_id {
+            let indexes = selection
+                .iter()
+                .map(|item| item.selection_index)
+                .collect::<Vec<_>>();
+            media_import::Batch::retry(
+                project.clone(),
+                &self.page,
+                "displayed_source",
+                &operation_id,
+                &indexes,
+            )?
+        } else {
+            let mut batch =
+                media_import::Batch::new(project.clone(), &self.page, "displayed_source")?;
+            batch.set_requested_count(selection.len());
+            batch
+        };
         let frame =
             self.call_page("Page.getFrameTree", json!({}))?["frameTree"]["frame"]["id"].clone();
-        let mut errors = 0;
+        let context = self.event_context();
+        let _ = self.events.send(Event::ImportStarted {
+            context: context.clone(),
+            operation_id: batch.operation_id().to_owned(),
+            directory: batch.directory().to_string_lossy().into_owned(),
+        });
         for (index, item) in selection.iter().enumerate() {
             if stop.load(Ordering::Relaxed) {
                 return Err("Import interrompu.".to_owned());
             }
-            let _ = self.events.send(Event::Notice(format!(
-                "Import du média {} / {}…",
-                index + 1,
-                selection.len()
-            )));
+            let _ = self.events.send(Event::ImportProgress {
+                context: context.clone(),
+                current: index + 1,
+                total: selection.len(),
+            });
             let result = self.import_one(&mut batch, item, &frame, stop);
             if let Err(error) = result {
-                errors += 1;
-                batch.note_failure(index + 1, &error);
+                batch.note_failure(item.selection_index, &item.name, &error);
             }
         }
-        if errors == selection.len() {
-            return Err("Ces médias ne sont pas accessibles par leur source affichée. Utilise Télécharger dans le site; le logiciel récupère les images, vidéos et archives dans le projet cible.".to_owned());
+        let _ = self.events.send(Event::Verifying(context.clone()));
+        let mut report = batch.commit()?;
+        let failed_indexes = report
+            .failures
+            .iter()
+            .filter(|failure| failure.selection_index > 0)
+            .map(|failure| failure.selection_index)
+            .collect::<Vec<_>>();
+        let retained_urls = selection
+            .iter()
+            .filter(|item| failed_indexes.contains(&item.selection_index))
+            .map(|item| item.url.clone())
+            .collect::<Vec<_>>();
+        if failed_indexes.is_empty() && report.verified {
+            if let Err(error) = self.picker("stop") {
+                report.cleanup_warnings.push(format!(
+                    "Sélection du navigateur non effacée après import : {error}"
+                ));
+            }
+            self.selection.clear();
+        } else {
+            if let Err(error) = self.picker_keep(&retained_urls) {
+                report.cleanup_warnings.push(format!(
+                    "La sélection des médias en échec n’a pas pu être conservée dans le navigateur : {error}"
+                ));
+            }
+            self.selection = selection
+                .into_iter()
+                .filter(|item| failed_indexes.contains(&item.selection_index))
+                .collect();
+            let _ = self.events.send(Event::Selection {
+                project_id: report.project_id.clone(),
+                page: self.page.clone(),
+                picking: false,
+                selected: self.selection.len(),
+            });
         }
-        let (count, project) = batch.commit()?;
-        let _ = self.events.send(Event::Imported(count, project));
-        self.picker("stop")?;
-        if errors > 0 {
-            return Err(format!(
-                "{count} média(s) importé(s), {errors} indisponible(s). Pour les sources blob, les vidéos segmentées ou les originaux, utilise Télécharger dans le site; le logiciel récupère ces fichiers."
-            ));
-        }
+        let _ = self.events.send(Event::Imported { context, report });
         Ok(())
     }
 
@@ -477,7 +956,12 @@ impl Worker {
             offset: 0,
             eof: false,
         };
-        let result = batch.stage(reader, &item.name, stop);
+        let result = batch.stage_with_expected_bytes(
+            reader,
+            &item.name,
+            stop,
+            media_import::declared_body_length(resource),
+        );
         let closed =
             self.client
                 .call_in_session("IO.close", json!({"handle":stream}), Some(&session));
@@ -492,8 +976,225 @@ impl Worker {
     }
 }
 
+fn has_import_receipt(directory: &str) -> bool {
+    PathBuf::from(directory)
+        .join("import-receipt.json")
+        .is_file()
+}
+
 fn valid_guid(guid: &str) -> bool {
     uuid::Uuid::parse_str(guid).is_ok() && guid.len() == 36
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn controller_with_phase(phase: Phase) -> (Controller, mpsc::Sender<Event>) {
+        let (sender, _commands) = mpsc::sync_channel(4);
+        let (events, receiver) = mpsc::channel();
+        (
+            Controller {
+                sender,
+                receiver,
+                stop: Arc::new(AtomicBool::new(false)),
+                project: Arc::new(RwLock::new(None)),
+                expected_project_id: "project-current".to_owned(),
+                state: State {
+                    connected: true,
+                    phase,
+                    page: "https://flow.google.com/project/current".to_owned(),
+                    ..State::default()
+                },
+            },
+            events,
+        )
+    }
+
+    #[test]
+    fn import_busy_and_transport_errors_preserve_selected_media_for_retry() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-import-receipt-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("import-receipt.json"), b"durable receipt").unwrap();
+        let (mut controller, events) = controller_with_phase(Phase::Importing {
+            current: 0,
+            total: 3,
+        });
+        let context = EventContext {
+            project_id: controller.expected_project_id.clone(),
+            page: controller.state.page.clone(),
+        };
+        events
+            .send(Event::Busy {
+                context: context.clone(),
+                busy: true,
+            })
+            .unwrap();
+        events
+            .send(Event::ImportStarted {
+                context: context.clone(),
+                operation_id: "browser-operation-recovery".to_owned(),
+                directory: directory.to_string_lossy().into_owned(),
+            })
+            .unwrap();
+        events
+            .send(Event::Error {
+                context: Some(context),
+                error: "connexion interrompue".to_owned(),
+            })
+            .unwrap();
+
+        controller.poll();
+
+        assert_eq!(controller.state.phase, Phase::Failed { selected: 3 });
+        assert_eq!(
+            controller.state.error.as_deref(),
+            Some("connexion interrompue")
+        );
+        assert_eq!(
+            controller
+                .state
+                .pending_import
+                .as_ref()
+                .map(|pending| pending.operation_id.as_str()),
+            Some("browser-operation-recovery")
+        );
+        assert!(controller.send(Command::Project(None)).is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn import_error_without_receipt_clears_the_false_recovery_action() {
+        let directory = std::env::temp_dir().join(format!(
+            "track-content-import-no-receipt-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let (mut controller, events) = controller_with_phase(Phase::Importing {
+            current: 0,
+            total: 2,
+        });
+        let context = EventContext {
+            project_id: controller.expected_project_id.clone(),
+            page: controller.state.page.clone(),
+        };
+        events
+            .send(Event::ImportStarted {
+                context: context.clone(),
+                operation_id: "browser-operation-incomplete".to_owned(),
+                directory: directory.to_string_lossy().into_owned(),
+            })
+            .unwrap();
+        events
+            .send(Event::Error {
+                context: Some(context),
+                error: "trame CEF indisponible".to_owned(),
+            })
+            .unwrap();
+
+        controller.poll();
+
+        assert_eq!(controller.state.phase, Phase::Failed { selected: 2 });
+        assert_eq!(controller.state.pending_import, None);
+        assert_eq!(
+            controller.state.error.as_deref(),
+            Some("trame CEF indisponible")
+        );
+    }
+
+    #[test]
+    fn stale_page_or_project_selection_events_do_not_replace_current_choices() {
+        let (mut controller, events) = controller_with_phase(Phase::Paused { selected: 2 });
+        events
+            .send(Event::Selection {
+                project_id: "project-old".to_owned(),
+                page: controller.state.page.clone(),
+                picking: true,
+                selected: 8,
+            })
+            .unwrap();
+        events
+            .send(Event::Selection {
+                project_id: "project-current".to_owned(),
+                page: "https://flow.google.com/project/previous".to_owned(),
+                picking: false,
+                selected: 1,
+            })
+            .unwrap();
+
+        controller.poll();
+
+        assert_eq!(controller.state.phase, Phase::Paused { selected: 2 });
+    }
+
+    #[test]
+    fn stale_import_progress_verification_and_errors_do_not_replace_current_state() {
+        let (mut controller, events) = controller_with_phase(Phase::Paused { selected: 2 });
+        let stale_context = EventContext {
+            project_id: controller.expected_project_id.clone(),
+            page: "https://flow.google.com/project/previous".to_owned(),
+        };
+        events
+            .send(Event::Busy {
+                context: stale_context.clone(),
+                busy: true,
+            })
+            .unwrap();
+        events
+            .send(Event::ImportProgress {
+                context: stale_context.clone(),
+                current: 1,
+                total: 4,
+            })
+            .unwrap();
+        events
+            .send(Event::Verifying(stale_context.clone()))
+            .unwrap();
+        events
+            .send(Event::Error {
+                context: Some(stale_context),
+                error: "ancienne erreur".to_owned(),
+            })
+            .unwrap();
+
+        controller.poll();
+
+        assert_eq!(controller.state.phase, Phase::Paused { selected: 2 });
+        assert_eq!(controller.state.error, None);
+    }
+
+    #[test]
+    fn page_changes_do_not_unlock_an_import_before_its_result_arrives() {
+        let (mut controller, events) = controller_with_phase(Phase::Verifying);
+        events
+            .send(Event::Page {
+                project_id: controller.expected_project_id.clone(),
+                page: "https://flow.google.com/project/new-page".to_owned(),
+            })
+            .unwrap();
+
+        controller.poll();
+
+        assert_eq!(controller.state.phase, Phase::Verifying);
+        assert_eq!(
+            controller.state.page,
+            "https://flow.google.com/project/current"
+        );
+    }
+
+    #[test]
+    fn selection_phase_reports_busy_and_keeps_the_one_click_import_available() {
+        let selecting = Phase::Selecting { selected: 2 };
+        let paused = Phase::Paused { selected: 2 };
+        assert!(selecting.picking());
+        assert!(!selecting.busy());
+        assert_eq!(selecting.selected(), 2);
+        assert!(!paused.picking());
+        assert!(!paused.busy());
+        assert_eq!(paused.selected(), 2);
+    }
 }
 
 struct ProtocolReader<'a> {

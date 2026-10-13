@@ -2,6 +2,15 @@
 pub enum Surface {
     Tools,
     Sites,
+    HyperframesStudio,
+}
+
+#[cfg(windows)]
+pub(crate) fn browser_bounds(rect: eframe::egui::Rect) -> wry::Rect {
+    wry::Rect {
+        position: wry::dpi::LogicalPosition::new(rect.left().max(0.0), rect.top().max(0.0)).into(),
+        size: wry::dpi::LogicalSize::new(rect.width().max(1.0), rect.height().max(1.0)).into(),
+    }
 }
 
 /// Owns the one live WebView2 child shared by the desktop's embedded surfaces.

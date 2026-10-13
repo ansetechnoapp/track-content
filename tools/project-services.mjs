@@ -10,12 +10,15 @@ const LOCK = path.join(ROOT, "work", "project-services-start.lock");
 
 async function ready() {
   try {
-    const [session, health, dossiers] = await Promise.all([
+    const [session, capcutApi, dossiers] = await Promise.all([
       fetch(`http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}/api/desktop/session`, { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
-      fetch("http://127.0.0.1:8789/health", { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
+      fetch("http://127.0.0.1:8789/health/liveness", { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
       fetch("http://127.0.0.1:8790/health", { signal: AbortSignal.timeout(5000) }).then(r => r.json()),
     ]);
-    return isCompatibleDesktopSession(session) && health.service === "speech-removal" && health.ready === true
+    return isCompatibleDesktopSession(session)
+      && capcutApi.service === "speech-removal"
+      && capcutApi.processReady === true
+      && capcutApi.capabilities?.includes("capcut.project-inventory.v1")
       && dossiers.service === "project-dossier-v1" && dossiers.capabilities?.includes("registry.create.v1");
   } catch { return false; }
 }

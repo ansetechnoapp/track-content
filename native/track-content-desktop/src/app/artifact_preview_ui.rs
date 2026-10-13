@@ -38,9 +38,15 @@ impl TrackContentApp {
                     self.artifacts.video_preview_project_id = artifact.project_id.clone();
                     self.artifacts.video_preview_loading = true;
                     self.artifacts.video_preview_error = None;
-                    self.shell.layout_preferences.right_panel_visible = true;
+                    self.shell.layout_preferences.panel_visible = true;
                     self.mark_layout_preferences_dirty();
-                    self.shell.right_panel_tab = RightPanelTab::ArtifactPreview;
+                    self.workspaces
+                        .panel
+                        .activate(RightPanelTab::ArtifactPreview);
+                    self.workspaces
+                        .panel
+                        .record_explicit_choice(&mut self.shell.layout_preferences);
+                    self.mark_layout_preferences_dirty();
                 }
                 true
             }
@@ -241,12 +247,34 @@ impl TrackContentApp {
     }
 
     pub(super) fn artifact_video_preview_screen(&mut self, ui: &mut egui::Ui) {
-        if self.shell.layout_preferences.right_panel_visible
-            && self.shell.right_panel_tab == RightPanelTab::ArtifactPreview
+        if self.shell.layout_preferences.panel_visible
+            && self.workspaces.panel.active_tab == RightPanelTab::ArtifactPreview
         {
             return;
         }
         self.render_artifact_video_preview(ui);
+    }
+
+    pub(super) fn close_artifact_video_preview(&mut self, ctx: &egui::Context) {
+        if self.artifacts.video_preview_loading {
+            self.artifacts.jobs.cancel();
+        }
+        self.stop_stickman_player();
+        self.artifacts.video_preview_name = None;
+        self.artifacts.video_preview_project_id.clear();
+        self.artifacts.video_preview_loading = false;
+        self.artifacts.video_preview_error = None;
+        self.stickman.stickman_player.external_video_path = None;
+        self.stickman.stickman_player.external_duration_ms = None;
+        self.stickman.stickman_player.texture = None;
+        self.stickman.stickman_player.playhead_ms = 0;
+        self.stickman.stickman_player.error = None;
+        self.workspaces.comparison_tasks.preview_pending = None;
+        self.workspaces.comparison_tasks.preview_ref = None;
+        self.workspaces
+            .panel
+            .close_tab(RightPanelTab::ArtifactPreview);
+        ctx.request_repaint();
     }
 
     pub(super) fn render_artifact_video_preview(&mut self, ui: &mut egui::Ui) {
@@ -797,6 +825,10 @@ impl TrackContentApp {
 
     pub(super) fn poll_stickman_player(&mut self, ctx: &egui::Context) {
         self.poll_video_player(PreviewPlayerTarget::Stickman, ctx);
+    }
+
+    pub(super) fn poll_media_viewer_player(&mut self, ctx: &egui::Context) {
+        self.poll_video_player(PreviewPlayerTarget::MediaViewer, ctx);
     }
 
     fn poll_video_player(&mut self, target: PreviewPlayerTarget, ctx: &egui::Context) {

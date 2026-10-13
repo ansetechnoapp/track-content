@@ -2,6 +2,8 @@
 
 Consignes permanentes extraites de la racine et classées par thème. Voir [l’index des consignes](./INDEX.md) pour les frontières de responsabilité.
 
+Pour concevoir, animer ou critiquer des scènes graphiques vidéo, appliquer aussi [Motion design — méthode et bibliothèque des agents](./11-motion-design.md). Ce guide route vers la méthode créative; la présente page reste propriétaire de la finition et des passes de livraison.
+
 ## Règles CapCut et vidéo
 
 ### Légendes Pro et conversion automatique
@@ -12,13 +14,14 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 
 ### Éditeur et ressources
 
+- Pour trouver et acquérir des B-rolls, tracer les licences, repérer une référence YouTube/Clip.Cafe ou établir des coupes timecodées, appliquer aussi le guide propriétaire [Recherche de médias, B-roll et repérage timecodé](./10-recherche-medias-broll.md). Il distingue les fournisseurs d’acquisition réellement actifs des sites utilisables comme références seulement.
 - Utiliser exclusivement CapCut comme éditeur de montage vidéo.
 - Kdenlive est interdit dans ce projet : ne pas l’installer, le configurer, le vérifier, le proposer ni développer de workflow autour de lui. CapCut est l’éditeur actuellement retenu.
 - Si une décision future oriente le projet vers Kdenlive, supprimer du dépôt toutes les références, commandes, scripts et intégrations Kdenlive avant d’appliquer ce changement.
 - Ne pas proposer un autre logiciel comme éditeur de montage pour ce projet.
 - La stratégie visuelle d'une production se décide moment par moment, après analyse rythmique et émotionnelle de l'audio et du texte validés (tons, rythmes, moments forts). Elle ne se limite pas au duo « génération d'image + HyperFrames » : image générée, illustration, image et illustration combinées, vidéo ou partie précise de vidéo recherchée sur internet, titres, formes, schémas et transitions natifs CapCut, ou tout autre traitement pertinent. La vidéo doit rester animée de début à fin, quel que soit le moyen retenu ; l'obligation est contrôlée image par image par la famille « Vie des surfaces et maintien de l'attention » de la section « Finition des petits détails » de ce document.
 - Les ressources déjà présentes dans le projet CapCut sélectionné restent la base par défaut ; l'import de médias externes est autorisé pour un moment choisi, à condition que chaque média externe documente sa source et son repérage exact (instant) dans le dossier de production.
-- Les recherches de médias sur internet passent uniquement par les surfaces contrôlées du projet (Sites, avec ses fournisseurs déclarés Pexels et Pixabay), jamais par un navigateur libre, une extension ou un pilotage de navigateur ; aucune génération payante ni ajout de carte bancaire.
+- Pour la recherche de B-roll et les références, l’autorisation explicite du 12 octobre 2026 permet Sites, les outils Web/MCP et le navigateur contrôlé Codex, avec téléchargement depuis des liens publics observés. Une clé API absente ne bloque que cette route API. Appliquer le [guide propriétaire](./10-recherche-medias-broll.md) pour les sources, transcriptions, droits et reçus; aucun paiement ni ajout de carte bancaire.
 - Pour publier, créer ses propres images : le texte incrusté dans les pixels d’une vidéo d’un autre créateur n’est pas une ressource du projet, et une source étrangère ne se nettoie pas pour devenir un livrable.
 - Les outils externes peuvent servir à générer ou convertir des éléments avant le montage, mais le montage final doit être réalisé dans CapCut.
 
@@ -86,10 +89,12 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 
 ### Chemins de média réellement exécutoires par un agent
 
-Un agent ne s’engage sur un média que par un chemin qu’il peut lancer lui-même, sans navigateur ([Automatisation](./02-budget-automatisation.md)). État vérifié de ce dépôt :
+- Pour l’exécution et le statut des fournisseurs, suivre le [guide de recherche de médias](./10-recherche-medias-broll.md) et le [contrat Sites](../../native/track-content-desktop/docs/sites-integration.md). Le navigateur MCP autorisé peut repérer YouTube/Clip.Cafe lorsque CEF est indisponible. Distinguer téléchargement public, export de transcription navigateur, distribution de l’auteur et adaptateur API natif.
 
-- Médias existants : uniquement les parcours Sites exposés aux agents, `media.search` et `media.download` de Pexels et Pixabay (la section « Éditeur et ressources » de ce document, `memory/agents/07-logiciel-de-bureau.md`).
-- Image fixe, mouvement et rendu : composition HyperFrames, encodage FFmpeg à partir d’assets déjà sur disque, titres, formes, schémas et transitions natifs CapCut, extraction d’images sur un brouillon lié.
+Un agent ne s’engage sur un média que par un chemin qu’il peut lancer et vérifier lui-même. Pour la recherche média, le navigateur contrôlé est autorisé par la décision ci-dessus. État vérifié de ce dépôt :
+
+- Médias existants : API Sites Pexels/Pixabay lorsque ses clés sont présentes; parcours publics testés Pexels, Pixabay et Mixkit; références Clip.Cafe; transcription YouTube par outil navigateur et fichiers/SRT autorisés publiés par l’auteur. L’outil enregistré `video.media-research-review` contrôle la provenance et prépare une galerie; voir le guide propriétaire.
+- Image fixe, mouvement et rendu : suivre le [contrat du moteur officiel et des chemins historiques](./08-remotion-hyperframes.md) et le [guide d’exécution vidéo](../../tools/video-production/README.md); titres, formes, schémas et transitions natifs CapCut, extraction d’images sur un brouillon lié.
 - Voix : les scripts du registre (la section « Voix de synthèse » de ce document).
 - **Générer une image ou un clip image-vers-vidéo n’est pas un chemin agent** : aucun script de `tools/agent-script-registry.mjs` et aucun parcours Sites ne le font. Les services de ce type (Pika, Firefly, Runway, Luma, Flow, Meta AI) ne sont pas des surfaces que l’agent peut consulter ou piloter ; y passer violerait l’interdiction du navigateur décrite dans [Budget, espace de travail et automatisation](./02-budget-automatisation.md).
 

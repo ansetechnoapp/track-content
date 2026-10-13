@@ -1,0 +1,233 @@
+use super::{
+    contract::{Command, Request, validate_url},
+    store::Store,
+};
+use crate::storage::Database;
+use rusqlite::Connection;
+use serde_json::json;
+
+fn store() -> Store {
+    Store::from_database(Database {
+        connection: Connection::open_in_memory().unwrap(),
+    })
+    .unwrap()
+}
+fn request(id: &str, session: &str) -> Request {
+    Request {
+        schema_version: 1,
+        request_id: id.into(),
+        session_id: session.into(),
+        agent_id: "test-agent".into(),
+        expected_project_id: None,
+        timeout_ms: 15_000,
+        command: Command::Navigate {
+            destination: "home".into(),
+        },
+    }
+}
+
+#[test]
+fn mailbox_rejects_absent_closed_and_expired_windows() {
+    let mut store = store();
+    let req = request("one", "window-a");
+    assert!(store.enqueue(&req).unwrap_err().contains("absente"));
+    store.register("window-a").unwrap();
+    store.close("window-a").unwrap();
+    assert!(store.enqueue(&req).is_err());
+    store.register("window-b").unwrap();
+    store
+        .database
+        .connection
+        .execute(
+            "UPDATE desktop_agent_sessions SET updated_at_ms=0 WHERE session_id='window-b'",
+            [],
+        )
+        .unwrap();
+    assert!(store.enqueue(&request("two", "window-b")).is_err());
+    assert_eq!(store.status().unwrap()["running"], false);
+}
+
+#[test]
+fn command_idempotency_reservation_and_completion_do_not_replay_actions() {
+    let mut store = store();
+    store.register("window-a").unwrap();
+    let req = request("one", "window-a");
+    assert_eq!(store.enqueue(&req).unwrap()["status"], "queued");
+    store.enqueue(&req).unwrap();
+    let mut conflict = req.clone();
+    conflict.agent_id = "another-agent".into();
+    assert!(
+        store
+            .enqueue(&conflict)
+            .unwrap_err()
+            .contains("déjà utilisé")
+    );
+    let (received, _) = store.take_next("window-a").unwrap().unwrap();
+    assert_eq!(received.request_id, "one");
+    assert!(store.take_next("window-a").unwrap().is_none());
+    store
+        .complete(&received, Ok(json!({"disposition":"applied"})))
+        .unwrap();
+    store.close("window-a").unwrap();
+    assert_eq!(store.enqueue(&req).unwrap()["status"], "completed");
+    assert_eq!(store.enqueue(&req).unwrap()["session_live"], false);
+    assert!(store.take_next("window-a").unwrap().is_none());
+}
+
+#[test]
+fn commands_for_a_previous_window_never_move_to_its_replacement() {
+    let mut store = store();
+    store.register("old").unwrap();
+    store.enqueue(&request("one", "old")).unwrap();
+    store.close("old").unwrap();
+    store.register("new").unwrap();
+    assert!(store.take_next("new").unwrap().is_none());
+    assert_eq!(store.result("one").unwrap()["session_live"], false);
+}
+
+#[test]
+fn event_cursor_is_lossless_across_pages_and_other_window_events() {
+    let store = store();
+    store.register("one").unwrap();
+    store.register("two").unwrap();
+    for n in 0..125 {
+        store
+            .event(
+                "one",
+                "user.message",
+                &json!({"text":format!("message {n}")}),
+            )
+            .unwrap();
+        store.event("two", "state.changed", &json!({})).unwrap();
+    }
+    let first = store.events("one", 0).unwrap();
+    assert_eq!(first["events"].as_array().unwrap().len(), 100);
+    assert_eq!(first["has_more"], true);
+    let second = store
+        .events("one", first["next_event_id"].as_i64().unwrap())
+        .unwrap();
+    assert_eq!(second["events"].as_array().unwrap().len(), 26);
+    assert_eq!(second["has_more"], false);
+    assert_eq!(
+        second["events"].as_array().unwrap().last().unwrap()["payload"]["text"],
+        "message 124"
+    );
+    assert!(
+        store
+            .events("one", second["next_event_id"].as_i64().unwrap())
+            .unwrap()["events"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn dialogue_survives_session_close_with_original_author_and_project() {
+    let store = store();
+    store.register("one").unwrap();
+    store
+        .event(
+            "one",
+            "user.message",
+            &json!({"agent_id":"user","text":"Trouve un plan de coupe","project_id":"project-a"}),
+        )
+        .unwrap();
+    store.event("one","agent.message",&json!({"agent_id":"external-agent","text":"Recherche terminée","project_id":"project-a"})).unwrap();
+    store.close("one").unwrap();
+    store.register("two").unwrap();
+    let messages = store.recent_messages().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["payload"]["agent_id"], "user");
+    assert_eq!(messages[1]["payload"]["project_id"], "project-a");
+}
+
+#[test]
+fn invalid_requests_and_unknown_fields_are_refused_before_enqueue() {
+    let mut req = request("one", "one");
+    req.schema_version = 2;
+    assert!(req.validate().is_err());
+    req.schema_version = 1;
+    req.timeout_ms = 100;
+    assert!(req.validate().is_err());
+    req.timeout_ms = 1000;
+    req.expected_project_id = Some(String::new());
+    assert!(req.validate().is_ok());
+    let mut value = serde_json::to_value(req).unwrap();
+    value["shell"] = json!("anything");
+    assert!(serde_json::from_value::<Request>(value).is_err());
+    assert!(validate_url("https://example.com/arbitrary-domain").is_ok());
+    for url in [
+        "file:///C:/test",
+        "javascript:1",
+        "https://user:password@example.com",
+    ] {
+        assert!(validate_url(url).is_err());
+    }
+}
+
+#[test]
+fn request_schema_and_serde_agree_on_all_command_variants() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../schemas/desktop-command.v1.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for command in [
+        Command::Navigate {
+            destination: "module:motion".into(),
+        },
+        Command::SelectProject {
+            project_id: "project-a".into(),
+        },
+        Command::Panel {
+            tab: "agents".into(),
+        },
+        Command::BrowserNavigate {
+            url: "https://example.com".into(),
+        },
+        Command::BrowserMode { controlled: true },
+        Command::Refresh,
+        Command::Snapshot,
+        Command::Input {
+            expected_destination: "home".into(),
+            event: super::contract::InputEvent::Click { x: 10.0, y: 20.0 },
+        },
+        Command::Message {
+            text: "Résultat".into(),
+            project_id: None,
+            links: vec![],
+            reveal: false,
+        },
+    ] {
+        let mut req = request("one", "one");
+        req.command = command;
+        req.validate().unwrap();
+        let value = serde_json::to_value(req).unwrap();
+        assert!(validator.is_valid(&value), "{value}");
+        serde_json::from_value::<Request>(value).unwrap();
+    }
+}
+
+#[test]
+fn cancellation_is_atomic_and_completion_retries_do_not_duplicate_events() {
+    let mut store = store();
+    store.register("one").unwrap();
+    store.enqueue(&request("queued", "one")).unwrap();
+    assert_eq!(store.cancel("queued").unwrap()["status"], "cancelled");
+    assert_eq!(store.cancel("queued").unwrap()["status"], "cancelled");
+    assert!(store.take_next("one").unwrap().is_none());
+    store.enqueue(&request("active", "one")).unwrap();
+    let (request, _) = store.take_next("one").unwrap().unwrap();
+    assert!(store.cancel("active").is_err());
+    store.complete(&request, Ok(json!({"ok":true}))).unwrap();
+    store.complete(&request, Ok(json!({"ok":true}))).unwrap();
+    let page = store.events("one", 0).unwrap();
+    assert_eq!(
+        page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["kind"] == "command.completed")
+            .count(),
+        2
+    );
+}

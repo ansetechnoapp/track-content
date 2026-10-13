@@ -6,8 +6,10 @@ mod agent_runs;
 mod agent_scripts;
 mod capcut;
 mod comparison;
+mod desktop;
 mod dossiers;
 mod dynamic_text;
+mod editing_studio;
 mod imports;
 mod media_catalog;
 mod motion;
@@ -33,6 +35,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn dispatch(args: &[String]) -> Result<(), String> {
+    if args.first().is_some_and(|arg| arg == "desktop") {
+        return desktop::dispatch(&args[1..]);
+    }
     match args {
         [command, action] if command == "agent" && action == "context" => {
             projects::print_agent_context(None)
@@ -45,6 +50,64 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         }
         [command, action, module_id] if command == "agent" && action == "capabilities" => {
             print_agent_capabilities(Some(module_id))
+        }
+        [command, action, project_id, offset, limit]
+            if command == "editing-studio" && action == "renders" =>
+        {
+            editing_studio::renders(project_id, offset, limit)
+        }
+        [command, action, project_id, render_id, offset, limit]
+            if command == "editing-studio" && action == "versions" =>
+        {
+            editing_studio::versions(project_id, render_id, offset, limit)
+        }
+        [command, action, project_id, version_id, offset, limit]
+            if command == "editing-studio" && action == "frames" =>
+        {
+            editing_studio::frames(project_id, version_id, offset, limit)
+        }
+        [command, action, request_path]
+            if command == "editing-studio" && action == "present" =>
+        {
+            editing_studio::present(request_path)
+        }
+        [command, action, project_id, version_id, offset, limit]
+            if command == "editing-studio" && action == "comments" =>
+        {
+            editing_studio::comments(project_id, version_id, offset, limit)
+        }
+        [command, group, action, project_id, offset, limit]
+            if command == "editing-studio" && group == "corrections" && action == "list" =>
+        {
+            editing_studio::list_batches(project_id, offset, limit)
+        }
+        [command, group, action, project_id, batch_id]
+            if command == "editing-studio" && group == "corrections" && action == "show" =>
+        {
+            editing_studio::show_batch(project_id, batch_id)
+        }
+        [command, group, action, project_id, claim_flag, agent_id]
+            if command == "editing-studio"
+                && group == "corrections"
+                && action == "next"
+                && claim_flag == "--claim" =>
+        {
+            editing_studio::claim_next(project_id, agent_id)
+        }
+        [command, group, action, project_id, batch_id, agent_id]
+            if command == "editing-studio" && group == "corrections" && action == "renew" =>
+        {
+            editing_studio::renew(project_id, batch_id, agent_id)
+        }
+        [command, group, action, project_id, batch_id, agent_id]
+            if command == "editing-studio" && group == "corrections" && action == "release" =>
+        {
+            editing_studio::release(project_id, batch_id, agent_id)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "corrections" && action == "submit" =>
+        {
+            editing_studio::submit(request_path)
         }
         [command, action, title] if command == "projects" && action == "preview-create" => {
             projects::preview_create_by_title(title)
@@ -374,6 +437,7 @@ fn agent_script_bridge() -> Result<crate::script_bridge::ScriptBridge, String> {
 
 fn print_agent_capabilities(module_id: Option<&str>) -> Result<(), String> {
     let capabilities = match module_id {
+        Some("editing-studio") => editing_studio::catalog(),
         Some(module_id) => {
             let module = crate::tool_catalog::find_module(module_id)
                 .ok_or_else(|| format!("Module inconnu dans le catalogue natif : {module_id}."))?;
@@ -434,6 +498,7 @@ fn print_agent_capabilities(module_id: Option<&str>) -> Result<(), String> {
             "script_plan_command": "scripts plan <request.json>",
             "script_commands": crate::tool_catalog::SCRIPT_COMMANDS,
             "modules": capabilities,
+            "native_features": {"editing_studio": editing_studio::catalog(), "desktop_live": crate::agent_runtime::contract::capabilities()},
         })
     };
     print_json(&response)
@@ -466,7 +531,10 @@ fn print_tool_catalog() -> Result<(), String> {
     // Shared result actions apply to every module, not only to one engine.
     print_json(&serde_json::json!({
         "schema_version": 1,
-        "native_features": {"sites": crate::sites::catalog()},
+        "native_features": {
+            "sites": crate::sites::catalog(),
+            "editing_studio": editing_studio::catalog(),
+        },
         "agent_commands": crate::tool_catalog::AGENT_COMMANDS,
         "artifact_commands": crate::tool_catalog::ARTIFACT_COMMANDS,
         "operation_commands": crate::tool_catalog::OPERATION_COMMANDS,
@@ -509,6 +577,12 @@ fn print_tool_catalog() -> Result<(), String> {
 }
 
 fn print_tool(tool_id: &str) -> Result<(), String> {
+    if tool_id == "editing-studio" {
+        return print_json(&serde_json::json!({
+            "schema_version": 1,
+            "native_feature": editing_studio::catalog(),
+        }));
+    }
     let module = crate::tool_catalog::find_module(tool_id)
         .ok_or_else(|| format!("Module inconnu dans le catalogue natif : {tool_id}."))?;
     print_json(&serde_json::json!({
@@ -591,6 +665,9 @@ fn export_stickman(kind: &str, pose_id: Option<&str>) -> Result<(), String> {
 }
 
 fn print_help() {
+    println!(
+        "Desktop live: desktop status | desktop capabilities | desktop command <request.json> | desktop result <request_id> | desktop events <session_id> <after_event_id> [wait_ms]"
+    );
     eprintln!(
         "Track Content native agent commands:\n\
          --compact <command>  (emit compact JSON for the command)\n\
@@ -608,6 +685,17 @@ fn print_help() {
          sites catalog\n\
          sites runtime\n\
          browser cdp\n\
+         editing-studio renders <project-id> <offset> <limit>\n\
+         editing-studio versions <project-id> <render-id> <offset> <limit>\n\
+         editing-studio frames <project-id> <version-id> <offset> <limit>\n\
+         editing-studio present <request.json>\n\
+         editing-studio comments <project-id> <version-id> <offset> <limit>\n\
+         editing-studio corrections list <project-id> <offset> <limit>\n\
+         editing-studio corrections show <project-id> <batch-id>\n\
+         editing-studio corrections next <project-id> --claim <agent-id>\n\
+         editing-studio corrections renew <project-id> <batch-id> <agent-id>\n\
+         editing-studio corrections release <project-id> <batch-id> <agent-id>\n\
+         editing-studio corrections submit <result.json>\n\
          sites open <provider-id>\n\
          sites preflight <request.json>\n\
          sites submit <request.json>\n\
@@ -677,8 +765,9 @@ fn print_help() {
          Project creation uses the canonical dossier coordinator: preview-create checks the next identity and required sources; create --confirm creates or resumes the same project and verifies Desktop synchronization. Project reads preserve the canonical list when services are unavailable and report synchronization.verified=false.\n\
          CLI errors are JSON v1 on stderr; successful command responses are JSON on stdout. Prefix a command with --compact to omit formatting whitespace.\n\
          Script requests use schema_version: 1, script_id, optional project_id, and declared string inputs. Capture sources are always resolved from the exact persistent Studio/CapCut link; captures preflight is read-only and accepts no source path. Launch a capture render in the Desktop GUI to record its approval.\n\
-         Browser surfaces: local Tools uses WebView2 and CDP; Sites uses an embedded CEF Chrome-style component. `browser cdp` reports chrome_sites only in media mode; manual Google sign-in mode has no CDP. Browser page control needs no separate approval or site allowlist.\n\
+         Browser surfaces: local Tools and HyperFrames Studio use WebView2 and CDP; HyperFrames Studio is exposed only while its section is open and uses a dedicated profile for http://localhost:3002/. Sites uses an embedded CEF Chrome-style component. `browser cdp` reports chrome_sites only in media mode; manual Google sign-in mode has no CDP. Browser page control needs no separate approval or site allowlist.\n\
          Sites requests use schema_version: 1, request_id, project_id, provider, action, and params. Pexels/Pixabay media.search and media.download need API keys stored in Windows Credential Manager. Meta AI, Flow, and Google Vids generation actions remain unavailable until their signed-in adapters are verified. `sites open` is queued for the Desktop GUI; it does not start another browser or transfer Chrome cookies.\n\
+         Studio requests use schema_version: 1 and an explicit project_id. Present requests carry request_id, origin: agent, sha256 and exactly one artifact_id or path. Correction results report each frozen comment revision, explanation and verification frame; agents cannot resolve comments. Claims expire after 15 minutes. Use `agent capabilities editing-studio` for its contract.\n\
          Comparison requests use schema_version: 1, project_id, expected_revision, and a comparison document; export writes a manifest and Markdown plan. The inspect request uses schema_version: 1 and media_path for bounded, read-only FFprobe metadata.\n\
          Dynamic-text requests use schema_version: 1, project_id, title, text, template_id, duration_seconds, optional accent_color and show_progress.\n\
          Quiz-video requests use schema_version: 1, project_id, country_id, template_id, title, hook, question, three options, correct_index, explanation, duration_seconds.\n\

@@ -7,10 +7,52 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryR
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub use crate::layout::DockPosition;
-
 const INITIAL_ROWS: u16 = 24;
 const INITIAL_COLUMNS: u16 = 80;
+const WORK_PANEL_TERMINAL_MIN_WIDE_WIDTH: f32 = 560.0;
+const WORK_PANEL_TERMINAL_SEPARATOR_WIDTH: f32 = 6.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WorkPanelTerminalLayout {
+    sidebar_width: f32,
+    main_width: f32,
+    separator_width: f32,
+    column_height: f32,
+}
+
+#[cfg(all(windows, feature = "gui-diagnostics"))]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub(crate) struct WorkPanelTerminalDiagnostics {
+    available_size: [f32; 2],
+    item_spacing: [f32; 2],
+    requested_sidebar_size: [f32; 2],
+    requested_main_size: [f32; 2],
+    requested_separator_width: f32,
+    row_response_size: [f32; 2],
+    sidebar_response_size: [f32; 2],
+    sidebar_content_min_size: [f32; 2],
+    main_response_size: [f32; 2],
+    main_content_min_size: [f32; 2],
+    outer_content_min_size: [f32; 2],
+}
+
+fn work_panel_terminal_layout(
+    available: egui::Vec2,
+    item_spacing: egui::Vec2,
+) -> WorkPanelTerminalLayout {
+    let sidebar_width = (available.x * 0.2).clamp(180.0, 240.0);
+    // Reserve the measured egui horizontal-row spacing as well as the divider.
+    let main_width =
+        (available.x - sidebar_width - WORK_PANEL_TERMINAL_SEPARATOR_WIDTH - 3.0 * item_spacing.x)
+            .max(180.0);
+
+    WorkPanelTerminalLayout {
+        sidebar_width,
+        main_width,
+        separator_width: WORK_PANEL_TERMINAL_SEPARATOR_WIDTH,
+        column_height: (available.y - item_spacing.y).max(0.0),
+    }
+}
 
 fn toolbar_icon_button(
     ui: &mut egui::Ui,
@@ -326,7 +368,6 @@ impl Session {
                 self.forward_input(ui, &response, line_height);
                 self.paint_terminal(ui.painter(), rect, &font, cell_width, line_height);
             });
-        ui.add_space(5.0);
         if self.running {
             ctx.request_repaint_after(Duration::from_millis(33));
         }
@@ -533,23 +574,25 @@ struct TerminalTab {
 
 pub struct Workspace {
     open: bool,
-    position: DockPosition,
     tabs: Vec<TerminalTab>,
     active_id: Option<u64>,
     next_id: u64,
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub(crate) diagnostic_layout: WorkPanelTerminalDiagnostics,
 }
 
 impl Default for Workspace {
     fn default() -> Self {
         Self {
             open: false,
-            position: DockPosition::Bottom,
             tabs: vec![TerminalTab {
                 id: 1,
                 session: Session::default(),
             }],
             active_id: Some(1),
             next_id: 2,
+            #[cfg(all(windows, feature = "gui-diagnostics"))]
+            diagnostic_layout: WorkPanelTerminalDiagnostics::default(),
         }
     }
 }
@@ -563,16 +606,14 @@ impl Workspace {
         self.active_session().is_some_and(|session| session.focused)
     }
 
-    pub fn position(&self) -> DockPosition {
-        self.position
+    #[cfg(test)]
+    pub(crate) fn has_running_sessions(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.session.running)
     }
 
-    pub fn set_position(&mut self, position: DockPosition) {
-        self.position = position;
-    }
-
-    pub fn has_sessions(&self) -> bool {
-        !self.tabs.is_empty()
+    #[cfg(test)]
+    pub(crate) fn session_ids(&self) -> Vec<u64> {
+        self.tabs.iter().map(|tab| tab.id).collect()
     }
 
     pub fn set_visible(&mut self, visible: bool) {
@@ -581,17 +622,6 @@ impl Workspace {
             for tab in &mut self.tabs {
                 tab.session.focused = false;
             }
-        }
-    }
-
-    pub fn open_and_start(&mut self, ctx: &egui::Context) {
-        self.set_visible(true);
-        if self.active_id.is_none() {
-            self.create_tab(ctx);
-            return;
-        }
-        if let Some(session) = self.active_session_mut() {
-            session.start_if_needed(ctx);
         }
     }
 
@@ -633,14 +663,17 @@ impl Workspace {
         }
     }
 
-    pub fn show_in_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        self.show_with_controls(ui, ctx, true);
-    }
-
-    pub fn show_in_bottom_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub fn show_in_work_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if !self.open {
             for tab in &mut self.tabs {
                 tab.session.focused = false;
+            }
+            if self.tabs.is_empty() {
+                ui.centered_and_justified(|ui| {
+                    ui.label(
+                        "Aucune session terminal ouverte. Utilise + pour démarrer PowerShell.",
+                    );
+                });
             }
             return;
         }
@@ -658,260 +691,267 @@ impl Workspace {
             })
             .collect::<Vec<_>>();
         let available = ui.available_size();
-        let sidebar_width = (available.x * 0.18).clamp(168.0, 220.0);
-        let main_width = (available.x - sidebar_width - 20.0).max(180.0);
         let mut selected = None;
         let mut closed = None;
         let mut add_tab = false;
-        let mut hide_panel = false;
-        let active_id = self.active_id;
-        ui.horizontal(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(main_width, available.y),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.id) == active_id) {
-                        tab.session.show_contents(
-                            ui,
-                            ctx,
-                            &mut hide_panel,
-                            false,
-                            true,
-                        );
-                    } else {
-                        ui.centered_and_justified(|ui| {
-                            ui.label("Aucune session ouverte. Utilise + pour créer un terminal.");
+        if available.x >= WORK_PANEL_TERMINAL_MIN_WIDE_WIDTH {
+            let item_spacing = ui.spacing().item_spacing;
+            let layout = work_panel_terminal_layout(available, item_spacing);
+            // A horizontal row in a top-down panel adds vertical item spacing
+            // after its children. Leave that gap inside the available height
+            // so it cannot become a new minimum height for the dock.
+            let WorkPanelTerminalLayout {
+                sidebar_width,
+                main_width,
+                separator_width,
+                column_height,
+            } = layout;
+            #[cfg(all(windows, feature = "gui-diagnostics"))]
+            let mut sidebar_response_size = egui::Vec2::ZERO;
+            #[cfg(all(windows, feature = "gui-diagnostics"))]
+            let mut sidebar_content_size = egui::Vec2::ZERO;
+            #[cfg(all(windows, feature = "gui-diagnostics"))]
+            let mut main_response_size = egui::Vec2::ZERO;
+            #[cfg(all(windows, feature = "gui-diagnostics"))]
+            let mut main_content_size = egui::Vec2::ZERO;
+            let row = ui.horizontal(|ui| {
+                ui.add(egui::Separator::default().spacing(separator_width).vertical());
+                let sidebar = ui.allocate_ui_with_layout(
+                    egui::vec2(sidebar_width, column_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("SESSIONS")
+                                    .small()
+                                    .strong()
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                add_tab = crate::shell_icons::icon_button(
+                                    ui,
+                                    crate::shell_icons::Icon::Plus,
+                                    false,
+                                    true,
+                                    "Créer un terminal PowerShell indépendant",
+                                    egui::vec2(28.0, 26.0),
+                                    None,
+                                )
+                                .clicked();
+                            });
                         });
-                    }
-                },
-            );
-            ui.separator();
-            ui.allocate_ui_with_layout(
-                egui::vec2(sidebar_width, available.y),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new("SESSIONS")
-                                .small()
-                                .strong()
-                                .color(ui.visuals().weak_text_color()),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            add_tab = crate::shell_icons::icon_button(
-                                ui,
-                                crate::shell_icons::Icon::Plus,
-                                false,
-                                true,
-                                "Créer un terminal PowerShell indépendant",
-                                egui::vec2(28.0, 26.0),
-                                None,
-                            )
-                            .clicked();
-                        });
-                    });
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .id_salt("bottom-terminal-session-list")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            if sessions.is_empty() {
-                                ui.weak("Aucune session");
-                                return;
-                            }
-                            for (id, running, stopping, is_active) in &sessions {
-                                ui.horizontal(|ui| {
-                                    let close_width = 24.0;
-                                    let row_width = (ui.available_width() - close_width - 4.0)
-                                        .max(90.0);
-                                    let response = ui.add_sized(
-                                        [row_width, 42.0],
-                                        egui::Button::new("")
-                                            .fill(if *is_active {
-                                                ui.visuals().selection.bg_fill
-                                            } else {
-                                                egui::Color32::TRANSPARENT
-                                            })
-                                            .stroke(if *is_active {
-                                                ui.visuals().selection.stroke
-                                            } else {
-                                                egui::Stroke::NONE
-                                            })
-                                            .corner_radius(egui::CornerRadius::same(4)),
-                                    );
-                                    let (state, state_color) = if *stopping {
-                                        ("Arrêt en cours", crate::ui_theme::warning(ui))
-                                    } else if *running {
-                                        ("En cours", crate::ui_theme::success(ui))
-                                    } else {
-                                        ("Arrêté", ui.visuals().weak_text_color())
-                                    };
-                                    let icon_color = if *is_active {
-                                        ui.visuals().hyperlink_color
-                                    } else {
-                                        ui.visuals().text_color()
-                                    };
-                                    let icon_rect = egui::Rect::from_center_size(
-                                        egui::pos2(
-                                            response.rect.left() + 27.0,
-                                            response.rect.center().y,
-                                        ),
-                                        egui::vec2(16.0, 16.0),
-                                    );
-                                    crate::shell_icons::paint(
-                                        ui.painter(),
-                                        icon_rect,
-                                        crate::shell_icons::Icon::Terminal,
-                                        icon_color,
-                                    );
-                                    ui.painter().text(
-                                        egui::pos2(
-                                            response.rect.left() + 43.0,
-                                            response.rect.center().y - 2.0,
-                                        ),
-                                        egui::Align2::LEFT_BOTTOM,
-                                        format!("Terminal {id}"),
-                                        egui::FontId::proportional(12.0),
-                                        ui.visuals().text_color(),
-                                    );
-                                    ui.painter().text(
-                                        egui::pos2(
-                                            response.rect.left() + 43.0,
-                                            response.rect.center().y + 2.0,
-                                        ),
-                                        egui::Align2::LEFT_TOP,
-                                        state,
-                                        egui::FontId::proportional(10.0),
-                                        state_color,
-                                    );
-                                    if response
-                                        .on_hover_text(format!(
-                                            "Sélectionner Terminal {id} — session PowerShell indépendante"
-                                        ))
+                        ui.separator();
+                        egui::ScrollArea::vertical()
+                            .id_salt("work-panel-terminal-session-list")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if sessions.is_empty() {
+                                    ui.weak("Aucune session");
+                                    return;
+                                }
+                                for (id, running, stopping, is_active) in &sessions {
+                                    ui.horizontal(|ui| {
+                                        let close_width = 24.0;
+                                        let row_width = (ui.available_width() - close_width - 4.0)
+                                            .max(90.0);
+                                        let response = ui.add_sized(
+                                            [row_width, 42.0],
+                                            egui::Button::new("")
+                                                .fill(if *is_active {
+                                                    ui.visuals().selection.bg_fill
+                                                } else {
+                                                    egui::Color32::TRANSPARENT
+                                                })
+                                                .stroke(if *is_active {
+                                                    ui.visuals().selection.stroke
+                                                } else {
+                                                    egui::Stroke::NONE
+                                                })
+                                                .corner_radius(egui::CornerRadius::same(4)),
+                                        );
+                                        let (state, state_color) = if *stopping {
+                                            ("Arrêt en cours", crate::ui_theme::warning(ui))
+                                        } else if *running {
+                                            ("En cours", crate::ui_theme::success(ui))
+                                        } else {
+                                            ("Arrêté", ui.visuals().weak_text_color())
+                                        };
+                                        let icon_color = if *is_active {
+                                            ui.visuals().hyperlink_color
+                                        } else {
+                                            ui.visuals().text_color()
+                                        };
+                                        let icon_rect = egui::Rect::from_center_size(
+                                            egui::pos2(
+                                                response.rect.left() + 27.0,
+                                                response.rect.center().y,
+                                            ),
+                                            egui::vec2(16.0, 16.0),
+                                        );
+                                        crate::shell_icons::paint(
+                                            ui.painter(),
+                                            icon_rect,
+                                            crate::shell_icons::Icon::Terminal,
+                                            icon_color,
+                                        );
+                                        ui.painter().text(
+                                            egui::pos2(
+                                                response.rect.left() + 43.0,
+                                                response.rect.center().y - 2.0,
+                                            ),
+                                            egui::Align2::LEFT_BOTTOM,
+                                            format!("Terminal {id}"),
+                                            egui::FontId::proportional(12.0),
+                                            ui.visuals().text_color(),
+                                        );
+                                        ui.painter().text(
+                                            egui::pos2(
+                                                response.rect.left() + 43.0,
+                                                response.rect.center().y + 2.0,
+                                            ),
+                                            egui::Align2::LEFT_TOP,
+                                            state,
+                                            egui::FontId::proportional(10.0),
+                                            state_color,
+                                        );
+                                        if response
+                                            .on_hover_text(format!(
+                                                "Sélectionner Terminal {id} — session PowerShell indépendante"
+                                            ))
+                                            .clicked()
+                                        {
+                                            selected = Some(*id);
+                                        }
+                                        if crate::shell_icons::icon_button(
+                                            ui,
+                                            crate::shell_icons::Icon::Close,
+                                            false,
+                                            true,
+                                            &format!("Fermer Terminal {id}"),
+                                            egui::vec2(close_width, 26.0),
+                                            None,
+                                        )
                                         .clicked()
-                                    {
-                                        selected = Some(*id);
-                                    }
-                                    if crate::shell_icons::icon_button(
-                                        ui,
-                                        crate::shell_icons::Icon::Close,
-                                        false,
-                                        true,
-                                        &format!("Fermer Terminal {id}"),
-                                        egui::vec2(close_width, 26.0),
-                                        None,
-                                    )
-                                    .clicked()
-                                    {
-                                        closed = Some(*id);
-                                    }
-                                });
-                            }
-                        });
-                },
-            );
-        });
-
-        if let Some(id) = selected {
-            self.select_tab(id);
-        }
-        if let Some(id) = closed {
-            self.close_tab(id);
-        }
-        if add_tab {
-            self.create_tab(ctx);
-        }
-        if hide_panel {
-            self.set_visible(false);
+                                        {
+                                            closed = Some(*id);
+                                        }
+                                    });
+                                }
+                            });
+                        #[cfg(all(windows, feature = "gui-diagnostics"))]
+                        {
+                            sidebar_content_size = ui.min_size();
+                        }
+                    },
+                );
+                #[cfg(all(windows, feature = "gui-diagnostics"))]
+                {
+                    sidebar_response_size = sidebar.response.rect.size();
+                }
+                if let Some(id) = selected.take() {
+                    self.select_tab(id);
+                }
+                if let Some(id) = closed.take() {
+                    self.close_tab(id);
+                }
+                if std::mem::take(&mut add_tab) {
+                    self.create_tab(ctx);
+                }
+                let main = ui.allocate_ui_with_layout(
+                    egui::vec2(main_width, column_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        self.show_active_session(ui, ctx, self.active_id);
+                        #[cfg(all(windows, feature = "gui-diagnostics"))]
+                        {
+                            main_content_size = ui.min_size();
+                        }
+                    },
+                );
+                #[cfg(all(windows, feature = "gui-diagnostics"))]
+                {
+                    main_response_size = main.response.rect.size();
+                }
+            });
+            #[cfg(all(windows, feature = "gui-diagnostics"))]
+            {
+                let outer_min_size = ui.min_size();
+                self.diagnostic_layout = WorkPanelTerminalDiagnostics {
+                    available_size: [available.x, available.y],
+                    item_spacing: [item_spacing.x, item_spacing.y],
+                    requested_sidebar_size: [sidebar_width, column_height],
+                    requested_main_size: [main_width, column_height],
+                    requested_separator_width: separator_width,
+                    row_response_size: [row.response.rect.width(), row.response.rect.height()],
+                    sidebar_response_size: [sidebar_response_size.x, sidebar_response_size.y],
+                    sidebar_content_min_size: [sidebar_content_size.x, sidebar_content_size.y],
+                    main_response_size: [main_response_size.x, main_response_size.y],
+                    main_content_min_size: [main_content_size.x, main_content_size.y],
+                    outer_content_min_size: [outer_min_size.x, outer_min_size.y],
+                };
+            }
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                for (id, running, stopping, is_active) in &sessions {
+                    let state = if *stopping {
+                        " · Arrêt"
+                    } else if *running {
+                        " · Actif"
+                    } else {
+                        " · Arrêté"
+                    };
+                    if ui
+                        .selectable_label(*is_active, format!("Terminal {id}{state}"))
+                        .clicked()
+                    {
+                        selected = Some(*id);
+                    }
+                    if ui
+                        .small_button("×")
+                        .on_hover_text(format!("Fermer Terminal {id}"))
+                        .clicked()
+                    {
+                        closed = Some(*id);
+                    }
+                }
+                add_tab = ui
+                    .button("+ Nouveau terminal")
+                    .on_hover_text("Créer et démarrer une session PowerShell")
+                    .clicked();
+            });
+            ui.separator();
+            if let Some(id) = selected.take() {
+                self.select_tab(id);
+            }
+            if let Some(id) = closed.take() {
+                self.close_tab(id);
+            }
+            if std::mem::take(&mut add_tab) {
+                self.create_tab(ctx);
+            }
+            self.show_active_session(ui, ctx, self.active_id);
         }
     }
 
-    fn show_with_controls(
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub(crate) fn diagnostic_layout_json(&self) -> Result<serde_json::Value, String> {
+        serde_json::to_value(self.diagnostic_layout).map_err(|error| error.to_string())
+    }
+
+    fn show_active_session(
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        show_hide_button: bool,
+        active_id: Option<u64>,
     ) {
-        if !self.open {
-            for tab in &mut self.tabs {
-                tab.session.focused = false;
-            }
-            return;
-        }
-
-        let tab_labels = self
-            .tabs
-            .iter()
-            .map(|tab| {
-                (
-                    tab.id,
-                    format!("Terminal {}", tab.id),
-                    self.active_id == Some(tab.id),
-                )
-            })
-            .collect::<Vec<_>>();
-        let terminal_tab_color = |selected: bool| {
-            if selected {
-                egui::Color32::WHITE
-            } else {
-                egui::Color32::from_rgb(148, 163, 184)
-            }
-        };
-        let mut selected = None;
-        let mut closed = None;
-        let mut add_tab = false;
-        ui.horizontal_wrapped(|ui| {
-            for (id, label, is_active) in &tab_labels {
-                if ui
-                    .selectable_label(
-                        *is_active,
-                        egui::RichText::new(label).color(terminal_tab_color(*is_active)),
-                    )
-                    .clicked()
-                {
-                    selected = Some(*id);
-                }
-                if ui
-                    .small_button(egui::RichText::new("×").color(terminal_tab_color(false)))
-                    .on_hover_text(format!("Fermer {label}"))
-                    .clicked()
-                {
-                    closed = Some(*id);
-                }
-            }
-            if ui
-                .button(egui::RichText::new("+").color(egui::Color32::WHITE))
-                .on_hover_text("Ouvrir un nouveau terminal PowerShell dans un onglet")
-                .clicked()
-            {
-                add_tab = true;
-            }
-        });
-        if let Some(id) = selected {
-            self.select_tab(id);
-        }
-        if let Some(id) = closed {
-            self.close_tab(id);
-        }
-        if add_tab {
-            self.create_tab(ctx);
-        }
-
-        if self.tabs.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.label("Aucun terminal ouvert. Utilise + pour ouvrir une session.");
-            });
-            return;
-        }
-
-        let mut hide_panel = false;
-        let active_id = self.active_id;
+        let mut unused_hide_panel = false;
         if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.id) == active_id) {
             tab.session
-                .show_contents(ui, ctx, &mut hide_panel, show_hide_button, false);
-        }
-        if hide_panel {
-            self.set_visible(false);
+                .show_contents(ui, ctx, &mut unused_hide_panel, false, true);
+        } else {
+            ui.centered_and_justified(|ui| {
+                ui.label("Aucune session ouverte. Utilise « Nouveau terminal » pour démarrer PowerShell.");
+            });
         }
     }
 
@@ -939,6 +979,43 @@ impl Workspace {
             if Some(tab.id) != self.active_id {
                 tab.session.focused = false;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::{WorkPanelTerminalLayout, work_panel_terminal_layout};
+    use eframe::egui;
+
+    #[test]
+    fn wide_terminal_columns_reserve_row_spacing_and_separator() {
+        let cases = [
+            (egui::vec2(560.0, 360.0), egui::vec2(9.0, 9.0)),
+            (egui::vec2(800.0, 600.0), egui::vec2(9.0, 9.0)),
+            (egui::vec2(1_280.0, 820.0), egui::vec2(8.0, 11.0)),
+        ];
+
+        for (available, item_spacing) in cases {
+            let WorkPanelTerminalLayout {
+                sidebar_width,
+                main_width,
+                separator_width,
+                column_height,
+            } = work_panel_terminal_layout(available, item_spacing);
+            let requested_row_width =
+                sidebar_width + separator_width + 3.0 * item_spacing.x + main_width;
+
+            assert!(
+                requested_row_width <= available.x + 0.01,
+                "terminal row requests {requested_row_width} points from {available:?}"
+            );
+            assert!(
+                (column_height + item_spacing.y - available.y).abs() <= 0.01,
+                "terminal columns and row spacing exceed the available height: {column_height} + {} vs {}",
+                item_spacing.y,
+                available.y
+            );
         }
     }
 }

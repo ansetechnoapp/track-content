@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1920,
+    "height": 1058
+  },
+  "projectState": "active",
+  "executableSha256": "1a30807142716c8d200e523d6f29338b16f8d9b44fafe6b1cf92f6c9700dc5be",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-oj9xhp",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "sites-media-search",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\remove-tools-rail-shortcut-2026-10-13\\post-build\\sites-media-search-1920x1058\\sites-media-search.png",
+      "sha256": "5c16ba6481ba9eda171341d48aa5388a3a020736b0be9de0301efa1e728d1c94",
+      "width": 1920,
+      "height": 1058
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

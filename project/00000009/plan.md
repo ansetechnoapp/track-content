@@ -38,7 +38,7 @@ La métaphore peut partir d’un point ou d’un trait isolé qui devient un che
 - Le storyboard illustré est réalisé : [storyboard v2](./production/revision-v2/storyboard-v2-proposed.md). Personnes, pièce, carnet, respiration, calendrier et marche portent les passages; le texte reste en appui.
 - Master v2 : [MP4 final](./production/canvas-webcodecs/renders/8c267d0b-b3f5-4544-bfaa-f8d671604354-final.mp4). Il dure 60,000 s (1 800 images, 30 i/s); la piste AAC dure 60,000 s et le MP3 source approuvé 59,640 s. SHA-256 MP4 : `e6132c02e44e06226e8d50c4f5d35800835a853e153a30af87bcee84f6c2a919`.
 - La [planche finale](./production/revision-v2-final-contact-sheet.jpg) a été examinée. FFprobe et le décodage complet FFmpeg confirment l’intégrité technique; les détails figurent dans [quality-review.md](./production/quality-review.md).
-- Le précontrôle officiel des médias stock est bloqué (clé Pexels/Pixabay absente; `projects list` confirme la bibliothèque Desktop non vérifiée, car `runtime/node.exe` manque). Toute acquisition réelle attend la résolution de cette dépendance; les visuels dessinés ne seront pas présentés comme des photos ou vidéos.
+- Le précontrôle officiel des médias stock reste bloqué par l’absence de clé Pexels/Pixabay; aucune recherche ni aucun téléchargement réel n’a eu lieu. Le runtime Node embarqué est présent et `projects list` confirme désormais `synchronization.verified: true`. Les essais et leurs limites figurent dans le [compte rendu du 12 octobre 2026](../../memory/2026-10-12/broll-preflight-and-capcut-registry-repair.md). Les visuels dessinés ne sont pas présentés comme des photos ou vidéos.
 
 ## Étapes
 
@@ -61,5 +61,5 @@ La métaphore peut partir d’un point ou d’un trait isolé qui devient un che
 - Le moteur générique Canvas 2D + WebCodecs a produit et décodé la composition propre au projet. Les caractéristiques, empreinte, revue visuelle, état CapCut et limites de validation sont dans [quality-review.md](./production/quality-review.md).
 - Le SRT est absent volontairement puisque les repères disponibles ne couvrent pas tous les mots; aucune musique ni média tiers n’a été ajouté.
 - Format provisoire : vertical 9:16; destination/canal non confirmé. Le master MP4 local est livré comme sortie Canvas/WebCodecs, pas comme export natif CapCut.
-- Audit du registre après la production : écart entre le nom du dossier CapCut retourné et le titre attendu, ainsi qu’entre l’inventaire CapCut et le statut SQLite Desktop; résolution d’identité à traiter séparément, sans modification automatique.
+- Réparation du registre le 2026-10-12 : titre CapCut réaligné par la commande contrôlée `project:capcut-title`, avec sauvegarde et conservation des identifiants; audit final « synchronisé », projection Desktop vérifiée. Aucun contenu de timeline n’a été modifié.
 - Lire les retours dans [users.md](./users.md) avant chaque nouvelle passe.

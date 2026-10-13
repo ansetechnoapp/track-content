@@ -96,21 +96,40 @@ impl Worker {
         let mut batch =
             media_import::Batch::new_download(record.project.clone(), &record.page, guid)?;
         let path = self.downloads_dir.join(guid);
-        let _ = self.events.send(Event::Busy(true));
+        let context = self.event_context();
+        let _ = self.events.send(Event::Busy {
+            context: context.clone(),
+            busy: true,
+        });
         let result = (|| {
             if !batch.has_receipt() {
                 batch.import_download(&path, &record.name, stop)?;
             }
             batch.commit()
         })();
-        let _ = self.events.send(Event::Busy(false));
-        let (count, project) = result?;
-        let _ = self.events.send(Event::Imported(count, project));
-        fs::remove_file(path).map_err(|error| {
-            format!("Médias enregistrés; nettoyage du téléchargement échoué : {error}")
-        })?;
-        fs::remove_file(self.downloads_dir.join(format!("{guid}.json")))
-            .map_err(|error| format!("Médias enregistrés; nettoyage du reçu échoué : {error}"))?;
+        let _ = self.events.send(Event::Busy {
+            context: context.clone(),
+            busy: false,
+        });
+        let mut report = result?;
+        if let Err(error) = fs::remove_file(path) {
+            report
+                .cleanup_warnings
+                .push(format!("Nettoyage du téléchargement échoué : {error}"));
+        }
+        if let Err(error) = fs::remove_file(self.downloads_dir.join(format!("{guid}.json"))) {
+            report.cleanup_warnings.push(format!(
+                "Nettoyage du reçu de téléchargement échoué : {error}"
+            ));
+        }
+        if !report.cleanup_warnings.is_empty()
+            && let Err(error) = media_import::persist_report(&report)
+        {
+            report.cleanup_warnings.push(format!(
+                "L’avertissement de nettoyage n’a pas pu être relu et archivé : {error}"
+            ));
+        }
+        let _ = self.events.send(Event::Imported { context, report });
         self.downloads.remove(guid);
         Ok(())
     }

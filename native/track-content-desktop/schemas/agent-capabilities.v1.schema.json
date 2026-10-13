@@ -6,7 +6,7 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema_version", "protocol", "scope", "schema_path", "policies", "detail_command", "script_plan_command", "script_commands", "modules"],
+      "required": ["schema_version", "protocol", "scope", "schema_path", "policies", "detail_command", "script_plan_command", "script_commands", "modules", "native_features"],
       "properties": {
         "schema_version": { "const": 1 },
         "protocol": { "const": "track-content-agent-capabilities.v1" },
@@ -19,7 +19,8 @@
         "modules": {
           "type": "array",
           "items": { "$ref": "#/$defs/moduleSummary" }
-        }
+        },
+        "native_features": { "$ref": "#/$defs/nativeFeatures" }
       }
     },
     {
@@ -35,11 +36,54 @@
         "detail_command": { "const": "tool <module-id>" },
         "script_plan_command": { "const": "scripts plan <request.json>" },
         "script_commands": { "$ref": "#/$defs/scriptCommands" },
-        "module": { "$ref": "#/$defs/moduleDetail" }
+        "module": { "oneOf": [ { "$ref": "#/$defs/moduleDetail" }, { "$ref": "#/$defs/editingStudio" } ] }
       }
     }
   ],
   "$defs": {
+    "nativeFeatures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["editing_studio"],
+      "properties": {
+        "editing_studio": { "$ref": "#/$defs/editingStudio" },
+        "desktop_live": { "type": "object", "required": ["schema_version", "protocol", "actions"], "properties": { "schema_version": { "const": 1 }, "protocol": { "const": "track-content-desktop-live" }, "actions": { "type": "array", "items": { "type": "string" } } } }
+      }
+    },
+    "editingStudio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "status", "project_scope", "review_policy", "claim_lease_minutes", "commands", "json_schema_version"],
+      "properties": {
+        "id": { "const": "editing-studio" },
+        "title": { "const": "Studio de montage" },
+        "status": { "const": "available" },
+        "project_scope": { "const": "explicit_project_id_required" },
+        "review_policy": { "type": "string", "minLength": 1 },
+        "claim_lease_minutes": { "const": 15 },
+        "json_schema_version": { "const": 1 },
+        "commands": {
+          "type": "array",
+          "minItems": 11,
+          "maxItems": 11,
+          "items": {
+            "enum": [
+              "editing-studio renders <project-id> <offset> <limit>",
+              "editing-studio versions <project-id> <render-id> <offset> <limit>",
+              "editing-studio frames <project-id> <version-id> <offset> <limit>",
+              "editing-studio present <request.json>",
+              "editing-studio comments <project-id> <version-id> <offset> <limit>",
+              "editing-studio corrections list <project-id> <offset> <limit>",
+              "editing-studio corrections show <project-id> <batch-id>",
+              "editing-studio corrections next <project-id> --claim <agent-id>",
+              "editing-studio corrections renew <project-id> <batch-id> <agent-id>",
+              "editing-studio corrections release <project-id> <batch-id> <agent-id>",
+              "editing-studio corrections submit <result.json>"
+            ]
+          }
+        }
+      }
+    },
     "policies": {
       "type": "object",
       "additionalProperties": false,

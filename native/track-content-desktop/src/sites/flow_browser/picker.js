@@ -1,5 +1,5 @@
 // Executed only after the user activates media controls, outside Google sign-in.
-(function (command, projectToken) {
+(function (command, projectToken, retainedUrls) {
   "use strict";
   const key = "__trackContentMediaPickerV1";
   const old = globalThis[key];
@@ -13,7 +13,7 @@
       throw new Error("Media selection is unavailable on sign-in pages.");
     }
     const state = { projectToken, page: location.href, active: false,
-      items: new Map(), marks: new Map() };
+      items: new Map(), marks: new Map(), nextSelectionIndex: 1 };
     const badge = document.createElement("div");
     badge.textContent = "Track Content · clique sur les médias à importer · 0 sélection";
     badge.style.cssText = "position:fixed;bottom:18px;left:18px;z-index:2147483647;" +
@@ -22,29 +22,38 @@
     document.documentElement.appendChild(badge);
     function mediaAt(event) {
       const path = event.composedPath().filter(node => node instanceof Element);
-      for (const node of path) {
-        let media = node.matches("img,video") ? node : node.querySelector("video,img");
-        if (media) {
-          const rect = media.getBoundingClientRect();
-          if (rect.width >= 64 && rect.height >= 64) {
-            const video = media instanceof HTMLVideoElement;
-            const src = video ? media.currentSrc || media.src : media.currentSrc || media.src;
-            if (src) return { node: media, url: new URL(src, location.href).href,
-              kind: video ? "video" : "image", width: Math.round(rect.width),
-              height: Math.round(rect.height), name: media.getAttribute("alt") || "" };
-          }
-        }
-        if (node === document.body || node === document.documentElement) break;
-        const background = getComputedStyle(node).backgroundImage;
-        const match = /^url\(["']?(.*?)["']?\)$/.exec(background);
-        if (match) {
-          const rect = node.getBoundingClientRect();
-          if (rect.width >= 64 && rect.height >= 64)
-            return { node, url: new URL(match[1], location.href).href, kind: "image",
-              width: Math.round(rect.width), height: Math.round(rect.height), name: "" };
-        }
+      const interactive = node => node.matches(
+        "button,a,input,select,textarea,summary,[role=button],[role=menuitem],[contenteditable=true]"
+      );
+      const mediaIndex = path.findIndex(node => node.matches("img,video"));
+      if (mediaIndex >= 0) {
+        const media = path[mediaIndex];
+        // An overlay control before the media in the event path is an action,
+        // not a click on the media surface.
+        if (path.slice(0, mediaIndex).some(interactive)) return null;
+        const rect = media.getBoundingClientRect();
+        if (rect.width < 64 || rect.height < 64) return null;
+        const video = media instanceof HTMLVideoElement;
+        const src = media.currentSrc || media.src;
+        if (!src) return null;
+        return { node: media, url: new URL(src, location.href).href,
+          kind: video ? "video" : "image", width: Math.round(rect.width),
+          height: Math.round(rect.height), name: media.getAttribute("alt") || "" };
       }
-      return null;
+
+      // Only accept a URL background on an element in the hit path. Never search
+      // descendants: a click on empty card chrome must not select a nearby image.
+      const backgroundIndex = path.findIndex(node =>
+        /^url\(["']?(.*?)["']?\)$/.test(getComputedStyle(node).backgroundImage)
+      );
+      if (backgroundIndex < 0 || backgroundIndex > 1 || path.slice(0, backgroundIndex).some(interactive)) return null;
+      const node = path[backgroundIndex];
+      if (node === document.body || node === document.documentElement) return null;
+      const match = /^url\(["']?(.*?)["']?\)$/.exec(getComputedStyle(node).backgroundImage);
+      const rect = node.getBoundingClientRect();
+      if (!match || rect.width < 64 || rect.height < 64) return null;
+      return { node, url: new URL(match[1], location.href).href, kind: "image",
+        width: Math.round(rect.width), height: Math.round(rect.height), name: "" };
     }
     function restore(url) {
       const mark = state.marks.get(url);
@@ -64,7 +73,7 @@
           offset: item.node.style.outlineOffset });
         item.node.style.outline = "4px solid #d8f97d";
         item.node.style.outlineOffset = "-4px";
-        state.items.set(item.url, { url: item.url, kind: item.kind,
+        state.items.set(item.url, { url: item.url, selection_index: state.nextSelectionIndex++, kind: item.kind,
           width: item.width, height: item.height, name: item.name.slice(0, 160) });
       }
       badge.textContent = "Track Content · " + state.items.size + " média(s) sélectionné(s)";
@@ -89,6 +98,14 @@
     globalThis[key] = state;
   }
   const current = globalThis[key];
+  if (current && command === "keep") {
+    const retained = new Set(Array.isArray(retainedUrls) ? retainedUrls : []);
+    for (const url of Array.from(current.items.keys())) {
+      if (!retained.has(url)) { current.items.delete(url); restore(url); }
+    }
+    current.pause();
+    return { active: false, items: Array.from(current.items.values()), page: location.href };
+  }
   if (current && current.page !== location.href) {
     current.stop(); delete globalThis[key];
     return { active: false, items: [], page: location.href };

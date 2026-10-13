@@ -11,8 +11,13 @@ const MEDIA_VIEWER_FALLBACK_DURATION_MS: u64 = 300_000;
 
 impl TrackContentApp {
     pub(super) fn open_media_viewer(&mut self, ctx: &egui::Context) {
-        self.activate_right_panel_tab(RightPanelTab::MediaViewer, ctx);
+        self.choose_right_panel_tab(RightPanelTab::MediaViewer, ctx);
         self.pick_media_viewer_file(ctx);
+    }
+
+    pub(super) fn show_project_media_in_viewer(&mut self, path: PathBuf, ctx: &egui::Context) {
+        self.choose_right_panel_tab(RightPanelTab::MediaViewer, ctx);
+        self.load_media_viewer_file(path, ctx);
     }
 
     pub(super) fn render_media_viewer(&mut self, ui: &mut egui::Ui) {
@@ -126,9 +131,7 @@ impl TrackContentApp {
         self.media_viewer.video_duration_error = None;
         self.media_viewer.video_duration_limited = false;
         self.media_viewer.error = None;
-        if self.shell.right_panel_tab == RightPanelTab::MediaViewer {
-            self.shell.right_panel_tab = RightPanelTab::Context;
-        }
+        self.workspaces.panel.close_tab(RightPanelTab::MediaViewer);
         ctx.request_repaint();
     }
 

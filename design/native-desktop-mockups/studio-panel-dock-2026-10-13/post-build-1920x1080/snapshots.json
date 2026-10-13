@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-ui-dock-state-review",
+  "capturedAt": "2026-10-13T00:47:56.967Z",
+  "executableSha256": "b270c631e5be953ca9f14e9ae67789eb0b5cf1c8c21d07b44743c3fa37685e4e",
+  "buildFeature": "gui-diagnostics",
+  "viewportPoints": {
+    "width": 1920,
+    "height": 1080
+  },
+  "panelState": {
+    "visible": true,
+    "storedPreference": "bottom",
+    "effectiveDock": "right"
+  },
+  "fixture": "diagnostic empty project; synthetic data only",
+  "limitations": [
+    "Framebuffer capture covers native egui only; WebView2 child pixels are omitted.",
+    "No live-window click or drag interaction was observed."
+  ],
+  "captures": [
+    {
+      "surface": "editing-studio-home-panel",
+      "path": "editing-studio.png",
+      "sha256": "d3415102476366e48e2b0144e7ecc528e81bc7d03062bf90717eac823e1b1442",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "surface": "hyperframes-studio",
+      "path": "hyperframes-studio.png",
+      "sha256": "2526d95fc6d36db24c8395cf136473c66a4697f5b2ad097ced6238ce7b5c8bfe",
+      "width": 1920,
+      "height": 1080
+    }
+  ]
+}

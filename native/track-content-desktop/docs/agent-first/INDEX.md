@@ -6,6 +6,8 @@ Ce dossier est le point d’entrée documentaire du parcours agent-first de Trac
 
 ## Démarrer
 
+Pour travailler avec la fenêtre ouverte, commencer par le [pilotage live et la conversation](live-control.md) : état GUI, entrées natives, écoute durable et CDP général.
+
 1. Lire l’index racine [`AGENTS.md`](../../../../AGENTS.md), puis « Parcours commun des agents » dans [`memory/agents/07-logiciel-de-bureau.md`](../../../../memory/agents/07-logiciel-de-bureau.md).
 2. Suivre le [guide CLI agent-first](../agent-first-cli.md) pour trouver le binaire installé et lancer le bootstrap compact.
 3. Utiliser `--compact agent context`, choisir explicitement un `project_id`, puis appeler `agent capabilities` pour filtrer les modules avant `tool <module-id>` pour leurs préconditions, actions, sorties et chemins réellement exposés.
@@ -37,7 +39,7 @@ Ce dossier est le point d’entrée documentaire du parcours agent-first de Trac
 - Un module présent dans le catalogue n’est pas nécessairement exécutable. Les agents respectent `execution_status`, `native_status` et les commandes natives réellement listées.
 - `agent capabilities` résume les statuts et comptes, et retourne les limites d’accès et d’approbation; il n’effectue pas de précontrôle local. `tool <module-id>` donne les détails du module, puis `scripts plan <request.json>` décide des préconditions et de l’approbation propres à une demande de script.
 - Une commande recensée ne prouve pas la parité complète d’un module. Les écritures et rendus protégés qui exigent un reçu restent soumis à l’approbation Desktop; consulter l’état et les preuves dans [l’audit de parité](../tool-parity.md).
-- Ne transmettre aucun shell libre ni JavaScript à l’application. Les écritures, rendus et imports qui exigent une approbation restent soumis au reçu Desktop.
+- Les commandes métier suivent leur contrat JSON; le [guide live](live-control.md) décrit séparément les entrées GUI et le JavaScript CDP. Les écritures, rendus et imports qui exigent une approbation restent soumis au reçu Desktop.
 - Les erreurs CLI ont `code`, `message` et `retryable`; ne pas analyser du texte libre comme un contrat machine.
 - Pour les textes d’artefacts, suivre `next_offset_bytes`; le détail du plafond de taille, de la limite par réponse et de l’alignement UTF‑8 figure dans le guide CLI.
 

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "track-content://schemas/editing-studio-present.v1",
+  "title": "Editing Studio presented render request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "request_id", "project_id", "sha256", "origin", "agent_id"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "request_id": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "project_id": { "type": "string", "minLength": 1 },
+    "render_id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 240 },
+    "expected_previous_version_id": { "type": "string", "minLength": 1 },
+    "artifact_id": { "type": "string", "minLength": 1 },
+    "path": { "type": "string", "minLength": 1 },
+    "sha256": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$" },
+    "origin": { "const": "agent" },
+    "agent_id": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "correction_batch_id": { "type": "string", "minLength": 1 }
+  },
+  "oneOf": [
+    { "required": ["artifact_id"], "not": { "required": ["path"] } },
+    { "required": ["path"], "not": { "required": ["artifact_id"] } }
+  ],
+  "allOf": [
+    {
+      "oneOf": [
+        { "required": ["name"], "not": { "anyOf": [{ "required": ["render_id"] }, { "required": ["expected_previous_version_id"] }, { "required": ["correction_batch_id"] }] } },
+        { "required": ["render_id", "expected_previous_version_id"], "not": { "required": ["name"] } }
+      ]
+    },
+    {
+      "if": { "required": ["correction_batch_id"] },
+      "then": { "required": ["render_id", "expected_previous_version_id"] }
+    }
+  ]
+}

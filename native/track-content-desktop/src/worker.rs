@@ -15,6 +15,127 @@ const MAX_MEDIA_FILES: usize = 1000;
 const INHERITED_LEASE_WAIT: Duration = Duration::from_secs(5);
 const INHERITED_LEASE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+pub struct ScheduledMediaOutput {
+    pub status: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Run FFmpeg/FFprobe under the same RAM/CPU lease and process tracking used by
+/// the rest of Desktop's heavy local work.
+pub fn run_scheduled_media_command(
+    program: &str,
+    args: &[String],
+    max_output_bytes: usize,
+) -> Result<ScheduledMediaOutput, String> {
+    if !matches!(program, "ffmpeg" | "ffprobe") {
+        return Err("Le scheduler du Studio n’accepte que FFmpeg et FFprobe.".into());
+    }
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("Impossible de localiser le worker natif : {error}"))?;
+    let install_root = distribution_root(&executable)?;
+    let supervisor = install_root.join("native/track-content-desktop/resource-supervisor.mjs");
+    let node_executable = node_executable(&install_root, cfg!(debug_assertions))?;
+    let desktop_data = crate::desktop_data::local_root_os()
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            "Profil Desktop partagé indisponible; le scheduler du Studio ne peut pas être résolu."
+                .to_owned()
+        })?
+        .join("TrackContent/Desktop");
+    let mut command = Command::new(&node_executable);
+    if max_output_bytes == 0 || max_output_bytes > 512 * 1024 * 1024 {
+        return Err(
+            "La limite de sortie média doit être comprise entre 1 octet et 512 Mio.".into(),
+        );
+    }
+    command
+        .current_dir(&install_root)
+        .env("TRACK_CONTENT_DESKTOP_DATA_DIR", &desktop_data)
+        .arg(supervisor)
+        .args([
+            "--process",
+            program,
+            "--memory-mib",
+            "1536",
+            "--cpu-threads",
+            "2",
+            "--lock",
+            "native:editing-studio-media",
+            "--max-output-bytes",
+        ])
+        .arg(max_output_bytes.to_string());
+    for argument in args {
+        command.arg("--arg").arg(argument);
+    }
+    if let Some(runtime_dir) = node_executable
+        .parent()
+        .filter(|_| node_executable.is_file())
+    {
+        let existing_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![runtime_dir.to_path_buf()];
+        paths.extend(std::env::split_paths(&existing_path));
+        if let Ok(path) = std::env::join_paths(paths) {
+            command.env("PATH", path);
+        }
+    }
+    let output = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| {
+            format!("Impossible de demander un bail média au scheduler partagé : {error}")
+        })?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .chars()
+            .take(1200)
+            .collect::<String>();
+        return Err(if detail.is_empty() {
+            format!(
+                "Le superviseur du Studio s’est terminé avec le code {}.",
+                output.status
+            )
+        } else {
+            detail
+        });
+    }
+    let response: Value = serde_json::from_slice(&output.stdout).map_err(|error| {
+        format!("Le superviseur média a renvoyé une réponse JSON invalide : {error}")
+    })?;
+    if response
+        .get("output_limit_exceeded")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Err(format!(
+            "{program} a dépassé la limite de sortie de {max_output_bytes} octets; le processus a été arrêté."
+        ));
+    }
+    let status = response
+        .get("status")
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or("Le superviseur média n’a pas renvoyé le code de sortie du processus.")?;
+    let decode = |key: &str| -> Result<Vec<u8>, String> {
+        use base64::Engine as _;
+        let encoded = response
+            .get(key)
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("Sortie média {key} absente."))?;
+        base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|error| format!("Sortie média {key} illisible : {error}"))
+    };
+    Ok(ScheduledMediaOutput {
+        status,
+        stdout: decode("stdout")?,
+        stderr: decode("stderr")?,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaInspectionErrorKind {
     InvalidInput,

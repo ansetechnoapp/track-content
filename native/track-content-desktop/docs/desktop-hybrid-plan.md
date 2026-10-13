@@ -6,6 +6,8 @@ Date de décision : **3 octobre 2026**. Version du plan : **1.4**, mise à jour 
 
 **Mise à jour navigateur du 10 octobre 2026 :** l’ancienne WebView partagée de Sites a été remplacée par CEF 154 / Chromium 154, avec une BrowserView native enfant dans Sites; Outils web garde Wry/WebView2. Le runtime CEF sandboxé et le binaire natif compilent, et l’assembleur recopie les ressources. L’ouverture visuelle, la saisie/presse-papiers, la connexion Google et les extensions doivent encore être qualifiées dans une vraie fenêtre. Voir [Sites et médias](sites-integration.md) et [le compte rendu](../../../memory/2026-10-09/google-flow-login-browser.md).
 
+**Section locale ajoutée le 12 octobre 2026 :** HyperFrames Studio s’ouvre dans sa propre surface WebView2 sur `http://localhost:3002/`, avec profil persistant distinct. Le logiciel vérifie le serveur sans le démarrer ni l’arrêter; la nouvelle destination est exposée dans `browser cdp` seulement lorsqu’elle est ouverte.
+
 Le mandat est de conserver le travail natif, utiliser l’interface `/tools` dans le logiciel Windows et poursuivre les améliorations depuis le dossier de travail unique. L’intégration ne dépend pas de la parité complète des 18 modules ni d’un installateur universel.
 
 Le plan d’évolution de la coque native et des panneaux gauche/droit/bas est détaillé dans [desktop-panel-layout-plan.md](desktop-panel-layout-plan.md). Il complète ce plan sans modifier les contrats de persistance ni les parcours `/tools` et Sites.
@@ -147,7 +149,7 @@ Le choix de mode ne doit pas réinitialiser les champs web non sauvegardés, per
 
 ### 4.4 Terminal intégré transversal
 
-Le shell desktop fournit un panneau Terminal depuis l’atelier natif, Sites et `/tools`. La commande `Ctrl+J`, le bouton `>_ Terminal` de la barre supérieure ou le menu Affichage ouvrent/masquent le même panneau. Celui-ci se redimensionne en bas ou à droite; le bouton Masquer le ferme sans interrompre la session. En mode `/tools`, la WebView conserve sa page et sa session pendant que son rectangle central s’adapte au panneau.
+Le shell desktop fournit un panneau Terminal depuis l’atelier natif, Sites et `/tools`. Le menu Affichage ouvre l’onglet Terminal et la commande `Ctrl+J` permet d’afficher ou de masquer le panneau. Celui-ci se redimensionne en bas ou à droite; le bouton Masquer le ferme sans interrompre la session. En mode `/tools`, la WebView conserve sa page et sa session pendant que son rectangle central s’adapte au panneau.
 
 À la demande du 6 octobre 2026, la coque possède aussi un panneau utilitaire inférieur indépendant avec les onglets **Terminal**, **Journal**, **Ports** et **Sortie**. Son Terminal a son propre `terminal::Workspace`, ses propres onglets et PTY; il peut rester ouvert simultanément au terminal transversal du panneau droit. **Panneau bas** contrôle sa visibilité sans déplacer ni arrêter le terminal existant. Dans `/tools`, **Démarrer ou vérifier /tools** et **Téléchargements** sont placés dans la barre supérieure près du bouton Terminal; le bouton Journal n’est plus dans le bandeau de page.
 

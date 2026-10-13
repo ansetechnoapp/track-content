@@ -5,8 +5,121 @@ use super::{
     Value, WorkspaceTab, egui,
 };
 
-pub(super) struct RightPanelLayout {
-    pub(super) resized_width: Option<f32>,
+#[derive(Clone, Copy)]
+enum NavigationRailEntry {
+    Library,
+    Separator,
+    Destination {
+        screen: Screen,
+        icon: crate::shell_icons::Icon,
+        tooltip: &'static str,
+    },
+    Settings,
+}
+
+const NAVIGATION_RAIL_ORDER: [NavigationRailEntry; 11] = [
+    NavigationRailEntry::Library,
+    NavigationRailEntry::Separator,
+    NavigationRailEntry::Destination {
+        screen: Screen::Home,
+        icon: crate::shell_icons::Icon::Home,
+        tooltip: "Accueil agents",
+    },
+    NavigationRailEntry::Destination {
+        screen: Screen::Projects,
+        icon: crate::shell_icons::Icon::Projects,
+        tooltip: "Projets",
+    },
+    NavigationRailEntry::Destination {
+        screen: Screen::Import,
+        icon: crate::shell_icons::Icon::Import,
+        tooltip: "Importer les projets",
+    },
+    NavigationRailEntry::Destination {
+        screen: Screen::Production,
+        icon: crate::shell_icons::Icon::Production,
+        tooltip: "Nouvelle production",
+    },
+    NavigationRailEntry::Destination {
+        screen: Screen::History,
+        icon: crate::shell_icons::Icon::History,
+        tooltip: "Opérations et résultats",
+    },
+    NavigationRailEntry::Separator,
+    NavigationRailEntry::Settings,
+    NavigationRailEntry::Separator,
+    NavigationRailEntry::Destination {
+        screen: Screen::Sites,
+        icon: crate::shell_icons::Icon::Sites,
+        tooltip: "Sites et médias",
+    },
+];
+
+fn is_fixed_right_dock_screen(screen: Screen) -> bool {
+    matches!(screen, Screen::EditingStudio | Screen::HyperframesStudio)
+}
+
+fn work_panel_dock_control_enabled(screen: Screen, dock: crate::layout::DockPosition) -> bool {
+    !is_fixed_right_dock_screen(screen) || dock == crate::layout::DockPosition::Right
+}
+
+fn effective_work_panel_dock(
+    screen: Screen,
+    preferred: crate::layout::DockPosition,
+) -> crate::layout::DockPosition {
+    if is_fixed_right_dock_screen(screen) {
+        crate::layout::DockPosition::Right
+    } else {
+        preferred
+    }
+}
+
+fn work_panel_dock_active(
+    screen: Screen,
+    panel_visible: bool,
+    preferred: crate::layout::DockPosition,
+    dock: crate::layout::DockPosition,
+) -> bool {
+    panel_visible && effective_work_panel_dock(screen, preferred) == dock
+}
+
+fn studio_dock_click_toggles_panel_visibility(
+    screen: Screen,
+    dock: crate::layout::DockPosition,
+    effective_dock: crate::layout::DockPosition,
+) -> bool {
+    is_fixed_right_dock_screen(screen) && dock == effective_dock
+}
+
+fn primary_section_label(screen: Screen) -> &'static str {
+    match screen {
+        Screen::Tools => "Outils web",
+        Screen::EditingStudio => "Studio de montage",
+        Screen::HyperframesStudio => "HyperFrames Studio",
+        // Sites is a separate rail destination; the selector remains a route back to the Atelier.
+        Screen::Sites => "Atelier natif",
+        _ => "Atelier natif",
+    }
+}
+
+pub(super) fn work_panel_focus_button(ui: &mut egui::Ui, focused: bool) -> egui::Response {
+    crate::shell_icons::icon_button(
+        ui,
+        if focused {
+            crate::shell_icons::Icon::RestorePanel
+        } else {
+            crate::shell_icons::Icon::FocusPanel
+        },
+        focused,
+        true,
+        if focused {
+            "Restaurer les dimensions normales du panneau."
+        } else {
+            "Agrandir le panneau sur la zone de travail."
+        },
+        egui::vec2(28.0, 26.0),
+        None,
+    )
 }
 
 impl TrackContentApp {
@@ -19,6 +132,14 @@ impl TrackContentApp {
             Screen::Home => ("Accueil agents".to_owned(), crate::shell_icons::Icon::Home),
             Screen::Settings => ("Paramètres".to_owned(), crate::shell_icons::Icon::Settings),
             Screen::Tools => ("Outils web".to_owned(), crate::shell_icons::Icon::Tools),
+            Screen::EditingStudio => (
+                "Studio de montage".to_owned(),
+                crate::shell_icons::Icon::Play,
+            ),
+            Screen::HyperframesStudio => (
+                "HyperFrames Studio".to_owned(),
+                crate::shell_icons::Icon::Play,
+            ),
             Screen::Sites => (
                 "Sites et médias".to_owned(),
                 crate::shell_icons::Icon::Sites,
@@ -106,7 +227,7 @@ impl TrackContentApp {
         self.shell.active_tab_index = index;
         self.shell.screen = tab.screen;
         if self.shell.screen == Screen::Tools {
-            self.shell.right_panel_focused = false;
+            self.workspaces.panel.expanded = false;
         }
         if let Some(tool_id) = tab.selected_tool_id {
             self.shell.selected_tool_id = tool_id;
@@ -288,7 +409,10 @@ impl TrackContentApp {
     }
 
     pub(super) fn is_native_mode_screen(screen: Screen) -> bool {
-        !matches!(screen, Screen::Tools | Screen::Sites)
+        !matches!(
+            screen,
+            Screen::Tools | Screen::Sites | Screen::EditingStudio | Screen::HyperframesStudio
+        )
     }
 
     pub(super) fn native_mode_destination(last_native_screen: Screen) -> Screen {
@@ -303,7 +427,7 @@ impl TrackContentApp {
         if Self::is_native_mode_screen(self.shell.screen) {
             self.shell.last_native_screen = self.shell.screen;
         }
-        self.shell.right_panel_focused = false;
+        self.workspaces.panel.expanded = false;
         self.workspaces.pending_screen_after_tools = None;
         self.workspaces.pending_tab_after_tools = None;
         self.workspaces.pending_close_tab_after_tools = None;
@@ -349,48 +473,19 @@ impl TrackContentApp {
         match self.shell.screen {
             Screen::Tools => crate::layout::LayoutSurface::Tools,
             Screen::Sites => crate::layout::LayoutSurface::Sites,
+            Screen::EditingStudio => crate::layout::LayoutSurface::EditingStudio,
+            Screen::HyperframesStudio => crate::layout::LayoutSurface::HyperframesStudio,
             _ => crate::layout::LayoutSurface::Workspace,
         }
     }
 
     pub(super) fn effective_layout(&self, ctx: &egui::Context) -> crate::layout::EffectiveLayout {
-        // Sites already owns a full browser workspace. Keep the compact dock
-        // from allocating a second viewport over the same CEF surface.
-        let browser_right_panel = self.shell.screen != Screen::Sites
-            && ((self.shell.right_panel_browser_open
-                && self.shell.right_panel_tab == RightPanelTab::Browser)
-                || self.shell.pending_right_panel_tab == Some(RightPanelTab::Browser));
-        let artifact_preview_right_panel = self.shell.right_panel_tab
-            == RightPanelTab::ArtifactPreview
-            && self.artifact_video_preview_available();
-        let media_viewer_right_panel =
-            self.shell.right_panel_tab == RightPanelTab::MediaViewer && self.media_viewer.open;
-        let surface = self.layout_surface();
-        let available_width = ctx.viewport_rect().width();
-        let mut effective =
-            if browser_right_panel || artifact_preview_right_panel || media_viewer_right_panel {
-                self.shell
-                    .layout_preferences
-                    .effective_with_auxiliary_right_panel(surface, available_width, true)
-            } else {
-                self.shell
-                    .layout_preferences
-                    .effective(surface, available_width)
-            };
-        if self.shell.right_panel_focused
-            && surface != crate::layout::LayoutSurface::Tools
-            && self.shell.layout_preferences.right_panel_visible
-            && self.right_panel_has_content()
-        {
-            let rail_width = 76.0;
-            effective.navigation_visible = self.shell.layout_preferences.navigation_visible;
-            effective.navigation_compacted = false;
-            effective.context_visible = surface != crate::layout::LayoutSurface::Sites
-                && self.shell.layout_preferences.context_visible;
-            effective.context_compacted = false;
-            effective.right_panel_width = (available_width - rail_width).max(0.0);
-        }
-        effective
+        let expanded = self.workspaces.panel.expanded && self.shell.screen != Screen::Tools;
+        self.shell.layout_preferences.effective(
+            self.layout_surface(),
+            ctx.viewport_rect().width(),
+            expanded,
+        )
     }
 
     fn toggle_navigation_panel(&mut self) {
@@ -399,30 +494,18 @@ impl TrackContentApp {
         self.mark_layout_preferences_dirty();
     }
 
-    fn toggle_context_panel(&mut self) {
-        if self.shell.right_panel_tab == RightPanelTab::MediaViewer {
-            self.stop_media_viewer_playback();
-        }
-        self.shell.layout_preferences.context_visible =
-            !self.shell.layout_preferences.context_visible;
-        if self.shell.layout_preferences.context_visible {
-            self.shell.layout_preferences.right_panel_visible = true;
-        }
-        self.mark_layout_preferences_dirty();
-        if self.shell.layout_preferences.context_visible {
-            self.shell.right_panel_tab = RightPanelTab::Context;
-        }
-    }
-
     pub(super) fn toggle_tools_status_panel(&mut self) {
         let show_status = !self.workspaces.tools_web_workspace.header_visible();
         self.workspaces.tools_web_workspace.toggle_header();
         if show_status {
-            self.workspaces.bottom_panel.set_open(true);
+            self.shell.layout_preferences.panel_visible = true;
+            self.workspaces.panel.set_visible(true);
+            self.workspaces.panel.activate(RightPanelTab::Journal);
+            self.mark_layout_preferences_dirty();
         }
     }
 
-    fn artifact_video_preview_available(&self) -> bool {
+    pub(super) fn artifact_video_preview_available(&self) -> bool {
         self.artifacts.video_preview_project_id == self.shell.project_id
             && self.artifacts.video_preview_name.is_some()
             && (self.artifacts.video_preview_loading
@@ -456,172 +539,219 @@ impl TrackContentApp {
     }
 
     pub(super) fn right_panel_has_content(&self) -> bool {
-        let show_context =
-            self.shell.screen != Screen::Sites && self.shell.layout_preferences.context_visible;
-        let show_terminal = self.workspaces.terminal_workspace.is_open()
-            && self.workspaces.terminal_workspace.position() == crate::layout::DockPosition::Right;
-        let show_browser = self.shell.screen != Screen::Sites
-            && self.shell.right_panel_browser_open
-            && self.shell.right_panel_tab == RightPanelTab::Browser
-            && self.shell.screen != Screen::Tools;
-        let pending_browser = self.shell.screen != Screen::Sites
-            && self.shell.pending_right_panel_tab == Some(RightPanelTab::Browser);
-        let show_artifact_preview = self.shell.right_panel_tab == RightPanelTab::ArtifactPreview
-            && self.artifact_video_preview_available();
-        let show_media_viewer = self.media_viewer.open;
-        show_context
-            || show_terminal
-            || show_browser
-            || pending_browser
-            || show_artifact_preview
-            || show_media_viewer
+        true
     }
 
-    fn right_panel_control_enabled(&self) -> bool {
-        self.layout_surface() != crate::layout::LayoutSurface::Sites
-            || self.right_panel_has_content()
+    fn work_panel_dock_control_enabled(&self, dock: crate::layout::DockPosition) -> bool {
+        work_panel_dock_control_enabled(self.shell.screen, dock)
     }
 
     fn right_panel_control_active(&self) -> bool {
-        self.shell.layout_preferences.right_panel_visible && self.right_panel_has_content()
+        self.work_panel_dock_active(crate::layout::DockPosition::Right)
     }
 
-    fn toggle_right_panel_visibility(&mut self, ctx: &egui::Context) {
-        if !self.right_panel_control_enabled() {
-            return;
+    fn work_panel_dock_active(&self, dock: crate::layout::DockPosition) -> bool {
+        work_panel_dock_active(
+            self.shell.screen,
+            self.shell.layout_preferences.panel_visible,
+            self.shell.layout_preferences.panel_dock,
+            dock,
+        )
+    }
+
+    pub(super) fn effective_work_panel_dock(&self) -> crate::layout::DockPosition {
+        effective_work_panel_dock(self.shell.screen, self.shell.layout_preferences.panel_dock)
+    }
+
+    fn work_panel_dock_tooltip(&self, dock: crate::layout::DockPosition) -> &'static str {
+        if self.shell.screen == Screen::EditingStudio {
+            return match dock {
+                crate::layout::DockPosition::Bottom => {
+                    "L’ancrage inférieur est désactivé dans le Studio de montage."
+                }
+                crate::layout::DockPosition::Right => {
+                    "Afficher ou masquer le panneau partagé à droite du Studio de montage."
+                }
+            };
         }
-        if self.right_panel_control_active() {
-            self.shell.layout_preferences.right_panel_visible = false;
-            if self.shell.right_panel_tab == RightPanelTab::MediaViewer {
-                self.stop_media_viewer_playback();
+        if self.shell.screen == Screen::HyperframesStudio {
+            return match dock {
+                crate::layout::DockPosition::Bottom => {
+                    "L’ancrage inférieur est désactivé dans HyperFrames Studio."
+                }
+                crate::layout::DockPosition::Right => {
+                    "Afficher ou masquer le panneau partagé à droite de HyperFrames Studio."
+                }
+            };
+        }
+        let preferences = &self.shell.layout_preferences;
+        match (dock, preferences.panel_dock, preferences.panel_visible) {
+            (crate::layout::DockPosition::Right, crate::layout::DockPosition::Right, true) => {
+                "Masquer le panneau droit en conservant son contenu ouvert."
             }
-            self.shell.right_panel_focused = false;
-        } else {
-            self.shell.layout_preferences.right_panel_visible = true;
-            if !self.right_panel_has_content() {
-                self.shell.layout_preferences.context_visible = true;
-                self.shell.right_panel_tab = RightPanelTab::Context;
+            (crate::layout::DockPosition::Right, crate::layout::DockPosition::Bottom, true) => {
+                "Déplacer le panneau inférieur à droite."
             }
+            (crate::layout::DockPosition::Right, _, _) => "Afficher le panneau à droite.",
+            (crate::layout::DockPosition::Bottom, crate::layout::DockPosition::Bottom, true) => {
+                "Masquer le panneau inférieur en conservant son contenu ouvert."
+            }
+            (crate::layout::DockPosition::Bottom, crate::layout::DockPosition::Right, true) => {
+                "Déplacer le panneau droit vers le bas."
+            }
+            (crate::layout::DockPosition::Bottom, _, _) => "Afficher le panneau inférieur.",
+        }
+    }
+
+    pub(super) fn select_fallback_right_panel_tab(&mut self) {
+        let tab = self
+            .workspaces
+            .panel
+            .open_tabs()
+            .iter()
+            .rev()
+            .copied()
+            .find(|tab| match tab {
+                RightPanelTab::Browser => {
+                    self.workspaces.panel.browser_open && self.shell.screen != Screen::Tools
+                }
+                RightPanelTab::ArtifactPreview => self.artifact_video_preview_available(),
+                RightPanelTab::MediaViewer => self.media_viewer.open,
+                _ => true,
+            })
+            .unwrap_or(RightPanelTab::Home);
+        self.workspaces.panel.select(tab);
+    }
+
+    pub(super) fn set_work_panel_visible(&mut self, visible: bool, ctx: &egui::Context) {
+        self.shell.layout_preferences.panel_visible = visible;
+        self.workspaces.panel.set_visible(visible);
+        if !visible {
+            self.workspaces.panel.expanded = false;
         }
         self.mark_layout_preferences_dirty();
         ctx.request_repaint();
     }
 
-    fn right_panel_focus_control_enabled(&self) -> bool {
-        self.shell.right_panel_focused
-            || (self.shell.screen != Screen::Tools
-                && self.shell.layout_preferences.right_panel_visible
-                && self.right_panel_has_content())
+    pub(super) fn toggle_work_panel_visibility(&mut self, ctx: &egui::Context) {
+        self.set_work_panel_visible(!self.shell.layout_preferences.panel_visible, ctx);
     }
 
-    fn toggle_right_panel_focus(&mut self, ctx: &egui::Context) {
+    fn toggle_work_panel_dock(&mut self, dock: crate::layout::DockPosition, ctx: &egui::Context) {
+        if is_fixed_right_dock_screen(self.shell.screen) {
+            if studio_dock_click_toggles_panel_visibility(
+                self.shell.screen,
+                dock,
+                self.effective_work_panel_dock(),
+            ) {
+                self.toggle_work_panel_visibility(ctx);
+            }
+            return;
+        }
+        self.workspaces
+            .panel
+            .toggle_dock(&mut self.shell.layout_preferences, dock);
+        self.mark_layout_preferences_dirty();
+        ctx.request_repaint();
+    }
+
+    fn right_panel_focus_control_enabled(&self) -> bool {
+        self.workspaces.panel.expanded
+            || (self.shell.screen != Screen::Tools && self.shell.layout_preferences.panel_visible)
+    }
+
+    pub(super) fn toggle_right_panel_focus(&mut self, ctx: &egui::Context) {
         if self.shell.screen == Screen::Tools {
             return;
         }
-        if self.shell.right_panel_focused {
-            self.shell.right_panel_focused = false;
-        } else if self.shell.layout_preferences.right_panel_visible
-            && self.right_panel_has_content()
-        {
-            self.shell.right_panel_focused = true;
+        if self.workspaces.panel.expanded {
+            self.workspaces.panel.expanded = false;
+        } else if self.shell.layout_preferences.panel_visible {
+            self.workspaces.panel.expanded = true;
         } else {
             return;
         }
         ctx.request_repaint();
     }
 
-    pub(super) fn toggle_terminal_panel_visibility(&mut self, ctx: &egui::Context) {
-        let visible = if self.workspaces.terminal_workspace.is_open() {
-            self.workspaces.terminal_workspace.set_visible(false);
-            false
-        } else {
-            self.workspaces.terminal_workspace.open_and_start(ctx);
-            true
-        };
-        if visible
-            && self.workspaces.terminal_workspace.position() == crate::layout::DockPosition::Right
-        {
-            self.shell.layout_preferences.right_panel_visible = true;
-            self.shell.right_panel_tab = RightPanelTab::Terminal;
-        } else if !visible && self.shell.right_panel_tab == RightPanelTab::Terminal {
-            self.shell.right_panel_tab = RightPanelTab::Context;
+    pub(super) fn open_terminal_tab(&mut self, ctx: &egui::Context) {
+        self.shell.layout_preferences.panel_visible = true;
+        self.choose_right_panel_tab(RightPanelTab::Terminal, ctx);
+    }
+
+    pub(super) fn choose_right_panel_tab(&mut self, tab: RightPanelTab, ctx: &egui::Context) {
+        self.activate_right_panel_tab(tab, ctx);
+        if self.workspaces.panel.active_tab == tab && tab.usage_index().is_some() {
+            self.workspaces
+                .panel
+                .record_explicit_choice(&mut self.shell.layout_preferences);
+            self.mark_layout_preferences_dirty();
         }
-        self.sync_terminal_layout_preferences();
-        ctx.request_repaint();
     }
 
     pub(super) fn activate_right_panel_tab(&mut self, tab: RightPanelTab, ctx: &egui::Context) {
-        if self.shell.right_panel_tab == RightPanelTab::MediaViewer
-            && tab != RightPanelTab::MediaViewer
-        {
-            self.stop_media_viewer_playback();
-        }
         match tab {
-            RightPanelTab::Context => {
-                self.shell.layout_preferences.right_panel_visible = true;
-                self.shell.layout_preferences.context_visible = true;
+            RightPanelTab::Home => {
+                self.shell.layout_preferences.panel_visible = true;
+                self.workspaces.panel.activate(RightPanelTab::Home);
                 self.mark_layout_preferences_dirty();
-                self.shell.right_panel_tab = RightPanelTab::Context;
             }
             RightPanelTab::Terminal => {
-                self.shell.layout_preferences.right_panel_visible = true;
+                self.shell.layout_preferences.panel_visible = true;
+                self.workspaces.panel.activate(RightPanelTab::Terminal);
                 self.mark_layout_preferences_dirty();
-                self.workspaces
-                    .terminal_workspace
-                    .set_position(crate::layout::DockPosition::Right);
-                self.workspaces.terminal_workspace.open_and_start(ctx);
-                self.shell.right_panel_tab = RightPanelTab::Terminal;
-                self.sync_terminal_layout_preferences();
             }
             RightPanelTab::Browser => {
-                self.shell.layout_preferences.right_panel_visible = true;
+                self.shell.layout_preferences.panel_visible = true;
                 self.mark_layout_preferences_dirty();
-                self.shell.right_panel_browser_open = true;
+                self.workspaces.panel.browser_open = true;
                 if self.shell.screen == Screen::Tools {
-                    self.shell.pending_right_panel_tab = Some(RightPanelTab::Browser);
+                    self.workspaces.panel.select(RightPanelTab::Browser);
+                    self.workspaces.panel.pending_tab = Some(RightPanelTab::Browser);
                     if self.switch_to_native_mode() {
-                        self.shell.pending_right_panel_tab = None;
-                        self.shell.right_panel_tab = RightPanelTab::Browser;
+                        self.workspaces.panel.pending_tab = None;
+                        self.workspaces.panel.activate(RightPanelTab::Browser);
                     } else if self.workspaces.pending_screen_after_tools.is_none() {
-                        self.shell.pending_right_panel_tab = None;
+                        self.workspaces.panel.pending_tab = None;
+                        self.select_fallback_right_panel_tab();
                     }
                 } else {
-                    if self.shell.screen == Screen::Sites {
-                        self.shell.screen =
-                            Self::native_mode_destination(self.shell.last_native_screen);
-                    }
-                    self.shell.right_panel_tab = RightPanelTab::Browser;
+                    self.workspaces.panel.activate(RightPanelTab::Browser);
                 }
             }
             RightPanelTab::ArtifactPreview => {
                 if !self.artifact_video_preview_available() {
                     return;
                 }
-                self.shell.layout_preferences.right_panel_visible = true;
+                self.shell.layout_preferences.panel_visible = true;
                 self.mark_layout_preferences_dirty();
-                self.shell.right_panel_tab = RightPanelTab::ArtifactPreview;
+                self.workspaces
+                    .panel
+                    .activate(RightPanelTab::ArtifactPreview);
             }
             RightPanelTab::MediaViewer => {
-                self.shell.layout_preferences.right_panel_visible = true;
+                self.shell.layout_preferences.panel_visible = true;
                 self.media_viewer.open = true;
                 self.mark_layout_preferences_dirty();
-                self.shell.right_panel_tab = RightPanelTab::MediaViewer;
+                self.workspaces.panel.activate(RightPanelTab::MediaViewer);
+            }
+            RightPanelTab::Agents
+            | RightPanelTab::Journal
+            | RightPanelTab::Ports
+            | RightPanelTab::Output => {
+                self.shell.layout_preferences.panel_visible = true;
+                self.workspaces.panel.activate(tab);
+                self.mark_layout_preferences_dirty();
             }
         }
         ctx.request_repaint();
     }
 
     pub(super) fn reset_layout_preferences(&mut self) {
-        if self.shell.right_panel_tab == RightPanelTab::MediaViewer {
-            self.stop_media_viewer_playback();
-        }
         self.shell.layout_preferences = crate::layout::LayoutPreferences::default();
-        self.shell.right_panel_focused = false;
-        self.workspaces.terminal_workspace.set_visible(false);
-        self.workspaces
-            .terminal_workspace
-            .set_position(crate::layout::DockPosition::Bottom);
-        self.shell.right_panel_tab = RightPanelTab::Context;
+        self.workspaces.panel.expanded = false;
+        self.workspaces.panel.terminal.set_visible(false);
+        self.workspaces.panel.select(RightPanelTab::Home);
         self.mark_layout_preferences_dirty();
     }
 
@@ -688,33 +818,28 @@ impl TrackContentApp {
         }
     }
 
-    pub(super) fn sync_terminal_layout_preferences(&mut self) {
-        let terminal_visible = self.workspaces.terminal_workspace.is_open();
-        let terminal_dock = self.workspaces.terminal_workspace.position();
-        if self.shell.layout_preferences.terminal_visible != terminal_visible {
-            self.shell.layout_preferences.terminal_visible = terminal_visible;
-            self.mark_layout_preferences_dirty();
-        }
-        if self.shell.layout_preferences.terminal_dock != terminal_dock {
-            self.shell.layout_preferences.terminal_dock = terminal_dock;
-            self.mark_layout_preferences_dirty();
-        }
-    }
-
     fn tools_mode_bar(&mut self, ctx: &egui::Context) -> bool {
         let mut return_to_native = false;
+        let mut open_studio = false;
+        let mut open_hyperframes_studio = false;
         let mut toggle_terminal = false;
-        let mut toggle_right_panel = false;
-        let mut toggle_bottom_panel = false;
+        let mut requested_work_panel_dock = None;
         let mut start_tools_session = false;
         let mut open_tools_downloads = false;
         let mut toggle_tools_workspace_header = false;
         let mut navigate_tools_back = false;
         let mut navigate_tools_forward = false;
         let mut reload_tools = false;
-        let terminal_open = self.workspaces.terminal_workspace.is_open();
+        let mut context_anchor = None;
+        let mut context_hovered = false;
+        let mut context_clicked = false;
+        let terminal_open = self.workspaces.panel.terminal.is_open();
         let right_panel_active = self.right_panel_control_active();
-        let right_panel_enabled = self.right_panel_control_enabled();
+        let right_panel_enabled =
+            self.work_panel_dock_control_enabled(crate::layout::DockPosition::Right);
+        let bottom_panel_enabled =
+            self.work_panel_dock_control_enabled(crate::layout::DockPosition::Bottom);
+        let bottom_panel_active = self.work_panel_dock_active(crate::layout::DockPosition::Bottom);
         let tools_view_ready = self
             .workspaces
             .webview_host
@@ -767,13 +892,13 @@ impl TrackContentApp {
             let tooltip = alert
                 .as_ref()
                 .map(|(_, message)| {
-                    format!("Avertissement /tools : {message} Cliquez pour le réafficher dans le panneau inférieur.")
+                    format!("Avertissement /tools : {message} Cliquez pour le réafficher dans le panneau commun.")
                 })
                 .unwrap_or_else(|| {
                     if header_visible {
-                        "Masquer l’état /tools et ses détails dans le panneau inférieur."
+                        "Masquer l’état /tools et ses détails dans le panneau commun."
                     } else {
-                        "Afficher l’état /tools et ses détails dans le panneau inférieur."
+                        "Afficher l’état /tools et ses détails dans le panneau commun."
                     }
                     .to_owned()
                 });
@@ -797,7 +922,7 @@ impl TrackContentApp {
                 "Terminal",
                 terminal_open,
                 true,
-                "Affiche ou masque le terminal du panneau droit (Ctrl+J). Démarrer lance sa session PowerShell.",
+                "Ouvre le panneau sur l’onglet Terminal. Démarrer lance une session PowerShell.",
                 egui::vec2(100.0, 34.0),
                 if terminal_open {
                     egui::Color32::from_rgb(37, 99, 235)
@@ -811,24 +936,43 @@ impl TrackContentApp {
             {
                 toggle_terminal = true;
             }
+            let context_response = crate::shell_icons::icon_button(
+                ui,
+                crate::shell_icons::Icon::Context,
+                self.shell.context_popover_pinned,
+                true,
+                "Contexte actif",
+                egui::vec2(36.0, 34.0),
+                None,
+            );
+            context_anchor = Some(context_response.rect);
+            context_hovered = context_response.hovered();
+            context_clicked = context_response.clicked();
+            if crate::shell_icons::icon_button(
+                ui,
+                crate::shell_icons::Icon::BottomPanel,
+                bottom_panel_active,
+                bottom_panel_enabled,
+                self.work_panel_dock_tooltip(crate::layout::DockPosition::Bottom),
+                egui::vec2(34.0, 34.0),
+                None,
+            )
+            .clicked()
+            {
+                requested_work_panel_dock = Some(crate::layout::DockPosition::Bottom);
+            }
             if crate::shell_icons::icon_button(
                 ui,
                 crate::shell_icons::Icon::RightPanel,
                 right_panel_active,
                 right_panel_enabled,
-                if !right_panel_enabled {
-                    "Le panneau d’informations du projet n’est pas disponible dans Sites et médias."
-                } else if right_panel_active {
-                    "Masquer tout le panneau latéral droit (Infos projet, Terminal et Navigateur)."
-                } else {
-                    "Afficher le panneau latéral droit. Le Terminal et ses sessions restent conservés."
-                },
-                egui::vec2(36.0, 34.0),
+                self.work_panel_dock_tooltip(crate::layout::DockPosition::Right),
+                egui::vec2(34.0, 34.0),
                 None,
             )
             .clicked()
             {
-                toggle_right_panel = true;
+                requested_work_panel_dock = Some(crate::layout::DockPosition::Right);
             }
             if crate::shell_icons::text_icon_button(
                 ui,
@@ -864,20 +1008,6 @@ impl TrackContentApp {
             {
                 start_tools_session = true;
             }
-            let bottom_panel_open = self.workspaces.bottom_panel.is_open();
-            if crate::shell_icons::icon_button(
-                ui,
-                crate::shell_icons::Icon::BottomPanel,
-                bottom_panel_open,
-                true,
-                "Afficher ou masquer le panneau inférieur : Terminal, Journal, Ports et Sortie.",
-                egui::vec2(36.0, 34.0),
-                None,
-            )
-            .clicked()
-            {
-                toggle_bottom_panel = true;
-            }
         };
         let mut draw_navigation_actions = |ui: &mut egui::Ui| {
             let navigation_icon_color = if tools_view_ready {
@@ -900,6 +1030,40 @@ impl TrackContentApp {
                 .clicked()
             {
                 return_to_native = true;
+            }
+            if ui
+                .add_sized(
+                    [158.0, 34.0],
+                    egui::Button::new(
+                        egui::RichText::new("Studio de montage")
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(30, 41, 59))
+                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
+                )
+                .on_hover_text("Enregistre /tools puis ouvre le Studio de revue des rendus.")
+                .clicked()
+            {
+                open_studio = true;
+            }
+            if ui
+                .add_sized(
+                    [176.0, 34.0],
+                    egui::Button::new(
+                        egui::RichText::new("HyperFrames Studio")
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(30, 41, 59))
+                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105))),
+                )
+                .on_hover_text(
+                    "Enregistre /tools puis ouvre HyperFrames Studio sur localhost:3002.",
+                )
+                .clicked()
+            {
+                open_hyperframes_studio = true;
             }
             ui.separator();
             if crate::shell_icons::icon_button(
@@ -972,6 +1136,7 @@ impl TrackContentApp {
                     });
                 }
             });
+        self.render_active_context_access(ctx, context_anchor, context_hovered, context_clicked);
         if navigate_tools_back {
             self.workspaces
                 .tools_web_workspace
@@ -991,13 +1156,10 @@ impl TrackContentApp {
             self.toggle_tools_status_panel();
         }
         if toggle_terminal {
-            self.toggle_terminal_panel_visibility(ctx);
+            self.open_terminal_tab(ctx);
         }
-        if toggle_right_panel {
-            self.toggle_right_panel_visibility(ctx);
-        }
-        if toggle_bottom_panel {
-            self.workspaces.bottom_panel.toggle();
+        if let Some(dock) = requested_work_panel_dock {
+            self.toggle_work_panel_dock(dock, ctx);
         }
         if start_tools_session {
             self.workspaces
@@ -1009,7 +1171,11 @@ impl TrackContentApp {
                 .tools_web_workspace
                 .open_downloads_directory();
         }
-        if return_to_native {
+        if open_hyperframes_studio {
+            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::HyperframesStudio))
+        } else if open_studio {
+            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio))
+        } else if return_to_native {
             self.switch_to_native_mode()
         } else {
             false
@@ -1021,15 +1187,22 @@ impl TrackContentApp {
             return self.tools_mode_bar(ctx);
         }
         let mut requested_mode = None;
+        let mut requested_studio = false;
+        let mut requested_hyperframes_studio = false;
         let mut inline_tab_departure_authorized = false;
         let mut toggle_terminal = false;
-        let mut toggle_right_panel = false;
+        let mut toggle_work_panel = false;
+        let mut requested_work_panel_dock = None;
         let mut toggle_right_panel_focus = false;
-        let mut toggle_bottom_panel = false;
-        let terminal_open = self.workspaces.terminal_workspace.is_open();
-        let effective_layout = self.effective_layout(ctx);
+        let mut context_anchor = None;
+        let mut context_hovered = false;
+        let mut context_clicked = false;
         let right_panel_active = self.right_panel_control_active();
-        let right_panel_enabled = self.right_panel_control_enabled();
+        let right_panel_enabled =
+            self.work_panel_dock_control_enabled(crate::layout::DockPosition::Right);
+        let bottom_panel_enabled =
+            self.work_panel_dock_control_enabled(crate::layout::DockPosition::Bottom);
+        let bottom_panel_active = self.work_panel_dock_active(crate::layout::DockPosition::Bottom);
         let right_panel_focus_enabled = self.right_panel_focus_control_enabled();
         egui::TopBottomPanel::top("application-menu")
             .frame(
@@ -1096,59 +1269,34 @@ impl TrackContentApp {
                     ui.menu_button("Affichage", |ui| {
                         if ui
                             .add_enabled(
-                                right_panel_enabled,
-                                egui::Button::new(if right_panel_active {
-                                    "Masquer le panneau droit"
-                                } else {
-                                    "Afficher le panneau droit"
-                                }),
-                            )
-                            .on_hover_text(if right_panel_enabled {
-                                "Masquer ou réafficher le panneau latéral droit."
-                            } else {
-                                "Le panneau d’informations du projet n’est pas disponible dans Sites et médias."
-                            })
-                            .clicked()
-                        {
-                            toggle_right_panel = true;
-                            ui.close();
-                        }
-                        if ui
-                            .add_enabled(
                                 right_panel_focus_enabled,
-                                egui::Button::new(if self.shell.right_panel_focused {
+                                egui::Button::new(if self.workspaces.panel.expanded {
                                     "Restaurer la disposition côte à côte"
                                 } else {
-                                    "Agrandir le panneau droit"
+                                    "Agrandir le panneau"
                                 }),
                             )
-                            .on_hover_text(if self.shell.right_panel_focused {
-                                "Rétablir la vue côte à côte et réafficher les panneaux inférieurs; les sessions restent ouvertes."
+                            .on_hover_text(if self.workspaces.panel.expanded {
+                                "Restaurer les dimensions normales du panneau; ses sessions restent ouvertes."
                             } else {
-                                "Étendre le contenu actif à la zone de travail. La navigation reste visible; les panneaux inférieurs et leurs sessions sont conservés."
+                                "Étendre le panneau sur la zone de travail."
                             })
                             .clicked()
                         {
                             toggle_right_panel_focus = true;
                             ui.close();
                         }
-                        if ui.button(if terminal_open { "Masquer le terminal  Ctrl+J" } else { "Afficher le terminal  Ctrl+J" }).clicked() {
-                            toggle_terminal = true;
+                        if ui.button(if self.shell.layout_preferences.panel_visible { "Masquer le panneau  Ctrl+J" } else { "Afficher le panneau  Ctrl+J" }).clicked() {
+                            toggle_work_panel = true;
                             ui.close();
                         }
-                        if ui.button(if self.workspaces.bottom_panel.is_open() { "Masquer le panneau inférieur" } else { "Afficher le panneau inférieur" }).clicked() {
-                            toggle_bottom_panel = true;
+                        if ui.button("Ouvrir l’onglet Terminal").clicked() {
+                            toggle_terminal = true;
                             ui.close();
                         }
                         ui.separator();
                         if ui.button(if self.shell.layout_preferences.navigation_visible { "Fermer la bibliothèque de modules" } else { "Ouvrir la bibliothèque de modules" }).clicked() {
                             self.toggle_navigation_panel();
-                            ui.close();
-                        }
-                        if self.shell.screen != Screen::Sites
-                            && ui.button(if self.shell.layout_preferences.context_visible { "Masquer le contexte à droite" } else { "Afficher le contexte à droite" }).clicked()
-                        {
-                            self.toggle_context_panel();
                             ui.close();
                         }
                         ui.separator();
@@ -1193,140 +1341,165 @@ impl TrackContentApp {
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            if ui
-                                .selectable_label(terminal_open, ">_ Terminal")
-                                .on_hover_text("Affiche ou masque le panneau Terminal (Ctrl+J); utilisez Démarrer dans le panneau pour lancer PowerShell.")
-                                .clicked()
-                            {
-                                toggle_terminal = true;
-                            }
-                            if ui
-                                .selectable_label(self.workspaces.bottom_panel.is_open(), "Panneau bas")
-                                .on_hover_text(
-                                    "Ouvre le panneau indépendant du bas avec Terminal, Journal, Ports et Sortie.",
-                                )
-                                .clicked()
-                            {
-                                toggle_bottom_panel = true;
-                            }
                             ui.separator();
-                            let context_tooltip = if self.shell.screen == Screen::Sites {
-                                "Sites et médias possède son propre panneau de résultats."
-                            } else if self.shell.layout_preferences.context_visible
-                                && !effective_layout.context_visible
+                            if crate::shell_icons::icon_button(
+                                ui,
+                                crate::shell_icons::Icon::BottomPanel,
+                                bottom_panel_active,
+                                bottom_panel_enabled,
+                                self.work_panel_dock_tooltip(crate::layout::DockPosition::Bottom),
+                                egui::vec2(32.0, 30.0),
+                                None,
+                            )
+                            .clicked()
                             {
-                                "Le contexte est temporairement replié pour préserver l’espace central. Fermez la bibliothèque pour le faire apparaître."
-                            } else {
-                                "Afficher ou masquer le contexte à droite."
-                            };
+                                requested_work_panel_dock =
+                                    Some(crate::layout::DockPosition::Bottom);
+                            }
                             if crate::shell_icons::icon_button(
                                 ui,
                                 crate::shell_icons::Icon::RightPanel,
                                 right_panel_active,
                                 right_panel_enabled,
-                                if !right_panel_enabled {
-                                    "Le panneau d’informations du projet n’est pas disponible dans Sites et médias."
-                                } else if right_panel_active {
-                                    "Masquer tout le panneau latéral droit (Infos projet, Terminal et Navigateur)."
-                                } else {
-                                    "Afficher le panneau latéral droit. Le Terminal et ses sessions restent conservés."
-                                },
+                                self.work_panel_dock_tooltip(crate::layout::DockPosition::Right),
                                 egui::vec2(32.0, 30.0),
                                 None,
                             )
                             .clicked()
                             {
-                                toggle_right_panel = true;
+                                requested_work_panel_dock =
+                                    Some(crate::layout::DockPosition::Right);
                             }
-                            if crate::shell_icons::icon_button(
+                            let context_response = crate::shell_icons::icon_button(
                                 ui,
                                 crate::shell_icons::Icon::Context,
-                                self.shell.layout_preferences.context_visible,
-                                self.shell.screen != Screen::Sites,
-                                context_tooltip,
-                                egui::vec2(32.0, 30.0),
-                                None,
-                            )
-                            .clicked()
-                            {
-                                self.toggle_context_panel();
-                            }
-                            if crate::shell_icons::icon_button(
-                                ui,
-                                crate::shell_icons::Icon::Terminal,
-                                self.workspaces.terminal_workspace.is_open(),
+                                self.shell.context_popover_pinned,
                                 true,
-                                if self.workspaces.terminal_workspace.position()
-                                    == crate::layout::DockPosition::Right
-                                {
-                                    "Afficher ou masquer Terminal, actuellement docké à droite."
-                                } else {
-                                    "Afficher ou masquer le panneau Terminal en bas."
-                                },
+                                "Contexte actif",
                                 egui::vec2(32.0, 30.0),
                                 None,
-                            )
-                            .clicked()
-                            {
-                                self.toggle_terminal_panel_visibility(ctx);
-                            }
-                            if crate::shell_icons::icon_button(
-                                ui,
-                                crate::shell_icons::Icon::Navigation,
-                                self.shell.layout_preferences.navigation_visible,
-                                true,
-                                if self.shell.layout_preferences.navigation_visible
-                                    && !effective_layout.navigation_visible
-                                {
-                                    "La bibliothèque est temporairement masquée pour préserver le Terminal docké à droite."
-                                } else if self.shell.layout_preferences.navigation_visible {
-                                    "Fermer le tiroir Bibliothèque; les destinations restent dans le rail."
-                                } else {
-                                    "Ouvrir le tiroir Bibliothèque des modules et ressources."
-                                },
-                                egui::vec2(32.0, 30.0),
-                                None,
-                            )
-                            .clicked()
-                            {
-                                self.toggle_navigation_panel();
-                            }
-                            if ui
-                                .selectable_label(self.shell.screen == Screen::Tools, "Outils web")
-                                .on_hover_text(
-                                    "Ouvre /tools dans cette fenêtre et conserve sa session. Sites et médias reste une destination séparée.",
-                                )
-                                .clicked()
-                            {
-                                requested_mode = Some(false);
-                            }
-                            if ui
-                                .selectable_label(
-                                    Self::is_native_mode_screen(self.shell.screen),
-                                    "Atelier natif",
-                                )
-                                .on_hover_text(
-                                    "Revient au dernier écran natif consulté.",
-                                )
-                                .clicked()
-                            {
-                                requested_mode = Some(true);
-                            }
+                            );
+                            context_anchor = Some(context_response.rect);
+                            context_hovered = context_response.hovered();
+                            context_clicked = context_response.clicked();
+                            let active_section = primary_section_label(self.shell.screen);
+                            let active_section_tooltip = match active_section {
+                                "Outils web" => {
+                                    "Ouvre /tools dans cette fenêtre et conserve sa session. Sites et médias reste une destination séparée."
+                                }
+                                "Studio de montage" => {
+                                    "Présente les rendus et recueille des commentaires image par image."
+                                }
+                                "HyperFrames Studio" => {
+                                    "Ouvre le Studio HyperFrames local sur http://localhost:3002/."
+                                }
+                                _ => "Revient au dernier écran natif consulté.",
+                            };
+                            let section_selector_width = 158.0;
+                            let viewport_width = ui.ctx().viewport_rect().width();
+                            let section_group_gap =
+                                (viewport_width - 980.0).clamp(0.0, 940.0) * (306.0 / 940.0);
+                            ui.add_space(section_group_gap);
+                            let base_style = ui.style().as_ref().clone();
+                            let mut section_selector_style = base_style.clone();
+                            let mut selected_visuals = section_selector_style.visuals.widgets.inactive;
+                            selected_visuals.weak_bg_fill = section_selector_style.visuals.selection.bg_fill;
+                            selected_visuals.bg_fill = section_selector_style.visuals.selection.bg_fill;
+                            selected_visuals.fg_stroke = section_selector_style.visuals.selection.stroke;
+                            section_selector_style.visuals.widgets.inactive = selected_visuals;
+                            section_selector_style.visuals.widgets.hovered = selected_visuals;
+                            section_selector_style.visuals.widgets.active = selected_visuals;
+                            section_selector_style.visuals.widgets.open = selected_visuals;
+                            let section_selector = ui.scope(|ui| {
+                                *ui.style_mut() = section_selector_style;
+                                egui::ComboBox::from_id_salt("primary-section-selector")
+                                    .selected_text(active_section)
+                                    .width(section_selector_width)
+                                    .show_ui(ui, |ui| {
+                                        *ui.style_mut() = base_style.clone();
+                                        if ui
+                                            .selectable_label(
+                                                active_section == "Atelier natif",
+                                                "Atelier natif",
+                                            )
+                                            .on_hover_text(
+                                                "Revient au dernier écran natif consulté.",
+                                            )
+                                            .clicked()
+                                        {
+                                            requested_mode = Some(true);
+                                        }
+                                        if ui
+                                            .selectable_label(
+                                                active_section == "Outils web",
+                                                "Outils web",
+                                            )
+                                            .on_hover_text(
+                                                "Ouvre /tools dans cette fenêtre et conserve sa session. Sites et médias reste une destination séparée.",
+                                            )
+                                            .clicked()
+                                        {
+                                            requested_mode = Some(false);
+                                        }
+                                        if ui
+                                            .selectable_label(
+                                                active_section == "Studio de montage",
+                                                "Studio de montage",
+                                            )
+                                            .on_hover_text(
+                                                "Présente les rendus et recueille des commentaires image par image.",
+                                            )
+                                            .clicked()
+                                        {
+                                            requested_studio = true;
+                                        }
+                                        if ui
+                                            .selectable_label(
+                                                active_section == "HyperFrames Studio",
+                                                "HyperFrames Studio",
+                                            )
+                                            .on_hover_text(
+                                                "Ouvre le Studio HyperFrames local sur http://localhost:3002/.",
+                                            )
+                                            .clicked()
+                                        {
+                                            requested_hyperframes_studio = true;
+                                        }
+                                    })
+                            });
+                            #[cfg(feature = "gui-diagnostics")]
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(
+                                    egui::Id::new("diagnostic-primary-section-selector-popup"),
+                                    section_selector.inner.response.id.with("popup"),
+                                );
+                            });
+                            section_selector
+                                .inner
+                                .response
+                                .on_hover_text(active_section_tooltip);
                         },
                     );
                 });
             });
+        self.render_active_context_access(ctx, context_anchor, context_hovered, context_clicked);
         if toggle_terminal {
-            self.toggle_terminal_panel_visibility(ctx);
+            self.open_terminal_tab(ctx);
         }
-        if toggle_right_panel {
-            self.toggle_right_panel_visibility(ctx);
+        if toggle_work_panel {
+            self.toggle_work_panel_visibility(ctx);
+        }
+        if let Some(dock) = requested_work_panel_dock {
+            self.toggle_work_panel_dock(dock, ctx);
         }
         if toggle_right_panel_focus {
             self.toggle_right_panel_focus(ctx);
         }
-        if toggle_bottom_panel {
-            self.workspaces.bottom_panel.toggle();
+        if requested_hyperframes_studio {
+            return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::HyperframesStudio));
+        }
+        if requested_studio {
+            return self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
         }
         match requested_mode {
             Some(true) => self.switch_to_native_mode() || inline_tab_departure_authorized,
@@ -1471,66 +1644,57 @@ impl TrackContentApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
-                            let destinations = [
-                                (
-                                    Screen::Home,
-                                    crate::shell_icons::Icon::Home,
-                                    "Accueil agents",
-                                ),
-                                (
-                                    Screen::Projects,
-                                    crate::shell_icons::Icon::Projects,
-                                    "Projets",
-                                ),
-                                (
-                                    Screen::Import,
-                                    crate::shell_icons::Icon::Import,
-                                    "Importer les projets",
-                                ),
-                                (
-                                    Screen::Production,
-                                    crate::shell_icons::Icon::Production,
-                                    "Nouvelle production",
-                                ),
-                                (
-                                    Screen::History,
-                                    crate::shell_icons::Icon::History,
-                                    "Opérations et résultats",
-                                ),
-                                (Screen::Tools, crate::shell_icons::Icon::Tools, "Outils web"),
-                            ];
-                            for (screen, icon, tooltip) in destinations {
-                                if rail_button(ui, icon, tooltip, self.shell.screen == screen, true)
-                                    .clicked()
-                                {
-                                    selected_screen = Some(screen);
+                            for entry in NAVIGATION_RAIL_ORDER {
+                                match entry {
+                                    NavigationRailEntry::Library => {
+                                        if rail_button(
+                                            ui,
+                                            crate::shell_icons::Icon::Navigation,
+                                            "Bibliothèque des modules et ressources",
+                                            self.shell.layout_preferences.navigation_visible,
+                                            true,
+                                        )
+                                        .clicked()
+                                        {
+                                            toggle_library = true;
+                                        }
+                                        ui.add_space(4.0);
+                                    }
+                                    NavigationRailEntry::Separator => {
+                                        ui.separator();
+                                    }
+                                    NavigationRailEntry::Destination {
+                                        screen,
+                                        icon,
+                                        tooltip,
+                                    } => {
+                                        if rail_button(
+                                            ui,
+                                            icon,
+                                            tooltip,
+                                            self.shell.screen == screen,
+                                            true,
+                                        )
+                                        .clicked()
+                                        {
+                                            selected_screen = Some(screen);
+                                        }
+                                        ui.add_space(4.0);
+                                    }
+                                    NavigationRailEntry::Settings => {
+                                        if rail_button(
+                                            ui,
+                                            crate::shell_icons::Icon::Settings,
+                                            "Paramètres",
+                                            self.shell.screen == Screen::Settings,
+                                            true,
+                                        )
+                                        .clicked()
+                                        {
+                                            selected_screen = Some(Screen::Settings);
+                                        }
+                                    }
                                 }
-                                ui.add_space(4.0);
-                            }
-                            ui.separator();
-                            if rail_button(
-                                ui,
-                                crate::shell_icons::Icon::Navigation,
-                                "Bibliothèque des modules et ressources",
-                                self.shell.layout_preferences.navigation_visible,
-                                true,
-                            )
-                            .clicked()
-                            {
-                                toggle_library = true;
-                            }
-                            ui.add_space(4.0);
-                            ui.separator();
-                            if rail_button(
-                                ui,
-                                crate::shell_icons::Icon::Settings,
-                                "Paramètres",
-                                self.shell.screen == Screen::Settings,
-                                true,
-                            )
-                            .clicked()
-                            {
-                                selected_screen = Some(Screen::Settings);
                             }
                         });
                     });
@@ -1715,10 +1879,252 @@ impl TrackContentApp {
         None
     }
 
-    fn render_context_panel(&self, ui: &mut egui::Ui) {
+    fn active_context_signature(&self) -> String {
+        let module_id = if self.shell.screen == Screen::Module {
+            self.shell.selected_tool_id.as_str()
+        } else {
+            ""
+        };
+        format!(
+            "{}|{}|{}|{}|{}",
+            self.screen_context_title(),
+            module_id,
+            self.shell.project_id,
+            self.shell.draft_id,
+            self.shell.project_title
+        )
+    }
+
+    fn active_context_notification_text(&self) -> String {
+        let screen_title = if self.shell.screen == Screen::Module {
+            crate::tool_catalog::find_module(&self.shell.selected_tool_id)
+                .map(|module| module.title)
+                .unwrap_or("Module de production")
+        } else {
+            self.screen_context_title()
+        };
+        if self.shell.project_title.trim().is_empty() {
+            screen_title.to_owned()
+        } else {
+            format!("{screen_title} · {}", self.shell.project_title.trim())
+        }
+    }
+
+    fn track_active_context_change(&mut self, ctx: &egui::Context) {
+        let signature = self.active_context_signature();
+        if self
+            .shell
+            .active_context_signature
+            .as_ref()
+            .is_some_and(|previous| previous != &signature)
+        {
+            let now = Instant::now();
+            self.shell.context_notification_text = self.active_context_notification_text();
+            self.shell.context_notification_started_at = Some(now);
+            self.shell.context_notification_until = Some(now + Duration::from_secs(3));
+            ctx.request_repaint_after(Duration::from_secs(3));
+        }
+        self.shell.active_context_signature = Some(signature);
+    }
+
+    fn render_active_context_access(
+        &mut self,
+        ctx: &egui::Context,
+        anchor: Option<egui::Rect>,
+        anchor_hovered: bool,
+        anchor_clicked: bool,
+    ) {
+        let Some(anchor) = anchor else {
+            return;
+        };
+        self.track_active_context_change(ctx);
+
+        let now = Instant::now();
+        let pointer_position = ctx.input(|input| input.pointer.interact_pos());
+        let pointer_over_previous_popup = self
+            .shell
+            .context_popup_rect
+            .is_some_and(|rect| pointer_position.is_some_and(|position| rect.contains(position)));
+        let escape_pressed = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        if escape_pressed {
+            self.shell.context_popover_pinned = false;
+            self.shell.context_hover_suppressed = true;
+            self.shell.context_hover_until = None;
+        }
+
+        if anchor_clicked {
+            if self.shell.context_popover_pinned {
+                self.shell.context_popover_pinned = false;
+                self.shell.context_hover_suppressed = true;
+                self.shell.context_hover_until = None;
+            } else {
+                self.shell.context_popover_pinned = true;
+                self.shell.context_hover_suppressed = false;
+            }
+        }
+
+        if !anchor_hovered && !pointer_over_previous_popup {
+            self.shell.context_hover_suppressed = false;
+        }
+        if anchor_hovered && !self.shell.context_hover_suppressed {
+            self.shell.context_hover_until = Some(now + Duration::from_millis(220));
+        } else if pointer_over_previous_popup && !self.shell.context_hover_suppressed {
+            self.shell.context_hover_until = Some(now + Duration::from_millis(220));
+        }
+
+        let outside_click = ctx.input(|input| {
+            input.pointer.button_pressed(egui::PointerButton::Primary)
+                && input.pointer.interact_pos().is_some_and(|position| {
+                    !anchor.contains(position)
+                        && !self
+                            .shell
+                            .context_popup_rect
+                            .is_some_and(|rect| rect.contains(position))
+                })
+        });
+        if self.shell.context_popover_pinned && outside_click {
+            self.shell.context_popover_pinned = false;
+            self.shell.context_hover_until = None;
+        }
+
+        let hover_open = !self.shell.context_hover_suppressed
+            && self
+                .shell
+                .context_hover_until
+                .is_some_and(|deadline| deadline > now);
+        let show_popover = self.shell.context_popover_pinned || hover_open;
+        let screen_rect = ctx.viewport_rect();
+        let popup_width = 378.0_f32.min((screen_rect.width() - 16.0).max(240.0));
+        let popup_max_height = (screen_rect.height() * 0.58).clamp(240.0, 520.0);
+        let popup_position = egui::pos2(
+            (anchor.right() - popup_width).clamp(
+                screen_rect.left() + 8.0,
+                (screen_rect.right() - popup_width - 8.0).max(screen_rect.left() + 8.0),
+            ),
+            (anchor.bottom() + 7.0)
+                .min(screen_rect.bottom() - popup_max_height - 8.0)
+                .max(screen_rect.top() + 8.0),
+        );
+
+        if show_popover {
+            let output = egui::Area::new(egui::Id::new("active-context-popover"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(popup_position)
+                .show(ctx, |ui| {
+                    let stroke = egui::Stroke::new(1.0, crate::ui_theme::accent(ui));
+                    egui::Frame::popup(ui.style())
+                        .stroke(stroke)
+                        .show(ui, |ui| {
+                            ui.set_width(popup_width - 16.0);
+                            self.render_context_panel(ui, popup_max_height - 24.0);
+                        });
+                });
+            self.shell.context_popup_rect = Some(output.response.rect);
+            if pointer_position.is_some_and(|position| output.response.rect.contains(position)) {
+                self.shell.context_hover_until = Some(now + Duration::from_millis(220));
+            }
+        } else {
+            self.shell.context_popup_rect = None;
+        }
+
+        if !anchor_hovered && !pointer_over_previous_popup && !self.shell.context_popover_pinned {
+            if let Some(remaining) = self
+                .shell
+                .context_hover_until
+                .map(|deadline| deadline.saturating_duration_since(now))
+                .filter(|remaining| !remaining.is_zero())
+            {
+                ctx.request_repaint_after(remaining);
+            }
+        }
+
+        let notification_remaining = self
+            .shell
+            .context_notification_until
+            .map(|deadline| deadline.saturating_duration_since(now));
+        let show_notification =
+            !show_popover && notification_remaining.is_some_and(|remaining| !remaining.is_zero());
+        if show_notification {
+            let elapsed = self
+                .shell
+                .context_notification_started_at
+                .map(|started| now.saturating_duration_since(started))
+                .unwrap_or_default();
+            let fade_in = (elapsed.as_secs_f32() / 0.14).clamp(0.0, 1.0);
+            let fade_in = fade_in * fade_in * (3.0 - 2.0 * fade_in);
+            let remaining = notification_remaining.unwrap_or_default();
+            let fade_out = (remaining.as_secs_f32() / 0.18).clamp(0.0, 1.0);
+            let fade_out = fade_out * fade_out * (3.0 - 2.0 * fade_out);
+            let opacity = fade_in.min(fade_out);
+            if elapsed < Duration::from_millis(140) || remaining <= Duration::from_millis(180) {
+                ctx.request_repaint_after(Duration::from_millis(16));
+            }
+            let toast_width = 340.0_f32.min((screen_rect.width() - 16.0).max(220.0));
+            let mut toast_position = egui::pos2(
+                (anchor.right() - toast_width).clamp(
+                    screen_rect.left() + 8.0,
+                    (screen_rect.right() - toast_width - 8.0).max(screen_rect.left() + 8.0),
+                ),
+                (anchor.bottom() + 7.0)
+                    .min(screen_rect.bottom() - 82.0)
+                    .max(screen_rect.top() + 8.0),
+            );
+            toast_position.y += (1.0 - opacity) * 4.0;
+            let mut notification_clicked = false;
+            egui::Area::new(egui::Id::new("active-context-notification"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(toast_position)
+                .show(ctx, |ui| {
+                    ui.set_opacity(opacity);
+                    let accent = crate::ui_theme::accent(ui);
+                    let frame = egui::Frame::popup(ui.style())
+                        .stroke(egui::Stroke::new(1.0, accent))
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(toast_width - 24.0);
+                            ui.label(
+                                egui::RichText::new("CONTEXTE ACTIF")
+                                    .size(10.0)
+                                    .strong()
+                                    .color(accent),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&self.shell.context_notification_text)
+                                        .size(13.0),
+                                )
+                                .truncate(),
+                            );
+                            ui.small("Cliquer pour ouvrir la fiche complète");
+                        });
+                    notification_clicked = ui
+                        .interact(
+                            frame.response.rect,
+                            egui::Id::new("active-context-notification-click"),
+                            egui::Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked();
+                });
+            if notification_clicked {
+                self.shell.context_popover_pinned = true;
+                self.shell.context_hover_suppressed = false;
+                self.shell.context_notification_started_at = None;
+                self.shell.context_notification_until = None;
+            } else if let Some(remaining) = notification_remaining {
+                ctx.request_repaint_after(remaining);
+            }
+        } else if notification_remaining.is_some_and(|remaining| remaining.is_zero()) {
+            self.shell.context_notification_started_at = None;
+            self.shell.context_notification_until = None;
+        }
+    }
+
+    fn render_context_panel(&self, ui: &mut egui::Ui, max_height: f32) {
         egui::ScrollArea::vertical()
             .id_salt("workbench-context-panel")
-            .auto_shrink([false, false])
+            .auto_shrink([false, true])
+            .max_height(max_height)
             .show(ui, |ui| {
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(16, 14))
@@ -1762,28 +2168,39 @@ impl TrackContentApp {
                                 .color(crate::ui_theme::accent(ui)),
                         );
                         ui.add_space(5.0);
-                        if let Some(project) = self
+                        let project = self
                             .project_catalog
                             .projects
                             .iter()
-                            .find(|project| project.project_id == self.shell.project_id)
-                        {
-                            ui.label(egui::RichText::new(&project.title).size(16.0).strong());
+                            .find(|project| project.project_id == self.shell.project_id);
+                        let project_title = project
+                            .map(|project| project.title.as_str())
+                            .filter(|title| !title.trim().is_empty())
+                            .or_else(|| {
+                                let title = self.shell.project_title.trim();
+                                (!title.is_empty()).then_some(title)
+                            });
+                        if let Some(project_title) = project_title {
+                            ui.label(egui::RichText::new(project_title).size(16.0).strong());
                             ui.add_space(6.0);
+                            let capcut_associated = project.is_some_and(|project| {
+                                project
+                                    .draft_id
+                                    .as_deref()
+                                    .is_some_and(|id| !id.trim().is_empty())
+                            }) || !self.shell.draft_id.trim().is_empty();
                             ui.label(
-                                egui::RichText::new(if project.draft_id.is_some() {
+                                egui::RichText::new(if capcut_associated {
                                     "Un projet CapCut est associé."
                                 } else {
                                     "Aucun projet CapCut associé."
                                 })
                                 .size(12.0)
-                                .color(
-                                    if project.draft_id.is_some() {
-                                        crate::ui_theme::success(ui)
-                                    } else {
-                                        ui.visuals().weak_text_color()
-                                    },
-                                ),
+                                .color(if capcut_associated {
+                                    crate::ui_theme::success(ui)
+                                } else {
+                                    ui.visuals().weak_text_color()
+                                }),
                             );
                         } else {
                             ui.label(
@@ -1801,6 +2218,8 @@ impl TrackContentApp {
             Screen::Home => "Accueil agents",
             Screen::Settings => "Paramètres",
             Screen::Tools => "Outils web",
+            Screen::EditingStudio => "Studio de montage",
+            Screen::HyperframesStudio => "HyperFrames Studio",
             Screen::Sites => "Sites et médias",
             Screen::Production => "Nouvelle production",
             Screen::History => "Opérations et résultats",
@@ -1810,345 +2229,233 @@ impl TrackContentApp {
             Screen::Import => "Importer les projets",
         }
     }
+}
 
-    pub(super) fn render_right_panel(
-        &mut self,
-        ctx: &egui::Context,
-        effective: crate::layout::EffectiveLayout,
-        sites_browser_rect: &mut Option<egui::Rect>,
-    ) -> Option<RightPanelLayout> {
-        let show_context = effective.context_visible;
-        let show_terminal = self.workspaces.terminal_workspace.is_open()
-            && self.workspaces.terminal_workspace.position() == crate::layout::DockPosition::Right;
-        let show_browser = self.shell.screen != Screen::Sites
-            && self.shell.right_panel_browser_open
-            && self.shell.right_panel_tab == RightPanelTab::Browser
-            && self.shell.screen != Screen::Tools;
-        let show_artifact_preview = self.shell.right_panel_tab == RightPanelTab::ArtifactPreview
-            && self.artifact_video_preview_available();
-        let show_media_viewer =
-            self.shell.right_panel_tab == RightPanelTab::MediaViewer && self.media_viewer.open;
-        let pending_browser = self.shell.screen != Screen::Sites
-            && self.shell.pending_right_panel_tab == Some(RightPanelTab::Browser);
-        if !effective.right_panel_visible
-            || (!show_context
-                && !show_terminal
-                && !show_browser
-                && !show_artifact_preview
-                && !show_media_viewer
-                && !self.media_viewer.open
-                && !pending_browser)
-        {
-            return None;
-        }
+#[cfg(test)]
+mod navigation_rail_order_tests {
+    use super::{NAVIGATION_RAIL_ORDER, NavigationRailEntry, Screen, primary_section_label};
 
-        let max_width = if show_terminal || show_browser || show_media_viewer {
-            crate::layout::MAX_RIGHT_PANEL_WIDTH
-        } else {
-            crate::layout::MAX_INSPECTOR_WIDTH
-        };
-        let width = if self.shell.right_panel_focused {
-            effective.right_panel_width
-        } else {
-            effective.right_panel_width.min(max_width)
-        };
-        let terminal_tab_selected =
-            show_terminal && self.shell.right_panel_tab == RightPanelTab::Terminal;
-        let browser_tab_selected = show_browser;
-        let tab_text = |selected: bool| {
-            if terminal_tab_selected {
-                if selected {
-                    egui::Color32::from_rgb(226, 232, 240)
-                } else {
-                    egui::Color32::from_rgb(148, 163, 184)
+    #[test]
+    fn sites_is_the_final_rail_destination_below_settings() {
+        assert!(matches!(
+            NAVIGATION_RAIL_ORDER.first(),
+            Some(NavigationRailEntry::Library)
+        ));
+        assert!(matches!(
+            NAVIGATION_RAIL_ORDER.get(8),
+            Some(NavigationRailEntry::Settings)
+        ));
+        assert!(matches!(
+            NAVIGATION_RAIL_ORDER.get(9),
+            Some(NavigationRailEntry::Separator)
+        ));
+        assert!(matches!(
+            NAVIGATION_RAIL_ORDER.last(),
+            Some(NavigationRailEntry::Destination {
+                screen: Screen::Sites,
+                icon: crate::shell_icons::Icon::Sites,
+                tooltip: "Sites et médias",
+            })
+        ));
+        assert_eq!(
+            NAVIGATION_RAIL_ORDER
+                .iter()
+                .filter(|entry| matches!(entry, NavigationRailEntry::Separator))
+                .count(),
+            3
+        );
+
+        let destinations: Vec<_> = NAVIGATION_RAIL_ORDER
+            .iter()
+            .filter_map(|entry| match entry {
+                NavigationRailEntry::Destination { screen, .. } => Some(*screen),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            destinations
+                == [
+                    Screen::Home,
+                    Screen::Projects,
+                    Screen::Import,
+                    Screen::Production,
+                    Screen::History,
+                    Screen::Sites,
+                ],
+            "navigation rail destinations changed order"
+        );
+    }
+
+    #[test]
+    fn sites_does_not_appear_as_a_primary_section() {
+        assert_eq!(primary_section_label(Screen::Sites), "Atelier natif");
+    }
+}
+
+#[cfg(test)]
+mod right_panel_focus_button_layout_tests {
+    use super::{egui, work_panel_focus_button};
+    use crate::work_panel::Tab;
+
+    #[test]
+    fn open_tab_strip_scrolls_while_plus_and_panel_controls_stay_accessible() {
+        for width in [180.0, 260.0, 360.0, 520.0, 840.0] {
+            for show_focus in [false, true] {
+                let ctx = egui::Context::default();
+                for frame in 0..3 {
+                    let _ = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width, 240.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                let available = ui.available_rect_before_wrap();
+                                let controls_width = 28.0 * 2.0
+                                    + if show_focus { 32.0 } else { 0.0 }
+                                    + 32.0
+                                    + ui.spacing().item_spacing.x * 3.0;
+                                let tabs_width = (ui.available_width() - controls_width).max(1.0);
+                                let row = ui.horizontal(|ui| {
+                                    let tabs = ui.allocate_ui_with_layout(
+                                        egui::vec2(tabs_width, 34.0),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.set_width(tabs_width);
+                                            egui::ScrollArea::horizontal()
+                                                .id_salt("work-panel-open-tabs-test")
+                                                .auto_shrink([false, true])
+                                                .max_height(36.0)
+                                                .show(ui, |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        for tab in [
+                                                            Tab::Home,
+                                                            Tab::Browser,
+                                                            Tab::Journal,
+                                                            Tab::Ports,
+                                                            Tab::Output,
+                                                            Tab::Terminal,
+                                                        ] {
+                                                            let _ = ui.selectable_label(
+                                                                tab == Tab::Browser,
+                                                                tab.compact_label(),
+                                                            );
+                                                            if tab != Tab::Home {
+                                                                let _ = ui.small_button("×");
+                                                            }
+                                                        }
+                                                    });
+                                                });
+                                        },
+                                    );
+                                    let plus = ui.menu_button("+", |_| {});
+                                    let focus = if show_focus {
+                                        work_panel_focus_button(ui, true)
+                                    } else {
+                                        ui.allocate_response(
+                                            egui::vec2(0.0, 26.0),
+                                            egui::Sense::hover(),
+                                        )
+                                    };
+                                    let close = ui.button("×");
+                                    (tabs.response.rect, plus.response.rect, close.rect, focus)
+                                });
+                                let (tabs, plus, close, focus) = row.inner;
+
+                                assert!(
+                                    available.contains_rect(tabs),
+                                    "width {width}, focus {show_focus}, frame {frame}: tabs {tabs:?} outside {available:?}"
+                                );
+                                assert!(
+                                    available.contains_rect(plus),
+                                    "width {width}, focus {show_focus}, frame {frame}: plus {plus:?} outside {available:?}"
+                                );
+                                assert!(
+                                    available.contains_rect(close),
+                                    "width {width}, focus {show_focus}, frame {frame}: tabs_width={tabs_width}, controls_width={controls_width}, tabs={tabs:?}, plus={plus:?}, focus={:?}, close={close:?}, available={available:?}",
+                                    focus.rect
+                                );
+                                assert!(!tabs.intersects(plus));
+                                assert!(!plus.intersects(close));
+                                assert!(tabs.center().x < plus.center().x);
+                                assert!(plus.center().x < close.center().x);
+                                if show_focus {
+                                    assert!(available.contains_rect(focus.rect));
+                                    assert!(!focus.rect.intersects(plus));
+                                    assert!(focus.enabled());
+                                    assert!((focus.rect.width() - 28.0).abs() <= 0.1);
+                                    assert!((focus.rect.height() - 26.0).abs() <= 0.1);
+                                }
+                            });
+                        },
+                    );
                 }
-            } else if selected {
-                egui::Color32::from_rgb(37, 99, 235)
-            } else {
-                ctx.style().visuals.weak_text_color()
             }
-        };
-        let panel_id = if self.shell.right_panel_focused {
-            "workbench-right-panel-focused"
-        } else {
-            "workbench-right-panel"
-        };
-        let output = egui::SidePanel::right(panel_id)
-            .default_width(width)
-            .min_width(if self.shell.right_panel_focused {
-                width
-            } else if show_terminal {
-                crate::layout::MIN_TERMINAL_RIGHT_WIDTH
-            } else {
-                crate::layout::MIN_CONTEXT_WIDTH
-            })
-            .max_width(if self.shell.right_panel_focused {
-                width
-            } else {
-                max_width
-            })
-            .resizable(!self.shell.right_panel_focused)
-            .frame(egui::Frame::new().fill(if terminal_tab_selected {
-                egui::Color32::from_rgb(15, 23, 42)
-            } else {
-                ctx.style().visuals.panel_fill
-            }))
-            .show(ctx, |ui| {
-                ui.take_available_space();
-                let mut requested_tab = None;
-                let mut add_terminal = false;
-                let mut add_browser = false;
-                let mut add_media_viewer = false;
-                let mut close_browser = false;
-                let mut close_media_viewer = false;
-                let mut expand_requested = false;
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .selectable_label(
-                            self.shell.right_panel_tab == RightPanelTab::Context,
-                            egui::RichText::new("Infos projet")
-                                .color(tab_text(self.shell.right_panel_tab == RightPanelTab::Context)),
-                        )
-                        .on_hover_text("Afficher les informations du projet actif")
-                        .clicked()
-                    {
-                        requested_tab = Some(RightPanelTab::Context);
-                    }
-                    if self.workspaces.terminal_workspace.has_sessions()
-                        && ui
-                            .selectable_label(
-                                self.shell.right_panel_tab == RightPanelTab::Terminal,
-                                egui::RichText::new("Terminal")
-                                    .color(tab_text(self.shell.right_panel_tab == RightPanelTab::Terminal)),
-                            )
-                            .clicked()
-                    {
-                        requested_tab = Some(RightPanelTab::Terminal);
-                    }
-                    if self.shell.right_panel_browser_open {
-                        if ui
-                            .selectable_label(
-                                self.shell.right_panel_tab == RightPanelTab::Browser,
-                                egui::RichText::new("Navigateur")
-                                    .color(tab_text(self.shell.right_panel_tab == RightPanelTab::Browser)),
-                            )
-                            .clicked()
-                        {
-                            requested_tab = Some(RightPanelTab::Browser);
-                        }
-                        if ui
-                            .small_button(egui::RichText::new("×").color(tab_text(false)))
-                            .on_hover_text("Fermer l’onglet du navigateur intégré")
-                            .clicked()
-                        {
-                            close_browser = true;
-                        }
-                    }
-                    if self.artifact_video_preview_available()
-                        && ui
-                            .selectable_label(
-                                self.shell.right_panel_tab == RightPanelTab::ArtifactPreview,
-                                egui::RichText::new("Aperçu vidéo")
-                                    .color(tab_text(
-                                        self.shell.right_panel_tab == RightPanelTab::ArtifactPreview,
-                                    )),
-                            )
-                            .on_hover_text("Prévisualiser le résultat vidéo dans ce panneau")
-                            .clicked()
-                    {
-                        requested_tab = Some(RightPanelTab::ArtifactPreview);
-                    }
-                    if self.media_viewer.open {
-                        if ui
-                            .selectable_label(
-                                self.shell.right_panel_tab == RightPanelTab::MediaViewer,
-                                egui::RichText::new("Média")
-                                    .color(tab_text(
-                                        self.shell.right_panel_tab == RightPanelTab::MediaViewer,
-                                    )),
-                            )
-                            .on_hover_text("Lire une image ou une vidéo locale")
-                            .clicked()
-                        {
-                            requested_tab = Some(RightPanelTab::MediaViewer);
-                        }
-                        if ui
-                            .small_button(egui::RichText::new("×").color(tab_text(false)))
-                            .on_hover_text("Fermer l’onglet Média")
-                            .clicked()
-                        {
-                            close_media_viewer = true;
-                        }
-                    }
-                    ui.menu_button(egui::RichText::new("+").color(tab_text(false)), |ui| {
-                        if ui.button("Nouveau terminal").clicked() {
-                            add_terminal = true;
-                            ui.close();
-                        }
-                        if ui.button("Navigateur intégré").clicked() {
-                            add_browser = true;
-                            ui.close();
-                        }
-                        if ui.button("Ouvrir une image ou une vidéo…").clicked() {
-                            add_media_viewer = true;
-                            ui.close();
-                        }
-                    });
-                    if self.right_panel_focus_control_enabled() {
-                        expand_requested = crate::shell_icons::icon_button(
-                            ui,
-                            if self.shell.right_panel_focused {
-                                crate::shell_icons::Icon::RestorePanel
-                            } else {
-                                crate::shell_icons::Icon::FocusPanel
-                            },
-                            self.shell.right_panel_focused,
-                            true,
-                            if self.shell.right_panel_focused {
-                                "Restaurer la disposition côte à côte et réafficher les panneaux inférieurs; les sessions restent ouvertes."
-                            } else {
-                                "Agrandir le panneau droit sur la zone de travail; la navigation reste visible. Les panneaux inférieurs sont temporairement masqués, sans fermer leurs sessions."
-                            },
-                            egui::vec2(28.0, 26.0),
-                            None,
-                        )
-                        .clicked();
-                    }
-                });
-                ui.separator();
+        }
+    }
+}
 
-                if pending_browser && self.shell.screen == Screen::Tools {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Préparation de /tools avant l’ouverture du navigateur…");
-                    });
-                    self.render_context_panel(ui);
-                } else if terminal_tab_selected {
-                    self.workspaces.terminal_workspace.show_in_ui(ui, ctx);
-                } else if browser_tab_selected {
-                    ui.heading("Navigateur intégré");
-                    ui.small("Ouvre un favori ou saisis une adresse HTTP/HTTPS. Tous les domaines sont accessibles.");
-                    *sites_browser_rect = self.workspaces.sites_workspace
-                        .compact_browser_ui(
-                            ui,
-                            &mut self.workspaces.webview_host,
-                            !self.shell.right_panel_focused,
-                        );
-                } else if show_artifact_preview {
-                    egui::ScrollArea::vertical()
-                        .id_salt("right-panel-artifact-video-preview")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| self.render_artifact_video_preview(ui));
-                } else if show_media_viewer {
-                    egui::ScrollArea::vertical()
-                        .id_salt("right-panel-media-viewer")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| self.render_media_viewer(ui));
-                } else if show_context || effective.context_visible {
-                    self.render_context_panel(ui);
-                } else {
-                    ui.label("Choisis un onglet ou utilise + pour ouvrir un terminal, un navigateur ou un média.");
-                }
+#[cfg(test)]
+mod work_panel_dock_control_tests {
+    use super::{
+        Screen, effective_work_panel_dock, studio_dock_click_toggles_panel_visibility,
+        work_panel_dock_active, work_panel_dock_control_enabled,
+    };
+    use crate::layout::DockPosition;
 
-                if let Some(tab) = requested_tab {
-                    self.activate_right_panel_tab(tab, ctx);
-                }
-                if expand_requested {
-                    self.toggle_right_panel_focus(ctx);
-                }
-                if close_browser {
-                    self.shell.right_panel_browser_open = false;
-                    if self.shell.right_panel_tab == RightPanelTab::Browser {
-                        self.shell.right_panel_tab = RightPanelTab::Context;
-                    }
-                    ctx.request_repaint();
-                }
-                if close_media_viewer {
-                    self.close_media_viewer(ctx);
-                }
-                if add_terminal {
-                    self.workspaces.terminal_workspace
-                        .set_position(crate::layout::DockPosition::Right);
-                    self.workspaces.terminal_workspace.create_tab(ctx);
-                    self.shell.right_panel_tab = RightPanelTab::Terminal;
-                    self.sync_terminal_layout_preferences();
-                    ctx.request_repaint();
-                }
-                if add_browser {
-                    self.activate_right_panel_tab(RightPanelTab::Browser, ctx);
-                }
-                if add_media_viewer {
-                    self.open_media_viewer(ctx);
-                }
-            });
-        let actual_width = output.response.rect.width();
-        let dragging = !self.shell.right_panel_focused
-            && ctx
-                .read_response(egui::Id::new(panel_id).with("__resize"))
-                .is_some_and(|response| response.dragged());
-        Some(RightPanelLayout {
-            resized_width: (dragging && (actual_width - width).abs() > 1.0).then_some(actual_width),
-        })
+    #[test]
+    fn both_studios_keep_only_the_right_dock_action_available() {
+        for screen in [Screen::EditingStudio, Screen::HyperframesStudio] {
+            assert!(work_panel_dock_control_enabled(screen, DockPosition::Right));
+            assert!(!work_panel_dock_control_enabled(
+                screen,
+                DockPosition::Bottom
+            ));
+            assert_eq!(
+                effective_work_panel_dock(screen, DockPosition::Bottom),
+                DockPosition::Right
+            );
+            assert!(work_panel_dock_active(
+                screen,
+                true,
+                DockPosition::Bottom,
+                DockPosition::Right
+            ));
+            assert!(!work_panel_dock_active(
+                screen,
+                true,
+                DockPosition::Bottom,
+                DockPosition::Bottom
+            ));
+            assert!(!work_panel_dock_active(
+                screen,
+                false,
+                DockPosition::Bottom,
+                DockPosition::Right
+            ));
+            assert!(studio_dock_click_toggles_panel_visibility(
+                screen,
+                DockPosition::Right,
+                DockPosition::Right
+            ));
+            assert!(!studio_dock_click_toggles_panel_visibility(
+                screen,
+                DockPosition::Bottom,
+                DockPosition::Right
+            ));
+        }
     }
 
-    pub(super) fn render_bottom_terminal(
-        &mut self,
-        ctx: &egui::Context,
-        effective: crate::layout::EffectiveLayout,
-        terminal_dock_at_frame_start: crate::layout::DockPosition,
-    ) -> Option<f32> {
-        if !effective.terminal_visible
-            || terminal_dock_at_frame_start != crate::layout::DockPosition::Bottom
-        {
-            return None;
+    #[test]
+    fn other_screens_keep_their_preferred_dock_and_both_actions() {
+        for screen in [Screen::Home, Screen::Tools] {
+            for dock in [DockPosition::Bottom, DockPosition::Right] {
+                assert!(work_panel_dock_control_enabled(screen, dock));
+                assert_eq!(effective_work_panel_dock(screen, dock), dock);
+            }
         }
-        let max_height = (ctx.available_rect().height() * 0.45).clamp(170.0, 660.0);
-        let output = egui::TopBottomPanel::bottom("workbench-bottom-terminal")
-            .default_height(
-                self.shell
-                    .layout_preferences
-                    .terminal_height
-                    .min(max_height),
-            )
-            .min_height(170.0)
-            .max_height(max_height)
-            .resizable(true)
-            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(15, 23, 42)))
-            .show(ctx, |ui| {
-                self.workspaces.terminal_workspace.show_in_ui(ui, ctx)
-            });
-        let actual_height = output.response.rect.height();
-        ((actual_height - self.shell.layout_preferences.terminal_height).abs() > 1.0)
-            .then_some(actual_height)
-    }
-
-    pub(super) fn render_bottom_utility_panel(
-        &mut self,
-        ctx: &egui::Context,
-    ) -> Option<(f32, f32, bool)> {
-        if !self.workspaces.bottom_panel.is_open() {
-            return None;
-        }
-        let max_height = (ctx.available_rect().height() * 0.45).clamp(145.0, 380.0);
-        let show_tools_status = self.shell.screen == Screen::Tools;
-        let panel = &mut self.workspaces.bottom_panel;
-        let tools = &mut self.workspaces.tools_web_workspace;
-        let selected_script_run = self.scripts.run.as_ref();
-        let output = egui::TopBottomPanel::bottom("workbench-bottom-utility-panel")
-            .default_height(
-                self.shell
-                    .layout_preferences
-                    .utility_panel_height
-                    .min(max_height),
-            )
-            .min_height(135.0)
-            .max_height(max_height)
-            .resizable(true)
-            .frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill))
-            .show(ctx, |ui| {
-                ui.take_available_space();
-                panel.show(ui, ctx, tools, selected_script_run, show_tools_status)
-            });
-        Some((output.response.rect.height(), max_height, output.inner))
     }
 }

@@ -26,18 +26,44 @@ fn is_known_surface(surface: &str) -> bool {
     matches!(
         surface,
         "home"
+            | "primary-section-open"
+            | "work-panel-bottom"
+            | "work-panel-right"
+            | "work-panel-home-bottom"
+            | "work-panel-home-right"
+            | "work-panel-agents-right"
+            | "work-panel-agents-bottom"
+            | "work-panel-home-compact-right"
+            | "work-panel-tabs-bottom"
+            | "work-panel-tabs-right"
+            | "work-panel-tabs-compact-right"
+            | "context-popover"
+            | "context-notification"
             | "projects"
             | "history"
             | "production"
             | "production-brief"
             | "import"
             | "sites"
+            | "sites-media-search"
+            | "sites-browser-dock"
+            | "sites-flow-dock"
+            | "sites-flow"
             | "sites-favorites-manager"
             | "sites-favorites-error"
+            | "project-media-gallery"
             | "settings"
             | "tools"
             | "tools-recovery"
             | "tools-terminal"
+            | "editing-studio"
+            | "editing-studio-compact"
+            | "editing-studio-terminal"
+            | "editing-studio-home-panel"
+            | "editing-studio-project-picker"
+            | "tools-panel-bottom"
+            | "tools-panel-right"
+            | "hyperframes-studio"
             | "motion-templates"
             | "stickman-mocap"
             | "stickman-template"
@@ -110,16 +136,24 @@ fn validate_test_profile() -> Result<(), String> {
 
 struct SnapshotApp {
     app: TrackContentApp,
+    surface: String,
     output: PathBuf,
     started: Instant,
     requested: bool,
 }
 
 impl eframe::App for SnapshotApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        raw.events
+            .retain(|event| matches!(event, egui::Event::Screenshot { .. }));
+        self.app.raw_input_hook(ctx, raw);
+    }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let screenshot = ctx.input(|input| {
             input.events.iter().find_map(|event| match event {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                egui::Event::Screenshot {
+                    image, user_data, ..
+                } if user_data.data.is_none() => Some(image.clone()),
                 _ => None,
             })
         });
@@ -153,18 +187,47 @@ impl eframe::App for SnapshotApp {
             return;
         }
         // Neutralize native pointer/keyboard state before showing the real UI.
-        ctx.input_mut(|input| {
-            input.pointer = Default::default();
-            input.keys_down.clear();
-            input.modifiers = Default::default();
-            input.events.clear();
-        });
+        if !self.app.agent_input_active() {
+            ctx.input_mut(|input| {
+                input.pointer = Default::default();
+                input.keys_down.clear();
+                input.modifiers = Default::default();
+                input
+                    .events
+                    .retain(|event| matches!(event, egui::Event::Screenshot { .. }));
+            });
+        }
         self.app.update(ctx, frame);
-        if !self.requested && self.started.elapsed() >= Duration::from_secs(3) {
+        if self.surface == "primary-section-open"
+            && let Some(popup_id) = ctx.data(|data| {
+                data.get_temp::<egui::Id>(egui::Id::new(
+                    "diagnostic-primary-section-selector-popup",
+                ))
+            })
+        {
+            egui::Popup::open_id(ctx, popup_id);
+        }
+        let surface_ready = self.surface != "project-media-gallery"
+            || self.app.diagnostic_project_media_gallery_ready();
+        let surface_ready = if self.surface.starts_with("editing-studio") {
+            self.app.diagnostic_editing_studio_ready()
+                || self.started.elapsed() >= Duration::from_secs(18)
+        } else {
+            surface_ready
+        };
+        let delay_ms = std::env::var("TRACK_GUI_SNAPSHOT_DELAY_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|value| (3000..=30000).contains(value))
+            .unwrap_or(3000);
+        if !self.requested
+            && self.started.elapsed() >= Duration::from_millis(delay_ms)
+            && surface_ready
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
             self.requested = true;
         }
-        if self.started.elapsed() > Duration::from_secs(20) {
+        if self.started.elapsed() > Duration::from_millis(delay_ms.max(15000) + 5000) {
             eprintln!("Aucune capture framebuffer native reçue dans le délai.");
             std::process::exit(2);
         }
@@ -188,6 +251,7 @@ pub fn run(request: Request) -> eframe::Result {
         Box::new(move |_| {
             Ok(Box::new(SnapshotApp {
                 app,
+                surface: request.surface,
                 output: request.output,
                 started: Instant::now(),
                 requested: false,
@@ -203,11 +267,22 @@ mod tests {
     #[test]
     fn diagnostic_rejects_unknown_surface_and_additional_arguments() {
         assert!(is_known_surface("settings"));
+        assert!(is_known_surface("work-panel-bottom"));
+        assert!(is_known_surface("work-panel-right"));
+        assert!(is_known_surface("work-panel-home-bottom"));
+        assert!(is_known_surface("work-panel-home-right"));
+        assert!(is_known_surface("work-panel-home-compact-right"));
+        assert!(is_known_surface("work-panel-tabs-bottom"));
+        assert!(is_known_surface("work-panel-tabs-right"));
+        assert!(is_known_surface("work-panel-tabs-compact-right"));
         assert!(is_known_surface("tools"));
+        assert!(is_known_surface("sites-flow"));
         assert!(is_known_surface("sites-favorites-manager"));
         assert!(is_known_surface("sites-favorites-error"));
         assert!(is_known_surface("tools-recovery"));
         assert!(is_known_surface("tools-terminal"));
+        assert!(is_known_surface("tools-panel-bottom"));
+        assert!(is_known_surface("tools-panel-right"));
         assert!(!is_known_surface("shell"));
         assert!(
             Request::parse(&[

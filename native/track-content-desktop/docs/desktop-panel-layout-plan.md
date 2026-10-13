@@ -1,10 +1,24 @@
 # Plan d’implémentation — panneaux gauche, droite et bas
 
 Date : **4 octobre 2026**  
-Statut : **tranche source implémentée; rendu Windows encore à qualifier**  
+Statut : **panneau commun implémenté; captures natives et contrôles CEF réussis**
 Périmètre : coque native Rust / eframe / egui de Track Content Desktop.
 
+Les décisions d’interface ultérieures prévalent sur les mentions historiques de **Position** et de sélecteur à vue unique dans ce plan. Le comportement actuel — Accueil seul au premier affichage, ouverture explicite des vues et onglets multiples — est décrit dans la [référence UI/UX canonique](interface-ui-ux-reference.md#accueil-et-onglets-multiples-du-panneau--11-octobre-2026).
+
+## Décision utilisateur du 11 octobre 2026 — fusion bas / droite
+
+Cette décision remplace les dispositions décrites dans les décisions du 6 et du 7 octobre : un seul panneau commun possède les onglets **Terminal**, **Journal**, **Ports**, **Sortie**, puis les vues disponibles **Navigateur**, **Aperçu vidéo** et **Média**. Le menu **Position** déplace tout le panneau entre le bas et la droite, dans l’atelier natif comme dans **Outils web**. Le déplacement garde l’onglet actif, l’unique `terminal::Workspace`, les identités et l’état d’exécution des sessions, ainsi que les vues ouvertes.
+
+Le panneau porte un état de visibilité, d’ancrage, d’agrandissement et de dimensions. **Panneau** et `Ctrl+J` masquent ou affichent le même hôte; **Terminal** ouvre cet hôte sur l’onglet Terminal sans créer PowerShell. Seuls **Démarrer** et **Nouveau terminal** démarrent un processus. Un panneau sans sessions laisse un onglet Terminal vide. La colonne **Sessions** est rendue lorsque l’espace horizontal le permet; les sessions deviennent des onglets lorsque le panneau est étroit.
+
+Les préférences utilisent la version 3 sous la clé SQLite déjà en place. La migration v1/v2 conserve le dock Terminal, ses dimensions et sa visibilité; la visibilité d’un ancien panneau droit vide n’ouvre pas le panneau commun. La nouvelle disposition démarre en bas, masquée, avec une largeur mémorisée de 500 et une hauteur de 300 points. Les limites effectives protègent la zone centrale sans écraser les dimensions mémorisées. Changer d’ancrage ferme l’agrandissement et rétablit les dimensions normales; l’agrandissement reste disponible dans l’atelier natif.
+
+Les maquettes et captures sont dans [Panneau commun repositionnable](../../../design/native-desktop-mockups/unified-work-panel-2026-10-11/README.md). Les contrôles CEF réussissent à droite et en bas, y compris les pixels Chromium, la lecture des dimensions enregistrées et 240 mouvements continus. Les limites du panneau Outils web sont définies par le rectangle central egui et passent à `WebView::set_bounds` après chaque rendu; les captures CEF ne constituent pas une mesure de pixels de la WebView2.
+
 ## Décision utilisateur du 6 octobre 2026 — panneau utilitaire inférieur
+
+Cette décision historique est supersédée par la fusion du 11 octobre ci-dessus.
 
 La demande illustrée ajoute un panneau inférieur à onglets **Terminal**, **Journal**, **Ports** et **Sortie**. Cette décision complète le plan initial et remplace sa contrainte d’un seul workspace Terminal : le Terminal déjà présent dans le panneau droit garde sa position et ses sessions; le panneau inférieur possède un second `terminal::Workspace` indépendant, avec ses propres onglets et processus PowerShell. Masquer le panneau inférieur conserve ses processus; seul **Démarrer** ou **+** dans ce nouveau terminal crée un shell.
 

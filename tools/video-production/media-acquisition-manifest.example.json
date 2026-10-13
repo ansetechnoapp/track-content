@@ -1,0 +1,25 @@
+{
+  "format": "track-content-media-acquisition-v1",
+  "schemaVersion": 1,
+  "scope": "production",
+  "projectId": "identifiant-du-projet-existant",
+  "topic": "Illustrer une marche en forêt",
+  "assets": [
+    {
+      "id": "pexels-randonneurs-6318894",
+      "provider": "pexels",
+      "kind": "video",
+      "title": "A man and woman walking at the forest",
+      "creator": "Vanessa Garcia",
+      "sourceUrl": "https://www.pexels.com/video/a-man-and-woman-walking-at-the-forest-6318894/",
+      "downloadUrl": "https://videos.pexels.com/video-files/6318894/6318894-uhd_2160_3840_25fps.mp4",
+      "licenseName": "Pexels License",
+      "licenseUrl": "https://www.pexels.com/license/",
+      "licenseCheckedAt": "2026-10-12",
+      "urlObservedAt": "2026-10-12",
+      "usage": "production_candidate",
+      "localPath": "media/pexels-randonneurs-6318894.mp4"
+    }
+  ],
+  "transcripts": []
+}

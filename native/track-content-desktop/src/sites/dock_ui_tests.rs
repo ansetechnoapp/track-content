@@ -1,5 +1,7 @@
 //! Exercise the real dock controls without opening a database or a browser.
-use super::{Workspace, favorites::FavoritesManager};
+use super::{
+    Workspace, favorites::FavoritesManager, flow_media_controls_inline, navigation_controls_enabled,
+};
 use crate::webview_host::EmbeddedWebViewHost;
 use eframe::egui;
 
@@ -36,7 +38,7 @@ fn draw_with_width(
                     browser = workspace.compact_browser_ui(
                         ui,
                         &mut EmbeddedWebViewHost::default(),
-                        true,
+                        Some(crate::layout::DockPosition::Right),
                     );
                 })
                 .response
@@ -70,6 +72,20 @@ fn browser_dock_stays_within_requested_width_with_long_addresses() {
             );
         }
     }
+}
+
+#[test]
+fn flow_controls_wrap_only_below_the_available_width_threshold() {
+    assert!(!flow_media_controls_inline(false, 840.0));
+    assert!(!flow_media_controls_inline(true, 519.0));
+    assert!(flow_media_controls_inline(true, 520.0));
+    assert!(flow_media_controls_inline(true, 840.0));
+}
+
+#[test]
+fn navigation_is_locked_for_the_entire_import_transition() {
+    assert!(navigation_controls_enabled(false));
+    assert!(!navigation_controls_enabled(true));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use crate::domain::{AgentOutputContract, ExecutorKind, RunPlan, RunSummary};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -492,7 +492,7 @@ impl Database {
                    created_at_ms INTEGER NOT NULL,
                    consumed_at_ms INTEGER
                  );
-                 PRAGMA user_version = 2;",
+                 ",
             )
             .map_err(|error| format!("Impossible de préparer la base locale : {error}"))?;
         ensure_worker_pid_column(&connection)?;
@@ -501,11 +501,133 @@ impl Database {
         connection
             .execute("CREATE INDEX IF NOT EXISTS runs_project_created ON runs(project_id, created_at_ms DESC)", [])
             .map_err(|error| format!("Impossible d’indexer les plans par projet : {error}"))?;
-        connection
-            .pragma_update(None, "user_version", 4)
-            .map_err(|error| {
-                format!("Impossible de mettre à jour la version du schéma local : {error}")
-            })?;
+        let current_schema_version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|error| format!("Impossible de lire la version du schéma local : {error}"))?;
+        if current_schema_version < 4 {
+            connection
+                .pragma_update(None, "user_version", 4)
+                .map_err(|error| {
+                    format!("Impossible de mettre à jour la version du schéma local : {error}")
+                })?;
+        }
+        if current_schema_version < 5 {
+            connection.execute_batch(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE IF NOT EXISTS studio_renders (
+               render_id TEXT PRIMARY KEY,
+               project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+               name TEXT NOT NULL,
+               created_at_ms INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS studio_renders_project ON studio_renders(project_id,created_at_ms DESC);
+             CREATE TABLE IF NOT EXISTS studio_versions (
+               version_id TEXT PRIMARY KEY,
+               render_id TEXT NOT NULL REFERENCES studio_renders(render_id) ON DELETE RESTRICT,
+               version_number INTEGER NOT NULL CHECK(version_number > 0),
+               previous_version_id TEXT REFERENCES studio_versions(version_id) ON DELETE RESTRICT,
+               storage_path TEXT NOT NULL UNIQUE,
+               sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+               duration_us INTEGER NOT NULL CHECK(duration_us >= 0),
+               width INTEGER NOT NULL CHECK(width > 0),
+               height INTEGER NOT NULL CHECK(height > 0),
+               frame_count INTEGER NOT NULL CHECK(frame_count > 0),
+               fps_num INTEGER NOT NULL CHECK(fps_num > 0),
+               fps_den INTEGER NOT NULL CHECK(fps_den > 0),
+               time_base_num INTEGER NOT NULL CHECK(time_base_num > 0),
+               time_base_den INTEGER NOT NULL CHECK(time_base_den > 0),
+               codec TEXT NOT NULL,
+               origin TEXT NOT NULL,
+               artifact_id TEXT,
+               request_id TEXT NOT NULL UNIQUE,
+               correction_batch_id TEXT,
+               created_at_ms INTEGER NOT NULL,
+               UNIQUE(render_id,version_number)
+             );
+             CREATE INDEX IF NOT EXISTS studio_versions_render ON studio_versions(render_id,version_number DESC);
+             CREATE TABLE IF NOT EXISTS studio_comments (
+               comment_id TEXT PRIMARY KEY,
+               version_id TEXT NOT NULL REFERENCES studio_versions(version_id) ON DELETE RESTRICT,
+               frame_index INTEGER NOT NULL CHECK(frame_index >= 0),
+               pts INTEGER NOT NULL,
+               time_base_num INTEGER NOT NULL CHECK(time_base_num > 0),
+               time_base_den INTEGER NOT NULL CHECK(time_base_den > 0),
+               timestamp_us INTEGER NOT NULL CHECK(timestamp_us >= 0),
+               proof_path TEXT NOT NULL,
+               proof_sha256 TEXT NOT NULL CHECK(length(proof_sha256)=64),
+               body TEXT NOT NULL,
+               status TEXT NOT NULL CHECK(status IN ('needs_correction','sent','in_progress','to_verify','resolved','blocked','withdrawn')),
+               revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+               selected_for_batch INTEGER NOT NULL DEFAULT 0 CHECK(selected_for_batch IN (0,1)),
+               created_at_ms INTEGER NOT NULL,
+               updated_at_ms INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS studio_comments_version ON studio_comments(version_id,timestamp_us,created_at_ms);
+             CREATE TABLE IF NOT EXISTS studio_comment_revisions (
+               comment_id TEXT NOT NULL REFERENCES studio_comments(comment_id) ON DELETE RESTRICT,
+               revision INTEGER NOT NULL,
+               body TEXT NOT NULL,
+               actor TEXT NOT NULL,
+               created_at_ms INTEGER NOT NULL,
+               PRIMARY KEY(comment_id,revision)
+             );
+             CREATE TABLE IF NOT EXISTS studio_correction_batches (
+               batch_id TEXT PRIMARY KEY,
+               request_id TEXT NOT NULL UNIQUE,
+               project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+               base_version_id TEXT NOT NULL REFERENCES studio_versions(version_id) ON DELETE RESTRICT,
+               general_instruction TEXT NOT NULL,
+               status TEXT NOT NULL CHECK(status IN ('pending','claimed','submitted','partial','released')),
+               agent_id TEXT,
+               lease_expires_at_ms INTEGER,
+               created_at_ms INTEGER NOT NULL,
+               updated_at_ms INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS studio_batches_queue ON studio_correction_batches(project_id,status,created_at_ms,batch_id);
+             CREATE TABLE IF NOT EXISTS studio_correction_items (
+               batch_id TEXT NOT NULL REFERENCES studio_correction_batches(batch_id) ON DELETE RESTRICT,
+               comment_id TEXT NOT NULL REFERENCES studio_comments(comment_id) ON DELETE RESTRICT,
+               comment_revision INTEGER NOT NULL,
+               frozen_comment_json TEXT NOT NULL,
+               result_status TEXT,
+               explanation TEXT,
+               verification_frame_index INTEGER,
+               verification_pts INTEGER,
+               verification_time_us INTEGER,
+               blocked_reason TEXT,
+               updated_at_ms INTEGER NOT NULL,
+               PRIMARY KEY(batch_id,comment_id)
+             );
+             CREATE TABLE IF NOT EXISTS studio_drafts (
+               project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE CASCADE,
+               version_id TEXT NOT NULL REFERENCES studio_versions(version_id) ON DELETE CASCADE,
+               frame_index INTEGER NOT NULL CHECK(frame_index >= 0),
+               pts INTEGER NOT NULL,
+               time_base_num INTEGER NOT NULL CHECK(time_base_num > 0),
+               time_base_den INTEGER NOT NULL CHECK(time_base_den > 0),
+               timestamp_us INTEGER NOT NULL CHECK(timestamp_us >= 0),
+               proof_path TEXT NOT NULL,
+               proof_sha256 TEXT NOT NULL,
+               body TEXT NOT NULL,
+               updated_at_ms INTEGER NOT NULL,
+               PRIMARY KEY(project_id,version_id)
+             );
+             CREATE TABLE IF NOT EXISTS studio_events (
+               event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+               project_id TEXT NOT NULL,
+               entity_type TEXT NOT NULL,
+               entity_id TEXT NOT NULL,
+               actor TEXT NOT NULL,
+               event_type TEXT NOT NULL,
+               payload_json TEXT NOT NULL,
+               created_at_ms INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS studio_events_project ON studio_events(project_id,event_id);
+             PRAGMA user_version = 5;
+             COMMIT;",
+            )
+            .map_err(|error| format!("Impossible de migrer la base de revue du Studio : {error}"))?;
+        }
 
         Ok(Self { connection })
     }
@@ -1463,6 +1585,22 @@ impl Database {
     }
 
     pub fn save_operation_record(&mut self, operation: &OperationRecord) -> Result<(), String> {
+        self.save_operation_record_if_revision(operation, None)
+    }
+
+    pub fn save_operation_record_at_revision(
+        &mut self,
+        operation: &OperationRecord,
+        expected_revision: i64,
+    ) -> Result<(), String> {
+        self.save_operation_record_if_revision(operation, Some(expected_revision))
+    }
+
+    fn save_operation_record_if_revision(
+        &mut self,
+        operation: &OperationRecord,
+        expected_revision: Option<i64>,
+    ) -> Result<(), String> {
         let settings_json = serde_json::to_string(&operation.settings).map_err(|error| {
             format!("Impossible de sérialiser les réglages de l’opération : {error}")
         })?;
@@ -1478,6 +1616,25 @@ impl Database {
             .map_err(|error| {
                 format!("Impossible de réserver l’enregistrement de l’opération : {error}")
             })?;
+        if let Some(expected_revision) = expected_revision {
+            let actual_revision = transaction
+                .query_row(
+                    "SELECT current_revision FROM projects WHERE project_id=?1 AND archived_at_ms IS NULL",
+                    [&operation.project_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()
+                .map_err(|error| format!("Impossible de vérifier la révision du projet avant d’enregistrer l’opération : {error}"))?;
+            if actual_revision != Some(expected_revision) {
+                return Err(format!(
+                    "Révision du projet périmée : attendue {}, actuelle {}.",
+                    expected_revision,
+                    actual_revision
+                        .map(|revision| revision.to_string())
+                        .unwrap_or_else(|| "projet absent ou archivé".to_owned())
+                ));
+            }
+        }
         let changed = transaction.execute(
             "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
@@ -1784,7 +1941,11 @@ impl Database {
         artifacts: &[ArtifactRecord],
         expected_revision: i64,
     ) -> Result<(), String> {
-        self.save_operation_and_artifacts_with_revision(operation, artifacts, Some(expected_revision))
+        self.save_operation_and_artifacts_with_revision(
+            operation,
+            artifacts,
+            Some(expected_revision),
+        )
     }
 
     fn save_operation_and_artifacts_with_revision(
@@ -1919,54 +2080,132 @@ impl Database {
             .map_err(|error| format!("Entrées Sites illisibles : {error}"))?;
         let operation_outputs_json = serde_json::to_string(&operation.outputs)
             .map_err(|error| format!("Sorties Sites illisibles : {error}"))?;
-        let receipt_json = serde_json::to_string(outputs)
-            .map_err(|error| format!("Reçu de tâche Sites illisible : {error}"))?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| {
                 format!("Impossible de réserver la fin de la tâche Sites : {error}")
             })?;
-        let operation_changed = transaction.execute(
-            "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
-             ON CONFLICT(operation_id) DO UPDATE SET
-               draft_id=excluded.draft_id,status=excluded.status,settings_json=excluded.settings_json,
-               inputs_json=excluded.inputs_json,outputs_json=excluded.outputs_json,error=excluded.error,
-               started_at_ms=excluded.started_at_ms,completed_at_ms=excluded.completed_at_ms,duration_ms=excluded.duration_ms
-             WHERE operations.project_id=excluded.project_id AND operations.tool_id=excluded.tool_id",
-            params![operation.operation_id, operation.project_id, operation.draft_id, operation.tool_id,
-                operation.status, settings_json, inputs_json, operation_outputs_json, operation.error,
-                operation.created_at_ms, operation.started_at_ms, operation.completed_at_ms, operation.duration_ms],
-        ).map_err(|error| format!("Impossible d’inscrire l’opération Sites : {error}"))?;
-        if operation_changed != 1 {
+        let native_project_active: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE project_id=?1 AND archived_at_ms IS NULL)",
+                [&operation.project_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("Impossible de vérifier le projet natif pour le reçu Sites : {error}"))?;
+        let native_project_exists: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE project_id=?1)",
+                [&operation.project_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| {
+                format!("Impossible de vérifier l’identité native pour le reçu Sites : {error}")
+            })?;
+        let registry_archived: Option<i64> = transaction
+            .query_row(
+                "SELECT archived FROM project_registry WHERE project_id=?1",
+                [&operation.project_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| {
+                format!("Impossible de vérifier le registre canonique pour le reçu Sites : {error}")
+            })?;
+        let registry_project_active = registry_archived == Some(0);
+        if !native_project_exists && registry_archived.is_none() {
             return Err(format!(
-                "L’identifiant d’opération Sites {} est déjà associé ailleurs.",
-                operation.operation_id
+                "Le projet {} n’existe plus dans les bibliothèques Sites.",
+                operation.project_id
             ));
         }
-        for artifact in artifacts {
-            let metadata_json = serde_json::to_string(&artifact.metadata)
-                .map_err(|error| format!("Métadonnées d’artefact Sites illisibles : {error}"))?;
-            let changed = transaction.execute(
-                "INSERT INTO artifacts(artifact_id,project_id,tool_id,kind,name,mime_type,storage_ref,sha256,prompt,metadata_json,created_at_ms,updated_at_ms)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
-                 ON CONFLICT(artifact_id) DO UPDATE SET
-                   name=excluded.name,mime_type=excluded.mime_type,storage_ref=excluded.storage_ref,
-                   prompt=excluded.prompt,metadata_json=excluded.metadata_json,updated_at_ms=excluded.updated_at_ms
-                 WHERE artifacts.project_id=excluded.project_id AND artifacts.tool_id=excluded.tool_id
-                   AND artifacts.kind=excluded.kind AND artifacts.sha256=excluded.sha256",
-                params![artifact.artifact_id, artifact.project_id, artifact.tool_id, artifact.kind,
-                    artifact.name, artifact.mime_type, artifact.storage_ref, artifact.sha256,
-                    artifact.prompt, metadata_json, artifact.created_at_ms, artifact.updated_at_ms],
-            ).map_err(|error| format!("Impossible d’inscrire l’artefact {} : {error}", artifact.artifact_id))?;
-            if changed != 1 {
+        if status == "completed" && !native_project_active && !registry_project_active {
+            return Err(format!(
+                "Le projet {} est archivé; le résultat Sites ne peut pas être publié.",
+                operation.project_id
+            ));
+        }
+        // The legacy operations/artifacts tables have foreign keys to the old
+        // `projects` catalog. Production projects can exist only in the
+        // canonical registry, so keep their complete result in the durable
+        // Sites receipt instead of creating a shadow project identity.
+        let registry_only_project = !native_project_active && registry_project_active;
+        if !registry_only_project {
+            let operation_changed = transaction.execute(
+                "INSERT INTO operations(operation_id,project_id,draft_id,tool_id,status,settings_json,inputs_json,outputs_json,error,created_at_ms,started_at_ms,completed_at_ms,duration_ms)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                 ON CONFLICT(operation_id) DO UPDATE SET
+                   draft_id=excluded.draft_id,status=excluded.status,settings_json=excluded.settings_json,
+                   inputs_json=excluded.inputs_json,outputs_json=excluded.outputs_json,error=excluded.error,
+                   started_at_ms=excluded.started_at_ms,completed_at_ms=excluded.completed_at_ms,duration_ms=excluded.duration_ms
+                 WHERE operations.project_id=excluded.project_id AND operations.tool_id=excluded.tool_id",
+                params![operation.operation_id, operation.project_id, operation.draft_id, operation.tool_id,
+                    operation.status, settings_json, inputs_json, operation_outputs_json, operation.error,
+                    operation.created_at_ms, operation.started_at_ms, operation.completed_at_ms, operation.duration_ms],
+            ).map_err(|error| format!("Impossible d’inscrire l’opération Sites : {error}"))?;
+            if operation_changed != 1 {
                 return Err(format!(
-                    "L’artefact Sites {} existe avec un contenu différent.",
-                    artifact.artifact_id
+                    "L’identifiant d’opération Sites {} est déjà associé ailleurs.",
+                    operation.operation_id
                 ));
             }
+            for artifact in artifacts {
+                let metadata_json = serde_json::to_string(&artifact.metadata).map_err(|error| {
+                    format!("Métadonnées d’artefact Sites illisibles : {error}")
+                })?;
+                let changed = transaction.execute(
+                    "INSERT INTO artifacts(artifact_id,project_id,tool_id,kind,name,mime_type,storage_ref,sha256,prompt,metadata_json,created_at_ms,updated_at_ms)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+                     ON CONFLICT(artifact_id) DO UPDATE SET
+                       name=excluded.name,mime_type=excluded.mime_type,storage_ref=excluded.storage_ref,
+                       prompt=excluded.prompt,metadata_json=excluded.metadata_json,updated_at_ms=excluded.updated_at_ms
+                     WHERE artifacts.project_id=excluded.project_id AND artifacts.tool_id=excluded.tool_id
+                       AND artifacts.kind=excluded.kind AND artifacts.sha256=excluded.sha256",
+                    params![artifact.artifact_id, artifact.project_id, artifact.tool_id, artifact.kind,
+                        artifact.name, artifact.mime_type, artifact.storage_ref, artifact.sha256,
+                        artifact.prompt, metadata_json, artifact.created_at_ms, artifact.updated_at_ms],
+                ).map_err(|error| format!("Impossible d’inscrire l’artefact {} : {error}", artifact.artifact_id))?;
+                if changed != 1 {
+                    return Err(format!(
+                        "L’artefact Sites {} existe avec un contenu différent.",
+                        artifact.artifact_id
+                    ));
+                }
+            }
         }
+        let mut receipt = outputs.clone();
+        let message = if registry_only_project && status == "completed" {
+            if artifacts.is_empty() {
+                "Recherche terminée; les résultats sont conservés dans le reçu durable de la tâche Sites.".to_owned()
+            } else {
+                if let Some(object) = receipt.as_object_mut() {
+                    object.insert(
+                        "site_artifacts".to_owned(),
+                        Value::Array(
+                            artifacts
+                                .iter()
+                                .map(|artifact| {
+                                    json!({
+                                        "artifact_id": artifact.artifact_id,
+                                        "kind": artifact.kind,
+                                        "name": artifact.name,
+                                        "mime_type": artifact.mime_type,
+                                        "storage_ref": artifact.storage_ref,
+                                        "sha256": artifact.sha256,
+                                        "metadata": artifact.metadata,
+                                    })
+                                })
+                                .collect(),
+                        ),
+                    );
+                }
+                "Média vérifié; le chemin, l’empreinte et la provenance sont conservés dans le reçu durable de la tâche Sites.".to_owned()
+            }
+        } else {
+            message.to_owned()
+        };
+        let receipt_json = serde_json::to_string(&receipt)
+            .map_err(|error| format!("Reçu de tâche Sites illisible : {error}"))?;
         let job_changed = transaction.execute(
             "UPDATE site_jobs SET status=?2,status_message=?3,failure_code=?4,outputs_json=?5,
                completed_at_ms=?6,updated_at_ms=?6,pause_requested=0,cancel_requested=0
@@ -3062,6 +3301,132 @@ mod windows_process {
 mod tests {
     use super::*;
 
+    #[test]
+    fn opening_database_never_downgrades_a_newer_schema_version() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-schema-version-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let database = Database::open_at(&root).unwrap();
+        database
+            .connection
+            .pragma_update(None, "user_version", 6)
+            .unwrap();
+        drop(database);
+
+        let database = Database::open_at(&root).unwrap();
+        let version: i64 = database
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 6);
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn registry_only_site_results_are_saved_in_the_durable_job_receipt() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-site-registry-receipt-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut database = Database::open_at(&root).unwrap();
+        database.connection.execute(
+            "INSERT INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,source_fingerprint,updated_at_ms)
+             VALUES('00000009','canonical-only-project','Fixture',NULL,0,'verified','fixture',1)",
+            [],
+        ).unwrap();
+        database.connection.execute(
+            "INSERT INTO site_jobs(job_id,request_id,project_id,provider,action,request_json,status,created_at_ms,updated_at_ms)
+             VALUES('site-job','site-request','canonical-only-project','pixabay','media.download','{}','running',1,1)",
+            [],
+        ).unwrap();
+
+        let operation = OperationRecord {
+            operation_id: "site-operation".to_owned(),
+            project_id: "canonical-only-project".to_owned(),
+            draft_id: None,
+            tool_id: "sites".to_owned(),
+            status: "completed".to_owned(),
+            settings: serde_json::json!({"provider":"pixabay"}),
+            inputs: serde_json::json!({"media_id":"video-1"}),
+            outputs: serde_json::json!({"path":"C:/fixture/video.mp4"}),
+            error: None,
+            created_at_ms: 1,
+            started_at_ms: Some(2),
+            completed_at_ms: Some(3),
+            duration_ms: Some(1),
+        };
+        let artifact = ArtifactRecord {
+            artifact_id: "site-artifact".to_owned(),
+            project_id: "canonical-only-project".to_owned(),
+            tool_id: "sites".to_owned(),
+            kind: "video".to_owned(),
+            name: "pixabay-video-1.mp4".to_owned(),
+            mime_type: "video/mp4".to_owned(),
+            storage_ref: "C:/fixture/video.mp4".to_owned(),
+            sha256: "abc123".to_owned(),
+            prompt: None,
+            metadata: serde_json::json!({"provider":"pixabay"}),
+            created_at_ms: 3,
+            updated_at_ms: 3,
+        };
+        let outputs = serde_json::json!({
+            "request_id":"site-request",
+            "path":"C:/fixture/video.mp4",
+            "sha256":"abc123"
+        });
+
+        database
+            .finish_site_job(
+                "site-job",
+                &operation,
+                &[artifact],
+                &outputs,
+                "completed",
+                "Fichier original vérifié.",
+                None,
+            )
+            .unwrap();
+
+        let (status, message, saved_outputs): (String, String, String) = database
+            .connection
+            .query_row(
+                "SELECT status,status_message,outputs_json FROM site_jobs WHERE job_id='site-job'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        let saved_outputs: Value = serde_json::from_str(&saved_outputs).unwrap();
+        assert_eq!(status, "completed");
+        assert!(message.contains("reçu durable"));
+        assert_eq!(saved_outputs["path"], "C:/fixture/video.mp4");
+        assert_eq!(
+            saved_outputs["site_artifacts"][0]["artifact_id"],
+            "site-artifact"
+        );
+        assert_eq!(saved_outputs["site_artifacts"][0]["sha256"], "abc123");
+        assert_eq!(
+            database
+                .connection
+                .query_row("SELECT COUNT(*) FROM operations", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            database
+                .connection
+                .query_row("SELECT COUNT(*) FROM artifacts", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     fn create_migration_fixture(path: &Path, marker: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let connection = Connection::open(path).unwrap();
@@ -3370,7 +3735,7 @@ mod tests {
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         let historical = database.load_plan("legacy-run").unwrap();
         assert_eq!(historical.project_id, None);
         assert!(

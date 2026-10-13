@@ -5,15 +5,6 @@ use std::time::Duration;
 use eframe::egui;
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum PanelTab {
-    #[default]
-    Terminal,
-    Journal,
-    Ports,
-    Output,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ListeningPort {
     protocol: String,
@@ -215,58 +206,29 @@ fn parse_netstat_line(line: &str) -> Option<ListeningPort> {
     })
 }
 
-pub struct Workspace {
-    open: bool,
-    selected: PanelTab,
-    terminal: crate::terminal::Workspace,
+pub struct UtilityViews {
     ports: PortMonitor,
     ports_loaded: bool,
 }
 
-impl Default for Workspace {
+impl Default for UtilityViews {
     fn default() -> Self {
         Self {
-            open: false,
-            selected: PanelTab::Terminal,
-            terminal: crate::terminal::Workspace::default(),
             ports: PortMonitor::default(),
             ports_loaded: false,
         }
     }
 }
 
-impl Workspace {
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    pub fn toggle(&mut self) {
-        self.set_open(!self.open);
-    }
-
-    pub fn set_open(&mut self, open: bool) {
-        self.open = open;
-        if self.selected == PanelTab::Terminal {
-            self.terminal.set_visible(open);
-        } else {
-            self.terminal.set_visible(false);
+impl UtilityViews {
+    pub fn activate(&mut self, tab: crate::work_panel::Tab) {
+        if tab == crate::work_panel::Tab::Ports && !self.ports_loaded {
+            self.ports.refresh();
+            self.ports_loaded = true;
         }
     }
 
-    #[cfg(feature = "gui-diagnostics")]
-    pub fn open_journal(&mut self) {
-        self.selected = PanelTab::Journal;
-        self.set_open(true);
-    }
-
-    #[cfg(feature = "gui-diagnostics")]
-    pub fn open_terminal(&mut self) {
-        self.selected = PanelTab::Terminal;
-        self.set_open(true);
-    }
-
     pub fn poll(&mut self, ctx: &egui::Context) {
-        self.terminal.poll(ctx);
         self.ports.poll(ctx);
     }
 
@@ -277,116 +239,23 @@ impl Workspace {
         tools: &mut crate::tools_web_workspace::Workspace,
         selected_script_run: Option<&Value>,
         show_tools_status: bool,
+        tab: crate::work_panel::Tab,
     ) -> bool {
-        if !self.open {
-            return false;
+        if show_tools_status {
+            tools.show_panel_status_ui(ui);
         }
-        let mut requested_tab = None;
-        let mut close_panel = false;
-        let mut open_history = false;
-        let panel_fill = ui.visuals().panel_fill;
-        let text_color = ui.visuals().text_color();
-        let muted_color = ui.visuals().weak_text_color();
-        let divider_color = ui.visuals().widgets.noninteractive.bg_stroke.color;
-        egui::Frame::new()
-            .fill(panel_fill)
-            .stroke(egui::Stroke::new(1.0, divider_color))
-            .inner_margin(egui::Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (tab, label) in [
-                        (PanelTab::Terminal, "Terminal"),
-                        (PanelTab::Journal, "Journal"),
-                        (PanelTab::Ports, "Ports"),
-                        (PanelTab::Output, "Sortie"),
-                    ] {
-                        let selected = self.selected == tab;
-                        let response = ui.add(
-                            egui::Button::new(
-                                egui::RichText::new(label).strong().color(if selected {
-                                    text_color
-                                } else {
-                                    muted_color
-                                }),
-                            )
-                            .fill(egui::Color32::TRANSPARENT)
-                            .stroke(egui::Stroke::NONE)
-                            .corner_radius(egui::CornerRadius::same(0)),
-                        );
-                        response.clone().on_hover_text(match tab {
-                            PanelTab::Terminal => {
-                                "Terminal indépendant des sessions du panneau droit."
-                            }
-                            PanelTab::Journal => "Journal de démarrage et de vérification /tools.",
-                            PanelTab::Ports => {
-                                "Ports TCP/UDP actuellement actifs sur cet ordinateur."
-                            }
-                            PanelTab::Output => {
-                                "Sorties et journaux de l’exécution de script sélectionnée."
-                            }
-                        });
-                        if selected {
-                            let underline = egui::Rect::from_min_max(
-                                egui::pos2(
-                                    response.rect.left() + 8.0,
-                                    response.rect.bottom() - 2.0,
-                                ),
-                                egui::pos2(response.rect.right() - 8.0, response.rect.bottom()),
-                            );
-                            ui.painter().rect_filled(
-                                underline,
-                                egui::CornerRadius::same(1),
-                                egui::Color32::from_rgb(37, 99, 235),
-                            );
-                        }
-                        if response.clicked() {
-                            requested_tab = Some(tab);
-                        }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close_panel = crate::shell_icons::icon_button(
-                            ui,
-                            crate::shell_icons::Icon::Close,
-                            false,
-                            true,
-                            "Masquer le panneau inférieur sans arrêter les terminaux",
-                            egui::vec2(28.0, 26.0),
-                            None,
-                        )
-                        .clicked();
-                    });
-                });
-                ui.separator();
-                if show_tools_status {
-                    tools.show_panel_status_ui(ui);
-                }
-                match self.selected {
-                    PanelTab::Terminal => {
-                        if self.open {
-                            self.terminal.set_visible(true);
-                        }
-                        self.terminal.show_in_bottom_panel(ui, ctx);
-                    }
-                    PanelTab::Journal => tools.show_task_journal_ui(ui),
-                    PanelTab::Ports => self.ports.show(ui, ctx),
-                    PanelTab::Output => {
-                        open_history = show_output(ui, selected_script_run);
-                    }
-                }
-            });
-        if let Some(tab) = requested_tab {
-            self.selected = tab;
-            self.terminal
-                .set_visible(tab == PanelTab::Terminal && self.open);
-            if tab == PanelTab::Ports && !self.ports_loaded {
-                self.ports.refresh();
-                self.ports_loaded = true;
+        match tab {
+            crate::work_panel::Tab::Journal => {
+                tools.show_task_journal_ui(ui);
+                false
             }
+            crate::work_panel::Tab::Ports => {
+                self.ports.show(ui, ctx);
+                false
+            }
+            crate::work_panel::Tab::Output => show_output(ui, selected_script_run),
+            _ => false,
         }
-        if close_panel {
-            self.set_open(false);
-        }
-        open_history
     }
 }
 

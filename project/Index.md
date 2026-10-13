@@ -4,7 +4,7 @@ Registre local des dossiers et de leur correspondance avec Track Content Studio 
 
 Le classement par type de contenu est une **vue calculée** de ce registre : l'autorité du type est le champ `Type de contenu` du projet Studio, recopié dans chaque `Info.md`. Aucun dossier-projet n'est déplacé, renommé ou regroupé physiquement selon son type; les dossiers restent des identifiants numériques immuables à la racine. Les paragraphes qui suivent sont rédigés à la main ; tout le reste de la page est généré par `tools/project-dossier-manager.mjs`.
 
-## État du registre — 2026-10-09
+## État du registre — 2026-10-12
 
 | Mesure | Résultat observé |
 |---|---:|
@@ -34,7 +34,7 @@ Les tables « Dossiers locaux », « Répertoire par type », « Projets Studio 
 | [00000006](./00000006/Info.md) | `0927` | Réaction documentée | `projet-7ff0f8c8-f63b-4366-8a99-ba12c401958d` | `4BAA8E76-A93B-438a-9657-D2B1F4A18A4A` | Studio ↔ CapCut vérifiée; brouillon CapCut exact préexistant réutilisé |
 | [00000007](./00000007/Info.md) | `Le buffet du raton laveur` | Non classé | `projet-ca9c7ef9-bc08-4380-8806-57d02259d6b6` | `B9F6C8CE-CD4E-4660-96E1-27EC142AA80F` | Studio ↔ CapCut vérifiée; création locale par script |
 | [00000008](./00000008/Info.md) | `A calm product promo animation for Claude- a Fable 5.5 video` | Non classé | `projet-7364f9b0-7114-43cd-87ce-2e768c5039eb` | `297D66A0-CA21-447D-818A-5EA881DC02EB` | Studio ↔ CapCut vérifiée; création locale par script |
-| [00000009](./00000009/Info.md) | `Une minute pour commencer` | Non classé | `projet-3f424433-6d23-4ac7-8b78-56d34be295d7` | `94D1C057-99FA-46FE-BF50-E5D052FBC705` | Studio ↔ CapCut vérifiée; création locale par script |
+| [00000009](./00000009/Info.md) | `Une minute pour commencer` | Non classé | `projet-3f424433-6d23-4ac7-8b78-56d34be295d7` | `94D1C057-99FA-46FE-BF50-E5D052FBC705` | les `projectId` et `draftId` canoniques ont été conservés; l’audit du registre du 2026-10-12 confirme la synchronisation globale et `projects list` indique `verified: true`. |
 
 ## Répertoire par type
 

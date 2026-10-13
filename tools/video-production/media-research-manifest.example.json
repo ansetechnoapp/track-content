@@ -1,0 +1,66 @@
+{
+  "format": "track-content-media-research-v1",
+  "schemaVersion": 1,
+  "projectId": "project-id-actif",
+  "researchDate": "2026-10-12",
+  "beats": [
+    {
+      "id": "beat-01",
+      "narrationRangeMs": {
+        "start": 0,
+        "end": 6500
+      },
+      "visualIntent": "Illustrer la préparation d’une commande avec un geste lisible.",
+      "selectedAssetId": "pexels-asset-id",
+      "candidates": [
+        {
+          "assetId": "pexels-asset-id",
+          "kind": "video",
+          "provider": "pexels",
+          "mediaId": "asset-id-from-search",
+          "title": "Titre exact du résultat",
+          "creator": "Nom du créateur",
+          "sourceUrl": "https://www.pexels.com/video/...",
+          "licenseName": "Pexels License",
+          "licenseUrl": "https://www.pexels.com/license/",
+          "licenseCheckedAt": "2026-10-12",
+          "creditLine": "Nom du créateur sur Pexels",
+          "rightsStatus": "unreviewed",
+          "apiAttributionLinkRequired": true,
+          "localPath": "production/media/asset-id.mp4",
+          "sha256": "empreinte-sha256-du-fichier-local",
+          "timecodeBasis": "local_asset",
+          "clipInMs": 1200,
+          "clipOutMs": 4900,
+          "fitNote": "Le geste complet reste visible et le cadrage supporte le format choisi."
+        }
+      ]
+    }
+  ],
+  "references": [
+    {
+      "id": "youtube-reference-01",
+      "provider": "youtube",
+      "title": "Titre de la vidéo de référence",
+      "sourceUrl": "https://www.youtube.com/watch?v=VIDEO_ID",
+      "referenceStartSeconds": 75,
+      "referenceEndSeconds": null,
+      "timecodeBasis": "source_video_reference",
+      "usage": "reference_only",
+      "rightsStatus": "reference_only",
+      "transcriptNote": "Note courte paraphrasée sur le passage à examiner."
+    },
+    {
+      "id": "clipcafe-reference-01",
+      "provider": "clip.cafe",
+      "title": "Film et scène à retrouver",
+      "sourceUrl": "https://clip.cafe/...",
+      "referenceStartSeconds": 12,
+      "referenceEndSeconds": 20,
+      "timecodeBasis": "clip_relative_or_unknown",
+      "usage": "reference_only",
+      "rightsStatus": "reference_only",
+      "transcriptNote": "Réplique paraphrasée ou identifiant du moment, sans recopier la transcription complète."
+    }
+  ]
+}

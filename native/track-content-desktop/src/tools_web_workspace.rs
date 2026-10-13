@@ -1171,7 +1171,7 @@ impl Workspace {
         }
         if let Some(view) = host.view(crate::webview_host::Surface::Tools) {
             if let Some(rect) = rect {
-                if let Err(error) = view.set_bounds(browser_bounds(rect)) {
+                if let Err(error) = view.set_bounds(crate::webview_host::browser_bounds(rect)) {
                     self.set_status(
                         StatusSeverity::Error,
                         format!("Impossible d’ajuster la taille de la WebView Tools : {error}"),
@@ -2076,7 +2076,7 @@ impl Workspace {
         let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
             .with_additional_browser_args(crate::browser_cdp::WEBVIEW2_BROWSER_ARGUMENTS)
             .with_url(initial_url.as_str())
-            .with_bounds(browser_bounds(rect))
+            .with_bounds(crate::webview_host::browser_bounds(rect))
             .with_focused(true)
             .with_clipboard(true)
             .with_navigation_handler(move |target| {
@@ -2320,14 +2320,6 @@ fn tools_download_directory() -> Option<PathBuf> {
             .join("Desktop")
             .join("tools-downloads"),
     )
-}
-
-#[cfg(windows)]
-fn browser_bounds(rect: egui::Rect) -> wry::Rect {
-    wry::Rect {
-        position: wry::dpi::LogicalPosition::new(rect.left().max(0.0), rect.top().max(0.0)).into(),
-        size: wry::dpi::LogicalSize::new(rect.width().max(1.0), rect.height().max(1.0)).into(),
-    }
 }
 
 fn safe_url_label(value: &str) -> String {

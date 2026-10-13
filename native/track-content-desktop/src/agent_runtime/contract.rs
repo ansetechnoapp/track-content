@@ -1,0 +1,254 @@
+//! Provider-independent commands delivered to the running GUI.
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub const PROTOCOL: &str = "track-content-desktop-live";
+pub const SESSION_TTL_MS: i64 = 5_000;
+pub const MAX_REQUEST_BYTES: u64 = 128 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub schema_version: u32,
+    pub request_id: String,
+    pub session_id: String,
+    pub agent_id: String,
+    #[serde(default)]
+    pub expected_project_id: Option<String>,
+    #[serde(default = "default_timeout")]
+    pub timeout_ms: i64,
+    pub command: Command,
+}
+
+fn default_timeout() -> i64 {
+    15_000
+}
+fn reveal_default() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Navigate {
+        destination: String,
+    },
+    SelectProject {
+        project_id: String,
+    },
+    Panel {
+        tab: String,
+    },
+    BrowserNavigate {
+        url: String,
+    },
+    BrowserMode {
+        controlled: bool,
+    },
+    Refresh,
+    Snapshot,
+    Input {
+        expected_destination: String,
+        event: InputEvent,
+    },
+    Message {
+        text: String,
+        #[serde(default)]
+        project_id: Option<String>,
+        #[serde(default)]
+        links: Vec<Link>,
+        #[serde(default = "reveal_default")]
+        reveal: bool,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Modifiers {
+    #[serde(default)]
+    pub ctrl: bool,
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub alt: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InputEvent {
+    Click {
+        x: f32,
+        y: f32,
+    },
+    Pointer {
+        x: f32,
+        y: f32,
+        phase: String,
+    },
+    Text {
+        text: String,
+    },
+    Key {
+        key: String,
+        #[serde(default)]
+        modifiers: Modifiers,
+    },
+    Scroll {
+        x: f32,
+        y: f32,
+        delta_x: f32,
+        delta_y: f32,
+    },
+}
+impl InputEvent {
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Text { text } => {
+                if text.is_empty() || text.len() > 32768 {
+                    return Err("Texte vide ou supérieur à 32 Kio.".into());
+                }
+            }
+            Self::Key { key, .. } => {
+                validate_id(key, "key")?;
+            }
+            Self::Click { x, y } | Self::Pointer { x, y, .. } | Self::Scroll { x, y, .. } => {
+                if !x.is_finite()
+                    || !y.is_finite()
+                    || !(0.0..=20000.0).contains(x)
+                    || !(0.0..=20000.0).contains(y)
+                {
+                    return Err("Coordonnées en points egui hors limites.".into());
+                }
+            }
+        }
+        if let Self::Pointer { phase, .. } = self {
+            if !matches!(phase.as_str(), "move" | "down" | "up") {
+                return Err("phase doit être move, down ou up.".into());
+            }
+        }
+        if let Self::Scroll {
+            delta_x, delta_y, ..
+        } = self
+        {
+            if !delta_x.is_finite()
+                || !delta_y.is_finite()
+                || delta_x.abs() > 10000.0
+                || delta_y.abs() > 10000.0
+            {
+                return Err("Défilement hors limites.".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn validate_id(value: &str, name: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.len() > 160
+        || !value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c))
+    {
+        return Err(format!(
+            "{name} doit contenir 1 à 160 caractères ASCII (lettres, chiffres, . _ : -)."
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_text(text: &str) -> Result<(), String> {
+    if text.trim().is_empty() || text.len() > 32_768 {
+        return Err("Message vide ou supérieur à 32 Kio.".into());
+    }
+    Ok(())
+}
+
+impl Request {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema_version != 1 {
+            return Err("Version de commande Desktop inconnue.".into());
+        }
+        validate_id(&self.request_id, "request_id")?;
+        validate_id(&self.session_id, "session_id")?;
+        validate_id(&self.agent_id, "agent_id")?;
+        if !(1_000..=60_000).contains(&self.timeout_ms) {
+            return Err("timeout_ms doit être compris entre 1000 et 60000.".into());
+        }
+        if let Some(project) = &self.expected_project_id {
+            if !project.is_empty() {
+                validate_id(project, "expected_project_id")?;
+            }
+        }
+        match &self.command {
+            Command::Navigate { destination } => validate_id(destination, "destination")?,
+            Command::SelectProject { project_id } => validate_id(project_id, "project_id")?,
+            Command::Panel { tab } => validate_id(tab, "tab")?,
+            Command::Input {
+                expected_destination,
+                event,
+            } => {
+                validate_id(expected_destination, "expected_destination")?;
+                event.validate()?;
+            }
+            Command::BrowserNavigate { url } => {
+                validate_url(url)?;
+            }
+            Command::Message {
+                text,
+                project_id,
+                links,
+                ..
+            } => {
+                validate_text(text)?;
+                if let Some(project) = project_id {
+                    validate_id(project, "project_id")?;
+                }
+                if links.len() > 20 {
+                    return Err("Au plus 20 liens par message.".into());
+                }
+                for link in links {
+                    if link.label.trim().is_empty() || link.label.len() > 200 {
+                        return Err("Libellé de lien vide ou trop long.".into());
+                    }
+                    validate_url(&link.url)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+pub fn validate_url(value: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(value).map_err(|error| format!("Adresse invalide : {error}"))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Une adresse HTTP/HTTPS sans identifiants intégrés est requise.".into());
+    }
+    Ok(url)
+}
+
+pub fn capabilities() -> Value {
+    json!({
+        "schema_version":1,"protocol":PROTOCOL,"transport":"shared_desktop_sqlite",
+        "commands":["desktop status","desktop capabilities","desktop command <request.json>","desktop result <request_id>","desktop cancel <request_id>","desktop events <session_id> <after_event_id> [wait_ms]"],
+        "actions":["navigate","select_project","panel","browser_navigate","browser_mode","refresh","message","input","snapshot"],
+        "destinations":["home","projects","production","history","settings","tools","editing-studio","hyperframes-studio","sites","import","module:<module_id>","reference:<reference_id>"],
+        "panel_tabs":["home","agents","terminal","journal","ports","output","browser","artifact-preview","media-viewer"],
+        "poll_interval_ms":250,"session_ttl_ms":SESSION_TTL_MS,
+        "native_input":{"coordinates":"egui_points","events":["click","pointer","text","key","scroll"],"guard":"expected_destination","scope":"native_egui_controls; embedded pages use CDP"},
+        "snapshot":{"scope":"egui_framebuffer","embedded_pages":"use CDP screenshot separately","output":"Desktop/agent-snapshots"},
+        "browser":{"discovery":"browser cdp","domain_allowlist":false,"separate_approval":false,"helper":"node native/track-content-desktop/agent-control.mjs cdp <request.json>"},
+        "execution":"GUI acknowledges actual handling; deferred navigation is reported separately. Business commands use the existing catalog and scheduler.",
+        "clients":"Any local agent with access to this Windows profile; no model API or subscription required."
+    })
+}

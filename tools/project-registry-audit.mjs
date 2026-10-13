@@ -19,7 +19,7 @@ const APP_URL = parsedAppUrl.origin;
 const WEB_SESSION_URL = new URL("/api/desktop/session", APP_URL).toString();
 const STUDIO_URL = new URL("/api/content-production/projects?includeArchived=true", APP_URL).toString();
 const CAPCUT_URL = "http://127.0.0.1:8789/api/capcut/control/projects";
-const CAPCUT_HEALTH_URL = "http://127.0.0.1:8789/health";
+const CAPCUT_HEALTH_URL = "http://127.0.0.1:8789/health/liveness";
 const args = process.argv.slice(2);
 const jsonOutput = args.includes("--json");
 if (args.some((argument) => argument !== "--json")) {
@@ -293,7 +293,7 @@ const nativeProjectsHaveDuplicateIds = reportDuplicateKeys("SQLite Desktop", nat
 const [sessionResult, capcutHealthResult] = await Promise.all([
   readApi(WEB_SESSION_URL, "Session Tools/D1", (body) => isCompatibleDesktopSession(body) ? body : null),
   readApi(CAPCUT_HEALTH_URL, "Service CapCut local", (body) => (
-    body.service === "speech-removal" && body.ready === true && body.ffmpeg === true && typeof body.analysisVersion === "string"
+    body.service === "speech-removal" && body.processReady === true && body.capabilities?.includes("capcut.project-inventory.v1")
   ) ? body : null),
 ]);
 const capcutRoots = defaultCapcutRoots().map(normalizePath).filter(Boolean);
@@ -417,7 +417,7 @@ const report = {
   studioD1: { status: studioResult.status, ...count(studioProjects, true) },
   capcut: {
     status: capcutResult.status,
-    serviceVersion: capcutHealthResult.value?.analysisVersion || null,
+    serviceVersion: capcutHealthResult.value?.capabilities?.includes("capcut.project-inventory.v1") ? "capcut.project-inventory.v1" : null,
     allDrafts: capcutProjects?.length ?? null,
     linkedRegisteredDrafts: sourceIdentitiesReady && capcutProjects && !capcutHasDuplicateIds
       ? source.filter((project) => capcutProjects.some((draft) => String(draft.draftId) === project.draftId)).length

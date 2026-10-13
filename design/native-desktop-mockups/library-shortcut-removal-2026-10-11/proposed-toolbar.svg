@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="74" viewBox="0 0 1920 74" role="img" aria-labelledby="title desc">
+  <title id="title">Barre supérieure sans le raccourci Bibliothèque</title>
+  <desc id="desc">Extrait schématique de Track Content Desktop : le raccourci Navigation après Outils web est retiré. Les menus, onglets, Contexte actif, Panneau et Terminal restent visibles.</desc>
+  <rect width="1920" height="74" fill="#101719"/>
+  <rect width="1920" height="24" fill="#f3f3f3"/>
+  <rect x="4" y="4" width="14" height="14" rx="3" fill="#161c1e"/>
+  <path d="M7 8h8M7 11h6M7 14h8" stroke="#f3f3f3" stroke-width="1"/>
+  <text x="24" y="17" fill="#181818" font-family="Segoe UI, Arial, sans-serif" font-size="12">Track Content Desktop</text>
+  <path d="M1800 12h10M1841 7h11v10h-11zM1884 7l10 10m0-10-10 10" fill="none" stroke="#333" stroke-width="1.2"/>
+  <rect y="24" width="1920" height="40" fill="#151e20"/>
+  <path d="M0 63.5H1920" stroke="#34474b"/>
+
+  <g font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#eef2f2">
+    <rect x="14" y="27" width="57" height="29" rx="3" fill="#364144" stroke="#526064"/>
+    <text x="25" y="46">Fichier</text>
+    <rect x="80" y="27" width="68" height="29" rx="3" fill="#364144" stroke="#526064"/>
+    <text x="92" y="46">Modifier</text>
+    <rect x="157" y="27" width="76" height="29" rx="3" fill="#364144" stroke="#526064"/>
+    <text x="169" y="46">Affichage</text>
+    <rect x="242" y="27" width="47" height="29" rx="3" fill="#364144" stroke="#526064"/>
+    <text x="253" y="46">Aide</text>
+  </g>
+  <path d="M302 28v27" stroke="#34474b"/>
+
+  <rect x="313" y="25" width="183" height="35" rx="8" fill="#1d292b" stroke="#c1ef62"/>
+  <path d="M326 42l6-5 6 5m-10-1v8h8v-8m-5 8v-4h3v4" fill="none" stroke="#c1ef62" stroke-width="1.4"/>
+  <text x="350" y="47" fill="#eef2f2" font-family="Segoe UI, Arial, sans-serif" font-size="13">Accueil agents</text>
+  <text x="473" y="47" fill="#aab5b6" font-family="Segoe UI, Arial, sans-serif" font-size="13">x</text>
+  <path d="M508 42h13l4 4h-17z" fill="none" stroke="#aab5b6" stroke-width="1.3"/>
+  <text x="551" y="47" fill="#aab5b6" font-family="Segoe UI, Arial, sans-serif" font-size="13">Projets</text>
+  <text x="619" y="47" fill="#aab5b6" font-family="Segoe UI, Arial, sans-serif" font-size="13">x</text>
+  <rect x="661" y="34" width="12" height="9" rx="1" fill="none" stroke="#aab5b6" stroke-width="1.3"/>
+  <path d="M662 34l2-4h9l-2 4m-5-4-2 4m6-4-2 4" fill="none" stroke="#aab5b6" stroke-width="1.2"/>
+  <text x="697" y="47" fill="#aab5b6" font-family="Segoe UI, Arial, sans-serif" font-size="13">Nouvelle production</text>
+  <text x="846" y="47" fill="#aab5b6" font-family="Segoe UI, Arial, sans-serif" font-size="13">x</text>
+
+  <rect x="1468" y="27" width="89" height="29" rx="3" fill="#304500" stroke="#526064"/>
+  <text x="1478" y="46" fill="#c8f15b" font-family="Segoe UI, Arial, sans-serif" font-size="13">Atelier natif</text>
+  <text x="1576" y="47" fill="#d6dede" font-family="Segoe UI, Arial, sans-serif" font-size="13">Outils web</text>
+
+  <!-- The former Navigation shortcut is removed. Contexte actif remains. -->
+  <rect x="1666" y="28" width="32" height="28" rx="3" fill="#172123"/>
+  <rect x="1675" y="34" width="14" height="16" rx="2" fill="none" stroke="#d2dddd" stroke-width="1.3"/>
+  <circle cx="1682" cy="38" r="0.9" fill="#d2dddd"/>
+  <path d="M1682 41v5" stroke="#d2dddd" stroke-width="1.3"/>
+  <title>Contexte actif</title>
+
+  <rect x="1707" y="27" width="88" height="29" rx="4" fill="#304500" stroke="#c1ef62"/>
+  <rect x="1719" y="36" width="9" height="9" fill="none" stroke="#c1ef62" stroke-width="1.2"/>
+  <text x="1734" y="46" fill="#c8f15b" font-family="Segoe UI, Arial, sans-serif" font-size="13">Panneau</text>
+  <text x="1820" y="46" fill="#c8f15b" font-family="Segoe UI, Arial, sans-serif" font-size="13">&gt;_ Terminal</text>
+</svg>

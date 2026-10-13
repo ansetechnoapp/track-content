@@ -1,0 +1,348 @@
+//! Running-window state and command dispatch, separate from presentation.
+use super::{RightPanelTab, Screen, TrackContentApp, WorkspaceTab, egui};
+use crate::agent_runtime::{
+    Session,
+    contract::{Command, Request},
+    store::now_ms,
+};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+
+pub(super) fn screen_key(screen: Screen) -> &'static str {
+    match screen {
+        Screen::Home => "home",
+        Screen::Settings => "settings",
+        Screen::Tools => "tools",
+        Screen::EditingStudio => "editing-studio",
+        Screen::HyperframesStudio => "hyperframes-studio",
+        Screen::Sites => "sites",
+        Screen::Production => "production",
+        Screen::History => "history",
+        Screen::Projects => "projects",
+        Screen::Module => "module",
+        Screen::Reference => "reference",
+        Screen::Import => "import",
+    }
+}
+fn destination(key: &str) -> Result<WorkspaceTab, String> {
+    if let Some(id) = key.strip_prefix("module:") {
+        if crate::tool_catalog::find_module(id).is_none() {
+            return Err("Module natif inconnu.".into());
+        }
+        return Ok(WorkspaceTab::module(id));
+    }
+    if let Some(id) = key.strip_prefix("reference:") {
+        if !crate::tool_catalog::search_reference_pages("")
+            .iter()
+            .any(|page| page.id == id)
+        {
+            return Err("Référence native inconnue.".into());
+        }
+        return Ok(WorkspaceTab::reference(id));
+    }
+    let screen = match key {
+        "home" => Screen::Home,
+        "settings" => Screen::Settings,
+        "tools" => Screen::Tools,
+        "editing-studio" => Screen::EditingStudio,
+        "hyperframes-studio" => Screen::HyperframesStudio,
+        "sites" => Screen::Sites,
+        "production" => Screen::Production,
+        "history" => Screen::History,
+        "projects" => Screen::Projects,
+        "import" => Screen::Import,
+        _ => return Err("Destination Desktop inconnue.".into()),
+    };
+    Ok(WorkspaceTab::for_screen(screen))
+}
+fn panel(key: &str) -> Result<RightPanelTab, String> {
+    Ok(match key {
+        "home" => RightPanelTab::Home,
+        "agents" => RightPanelTab::Agents,
+        "terminal" => RightPanelTab::Terminal,
+        "journal" => RightPanelTab::Journal,
+        "ports" => RightPanelTab::Ports,
+        "output" => RightPanelTab::Output,
+        "browser" => RightPanelTab::Browser,
+        "artifact-preview" => RightPanelTab::ArtifactPreview,
+        "media-viewer" => RightPanelTab::MediaViewer,
+        _ => return Err("Vue du panneau inconnue.".into()),
+    })
+}
+
+impl TrackContentApp {
+    pub(super) fn agent_destination(&self) -> String {
+        match self.shell.screen {
+            Screen::Module => format!("module:{}", self.shell.selected_tool_id),
+            Screen::Reference => format!("reference:{}", self.shell.selected_reference_id),
+            _ => screen_key(self.shell.screen).to_owned(),
+        }
+    }
+    pub(super) fn agent_window_state(&self) -> Value {
+        json!({
+            "live_contract_revision":1,
+            "destination":self.agent_destination(),
+            "screen":screen_key(self.shell.screen),"module_id":if self.shell.screen==Screen::Module {Some(&self.shell.selected_tool_id)}else{None},
+            "reference_id":if self.shell.screen==Screen::Reference {Some(&self.shell.selected_reference_id)}else{None},
+            "project_id":if self.shell.project_id.is_empty(){None}else{Some(&self.shell.project_id)},
+            "draft_id":if self.shell.draft_id.is_empty(){None}else{Some(&self.shell.draft_id)},"project_title":self.shell.project_title,
+            "panel":{"visible":self.shell.layout_preferences.panel_visible,"tab":format!("{:?}",self.workspaces.panel.active_tab).to_lowercase(),"dock":format!("{:?}",self.shell.layout_preferences.panel_dock).to_lowercase()},
+            "tabs":self.shell.open_tabs.iter().map(|tab|json!({"screen":screen_key(tab.screen),"module_id":tab.selected_tool_id,"reference_id":tab.selected_reference_id})).collect::<Vec<_>>(),
+            "pending_destination":self.workspaces.pending_screen_after_tools.map(screen_key),
+            "worker_active":self.shell.worker_active,"media_import_busy":self.workspaces.sites_workspace.media_import_busy(),
+            "error":self.shell.error,"notice":self.shell.notice,"business_catalog":"agent capabilities","browser_discovery":"browser cdp"
+            ,"viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
+            "conversation_controls":if self.shell.layout_preferences.panel_visible&&self.workspaces.panel.active_tab==RightPanelTab::Agents {Some(json!({"request":self.workspaces.panel.agents.request_rect,"send":self.workspaces.panel.agents.send_rect,"can_send":!self.workspaces.panel.agents.draft.trim().is_empty()}))}else{None}
+        })
+    }
+
+    pub(super) fn poll_agent_runtime(&mut self, ctx: &egui::Context) {
+        let rect = ctx.content_rect();
+        self.workspaces.panel.agents.viewport =
+            [rect.width(), rect.height(), ctx.pixels_per_point()];
+        ctx.request_repaint_after(Duration::from_millis(250));
+        let agents = &mut self.workspaces.panel.agents;
+        if agents
+            .last_poll
+            .is_some_and(|last| last.elapsed() < Duration::from_millis(250))
+        {
+            return;
+        }
+        agents.last_poll = Some(Instant::now());
+        if agents.session.is_none() {
+            match Session::open() {
+                Ok(session) => {
+                    match session.store.recent_messages() {
+                        Ok(messages) => agents.messages = messages,
+                        Err(error) => agents.error = Some(error),
+                    }
+                    agents.session = Some(session);
+                }
+                Err(error) => {
+                    agents.error = Some(error);
+                    return;
+                }
+            }
+        }
+        let Some(mut session) = self.workspaces.panel.agents.session.take() else {
+            return;
+        };
+        let result = (|| -> Result<(), String> {
+            self.finish_agent_input(&mut session)?;
+            if let Some((request, outcome)) = self.workspaces.panel.agents.pending_completion.take()
+            {
+                if let Err(error) = session.store.complete(&request, outcome.clone()) {
+                    self.workspaces.panel.agents.pending_completion = Some((request, outcome));
+                    return Err(error);
+                }
+            }
+            for _ in 0..8 {
+                if self.workspaces.panel.agents.pending_input.is_some()
+                    || self.workspaces.panel.agents.pending_snapshot.is_some()
+                {
+                    break;
+                }
+                let Some((request, expires)) = session.store.take_next(&session.id)? else {
+                    break;
+                };
+                let outcome = if now_ms() > expires {
+                    Err("Commande expirée avant traitement; aucune action effectuée.".into())
+                } else if request
+                    .expected_project_id
+                    .as_ref()
+                    .is_some_and(|id| id != &self.shell.project_id)
+                {
+                    Err(
+                        "Le contexte projet a changé depuis la demande; aucune action effectuée."
+                            .into(),
+                    )
+                } else {
+                    self.handle_agent_command(&session, &request, ctx)
+                };
+                let outcome = match outcome {
+                    Ok(None) => continue,
+                    Ok(Some(value)) => Ok(value),
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = session.store.complete(&request, outcome.clone()) {
+                    self.workspaces.panel.agents.pending_completion = Some((request, outcome));
+                    return Err(error);
+                }
+            }
+            let state = self.agent_window_state();
+            if state != self.workspaces.panel.agents.last_state {
+                session.store.event(&session.id, "state.changed", &state)?;
+                self.workspaces.panel.agents.last_state = state.clone();
+            }
+            session.store.heartbeat(&session.id, &state)?;
+            let page = session
+                .store
+                .events(&session.id, self.workspaces.panel.agents.cursor)?;
+            if let Some(events) = page["events"].as_array() {
+                if events.iter().any(|event| {
+                    matches!(
+                        event["kind"].as_str(),
+                        Some("user.message" | "agent.message")
+                    )
+                }) {
+                    self.workspaces.panel.agents.messages = session.store.recent_messages()?;
+                }
+            }
+            self.workspaces.panel.agents.cursor = page["next_event_id"]
+                .as_i64()
+                .unwrap_or(self.workspaces.panel.agents.cursor);
+            Ok(())
+        })();
+        self.workspaces.panel.agents.error = result.err();
+        self.workspaces.panel.agents.session = Some(session);
+    }
+
+    fn handle_agent_command(
+        &mut self,
+        session: &Session,
+        request: &Request,
+        ctx: &egui::Context,
+    ) -> Result<Option<Value>, String> {
+        request.validate()?;
+        let disposition = match &request.command {
+            Command::Snapshot => {
+                if self.workspaces.panel.agents.pending_snapshot.is_some() {
+                    return Err("Une capture native est déjà en cours.".into());
+                }
+                self.workspaces.panel.agents.pending_snapshot =
+                    Some((request.clone(), Instant::now()));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    request.request_id.clone(),
+                )));
+                return Ok(None);
+            }
+            Command::Input {
+                expected_destination,
+                event,
+            } => {
+                self.queue_agent_input(request, expected_destination, event, ctx)?;
+                return Ok(None);
+            }
+            Command::Navigate { destination: key } => {
+                if self.workspaces.pending_screen_after_tools.is_some() {
+                    return Err("Une transition de fenêtre est déjà en cours.".into());
+                }
+                let target = destination(key)?;
+                self.open_or_focus_tab(target);
+                if self.workspaces.pending_screen_after_tools.is_some() {
+                    "deferred"
+                } else {
+                    "applied"
+                }
+            }
+            Command::SelectProject { project_id } => {
+                self.refresh_projects();
+                let project=self.project_catalog.projects.iter().find(|p|&p.project_id==project_id).cloned().ok_or("Projet actif absent des données métier natives; lire projects show avant activation.")?;
+                if self.workspaces.sites_workspace.media_import_busy() {
+                    return Err(
+                        "Import média en cours; attendre avant de changer de projet.".into(),
+                    );
+                }
+                self.activate_project(&project);
+                if &self.shell.project_id != project_id || self.shell.error.is_some() {
+                    return Err(self
+                        .shell
+                        .error
+                        .clone()
+                        .unwrap_or("Activation du projet refusée.".into()));
+                }
+                "applied"
+            }
+            Command::Panel { tab } => {
+                let tab = panel(tab)?;
+                self.choose_right_panel_tab(tab, ctx);
+                if self.workspaces.panel.active_tab != tab
+                    && self.workspaces.panel.pending_tab != Some(tab)
+                {
+                    return Err("Cette vue ne dispose pas encore du résultat requis.".into());
+                }
+                if self.workspaces.panel.pending_tab.is_some() {
+                    "deferred"
+                } else {
+                    "applied"
+                }
+            }
+            Command::BrowserNavigate { url } => {
+                self.agent_browser_navigate(url, ctx)?;
+                "deferred"
+            }
+            Command::BrowserMode { controlled } => {
+                self.workspaces
+                    .sites_workspace
+                    .agent_browser_mode(*controlled)?;
+                "deferred"
+            }
+            Command::Refresh => {
+                self.refresh_projects();
+                self.refresh_operations();
+                if let Some(error) = &self.shell.error {
+                    return Err(error.clone());
+                }
+                "applied"
+            }
+            Command::Message {
+                text,
+                project_id,
+                links,
+                reveal,
+            } => {
+                session.store.event(&session.id,"agent.message",&json!({"message_id":request.request_id,"agent_id":request.agent_id,"text":text,"project_id":project_id,"links":links}))?;
+                self.shell.notice = Some(format!(
+                    "{} : {}",
+                    request.agent_id,
+                    text.chars().take(160).collect::<String>()
+                ));
+                if *reveal {
+                    self.choose_right_panel_tab(RightPanelTab::Agents, ctx);
+                }
+                "applied"
+            }
+        };
+        ctx.request_repaint();
+        Ok(Some(
+            json!({"disposition":disposition,"state":self.agent_window_state()}),
+        ))
+    }
+
+    pub(super) fn agent_browser_navigate(
+        &mut self,
+        url: &str,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        crate::agent_runtime::contract::validate_url(url)?;
+        self.workspaces
+            .sites_workspace
+            .agent_browser_navigate(url)?;
+        if self.shell.screen == Screen::HyperframesStudio {
+            self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::Home));
+        }
+        self.choose_right_panel_tab(RightPanelTab::Browser, ctx);
+        Ok(())
+    }
+
+    pub(super) fn send_agent_user_message(&mut self) -> Result<(), String> {
+        let agents = &self.workspaces.panel.agents;
+        crate::agent_runtime::contract::validate_text(&agents.draft)?;
+        let session = agents
+            .session
+            .as_ref()
+            .ok_or("Le canal agents n’est pas prêt.")?;
+        let input_agent = if agents.injected_this_frame {
+            agents
+                .pending_input
+                .as_ref()
+                .map(|(request, _)| request.agent_id.as_str())
+        } else {
+            None
+        };
+        session.store.event(&session.id,"user.message",&json!({"message_id":uuid::Uuid::new_v4().to_string(),"agent_id":input_agent.unwrap_or("user"),"origin":if input_agent.is_some(){"agent_input"}else{"human"},"text":agents.draft,"project_id":if self.shell.project_id.is_empty(){None}else{Some(&self.shell.project_id)},"state":self.agent_window_state()}))?;
+        self.workspaces.panel.agents.messages = session.store.recent_messages()?;
+        self.workspaces.panel.agents.draft.clear();
+        Ok(())
+    }
+}

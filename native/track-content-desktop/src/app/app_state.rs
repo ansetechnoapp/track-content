@@ -3,8 +3,8 @@
 use super::{
     Arc, ArtifactJobs, ArtifactRecord, BTreeMap, BTreeSet, ComparisonTaskState, Database,
     DossierImportMessage, Instant, NativeProjectSummary, OperationRecord, PathBuf,
-    ProjectRegistrySyncUiState, Receiver, RecipeManifest, RightPanelTab, RunPlan, RunSummary,
-    Screen, StickmanPlayer, TrackContentApp, VOICE_TTS_DEFAULT_VOICE, Value, VoiceComparisonPlayer,
+    ProjectRegistrySyncUiState, Receiver, RecipeManifest, RunPlan, RunSummary, Screen,
+    StickmanPlayer, TrackContentApp, VOICE_TTS_DEFAULT_VOICE, Value, VoiceComparisonPlayer,
     VoiceComparisonPreview, WorkspaceTab, audacity_comparison_ui, builtin_compilation_templates,
     catalog, egui, voice_tts_default_batch_settings, voice_tts_default_settings,
 };
@@ -23,10 +23,14 @@ pub(super) struct ShellUiState {
     pub(super) layout_preferences_dirty: bool,
     pub(super) layout_save_attempts: u8,
     pub(super) layout_save_retry_at: Option<Instant>,
-    pub(super) right_panel_tab: RightPanelTab,
-    pub(super) right_panel_focused: bool,
-    pub(super) right_panel_browser_open: bool,
-    pub(super) pending_right_panel_tab: Option<RightPanelTab>,
+    pub(super) active_context_signature: Option<String>,
+    pub(super) context_notification_started_at: Option<Instant>,
+    pub(super) context_notification_until: Option<Instant>,
+    pub(super) context_notification_text: String,
+    pub(super) context_popover_pinned: bool,
+    pub(super) context_hover_suppressed: bool,
+    pub(super) context_hover_until: Option<Instant>,
+    pub(super) context_popup_rect: Option<egui::Rect>,
     pub(super) open_tabs: Vec<WorkspaceTab>,
     pub(super) active_tab_index: usize,
     pub(super) selected_tool_id: String,
@@ -104,6 +108,47 @@ pub(super) struct ProjectCatalogUiState {
     pub(super) browser_export_path: String,
     pub(super) browser_preview: Option<crate::migration::BrowserImportPreview>,
     pub(super) browser_report: Option<crate::migration::BrowserImportReport>,
+    pub(super) gallery_project_id: String,
+    pub(super) gallery_operation_id: Option<String>,
+    pub(super) gallery_entries: Vec<ProjectMediaGalleryEntry>,
+    pub(super) gallery_operations: Vec<OperationRecord>,
+    pub(super) gallery_rx: Option<Receiver<Result<ProjectMediaGalleryData, String>>>,
+    pub(super) gallery_loading_project: String,
+    pub(super) gallery_pending_project: Option<String>,
+    pub(super) gallery_error: Option<String>,
+    pub(super) gallery_search: String,
+    pub(super) gallery_type_filter: String,
+    pub(super) gallery_source_filter: String,
+    pub(super) gallery_details_entry: Option<String>,
+    pub(super) gallery_textures: BTreeMap<String, egui::TextureHandle>,
+}
+
+pub(super) struct ProjectMediaGalleryData {
+    pub entries: Vec<ProjectMediaGalleryEntry>,
+    pub operations: Vec<OperationRecord>,
+}
+
+pub(super) struct ProjectMediaGalleryEntry {
+    pub id: String,
+    pub artifacts: Vec<ArtifactRecord>,
+    pub asset_id: Option<String>,
+    pub name: String,
+    pub kind: String,
+    pub mime_type: String,
+    pub path: String,
+    pub sha256: Option<String>,
+    pub source: String,
+    pub created_at_ms: i64,
+    pub verification_time_ms: i64,
+    pub bytes: Option<u64>,
+    pub dimensions: Option<(u32, u32)>,
+    pub present: bool,
+    pub verified: bool,
+    pub preview_supported: Option<bool>,
+    pub verification_error: Option<String>,
+    pub operation_ids: Vec<String>,
+    pub external: bool,
+    pub thumbnail: Option<egui::ColorImage>,
 }
 
 pub(super) struct StickmanUiState {
@@ -433,6 +478,21 @@ pub(super) struct VectorizeUiState {
     pub(super) progress_poll_at: Instant,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum EditingStudioLibraryTab {
+    #[default]
+    Compositions,
+    Assets,
+    Renders,
+}
+
+#[derive(Default)]
+pub(super) struct EditingStudioUiState {
+    pub(super) library_tab: EditingStudioLibraryTab,
+    pub(super) library_search: String,
+    pub(super) library_drawer_open: bool,
+}
+
 pub(super) struct WorkspaceUiState {
     pub(super) comparison: crate::comparison::Workspace,
     pub(super) comparison_tasks: ComparisonTaskState,
@@ -441,11 +501,13 @@ pub(super) struct WorkspaceUiState {
     pub(super) sites_workspace: crate::sites::Workspace,
     pub(super) webview_host: crate::webview_host::EmbeddedWebViewHost,
     pub(super) tools_web_workspace: crate::tools_web_workspace::Workspace,
+    pub(super) editing_studio: crate::editing_studio::Workspace,
+    pub(super) editing_studio_ui: EditingStudioUiState,
+    pub(super) hyperframes_studio: crate::hyperframes_studio::Workspace,
     pub(super) pending_screen_after_tools: Option<Screen>,
     pub(super) pending_tab_after_tools: Option<usize>,
     pub(super) pending_close_tab_after_tools: Option<usize>,
-    pub(super) terminal_workspace: crate::terminal::Workspace,
-    pub(super) bottom_panel: crate::bottom_panel::Workspace,
+    pub(super) panel: crate::work_panel::Workspace,
 }
 
 impl TrackContentApp {
@@ -466,10 +528,14 @@ impl TrackContentApp {
                     layout_preferences_dirty: false,
                     layout_save_attempts: 0,
                     layout_save_retry_at: None,
-                    right_panel_tab: RightPanelTab::Context,
-                    right_panel_focused: false,
-                    right_panel_browser_open: false,
-                    pending_right_panel_tab: None,
+                    active_context_signature: None,
+                    context_notification_started_at: None,
+                    context_notification_until: None,
+                    context_notification_text: String::new(),
+                    context_popover_pinned: false,
+                    context_hover_suppressed: false,
+                    context_hover_until: None,
+                    context_popup_rect: None,
                     open_tabs: vec![
                         WorkspaceTab::for_screen(Screen::Home),
                         WorkspaceTab::for_screen(Screen::Projects),
@@ -549,6 +615,19 @@ impl TrackContentApp {
                     browser_export_path: String::new(),
                     browser_preview: None,
                     browser_report: None,
+                    gallery_project_id: String::new(),
+                    gallery_operation_id: None,
+                    gallery_entries: Vec::new(),
+                    gallery_operations: Vec::new(),
+                    gallery_rx: None,
+                    gallery_loading_project: String::new(),
+                    gallery_pending_project: None,
+                    gallery_error: None,
+                    gallery_search: String::new(),
+                    gallery_type_filter: "Tout".to_owned(),
+                    gallery_source_filter: "Tout".to_owned(),
+                    gallery_details_entry: None,
+                    gallery_textures: BTreeMap::new(),
                 },
                 stickman: StickmanUiState {
                     selected_pose_index: 1,
@@ -864,12 +943,16 @@ impl TrackContentApp {
                     sites_workspace: crate::sites::Workspace::default(),
                     webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
                     tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
+                    editing_studio: crate::editing_studio::Workspace::default(),
+                    editing_studio_ui: EditingStudioUiState::default(),
+                    hyperframes_studio: crate::hyperframes_studio::Workspace::default(),
                     pending_screen_after_tools: None,
                     pending_tab_after_tools: None,
                     pending_close_tab_after_tools: None,
-                    terminal_workspace: crate::terminal::Workspace::default(),
-                    bottom_panel: crate::bottom_panel::Workspace::default(),
+                    panel: crate::work_panel::Workspace::default(),
                 },
+                #[cfg(feature = "gui-diagnostics")]
+                diagnostic_open_project_picker: false,
             },
             Err(error) => Self {
                 shell: ShellUiState {
@@ -886,10 +969,14 @@ impl TrackContentApp {
                     layout_preferences_dirty: false,
                     layout_save_attempts: 0,
                     layout_save_retry_at: None,
-                    right_panel_tab: RightPanelTab::Context,
-                    right_panel_focused: false,
-                    right_panel_browser_open: false,
-                    pending_right_panel_tab: None,
+                    active_context_signature: None,
+                    context_notification_started_at: None,
+                    context_notification_until: None,
+                    context_notification_text: String::new(),
+                    context_popover_pinned: false,
+                    context_hover_suppressed: false,
+                    context_hover_until: None,
+                    context_popup_rect: None,
                     open_tabs: vec![
                         WorkspaceTab::for_screen(Screen::Home),
                         WorkspaceTab::for_screen(Screen::Projects),
@@ -969,6 +1056,19 @@ impl TrackContentApp {
                     browser_export_path: String::new(),
                     browser_preview: None,
                     browser_report: None,
+                    gallery_project_id: String::new(),
+                    gallery_operation_id: None,
+                    gallery_entries: Vec::new(),
+                    gallery_operations: Vec::new(),
+                    gallery_rx: None,
+                    gallery_loading_project: String::new(),
+                    gallery_pending_project: None,
+                    gallery_error: None,
+                    gallery_search: String::new(),
+                    gallery_type_filter: "Tout".to_owned(),
+                    gallery_source_filter: "Tout".to_owned(),
+                    gallery_details_entry: None,
+                    gallery_textures: BTreeMap::new(),
                 },
                 stickman: StickmanUiState {
                     selected_pose_index: 1,
@@ -1284,12 +1384,16 @@ impl TrackContentApp {
                     sites_workspace: crate::sites::Workspace::default(),
                     webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
                     tools_web_workspace: crate::tools_web_workspace::Workspace::default(),
+                    editing_studio: crate::editing_studio::Workspace::default(),
+                    editing_studio_ui: EditingStudioUiState::default(),
+                    hyperframes_studio: crate::hyperframes_studio::Workspace::default(),
                     pending_screen_after_tools: None,
                     pending_tab_after_tools: None,
                     pending_close_tab_after_tools: None,
-                    terminal_workspace: crate::terminal::Workspace::default(),
-                    bottom_panel: crate::bottom_panel::Workspace::default(),
+                    panel: crate::work_panel::Workspace::default(),
                 },
+                #[cfg(feature = "gui-diagnostics")]
+                diagnostic_open_project_picker: false,
             },
         };
         match Database::open().and_then(|mut database| database.recover_interrupted()) {
@@ -1354,8 +1458,10 @@ impl TrackContentApp {
                 match database.setting_value(crate::layout::LAYOUT_SETTING_KEY) {
                     Ok(Some(value)) => {
                         match serde_json::from_value::<crate::layout::LayoutPreferences>(value) {
-                            Ok(preferences) if matches!(preferences.schema_version, 1 | 2) => {
+                            Ok(preferences) if matches!(preferences.schema_version, 1 | 2 | 3) => {
+                                let migration_required = preferences.schema_version != 3;
                                 app.shell.layout_preferences = preferences.normalized();
+                                app.shell.layout_preferences_dirty = migration_required;
                             }
                             Ok(_) => {
                                 app.shell.layout_feedback = Some(Err(
@@ -1381,11 +1487,8 @@ impl TrackContentApp {
             Err(_) => {}
         }
         app.workspaces
-            .terminal_workspace
-            .set_visible(app.shell.layout_preferences.terminal_visible);
-        app.workspaces
-            .terminal_workspace
-            .set_position(app.shell.layout_preferences.terminal_dock);
+            .panel
+            .set_visible(app.shell.layout_preferences.panel_visible);
         match crate::script_bridge::ScriptBridge::start() {
             Ok(bridge) => {
                 app.scripts.bridge = Some(bridge);
@@ -1410,14 +1513,87 @@ impl TrackContentApp {
         // worker under the diagnostic-only resource lease.
         app.project_catalog.next_registry_sync =
             Instant::now() + std::time::Duration::from_secs(60);
+        app.diagnostic_open_project_picker = surface == "editing-studio-project-picker";
+        if matches!(
+            surface,
+            "editing-studio"
+                | "editing-studio-compact"
+                | "editing-studio-terminal"
+                | "editing-studio-home-panel"
+                | "editing-studio-project-picker"
+        ) {
+            app.shell.project_id = "gui-fixture".to_owned();
+            app.project_catalog.registry_projects =
+                vec![crate::storage::ProjectRegistryProjection {
+                    folder_id: "gui-fixture-folder".to_owned(),
+                    project_id: "gui-fixture".to_owned(),
+                    title: "Diagnostic natif — fixture synthétique".to_owned(),
+                    draft_id: Some("GUI-FIXTURE-DRAFT".to_owned()),
+                    archived: false,
+                    link_status: "missing".to_owned(),
+                    observed_capcut_title: None,
+                    link_issue: None,
+                }];
+            if surface == "editing-studio-project-picker" {
+                app.project_catalog.registry_projects.extend([
+                    crate::storage::ProjectRegistryProjection {
+                        folder_id: "gui-fixture-folder-a".to_owned(),
+                        project_id: "gui-fixture-project-a".to_owned(),
+                        title: "Projet synthétique — option A".to_owned(),
+                        draft_id: None,
+                        archived: false,
+                        link_status: "missing".to_owned(),
+                        observed_capcut_title: None,
+                        link_issue: None,
+                    },
+                    crate::storage::ProjectRegistryProjection {
+                        folder_id: "gui-fixture-folder-b".to_owned(),
+                        project_id: "gui-fixture-project-b".to_owned(),
+                        title: "Projet synthétique — option B".to_owned(),
+                        draft_id: None,
+                        archived: false,
+                        link_status: "missing".to_owned(),
+                        observed_capcut_title: None,
+                        link_issue: None,
+                    },
+                ]);
+                app.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
+            }
+        }
         app.shell.screen = match surface {
-            "home" => Screen::Home,
-            "projects" => Screen::Projects,
+            "home"
+            | "primary-section-open"
+            | "work-panel-bottom"
+            | "work-panel-right"
+            | "work-panel-home-bottom"
+            | "work-panel-home-right"
+            | "work-panel-agents-right"
+            | "work-panel-agents-bottom"
+            | "work-panel-home-compact-right"
+            | "work-panel-tabs-bottom"
+            | "work-panel-tabs-right"
+            | "work-panel-tabs-compact-right"
+            | "context-popover"
+            | "context-notification" => Screen::Home,
+            "projects" | "project-media-gallery" => Screen::Projects,
             "history" => Screen::History,
             "production" | "production-brief" => Screen::Production,
             "import" => Screen::Import,
-            "sites" | "sites-favorites-manager" | "sites-favorites-error" => Screen::Sites,
-            "tools" | "tools-recovery" | "tools-terminal" => Screen::Tools,
+            "sites"
+            | "sites-media-search"
+            | "sites-browser-dock"
+            | "sites-flow-dock"
+            | "sites-flow"
+            | "sites-favorites-manager"
+            | "sites-favorites-error" => Screen::Sites,
+            "tools" | "tools-recovery" | "tools-terminal" | "tools-panel-bottom"
+            | "tools-panel-right" => Screen::Tools,
+            "hyperframes-studio" => Screen::HyperframesStudio,
+            "editing-studio"
+            | "editing-studio-compact"
+            | "editing-studio-terminal"
+            | "editing-studio-home-panel"
+            | "editing-studio-project-picker" => Screen::EditingStudio,
             "settings" => Screen::Settings,
             "motion-templates" => {
                 app.shell.selected_tool_id = "motion".to_owned();
@@ -1437,14 +1613,142 @@ impl TrackContentApp {
         if surface == "production-brief" {
             app.shell.production_stage = 1;
         }
-        if surface == "tools" || surface == "tools-recovery" || surface == "tools-terminal" {
+        if surface == "primary-section-open" {
+            app.shell.layout_preferences.navigation_visible = false;
+        }
+        if surface == "context-popover" {
+            app.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
+            app.shell.context_popover_pinned = true;
+        }
+        if matches!(
+            surface,
+            "work-panel-bottom"
+                | "work-panel-right"
+                | "work-panel-home-bottom"
+                | "work-panel-home-right"
+                | "work-panel-home-compact-right"
+                | "work-panel-tabs-bottom"
+                | "work-panel-tabs-right"
+                | "work-panel-tabs-compact-right"
+        ) {
+            let dock = if surface.ends_with("right") {
+                crate::layout::DockPosition::Right
+            } else {
+                crate::layout::DockPosition::Bottom
+            };
+            app.shell.layout_preferences.navigation_visible = false;
+            app.shell.layout_preferences.panel_visible = true;
+            app.shell.layout_preferences.panel_dock = dock;
+            app.shell.layout_preferences.panel_width = if surface.contains("compact") {
+                crate::layout::MIN_PANEL_WIDTH
+            } else {
+                500.0
+            };
+            app.shell.layout_preferences.panel_height = 300.0;
+            app.workspaces.panel.set_visible(true);
+            if surface.starts_with("work-panel-home-") {
+                app.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
+            } else if surface.starts_with("work-panel-tabs-") {
+                app.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
+                app.workspaces.panel.browser_open = true;
+                for tab in [
+                    crate::work_panel::Tab::Browser,
+                    crate::work_panel::Tab::Journal,
+                    crate::work_panel::Tab::Ports,
+                    crate::work_panel::Tab::Output,
+                    crate::work_panel::Tab::Terminal,
+                ] {
+                    app.workspaces.panel.activate(tab);
+                }
+                app.workspaces
+                    .panel
+                    .activate(crate::work_panel::Tab::Browser);
+            } else {
+                app.workspaces
+                    .panel
+                    .activate(crate::work_panel::Tab::Terminal);
+            }
+        }
+        if surface == "editing-studio-terminal" {
+            app.shell.layout_preferences.panel_visible = true;
+            app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Bottom;
+            app.shell.layout_preferences.panel_height = 240.0;
+            app.workspaces.panel.set_visible(true);
+            app.workspaces
+                .panel
+                .activate(crate::work_panel::Tab::Terminal);
+        }
+        if matches!(
+            surface,
+            "work-panel-agents-right" | "work-panel-agents-bottom"
+        ) {
+            app.shell.layout_preferences.navigation_visible = false;
+            app.shell.layout_preferences.panel_visible = true;
+            app.shell.layout_preferences.panel_dock = if surface.ends_with("right") {
+                crate::layout::DockPosition::Right
+            } else {
+                crate::layout::DockPosition::Bottom
+            };
+            app.shell.layout_preferences.panel_width = 500.0;
+            app.shell.layout_preferences.panel_height = 400.0;
+            app.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
+            app.workspaces
+                .panel
+                .activate(crate::work_panel::Tab::Agents);
+        }
+        if surface == "editing-studio-home-panel" {
+            app.shell.layout_preferences.panel_visible = true;
+            app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Bottom;
+            app.shell.layout_preferences.panel_height = 600.0;
+            app.workspaces.panel.set_visible(true);
+            app.workspaces.panel.activate(crate::work_panel::Tab::Home);
+        }
+        if surface == "context-notification" {
+            app.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
+            app.shell.context_notification_text = "Accueil agents · Projet de démonstration avec un intitulé volontairement long pour vérifier la troncature".to_owned();
+            app.shell.context_notification_started_at = Some(Instant::now());
+            app.shell.context_notification_until =
+                Some(Instant::now() + std::time::Duration::from_secs(15));
+        }
+        if surface == "project-media-gallery" {
+            let project_id = std::env::var("TRACK_CONTENT_GUI_DIAGNOSTIC_PROJECT_ID")
+                .map_err(|_| "La capture galerie exige TRACK_CONTENT_GUI_DIAGNOSTIC_PROJECT_ID.")?;
+            if project_id.trim().is_empty() || project_id.len() > 160 {
+                return Err("Identifiant projet de diagnostic invalide.".to_owned());
+            }
+            app.prepare_diagnostic_project_media_gallery(&project_id);
+        }
+        if matches!(
+            surface,
+            "tools"
+                | "tools-recovery"
+                | "tools-terminal"
+                | "tools-panel-bottom"
+                | "tools-panel-right"
+        ) {
             app.workspaces
                 .tools_web_workspace
                 .prepare_diagnostic_log(surface == "tools-recovery")?;
-            if surface == "tools-terminal" {
-                app.workspaces.bottom_panel.open_terminal();
+            app.shell.layout_preferences.panel_visible = true;
+            if surface == "tools-panel-right" {
+                app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Right;
             } else {
-                app.workspaces.bottom_panel.open_journal();
+                app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Bottom;
+            }
+            app.shell.layout_preferences.panel_width = 500.0;
+            app.shell.layout_preferences.panel_height = 300.0;
+            app.workspaces.panel.set_visible(true);
+            if matches!(
+                surface,
+                "tools-terminal" | "tools-panel-bottom" | "tools-panel-right"
+            ) {
+                app.workspaces
+                    .panel
+                    .activate(crate::work_panel::Tab::Terminal);
+            } else {
+                app.workspaces
+                    .panel
+                    .activate(crate::work_panel::Tab::Journal);
             }
         }
         if surface == "sites-favorites-error" {
@@ -1452,38 +1756,161 @@ impl TrackContentApp {
                 .sites_workspace
                 .prepare_diagnostic_favorites_unavailable();
         }
+        if surface == "sites-flow" {
+            #[cfg(windows)]
+            app.workspaces
+                .sites_workspace
+                .prepare_diagnostic_flow_toolbar();
+            #[cfg(not(windows))]
+            return Err("La barre Flow n’est disponible que dans la cible Windows.".to_owned());
+        }
         if surface == "sites-favorites-manager" {
             app.workspaces
                 .sites_workspace
                 .prepare_diagnostic_favorites_manager_open();
         }
+        if matches!(
+            surface,
+            "sites-media-search" | "sites-browser-dock" | "sites-flow-dock"
+        ) {
+            app.shell.layout_preferences.navigation_visible = false;
+            app.workspaces.sites_workspace.selected_provider = "pexels".to_owned();
+            if matches!(surface, "sites-browser-dock" | "sites-flow-dock") {
+                app.shell.layout_preferences.panel_visible = true;
+                app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Right;
+                app.shell.layout_preferences.panel_width = 500.0;
+                app.workspaces.panel.set_visible(true);
+                app.workspaces
+                    .panel
+                    .activate(crate::work_panel::Tab::Browser);
+                app.workspaces.panel.browser_open = true;
+            }
+            if surface == "sites-flow-dock" {
+                #[cfg(windows)]
+                app.workspaces
+                    .sites_workspace
+                    .prepare_diagnostic_flow_toolbar();
+                #[cfg(not(windows))]
+                return Err("La barre Flow n’est disponible que dans la cible Windows.".to_owned());
+            }
+        }
         Ok(app)
     }
 
+    #[cfg(feature = "gui-diagnostics")]
+    pub(crate) fn prepare_diagnostic_project_media_gallery(&mut self, project_id: &str) {
+        self.project_catalog.gallery_source_filter = "Flow".to_owned();
+        self.open_project_media_gallery(project_id, None);
+    }
+
+    #[cfg(feature = "gui-diagnostics")]
+    pub(crate) fn diagnostic_project_media_gallery_ready(&self) -> bool {
+        self.project_catalog.gallery_rx.is_none()
+            && self.project_catalog.gallery_error.is_none()
+            && !self.project_catalog.gallery_entries.is_empty()
+    }
+
+    #[cfg(feature = "gui-diagnostics")]
+    pub(crate) fn diagnostic_editing_studio_ready(&self) -> bool {
+        let workspace = &self.workspaces.editing_studio;
+        workspace.frame_index.is_some()
+            || workspace.refresh_error.is_some()
+            || workspace.player_error.is_some()
+            || (!workspace.project_id.is_empty() && workspace.renders.is_empty())
+    }
+
     #[cfg(all(windows, feature = "gui-diagnostics"))]
-    pub fn prepare_browser_dock_diagnostic(&mut self, url: &str) {
-        self.shell.layout_preferences.context_width = 800.0;
-        self.shell.layout_preferences.terminal_visible = false;
-        self.shell.layout_preferences.context_visible = false;
-        self.shell.layout_preferences.right_panel_visible = true;
-        self.shell.right_panel_tab = RightPanelTab::Browser;
-        self.shell.right_panel_browser_open = true;
+    pub fn prepare_browser_dock_diagnostic(
+        &mut self,
+        url: &str,
+        dock: crate::layout::DockPosition,
+    ) {
+        self.shell.layout_preferences.panel_width = 800.0;
+        self.shell.layout_preferences.panel_height = 600.0;
+        self.shell.layout_preferences.panel_dock = dock;
+        self.workspaces.panel.terminal.set_visible(false);
+        self.shell.layout_preferences.legacy_context_visible = false;
+        self.shell.layout_preferences.panel_visible = true;
+        self.workspaces
+            .panel
+            .activate(crate::work_panel::Tab::Browser);
+        self.workspaces.panel.browser_open = true;
         self.workspaces
             .sites_workspace
             .prepare_diagnostic_browser(url);
     }
 
     #[cfg(all(windows, feature = "gui-diagnostics"))]
-    pub fn browser_dock_diagnostic_state(&self, ctx: &egui::Context) -> Result<Value, String> {
+    pub fn prepare_work_panel_resize_diagnostic(
+        &mut self,
+        tab: crate::work_panel::Tab,
+        dock: crate::layout::DockPosition,
+    ) {
+        self.shell.screen = Screen::Home;
+        self.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
+        self.shell.layout_preferences.navigation_visible = false;
+        self.shell.layout_preferences.panel_visible = true;
+        self.shell.layout_preferences.panel_dock = dock;
+        self.shell.layout_preferences.panel_width = 800.0;
+        self.shell.layout_preferences.panel_height = 600.0;
+        self.workspaces.panel.set_visible(true);
+        self.workspaces.panel.select(tab);
+        self.workspaces.panel.browser_open = tab == crate::work_panel::Tab::Browser;
+        if tab == crate::work_panel::Tab::ArtifactPreview {
+            self.artifacts.video_preview_name = Some("Diagnostic de redimensionnement".into());
+            self.artifacts.video_preview_error =
+                Some("État synthétique : aucune vidéo réelle n’est chargée.".into());
+        }
+        if tab == crate::work_panel::Tab::MediaViewer {
+            self.media_viewer.open = true;
+        }
+    }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn work_panel_resize_diagnostic_state(&self, ctx: &egui::Context) -> Result<Value, String> {
         let rect =
-            egui::containers::panel::PanelState::load(ctx, egui::Id::new("workbench-right-panel"))
+            egui::containers::panel::PanelState::load(ctx, egui::Id::new("workbench-shared-panel"))
                 .map(|state| state.rect);
+        let terminal_layout = self.workspaces.panel.terminal.diagnostic_layout_json()?;
         Ok(serde_json::json!({
             "panel":rect.map(|rect| serde_json::json!({"x":rect.min.x,"y":rect.min.y,"width":rect.width(),"height":rect.height()})),
-            "saved_width":self.shell.layout_preferences.context_width,
-            "browser":self.workspaces.sites_workspace.diagnostic_browser_placement()?,
-            "pointer":ctx.input(|input| serde_json::json!({"down":input.pointer.primary_down(),"pos":input.pointer.interact_pos().map(|pos|[pos.x,pos.y])})),
-            "resize":ctx.read_response(egui::Id::new("workbench-right-panel").with("__resize")).map(|response|serde_json::json!({"hovered":response.hovered(),"dragged":response.dragged(),"rect":[response.rect.min.x,response.rect.min.y,response.rect.max.x,response.rect.max.y]})),
+            "saved_width":self.shell.layout_preferences.panel_width,
+            "saved_height":self.shell.layout_preferences.panel_height,
+            "content_min_size":self.workspaces.panel.diagnostic_content_min_size,
+            "content_max_size":self.workspaces.panel.diagnostic_content_max_size,
+            "terminal_layout":terminal_layout,
+            "resize":ctx.read_response(egui::Id::new("workbench-shared-panel").with("__resize")).map(|response|serde_json::json!({"hovered":response.hovered(),"dragged":response.dragged(),"rect":[response.rect.min.x,response.rect.min.y,response.rect.max.x,response.rect.max.y]})),
         }))
+    }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn browser_dock_diagnostic_state(&self, ctx: &egui::Context) -> Result<Value, String> {
+        let mut state = self.work_panel_resize_diagnostic_state(ctx)?;
+        let object = state
+            .as_object_mut()
+            .ok_or("État de redimensionnement invalide.")?;
+        object.insert(
+            "browser".into(),
+            self.workspaces
+                .sites_workspace
+                .diagnostic_browser_placement()?
+                .unwrap_or(Value::Null),
+        );
+        object.insert(
+            "flow_browser".into(),
+            self.workspaces
+                .sites_workspace
+                .diagnostic_flow_browser_state(),
+        );
+        object.insert(
+            "pointer".into(),
+            ctx.input(|input| {
+                serde_json::json!({
+                    "down": input.pointer.primary_down(),
+                    "pos": input.pointer.interact_pos().map(|pos| [pos.x, pos.y]),
+                })
+            }),
+        );
+        Ok(state)
     }
 }

@@ -1,3 +1,9 @@
+#[path = "app/agent_runtime_input.rs"]
+mod agent_runtime_input;
+#[path = "app/agent_runtime_state.rs"]
+mod agent_runtime_state;
+#[path = "app/agent_runtime_ui.rs"]
+mod agent_runtime_ui;
 #[path = "app/app_state.rs"]
 mod app_state;
 #[path = "app/artifact_preview_ui.rs"]
@@ -20,6 +26,10 @@ mod compilation_ui;
 mod dossier_ui;
 #[path = "app/dynamic_text_ui.rs"]
 mod dynamic_text_ui;
+#[path = "app/editing_studio_ui.rs"]
+mod editing_studio_ui;
+#[path = "app/editing_studio_editor_ui.rs"]
+mod editing_studio_editor_ui;
 #[path = "app/frame_animation_ui.rs"]
 mod frame_animation_ui;
 #[path = "app/history_screen_ui.rs"]
@@ -38,6 +48,8 @@ mod module_router;
 mod motion_ui;
 #[path = "app/production_ui.rs"]
 mod production_ui;
+#[path = "app/project_media_ui.rs"]
+mod project_media_ui;
 #[path = "app/project_state.rs"]
 mod project_state;
 #[path = "app/quiz_video_ui.rs"]
@@ -56,6 +68,8 @@ mod vectorize_ui;
 mod visual_variation_ui;
 #[path = "app/voice_ui.rs"]
 mod voice_ui;
+#[path = "app/work_panel_ui.rs"]
+mod work_panel_ui;
 #[path = "app/workspace_screens_ui.rs"]
 mod workspace_screens_ui;
 
@@ -66,6 +80,7 @@ use crate::artifact_jobs::{
 };
 use crate::catalog;
 use crate::domain::{RecipeManifest, RunPlan, RunSummary};
+use crate::work_panel::Tab as RightPanelTab;
 use crate::{
     planner,
     storage::{ArtifactRecord, Database, NativeProjectSummary, OperationRecord},
@@ -552,6 +567,8 @@ enum Screen {
     Home,
     Settings,
     Tools,
+    EditingStudio,
+    HyperframesStudio,
     Sites,
     Production,
     History,
@@ -600,16 +617,6 @@ enum ProjectRegistrySyncUiState {
     Running,
     Succeeded,
     Failed,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum RightPanelTab {
-    #[default]
-    Context,
-    Terminal,
-    Browser,
-    ArtifactPreview,
-    MediaViewer,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -706,6 +713,8 @@ pub struct TrackContentApp {
     media: app_state::MediaUiState,
     vectorize: app_state::VectorizeUiState,
     workspaces: app_state::WorkspaceUiState,
+    #[cfg(feature = "gui-diagnostics")]
+    diagnostic_open_project_picker: bool,
 }
 
 fn parse_run_timestamp_ms(value: &Value) -> Option<i64> {
@@ -2413,22 +2422,24 @@ mod tools_status_panel_tests {
     use super::TrackContentApp;
 
     #[test]
-    fn re_showing_tools_status_opens_a_closed_bottom_panel() {
+    fn re_showing_tools_status_opens_the_common_panel() {
         let mut app = TrackContentApp::new();
-        assert!(!app.workspaces.bottom_panel.is_open());
+        app.shell.layout_preferences = crate::layout::LayoutPreferences::default();
+        app.workspaces.panel = crate::work_panel::Workspace::default();
+        assert!(!app.shell.layout_preferences.panel_visible);
         assert!(app.workspaces.tools_web_workspace.header_visible());
 
         app.toggle_tools_status_panel();
         assert!(!app.workspaces.tools_web_workspace.header_visible());
-        assert!(!app.workspaces.bottom_panel.is_open());
+        assert!(!app.shell.layout_preferences.panel_visible);
 
         app.toggle_tools_status_panel();
         assert!(app.workspaces.tools_web_workspace.header_visible());
-        assert!(app.workspaces.bottom_panel.is_open());
+        assert!(app.shell.layout_preferences.panel_visible);
 
         app.toggle_tools_status_panel();
         assert!(!app.workspaces.tools_web_workspace.header_visible());
-        assert!(app.workspaces.bottom_panel.is_open());
+        assert!(app.shell.layout_preferences.panel_visible);
     }
 }
 
@@ -3276,7 +3287,12 @@ impl Drop for TrackContentApp {
 }
 
 impl eframe::App for TrackContentApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.inject_agent_input(ctx, raw);
+    }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.receive_agent_snapshot(ctx);
+        self.poll_agent_runtime(ctx);
         self.shell.ui_appearance.apply(ctx);
         crate::ui_theme::configure(ctx, self.shell.ui_density);
         let screen_at_update_start = self.shell.screen;
@@ -3296,22 +3312,23 @@ impl eframe::App for TrackContentApp {
                     } else {
                         self.open_or_focus_tab(WorkspaceTab::for_screen(destination));
                     }
-                    if let Some(tab) = self.shell.pending_right_panel_tab.take() {
-                        self.shell.right_panel_tab = tab;
+                    if let Some(tab) = self.workspaces.panel.pending_tab.take() {
+                        self.workspaces.panel.activate(tab);
                     }
                     tools_departure_authorized = true;
                 } else {
                     self.shell.screen = Screen::Tools;
-                    self.shell.pending_right_panel_tab = None;
+                    self.workspaces.panel.pending_tab = None;
                     self.workspaces.pending_tab_after_tools = None;
                     self.workspaces.pending_close_tab_after_tools = None;
                 }
             }
         }
         if self.shell.screen == Screen::Tools
-            && self.shell.right_panel_tab == RightPanelTab::Browser
+            && self.workspaces.panel.active_tab == RightPanelTab::Browser
+            && self.workspaces.panel.pending_tab != Some(RightPanelTab::Browser)
         {
-            self.shell.right_panel_tab = RightPanelTab::Context;
+            self.select_fallback_right_panel_tab();
         }
         if Self::is_native_mode_screen(self.shell.screen) {
             self.shell.last_native_screen = self.shell.screen;
@@ -3335,16 +3352,7 @@ impl eframe::App for TrackContentApp {
         if self.artifacts.video_preview_name.is_some()
             && self.artifacts.video_preview_project_id != self.shell.project_id
         {
-            self.stop_stickman_player();
-            self.stickman.stickman_player.external_video_path = None;
-            self.stickman.stickman_player.external_duration_ms = None;
-            self.stickman.stickman_player.texture = None;
-            self.artifacts.video_preview_name = None;
-            if self.shell.right_panel_tab == RightPanelTab::ArtifactPreview {
-                self.shell.right_panel_tab = RightPanelTab::Context;
-            }
-            self.artifacts.video_preview_loading = false;
-            self.artifacts.video_preview_error = None;
+            self.close_artifact_video_preview(ctx);
         }
         if self.artifacts.image_project != self.shell.project_id {
             self.artifacts.image_preview = None;
@@ -3353,11 +3361,12 @@ impl eframe::App for TrackContentApp {
             self.artifacts.image_preview_tool_id.clear();
         }
         self.poll_artifact_jobs(ctx);
-        self.workspaces.terminal_workspace.poll(ctx);
-        self.workspaces.bottom_panel.poll(ctx);
+        self.workspaces.panel.terminal.poll(ctx);
+        self.workspaces.panel.utility_views.poll(ctx);
         self.poll_worker();
         self.poll_script_bridge();
         self.tick_project_registry_sync(ctx);
+        self.poll_project_media_gallery(ctx);
         self.poll_voice_comparison(ctx);
         self.poll_audacity_comparison(ctx);
         self.poll_comparison_probe();
@@ -3371,6 +3380,18 @@ impl eframe::App for TrackContentApp {
             self.shell.screen = Screen::Sites;
             self.workspaces.sites_workspace.selected_provider = provider;
         }
+        if let Some((project_id, operation_id)) =
+            self.workspaces.sites_workspace.take_project_media_request()
+        {
+            self.open_project_media_gallery(&project_id, operation_id);
+        }
+        if self
+            .workspaces
+            .sites_workspace
+            .take_project_selection_request()
+        {
+            self.shell.screen = Screen::Projects;
+        }
         self.tick_motion_preview(ctx);
         if let Some(project_id) = self.workspaces.sites_workspace.take_imported_project()
             && self.media.loaded_project_id == project_id
@@ -3382,6 +3403,12 @@ impl eframe::App for TrackContentApp {
             && self.stickman.stickman_player.playing
         {
             self.poll_stickman_player(ctx);
+            ctx.request_repaint_after(Duration::from_millis(25));
+        }
+        if self.media_viewer.player.external_video_path.is_some()
+            && self.media_viewer.player.playing
+        {
+            self.poll_media_viewer_player(ctx);
             ctx.request_repaint_after(Duration::from_millis(25));
         }
         if self.shell.selected_tool_id == "compilation" {
@@ -3406,10 +3433,10 @@ impl eframe::App for TrackContentApp {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
         self.sync_active_tab_from_screen();
-        if !self.workspaces.terminal_workspace.has_focus()
+        if !self.workspaces.panel.terminal.has_focus()
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::J))
         {
-            self.toggle_terminal_panel_visibility(ctx);
+            self.toggle_work_panel_visibility(ctx);
         }
         tools_departure_authorized |= self.menu_bar(ctx);
         let layout_save_error = self
@@ -3448,16 +3475,18 @@ impl eframe::App for TrackContentApp {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
         if self.shell.screen == Screen::Tools
-            || (self.shell.right_panel_focused
-                && (!self.shell.layout_preferences.right_panel_visible
+            || (self.workspaces.panel.expanded
+                && (!self.shell.layout_preferences.panel_visible
                     || !self.right_panel_has_content()))
         {
-            self.shell.right_panel_focused = false;
+            self.workspaces.panel.expanded = false;
         }
         let effective_layout = self.effective_layout(ctx);
-        let terminal_dock_at_frame_start = self.workspaces.terminal_workspace.position();
         tools_departure_authorized |= self.tab_bar(ctx);
-        if self.shell.screen != Screen::Tools {
+        if !matches!(
+            self.shell.screen,
+            Screen::Tools | Screen::EditingStudio | Screen::HyperframesStudio
+        ) {
             self.navigation_rail(ctx);
             if self.shell.screen != Screen::Tools && effective_layout.navigation_visible {
                 if let Some(width) =
@@ -3546,54 +3575,23 @@ impl eframe::App for TrackContentApp {
         }
         let mut sites_browser_rect = None;
         let mut tools_browser_rect = None;
-        let right_panel_layout =
-            self.render_right_panel(ctx, effective_layout, &mut sites_browser_rect);
-        if let Some(panel) = right_panel_layout {
+        let mut studio_player_rect = None;
+        let mut hyperframes_browser_rect = None;
+        let mut studio_project_picker_open = false;
+        if let Some(panel) = self.render_work_panel(ctx, &mut sites_browser_rect) {
             if let Some(width) = panel.resized_width {
-                self.shell.layout_preferences.set_right_panel_width(
-                    width,
-                    effective_layout.terminal_visible
-                        && terminal_dock_at_frame_start == crate::layout::DockPosition::Right,
-                );
+                self.shell.layout_preferences.set_panel_width(width);
                 self.mark_layout_preferences_dirty();
             }
-        }
-        self.sync_terminal_layout_preferences();
-        if self.shell.right_panel_tab == RightPanelTab::Terminal
-            && (!self.workspaces.terminal_workspace.is_open()
-                || self.workspaces.terminal_workspace.position()
-                    != crate::layout::DockPosition::Right)
-        {
-            self.shell.right_panel_tab = RightPanelTab::Context;
-        }
-        if !self.shell.right_panel_focused {
-            if let Some(height) =
-                self.render_bottom_terminal(ctx, effective_layout, terminal_dock_at_frame_start)
-            {
-                if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary)) {
-                    self.shell.layout_preferences.terminal_height = height.clamp(170.0, 660.0);
-                    self.mark_layout_preferences_dirty();
-                }
+            if let Some(height) = panel.resized_height {
+                self.shell.layout_preferences.set_panel_height(height);
+                self.mark_layout_preferences_dirty();
             }
-            if let Some((height, max_height, open_history)) = self.render_bottom_utility_panel(ctx)
-            {
-                let expected_height = self
-                    .shell
-                    .layout_preferences
-                    .utility_panel_height
-                    .min(max_height);
-                if ctx.input(|input| input.pointer.button_down(egui::PointerButton::Primary))
-                    && (height - expected_height).abs() > 1.0
-                {
-                    self.shell.layout_preferences.utility_panel_height = height.clamp(135.0, 380.0);
-                    self.mark_layout_preferences_dirty();
-                }
-                if open_history {
-                    self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::History));
-                }
+            if panel.open_history {
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::History));
             }
         }
-        if !self.shell.right_panel_focused {
+        if !self.workspaces.panel.expanded {
             let workspace_frame = if self.shell.screen == Screen::Tools {
                 egui::Frame::new()
                     .fill(ctx.style().visuals.panel_fill)
@@ -3616,12 +3614,17 @@ impl eframe::App for TrackContentApp {
                             .tools_web_workspace
                             .ui(ui, &mut self.workspaces.webview_host);
                     }
+                    Screen::EditingStudio => {
+                        (studio_player_rect, studio_project_picker_open) =
+                            self.editing_studio_screen(ui, ctx);
+                    }
+                    Screen::HyperframesStudio => {
+                        hyperframes_browser_rect = self.workspaces.hyperframes_studio.ui(ui);
+                    }
                     Screen::Sites => {
-                        sites_browser_rect = self.workspaces.sites_workspace.ui(
-                            ui,
-                            &self.shell.project_id,
-                            &mut self.workspaces.webview_host,
-                        );
+                        self.workspaces
+                            .sites_workspace
+                            .ui(ui, &self.shell.project_id);
                     }
                     Screen::Projects => {
                         egui::ScrollArea::vertical()
@@ -3656,6 +3659,33 @@ impl eframe::App for TrackContentApp {
                     }
                 });
         }
+        if let Ok(desktop_root) = crate::desktop_data::root() {
+            let workspace = &mut self.workspaces.editing_studio;
+            let media = workspace.current_version().cloned();
+            let studio_visible =
+                self.shell.screen == Screen::EditingStudio && studio_player_rect.is_some();
+            workspace.player.sync(
+                frame,
+                studio_visible,
+                studio_project_picker_open,
+                studio_player_rect,
+                &desktop_root,
+                media.as_ref(),
+            );
+            if let Some(error) = workspace.player.error() {
+                workspace.player_error = Some(error.to_owned());
+            }
+            if self.shell.screen == Screen::EditingStudio {
+                ctx.request_repaint_after(Duration::from_millis(if workspace.is_playing {
+                    33
+                } else {
+                    500
+                }));
+            }
+        } else if self.shell.screen == Screen::EditingStudio {
+            self.workspaces.editing_studio.player_error =
+                Some("Le profil Desktop du Studio n’est pas accessible.".to_owned());
+        }
         if screen_at_update_start == Screen::Tools && self.shell.screen != Screen::Tools {
             if tools_departure_authorized {
                 // The pending destination was applied only after a positive Tools lifecycle receipt.
@@ -3677,11 +3707,18 @@ impl eframe::App for TrackContentApp {
         {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
-        let browser_in_right_panel = self.shell.screen != Screen::Sites
-            && self.shell.right_panel_browser_open
-            && self.shell.right_panel_tab == RightPanelTab::Browser
-            && self.shell.screen != Screen::Tools;
-        if self.shell.screen == Screen::Sites || browser_in_right_panel {
+        self.workspaces.hyperframes_studio.sync_browser(
+            ctx,
+            frame,
+            self.shell.screen == Screen::HyperframesStudio && !self.workspaces.panel.expanded,
+            hyperframes_browser_rect,
+            &mut self.workspaces.webview_host,
+        );
+        let browser_in_right_panel = self.workspaces.panel.browser_open
+            && self.workspaces.panel.is_tab_open(RightPanelTab::Browser)
+            && self.shell.screen != Screen::Tools
+            && self.shell.screen != Screen::HyperframesStudio;
+        if browser_in_right_panel {
             self.workspaces.tools_web_workspace.sync_browser(
                 frame,
                 false,
@@ -3741,7 +3778,6 @@ impl eframe::App for TrackContentApp {
         {
             self.close_voice_comparison();
         }
-        self.sync_terminal_layout_preferences();
         self.flush_layout_preferences(ctx);
         self.sync_active_tab_from_screen();
     }

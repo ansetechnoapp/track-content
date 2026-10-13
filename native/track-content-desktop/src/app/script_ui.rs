@@ -1937,7 +1937,7 @@ impl TrackContentApp {
                                 run.get("projectId").and_then(Value::as_str).unwrap_or_default(),
                                 run_id,
                             ) {
-                                if ui.button("Prévisualiser le MP4 dans le panneau droit").clicked() {
+                                if ui.button("Prévisualiser le MP4 dans le panneau commun").clicked() {
                                     self.start_artifact_job(&artifact, ArtifactAction::Video);
                                 }
                             } else {
