@@ -15,8 +15,10 @@ pub(super) struct ShellUiState {
     pub(super) production_stage: usize,
     pub(super) screen: Screen,
     pub(super) last_native_screen: Screen,
+    pub(super) browser_return_tab: Option<WorkspaceTab>,
     pub(super) ui_density: crate::ui_theme::Density,
     pub(super) ui_appearance: crate::ui_theme::Appearance,
+    pub(super) browser_restore_tabs: bool,
     pub(super) settings_feedback: Option<String>,
     pub(super) layout_feedback: Option<Result<String, String>>,
     pub(super) layout_preferences: crate::layout::LayoutPreferences,
@@ -102,6 +104,13 @@ pub(super) struct ProjectCatalogUiState {
     pub(super) registry_sync_state: ProjectRegistrySyncUiState,
     pub(super) registry_sync_status: String,
     pub(super) next_registry_sync: Instant,
+    pub(super) registry_generation: u64,
+    pub(super) registry_refresh_rx: Option<Receiver<(u64, Result<ProjectCatalogSnapshot, String>)>>,
+    pub(super) registry_refresh_requested: bool,
+    pub(super) registry_refresh_error: Option<String>,
+    pub(super) registry_refresh_retry_at: Option<Instant>,
+    pub(super) registry_sync_receipt: Option<Value>,
+    pub(super) registry_refresh_context: Option<egui::Context>,
     pub(super) d1_source_path: String,
     pub(super) d1_preview: Option<crate::migration::D1ImportPreview>,
     pub(super) d1_report: Option<crate::migration::D1ImportReport>,
@@ -121,6 +130,13 @@ pub(super) struct ProjectCatalogUiState {
     pub(super) gallery_source_filter: String,
     pub(super) gallery_details_entry: Option<String>,
     pub(super) gallery_textures: BTreeMap<String, egui::TextureHandle>,
+}
+
+pub(super) struct ProjectCatalogSnapshot {
+    pub projects: Vec<NativeProjectSummary>,
+    pub archived_projects: Vec<NativeProjectSummary>,
+    pub registry_projects: Vec<crate::storage::ProjectRegistryProjection>,
+    pub archived_registry_projects: Vec<crate::storage::ProjectRegistryProjection>,
 }
 
 pub(super) struct ProjectMediaGalleryData {
@@ -486,9 +502,38 @@ pub(super) enum EditingStudioLibraryTab {
     Renders,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum EditingStudioView {
+    #[default]
+    FrameReview,
+    VideoReview,
+    Timeline,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum DesignBoardColumns {
+    One,
+    #[default]
+    Six,
+    Twelve,
+}
+
+impl DesignBoardColumns {
+    pub(super) fn count(self) -> usize {
+        match self {
+            Self::One => 1,
+            Self::Six => 6,
+            Self::Twelve => 12,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct EditingStudioUiState {
     pub(super) library_tab: EditingStudioLibraryTab,
+    pub(super) view: EditingStudioView,
+    pub(super) design_board_open: bool,
+    pub(super) design_board_columns: DesignBoardColumns,
     pub(super) library_search: String,
     pub(super) library_drawer_open: bool,
 }
@@ -520,8 +565,10 @@ impl TrackContentApp {
                     production_stage: 0,
                     screen: Screen::Home,
                     last_native_screen: Screen::Home,
+                    browser_return_tab: None,
                     ui_density: crate::ui_theme::Density::Standard,
                     ui_appearance: crate::ui_theme::Appearance::Auto,
+                    browser_restore_tabs: true,
                     settings_feedback: None,
                     layout_feedback: None,
                     layout_preferences: crate::layout::LayoutPreferences::default(),
@@ -609,6 +656,13 @@ impl TrackContentApp {
                     registry_sync_state: ProjectRegistrySyncUiState::Pending,
                     registry_sync_status: "Synchronisation automatique en attente.".to_owned(),
                     next_registry_sync: Instant::now(),
+                    registry_generation: 0,
+                    registry_refresh_rx: None,
+                    registry_refresh_requested: false,
+                    registry_refresh_error: None,
+                    registry_refresh_retry_at: None,
+                    registry_sync_receipt: None,
+                    registry_refresh_context: None,
                     d1_source_path: String::new(),
                     d1_preview: None,
                     d1_report: None,
@@ -961,8 +1015,10 @@ impl TrackContentApp {
                     production_stage: 0,
                     screen: Screen::Home,
                     last_native_screen: Screen::Home,
+                    browser_return_tab: None,
                     ui_density: crate::ui_theme::Density::Standard,
                     ui_appearance: crate::ui_theme::Appearance::Auto,
+                    browser_restore_tabs: true,
                     settings_feedback: None,
                     layout_feedback: None,
                     layout_preferences: crate::layout::LayoutPreferences::default(),
@@ -1050,6 +1106,13 @@ impl TrackContentApp {
                     registry_sync_state: ProjectRegistrySyncUiState::Pending,
                     registry_sync_status: "Synchronisation automatique en attente.".to_owned(),
                     next_registry_sync: Instant::now(),
+                    registry_generation: 0,
+                    registry_refresh_rx: None,
+                    registry_refresh_requested: false,
+                    registry_refresh_error: None,
+                    registry_refresh_retry_at: None,
+                    registry_sync_receipt: None,
+                    registry_refresh_context: None,
                     d1_source_path: String::new(),
                     d1_preview: None,
                     d1_report: None,
@@ -1418,16 +1481,7 @@ impl TrackContentApp {
             Ok(database) => {
                 match database.setting_text("active_project_id") {
                     Ok(Some(project_id)) => {
-                        if let Some(project) = app
-                            .project_catalog
-                            .projects
-                            .iter()
-                            .find(|item| item.project_id == project_id)
-                        {
-                            app.shell.project_id = project.project_id.clone();
-                            app.shell.draft_id = project.draft_id.clone().unwrap_or_default();
-                            app.shell.project_title = project.title.clone();
-                        }
+                        app.shell.project_id = project_id;
                     }
                     Ok(None) => {}
                     Err(error) if app.shell.error.is_none() => app.shell.error = Some(error),
@@ -1452,6 +1506,20 @@ impl TrackContentApp {
                     Err(error) => {
                         app.shell.settings_feedback = Some(format!(
                             "Impossible de lire la préférence d’apparence : {error}"
+                        ));
+                    }
+                }
+                match database.setting_value("sites_browser_restore_tabs_v1") {
+                    Ok(Some(Value::Bool(enabled))) => app.shell.browser_restore_tabs = enabled,
+                    Ok(Some(_)) => {
+                        app.shell.settings_feedback = Some(
+                            "La préférence de restauration des onglets est illisible; la valeur activée est utilisée.".to_owned(),
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        app.shell.settings_feedback = Some(format!(
+                            "Impossible de lire la préférence de restauration des onglets : {error}"
                         ));
                     }
                 }
@@ -1485,6 +1553,13 @@ impl TrackContentApp {
             }
             Err(error) if app.shell.error.is_none() => app.shell.error = Some(error),
             Err(_) => {}
+        }
+        if let Err(error) = app
+            .workspaces
+            .sites_workspace
+            .set_restore_browser_tabs_enabled(app.shell.browser_restore_tabs)
+        {
+            app.shell.settings_feedback = Some(error);
         }
         app.workspaces
             .panel
@@ -1521,6 +1596,11 @@ impl TrackContentApp {
                 | "editing-studio-terminal"
                 | "editing-studio-home-panel"
                 | "editing-studio-project-picker"
+                | "editing-studio-design"
+                | "editing-studio-frame"
+                | "editing-studio-video"
+                | "editing-studio-timeline"
+                | "editing-studio-library"
         ) {
             app.shell.project_id = "gui-fixture".to_owned();
             app.project_catalog.registry_projects =
@@ -1560,6 +1640,49 @@ impl TrackContentApp {
                 app.shell.ui_appearance = crate::ui_theme::Appearance::Dark;
             }
         }
+        if matches!(
+            surface,
+            "editing-studio-design"
+                | "editing-studio-frame"
+                | "editing-studio-video"
+                | "editing-studio-timeline"
+                | "editing-studio-library"
+        ) {
+            let workspace = &mut app.workspaces.editing_studio;
+            workspace.project_id = "gui-fixture".to_owned();
+            let editor_ui = &mut app.workspaces.editing_studio_ui;
+            match surface {
+                "editing-studio-frame" => {
+                    editor_ui.view = EditingStudioView::FrameReview;
+                    editor_ui.design_board_open = false;
+                    workspace.design.center_mode = true;
+                }
+                "editing-studio-video" => {
+                    editor_ui.view = EditingStudioView::VideoReview;
+                    editor_ui.design_board_open = false;
+                }
+                "editing-studio-timeline" => {
+                    editor_ui.view = EditingStudioView::Timeline;
+                    editor_ui.design_board_open = false;
+                }
+                "editing-studio-library" => {
+                    editor_ui.view = EditingStudioView::FrameReview;
+                    editor_ui.design_board_open = false;
+                    editor_ui.library_drawer_open = true;
+                }
+                "editing-studio-design" => {
+                    editor_ui.view = EditingStudioView::FrameReview;
+                    editor_ui.design_board_open = true;
+                    workspace.design.board_mode = true;
+                    workspace.design.center_mode = true;
+                }
+                _ => {
+                    editor_ui.view = EditingStudioView::FrameReview;
+                    editor_ui.design_board_open = false;
+                    workspace.design.center_mode = true;
+                }
+            }
+        }
         app.shell.screen = match surface {
             "home"
             | "primary-section-open"
@@ -1582,10 +1705,10 @@ impl TrackContentApp {
             "sites"
             | "sites-media-search"
             | "sites-browser-dock"
+            | "sites-browser-tabs-wide-dock"
+            | "sites-bookmarks-dock"
             | "sites-flow-dock"
-            | "sites-flow"
-            | "sites-favorites-manager"
-            | "sites-favorites-error" => Screen::Sites,
+            | "sites-flow" => Screen::Sites,
             "tools" | "tools-recovery" | "tools-terminal" | "tools-panel-bottom"
             | "tools-panel-right" => Screen::Tools,
             "hyperframes-studio" => Screen::HyperframesStudio,
@@ -1593,7 +1716,13 @@ impl TrackContentApp {
             | "editing-studio-compact"
             | "editing-studio-terminal"
             | "editing-studio-home-panel"
-            | "editing-studio-project-picker" => Screen::EditingStudio,
+            | "editing-studio-project-picker"
+            | "editing-studio-design"
+            | "editing-studio-frame"
+            | "editing-studio-video"
+            | "editing-studio-timeline"
+            | "editing-studio-library"
+            | "editing-studio-empty" => Screen::EditingStudio,
             "settings" => Screen::Settings,
             "motion-templates" => {
                 app.shell.selected_tool_id = "motion".to_owned();
@@ -1751,11 +1880,6 @@ impl TrackContentApp {
                     .activate(crate::work_panel::Tab::Journal);
             }
         }
-        if surface == "sites-favorites-error" {
-            app.workspaces
-                .sites_workspace
-                .prepare_diagnostic_favorites_unavailable();
-        }
         if surface == "sites-flow" {
             #[cfg(windows)]
             app.workspaces
@@ -1764,21 +1888,31 @@ impl TrackContentApp {
             #[cfg(not(windows))]
             return Err("La barre Flow n’est disponible que dans la cible Windows.".to_owned());
         }
-        if surface == "sites-favorites-manager" {
-            app.workspaces
-                .sites_workspace
-                .prepare_diagnostic_favorites_manager_open();
-        }
         if matches!(
             surface,
-            "sites-media-search" | "sites-browser-dock" | "sites-flow-dock"
+            "sites-media-search"
+                | "sites-browser-dock"
+                | "sites-browser-tabs-wide-dock"
+                | "sites-bookmarks-dock"
+                | "sites-flow-dock"
         ) {
             app.shell.layout_preferences.navigation_visible = false;
             app.workspaces.sites_workspace.selected_provider = "pexels".to_owned();
-            if matches!(surface, "sites-browser-dock" | "sites-flow-dock") {
+            if matches!(
+                surface,
+                "sites-browser-dock"
+                    | "sites-bookmarks-dock"
+                    | "sites-flow-dock"
+                    | "sites-browser-tabs-wide-dock"
+            ) {
                 app.shell.layout_preferences.panel_visible = true;
                 app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Right;
-                app.shell.layout_preferences.panel_width = 500.0;
+                app.shell.layout_preferences.panel_width =
+                    if surface == "sites-browser-tabs-wide-dock" {
+                        720.0
+                    } else {
+                        500.0
+                    };
                 app.workspaces.panel.set_visible(true);
                 app.workspaces
                     .panel
@@ -1792,6 +1926,17 @@ impl TrackContentApp {
                     .prepare_diagnostic_flow_toolbar();
                 #[cfg(not(windows))]
                 return Err("La barre Flow n’est disponible que dans la cible Windows.".to_owned());
+            }
+            if matches!(
+                surface,
+                "sites-bookmarks-dock" | "sites-browser-tabs-wide-dock"
+            ) {
+                #[cfg(windows)]
+                app.workspaces
+                    .sites_workspace
+                    .prepare_diagnostic_browser("chrome://bookmarks/");
+                #[cfg(not(windows))]
+                return Err("Le gestionnaire CEF est disponible dans la cible Windows.".to_owned());
             }
         }
         Ok(app)
@@ -1838,6 +1983,24 @@ impl TrackContentApp {
         self.workspaces
             .sites_workspace
             .prepare_diagnostic_browser(url);
+    }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn diagnostic_close_browser_tab(&mut self) {
+        self.workspaces.panel.close_browser();
+    }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn diagnostic_reopen_browser_tab(&mut self) {
+        self.workspaces
+            .panel
+            .activate(crate::work_panel::Tab::Browser);
+        self.workspaces.panel.browser_open = true;
+    }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn diagnostic_set_panel_visible(&mut self, visible: bool, ctx: &egui::Context) {
+        self.set_work_panel_visible(visible, ctx);
     }
 
     #[cfg(all(windows, feature = "gui-diagnostics"))]
@@ -1901,6 +2064,22 @@ impl TrackContentApp {
             self.workspaces
                 .sites_workspace
                 .diagnostic_flow_browser_state(),
+        );
+        object.insert(
+            "panel_visible".into(),
+            Value::Bool(self.shell.layout_preferences.panel_visible),
+        );
+        object.insert(
+            "browser_tab_open".into(),
+            Value::Bool(
+                self.workspaces
+                    .panel
+                    .is_tab_open(crate::work_panel::Tab::Browser),
+            ),
+        );
+        object.insert(
+            "browser_open".into(),
+            Value::Bool(self.workspaces.panel.browser_open),
         );
         object.insert(
             "pointer".into(),

@@ -32,7 +32,7 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 
 ### Automatisation
 
-- Les agents peuvent piloter librement toutes les WebView2 intégrées à Track Content par CDP toujours actif. Utiliser `browser cdp` pour découvrir les endpoints actifs de Sites et Outils web; le contrôle des pages ne demande ni allowlist de domaines ni approbation CDP distincte. Rechercher les scripts et API existants pour les tâches répétitives.
+- Le navigateur autorisé, le dépôt des résultats dans le Studio ouvert et le partage agent–utilisateur suivent la règle unique de [07 — logiciel de bureau](./07-logiciel-de-bureau.md), section « Collaboration dans le Studio et navigateur autorisé ». Lire cette section avant tout pilotage de navigateur ou remise d’un résultat créatif.
 - Toujours rechercher une possibilité d’automatisation avant d’effectuer une tâche répétitive.
 - Utiliser des scripts, macros, outils de montage ou autres outils appropriés pour automatiser les processus.
 - Quand Desktop expose une session locale vérifiée, le gestionnaire CLI lit son `owner_key` et partage le journal du profil Desktop. Les runs et sorties doivent ainsi apparaître dans **Outils web → Vue d’ensemble → Opérations** pendant que la fenêtre reste ouverte; vérifier ce partage par l’API, pas seulement par l’identifiant du projet. Sans session vérifiée, garder le run isolé au terminal et ne pas reprendre un propriétaire Desktop depuis une variable d’environnement (notamment `TRACK_AGENT_SCRIPT_OWNER`).

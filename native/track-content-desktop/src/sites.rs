@@ -5,6 +5,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,27 +15,156 @@ use wry::WebViewBuilderExtWindows;
 
 #[path = "sites/agent_control.rs"]
 mod agent_control;
+#[path = "sites/bookmarks.rs"]
+mod bookmarks;
+#[cfg(windows)]
+#[path = "sites/browser_tab_rail.rs"]
+mod browser_tab_rail;
+#[cfg(windows)]
+#[path = "sites/browser_tabs.rs"]
+mod browser_tabs;
 #[cfg(test)]
 #[path = "sites/dock_ui_tests.rs"]
 mod dock_ui_tests;
-#[path = "sites/favorites.rs"]
-mod favorites;
-use favorites::{FavoritesManager, FavoritesOutcome, normalize_navigation_url};
+#[path = "sites/jobs_poll.rs"]
+mod jobs_poll;
+use bookmarks::normalize_navigation_url;
 #[cfg(windows)]
 #[path = "sites/flow_browser.rs"]
 mod flow_browser;
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024;
+const BROWSER_TABS_WIDE_WIDTH: f32 = 560.0;
+const BROWSER_TABS_COMPACT_RAIL_WIDTH: f32 = 44.0;
+const BROWSER_TABS_WIDE_LIST_WIDTH: f32 = 176.0;
+const BROWSER_TABS_MAX_LIST_WIDTH: f32 = 220.0;
+const BROWSER_TABS_MIN_VIEWPORT_WIDTH: f32 = 250.0;
+#[cfg(windows)]
+const BROWSER_FLOW_CONTEXT_INLINE_WIDTH: f32 = 1200.0;
+const BROWSER_HEADER_ACTIONS_WITH_FLOW_WIDTH: f32 = 490.0;
+const BROWSER_RETURN_BUTTON_WIDTH: f32 = 32.0;
+const BROWSER_RETURN_BUTTON_HEIGHT: f32 = 30.0;
+const BROWSER_RETURN_BUTTON_RIGHT_PADDING: f32 = 12.0;
+
+fn append_unique_browser_error(messages: &mut Vec<String>, message: &str) {
+    let message = message.trim();
+    if !message.is_empty() && !messages.iter().any(|existing| existing == message) {
+        messages.push(message.to_owned());
+    }
+}
+#[cfg(windows)]
+const BROWSER_HOME_URL: &str = flow_browser::BROWSER_HOME_URL;
+#[cfg(not(windows))]
+const BROWSER_HOME_URL: &str = "https://www.google.com/";
 const TOOL_ID: &str = "sites";
 const KEYRING_SERVICE: &str = "TrackContentDesktop";
 
+#[cfg(test)]
 fn flow_media_controls_inline(flow_mode: bool, available_width: f32) -> bool {
     flow_mode && available_width >= 520.0
 }
 
 fn navigation_controls_enabled(navigation_locked: bool) -> bool {
     !navigation_locked
+}
+
+#[cfg(any(not(windows), test))]
+fn browser_tabs_layout(rect: egui::Rect) -> (bool, egui::Rect, egui::Rect) {
+    browser_tabs_layout_for_width(rect, BROWSER_TABS_WIDE_LIST_WIDTH)
+}
+
+fn browser_tabs_layout_for_width(
+    rect: egui::Rect,
+    preferred_width: f32,
+) -> (bool, egui::Rect, egui::Rect) {
+    let wide = rect.width() >= BROWSER_TABS_WIDE_WIDTH;
+    let strip_width = if wide {
+        let max_width = (rect.width() - BROWSER_TABS_MIN_VIEWPORT_WIDTH)
+            .max(BROWSER_TABS_COMPACT_RAIL_WIDTH)
+            .min(BROWSER_TABS_MAX_LIST_WIDTH);
+        preferred_width.clamp(BROWSER_TABS_COMPACT_RAIL_WIDTH, max_width)
+    } else {
+        BROWSER_TABS_COMPACT_RAIL_WIDTH
+    }
+    .min(rect.width());
+    let tabs = egui::Rect::from_min_max(
+        rect.min,
+        egui::pos2((rect.left() + strip_width).min(rect.right()), rect.bottom()),
+    );
+    let viewport = egui::Rect::from_min_max(egui::pos2(tabs.right(), rect.top()), rect.max);
+    (wide, tabs, viewport)
+}
+
+#[cfg(windows)]
+fn browser_empty_state_ui(ui: &egui::Ui, rect: egui::Rect) {
+    let visuals = ui.visuals();
+    let painter = ui.painter_at(rect);
+    let center = rect.center();
+    let badge_center = egui::pos2(center.x, center.y - 62.0);
+    let badge = egui::Rect::from_center_size(badge_center, egui::vec2(68.0, 68.0));
+    painter.circle_stroke(
+        badge_center,
+        38.0,
+        egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color),
+    );
+    painter.rect_filled(badge, egui::CornerRadius::same(20), visuals.panel_fill);
+    painter.rect_stroke(
+        badge,
+        egui::CornerRadius::same(20),
+        visuals.widgets.noninteractive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    crate::shell_icons::paint(
+        &painter,
+        badge.shrink(23.0),
+        crate::shell_icons::Icon::Sites,
+        crate::ui_theme::accent(ui),
+    );
+    painter.text(
+        egui::pos2(center.x, center.y - 12.0),
+        egui::Align2::CENTER_CENTER,
+        "NAVIGATEUR",
+        egui::FontId::proportional(10.0),
+        crate::ui_theme::warning(ui),
+    );
+    painter.text(
+        egui::pos2(center.x, center.y + 12.0),
+        egui::Align2::CENTER_CENTER,
+        "Ouverture de la page d’accueil…",
+        egui::FontId::proportional(17.0),
+        visuals.text_color(),
+    );
+    painter.text(
+        egui::pos2(center.x, center.y + 40.0),
+        egui::Align2::CENTER_CENTER,
+        "Le navigateur intégré se prépare.",
+        egui::FontId::proportional(12.0),
+        visuals.weak_text_color(),
+    );
+    painter.text(
+        egui::pos2(center.x, center.y + 59.0),
+        egui::Align2::CENTER_CENTER,
+        "La page d’accueil apparaîtra ici.",
+        egui::FontId::proportional(12.0),
+        visuals.weak_text_color(),
+    );
+}
+
+fn reserve_browser_resize_grip(
+    mut viewport: egui::Rect,
+    dock: crate::layout::DockPosition,
+    inset: f32,
+) -> egui::Rect {
+    match dock {
+        crate::layout::DockPosition::Right => {
+            viewport.min.x = (viewport.min.x + inset).min(viewport.max.x);
+        }
+        crate::layout::DockPosition::Bottom => {
+            viewport.min.y = (viewport.min.y + inset).min(viewport.max.y);
+        }
+    }
+    viewport
 }
 
 fn combine_secondary_error(primary: &str, context: &str, secondary: &str) -> String {
@@ -47,6 +177,19 @@ fn cleanup_after_failure(primary: String, context: &str, cleanup: std::io::Resul
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => primary,
         Err(error) => combine_secondary_error(&primary, context, &error.to_string()),
     }
+}
+
+fn reset_jobs_for_project_change<T>(
+    jobs: &mut Vec<T>,
+    cached_project_id: &mut String,
+    requested_project_id: &str,
+) -> bool {
+    if cached_project_id == requested_project_id {
+        return false;
+    }
+    jobs.clear();
+    *cached_project_id = requested_project_id.to_owned();
+    true
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +303,69 @@ pub struct SiteJob {
     pub completed_at_ms: Option<i64>,
 }
 
+struct SitesPollData {
+    open_request: Result<Option<String>, String>,
+    claimed_job: Option<Result<Option<SiteJob>, String>>,
+    jobs: Option<Result<Vec<SiteJob>, String>>,
+}
+
+struct SitesJobRunResult {
+    failure: Option<String>,
+    failure_persist_result: Option<Result<SupervisorFailurePersist, String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SupervisorFailurePersist {
+    Recorded,
+    AlreadyRecorded,
+    AlreadyTransitioned(String),
+    Missing,
+}
+
+struct SitesPollResult {
+    project_id: String,
+    generation: u64,
+    data: Result<SitesPollData, String>,
+}
+
+fn sites_poll_matches_project(result: &SitesPollResult, project_id: &str, generation: u64) -> bool {
+    result.project_id == project_id && result.generation == generation
+}
+
+fn clear_recovered_flow_poll_error(last_error: &mut Option<String>, recovered: Option<String>) {
+    if let Some(recovered) = recovered
+        && last_error.as_deref() == Some(recovered.as_str())
+    {
+        *last_error = None;
+    }
+}
+
+fn sites_job_claim_allowed(
+    runner_active: bool,
+    failure_pending: bool,
+    failure_worker_active: bool,
+) -> bool {
+    !runner_active && !failure_pending && !failure_worker_active
+}
+
+fn poll_sites_database(
+    project_id: String,
+    generation: u64,
+    should_claim_job: bool,
+    should_refresh_jobs: bool,
+) -> SitesPollResult {
+    let data = Database::open().map(|mut database| SitesPollData {
+        open_request: take_open_request(&mut database),
+        claimed_job: should_claim_job.then(|| claim_next_job(&mut database)),
+        jobs: should_refresh_jobs.then(|| list_jobs(&database, &project_id)),
+    });
+    SitesPollResult {
+        project_id,
+        generation,
+        data,
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SearchParams {
@@ -219,7 +425,7 @@ pub fn catalog() -> Value {
     json!({
         "schema_version": 1,
         "module": {"id": "sites", "title": "Sites et médias", "historical_module_count": 18},
-        "browser": {"embedded": true, "engine": "CEF Chrome style", "window_mode":"cef_set_as_child", "embedding_live_verified":false, "embedding_diagnostic":"browser cdp: chrome_sites.embedding.verified", "profile": "Track Content Desktop separate persistent CEF profile", "browser_extension_required": false, "browser_extensions":"chrome_runtime_support_unverified", "user_navigation": {"schemes": ["http", "https"], "host_restriction": "none", "page_automation": "cdp_in_media_mode"}, "media": {"selection":"click_multiple_displayed_media", "project_import":true,"site_download_capture":true,"zip_media_import":true,"live_verified":false}, "cdp_access": crate::browser_cdp::catalog(), "google_flow": {"manual_sign_in_mode":"no_cdp", "media_mode":"cdp", "google_sign_in_verified": false}, "favorites": {"initial_sites": ["meta-ai", "google-flow", "google-vids", "pexels", "pixabay"], "editable": true, "persistent": true}},
+        "browser": {"embedded": true, "engine": "CEF Chrome style", "window_mode":"cef_set_as_child", "embedding_live_verified":false, "embedding_diagnostic":"browser cdp: chrome_sites.embedding.verified", "profile": "Track Content Desktop separate persistent CEF profile", "browser_extension_required": false, "browser_extensions":"chrome_runtime_support_unverified", "user_navigation": {"schemes": ["http", "https"], "host_restriction": "none", "page_automation": "cdp_in_media_mode"}, "media": {"selection":"click_multiple_displayed_media", "project_import":true,"site_download_capture":true,"zip_media_import":true,"live_verified":false}, "cdp_access": crate::browser_cdp::catalog(), "google_flow": {"manual_sign_in_mode":"no_cdp", "media_mode":"cdp", "google_sign_in_verified": false}, "bookmarks":{"owner":"cef","manager_url":"chrome://bookmarks/","synchronization":"read_persisted_profile_in_background","migration":"sites_favorites_v1_once"}},
         "providers": PROVIDERS.iter().map(|provider| {
             let actions = provider.capabilities.iter().map(|action| {
                 let ready = matches!((provider.id, *action),
@@ -749,13 +955,62 @@ fn list_jobs(database: &Database, project_id: &str) -> Result<Vec<SiteJob>, Stri
         .map_err(|error| format!("Une tâche Sites est illisible : {error}"))
 }
 
-fn fail_supervisor_job(job_id: &str, error: &str) -> Result<(), String> {
+fn fail_supervisor_job(job_id: &str, error: &str) -> Result<SupervisorFailurePersist, String> {
     let database = Database::open()?;
-    database.connection.execute(
+    let updated = database.connection.execute(
         "UPDATE site_jobs SET status='failed',status_message=?2,failure_code='scheduler_unavailable',completed_at_ms=?3,updated_at_ms=?3 WHERE job_id=?1 AND status IN ('running','pause_requested','cancel_requested')",
         params![job_id,error,now_ms()],
     ).map_err(|error| format!("Impossible d’inscrire l’échec du superviseur Sites : {error}"))?;
-    Ok(())
+    if updated > 0 {
+        return Ok(SupervisorFailurePersist::Recorded);
+    }
+    let current = database
+        .connection
+        .query_row(
+            "SELECT status,status_message,failure_code FROM site_jobs WHERE job_id=?1",
+            [job_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| {
+            format!("Impossible de vérifier l’échec du superviseur Sites : {error}")
+        })?;
+    classify_supervisor_failure_row(current, error)
+}
+
+fn classify_supervisor_failure_row(
+    current: Option<(String, Option<String>, Option<String>)>,
+    error: &str,
+) -> Result<SupervisorFailurePersist, String> {
+    match current {
+        Some((status, Some(message), Some(code)))
+            if supervisor_failure_is_recorded(&status, &message, &code, error) =>
+        {
+            Ok(SupervisorFailurePersist::AlreadyRecorded)
+        }
+        Some((status, _, _))
+            if matches!(
+                status.as_str(),
+                "running" | "pause_requested" | "cancel_requested"
+            ) =>
+        {
+            Err(format!(
+                "Aucune ligne Sites n’a été mise à jour alors que la tâche reste « {status} »; statut durable incertain."
+            ))
+        }
+        Some((status, _, _)) => Ok(SupervisorFailurePersist::AlreadyTransitioned(status)),
+        None => Ok(SupervisorFailurePersist::Missing),
+    }
+}
+
+fn supervisor_failure_is_recorded(status: &str, message: &str, code: &str, error: &str) -> bool {
+    status == "failed" && code == "scheduler_unavailable" && message == error
 }
 
 pub fn show_job(request_id: &str) -> Result<Value, String> {
@@ -1804,9 +2059,21 @@ pub fn run_job_under_shared_scheduler(job_id: &str) -> Result<(), String> {
 
 pub struct Workspace {
     pub selected_provider: String,
-    favorites: FavoritesManager,
+    bookmarks_sync: bookmarks::SyncController,
+    legacy_bookmarks_migration: bookmarks::LegacyMigrationController,
+    migration_import_pending: Option<String>,
+    migration_request_to_submit: Option<bookmarks::ImportRequest>,
+    migration_next_import_requested: bool,
+    migration_next_import_retry_at: std::time::Instant,
+    migration_pending_accept: VecDeque<(String, Option<String>, Option<String>)>,
+    migration_accept_in_flight: Option<u64>,
+    migration_accept_retry_at: std::time::Instant,
+    migration_pending_verify: Option<(i64, Value)>,
+    migration_last_verified_success_ms: Option<i64>,
+    migration_verify_retry_at: std::time::Instant,
     address: String,
     address_edited: bool,
+    address_focus_requested: bool,
     search_query: String,
     search_media_type: String,
     api_key_input: String,
@@ -1814,28 +2081,61 @@ pub struct Workspace {
     pending_navigation: Option<String>,
     jobs: Vec<SiteJob>,
     jobs_project_id: String,
-    worker: Option<(String, std::sync::mpsc::Receiver<Result<(), String>>)>,
+    jobs_generation: u64,
+    jobs_refresh_pending: bool,
+    worker: Option<(String, jobs_poll::Task<SitesJobRunResult>)>,
+    job_failure_pending: Option<(String, String)>,
+    job_failure_worker: Option<(String, jobs_poll::Task<SupervisorFailurePersist>)>,
+    job_failure_retry_at: std::time::Instant,
+    database_poll: Option<jobs_poll::Task<SitesPollResult>>,
     last_poll: std::time::Instant,
     last_job_refresh: std::time::Instant,
     last_database_error: Option<(String, String, std::time::Instant)>,
     last_notice: Option<String>,
     last_error: Option<String>,
+    dismissed_browser_errors: Vec<String>,
     database_error_message: Option<String>,
     #[cfg(windows)]
     browser: EmbeddedBrowser,
     #[cfg(windows)]
     flow_browser: flow_browser::FlowBrowser,
     #[cfg(windows)]
+    browser_tab_rail: browser_tab_rail::BrowserTabRail,
+    #[cfg(windows)]
     flow_mode: bool,
+    #[cfg(windows)]
+    browser_was_visible: bool,
+    #[cfg(windows)]
+    restore_snapshot_requested: bool,
+    #[cfg(windows)]
+    address_page_id: Option<i32>,
+    #[cfg(windows)]
+    pending_address_navigation: Option<(i32, String)>,
+    #[cfg(windows)]
+    pending_address_page_selection: Option<i32>,
+    #[cfg(windows)]
+    pending_address_new_page: bool,
 }
 
 impl Default for Workspace {
     fn default() -> Self {
         Self {
             selected_provider: "meta-ai".to_owned(),
-            favorites: FavoritesManager::default(),
+            bookmarks_sync: bookmarks::SyncController::default(),
+            legacy_bookmarks_migration: bookmarks::LegacyMigrationController::default(),
+            migration_import_pending: None,
+            migration_request_to_submit: None,
+            migration_next_import_requested: false,
+            migration_next_import_retry_at: std::time::Instant::now(),
+            migration_pending_accept: VecDeque::new(),
+            migration_accept_in_flight: None,
+            migration_accept_retry_at: std::time::Instant::now(),
+            migration_pending_verify: None,
+            migration_last_verified_success_ms: None,
+            migration_verify_retry_at: std::time::Instant::now(),
             address: String::new(),
             address_edited: false,
+            address_focus_requested: false,
             search_query: String::new(),
             search_media_type: "videos".to_owned(),
             api_key_input: String::new(),
@@ -1843,24 +2143,170 @@ impl Default for Workspace {
             pending_navigation: None,
             jobs: Vec::new(),
             jobs_project_id: String::new(),
+            jobs_generation: 0,
+            jobs_refresh_pending: true,
             worker: None,
+            job_failure_pending: None,
+            job_failure_worker: None,
+            job_failure_retry_at: std::time::Instant::now(),
+            database_poll: None,
             last_poll: std::time::Instant::now(),
             last_job_refresh: std::time::Instant::now(),
             last_database_error: None,
             last_notice: None,
             last_error: None,
+            dismissed_browser_errors: Vec::new(),
             database_error_message: None,
             #[cfg(windows)]
             browser: EmbeddedBrowser::default(),
             #[cfg(windows)]
             flow_browser: flow_browser::FlowBrowser::default(),
             #[cfg(windows)]
+            browser_tab_rail: browser_tab_rail::BrowserTabRail::default(),
+            #[cfg(windows)]
             flow_mode: false,
+            #[cfg(windows)]
+            browser_was_visible: false,
+            #[cfg(windows)]
+            restore_snapshot_requested: false,
+            #[cfg(windows)]
+            address_page_id: None,
+            #[cfg(windows)]
+            pending_address_navigation: None,
+            #[cfg(windows)]
+            pending_address_page_selection: None,
+            #[cfg(windows)]
+            pending_address_new_page: false,
         }
     }
 }
 
 impl Workspace {
+    fn browser_error_messages(&self) -> Vec<String> {
+        let mut messages = Vec::new();
+        if let Some(error) = self.last_error.as_deref() {
+            append_unique_browser_error(&mut messages, error);
+        }
+        let bookmarks = self.bookmarks_sync.snapshot();
+        if let Some(error) = bookmarks.last_error.as_deref() {
+            append_unique_browser_error(&mut messages, error);
+        } else if matches!(bookmarks.state, "stale" | "unavailable") {
+            append_unique_browser_error(
+                &mut messages,
+                "Les favoris du navigateur sont en retard ou indisponibles.",
+            );
+        }
+
+        let migration = self.legacy_bookmarks_migration.summary();
+        let migration_state = migration["state"].as_str().unwrap_or("not_started");
+        if matches!(migration_state, "running" | "verifying" | "needs_attention")
+            && let Some(error) = migration["error"].as_str()
+            && !error.trim().is_empty()
+        {
+            append_unique_browser_error(&mut messages, error);
+        } else if migration_state == "needs_attention" {
+            append_unique_browser_error(
+                &mut messages,
+                "Le transfert des anciens favoris demande une intervention.",
+            );
+        }
+        #[cfg(windows)]
+        {
+            for error in self.flow_browser.error_feedback_messages() {
+                append_unique_browser_error(&mut messages, &error);
+            }
+            if let Some(error) = self.browser.status_problem.as_deref() {
+                append_unique_browser_error(&mut messages, error);
+            }
+            if self.browser.automation_suspended {
+                append_unique_browser_error(
+                    &mut messages,
+                    "Navigation de page détectée; le contrôle automatisé est suspendu.",
+                );
+            }
+        }
+        messages
+    }
+
+    /// Shows Navigator problems in a dismissible footer that also reserves
+    /// space below the native CEF child window.
+    pub fn browser_error_panel_ui(&mut self, ctx: &egui::Context) {
+        let messages = self.browser_error_messages();
+        self.dismissed_browser_errors
+            .retain(|dismissed| messages.contains(dismissed));
+        let visible = messages
+            .into_iter()
+            .filter(|message| !self.dismissed_browser_errors.contains(message))
+            .collect::<Vec<_>>();
+        #[cfg(windows)]
+        let can_retry_browser = self.flow_browser.can_retry_open();
+        #[cfg(not(windows))]
+        let can_retry_browser = false;
+        let show_retry_browser = can_retry_browser && !visible.is_empty();
+        if visible.is_empty() && !show_retry_browser {
+            return;
+        }
+
+        let mut dismiss = false;
+        #[cfg(windows)]
+        let mut retry_browser = false;
+        egui::TopBottomPanel::bottom("navigator-error-feedback")
+            .frame(
+                egui::Frame::new()
+                    .fill(if ctx.style().visuals.dark_mode {
+                        egui::Color32::from_rgb(55, 35, 24)
+                    } else {
+                        egui::Color32::from_rgb(255, 247, 237)
+                    })
+                    .inner_margin(egui::Margin::symmetric(12, 5)),
+            )
+            .show(ctx, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    #[cfg(windows)]
+                    if show_retry_browser {
+                        retry_browser = ui
+                            .button("Réessayer")
+                            .on_hover_text("Relancer le navigateur intégré avec la page demandée.")
+                            .clicked();
+                        ui.add_space(6.0);
+                    }
+                    if !visible.is_empty() {
+                        dismiss = ui
+                            .button("Fermer")
+                            .on_hover_text(
+                                "Masquer ces messages jusqu’à la disparition du problème.",
+                            )
+                            .clicked();
+                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(80.0)
+                        .show(ui, |ui| {
+                            ui.vertical(|ui| {
+                                for message in &visible {
+                                    ui.colored_label(crate::ui_theme::warning(ui), message);
+                                }
+                            });
+                        });
+                });
+            });
+        if dismiss {
+            self.dismissed_browser_errors.extend(visible);
+        }
+        #[cfg(windows)]
+        if retry_browser {
+            let flow_errors = self.flow_browser.error_feedback_messages();
+            if self
+                .last_error
+                .as_ref()
+                .is_some_and(|error| flow_errors.iter().any(|flow_error| flow_error == error))
+            {
+                self.last_error = None;
+            }
+            self.dismissed_browser_errors.clear();
+            self.request_browser_open();
+        }
+    }
+
     fn navigation_controls_enabled(&self) -> bool {
         #[cfg(windows)]
         {
@@ -1873,20 +2319,114 @@ impl Workspace {
     }
 
     fn request_browser_open(&mut self) {
-        if self.address.trim().is_empty() {
-            self.address = self.favorites.selected_url().unwrap_or_default();
-        }
         #[cfg(windows)]
-        if !self.address_edited
-            && normalize_navigation_url(&self.address)
-                .ok()
-                .is_some_and(|url| url.host_str() == Some("accounts.google.com"))
-            && let Some(favorite) = self.favorites.selected_url()
-            && let Some(destination) = flow_browser::destination(&favorite)
         {
-            self.address = destination;
+            if !self.open_requested {
+                self.restore_snapshot_requested = false;
+            }
+        }
+        if self.address.trim().is_empty() {
+            self.address = BROWSER_HOME_URL.to_owned();
+            self.address_edited = false;
+            #[cfg(windows)]
+            {
+                if !self.flow_browser.restore_tabs_enabled() {
+                    self.open_home_browser_tab();
+                    return;
+                }
+                self.restore_snapshot_requested = true;
+            }
         }
         self.open_requested = true;
+    }
+
+    fn open_native_bookmark_manager(&mut self) {
+        #[cfg(windows)]
+        {
+            self.restore_snapshot_requested = false;
+        }
+        self.address = "chrome://bookmarks/".to_owned();
+        self.address_edited = false;
+        self.open_requested = true;
+        self.last_error = None;
+    }
+
+    fn open_home_browser_tab(&mut self) {
+        #[cfg(windows)]
+        {
+            self.restore_snapshot_requested = false;
+            self.flow_mode = true;
+            self.address = BROWSER_HOME_URL.to_owned();
+            self.address_edited = false;
+            self.address_focus_requested = true;
+            self.address_page_id = self.flow_browser.active_page_id();
+            self.pending_address_new_page = true;
+            self.pending_address_page_selection = None;
+            self.pending_address_navigation = None;
+            if let Err(error) = self.flow_browser.new_page() {
+                self.pending_address_new_page = false;
+                self.last_error = Some(error);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn sync_address_from_active_page(
+        &mut self,
+        pages: &[flow_browser::PageInfo],
+        active_page_id: Option<i32>,
+    ) {
+        let active_url = active_page_id.and_then(|page_id| {
+            pages
+                .iter()
+                .find(|page| page.id == page_id)
+                .map(|page| page.url.as_str())
+        });
+        if let Some((expected_page_id, old_url)) = self.pending_address_navigation.clone() {
+            if active_page_id != Some(expected_page_id) {
+                self.pending_address_navigation = None;
+            } else if active_url.is_none() || active_url == Some(old_url.as_str()) {
+                return;
+            } else {
+                self.pending_address_navigation = None;
+            }
+        }
+        if let Some(expected_page_id) = self.pending_address_page_selection {
+            if active_page_id != Some(expected_page_id) {
+                return;
+            }
+            self.pending_address_page_selection = None;
+        }
+        if self.pending_address_new_page {
+            if active_page_id.is_none() || active_page_id == self.address_page_id {
+                return;
+            }
+            self.pending_address_new_page = false;
+        }
+        if self.address_edited || self.address_focus_requested {
+            return;
+        }
+        let (Some(page_id), Some(url)) = (active_page_id, active_url) else {
+            return;
+        };
+        self.address_page_id = Some(page_id);
+        self.address = if url == "about:blank" {
+            String::new()
+        } else {
+            url.to_owned()
+        };
+    }
+
+    pub fn set_restore_browser_tabs_enabled(&mut self, enabled: bool) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            self.flow_browser.set_restore_tabs_enabled(enabled)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = enabled;
+            Ok(())
+        }
     }
 
     #[cfg(windows)]
@@ -1896,38 +2436,39 @@ impl Workspace {
         host: &mut EmbeddedWebViewHost,
         compact: bool,
     ) {
-        for (label, tooltip) in [("←", "Retour"), ("→", "Avancer"), ("↻", "Recharger")] {
-            let button = egui::Button::new(label);
-            let button = if compact { button.small() } else { button };
-            let response = ui.add_enabled(
+        let size = if compact {
+            egui::vec2(28.0, 28.0)
+        } else {
+            egui::vec2(32.0, 32.0)
+        };
+        for (icon, action, tooltip) in [
+            (crate::shell_icons::Icon::Back, "back", "Retour"),
+            (crate::shell_icons::Icon::Forward, "forward", "Avancer"),
+            (crate::shell_icons::Icon::Refresh, "reload", "Recharger"),
+        ] {
+            let response = crate::shell_icons::icon_button(
+                ui,
+                icon,
+                false,
                 !self.flow_mode || self.flow_browser.navigation_ready(),
-                button,
+                tooltip,
+                size,
+                None,
             );
-            let response = response.on_hover_text(if self.flow_mode { tooltip } else { tooltip });
             if response.clicked() {
-                let result = match label {
-                    "←" if self.flow_mode => self.flow_browser.navigation("back"),
-                    "→" if self.flow_mode => self.flow_browser.navigation("forward"),
-                    _ if self.flow_mode => self.flow_browser.navigation("reload"),
-                    "←" => self.browser.back(host),
-                    "→" => self.browser.forward(host),
-                    _ => self.browser.reload(host),
+                let result = match (action, self.flow_mode) {
+                    ("back", true) => self.flow_browser.navigation("back"),
+                    ("forward", true) => self.flow_browser.navigation("forward"),
+                    (_, true) => self.flow_browser.navigation("reload"),
+                    ("back", false) => self.browser.back(host),
+                    ("forward", false) => self.browser.forward(host),
+                    (_, false) => self.browser.reload(host),
                 };
                 if let Err(error) = result {
                     self.last_error = Some(error);
                 }
             }
         }
-    }
-
-    #[cfg(feature = "gui-diagnostics")]
-    pub fn prepare_diagnostic_favorites_manager_open(&mut self) {
-        self.favorites.prepare_diagnostic_manager_open();
-    }
-
-    #[cfg(feature = "gui-diagnostics")]
-    pub fn prepare_diagnostic_favorites_unavailable(&mut self) {
-        self.favorites.prepare_diagnostic_unavailable();
     }
 
     #[cfg(all(windows, feature = "gui-diagnostics"))]
@@ -1957,31 +2498,245 @@ impl Workspace {
         })
     }
 
-    fn ensure_favorites_loaded(&mut self) {
-        match self.favorites.ensure_loaded() {
-            Ok(()) => self.clear_database_error("favorites-load"),
-            Err(error) => self.report_database_error("favorites-load", error),
+    #[cfg(windows)]
+    fn poll_legacy_bookmark_migration(&mut self) {
+        if let Err(error) = self.legacy_bookmarks_migration.ensure_started() {
+            self.last_error = Some(format!(
+                "Impossible de préparer le transfert des favoris : {error}"
+            ));
+            return;
+        }
+        if self.legacy_bookmarks_migration.take_worker_restart_notice() {
+            self.migration_accept_in_flight = None;
+            self.migration_accept_retry_at = std::time::Instant::now();
+            self.migration_next_import_requested = false;
+            self.migration_next_import_retry_at = std::time::Instant::now();
+        }
+
+        let snapshot = self.bookmarks_sync.snapshot();
+        if let (Some(last_success_ms), Some(tree)) =
+            (snapshot.last_success_ms, snapshot.tree.as_ref())
+            && self.migration_last_verified_success_ms != Some(last_success_ms)
+            && self
+                .migration_pending_verify
+                .as_ref()
+                .is_none_or(|(pending_ms, _)| *pending_ms != last_success_ms)
+        {
+            self.migration_pending_verify = Some((last_success_ms, tree.clone()));
+            self.migration_verify_retry_at = std::time::Instant::now();
+        }
+
+        for result in self.flow_browser.take_bookmark_import_results() {
+            if self.migration_import_pending.as_deref() == Some(result.request_id.as_str()) {
+                self.migration_import_pending = None;
+            }
+            self.migration_pending_accept.push_back((
+                result.request_id,
+                result.bookmark_id,
+                result.error,
+            ));
+        }
+
+        match self.legacy_bookmarks_migration.take_accept_ack() {
+            Ok(Some((command_id, result))) => {
+                if self.migration_accept_in_flight == Some(command_id) {
+                    self.migration_accept_in_flight = None;
+                    match result {
+                        Ok(()) => {
+                            self.migration_pending_accept.pop_front();
+                        }
+                        Err(error) => {
+                            self.last_error = Some(format!(
+                                "Le résultat du favori n’a pas été confirmé dans SQLite : {error}"
+                            ));
+                            self.migration_accept_retry_at =
+                                std::time::Instant::now() + Duration::from_secs(1);
+                        }
+                    }
+                } else {
+                    self.last_error = Some(
+                        "Confirmation de migration reçue pour une commande obsolète; le résultat sera repris.".to_owned(),
+                    );
+                    self.migration_accept_in_flight = None;
+                    self.migration_accept_retry_at = std::time::Instant::now();
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                if self.migration_accept_in_flight.take().is_some() {
+                    self.migration_accept_retry_at =
+                        std::time::Instant::now() + Duration::from_secs(1);
+                }
+                self.last_error = Some(error);
+            }
+        }
+
+        if self.migration_accept_in_flight.is_none()
+            && std::time::Instant::now() >= self.migration_accept_retry_at
+            && let Some((request_id, bookmark_id, error)) =
+                self.migration_pending_accept.front().cloned()
+        {
+            match self.legacy_bookmarks_migration.accept_result(
+                &request_id,
+                bookmark_id.as_deref(),
+                error.as_deref(),
+            ) {
+                Ok(command_id) => self.migration_accept_in_flight = Some(command_id),
+                Err(error) => {
+                    self.last_error = Some(error);
+                    self.migration_accept_retry_at =
+                        std::time::Instant::now() + Duration::from_secs(1);
+                }
+            }
+        }
+
+        let migration_summary = self.legacy_bookmarks_migration.summary();
+        let migration_state = migration_summary["state"].as_str().unwrap_or("not_started");
+        if migration_state == "complete"
+            && let Some((last_success_ms, _)) = self.migration_pending_verify.take()
+        {
+            self.migration_last_verified_success_ms = Some(last_success_ms);
+        } else if migration_state == "verifying"
+            && std::time::Instant::now() >= self.migration_verify_retry_at
+            && let Some((_, tree)) = self.migration_pending_verify.as_ref()
+        {
+            match self.legacy_bookmarks_migration.verify_persisted_tree(tree) {
+                Ok(()) => {
+                    self.migration_verify_retry_at =
+                        std::time::Instant::now() + Duration::from_secs(2);
+                }
+                Err(error) => {
+                    self.last_error = Some(error);
+                    self.migration_verify_retry_at =
+                        std::time::Instant::now() + Duration::from_secs(2);
+                }
+            }
+        }
+
+        let on_bookmarks_page = matches!(
+            self.flow_browser.current_page(),
+            Some("chrome://bookmarks/" | "chrome://bookmarks")
+        );
+        if !on_bookmarks_page {
+            return;
+        }
+
+        if migration_state == "running"
+            && std::time::Instant::now() >= self.migration_next_import_retry_at
+            && self.migration_request_to_submit.is_none()
+            && self.migration_import_pending.is_none()
+            && self.migration_pending_accept.is_empty()
+            && !self.migration_next_import_requested
+        {
+            match self.legacy_bookmarks_migration.request_next_import() {
+                Ok(()) => self.migration_next_import_requested = true,
+                Err(error) => {
+                    self.last_error = Some(error);
+                    self.migration_next_import_retry_at =
+                        std::time::Instant::now() + Duration::from_secs(1);
+                }
+            }
+        }
+
+        if self.migration_next_import_requested {
+            match self.legacy_bookmarks_migration.take_import_result() {
+                Ok(Some(Ok(request))) => {
+                    self.migration_next_import_requested = false;
+                    self.migration_request_to_submit = request;
+                }
+                Ok(Some(Err(error))) => {
+                    self.migration_next_import_requested = false;
+                    self.last_error = Some(error);
+                    self.migration_next_import_retry_at =
+                        std::time::Instant::now() + Duration::from_secs(2);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.migration_next_import_requested = false;
+                    self.last_error = Some(error);
+                    self.migration_next_import_retry_at =
+                        std::time::Instant::now() + Duration::from_secs(2);
+                }
+            }
+        }
+
+        let Some(request) = self.migration_request_to_submit.clone() else {
+            return;
+        };
+        match self.flow_browser.import_bookmark(&request) {
+            Ok(true) => {
+                self.migration_import_pending = Some(request.request_id.clone());
+                self.migration_request_to_submit = None;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                let request_id = request.request_id.clone();
+                self.migration_request_to_submit = None;
+                self.migration_pending_accept
+                    .push_back((request_id, None, Some(error.clone())));
+                self.last_error = Some(error);
+            }
         }
     }
 
-    fn apply_favorites_outcome(&mut self, outcome: FavoritesOutcome) {
-        if outcome.changed {
-            match self.favorites.persist() {
-                Ok(()) => {
-                    self.clear_database_error("favorites-save");
-                    self.last_notice = Some("Favoris enregistrés sur cet appareil.".to_owned());
+    fn browser_bookmark_status_ui(&mut self, ui: &mut egui::Ui, move_errors_to_footer: bool) {
+        let snapshot = self.bookmarks_sync.snapshot();
+        let label = match snapshot.state {
+            "synchronized" => "État persistant des favoris CEF lu",
+            "stale" => "Lecture CEF en retard · dernier état valide conservé",
+            "reading" => "Lecture des favoris CEF…",
+            _ => "Favoris CEF · profil en attente ou indisponible",
+        };
+        let needs_attention = matches!(snapshot.state, "stale" | "unavailable");
+        if needs_attention {
+            ui.horizontal_wrapped(|ui| {
+                if !needs_attention || !move_errors_to_footer {
+                    ui.small(label);
                 }
-                Err(error) => self.report_database_error("favorites-save", error),
+                if needs_attention && ui.small_button("Réessayer").clicked() {
+                    self.bookmarks_sync.retry();
+                }
+            });
+        }
+        if !move_errors_to_footer
+            && let Some(error) = snapshot.last_error.as_deref()
+            && needs_attention
+        {
+            ui.small(error);
+        }
+        #[cfg(windows)]
+        {
+            let migration = self.legacy_bookmarks_migration.summary();
+            match migration["state"].as_str().unwrap_or("not_started") {
+                "running" | "verifying" => {
+                    ui.small(format!(
+                        "Transfert initial · {} / {} favoris",
+                        migration["transferred"].as_u64().unwrap_or(0),
+                        migration["total"].as_u64().unwrap_or(0)
+                    ));
+                    if !move_errors_to_footer && let Some(error) = migration["error"].as_str() {
+                        ui.colored_label(crate::ui_theme::warning(ui), error);
+                    }
+                }
+                "needs_attention" => {
+                    if !move_errors_to_footer {
+                        let color = crate::ui_theme::warning(ui);
+                        ui.colored_label(
+                            color,
+                            migration["error"]
+                                .as_str()
+                                .unwrap_or("Transfert en attente d’intervention."),
+                        );
+                    }
+                    if ui.small_button("Reprendre le transfert").clicked() {
+                        match self.legacy_bookmarks_migration.retry() {
+                            Ok(()) => self.open_native_bookmark_manager(),
+                            Err(error) => self.last_error = Some(error),
+                        }
+                    }
+                }
+                _ => {}
             }
-        }
-        if let Some(message) = outcome.message {
-            self.last_notice = Some(message);
-        }
-        if let Some(url) = outcome.open_url {
-            self.address = url;
-            self.address_edited = false;
-            self.open_requested = true;
-            self.last_error = None;
         }
     }
 
@@ -2019,11 +2774,27 @@ impl Workspace {
         }
     }
 
+    fn queue_job_failure_persistence(&mut self, job_id: &str, failure: &str, reason: String) {
+        self.job_failure_pending = Some((job_id.to_owned(), failure.to_owned()));
+        self.job_failure_retry_at = std::time::Instant::now();
+        self.last_error = Some(format!(
+            "Tâche Sites {job_id} · statut durable incertain; nouvel essai de persistance prévu : {reason}"
+        ));
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context, project_id: &str) -> Option<String> {
         #[cfg(windows)]
-        if let Err(error) = self.flow_browser.poll(project_id) {
-            self.last_error = Some(error);
+        {
+            if let Err(error) = self.flow_browser.poll(ctx, project_id) {
+                self.last_error = Some(error);
+            }
+            clear_recovered_flow_poll_error(
+                &mut self.last_error,
+                self.flow_browser.take_recovered_project_poll_error(),
+            );
         }
+        #[cfg(windows)]
+        self.poll_legacy_bookmark_migration();
         #[cfg(windows)]
         if !self.address_edited
             && self.pending_navigation.is_none()
@@ -2032,102 +2803,256 @@ impl Workspace {
         {
             self.address = page.to_owned();
         }
-        if let Some((job_id, receiver)) = &self.worker {
-            match receiver.try_recv() {
-                Ok(Ok(())) => {
-                    self.last_notice = Some(format!("Tâche Sites {job_id} terminée."));
-                    let task_error_prefix = format!("Tâche Sites {job_id} ·");
-                    if self
-                        .last_error
-                        .as_deref()
-                        .is_some_and(|message| message.starts_with(&task_error_prefix))
-                    {
-                        self.last_error = None;
+        let project_changed =
+            reset_jobs_for_project_change(&mut self.jobs, &mut self.jobs_project_id, project_id);
+        if project_changed {
+            self.jobs_generation = self.jobs_generation.wrapping_add(1);
+            self.jobs_refresh_pending = true;
+        }
+
+        let mut opened_provider = None;
+        let completed_job = self
+            .worker
+            .as_mut()
+            .map(|(job_id, task)| (job_id.clone(), task.try_take()));
+        if let Some((job_id, result)) = completed_job {
+            match result {
+                Ok(Some(Ok(result))) => {
+                    if let Some(error) = result.failure {
+                        match result.failure_persist_result {
+                            Some(Ok(
+                                SupervisorFailurePersist::Recorded
+                                | SupervisorFailurePersist::AlreadyRecorded,
+                            )) => {
+                                self.last_error = Some(format!(
+                                    "Tâche Sites {job_id} · runner en échec; statut durable confirmé dans SQLite : {error}"
+                                ));
+                            }
+                            Some(Ok(SupervisorFailurePersist::AlreadyTransitioned(status))) => {
+                                self.last_error = Some(format!(
+                                    "Tâche Sites {job_id} · runner en échec ({error}); SQLite avait déjà fait passer la tâche à « {status} », statut conservé."
+                                ));
+                            }
+                            Some(Ok(SupervisorFailurePersist::Missing)) => {
+                                self.last_error = Some(format!(
+                                    "Tâche Sites {job_id} · runner en échec ({error}); aucune ligne SQLite n’existe pour enregistrer cet échec."
+                                ));
+                            }
+                            Some(Err(persist_error)) => {
+                                self.queue_job_failure_persistence(&job_id, &error, persist_error);
+                            }
+                            None => {
+                                self.queue_job_failure_persistence(
+                                    &job_id,
+                                    &error,
+                                    "le runner n’a retourné aucune confirmation SQLite".to_owned(),
+                                );
+                            }
+                        }
+                    } else {
+                        self.last_notice = Some(format!("Tâche Sites {job_id} terminée."));
+                        let task_error_prefix = format!("Tâche Sites {job_id} ·");
+                        if self
+                            .last_error
+                            .as_deref()
+                            .is_some_and(|message| message.starts_with(&task_error_prefix))
+                        {
+                            self.last_error = None;
+                        }
                     }
                     self.worker = None;
                 }
-                Ok(Err(error)) => {
-                    self.last_error = Some(match fail_supervisor_job(job_id, &error) {
-                        Ok(()) => format!("Tâche Sites {job_id} · {error}"),
-                        Err(persist_error) => format!(
-                            "Tâche Sites {job_id} · {error} · statut durable incertain : l’échec du job n’a pas pu être enregistré dans SQLite ({persist_error})."
+                Ok(Some(Err(error))) | Err(error) => {
+                    self.job_failure_pending = Some((job_id.clone(), error.clone()));
+                    self.job_failure_retry_at = std::time::Instant::now();
+                    self.last_error = Some(format!(
+                        "Tâche Sites {job_id} · arrêt du worker; statut durable incertain, nouvel essai de persistance prévu : {error}"
+                    ));
+                    self.worker = None;
+                }
+                Ok(None) => {}
+            }
+        }
+
+        let completed_job_failure = self
+            .job_failure_worker
+            .as_mut()
+            .map(|(job_id, task)| (job_id.clone(), task.try_take()));
+        if let Some((job_id, result)) = completed_job_failure {
+            match result {
+                Ok(Some(Ok(outcome))) => {
+                    self.job_failure_worker = None;
+                    self.job_failure_pending = None;
+                    self.last_error = Some(match outcome {
+                        SupervisorFailurePersist::Recorded
+                        | SupervisorFailurePersist::AlreadyRecorded => format!(
+                            "Tâche Sites {job_id} · runner indisponible; l’échec a été enregistré dans SQLite."
+                        ),
+                        SupervisorFailurePersist::AlreadyTransitioned(status) => format!(
+                            "Tâche Sites {job_id} · runner indisponible; SQLite avait déjà fait passer la tâche à « {status} », statut conservé."
+                        ),
+                        SupervisorFailurePersist::Missing => format!(
+                            "Tâche Sites {job_id} · runner indisponible; ligne SQLite absente, aucun échec n’a pu être enregistré."
                         ),
                     });
-                    self.worker = None;
                 }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.last_error =
-                        Some("Le worker Sites s’est arrêté sans reçu de fin.".to_owned());
-                    self.worker = None;
+                Ok(Some(Err(error))) | Err(error) => {
+                    self.job_failure_worker = None;
+                    self.job_failure_retry_at = std::time::Instant::now() + Duration::from_secs(2);
+                    self.last_error = Some(format!(
+                        "Tâche Sites {job_id} · statut durable incertain; nouvelle tentative prévue : {error}"
+                    ));
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Ok(None) => {}
             }
         }
-        let mut opened_provider = None;
-        if self.last_poll.elapsed() >= Duration::from_millis(800) {
-            self.last_poll = std::time::Instant::now();
-            match Database::open() {
-                Ok(mut database) => {
-                    self.clear_database_error("open");
-                    match take_open_request(&mut database) {
-                        Ok(Some(provider_id)) => {
-                            self.clear_database_error("open-request");
-                            self.selected_provider = provider_id.clone();
-                            self.address = provider(&provider_id)
-                                .map(|entry| entry.url.to_owned())
-                                .unwrap_or_default();
-                            self.address_edited = false;
-                            self.open_requested = true;
-                            opened_provider = Some(provider_id);
-                        }
-                        Ok(None) => self.clear_database_error("open-request"),
-                        Err(error) => self.report_database_error("open-request", error),
-                    }
-                    if self.worker.is_none() {
-                        match claim_next_job(&mut database) {
-                            Ok(Some(job)) => {
-                                self.clear_database_error("claim-job");
-                                let job_id = job.job_id.clone();
-                                let worker_job_id = job_id.clone();
-                                let (tx, rx) = std::sync::mpsc::channel();
-                                std::thread::spawn(move || {
-                                    let _ = tx.send(run_job_under_shared_scheduler(&worker_job_id));
-                                });
-                                self.worker = Some((job_id, rx));
+
+        let completed_poll = self.database_poll.as_mut().map(jobs_poll::Task::try_take);
+        if let Some(result) = completed_poll {
+            match result {
+                Ok(Some(Ok(result))) => {
+                    self.database_poll = None;
+                    let result_is_current =
+                        sites_poll_matches_project(&result, project_id, self.jobs_generation);
+                    match result.data {
+                        Err(error) => self.report_database_error("open", error),
+                        Ok(data) => {
+                            self.clear_database_error("open");
+                            match data.open_request {
+                                Ok(Some(provider_id)) => {
+                                    self.clear_database_error("open-request");
+                                    self.selected_provider = provider_id.clone();
+                                    self.address = provider(&provider_id)
+                                        .map(|entry| entry.url.to_owned())
+                                        .unwrap_or_default();
+                                    self.address_edited = false;
+                                    self.open_requested = true;
+                                    opened_provider = Some(provider_id);
+                                }
+                                Ok(None) => self.clear_database_error("open-request"),
+                                Err(error) => self.report_database_error("open-request", error),
                             }
-                            Ok(None) => self.clear_database_error("claim-job"),
-                            Err(error) => self.report_database_error("claim-job", error),
+                            match data.claimed_job {
+                                Some(Ok(Some(job))) => {
+                                    self.clear_database_error("claim-job");
+                                    let job_id = job.job_id.clone();
+                                    let worker_job_id = job_id.clone();
+                                    let task = jobs_poll::Task::spawn(
+                                        "sites-job-runner",
+                                        ctx.clone(),
+                                        move || {
+                                            let run_result = std::panic::catch_unwind(
+                                                std::panic::AssertUnwindSafe(|| {
+                                                    run_job_under_shared_scheduler(&worker_job_id)
+                                                }),
+                                            )
+                                            .unwrap_or_else(|_| {
+                                                Err("Le runner Sites s’est arrêté après une panique."
+                                                    .to_owned())
+                                            });
+                                            match run_result {
+                                                Ok(()) => Ok(SitesJobRunResult {
+                                                    failure: None,
+                                                    failure_persist_result: None,
+                                                }),
+                                                Err(error) => Ok(SitesJobRunResult {
+                                                    failure: Some(error.clone()),
+                                                    failure_persist_result: Some(
+                                                        fail_supervisor_job(&worker_job_id, &error),
+                                                    ),
+                                                }),
+                                            }
+                                        },
+                                    );
+                                    match task {
+                                        Ok(task) => self.worker = Some((job_id, task)),
+                                        Err(error) => {
+                                            self.job_failure_pending = Some((
+                                                job_id.clone(),
+                                                format!(
+                                                    "Le runner réclamé n’a pas démarré : {error}"
+                                                ),
+                                            ));
+                                            self.job_failure_retry_at = std::time::Instant::now();
+                                            self.last_error = Some(format!(
+                                                "Tâche Sites {job_id} · {error} · statut durable incertain; nouvel essai de persistance prévu."
+                                            ));
+                                        }
+                                    }
+                                }
+                                Some(Ok(None)) => self.clear_database_error("claim-job"),
+                                Some(Err(error)) => self.report_database_error("claim-job", error),
+                                None => {}
+                            }
+                            if let Some(jobs) = data.jobs
+                                && result_is_current
+                            {
+                                match jobs {
+                                    Ok(jobs) => {
+                                        self.jobs = jobs;
+                                        self.clear_database_error("list-jobs");
+                                    }
+                                    Err(error) => self.report_database_error("list-jobs", error),
+                                }
+                            }
                         }
                     }
                 }
-                Err(error) => self.report_database_error("open", error),
+                Ok(Some(Err(error))) | Err(error) => {
+                    self.database_poll = None;
+                    self.report_database_error("worker", error);
+                }
+                Ok(None) => {}
             }
         }
-        if self.jobs_project_id != project_id
-            || self.last_job_refresh.elapsed() >= Duration::from_millis(1200)
+
+        if self.job_failure_worker.is_none()
+            && std::time::Instant::now() >= self.job_failure_retry_at
+            && let Some((job_id, failure)) = self.job_failure_pending.clone()
         {
-            self.last_job_refresh = std::time::Instant::now();
-            self.jobs_project_id = project_id.to_owned();
-            if project_id.trim().is_empty() {
-                self.jobs = Vec::new();
-            } else {
-                let result = match Database::open() {
-                    Ok(database) => {
-                        self.clear_database_error("open");
-                        match list_jobs(&database, project_id) {
-                            Ok(jobs) => {
-                                self.clear_database_error("list-jobs");
-                                Ok(jobs)
-                            }
-                            Err(error) => Err(("list-jobs", error)),
-                        }
-                    }
-                    Err(error) => Err(("open", error)),
-                };
-                match result {
-                    Ok(jobs) => self.jobs = jobs,
-                    Err((category, error)) => self.report_database_error(category, error),
+            let worker_job_id = job_id.clone();
+            match jobs_poll::Task::spawn("sites-job-failure-persist", ctx.clone(), move || {
+                fail_supervisor_job(&worker_job_id, &failure)
+            }) {
+                Ok(task) => self.job_failure_worker = Some((job_id, task)),
+                Err(error) => {
+                    self.job_failure_retry_at = std::time::Instant::now() + Duration::from_secs(2);
+                    self.last_error = Some(format!(
+                        "Tâche Sites {job_id} · statut durable incertain; démarrage de la persistance échoué, nouvel essai prévu : {error}"
+                    ));
                 }
+            }
+        }
+
+        if self.database_poll.is_none() && self.last_poll.elapsed() >= Duration::from_millis(800) {
+            let now = std::time::Instant::now();
+            let should_refresh_jobs = self.jobs_refresh_pending
+                || self.last_job_refresh.elapsed() >= Duration::from_millis(1200);
+            let should_claim_job = sites_job_claim_allowed(
+                self.worker.is_some(),
+                self.job_failure_pending.is_some(),
+                self.job_failure_worker.is_some(),
+            );
+            let worker_project_id = project_id.to_owned();
+            let worker_generation = self.jobs_generation;
+            self.last_poll = now;
+            let task = jobs_poll::Task::spawn("sites-database-poll", ctx.clone(), move || {
+                Ok(poll_sites_database(
+                    worker_project_id,
+                    worker_generation,
+                    should_claim_job,
+                    should_refresh_jobs,
+                ))
+            });
+            match task {
+                Ok(task) => {
+                    self.database_poll = Some(task);
+                    if should_refresh_jobs {
+                        self.last_job_refresh = now;
+                        self.jobs_refresh_pending = false;
+                    }
+                }
+                Err(error) => self.report_database_error("worker", error),
             }
         }
         ctx.request_repaint_after(Duration::from_millis(350));
@@ -2172,72 +3097,264 @@ impl Workspace {
             });
     }
 
-    /// Renders Sites favorites and the owned Chromium component in the right dock.
+    fn browser_panel_header_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        inline_flow_context: bool,
+        flow_context_enabled: bool,
+        move_errors_to_footer: bool,
+        show_return_to_previous: bool,
+    ) -> bool {
+        let navigation_enabled = self.navigation_controls_enabled();
+        let mut return_to_previous = false;
+        let return_action_width = if show_return_to_previous {
+            BROWSER_RETURN_BUTTON_WIDTH
+                + ui.spacing().item_spacing.x
+                + BROWSER_RETURN_BUTTON_RIGHT_PADDING
+        } else {
+            0.0
+        };
+        let action_width = (if inline_flow_context {
+            BROWSER_HEADER_ACTIONS_WITH_FLOW_WIDTH
+        } else {
+            216.0
+        }) + return_action_width;
+        let inline_actions = ui.available_width() >= action_width + 224.0;
+        ui.horizontal(|ui| {
+            let (icon_rect, _) =
+                ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+            ui.painter().rect_filled(
+                icon_rect,
+                egui::CornerRadius::same(9),
+                crate::ui_theme::accent(ui),
+            );
+            crate::shell_icons::paint(
+                ui.painter(),
+                icon_rect.shrink(9.0),
+                crate::shell_icons::Icon::Sites,
+                crate::ui_theme::accent_text(ui),
+            );
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new("SOURCES · NAVIGATION")
+                        .size(9.0)
+                        .strong()
+                        .color(ui.visuals().weak_text_color()),
+                );
+                ui.heading("Navigateur intégré");
+            });
+            if inline_actions {
+                if inline_flow_context {
+                    ui.add_space(BROWSER_RETURN_BUTTON_RIGHT_PADDING);
+                    let context_width = (ui.available_width() - action_width - 24.0).max(0.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(context_width, 36.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |context| {
+                            #[cfg(windows)]
+                            context.add_enabled_ui(flow_context_enabled, |context| {
+                                self.flow_browser.browser_panel_project_context_ui(
+                                    context,
+                                    !move_errors_to_footer,
+                                )
+                            });
+                            #[cfg(not(windows))]
+                            let _ = (context, flow_context_enabled);
+                        },
+                    );
+                    ui.add_space(12.0);
+                } else {
+                    ui.add_space((ui.available_width() - action_width).max(0.0));
+                }
+                return_to_previous |= self.browser_header_actions_ui(
+                    ui,
+                    navigation_enabled,
+                    true,
+                    inline_flow_context,
+                    flow_context_enabled,
+                    show_return_to_previous,
+                );
+            }
+        });
+        if !inline_actions {
+            ui.horizontal(|ui| {
+                return_to_previous |= self.browser_header_actions_ui(
+                    ui,
+                    navigation_enabled,
+                    false,
+                    false,
+                    flow_context_enabled,
+                    show_return_to_previous,
+                )
+            });
+        }
+        return_to_previous
+    }
+
+    fn browser_header_actions_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        navigation_enabled: bool,
+        right_aligned: bool,
+        inline_flow_context: bool,
+        flow_context_enabled: bool,
+        show_return_to_previous: bool,
+    ) -> bool {
+        #[cfg(not(windows))]
+        let _ = (inline_flow_context, flow_context_enabled);
+        let right_aligned = right_aligned || show_return_to_previous;
+        let mut return_requested = false;
+        let mut actions = |ui: &mut egui::Ui| {
+            if right_aligned {
+                if show_return_to_previous {
+                    // In the right-to-left row, this spacer creates the 12px
+                    // outer inset before the return button.
+                    ui.add_space(12.0);
+                    if crate::shell_icons::icon_button(
+                        ui,
+                        crate::shell_icons::Icon::Browser,
+                        true,
+                        true,
+                        "Revenir à l’écran précédent",
+                        egui::vec2(BROWSER_RETURN_BUTTON_WIDTH, BROWSER_RETURN_BUTTON_HEIGHT),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        return_requested = true;
+                    }
+                }
+                self.browser_favorites_button(ui, navigation_enabled);
+                #[cfg(windows)]
+                if inline_flow_context {
+                    ui.add_space(8.0);
+                    ui.add_enabled_ui(flow_context_enabled, |ui| {
+                        self.flow_browser.media_toolbar_buttons_rtl_ui(ui)
+                    });
+                }
+            } else {
+                #[cfg(windows)]
+                if inline_flow_context {
+                    ui.add_enabled_ui(flow_context_enabled, |ui| {
+                        self.flow_browser.media_toolbar_buttons_ui(ui)
+                    });
+                    ui.add_space(8.0);
+                }
+                self.browser_favorites_button(ui, navigation_enabled);
+            }
+        };
+        if right_aligned {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
+        } else {
+            actions(ui);
+        }
+        return_requested
+    }
+
+    fn browser_favorites_button(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        let response = crate::shell_icons::text_icon_button(
+            ui,
+            crate::shell_icons::Icon::Bookmark,
+            "Favoris",
+            false,
+            enabled,
+            "Ouvrir les favoris gérés par le navigateur",
+            egui::vec2(112.0, 34.0),
+            ui.visuals().widgets.inactive.bg_fill,
+            ui.visuals().widgets.noninteractive.bg_stroke,
+            None,
+        );
+        if response.clicked() {
+            self.open_native_bookmark_manager();
+        }
+    }
+
+    /// Renders the browser header, responsive controls, page rail and CEF surface.
     pub fn compact_browser_ui(
         &mut self,
         ui: &mut egui::Ui,
         host: &mut EmbeddedWebViewHost,
         reserve_resize_grip: Option<crate::layout::DockPosition>,
     ) -> Option<egui::Rect> {
-        self.ensure_favorites_loaded();
-        let navigation_enabled = self.navigation_controls_enabled();
-        let mut favorites_outcome = FavoritesOutcome::default();
-        ui.add_enabled_ui(navigation_enabled, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                favorites_outcome = self.favorites.render_toolbar(ui, &self.address);
-                if ui.button("Ouvrir").clicked() {
-                    self.request_browser_open();
-                }
-                #[cfg(windows)]
-                self.browser_navigation_ui(ui, host, true);
-            });
-        });
-        self.apply_favorites_outcome(favorites_outcome);
-        let mut favorites_outcome = FavoritesOutcome::default();
-        ui.add_enabled_ui(navigation_enabled, |ui| {
-            favorites_outcome = self.favorites.render_manager(ui.ctx(), &self.address);
-        });
-        self.apply_favorites_outcome(favorites_outcome);
-        #[cfg(windows)]
-        let media_controls_inline =
-            flow_media_controls_inline(self.flow_mode, ui.available_width());
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                #[cfg(windows)]
-                if media_controls_inline {
-                    self.flow_browser.media_toolbar_buttons_rtl_ui(ui);
-                }
+        self.compact_browser_ui_impl(ui, host, reserve_resize_grip, false, false)
+            .0
+    }
 
-                // Allocate the actual buttons before the TextEdit. The address
-                // uses whatever width remains, keeping the dock stable while its
-                // resize handle is dragged.
-                let go = ui
-                    .add_enabled(navigation_enabled, egui::Button::new("Aller"))
-                    .clicked();
-                let response = ui.add_sized(
-                    egui::vec2(ui.available_width().max(0.0), ui.spacing().interact_size.y),
-                    egui::TextEdit::singleline(&mut self.address)
-                        .hint_text("Adresse de destination · https://exemple.com")
-                        .interactive(navigation_enabled),
-                );
-                self.address_edited |= response.changed();
-                if go
-                    || (response.lost_focus()
-                        && ui.input(|input| input.key_pressed(egui::Key::Enter)))
-                {
-                    self.pending_navigation = Some(self.address.clone());
-                }
+    pub fn navigator_browser_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &mut EmbeddedWebViewHost,
+        reserve_resize_grip: Option<crate::layout::DockPosition>,
+    ) -> (Option<egui::Rect>, bool) {
+        self.compact_browser_ui_impl(ui, host, reserve_resize_grip, true, true)
+    }
+
+    fn compact_browser_ui_impl(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &mut EmbeddedWebViewHost,
+        reserve_resize_grip: Option<crate::layout::DockPosition>,
+        move_errors_to_footer: bool,
+        show_return_to_previous: bool,
+    ) -> (Option<egui::Rect>, bool) {
+        #[cfg(windows)]
+        self.ensure_browser_home_on_entry();
+        let navigation_enabled = self.navigation_controls_enabled();
+        #[cfg(windows)]
+        let native_navigation = self.flow_mode && self.flow_browser.native_navigation_ready();
+        #[cfg(not(windows))]
+        let native_navigation = false;
+        #[cfg(windows)]
+        let inline_flow_context =
+            self.flow_mode && ui.available_width() >= BROWSER_FLOW_CONTEXT_INLINE_WIDTH;
+        #[cfg(not(windows))]
+        let inline_flow_context = false;
+        #[cfg(windows)]
+        let flow_context_enabled = !native_navigation || navigation_enabled;
+        #[cfg(not(windows))]
+        let flow_context_enabled = true;
+        let return_to_previous = self.browser_panel_header_ui(
+            ui,
+            inline_flow_context,
+            flow_context_enabled,
+            move_errors_to_footer,
+            show_return_to_previous,
+        );
+        #[cfg(windows)]
+        if !native_navigation {
+            ui.add_enabled_ui(navigation_enabled, |ui| {
+                ui.horizontal_wrapped(|ui| self.browser_navigation_ui(ui, host, true));
             });
-        });
-        ui.small("Navigation sur tous les domaines en HTTP ou HTTPS.");
+        }
+        if native_navigation {
+            #[cfg(windows)]
+            {
+                if self.address_focus_requested && !self.pending_address_new_page {
+                    if let Err(error) = self.flow_browser.focus_native_address() {
+                        self.last_error = Some(error);
+                    }
+                    self.address_focus_requested = false;
+                    self.address_edited = false;
+                }
+            }
+        }
+        self.browser_bookmark_status_ui(ui, move_errors_to_footer);
         #[cfg(windows)]
         if self.flow_mode {
-            if media_controls_inline {
-                self.flow_browser.controls_status_ui(ui);
-            } else {
-                self.flow_browser.controls_ui(ui);
+            if !inline_flow_context {
+                if native_navigation {
+                    ui.add_enabled_ui(navigation_enabled, |ui| {
+                        self.flow_browser
+                            .browser_panel_controls_ui(ui, !move_errors_to_footer)
+                    });
+                } else {
+                    self.flow_browser
+                        .browser_panel_controls_ui(ui, !move_errors_to_footer);
+                }
             }
-        } else {
+            self.flow_browser
+                .browser_panel_status_ui(ui, move_errors_to_footer);
+        } else if !move_errors_to_footer {
             ui.small(&self.browser.status);
             if self.browser.automation_suspended {
                 ui.colored_label(
@@ -2246,7 +3363,7 @@ impl Workspace {
                 );
             }
         }
-        if let Some(error) = self.last_error.as_deref() {
+        if !move_errors_to_footer && let Some(error) = self.last_error.as_deref() {
             ui.colored_label(crate::ui_theme::error(ui), error);
         }
         ui.add_space(6.0);
@@ -2254,58 +3371,111 @@ impl Workspace {
         let available = ui.available_size_before_wrap().max(egui::Vec2::ZERO);
         let response = ui.allocate_response(available, egui::Sense::hover());
         #[cfg(windows)]
-        if !host.has_view(Surface::Sites) || !self.browser.was_opened {
-            let painter = ui.painter_at(response.rect);
-            painter.rect_filled(response.rect, 5.0, ui.visuals().faint_bg_color);
+        let viewport_rect = {
+            let pages = self.flow_browser.pages().to_vec();
+            let active_page_id = self.flow_browser.active_page_id();
+            self.sync_address_from_active_page(&pages, active_page_id);
+            let tabs_locked = self.flow_browser.tab_actions_locked();
+            let (rail_viewport_rect, actions) =
+                self.browser_tab_rail
+                    .show(ui, response.rect, &pages, active_page_id, tabs_locked);
+            self.apply_browser_tab_actions(actions, &pages, active_page_id);
+            let painter = ui.painter_at(rail_viewport_rect);
+            painter.rect_filled(rail_viewport_rect, 0.0, ui.visuals().faint_bg_color);
             painter.rect_stroke(
-                response.rect,
-                5.0,
+                rail_viewport_rect,
+                0.0,
+                ui.visuals().widgets.noninteractive.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+            if !self.flow_browser.has_page_view() {
+                browser_empty_state_ui(ui, rail_viewport_rect);
+            }
+            rail_viewport_rect
+        };
+        #[cfg(not(windows))]
+        let viewport_rect = {
+            let (_, _, viewport_rect) = browser_tabs_layout(response.rect);
+            let painter = ui.painter_at(viewport_rect);
+            painter.rect_filled(viewport_rect, 0.0, ui.visuals().faint_bg_color);
+            painter.rect_stroke(
+                viewport_rect,
+                0.0,
                 ui.visuals().widgets.noninteractive.bg_stroke,
                 egui::StrokeKind::Inside,
             );
             painter.text(
-                response.rect.center(),
-                egui::Align2::CENTER_CENTER,
-                if self.flow_mode {
-                    self.flow_browser.status()
-                } else {
-                    "Choisis un favori ou saisis une adresse Web."
-                },
-                egui::FontId::proportional(14.0),
-                ui.visuals().text_color(),
-            );
-        }
-        #[cfg(not(windows))]
-        {
-            ui.painter().text(
-                response.rect.center(),
+                viewport_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "La vue WebView2 est disponible dans la cible Windows.",
                 egui::FontId::proportional(14.0),
                 ui.visuals().text_color(),
             );
-        }
+            viewport_rect
+        };
         #[cfg(windows)]
         {
             // The CEF child HWND receives native pointer input above egui.
             // Keep the SidePanel's drag target clear when this browser is docked.
-            let mut browser_rect = response.rect;
+            let mut browser_rect = viewport_rect;
             if let Some(dock) = reserve_resize_grip {
                 let inset = ui.style().interaction.resize_grab_radius_side + 2.0;
-                match dock {
-                    crate::layout::DockPosition::Right => {
-                        browser_rect.min.x = (browser_rect.min.x + inset).min(browser_rect.max.x);
-                    }
-                    crate::layout::DockPosition::Bottom => {
-                        browser_rect.min.y = (browser_rect.min.y + inset).min(browser_rect.max.y);
-                    }
-                }
+                browser_rect = reserve_browser_resize_grip(browser_rect, dock, inset);
             }
-            Some(browser_rect)
+            (Some(browser_rect), return_to_previous)
         }
         #[cfg(not(windows))]
         {
-            None
+            (None, return_to_previous)
+        }
+    }
+
+    #[cfg(windows)]
+    fn apply_browser_tab_actions(
+        &mut self,
+        actions: browser_tab_rail::Actions,
+        pages: &[flow_browser::PageInfo],
+        active_page_id: Option<i32>,
+    ) {
+        if actions.create_page {
+            self.flow_mode = true;
+            self.address.clear();
+            self.address_edited = false;
+            self.address_focus_requested = true;
+            self.address_page_id = active_page_id;
+            self.pending_address_new_page = true;
+            self.pending_address_page_selection = None;
+            self.pending_address_navigation = None;
+            if let Err(error) = self.flow_browser.new_page() {
+                self.pending_address_new_page = false;
+                self.last_error = Some(error);
+            }
+        }
+        if let Some(page_id) = actions.activate_page {
+            self.flow_mode = true;
+            if let Some(page) = pages.iter().find(|page| page.id == page_id) {
+                self.address = if page.url == "about:blank" {
+                    String::new()
+                } else {
+                    page.url.clone()
+                };
+                self.address_edited = false;
+            }
+            self.pending_address_page_selection = Some(page_id);
+            self.pending_address_new_page = false;
+            self.pending_address_navigation = None;
+            if let Err(error) = self.flow_browser.activate_page(page_id) {
+                self.pending_address_page_selection = None;
+                self.last_error = Some(error);
+            }
+        }
+        if let Some(page_id) = actions.close_page {
+            if active_page_id == Some(page_id) {
+                self.address_edited = false;
+            }
+            if let Err(error) = self.flow_browser.close_page(page_id) {
+                self.last_error = Some(error);
+            }
         }
     }
 
@@ -2331,7 +3501,7 @@ impl Workspace {
             self.selected_provider = selected_provider;
             self.api_key_input.clear();
         }
-        ui.small("La navigation Web et les favoris sont dans le panneau droit, onglet Navigateur.");
+        ui.small("La navigation et les favoris du navigateur sont dans le panneau droit, onglet Navigateur.");
         match self.selected_provider.as_str() {
             "pexels" | "pixabay" => {
                 let key_status = api_key_saved(&self.selected_provider)
@@ -2455,9 +3625,14 @@ impl Workspace {
                 ui.spinner();
             }
         });
+        let visible_jobs = if self.jobs_project_id == project_id {
+            self.jobs.clone()
+        } else {
+            Vec::new()
+        };
         egui::ScrollArea::vertical().id_salt("sites-recent-jobs").auto_shrink([false, false]).show(ui, |ui| {
-            if self.jobs.is_empty() { ui.small("Aucune tâche pour ce projet."); }
-            for job in self.jobs.clone() {
+            if visible_jobs.is_empty() { ui.small("Aucune tâche pour ce projet."); }
+            for job in visible_jobs {
                 crate::ui_theme::workspace_panel(ui, |ui| {
                     ui.label(format!("{} · {}", job.provider, job.action));
                     ui.label(format!("{} · {}", job.status, job.request_id));
@@ -2550,6 +3725,32 @@ impl Workspace {
     }
 
     #[cfg(windows)]
+    fn ensure_browser_home_on_entry(&mut self) {
+        if self.browser_was_visible {
+            return;
+        }
+        self.browser_was_visible = true;
+        if self.browser.was_opened
+            || !self.flow_browser.pages().is_empty()
+            || self.flow_browser.has_page_view()
+            || self.open_requested
+            || self.pending_navigation.is_some()
+        {
+            return;
+        }
+
+        self.flow_mode = true;
+        if self.address_edited && !self.address.trim().is_empty() {
+            self.restore_snapshot_requested = false;
+        } else {
+            self.address = BROWSER_HOME_URL.to_owned();
+            self.address_edited = false;
+            self.restore_snapshot_requested = true;
+        }
+        self.open_requested = true;
+    }
+
+    #[cfg(windows)]
     pub fn sync_browser(
         &mut self,
         ctx: &egui::Context,
@@ -2559,26 +3760,51 @@ impl Workspace {
         host: &mut EmbeddedWebViewHost,
     ) {
         if !visible {
+            self.browser_was_visible = false;
             self.browser.sync(false, None, host);
             if let Err(error) = self.flow_browser.sync(ctx, frame, false, None) {
                 self.last_error = Some(error);
             }
             return;
         }
+        self.ensure_browser_home_on_entry();
         let previous_error = self.last_error.clone();
+        let restore_snapshot = self.restore_snapshot_requested
+            && self.open_requested
+            && self.pending_navigation.is_none();
         let request = self
             .pending_navigation
             .as_deref()
             .or_else(|| self.open_requested.then_some(self.address.as_str()));
         if let Some(request) = request {
+            self.restore_snapshot_requested = false;
             if let Some(destination) = flow_browser::destination(request) {
+                let previous_page = self
+                    .flow_browser
+                    .has_page_view()
+                    .then(|| {
+                        self.flow_browser
+                            .active_page_id()
+                            .zip(self.flow_browser.current_page().map(str::to_owned))
+                    })
+                    .flatten();
                 self.pending_navigation = None;
                 self.open_requested = false;
                 self.flow_mode = true;
                 self.address = destination;
                 self.address_edited = false;
+                self.pending_address_page_selection = None;
+                self.pending_address_new_page = false;
                 host.suspend(Surface::Sites);
-                self.last_error = self.flow_browser.open(&self.address).err();
+                self.last_error = self
+                    .flow_browser
+                    .open(&self.address, restore_snapshot)
+                    .err();
+                self.pending_address_navigation = if self.last_error.is_none() {
+                    previous_page
+                } else {
+                    None
+                };
             } else {
                 if self.flow_mode
                     && let Err(error) = normalize_navigation_url(request)
@@ -2593,8 +3819,7 @@ impl Workspace {
             }
         }
         let popup_open = egui::Popup::is_any_open(ctx)
-            || ctx.memory(|memory| memory.top_modal_layer().is_some())
-            || self.favorites.manager_is_open();
+            || ctx.memory(|memory| memory.top_modal_layer().is_some());
         if let Err(error) = self
             .flow_browser
             .sync(ctx, frame, self.flow_mode && !popup_open, rect)
@@ -2679,12 +3904,38 @@ impl Workspace {
 }
 
 #[cfg(windows)]
+fn browser_page_title(page: &flow_browser::PageInfo) -> String {
+    if !page.title.trim().is_empty() {
+        return page.title.clone();
+    }
+    if page.url == "about:blank" {
+        return "Accueil".to_owned();
+    }
+    let Ok(url) = url::Url::parse(&page.url) else {
+        return page.url.clone();
+    };
+    if url.scheme() == "chrome" {
+        return match url.host_str().unwrap_or_default() {
+            "bookmarks" => "Favoris".to_owned(),
+            "newtab" => "Nouvel onglet".to_owned(),
+            host if !host.is_empty() => format!("Chrome · {host}"),
+            _ => "Page Chromium".to_owned(),
+        };
+    }
+    url.host_str()
+        .filter(|host| !host.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| page.url.clone())
+}
+
+#[cfg(windows)]
 pub struct EmbeddedBrowser {
     context: Option<wry::WebContext>,
     event_tx: std::sync::mpsc::Sender<BrowserEvent>,
     event_rx: std::sync::mpsc::Receiver<BrowserEvent>,
     pub current_url: String,
     pub status: String,
+    status_problem: Option<String>,
     pub automation_suspended: bool,
     last_programmatic_url: Option<String>,
     was_opened: bool,
@@ -2710,6 +3961,7 @@ impl Default for EmbeddedBrowser {
             event_rx,
             current_url: String::new(),
             status: "WebView2 n’est pas encore initialisé.".to_owned(),
+            status_problem: None,
             automation_suspended: false,
             last_programmatic_url: None,
             was_opened: false,
@@ -2719,6 +3971,17 @@ impl Default for EmbeddedBrowser {
 
 #[cfg(windows)]
 impl EmbeddedBrowser {
+    fn set_status(&mut self, status: impl Into<String>) {
+        self.status = status.into();
+        self.status_problem = None;
+    }
+
+    fn set_problem_status(&mut self, status: impl Into<String>) {
+        let status = status.into();
+        self.status = status.clone();
+        self.status_problem = Some(status);
+    }
+
     pub fn navigate(&mut self, url: &str, host: &EmbeddedWebViewHost) -> Result<(), String> {
         let parsed = normalize_navigation_url(url)?;
         let view = host
@@ -2727,10 +3990,10 @@ impl EmbeddedBrowser {
         view.load_url(parsed.as_str())
             .map_err(|error| format!("Navigation intégrée refusée par WebView2 : {error}"))?;
         self.last_programmatic_url = Some(parsed.to_string());
-        self.status = format!(
+        self.set_status(format!(
             "Navigation vers {} demandée.",
             parsed.host_str().unwrap_or("site")
-        );
+        ));
         Ok(())
     }
 
@@ -2844,9 +4107,9 @@ impl EmbeddedBrowser {
         self.current_url = initial_url.to_string();
         self.last_programmatic_url = Some(initial_url.to_string());
         self.was_opened = true;
-        self.status = format!(
+        self.set_status(format!(
             "Site ouvert dans le profil privé du logiciel (WebView2 {runtime_version}). CDP access toujours activé; endpoint disponible avec `browser cdp`.",
-        );
+        ));
         self.automation_suspended = false;
         Ok(())
     }
@@ -2862,9 +4125,9 @@ impl EmbeddedBrowser {
                 match view.url() {
                     Ok(url) => self.current_url = url,
                     Err(error) => {
-                        self.status = format!(
+                        self.set_problem_status(format!(
                             "Impossible de conserver l’adresse Sites avant le changement d’écran : {error}"
-                        )
+                        ))
                     }
                 }
                 host.suspend(Surface::Sites);
@@ -2875,28 +4138,29 @@ impl EmbeddedBrowser {
                 match view.set_bounds(crate::webview_host::browser_bounds(rect)) {
                     Ok(()) => true,
                     Err(error) => {
-                        self.status =
-                            format!("Impossible d’ajuster la taille de la WebView Sites : {error}");
+                        self.set_problem_status(format!(
+                            "Impossible d’ajuster la taille de la WebView Sites : {error}"
+                        ));
                         false
                     }
                 }
             } else {
-                self.status = "La géométrie de la vue Sites est indisponible; la WebView reste masquée jusqu’au prochain rendu.".to_owned();
+                self.set_problem_status("La géométrie de la vue Sites est indisponible; la WebView reste masquée jusqu’au prochain rendu.");
                 false
             };
             if let Err(error) = view.set_visible(geometry_ready) {
-                self.status = if geometry_ready {
+                let status = if geometry_ready {
                     format!("Impossible d’afficher la WebView Sites : {error}")
                 } else {
                     format!("Impossible de masquer la WebView Sites sans géométrie : {error}")
                 };
+                self.set_problem_status(status);
             }
             match view.url() {
                 Ok(url) => self.current_url = url,
-                Err(error) => {
-                    self.status =
-                        format!("Impossible de lire l’URL courante de la WebView Sites : {error}")
-                }
+                Err(error) => self.set_problem_status(format!(
+                    "Impossible de lire l’URL courante de la WebView Sites : {error}"
+                )),
             }
         }
         while let Ok(event) = self.event_rx.try_recv() {
@@ -2906,29 +4170,29 @@ impl EmbeddedBrowser {
                         self.last_programmatic_url = None;
                     } else {
                         self.automation_suspended = true;
-                        self.status = "Navigation détectée; CDP reste actif et garde le contrôle direct de cette page.".to_owned();
+                        self.set_problem_status("Navigation détectée; CDP reste actif et garde le contrôle direct de cette page.");
                     }
                     self.current_url = url;
                 }
                 BrowserEvent::NavigationBlocked(url) => {
-                    self.status = blocked_navigation_message(&url);
+                    self.set_problem_status(blocked_navigation_message(&url));
                 }
                 BrowserEvent::Popup(url) => {
                     self.automation_suspended = true;
-                    self.status = format!(
+                    self.set_problem_status(format!(
                         "La page a demandé une fenêtre séparée ({url}); cette version conserve une seule vue et a bloqué la fenêtre. Termine la connexion dans le Navigateur du panneau droit si possible."
-                    );
+                    ));
                 }
                 BrowserEvent::DownloadBlocked(url) => {
-                    self.status = format!(
+                    self.set_problem_status(format!(
                         "Téléchargement bloqué depuis {url} : seuls les fichiers image et vidéo usuels sont acceptés."
-                    );
+                    ));
                 }
                 BrowserEvent::DownloadStarted(url) => {
-                    self.status = format!("Téléchargement WebView2 démarré depuis {url}.");
+                    self.set_status(format!("Téléchargement WebView2 démarré depuis {url}."));
                 }
                 BrowserEvent::Download(url, path, success) => {
-                    self.status = format!(
+                    let status = format!(
                         "Téléchargement WebView2 {} : {}{}",
                         if success { "terminé" } else { "interrompu" },
                         url,
@@ -2941,6 +4205,11 @@ impl EmbeddedBrowser {
                         ))
                         .unwrap_or_default()
                     );
+                    if success {
+                        self.set_status(status);
+                    } else {
+                        self.set_problem_status(status);
+                    }
                 }
             }
         }
@@ -2996,12 +4265,16 @@ fn self_dummy_browser_event(
 #[cfg(test)]
 mod tests {
     use super::{
-        SiteJobFailureCode, SiteRequest, ValidatedAction, blocked_navigation_message,
-        claim_next_job, cleanup_after_failure, cleanup_partial_downloads, combine_secondary_error,
-        enqueue_validated, existing_request_response, get_job, hash_existing_download,
-        host_allowed, normalize_navigation_url, read_search_result, recover_interrupted,
-        row_to_site_job, runtime_status, safe_media_url, safe_url_label, site_project_exists,
-        transition_job_in_database, validate_action, write_stream_to_staging,
+        SiteJobFailureCode, SiteRequest, SitesPollResult, SupervisorFailurePersist,
+        ValidatedAction, blocked_navigation_message, claim_next_job,
+        classify_supervisor_failure_row, cleanup_after_failure, cleanup_partial_downloads,
+        clear_recovered_flow_poll_error, combine_secondary_error, enqueue_validated,
+        existing_request_response, get_job, hash_existing_download, host_allowed,
+        normalize_navigation_url, read_search_result, recover_interrupted,
+        reset_jobs_for_project_change, row_to_site_job, runtime_status, safe_media_url,
+        safe_url_label, site_project_exists, sites_job_claim_allowed, sites_poll_matches_project,
+        supervisor_failure_is_recorded, transition_job_in_database, validate_action,
+        write_stream_to_staging,
     };
     use crate::storage::Database;
     use serde_json::json;
@@ -3011,6 +4284,124 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     struct FailingReader;
+
+    #[test]
+    fn changing_sites_project_invalidates_other_jobs_and_same_project_refresh_keeps_cache() {
+        let mut jobs = vec!["project-a job"];
+        let mut cached_project_id = "project-a".to_owned();
+
+        assert!(reset_jobs_for_project_change(
+            &mut jobs,
+            &mut cached_project_id,
+            "project-b"
+        ));
+        assert!(jobs.is_empty());
+        assert_eq!(cached_project_id, "project-b");
+
+        jobs.push("project-b job");
+        assert!(!reset_jobs_for_project_change(
+            &mut jobs,
+            &mut cached_project_id,
+            "project-b"
+        ));
+        assert_eq!(jobs, ["project-b job"]);
+    }
+
+    #[test]
+    fn sites_poll_results_are_scoped_to_project_and_generation() {
+        let result = SitesPollResult {
+            project_id: "project-a".to_owned(),
+            generation: 4,
+            data: Err("fixture result".to_owned()),
+        };
+
+        assert!(sites_poll_matches_project(&result, "project-a", 4));
+        assert!(!sites_poll_matches_project(&result, "project-a", 5));
+        assert!(!sites_poll_matches_project(&result, "project-b", 4));
+    }
+
+    #[test]
+    fn recovered_flow_poll_error_clears_only_its_own_visible_message() {
+        let mut last_error = Some("Flow catalog unavailable".to_owned());
+        clear_recovered_flow_poll_error(
+            &mut last_error,
+            Some("Flow catalog unavailable".to_owned()),
+        );
+        assert_eq!(last_error, None);
+
+        let mut unrelated_error = Some("A different action failed".to_owned());
+        clear_recovered_flow_poll_error(
+            &mut unrelated_error,
+            Some("Flow catalog unavailable".to_owned()),
+        );
+        assert_eq!(
+            unrelated_error.as_deref(),
+            Some("A different action failed")
+        );
+    }
+
+    #[test]
+    fn sites_does_not_claim_another_job_until_failed_status_is_persisted() {
+        assert!(sites_job_claim_allowed(false, false, false));
+        assert!(!sites_job_claim_allowed(true, false, false));
+        assert!(!sites_job_claim_allowed(false, true, false));
+        assert!(!sites_job_claim_allowed(false, true, true));
+        assert!(!sites_job_claim_allowed(false, false, true));
+    }
+
+    #[test]
+    fn supervisor_failure_is_confirmed_only_for_the_same_durable_failure() {
+        assert!(supervisor_failure_is_recorded(
+            "failed",
+            "runner failed",
+            "scheduler_unavailable",
+            "runner failed"
+        ));
+        assert!(!supervisor_failure_is_recorded(
+            "completed",
+            "runner failed",
+            "scheduler_unavailable",
+            "runner failed"
+        ));
+        assert!(!supervisor_failure_is_recorded(
+            "failed",
+            "another failure",
+            "scheduler_unavailable",
+            "runner failed"
+        ));
+    }
+
+    #[test]
+    fn supervisor_zero_row_update_distinguishes_transition_missing_and_uncertain() {
+        assert_eq!(
+            classify_supervisor_failure_row(
+                Some((
+                    "failed".into(),
+                    Some("runner failed".into()),
+                    Some("scheduler_unavailable".into())
+                )),
+                "runner failed"
+            ),
+            Ok(SupervisorFailurePersist::AlreadyRecorded)
+        );
+        assert_eq!(
+            classify_supervisor_failure_row(
+                Some(("cancelled".into(), None, None)),
+                "runner failed"
+            ),
+            Ok(SupervisorFailurePersist::AlreadyTransitioned(
+                "cancelled".into()
+            ))
+        );
+        assert_eq!(
+            classify_supervisor_failure_row(None, "runner failed"),
+            Ok(SupervisorFailurePersist::Missing)
+        );
+        assert!(
+            classify_supervisor_failure_row(Some(("running".into(), None, None)), "runner failed")
+                .is_err()
+        );
+    }
 
     impl Read for FailingReader {
         fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {

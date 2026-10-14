@@ -14,7 +14,9 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::{
     UI::HiDpi::GetDpiForWindow,
-    UI::WindowsAndMessaging::{GetClientRect, GetParent, GetWindowRect, IsWindow, IsWindowVisible},
+    UI::WindowsAndMessaging::{
+        GetClassNameW, GetClientRect, GetParent, GetWindowRect, IsWindow, IsWindowVisible,
+    },
 };
 use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -35,11 +37,25 @@ pub(super) struct ChildPlacement {
 }
 
 /// Measures the actual child HWND in its parent client coordinates.
+pub(super) fn belongs_to(window: HWND, parent: HWND) -> bool {
+    // SAFETY: A read-only query tolerates a stale handle.
+    unsafe { GetParent(window) == parent }
+}
+
+pub(super) fn native_chrome_viewport(window: HWND) -> bool {
+    let mut class = [0u16; 64];
+    // SAFETY: The bounded buffer remains writable throughout this query.
+    let length = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
+    length > 0
+        && String::from_utf16_lossy(&class[..length as usize]) == "TrackContent.CefNativeViewport"
+}
+
+/// Measures the actual CEF HWND in the host's client coordinates.
 pub(super) fn child_placement(parent: HWND, child: HWND) -> Result<ChildPlacement, String> {
     if unsafe { IsWindow(parent) } == 0 || unsafe { IsWindow(child) } == 0 {
         return Err("La fenêtre du navigateur ou son parent n’existe plus.".into());
     }
-    if unsafe { GetParent(child) } != parent {
+    if !belongs_to(child, parent) {
         return Err(
             "La fenêtre du navigateur n’est plus enfant de la fenêtre Track Content.".into(),
         );

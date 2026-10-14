@@ -12,7 +12,8 @@ pub(super) fn status() -> Value {
         let mut value = json!({"id":"chrome_sites","engine":"CEF Chrome style",
             "user_data_dir":profile,"google_sign_in_verified":false,
             "browser_extensions":"chrome_runtime_support_unverified",
-            "embedding":{"mode":"cef_set_as_child","verified":false,"input_live_verified":false},
+            "embedding":{"mode":"cef_native_chrome_viewport","verified":false,"input_live_verified":false},
+            "bookmarks":super::super::bookmarks::diagnostic_status(),
             "endpoint":Value::Null,"websocket_endpoint":Value::Null});
         let Some(record) = read_record(&profile.join("session.json"))? else {
             value["connection_status"] = json!("browser_not_started");
@@ -30,6 +31,11 @@ pub(super) fn status() -> Value {
         if let Some(window) = record.window {
             let parent = record.parent_window as _;
             let child = window as _;
+            value["embedding"]["mode"] = json!(if windows::native_chrome_viewport(child) {
+                "cef_native_chrome_viewport"
+            } else {
+                "cef_set_as_child"
+            });
             value["embedding"]["verified"] =
                 json!(embed::embedded(child, parent, record.process_id));
             match windows::child_placement(parent, child) {

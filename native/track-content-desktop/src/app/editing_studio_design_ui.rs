@@ -1,0 +1,1244 @@
+use super::app_state::{DesignBoardColumns, EditingStudioView};
+use crate::editing_studio::Workspace as StudioWorkspace;
+use crate::editing_studio::{
+    DesignAnchor, DesignAnchorTool, DesignBoard, DesignComment, DesignCommentDraft,
+    DesignCommentKind, DesignFrame, DesignRevision, DesignScene, DesignStore,
+};
+use eframe::egui;
+
+const DARK: egui::Color32 = egui::Color32::from_rgb(17, 25, 27);
+const CARD: egui::Color32 = egui::Color32::from_rgb(25, 35, 37);
+const EDGE: egui::Color32 = egui::Color32::from_rgb(54, 69, 70);
+const TEAL: egui::Color32 = egui::Color32::from_rgb(16, 156, 128);
+const MUTED: egui::Color32 = egui::Color32::from_rgb(168, 184, 181);
+const LIGHT_TEXT: egui::Color32 = egui::Color32::from_rgb(231, 239, 236);
+
+pub(super) fn frame_panel_ui(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    height: f32,
+) -> Option<egui::Rect> {
+    workspace.refresh_design(false);
+    let selected = workspace.design.selected_revision_id.clone();
+    let revision = find_revision(workspace.design.board.as_ref(), &selected).cloned();
+
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("FRAME DE CONCEPTION").small().strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("⟳ Actualiser").clicked() {
+                workspace.refresh_design(true);
+            }
+            if let Some(revision) = &revision {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} × {} · v{}",
+                        revision.width, revision.height, revision.revision_number
+                    ))
+                    .small()
+                    .weak(),
+                );
+            }
+        });
+    });
+    ui.add_space(5.0);
+
+    if let Some(error) = &workspace.design.error {
+        ui.colored_label(egui::Color32::from_rgb(227, 147, 114), error);
+    }
+    let Some(revision) = revision else {
+        let (text, detail) = empty_state(workspace.design.board.as_ref(), workspace.design.loading);
+        egui::Frame::new()
+            .fill(DARK)
+            .stroke(egui::Stroke::new(1.0, EDGE))
+            .corner_radius(egui::CornerRadius::same(7))
+            .inner_margin(egui::Margin::same(24))
+            .show(ui, |ui| {
+                ui.set_min_height((height * 0.53).max(120.0));
+                ui.vertical_centered(|ui| {
+                    ui.add_space(20.0);
+                    if workspace.design.loading {
+                        ui.spinner();
+                    }
+                    ui.heading(egui::RichText::new(text).color(LIGHT_TEXT));
+                    ui.label(egui::RichText::new(detail).color(MUTED));
+                });
+            });
+        return None;
+    };
+
+    if !revision.image_available {
+        egui::Frame::new()
+            .fill(DARK)
+            .corner_radius(egui::CornerRadius::same(7))
+            .inner_margin(egui::Margin::same(24))
+            .show(ui, |ui| {
+                ui.set_min_height((height * 0.53).max(120.0));
+                ui.vertical_centered(|ui| {
+                    ui.heading(egui::RichText::new("Image indisponible").color(LIGHT_TEXT));
+                    ui.label(egui::RichText::new("La source enregistrée ne correspond plus à son empreinte. Demande une nouvelle proposition à l’agent.").color(MUTED));
+                });
+            });
+        return None;
+    }
+
+    let previous = revision.previous_revision_id.as_deref();
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("APERÇU").small().strong().color(MUTED));
+        ui.separator();
+        ui.label(format!(
+            "{} · v{}",
+            scene_frame_title(workspace.design.board.as_ref(), &revision),
+            revision.revision_number
+        ));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("−").clicked() {
+                workspace.design.zoom = (workspace.design.zoom / 1.2).clamp(0.4, 5.0);
+            }
+            if ui.small_button("＋").clicked() {
+                workspace.design.zoom = (workspace.design.zoom * 1.2).clamp(0.4, 5.0);
+            }
+            if ui.small_button("Ajuster").clicked() {
+                workspace.design.zoom = 1.0;
+                workspace.design.pan = egui::Vec2::ZERO;
+            }
+            if previous.is_some()
+                && ui
+                    .selectable_label(workspace.design.compare, "Comparer")
+                    .clicked()
+            {
+                workspace.design.compare = !workspace.design.compare;
+            }
+            ui.label(format!(
+                "{} %",
+                (workspace.design.zoom * 100.0).round() as u32
+            ));
+        });
+    });
+    ui.add_space(3.0);
+
+    let view_height = (ui.available_height() - 205.0).clamp(230.0, 680.0);
+    let (viewport, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().max(1.0), view_height),
+        egui::Sense::click_and_drag(),
+    );
+    ui.painter()
+        .rect_filled(viewport, egui::CornerRadius::same(6), DARK);
+    ui.painter().rect_stroke(
+        viewport,
+        egui::CornerRadius::same(6),
+        egui::Stroke::new(1.0, EDGE),
+        egui::StrokeKind::Inside,
+    );
+    let mut image_rect = None;
+
+    if workspace.design.compare
+        && let Some(previous_id) = previous
+    {
+        workspace.queue_design_texture(previous_id, 900);
+        workspace.queue_design_texture(&revision.revision_id, 900);
+        let previous_texture = workspace
+            .design
+            .texture_cache
+            .get(&(previous_id.to_owned(), 900))
+            .cloned();
+        let current_texture = workspace
+            .design
+            .texture_cache
+            .get(&(revision.revision_id.clone(), 900))
+            .cloned();
+        let split = viewport.center().x;
+        let left = viewport.left() + 10.0;
+        let right = viewport.right() - 10.0;
+        let top = viewport.top() + 25.0;
+        let bottom = viewport.bottom() - 24.0;
+        let half_w = ((right - left) * 0.5 - 8.0).max(1.0);
+        let full = egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
+        let (left_rect, right_rect) = fit_two(&full, half_w, &previous_texture, &current_texture);
+        paint_image(ui, &viewport, left_rect, previous_texture.as_ref());
+        paint_image(ui, &viewport, right_rect, current_texture.as_ref());
+        ui.painter()
+            .vline(split, viewport.y_range(), egui::Stroke::new(1.0, EDGE));
+        ui.painter().text(
+            egui::pos2(left_rect.left(), viewport.top() + 8.0),
+            egui::Align2::LEFT_TOP,
+            "AVANT",
+            egui::FontId::proportional(10.0),
+            MUTED,
+        );
+        ui.painter().text(
+            egui::pos2(right_rect.left(), viewport.top() + 8.0),
+            egui::Align2::LEFT_TOP,
+            "APRÈS",
+            egui::FontId::proportional(10.0),
+            TEAL,
+        );
+        ui.painter().text(
+            egui::pos2(left_rect.left(), viewport.bottom() - 17.0),
+            egui::Align2::LEFT_CENTER,
+            format!("v{}", revision.revision_number.saturating_sub(1)),
+            egui::FontId::proportional(10.0),
+            MUTED,
+        );
+        ui.painter().text(
+            egui::pos2(right_rect.left(), viewport.bottom() - 17.0),
+            egui::Align2::LEFT_CENTER,
+            format!("v{}", revision.revision_number),
+            egui::FontId::proportional(10.0),
+            TEAL,
+        );
+        image_rect = Some(right_rect);
+    } else {
+        workspace.queue_design_texture(&revision.revision_id, 1800);
+        let texture = workspace
+            .design
+            .texture_cache
+            .get(&(revision.revision_id.clone(), 1800))
+            .cloned();
+        if let Some(texture) = &texture {
+            let size = texture.size_vec2();
+            let fit = fit_rect(viewport.shrink(12.0), size);
+            let scaled_size = fit.size() * workspace.design.zoom;
+            let rect =
+                egui::Rect::from_center_size(fit.center() + workspace.design.pan, scaled_size);
+            ui.painter().with_clip_rect(viewport.shrink(1.0)).image(
+                texture.id(),
+                rect,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+            image_rect = Some(rect);
+            paint_anchors(ui, workspace, rect);
+        } else {
+            ui.painter().text(
+                viewport.center(),
+                egui::Align2::CENTER_CENTER,
+                "Chargement de la frame…",
+                egui::FontId::proportional(14.0),
+                MUTED,
+            );
+        }
+    }
+    workspace.design.image_rect = image_rect;
+
+    if let Some(rect) = image_rect {
+        let response = response.clone();
+        match workspace.design.anchor_tool {
+            DesignAnchorTool::Point if response.clicked() => {
+                if let Some(pos) = response
+                    .interact_pointer_pos()
+                    .filter(|pos| rect.contains(*pos))
+                {
+                    workspace.design.anchor = DesignAnchor::Point {
+                        x: ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64,
+                        y: ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0) as f64,
+                    };
+                    workspace.design.anchor_tool = DesignAnchorTool::None;
+                    workspace.mark_design_draft_changed();
+                }
+            }
+            DesignAnchorTool::Region if response.drag_started() => {
+                workspace.design.region_drag_start = response.interact_pointer_pos();
+            }
+            DesignAnchorTool::Region if response.drag_stopped() => {
+                if let (Some(start), Some(end)) = (
+                    workspace.design.region_drag_start.take(),
+                    response.interact_pointer_pos(),
+                ) {
+                    let a = egui::pos2(
+                        start.x.clamp(rect.left(), rect.right()),
+                        start.y.clamp(rect.top(), rect.bottom()),
+                    );
+                    let b = egui::pos2(
+                        end.x.clamp(rect.left(), rect.right()),
+                        end.y.clamp(rect.top(), rect.bottom()),
+                    );
+                    let min = a.min(b);
+                    let max = a.max(b);
+                    if max.x - min.x >= 4.0 && max.y - min.y >= 4.0 {
+                        workspace.design.anchor = DesignAnchor::Region {
+                            x: ((min.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64,
+                            y: ((min.y - rect.top()) / rect.height()).clamp(0.0, 1.0) as f64,
+                            width: ((max.x - min.x) / rect.width()).clamp(0.0, 1.0) as f64,
+                            height: ((max.y - min.y) / rect.height()).clamp(0.0, 1.0) as f64,
+                        };
+                        workspace.design.anchor_tool = DesignAnchorTool::None;
+                        workspace.mark_design_draft_changed();
+                    }
+                }
+            }
+            DesignAnchorTool::None if response.dragged() => {
+                workspace.design.pan += ui.input(|input| input.pointer.delta());
+            }
+            _ => {}
+        }
+        if response.hovered() {
+            let scroll = ctx.input(|input| input.raw_scroll_delta.y);
+            if scroll.abs() > 0.0 {
+                workspace.design.zoom =
+                    (workspace.design.zoom * (1.0 + scroll * 0.001)).clamp(0.4, 5.0);
+            }
+        }
+    }
+
+    ui.add_space(5.0);
+    egui::ScrollArea::vertical()
+        .id_salt("design-frame-rationale")
+        .max_height((height - view_height - 52.0).max(84.0))
+        .show(ui, |ui| {
+            rationale_block(
+                ui,
+                "INTENTION",
+                &revision.intent,
+                "À compléter par l’agent.",
+            );
+            rationale_block(
+                ui,
+                "CHOIX VISUELS",
+                &revision.visual_rationale,
+                "L’agent expliquera pourquoi ces formes, couleurs et cadrages servent l’idée.",
+            );
+            rationale_block(
+                ui,
+                "MOUVEMENT & RACCORD",
+                &revision.motion_plan,
+                "La proposition précisera le mouvement prévu et le raccord avec la scène suivante.",
+            );
+            if let Some(explanation) = &revision.response_explanation {
+                ui.label(
+                    egui::RichText::new("MODIFICATIONS DE CETTE VERSION")
+                        .small()
+                        .strong()
+                        .color(TEAL),
+                );
+                ui.label(explanation);
+            }
+        });
+    image_rect
+}
+
+fn paint_anchors(ui: &egui::Ui, workspace: &StudioWorkspace, image_rect: egui::Rect) {
+    let painter = ui
+        .painter()
+        .with_clip_rect(image_rect.intersect(ui.clip_rect()));
+    for comment in &workspace.design.comments {
+        let selected = workspace.design.selected_comment_id.as_deref() == Some(&comment.comment_id);
+        let color = if selected {
+            egui::Color32::from_rgb(255, 190, 74)
+        } else {
+            egui::Color32::from_rgb(250, 250, 246)
+        };
+        match comment.anchor {
+            DesignAnchor::General => {}
+            DesignAnchor::Point { x, y } => {
+                let point = egui::pos2(
+                    image_rect.left() + image_rect.width() * x as f32,
+                    image_rect.top() + image_rect.height() * y as f32,
+                );
+                painter.circle_filled(point, 8.0, egui::Color32::from_black_alpha(170));
+                painter.circle_stroke(point, 8.0, egui::Stroke::new(2.0, color));
+                painter.text(
+                    point,
+                    egui::Align2::CENTER_CENTER,
+                    "•",
+                    egui::FontId::proportional(17.0),
+                    color,
+                );
+            }
+            DesignAnchor::Region {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(
+                        image_rect.left() + image_rect.width() * x as f32,
+                        image_rect.top() + image_rect.height() * y as f32,
+                    ),
+                    egui::vec2(
+                        image_rect.width() * width as f32,
+                        image_rect.height() * height as f32,
+                    ),
+                );
+                painter.rect_stroke(
+                    rect,
+                    egui::CornerRadius::same(2),
+                    egui::Stroke::new(2.0, color),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+    }
+    if workspace.design.anchor_tool == DesignAnchorTool::Point {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+}
+
+pub(super) fn comments_panel_ui(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+) {
+    workspace.refresh_design(false);
+    let selected = workspace.design.selected_revision_id.clone();
+    let revision = find_revision(workspace.design.board.as_ref(), &selected).cloned();
+    ui.horizontal(|ui| {
+        ui.heading("Commentaires");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new(workspace.design.comments.len().to_string()).color(TEAL));
+        });
+    });
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        for (kind, label) in [
+            (Some(DesignCommentKind::Correct), "Corriger"),
+            (Some(DesignCommentKind::Redo), "Refaire"),
+            (Some(DesignCommentKind::Note), "Remarque"),
+        ] {
+            let active = kind == Some(workspace.design.kind);
+            if ui.selectable_label(active, label).clicked() {
+                workspace.design.kind = kind.unwrap_or(DesignCommentKind::Correct);
+                workspace.mark_design_draft_changed();
+            }
+        }
+    });
+    ui.add_space(7.0);
+    let list_height = (ui.available_height() - 232.0).max(100.0);
+    egui::ScrollArea::vertical()
+        .id_salt("design-comments")
+        .max_height(list_height)
+        .show(ui, |ui| {
+            if workspace.design.comments.is_empty() {
+                ui.label(if revision.is_some() {
+                    "Aucune remarque sur cette version."
+                } else {
+                    "Ouvre une frame pour voir ses remarques."
+                });
+            }
+            let comments = workspace.design.comments.clone();
+            for comment in comments {
+                comment_card(ui, workspace, &comment);
+            }
+        });
+    ui.separator();
+    ui.label(
+        egui::RichText::new("NOUVELLE REMARQUE · VERSION CIBLÉE")
+            .small()
+            .strong()
+            .color(MUTED),
+    );
+    if let Some(revision) = &revision {
+        ui.small(format!(
+            "v{} · {}",
+            revision.revision_number,
+            scene_frame_title(workspace.design.board.as_ref(), revision)
+        ));
+    }
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui
+            .selectable_label(
+                matches!(workspace.design.anchor, DesignAnchor::General),
+                "Texte",
+            )
+            .clicked()
+        {
+            workspace.design.anchor = DesignAnchor::General;
+            workspace.design.anchor_tool = DesignAnchorTool::None;
+            workspace.mark_design_draft_changed();
+        }
+        if ui
+            .selectable_label(
+                matches!(workspace.design.anchor, DesignAnchor::Point { .. })
+                    || workspace.design.anchor_tool == DesignAnchorTool::Point,
+                "Point",
+            )
+            .clicked()
+        {
+            workspace.design.anchor_tool = DesignAnchorTool::Point;
+        }
+        if ui
+            .selectable_label(
+                matches!(workspace.design.anchor, DesignAnchor::Region { .. })
+                    || workspace.design.anchor_tool == DesignAnchorTool::Region,
+                "Zone",
+            )
+            .clicked()
+        {
+            workspace.design.anchor_tool = DesignAnchorTool::Region;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.small(match workspace.design.anchor_tool {
+                DesignAnchorTool::Point => "Clique l’image",
+                DesignAnchorTool::Region => "Glisse sur l’image",
+                DesignAnchorTool::None => anchor_label(&workspace.design.anchor),
+            });
+        });
+    });
+    let edit = ui.add_sized(
+        egui::vec2(ui.available_width(), 84.0),
+        egui::TextEdit::multiline(&mut workspace.design.draft_text)
+            .hint_text("Décris précisément ce qui fonctionne ou ce qui doit changer…"),
+    );
+    if edit.changed() {
+        workspace.mark_design_draft_changed();
+    }
+    ui.horizontal(|ui| {
+        if workspace.design.draft_dirty {
+            ui.small("Brouillon en cours d’enregistrement…");
+        } else {
+            ui.small("Brouillon sauvegardé sur cet ordinateur");
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let enabled = !workspace.design.selected_revision_id.is_empty()
+                && !workspace.design.draft_text.trim().is_empty();
+            if ui
+                .add_enabled(enabled, egui::Button::new("Publier le retour"))
+                .clicked()
+            {
+                workspace.persist_design_draft_now();
+                let draft = DesignCommentDraft {
+                    project_id: workspace.project_id.clone(),
+                    revision_id: workspace.design.selected_revision_id.clone(),
+                    body: workspace.design.draft_text.trim().to_owned(),
+                    kind: workspace.design.kind,
+                    anchor: workspace.design.anchor.clone(),
+                };
+                match DesignStore::open().and_then(|mut store| store.publish_comment(&draft)) {
+                    Ok(comment) => {
+                        workspace.design.comments.push(comment);
+                        workspace.design.draft_text.clear();
+                        workspace.design.draft_dirty = false;
+                        workspace.design.draft_save_at = None;
+                        workspace.design.anchor = DesignAnchor::General;
+                        workspace.design.anchor_tool = DesignAnchorTool::None;
+                        workspace.refresh_design(true);
+                    }
+                    Err(error) => workspace.design.error = Some(error),
+                }
+            }
+        });
+    });
+    let _ = ctx;
+}
+
+fn comment_card(ui: &mut egui::Ui, workspace: &mut StudioWorkspace, comment: &DesignComment) {
+    let selected = workspace.design.selected_comment_id.as_deref() == Some(&comment.comment_id);
+    egui::Frame::new()
+        .fill(if selected {
+            egui::Color32::from_rgb(235, 246, 242)
+        } else {
+            egui::Color32::from_rgb(246, 248, 247)
+        })
+        .stroke(egui::Stroke::new(
+            1.0,
+            if selected {
+                TEAL
+            } else {
+                egui::Color32::from_rgb(224, 231, 227)
+            },
+        ))
+        .corner_radius(egui::CornerRadius::same(5))
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(selected, status_label(&comment.status))
+                    .clicked()
+                {
+                    workspace.design.selected_comment_id = Some(comment.comment_id.clone());
+                    workspace.design.anchor = comment.anchor.clone();
+                }
+                ui.label(kind_label(comment.kind));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.small(anchor_label(&comment.anchor));
+                });
+            });
+            ui.label(&comment.body);
+            if comment.status == "to_verify" {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("✓ Accepter la correction").clicked() {
+                        match DesignStore::open().and_then(|mut store| {
+                            store.accept_correction(&workspace.project_id, &comment.comment_id)
+                        }) {
+                            Ok(updated) => replace_comment(workspace, updated),
+                            Err(error) => workspace.design.error = Some(error),
+                        }
+                    }
+                    if ui
+                        .small_button("Demander une nouvelle correction")
+                        .clicked()
+                    {
+                        if workspace.design.rework_comment_id.as_deref()
+                            != Some(&comment.comment_id)
+                        {
+                            workspace.design.rework_comment_id = Some(comment.comment_id.clone());
+                            workspace.design.rework_text.clear();
+                        }
+                    }
+                });
+                if workspace.design.rework_comment_id.as_deref() == Some(&comment.comment_id) {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut workspace.design.rework_text)
+                            .desired_rows(2)
+                            .hint_text("Précise ce qui reste à modifier sur cette image…"),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.small_button("Annuler").clicked() {
+                            workspace.design.rework_comment_id = None;
+                            workspace.design.rework_text.clear();
+                        }
+                        let ready = !workspace.design.rework_text.trim().is_empty();
+                        if ui
+                            .add_enabled(ready, egui::Button::new("Publier la nouvelle correction"))
+                            .clicked()
+                        {
+                            let revised = format!(
+                                "{}\n\nPrécision de revue :\n{}",
+                                comment.body,
+                                workspace.design.rework_text.trim()
+                            );
+                            match DesignStore::open().and_then(|mut store| {
+                                store.request_rework(
+                                    &workspace.project_id,
+                                    &comment.comment_id,
+                                    &revised,
+                                )
+                            }) {
+                                Ok(updated) => {
+                                    replace_comment(workspace, updated);
+                                    workspace.design.rework_comment_id = None;
+                                    workspace.design.rework_text.clear();
+                                }
+                                Err(error) => workspace.design.error = Some(error),
+                            }
+                        }
+                    });
+                }
+            } else if comment.kind == DesignCommentKind::Note && comment.status == "open" {
+                if ui.small_button("Résoudre la remarque").clicked() {
+                    match DesignStore::open().and_then(|mut store| {
+                        store.resolve_comment(&workspace.project_id, &comment.comment_id)
+                    }) {
+                        Ok(updated) => replace_comment(workspace, updated),
+                        Err(error) => workspace.design.error = Some(error),
+                    }
+                }
+            }
+        });
+    ui.add_space(4.0);
+}
+
+fn replace_comment(workspace: &mut StudioWorkspace, updated: DesignComment) {
+    if let Some(comment) = workspace
+        .design
+        .comments
+        .iter_mut()
+        .find(|comment| comment.comment_id == updated.comment_id)
+    {
+        *comment = updated;
+    }
+    workspace.refresh_design(true);
+}
+
+pub(super) fn board_strip_ui(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    height: f32,
+    view: &mut EditingStudioView,
+    board_open: &mut bool,
+    columns: &mut DesignBoardColumns,
+) {
+    workspace.refresh_design(false);
+    let board_snapshot = workspace.design.board.clone();
+    ui.horizontal(|ui| {
+        if let Some(board) = &board_snapshot {
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new(&board.project_title)
+                        .strong()
+                        .color(LIGHT_TEXT),
+                );
+                ui.label(
+                    egui::RichText::new(format!("PLANCHE · RÉVISION {}", board.revision))
+                        .small()
+                        .color(MUTED),
+                );
+            });
+        } else if workspace.design.loading {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spinner();
+                ui.label("Chargement de la planche…");
+            });
+        }
+    });
+    if let Some(board) = &board_snapshot {
+        ui.horizontal_wrapped(|ui| {
+            let enabled = board.can_approve;
+            let button = ui.add_enabled(
+                enabled,
+                egui::Button::new("Valider la planche et autoriser l’animation"),
+            );
+            if button.clicked() {
+                match DesignStore::open()
+                    .and_then(|mut store| store.approve_board(&workspace.project_id))
+                {
+                    Ok(receipt) => {
+                        workspace.design.error = None;
+                        workspace.refresh_design(true);
+                        workspace.notice = Some(format!(
+                            "Planche r{} validée; l’animation peut commencer.",
+                            receipt.board_revision
+                        ));
+                    }
+                    Err(error) => workspace.design.error = Some(error),
+                }
+            }
+            button.on_hover_text(
+                board
+                    .block_reason
+                    .as_deref()
+                    .unwrap_or("Valider les images courantes de toutes les scènes."),
+            );
+            if ui.button("Actualiser la planche").clicked() {
+                workspace.refresh_design(true);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                for (option, label, tooltip) in [
+                    (
+                        DesignBoardColumns::Twelve,
+                        "12",
+                        "Jusqu’à douze cartes par ligne, selon la largeur disponible.",
+                    ),
+                    (
+                        DesignBoardColumns::Six,
+                        "6",
+                        "Jusqu’à six cartes par ligne, selon la largeur disponible.",
+                    ),
+                    (
+                        DesignBoardColumns::One,
+                        "1",
+                        "Une carte horizontale par ligne.",
+                    ),
+                ] {
+                    ui.selectable_value(columns, option, label)
+                        .on_hover_text(tooltip);
+                }
+                ui.label(egui::RichText::new("Cartes par ligne").color(MUTED));
+            });
+        });
+    }
+    if let Some(board) = &board_snapshot {
+        ui.horizontal(|ui| {
+            if board.approval_current {
+                ui.colored_label(TEAL, "✓ Validée pour cette révision");
+            } else if let Some(reason) = &board.block_reason {
+                ui.colored_label(egui::Color32::from_rgb(208, 169, 100), reason);
+            } else {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} scènes · proposition à vérifier",
+                        board.scenes.len()
+                    ))
+                    .color(MUTED),
+                );
+            }
+            if workspace.design.loading {
+                ui.spinner();
+            }
+        });
+    }
+    if let Some(error) = &workspace.design.error {
+        ui.colored_label(egui::Color32::from_rgb(230, 142, 116), error);
+    }
+    let Some(board) = board_snapshot else {
+        let label = if workspace.design.loading {
+            "La planche se charge…"
+        } else {
+            "Aucune frame de conception pour ce projet"
+        };
+        ui.add_space(8.0);
+        ui.vertical_centered(|ui| ui.label(egui::RichText::new(label).color(MUTED)));
+        return;
+    };
+    if board.scenes.is_empty() {
+        ui.add_space(7.0);
+        ui.label(
+            egui::RichText::new(
+                "Préparation en cours · l’agent doit d’abord proposer les scènes de la planche.",
+            )
+            .color(MUTED),
+        );
+        return;
+    }
+    ui.add_space(4.0);
+    egui::ScrollArea::vertical()
+        .id_salt("editing-studio-design-board-scroll")
+        .auto_shrink([false, false])
+        .max_height((height - 108.0).max(120.0))
+        .show(ui, |ui| {
+            for scene in &board.scenes {
+                scene_lane(ui, workspace, scene, view, board_open, *columns);
+                ui.add_space(10.0);
+            }
+        });
+}
+
+fn scene_lane(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    scene: &DesignScene,
+    view: &mut EditingStudioView,
+    board_open: &mut bool,
+    requested_columns: DesignBoardColumns,
+) {
+    egui::Frame::new()
+        .fill(egui::Color32::from_rgb(20, 29, 31))
+        .stroke(egui::Stroke::new(1.0, EDGE))
+        .corner_radius(egui::CornerRadius::same(9))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("SCÈNE {:02}", scene.sequence))
+                        .small()
+                        .strong()
+                        .color(TEAL),
+                );
+                ui.separator();
+                ui.heading(egui::RichText::new(&scene.title).color(LIGHT_TEXT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(if scene.frames.is_empty() { "En préparation".to_owned() } else { format!("{} frame(s)", scene.frames.len()) }).small().color(MUTED));
+                });
+            });
+            ui.add_space(8.0);
+            if scene.frames.is_empty() {
+                egui::Frame::new()
+                    .fill(CARD)
+                    .stroke(egui::Stroke::new(1.0, EDGE))
+                    .corner_radius(egui::CornerRadius::same(7))
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_min_width((ui.available_width() - 24.0).max(260.0));
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Image en préparation").strong().color(LIGHT_TEXT));
+                            ui.label(egui::RichText::new("L’animation reste bloquée tant que la planche n’est pas validée.").small().color(MUTED));
+                        });
+                    });
+            } else {
+                let gap = 8.0;
+                let row_layout_slack = 24.0;
+                let available_width = ui.available_width().max(1.0);
+                let fit_columns = ((available_width - row_layout_slack + gap)
+                    / (142.0 + gap))
+                    .floor()
+                    .max(1.0) as usize;
+                let columns = requested_columns.count().min(fit_columns).max(1);
+                let horizontal_layout = requested_columns == DesignBoardColumns::One;
+                let card_width = if columns == 1 {
+                    available_width
+                } else {
+                    (available_width
+                        - gap * columns.saturating_sub(1) as f32
+                        - row_layout_slack)
+                        / columns as f32
+                };
+                ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                ui.horizontal_wrapped(|ui| {
+                    for frame in &scene.frames {
+                        frame_card(
+                            ui,
+                            workspace,
+                            frame,
+                            &scene.title,
+                            view,
+                            board_open,
+                            card_width,
+                            horizontal_layout,
+                        );
+                    }
+                });
+            }
+        });
+}
+
+fn frame_card(
+    ui: &mut egui::Ui,
+    workspace: &mut StudioWorkspace,
+    frame: &DesignFrame,
+    scene_title: &str,
+    view: &mut EditingStudioView,
+    board_open: &mut bool,
+    card_width: f32,
+    horizontal_layout: bool,
+) {
+    let selected = frame
+        .revisions
+        .iter()
+        .any(|revision| revision.revision_id == workspace.design.selected_revision_id);
+    let current = &frame.current;
+    workspace.queue_design_texture(&current.revision_id, 320);
+    let texture = workspace
+        .design
+        .texture_cache
+        .get(&(current.revision_id.clone(), 320))
+        .cloned();
+    let one_per_row = horizontal_layout;
+    let inner_card_width = (card_width - 14.0).max(100.0);
+    let thumb_width = if one_per_row {
+        (card_width * 0.31)
+            .clamp(210.0, 390.0)
+            .min(inner_card_width)
+    } else {
+        inner_card_width
+    };
+    let thumb_height = (thumb_width * 9.0 / 16.0).clamp(58.0, 220.0);
+    let card_height = if one_per_row {
+        thumb_height + 28.0
+    } else {
+        thumb_height
+            + if card_width < 190.0 { 118.0 } else { 100.0 }
+            + if frame.revisions.len() > 1 { 22.0 } else { 0.0 }
+    };
+    ui.allocate_ui_with_layout(
+        egui::vec2(card_width, card_height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            egui::Frame::new()
+                .fill(if selected {
+                    egui::Color32::from_rgb(30, 56, 52)
+                } else {
+                    CARD
+                })
+                .stroke(egui::Stroke::new(
+                    if selected { 2.0 } else { 1.0 },
+                    if selected { TEAL } else { EDGE },
+                ))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::same(7))
+                .show(ui, |ui| {
+                    let select_revision =
+                        |workspace: &mut StudioWorkspace,
+                         view: &mut EditingStudioView,
+                         board_open: &mut bool| {
+                            workspace.select_design_revision(&current.revision_id);
+                            *view = EditingStudioView::FrameReview;
+                            *board_open = false;
+                        };
+                    let draw_thumbnail = |ui: &mut egui::Ui, size: egui::Vec2| {
+                        let (thumb, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                        ui.painter()
+                            .rect_filled(thumb, egui::CornerRadius::same(4), DARK);
+                        if let Some(texture) = &texture {
+                            let image = fit_rect(thumb.shrink(2.0), texture.size_vec2());
+                            ui.painter().image(
+                                texture.id(),
+                                image,
+                                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                                egui::Color32::WHITE,
+                            );
+                        } else if !current.image_available {
+                            ui.painter().text(
+                                thumb.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "Image indisponible",
+                                egui::FontId::proportional(10.0),
+                                MUTED,
+                            );
+                        } else {
+                            ui.painter().text(
+                                thumb.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "Frame en chargement…",
+                                egui::FontId::proportional(10.0),
+                                MUTED,
+                            );
+                        }
+                        response
+                    };
+                    if one_per_row {
+                        ui.horizontal_top(|ui| {
+                            let response =
+                                draw_thumbnail(ui, egui::vec2(thumb_width, thumb_height));
+                            if response.clicked() {
+                                select_revision(workspace, view, board_open);
+                            }
+                            ui.add_space(8.0);
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} · v{}",
+                                            frame.sequence, current.revision_number
+                                        ))
+                                        .strong()
+                                        .color(LIGHT_TEXT),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(status_label(&frame_status(frame)))
+                                            .small()
+                                            .color(TEAL),
+                                    );
+                                });
+                                ui.label(
+                                    egui::RichText::new(scene_title).strong().color(LIGHT_TEXT),
+                                );
+                                ui.label(
+                                    egui::RichText::new(short_rationale(&current.visual_rationale))
+                                        .small()
+                                        .color(MUTED),
+                                );
+                                draw_frame_versions(ui, frame, workspace, view, board_open);
+                            });
+                        });
+                    } else {
+                        let response =
+                            draw_thumbnail(ui, egui::vec2(inner_card_width, thumb_height));
+                        if response.clicked() {
+                            select_revision(workspace, view, board_open);
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} · v{}",
+                                    frame.sequence, current.revision_number
+                                ))
+                                .strong()
+                                .color(LIGHT_TEXT),
+                            );
+                            if card_width >= 190.0 {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            egui::RichText::new(status_label(&frame_status(frame)))
+                                                .small()
+                                                .color(TEAL),
+                                        );
+                                    },
+                                );
+                            }
+                        });
+                        if card_width < 190.0 {
+                            ui.label(
+                                egui::RichText::new(status_label(&frame_status(frame)))
+                                    .small()
+                                    .color(TEAL),
+                            );
+                        }
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · {}",
+                                scene_title,
+                                short_rationale(&current.visual_rationale)
+                            ))
+                            .small()
+                            .color(MUTED),
+                        );
+                        draw_frame_versions(ui, frame, workspace, view, board_open);
+                    }
+                });
+        },
+    );
+}
+
+fn draw_frame_versions(
+    ui: &mut egui::Ui,
+    frame: &DesignFrame,
+    workspace: &mut StudioWorkspace,
+    view: &mut EditingStudioView,
+    board_open: &mut bool,
+) {
+    if frame.revisions.len() <= 1 {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.small("Versions");
+        for revision in &frame.revisions {
+            let response = ui.small_button(format!("v{}", revision.revision_number));
+            if response.clicked() {
+                workspace.select_design_revision(&revision.revision_id);
+                *view = EditingStudioView::FrameReview;
+                *board_open = false;
+            }
+            if response.hovered() {
+                ctx_tooltip(response, &revision.response_explanation);
+            }
+        }
+    });
+}
+
+fn ctx_tooltip(response: egui::Response, text: &Option<String>) {
+    if let Some(text) = text {
+        response.on_hover_text(text);
+    }
+}
+
+fn frame_status(frame: &DesignFrame) -> String {
+    if frame.corrections_to_verify > 0 {
+        return "À vérifier".into();
+    }
+    if frame.working_corrections > 0 {
+        return "En cours".into();
+    }
+    if frame.pending_corrections > 0 {
+        return "Correction demandée".into();
+    }
+    if frame.current.decision_status == "accepted" {
+        return "Validée".into();
+    }
+    "Proposition à vérifier".into()
+}
+
+fn find_revision<'a>(
+    board: Option<&'a DesignBoard>,
+    revision_id: &str,
+) -> Option<&'a DesignRevision> {
+    board?
+        .scenes
+        .iter()
+        .flat_map(|scene| &scene.frames)
+        .flat_map(|frame| &frame.revisions)
+        .find(|revision| revision.revision_id == revision_id)
+}
+
+fn scene_frame_title(board: Option<&DesignBoard>, revision: &DesignRevision) -> String {
+    board
+        .and_then(|board| {
+            board.scenes.iter().find(|scene| {
+                scene
+                    .frames
+                    .iter()
+                    .any(|frame| frame.frame_id == revision.frame_id)
+            })
+        })
+        .map(|scene| format!("{} · scène {}", scene.title, scene.sequence))
+        .unwrap_or_else(|| "Frame de conception".into())
+}
+
+fn empty_state(board: Option<&DesignBoard>, loading: bool) -> (&'static str, &'static str) {
+    if loading {
+        (
+            "Préparation de la frame…",
+            "L’image et sa justification seront présentées ici.",
+        )
+    } else if board.is_some_and(|board| !board.scenes.is_empty()) {
+        (
+            "Images en préparation",
+            "Les scènes sont définies; l’agent n’a pas encore remis de frame.",
+        )
+    } else {
+        (
+            "Aucune image de conception",
+            "La planche apparaîtra ici quand l’agent aura présenté ses premières images.",
+        )
+    }
+}
+
+fn rationale_block(ui: &mut egui::Ui, heading: &str, text: &str, fallback: &str) {
+    ui.label(egui::RichText::new(heading).small().strong().color(TEAL));
+    ui.label(if text.trim().is_empty() {
+        fallback
+    } else {
+        text
+    });
+    ui.add_space(4.0);
+}
+
+fn fit_rect(bounds: egui::Rect, size: egui::Vec2) -> egui::Rect {
+    let safe_size = size.max(egui::vec2(1.0, 1.0));
+    let scale = (bounds.width() / safe_size.x)
+        .min(bounds.height() / safe_size.y)
+        .max(0.0);
+    egui::Rect::from_center_size(bounds.center(), safe_size * scale)
+}
+
+fn fit_two(
+    bounds: &egui::Rect,
+    half_width: f32,
+    left: &Option<egui::TextureHandle>,
+    right: &Option<egui::TextureHandle>,
+) -> (egui::Rect, egui::Rect) {
+    let left_bounds =
+        egui::Rect::from_min_size(bounds.min, egui::vec2(half_width, bounds.height()));
+    let right_bounds = egui::Rect::from_min_size(
+        egui::pos2(bounds.center().x + 8.0, bounds.top()),
+        egui::vec2(half_width, bounds.height()),
+    );
+    let left_rect = left
+        .as_ref()
+        .map(|texture| fit_rect(left_bounds, texture.size_vec2()))
+        .unwrap_or(left_bounds);
+    let right_rect = right
+        .as_ref()
+        .map(|texture| fit_rect(right_bounds, texture.size_vec2()))
+        .unwrap_or(right_bounds);
+    (left_rect, right_rect)
+}
+
+fn paint_image(
+    ui: &egui::Ui,
+    viewport: &egui::Rect,
+    image_rect: egui::Rect,
+    texture: Option<&egui::TextureHandle>,
+) {
+    if let Some(texture) = texture {
+        ui.painter().with_clip_rect(*viewport).image(
+            texture.id(),
+            image_rect,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else {
+        ui.painter().text(
+            image_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Chargement…",
+            egui::FontId::proportional(12.0),
+            MUTED,
+        );
+    }
+}
+
+fn short_rationale(rationale: &str) -> String {
+    let text = rationale.trim();
+    if text.is_empty() {
+        return "Justification en préparation".into();
+    }
+    let mut chars = text.chars();
+    let short: String = chars.by_ref().take(83).collect();
+    if chars.next().is_some() {
+        format!("{short}…")
+    } else {
+        short
+    }
+}
+
+fn status_label(status: &str) -> &'static str {
+    match status {
+        "pending" => "En attente de prise en charge",
+        "in_progress" => "En cours",
+        "to_verify" => "À vérifier",
+        "resolved" => "Résolu",
+        "blocked" => "Bloqué",
+        "accepted" => "Validée",
+        _ => "Ouvert",
+    }
+}
+
+fn kind_label(kind: DesignCommentKind) -> &'static str {
+    match kind {
+        DesignCommentKind::Correct => "Corriger",
+        DesignCommentKind::Redo => "Refaire",
+        DesignCommentKind::Note => "Remarque",
+    }
+}
+
+fn anchor_label(anchor: &DesignAnchor) -> &'static str {
+    match anchor {
+        DesignAnchor::General => "Image entière",
+        DesignAnchor::Point { .. } => "Point",
+        DesignAnchor::Region { .. } => "Zone",
+    }
+}

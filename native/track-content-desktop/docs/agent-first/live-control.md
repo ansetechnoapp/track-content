@@ -11,6 +11,7 @@ node $Control capabilities
 node $Control message 'Je prends en charge votre demande.' --agent-id claude-code
 node $Control panel agents
 node $Control navigate module:motion
+node $Control studio <project-id-exact> design
 node $Control snapshot
 ```
 
@@ -69,7 +70,8 @@ Le helper prépare version, identifiant de demande et session, puis attend le re
 | Action | Paramètres |
 |---|---|
 | `navigate` | `destination`: écran, `module:<id>` ou `reference:<id>` du catalogue |
-| `select_project` | `project_id` exact disponible dans les données métier natives |
+| `select_project` | `project_id` exact actif dans le registre canonique `project/` |
+| `studio_reveal` | `project_id` exact du registre canonique, `view`: `design`, `frame`, `video` ou `timeline`; `design` ouvre la planche en modal à gauche sur `Frame sélectionnée`, `frame` ferme le modal; conserve les commentaires avant navigation et recharge le Studio |
 | `panel` | `tab`: `agents`, `browser`, `terminal`, `journal`, `ports`, `output`, `home`, `artifact-preview`, `media-viewer` |
 | `browser_navigate` | `url` HTTP/HTTPS; ouvre le navigateur en mode CDP |
 | `browser_mode` | `controlled:true` pour CDP, `false` pour la connexion manuelle |
@@ -78,7 +80,7 @@ Le helper prépare version, identifiant de demande et session, puis attend le re
 | `input` | `expected_destination`, événement décrit ci-dessous |
 | `snapshot` | PNG natif, chemin, dimensions et SHA-256 |
 
-`expected_project_id` refuse la demande si le contexte a changé; `""` exige un contexte sans projet. `timeout_ms` vaut 15000 par défaut (1000–60000). Une commande expirée avant traitement ne s’exécute pas. La retransmission du même `request_id` et du même contenu retourne son reçu; un autre contenu est refusé. Une commande ancienne ne passe jamais à une nouvelle session.
+`expected_project_id` refuse la demande si le contexte a changé; `""` exige un contexte sans projet. `timeout_ms` vaut 15000 par défaut (1000–60000). Une commande expirée avant traitement ne s’exécute pas. La retransmission du même `request_id` et du même contenu retourne son reçu; un autre contenu est refusé. Une commande ancienne ne passe jamais à une nouvelle session. Le helper attend jusqu’au délai du reçu même si une frame lourde suspend temporairement le heartbeat; il ne rejoue jamais une commande commencée. À l’ouverture du Studio, `Frame sélectionnée` est la vue par défaut. `state.studio.view` reste `design` pendant que la planche est ouverte; `main_view` identifie l’écran en arrière-plan, `design_board_open` précise l’état du modal, et `design_board_columns` rapporte le maximum choisi (1, 6 ou 12; 6 par défaut). L’objet expose aussi le projet consulté, les identifiants de rendu/version/frame, la révision de planche et son état de validation.
 
 Le reçu distingue `queued/running/completed/failed` et les heures de demande/début/fin. `completed` avec `disposition:deferred` indique une transition confiée au cycle GUI : vérifier `status` ou `browser cdp`. Une entrée rapporte `delivered_to_native_ui`; vérifier son effet. La capture ne réussit qu’après sauvegarde des pixels. Si l’action a eu lieu mais que son reçu n’a pas pu être écrit avant une interruption, relire reçu, événements et état avant de relancer une mutation. Une commande `running` n’est jamais rejouée automatiquement.
 
@@ -114,6 +116,8 @@ node $Control screenshot chrome_sites 'C:\chemin\capture.png'
 `sites open <provider>` utilise désormais le canal de la fenêtre ouverte, même depuis un autre écran. Son reçu `queued_for_desktop` ne signifie pas que la page est déjà affichée.
 
 ## Recettes de travail préparées
+
+Pour remettre une proposition vidéo, préparer les frames et les MP4 dans le dossier canonique, puis lancer `video.studio-review-publish` avec le manifeste documenté dans [le guide vidéo](../../../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert). Le dépôt produit des révisions et des reçus durables; `studio <project-id> design|video` affiche les résultats dans la session ouverte. Le logiciel relit les publications pendant son ouverture. La décision de validation de planche reste un geste utilisateur dans le Studio.
 
 | Demande | Parcours |
 |---|---|

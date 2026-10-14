@@ -20,6 +20,7 @@ Ce point d'entrée local route les agents vers les autorités du dépôt. Il rem
 | Inspection, diagnostic, rendu ou migration d'une composition historique | Lire [08 — moteur et historique](../../../memory/agents/08-remotion-hyperframes.md), puis le [guide d'exécution courant](../../../tools/video-production/README.md); utiliser les références legacy seulement pour le contrat historique effectivement présent |
 | Montage, voix, médias ou capture sans création de scène graphique | Lire [03 — vidéo et médias](../../../memory/agents/03-video-capcut-medias.md) et les guides propriétaires vers lesquels il route |
 | Mouvement de l'interface native du logiciel | Lire [native-ui-ux-motion](../native-ui-ux-motion/SKILL.md) |
+| Dépôt d’aperçus ou de rendus pour validation | Lire [07 — collaboration et navigateur autorisé](../../../memory/agents/07-logiciel-de-bureau.md#collaboration-dans-le-studio-et-navigateur-autorisé), puis le [guide vidéo](../../../tools/video-production/README.md); préparer et publier soi-même les propositions dans le Studio ouvert |
 | Présentation comme livrable, sans vidéo demandée | Utiliser le workflow de présentation disponible, selon le format demandé |
 
 ## Reprendre le contexte

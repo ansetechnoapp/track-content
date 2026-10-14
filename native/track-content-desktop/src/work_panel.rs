@@ -4,13 +4,13 @@ use crate::layout::DockPosition;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tab {
-    #[default]
     Home,
     Agents,
     Terminal,
     Journal,
     Ports,
     Output,
+    #[default]
     Browser,
     ArtifactPreview,
     MediaViewer,
@@ -34,8 +34,8 @@ pub struct Workspace {
 impl Default for Workspace {
     fn default() -> Self {
         Self {
-            open_tabs: vec![Tab::Home],
-            active_tab: Tab::Home,
+            open_tabs: vec![Tab::Browser],
+            active_tab: Tab::Browser,
             expanded: false,
             browser_open: false,
             pending_tab: None,
@@ -97,6 +97,9 @@ impl Tab {
 
 impl Workspace {
     pub fn set_visible(&mut self, visible: bool) {
+        if visible && self.active_tab == Tab::Browser && self.is_tab_open(Tab::Browser) {
+            self.browser_open = true;
+        }
         self.terminal
             .set_visible(visible && self.active_tab == Tab::Terminal);
         if !visible {
@@ -121,7 +124,6 @@ impl Workspace {
     }
 
     /// Closes a panel view without stopping background work owned by that view.
-    /// Home stays pinned so the shared panel always has a safe destination.
     pub fn close_tab(&mut self, tab: Tab) -> bool {
         if tab == Tab::Home {
             return false;
@@ -130,12 +132,18 @@ impl Workspace {
             return false;
         };
         self.open_tabs.remove(index);
+        if tab == Tab::Browser {
+            self.browser_open = false;
+            if self.pending_tab == Some(Tab::Browser) {
+                self.pending_tab = None;
+            }
+        }
         if self.active_tab == tab {
             self.active_tab = self
                 .open_tabs
                 .get(index.saturating_sub(1))
                 .copied()
-                .unwrap_or(Tab::Home);
+                .unwrap_or(Tab::Browser);
             self.terminal.set_visible(self.active_tab == Tab::Terminal);
         }
         true
@@ -174,10 +182,6 @@ impl Workspace {
     }
 
     pub fn close_browser(&mut self) {
-        self.browser_open = false;
-        if self.pending_tab == Some(Tab::Browser) {
-            self.pending_tab = None;
-        }
         self.close_tab(Tab::Browser);
     }
 
@@ -213,11 +217,14 @@ mod tests {
     use crate::layout::LayoutPreferences;
 
     #[test]
-    fn first_panel_view_is_home_without_starting_a_terminal() {
-        let panel = Workspace::default();
+    fn first_panel_view_is_browser_without_starting_a_terminal() {
+        let mut panel = Workspace::default();
 
-        assert_eq!(panel.active_tab, Tab::Home);
-        assert_eq!(panel.open_tabs(), &[Tab::Home]);
+        assert_eq!(panel.active_tab, Tab::Browser);
+        assert_eq!(panel.open_tabs(), &[Tab::Browser]);
+        assert!(!panel.browser_open);
+        panel.set_visible(true);
+        assert!(panel.browser_open);
         assert!(!panel.terminal.is_open());
         assert!(!panel.terminal.has_running_sessions());
     }
@@ -237,7 +244,7 @@ mod tests {
         panel.expanded = true;
         panel.set_dock(&mut preferences, DockPosition::Right);
         assert!(!panel.expanded);
-        assert_eq!(panel.active_tab, Tab::Home);
+        assert_eq!(panel.active_tab, Tab::Browser);
         assert_eq!(panel.terminal.session_ids(), session_ids);
         assert_eq!(preferences.panel_width, 640.0);
         assert_eq!(preferences.panel_height, 360.0);
@@ -250,7 +257,7 @@ mod tests {
         panel.set_visible(false);
         panel.set_visible(true);
         assert_eq!(panel.active_tab, Tab::Journal);
-        assert_eq!(panel.open_tabs(), &[Tab::Home, Tab::Journal]);
+        assert_eq!(panel.open_tabs(), &[Tab::Browser, Tab::Journal]);
         assert_eq!(panel.terminal.session_ids(), session_ids);
     }
 
@@ -323,7 +330,7 @@ mod tests {
 
         assert!(!panel.browser_open);
         assert_eq!(panel.pending_tab, None);
-        assert_eq!(panel.active_tab, Tab::Home);
+        assert_eq!(panel.active_tab, Tab::Browser);
         assert!(!panel.is_tab_open(Tab::Browser));
     }
 
@@ -337,10 +344,10 @@ mod tests {
         panel.select(Tab::Journal);
 
         assert_eq!(panel.active_tab, Tab::Journal);
-        assert_eq!(panel.open_tabs(), &[Tab::Home, Tab::Journal, Tab::Browser]);
+        assert_eq!(panel.open_tabs(), &[Tab::Browser, Tab::Journal]);
         assert!(panel.close_tab(Tab::Browser));
         assert_eq!(panel.active_tab, Tab::Journal);
-        assert_eq!(panel.open_tabs(), &[Tab::Home, Tab::Journal]);
+        assert_eq!(panel.open_tabs(), &[Tab::Journal]);
         assert!(!panel.close_tab(Tab::Browser));
         assert!(!panel.close_tab(Tab::Home));
     }
@@ -355,17 +362,24 @@ mod tests {
 
         assert!(panel.close_tab(Tab::Output));
         assert_eq!(panel.active_tab, Tab::Ports);
-        assert_eq!(panel.open_tabs(), &[Tab::Home, Tab::Terminal, Tab::Ports]);
+        assert_eq!(
+            panel.open_tabs(),
+            &[Tab::Browser, Tab::Terminal, Tab::Ports]
+        );
         assert!(panel.is_tab_open(Tab::Terminal));
         assert_eq!(panel.terminal.session_ids(), terminal_session_ids);
         assert!(!panel.terminal.has_running_sessions());
 
         assert!(panel.close_tab(Tab::Ports));
         assert_eq!(panel.active_tab, Tab::Terminal);
-        assert_eq!(panel.open_tabs(), &[Tab::Home, Tab::Terminal]);
+        assert_eq!(panel.open_tabs(), &[Tab::Browser, Tab::Terminal]);
         assert!(panel.is_tab_open(Tab::Terminal));
         assert_eq!(panel.terminal.session_ids(), terminal_session_ids);
         assert!(!panel.terminal.has_running_sessions());
+
+        assert!(panel.close_tab(Tab::Terminal));
+        assert_eq!(panel.active_tab, Tab::Browser);
+        assert_eq!(panel.open_tabs(), &[Tab::Browser]);
     }
 
     #[test]
@@ -403,7 +417,7 @@ mod tests {
         );
 
         let mut panel = Workspace::default();
-        panel.record_explicit_choice(&mut preferences);
+        assert_eq!(panel.active_tab, Tab::Browser);
         assert_eq!(preferences.panel_view_usage, [0; 7]);
         panel.select(Tab::Journal);
         panel.record_explicit_choice(&mut preferences);

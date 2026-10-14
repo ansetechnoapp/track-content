@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\ca657c25fe7eb8538a5b16543704d9521c9dc5323b40f7364eb54c439f57d226\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1280,
+    "height": 820
+  },
+  "projectState": "empty",
+  "executableSha256": "ca657c25fe7eb8538a5b16543704d9521c9dc5323b40f7364eb54c439f57d226",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-7nk5s2",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "sites-flow-dock",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\browser-panel-atelier-vertical-responsive-2026-10-14\\post-build-ca657c2\\flow-1280x820\\sites-flow-dock.png",
+      "sha256": "bcaed4ed6c57944a0e4796103300c307c8dfb60fadf3c7afe5e9994a67719bc3",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

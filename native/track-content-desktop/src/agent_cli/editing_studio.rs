@@ -1,7 +1,7 @@
 use super::{MAX_REQUEST_BYTES, MAX_SUBMISSION_BYTES, print_json};
 use crate::editing_studio::{
-    CorrectionBatch, CorrectionResult, PresentRequest, SCHEMA_VERSION, StudioStore, hash_file,
-    inspect_media, present_media,
+    CorrectionBatch, CorrectionResult, DesignPlanRequest, DesignPresentRequest, DesignStore,
+    PresentRequest, SCHEMA_VERSION, StudioStore, hash_file, inspect_media, present_media,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -19,6 +19,16 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio corrections renew <project-id> <batch-id> <agent-id>",
     "editing-studio corrections release <project-id> <batch-id> <agent-id>",
     "editing-studio corrections submit <result.json>",
+    "editing-studio design board <project-id>",
+    "editing-studio design require-approved <project-id>",
+    "editing-studio design plan <request.json>",
+    "editing-studio design present <request.json>",
+    "editing-studio design comments <project-id> <revision-id> <offset> <limit>",
+    "editing-studio design events <project-id> <after-event-id> [wait-ms]",
+    "editing-studio design corrections next <project-id> --claim <agent-id>",
+    "editing-studio design corrections acknowledge <project-id> <claim-id> <agent-id>",
+    "editing-studio design corrections renew <project-id> <claim-id> <agent-id>",
+    "editing-studio design corrections release <project-id> <claim-id> <agent-id>",
 ];
 
 pub fn catalog() -> serde_json::Value {
@@ -217,6 +227,87 @@ pub fn submit(request_path: &str) -> Result<(), String> {
     print_json(
         &json!({ "schema_version": SCHEMA_VERSION, "submitted": true, "correction_batch": batch }),
     )
+}
+
+pub fn design_board(project_id: &str) -> Result<(), String> {
+    let store = DesignStore::open()?;
+    let board = store.board(project_id)?;
+    print_json(&json!({"schema_version":SCHEMA_VERSION,"board":board}))
+}
+
+pub fn design_require_approved(project_id: &str) -> Result<(), String> {
+    let store = DesignStore::open()?;
+    let approval = store.require_current_approval(project_id)?;
+    print_json(&json!({"schema_version":SCHEMA_VERSION,"approval":approval}))
+}
+
+pub fn design_plan(request_path: &str) -> Result<(), String> {
+    let request: DesignPlanRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    let mut store = DesignStore::open()?;
+    let receipt = store.plan_scenes(&request)?;
+    print_json(&json!({"schema_version":SCHEMA_VERSION,"plan":receipt}))
+}
+
+pub fn design_present(request_path: &str) -> Result<(), String> {
+    let request: DesignPresentRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    if request.origin != "agent" {
+        return Err("editing-studio design present exige origin: agent; les imports humains passent par le Studio.".into());
+    }
+    let mut store = DesignStore::open()?;
+    let receipt = store.present(&request)?;
+    print_json(&json!({"schema_version":SCHEMA_VERSION,"receipt":receipt}))
+}
+
+pub fn design_comments(
+    project_id: &str,
+    revision_id: &str,
+    offset: &str,
+    limit: &str,
+) -> Result<(), String> {
+    let (offset, limit) = page(offset, limit)?;
+    let store = DesignStore::open()?;
+    let comments = store.comments(project_id, revision_id, offset, limit)?;
+    print_json(
+        &json!({"schema_version":SCHEMA_VERSION,"project_id":project_id,"revision_id":revision_id,"comments":comments}),
+    )
+}
+
+pub fn design_events(project_id: &str, cursor: &str, wait_ms: &str) -> Result<(), String> {
+    let cursor = cursor
+        .parse::<i64>()
+        .map_err(|_| "after_event_id doit être un entier positif.".to_owned())?;
+    let wait_ms = wait_ms
+        .parse::<u32>()
+        .map_err(|_| "wait_ms doit être compris entre 0 et 30000.".to_owned())?;
+    let store = DesignStore::open()?;
+    let page = store.events(project_id, cursor, wait_ms)?;
+    print_json(&json!({"schema_version":SCHEMA_VERSION,"events":page}))
+}
+
+pub fn design_claim_next(project_id: &str, agent_id: &str) -> Result<(), String> {
+    let mut store = DesignStore::open()?;
+    let claim = store.claim_next(project_id, agent_id)?;
+    print_json(
+        &json!({"schema_version":SCHEMA_VERSION,"project_id":project_id,"claimed":claim.is_some(),"correction":claim}),
+    )
+}
+
+pub fn design_acknowledge(project_id: &str, claim_id: &str, agent_id: &str) -> Result<(), String> {
+    let mut store = DesignStore::open()?;
+    let claim = store.acknowledge_claim(project_id, claim_id, agent_id)?;
+    print_json(&json!({"schema_version":SCHEMA_VERSION,"correction":claim}))
+}
+
+pub fn design_renew(project_id: &str, claim_id: &str, agent_id: &str) -> Result<(), String> {
+    let mut store = DesignStore::open()?;
+    let claim = store.renew_claim(project_id, claim_id, agent_id)?;
+    print_json(&json!({"schema_version":SCHEMA_VERSION,"correction":claim}))
+}
+
+pub fn design_release(project_id: &str, claim_id: &str, agent_id: &str) -> Result<(), String> {
+    let mut store = DesignStore::open()?;
+    let claim = store.release_claim(project_id, claim_id, agent_id)?;
+    print_json(&json!({"schema_version":SCHEMA_VERSION,"correction":claim}))
 }
 
 fn require_project(batch: &CorrectionBatch, project_id: &str) -> Result<(), String> {

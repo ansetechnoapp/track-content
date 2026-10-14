@@ -7,33 +7,45 @@ mod controller;
 mod embed;
 #[path = "flow_browser/media_import.rs"]
 mod media_import;
+#[path = "flow_browser/session_worker.rs"]
+mod session_worker;
 #[path = "flow_browser/status.rs"]
 mod status;
 #[path = "flow_browser/ui.rs"]
 mod ui;
 #[path = "flow_browser/windows.rs"]
 mod windows;
+use super::browser_tabs::{self, Snapshot};
 use eframe::{Frame, egui};
+pub(super) use embed::PageInfo;
 use embed::{
     Component,
-    protocol::{Bounds, Command},
+    protocol::{Bounds, Command, PageId},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
+    },
+    thread,
     time::{Duration, Instant},
 };
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const SESSION_RECORD_WRITE_INTERVAL: Duration = Duration::from_millis(250);
+pub(super) const BROWSER_HOME_URL: &str = embed::protocol::DEFAULT_HOME_URL;
 pub(super) fn cdp_status() -> serde_json::Value {
     status::status()
 }
 pub(super) fn runtime_status() -> serde_json::Value {
     match embed::executable() {
         Ok(executable) => {
-            serde_json::json!({"available":true,"engine":"CEF Chrome style","cef":"154.0.34","chromium":"154.0.8037.98","executable":executable,"sandbox":"cef_bootstrap","live_verified":false})
+            serde_json::json!({"available":true,"engine":"CEF Chrome style","cef":"154.0.34","chromium":"154.0.8037.98","executable":executable,"sandbox":"cef_bootstrap","bookmarks_page_api":"verified","live_verified":false})
         }
         Err(message) => {
             serde_json::json!({"available":false,"engine":"CEF Chrome style","message":message,"live_verified":false})
@@ -42,6 +54,12 @@ pub(super) fn runtime_status() -> serde_json::Value {
 }
 
 pub(super) fn destination(input: &str) -> Option<String> {
+    if input.trim().is_empty() {
+        return Some("chrome://bookmarks/".to_owned());
+    }
+    if matches!(input.trim(), "chrome://bookmarks" | "chrome://bookmarks/") {
+        return Some("chrome://bookmarks/".to_owned());
+    }
     if matches!(input.trim(), "chrome://extensions" | "chrome://extensions/") {
         return Some("chrome://extensions/".to_owned());
     }
@@ -60,11 +78,18 @@ pub(super) fn destination(input: &str) -> Option<String> {
     Some(url.to_string())
 }
 
+pub(super) fn saved_page_url(input: &str) -> Option<String> {
+    if input == "about:blank" {
+        return Some(BROWSER_HOME_URL.to_owned());
+    }
+    destination(input)
+}
+
 fn profile() -> Result<PathBuf, String> {
     Ok(crate::desktop_data::root()?.join("cef-browser/profile"))
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionRecord {
     schema_version: u32,
@@ -129,22 +154,191 @@ fn write_record(path: &Path, record: &SessionRecord) -> Result<(), String> {
 
 struct FlowSession {
     component: Component,
-    record: SessionRecord,
-    record_path: PathBuf,
-    _profile_lock: File,
+    record: Option<SessionRecord>,
     started_at: Instant,
+    view_created: bool,
+    worker_sender: SyncSender<SessionWorkerCommand>,
+    worker_events: Receiver<SessionWorkerEvent>,
+    pending_record: Option<(u64, SessionRecord)>,
+    record_in_flight: Option<u64>,
+    record_sequence: u64,
+    record_retry_at: Option<Instant>,
+    record_flush_at: Option<Instant>,
 }
 
-#[derive(Default)]
+enum SessionWorkerCommand {
+    WriteRecord {
+        sequence: u64,
+        record: SessionRecord,
+    },
+}
+
+enum SessionWorkerEvent {
+    RecordWritten {
+        sequence: u64,
+        result: Result<(), String>,
+    },
+    Error(String),
+    Exited,
+}
+
+struct SessionStartRequest {
+    generation: u64,
+    parent_window: u64,
+    initial_bounds: Bounds,
+    startup_pages: Vec<String>,
+    active_index: usize,
+    controlled: bool,
+}
+
+struct SessionStartResult {
+    generation: u64,
+    session: Option<FlowSession>,
+    error: Option<String>,
+}
+
+struct SessionStartTask {
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+    receiver: Receiver<Result<SessionStartResult, String>>,
+}
+
+impl SessionStartTask {
+    fn spawn(request: SessionStartRequest, ctx: egui::Context) -> Result<Self, String> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let (worker_sender, worker_receiver) = mpsc::sync_channel(1);
+        let (event_sender, event_receiver) = mpsc::sync_channel(8);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let generation = request.generation;
+        thread::Builder::new()
+            .name("flow-cef-session".into())
+            .spawn(move || {
+                session_worker::run_session_worker(
+                    request,
+                    worker_cancel,
+                    worker_receiver,
+                    worker_sender,
+                    event_sender,
+                    event_receiver,
+                    sender,
+                    ctx,
+                );
+            })
+            .map_err(|error| format!("Impossible de démarrer le superviseur CEF : {error}"))?;
+        Ok(Self {
+            generation,
+            cancel,
+            receiver,
+        })
+    }
+
+    fn cancel(&self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+
+    fn try_take(&mut self) -> Result<Option<Result<SessionStartResult, String>>, String> {
+        match self.receiver.try_recv() {
+            Ok(result) => Ok(Some(result)),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => {
+                Err("Le superviseur CEF s’est arrêté sans résultat de démarrage.".into())
+            }
+        }
+    }
+}
+
+impl Drop for SessionStartTask {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+impl FlowSession {
+    fn queue_record(&mut self, record: SessionRecord) {
+        self.record_sequence = self.record_sequence.wrapping_add(1);
+        self.record = Some(record.clone());
+        self.pending_record = Some((self.record_sequence, record));
+        self.record_flush_at
+            .get_or_insert_with(|| Instant::now() + SESSION_RECORD_WRITE_INTERVAL);
+    }
+}
+
+#[derive(Clone)]
+enum SnapshotIoRequest {
+    Load { generation: u64 },
+    Save { sequence: u64, snapshot: Snapshot },
+    Clear { sequence: u64 },
+}
+
+struct SnapshotIoResult {
+    request: SnapshotIoRequest,
+    result: Result<Option<Snapshot>, String>,
+}
+
+struct ProjectPollResult {
+    project_id: String,
+    generation: u64,
+    context: Result<media_import::ProjectContext, String>,
+}
+
+fn project_poll_matches_request(
+    result: &ProjectPollResult,
+    project_id: &str,
+    generation: u64,
+) -> bool {
+    result.project_id == project_id && result.generation == generation
+}
+
+fn session_start_is_current(
+    result_generation: u64,
+    task_generation: u64,
+    current_generation: u64,
+    visible: bool,
+    has_session: bool,
+) -> bool {
+    visible
+        && !has_session
+        && result_generation == task_generation
+        && result_generation == current_generation
+}
+
 pub(super) struct FlowBrowser {
     session: Option<FlowSession>,
+    startup_task: Option<SessionStartTask>,
+    session_generation: u64,
+    snapshot_io_task: Option<super::jobs_poll::Task<SnapshotIoResult>>,
+    snapshot_io_in_flight: Option<SnapshotIoRequest>,
+    pending_snapshot_io: Option<SnapshotIoRequest>,
+    snapshot_io_sequence: u64,
+    snapshot_restore_generation: Option<u64>,
+    pending_snapshot: Option<Snapshot>,
+    snapshot_retry_at: Option<Instant>,
     status: String,
+    error_feedback: Option<String>,
     controller: Option<controller::Controller>,
     requested_url: String,
+    pages: Vec<PageInfo>,
+    active_page_id: Option<PageId>,
+    startup_pages: Vec<String>,
+    startup_active_index: usize,
+    restore_tabs_enabled: bool,
+    restore_on_next_open: bool,
+    last_saved_snapshot: Option<Snapshot>,
+    last_unrestorable_pages: Option<Vec<String>>,
     pending_open: bool,
+    startup_retry_used: bool,
     controlled: bool,
     closing_started: Option<Instant>,
+    closing_error: Option<String>,
     project: Option<media_import::Project>,
+    target_project: Option<media_import::ProjectTarget>,
+    active_project_id: String,
+    project_generation: u64,
+    project_poll_error: Option<String>,
+    recovered_project_poll_error: Option<String>,
+    project_poll_worker: Option<super::jobs_poll::Task<ProjectPollResult>>,
+    project_change_pending: bool,
     last_project_poll: Option<Instant>,
     imported_project: Option<String>,
     last_report_operation_id: String,
@@ -152,6 +346,63 @@ pub(super) struct FlowBrowser {
     project_selection_request: bool,
     show_report_details: bool,
     resume_picker_after_mode_switch: bool,
+}
+
+impl Default for FlowBrowser {
+    fn default() -> Self {
+        Self {
+            session: None,
+            startup_task: None,
+            session_generation: 0,
+            snapshot_io_task: None,
+            snapshot_io_in_flight: None,
+            pending_snapshot_io: None,
+            snapshot_io_sequence: 0,
+            snapshot_restore_generation: None,
+            pending_snapshot: None,
+            snapshot_retry_at: None,
+            status: String::new(),
+            error_feedback: None,
+            controller: None,
+            requested_url: String::new(),
+            pages: Vec::new(),
+            active_page_id: None,
+            startup_pages: Vec::new(),
+            startup_active_index: 0,
+            restore_tabs_enabled: true,
+            restore_on_next_open: true,
+            last_saved_snapshot: None,
+            last_unrestorable_pages: None,
+            pending_open: false,
+            startup_retry_used: false,
+            controlled: false,
+            closing_started: None,
+            closing_error: None,
+            project: None,
+            target_project: None,
+            active_project_id: String::new(),
+            project_generation: 0,
+            project_poll_error: None,
+            recovered_project_poll_error: None,
+            project_poll_worker: None,
+            project_change_pending: false,
+            last_project_poll: None,
+            imported_project: None,
+            last_report_operation_id: String::new(),
+            project_media_request: None,
+            project_selection_request: false,
+            show_report_details: false,
+            resume_picker_after_mode_switch: false,
+        }
+    }
+}
+
+fn tabs_snapshot_path() -> Result<PathBuf, String> {
+    let profile = profile()?;
+    let directory = profile
+        .parent()
+        .ok_or("Dossier local du navigateur indisponible.")?;
+    Ok(directory.join("browser-tabs.json"))
 }
 
 impl FlowBrowser {
@@ -164,11 +415,11 @@ impl FlowBrowser {
         let Some(child) = component.window else {
             return Ok(None);
         };
-        let actual = windows::child_placement(component.parent, child)?;
+        let actual = windows::child_placement(component.parent as _, child as _)?;
         Ok(Some(serde_json::json!({
             "requested": component.requested_bounds(),
             "actual": {"x":actual.x,"y":actual.y,"width":actual.width,"height":actual.height,"dpi":actual.dpi},
-            "pid":component.process.pid,
+            "pid":component.pid,
             "parent":component.parent as u64,
             "child":child as u64,
         })))
@@ -176,6 +427,187 @@ impl FlowBrowser {
 
     pub fn status(&self) -> &str {
         &self.status
+    }
+
+    pub fn error_feedback_messages(&self) -> Vec<String> {
+        let mut messages = Vec::new();
+        if let Some(error) = self.error_feedback.as_deref() {
+            messages.push(error.to_owned());
+        }
+        if let Some(error) = self
+            .controller
+            .as_ref()
+            .and_then(|controller| controller.state.error.as_deref())
+        {
+            messages.push(error.to_owned());
+        }
+        if self.controller.as_ref().is_some_and(|controller| {
+            controller.state.pending_import.is_some() && controller.state.error.is_some()
+        }) {
+            messages.push(
+                "Rattachement non confirmé. Libérer le projet conserve le reçu et les fichiers sur disque."
+                    .to_owned(),
+            );
+        }
+        if let Some(error) = self.closing_error.as_deref() {
+            messages.push(error.to_owned());
+        }
+        if let Some(target) = self.target_project.as_ref() {
+            if let Some(reason) = target.import_block_reason.as_deref() {
+                messages.push(reason.to_owned());
+            } else if let Some(error) = self.project_poll_error.as_deref() {
+                messages.push(error.to_owned());
+            }
+            if let Some(warning) = self.project_context_change_warning(&target.project_id) {
+                messages.push(warning.to_owned());
+            }
+        } else if let Some(error) = self.project_poll_error.as_deref() {
+            messages.push(error.to_owned());
+        } else if !self.active_project_id.trim().is_empty() {
+            messages.push(
+                "Le projet actif n’est pas présent dans le registre Desktop synchronisé."
+                    .to_owned(),
+            );
+        }
+        if let Some(report) = self
+            .controller
+            .as_ref()
+            .and_then(|controller| controller.state.import_report.as_ref())
+        {
+            if !report.verified || report.failed_count > 0 {
+                messages.push(if report.saved_count > 0 {
+                    format!(
+                        "Import partiel · {} média(s) vérifié(s), {} échec(s) dans « {} »",
+                        report
+                            .artifacts
+                            .iter()
+                            .filter(|item| {
+                                item.verification.present
+                                    && item.verification.size_matches
+                                    && item.verification.hash_matches
+                                    && item.verification.project_reference_matches
+                                    && item.verification.error.is_none()
+                            })
+                            .count(),
+                        report.failed_count,
+                        report.project_title
+                    )
+                } else {
+                    format!(
+                        "Aucun média n’a été enregistré dans « {} »",
+                        report.project_title
+                    )
+                });
+            }
+            for item in &report.artifacts {
+                let verified = item.verification.present
+                    && item.verification.size_matches
+                    && item.verification.hash_matches
+                    && item.verification.project_reference_matches
+                    && item.verification.error.is_none();
+                if !verified {
+                    if let Some(error) = item.verification.error.as_deref() {
+                        messages.push(format!("{} : {error}", item.artifact.name));
+                    } else {
+                        messages.push(format!(
+                            "Vérification incomplète pour « {} ».",
+                            item.artifact.name
+                        ));
+                    }
+                }
+            }
+            for failure in &report.failures {
+                messages.push(format!("{} · {}", failure.name, failure.reason));
+            }
+            messages.extend(report.cleanup_warnings.iter().cloned());
+        }
+        messages
+    }
+
+    fn set_error_feedback(&mut self, error: impl Into<String>) {
+        let error = error.into();
+        self.status = error.clone();
+        self.error_feedback = Some(error);
+    }
+
+    fn set_status(&mut self, status: impl Into<String>) {
+        self.status = status.into();
+        self.error_feedback = None;
+    }
+
+    fn clear_error_feedback(&mut self) {
+        self.error_feedback = None;
+    }
+
+    fn schedule_startup_retry(&mut self) -> bool {
+        if self.startup_retry_used {
+            return false;
+        }
+        self.startup_retry_used = true;
+        self.pending_open = true;
+        self.closing_error = None;
+        self.set_error_feedback(
+            "Échec temporaire du démarrage Chromium · nouvelle tentative après fermeture…",
+        );
+        true
+    }
+
+    pub(super) fn has_current_project_context(&self) -> bool {
+        let Some(project) = self.project.as_ref() else {
+            return false;
+        };
+        self.project_poll_error.is_none()
+            && project.project_id == self.active_project_id
+            && self.target_project.as_ref().is_some_and(|target| {
+                target.project_id == project.project_id && target.import_block_reason.is_none()
+            })
+    }
+
+    pub(super) fn project_context_change_warning(
+        &self,
+        target_project_id: &str,
+    ) -> Option<&'static str> {
+        if target_project_id == self.active_project_id {
+            return None;
+        }
+        let pending_recovery = self
+            .controller
+            .as_ref()
+            .and_then(|controller| controller.state.pending_import.as_ref())
+            .is_some_and(|pending| pending.project_id == target_project_id);
+        Some(if pending_recovery {
+            "Un import attend sa vérification sur le projet précédent. Reprends-le avant de changer de cible."
+        } else {
+            "Une opération est en cours sur le projet précédent. Le changement de cible sera appliqué à sa fin."
+        })
+    }
+
+    fn record_project_poll_error(&mut self, error: &str) {
+        self.project_poll_error = Some(error.to_owned());
+        if let Some(target) = self.target_project.as_mut() {
+            target.import_block_reason = Some(format!(
+                "Le contexte du projet actif n’a pas pu être vérifié : {error}"
+            ));
+        }
+
+        let binding_frozen = self.controller.as_ref().is_some_and(|controller| {
+            controller.state.phase.busy() || controller.state.pending_import.is_some()
+        });
+        if binding_frozen {
+            return;
+        }
+
+        if self.project.is_some() {
+            let clear_result = self
+                .controller
+                .as_mut()
+                .map(|controller| controller.send(controller::Command::Project(None)))
+                .unwrap_or(Ok(()));
+            match clear_result {
+                Ok(()) => self.project = None,
+                Err(clear_error) => self.set_error_feedback(clear_error),
+            }
+        }
     }
 
     #[cfg(feature = "gui-diagnostics")]
@@ -191,7 +623,23 @@ impl FlowBrowser {
         })
     }
 
-    pub fn poll(&mut self, project_id: &str) -> Result<(), String> {
+    pub fn poll(&mut self, ctx: &egui::Context, project_id: &str) -> Result<(), String> {
+        if self.active_project_id != project_id {
+            self.active_project_id = project_id.to_owned();
+            self.project_generation = self.project_generation.wrapping_add(1);
+            let binding_frozen = self.controller.as_ref().is_some_and(|controller| {
+                controller.state.phase.busy() || controller.state.pending_import.is_some()
+            });
+            if !binding_frozen {
+                self.project = None;
+                self.target_project = None;
+            }
+            self.project_change_pending = true;
+            self.last_project_poll = None;
+            if let Some(error) = self.project_poll_error.take() {
+                self.recovered_project_poll_error = Some(error);
+            }
+        }
         if let Some(controller) = self.controller.as_mut() {
             controller.poll();
             if let Some(report) = controller.state.import_report.as_ref()
@@ -208,36 +656,112 @@ impl FlowBrowser {
         {
             return Ok(());
         }
-        if self
-            .last_project_poll
-            .is_some_and(|last| last.elapsed() < Duration::from_millis(800))
-        {
-            return Ok(());
+        if self.project_change_pending {
+            if let Some(controller) = &mut self.controller {
+                controller.send(controller::Command::Project(None))?;
+            }
+            self.project_change_pending = false;
+            self.project = None;
+            self.target_project = None;
         }
-        self.last_project_poll = Some(Instant::now());
-        let next = if project_id.trim().is_empty() {
-            None
-        } else {
-            match media_import::project(project_id) {
-                Ok(project) => Some(project),
-                Err(e) => {
-                    self.project = None;
-                    if let Some(controller) = &mut self.controller {
-                        controller.send(controller::Command::Project(None))?;
+
+        let completed_project_poll = self
+            .project_poll_worker
+            .as_mut()
+            .map(super::jobs_poll::Task::try_take);
+        if let Some(result) = completed_project_poll {
+            match result {
+                Ok(Some(Ok(result))) => {
+                    self.project_poll_worker = None;
+                    if project_poll_matches_request(
+                        &result,
+                        &self.active_project_id,
+                        self.project_generation,
+                    ) {
+                        let context = match result.context {
+                            Ok(context) => {
+                                if let Some(error) = self.project_poll_error.take() {
+                                    self.recovered_project_poll_error = Some(error);
+                                }
+                                context
+                            }
+                            Err(error) => {
+                                self.record_project_poll_error(&error);
+                                return Err(error);
+                            }
+                        };
+                        let next_project = context.import_project;
+                        let changed = self.project.as_ref().map(|project| {
+                            (
+                                &project.project_id,
+                                &project.title,
+                                project.revision,
+                                &project.draft_id,
+                            )
+                        }) != next_project.as_ref().map(|project| {
+                            (
+                                &project.project_id,
+                                &project.title,
+                                project.revision,
+                                &project.draft_id,
+                            )
+                        });
+                        if changed {
+                            if let Some(controller) = &mut self.controller {
+                                controller
+                                    .send(controller::Command::Project(next_project.clone()))?;
+                            }
+                            self.project = next_project;
+                        }
+                        self.target_project = Some(context.target);
                     }
-                    return Err(e);
+                }
+                Ok(Some(Err(error))) | Err(error) => {
+                    self.project_poll_worker = None;
+                    self.record_project_poll_error(&error);
+                    return Err(error);
+                }
+                Ok(None) => {}
+            }
+        }
+
+        let due = self
+            .last_project_poll
+            .is_none_or(|last| last.elapsed() >= Duration::from_millis(800));
+        if self.project_poll_worker.is_none() && due {
+            self.last_project_poll = Some(Instant::now());
+            if project_id.trim().is_empty() {
+                self.project = None;
+                self.target_project = None;
+            } else {
+                let worker_project_id = project_id.to_owned();
+                let worker_generation = self.project_generation;
+                let task = super::jobs_poll::Task::spawn(
+                    "sites-flow-project-poll",
+                    ctx.clone(),
+                    move || {
+                        let context = media_import::project_context(&worker_project_id);
+                        Ok(ProjectPollResult {
+                            project_id: worker_project_id,
+                            generation: worker_generation,
+                            context,
+                        })
+                    },
+                );
+                match task {
+                    Ok(task) => self.project_poll_worker = Some(task),
+                    Err(error) => {
+                        self.record_project_poll_error(&error);
+                        return Err(error);
+                    }
                 }
             }
-        };
-        let changed = self.project.as_ref().map(|p| (&p.project_id, p.revision))
-            != next.as_ref().map(|p| (&p.project_id, p.revision));
-        if changed {
-            if let Some(controller) = &mut self.controller {
-                controller.send(controller::Command::Project(next.clone()))?;
-            }
-            self.project = next;
         }
         Ok(())
+    }
+
+    pub fn take_recovered_project_poll_error(&mut self) -> Option<String> {
+        self.recovered_project_poll_error.take()
     }
 
     pub fn take_imported_project(&mut self) -> Option<String> {
@@ -251,13 +775,370 @@ impl FlowBrowser {
         std::mem::take(&mut self.project_selection_request)
     }
     pub fn current_page(&self) -> Option<&str> {
+        let active_id = self.active_page_id?;
+        self.pages
+            .iter()
+            .find(|page| page.id == active_id)
+            .map(|page| page.url.as_str())
+            .filter(|url| !url.is_empty())
+    }
+
+    pub fn pages(&self) -> &[PageInfo] {
+        &self.pages
+    }
+
+    pub fn active_page_id(&self) -> Option<PageId> {
+        self.active_page_id
+    }
+
+    pub fn has_page_view(&self) -> bool {
         self.session
             .as_ref()
-            .map(|s| s.component.page.as_str())
-            .filter(|s| !s.is_empty())
+            .is_some_and(|session| session.component.window.is_some())
+    }
+
+    /// Offers a manual retry only after startup has stopped and no CEF view remains.
+    pub fn can_retry_open(&self) -> bool {
+        !self.has_page_view()
+            && self.session.is_none()
+            && self.startup_task.is_none()
+            && !self.pending_open
+            && self.closing_started.is_none()
+            && self.startup_retry_used
+            && (self.error_feedback.is_some() || self.closing_error.is_some())
+    }
+
+    pub fn native_navigation_ready(&self) -> bool {
+        self.session
+            .as_ref()
+            .and_then(|session| session.component.window)
+            .is_some_and(|window| windows::native_chrome_viewport(window as _))
+    }
+
+    pub fn focus_native_address(&self) -> Result<(), String> {
+        self.session
+            .as_ref()
+            .ok_or("Navigateur en attente.")?
+            .component
+            .send(Command::FocusAddress)
+    }
+
+    fn queue_snapshot_clear(&mut self) {
+        self.snapshot_io_sequence = self.snapshot_io_sequence.wrapping_add(1);
+        self.pending_snapshot_io = Some(SnapshotIoRequest::Clear {
+            sequence: self.snapshot_io_sequence,
+        });
+        self.snapshot_retry_at = None;
+    }
+
+    fn queue_snapshot_save(&mut self, snapshot: Snapshot) {
+        self.snapshot_io_sequence = self.snapshot_io_sequence.wrapping_add(1);
+        self.pending_snapshot = Some(snapshot.clone());
+        self.pending_snapshot_io = Some(SnapshotIoRequest::Save {
+            sequence: self.snapshot_io_sequence,
+            snapshot,
+        });
+        self.snapshot_retry_at = None;
+    }
+
+    fn poll_snapshot_io(&mut self, ctx: &egui::Context) {
+        if let Some(task) = self.snapshot_io_task.as_mut() {
+            match task.try_take() {
+                Ok(Some(Ok(result))) => {
+                    self.snapshot_io_task = None;
+                    self.snapshot_io_in_flight = None;
+                    self.apply_snapshot_io_result(result);
+                }
+                Ok(Some(Err(error))) | Err(error) => {
+                    self.snapshot_io_task = None;
+                    let failed = self.snapshot_io_in_flight.take();
+                    self.set_error_feedback(format!(
+                        "Worker de sauvegarde des onglets interrompu : {error}"
+                    ));
+                    self.retry_snapshot_operation(failed);
+                }
+                Ok(None) => {}
+            }
+        }
+        if self.snapshot_io_task.is_some()
+            || self.snapshot_retry_at.is_some_and(|at| Instant::now() < at)
+        {
+            return;
+        }
+        let Some(request) = self.pending_snapshot_io.take() else {
+            return;
+        };
+        let worker_request = request.clone();
+        match super::jobs_poll::Task::spawn("sites-browser-tabs-io", ctx.clone(), move || {
+            let result = tabs_snapshot_path().and_then(|path| match &worker_request {
+                SnapshotIoRequest::Load { .. } => browser_tabs::load(&path),
+                SnapshotIoRequest::Save { snapshot, .. } => {
+                    browser_tabs::save(&path, snapshot).map(|()| None)
+                }
+                SnapshotIoRequest::Clear { .. } => browser_tabs::clear(&path).map(|()| None),
+            });
+            Ok(SnapshotIoResult {
+                request: worker_request,
+                result,
+            })
+        }) {
+            Ok(task) => {
+                self.snapshot_io_in_flight = Some(request);
+                self.snapshot_io_task = Some(task);
+            }
+            Err(error) => {
+                self.set_error_feedback(error);
+                self.pending_snapshot_io = Some(request);
+                self.snapshot_retry_at = Some(Instant::now() + Duration::from_secs(2));
+            }
+        }
+    }
+
+    fn apply_snapshot_io_result(&mut self, result: SnapshotIoResult) {
+        match result.request {
+            SnapshotIoRequest::Load { generation } => {
+                if self.snapshot_restore_generation != Some(generation)
+                    || generation != self.session_generation
+                {
+                    return;
+                }
+                self.snapshot_restore_generation = None;
+                match result.result {
+                    Ok(Some(snapshot)) => {
+                        self.startup_pages = snapshot
+                            .pages
+                            .iter()
+                            .map(|url| {
+                                if url == "about:blank" {
+                                    BROWSER_HOME_URL.to_owned()
+                                } else {
+                                    url.clone()
+                                }
+                            })
+                            .collect();
+                        self.startup_active_index = snapshot.active_index;
+                        self.requested_url = self
+                            .startup_pages
+                            .first()
+                            .cloned()
+                            .unwrap_or_else(|| BROWSER_HOME_URL.to_owned());
+                        self.last_saved_snapshot = Some(snapshot);
+                        self.pending_snapshot = None;
+                        self.set_status("Restauration des onglets du Navigateur…");
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.restore_on_next_open = self.restore_tabs_enabled;
+                        self.set_error_feedback(format!(
+                            "{error} · la sauvegarde est conservée; ouverture de l’adresse demandée."
+                        ));
+                    }
+                }
+            }
+            SnapshotIoRequest::Save { sequence, snapshot } => match result.result {
+                Ok(_) => {
+                    if sequence == self.snapshot_io_sequence {
+                        self.last_saved_snapshot = Some(snapshot.clone());
+                        if self.pending_snapshot.as_ref() == Some(&snapshot) {
+                            self.pending_snapshot = None;
+                        }
+                    }
+                    self.snapshot_retry_at = None;
+                }
+                Err(error) => {
+                    if sequence == self.snapshot_io_sequence {
+                        self.set_error_feedback(error);
+                        self.pending_snapshot = Some(snapshot.clone());
+                        self.pending_snapshot_io =
+                            Some(SnapshotIoRequest::Save { sequence, snapshot });
+                        self.snapshot_retry_at = Some(Instant::now() + Duration::from_secs(2));
+                    }
+                }
+            },
+            SnapshotIoRequest::Clear { sequence } => match result.result {
+                Ok(_) => {
+                    if sequence == self.snapshot_io_sequence {
+                        self.last_saved_snapshot = None;
+                        self.pending_snapshot = None;
+                    }
+                    self.snapshot_retry_at = None;
+                }
+                Err(error) => {
+                    if sequence == self.snapshot_io_sequence {
+                        self.set_error_feedback(error);
+                        self.pending_snapshot_io = Some(SnapshotIoRequest::Clear { sequence });
+                        self.snapshot_retry_at = Some(Instant::now() + Duration::from_secs(2));
+                    }
+                }
+            },
+        }
+    }
+
+    fn retry_snapshot_operation(&mut self, failed: Option<SnapshotIoRequest>) {
+        let Some(failed) = failed else {
+            return;
+        };
+        match failed {
+            SnapshotIoRequest::Load { generation }
+                if self.snapshot_restore_generation == Some(generation)
+                    && generation == self.session_generation =>
+            {
+                self.snapshot_restore_generation = None;
+                self.restore_on_next_open = self.restore_tabs_enabled;
+                self.set_error_feedback(
+                    "Lecture du snapshot interrompue; fichier conservé, ouverture de l’adresse demandée.",
+                );
+            }
+            SnapshotIoRequest::Save { sequence, snapshot }
+                if sequence == self.snapshot_io_sequence =>
+            {
+                self.pending_snapshot_io = Some(SnapshotIoRequest::Save { sequence, snapshot });
+                self.snapshot_retry_at = Some(Instant::now() + Duration::from_secs(2));
+            }
+            SnapshotIoRequest::Clear { sequence } if sequence == self.snapshot_io_sequence => {
+                self.pending_snapshot_io = Some(SnapshotIoRequest::Clear { sequence });
+                self.snapshot_retry_at = Some(Instant::now() + Duration::from_secs(2));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn set_restore_tabs_enabled(&mut self, enabled: bool) -> Result<(), String> {
+        if enabled == self.restore_tabs_enabled {
+            return Ok(());
+        }
+        if !enabled {
+            self.queue_snapshot_clear();
+            self.last_saved_snapshot = None;
+            self.pending_snapshot = None;
+            self.snapshot_restore_generation = None;
+            if self.session.is_none() && self.pages.is_empty() {
+                self.restore_on_next_open = true;
+            }
+        } else if self.session.is_none() && self.pages.is_empty() {
+            self.restore_on_next_open = true;
+        }
+        self.restore_tabs_enabled = enabled;
+        Ok(())
+    }
+
+    pub fn restore_tabs_enabled(&self) -> bool {
+        self.restore_tabs_enabled
+    }
+
+    pub fn tab_actions_locked(&self) -> bool {
+        self.closing_started.is_some()
+            || self.resume_picker_after_mode_switch
+            || self.import_busy()
+            || self.controller.as_ref().is_some_and(|controller| {
+                controller.state.phase.picking() || controller.state.phase.busy()
+            })
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.component.restore_pending())
+    }
+
+    pub fn new_page(&mut self) -> Result<(), String> {
+        if self.tab_actions_locked() {
+            return Err("Termine la sélection ou l’import Flow avant de changer de page.".into());
+        }
+        if let Some(session) = self.session.as_mut() {
+            return session.component.new_page();
+        }
+        self.startup_retry_used = false;
+        self.restore_on_next_open = false;
+        self.advance_session_generation();
+        self.snapshot_restore_generation = None;
+        self.startup_pages = vec![BROWSER_HOME_URL.to_owned()];
+        self.startup_active_index = 0;
+        self.requested_url = BROWSER_HOME_URL.to_owned();
+        self.pending_open = true;
+        self.set_status("Ouverture de la page d’accueil…");
+        Ok(())
+    }
+
+    pub fn activate_page(&mut self, page_id: PageId) -> Result<(), String> {
+        if self.tab_actions_locked() {
+            return Err("Termine la sélection ou l’import Flow avant de changer de page.".into());
+        }
+        let session = self
+            .session
+            .as_mut()
+            .ok_or("Ouvre d’abord le navigateur intégré.")?;
+        session.component.activate_page(page_id)
+    }
+
+    pub fn close_page(&mut self, page_id: PageId) -> Result<(), String> {
+        if self.tab_actions_locked() {
+            return Err("Termine la sélection ou l’import Flow avant de fermer une page.".into());
+        }
+        let session = self
+            .session
+            .as_mut()
+            .ok_or("Ouvre d’abord le navigateur intégré.")?;
+        session.component.close_page(page_id)
+    }
+
+    fn persist_pages(&mut self, force: bool) -> Result<(), String> {
+        if !self.restore_tabs_enabled || self.restore_on_next_open || !self.startup_pages.is_empty()
+        {
+            return Ok(());
+        }
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.component.restore_pending())
+        {
+            return Ok(());
+        }
+        let Some(active_page_id) = self.active_page_id else {
+            return Ok(());
+        };
+        let Some(active_index) = self.pages.iter().position(|page| page.id == active_page_id)
+        else {
+            return Ok(());
+        };
+        if self.pages.iter().any(|page| page.url.is_empty()) {
+            return Ok(());
+        }
+        let urls = self
+            .pages
+            .iter()
+            .map(|page| saved_page_url(&page.url).unwrap_or_else(|| page.url.clone()))
+            .collect::<Vec<_>>();
+        let snapshot = match Snapshot::new(urls, active_index) {
+            Ok(snapshot) => snapshot,
+            Err(_) => {
+                let current_pages = self.pages.iter().map(|page| page.url.clone()).collect();
+                if self.last_unrestorable_pages.as_ref() != Some(&current_pages) {
+                    self.set_error_feedback("Les pages ouvertes dépassent les règles de sauvegarde; la sauvegarde précédente sera effacée en arrière-plan.");
+                    self.last_unrestorable_pages = Some(current_pages);
+                    self.last_saved_snapshot = None;
+                    self.pending_snapshot = None;
+                    self.queue_snapshot_clear();
+                }
+                return Ok(());
+            }
+        };
+        self.last_unrestorable_pages = None;
+        if self.snapshot_retry_at.is_some_and(|at| Instant::now() < at) {
+            return Ok(());
+        }
+        if (!force && self.last_saved_snapshot.as_ref() == Some(&snapshot))
+            || self.pending_snapshot.as_ref() == Some(&snapshot)
+        {
+            return Ok(());
+        }
+        self.queue_snapshot_save(snapshot);
+        Ok(())
     }
     pub fn controls_ready(&self) -> bool {
         self.closing_started.is_none()
+            && !self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.component.restore_pending())
             && self
                 .controller
                 .as_ref()
@@ -273,6 +1154,10 @@ impl FlowBrowser {
     }
     pub fn navigation_ready(&self) -> bool {
         self.closing_started.is_none()
+            && !self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.component.restore_pending())
             && self
                 .session
                 .as_ref()
@@ -287,11 +1172,43 @@ impl FlowBrowser {
             .session
             .as_ref()
             .ok_or("Ouvre d’abord le navigateur.")?;
+        let page_id = session
+            .component
+            .active_page_id()
+            .ok_or("Aucune page active dans le navigateur.")?;
         session.component.send(match action {
-            "back" => Command::Back,
-            "forward" => Command::Forward,
-            _ => Command::Reload,
+            "back" => Command::Back { page_id },
+            "forward" => Command::Forward { page_id },
+            _ => Command::Reload { page_id },
         })
+    }
+
+    pub fn import_bookmark(
+        &self,
+        request: &super::bookmarks::ImportRequest,
+    ) -> Result<bool, String> {
+        let session = self
+            .session
+            .as_ref()
+            .ok_or("Ouvre le gestionnaire natif des favoris avant le transfert.")?;
+        let page_id = session
+            .component
+            .active_page_id()
+            .ok_or("Aucune page active dans le navigateur.")?;
+        if !matches!(
+            session.component.page.as_str(),
+            "chrome://bookmarks/" | "chrome://bookmarks"
+        ) {
+            return Err("Ouvre chrome://bookmarks/ avant de reprendre le transfert.".into());
+        }
+        session.component.import_bookmark(page_id, request)
+    }
+
+    pub fn take_bookmark_import_results(&mut self) -> Vec<embed::BookmarkImportResult> {
+        self.session
+            .as_mut()
+            .map(|session| session.component.take_bookmark_import_results())
+            .unwrap_or_default()
     }
 
     pub(super) fn switch_mode(&mut self, controlled: bool) -> Result<(), String> {
@@ -308,18 +1225,36 @@ impl FlowBrowser {
         if self.closing_started.is_some() {
             return Ok(());
         }
-        if let Some(page) = self
-            .current_page()
-            .filter(|p| super::normalize_navigation_url(p).is_ok())
+        self.startup_retry_used = false;
+        self.advance_session_generation();
+        self.snapshot_restore_generation = None;
+        self.startup_pages.clear();
+        self.startup_active_index = 0;
+        let active_page_id = self.active_page_id;
+        for page in &self.pages {
+            if let Some(url) = saved_page_url(&page.url) {
+                if Some(page.id) == active_page_id {
+                    self.startup_active_index = self.startup_pages.len();
+                }
+                self.startup_pages.push(url);
+            }
+        }
+        if self.startup_pages.is_empty()
+            && let Some(page) = self.current_page()
+            && let Some(page) = saved_page_url(page)
         {
-            self.requested_url = page.to_owned();
+            self.startup_pages.push(page);
+        }
+        if let Some(page) = self.startup_pages.get(self.startup_active_index) {
+            self.requested_url = page.clone();
         }
         self.controlled = controlled;
         if let Some(session) = &self.session {
             session.component.send(Command::Close)?;
             self.controller.take();
             self.closing_started = Some(Instant::now());
-            self.status = "Changement de mode · fermeture du navigateur…".into();
+            self.pending_open = true;
+            self.set_status("Changement de mode · fermeture du navigateur…");
         } else {
             self.pending_open = true;
         }
@@ -336,9 +1271,9 @@ impl FlowBrowser {
         if let Some(session) = &self.session {
             session.component.send(Command::Close)?;
             self.closing_started = Some(Instant::now());
-            self.status =
-                "Nouvelle demande de fermeture envoyée au composant CEF; attente de sa sortie."
-                    .to_owned();
+            self.set_status(
+                "Nouvelle demande de fermeture envoyée au composant CEF; attente de sa sortie.",
+            );
         } else {
             self.pending_open = true;
             self.closing_started = None;
@@ -346,85 +1281,300 @@ impl FlowBrowser {
         Ok(())
     }
 
-    pub fn open(&mut self, input: &str) -> Result<(), String> {
+    fn advance_session_generation(&mut self) {
+        self.session_generation = self.session_generation.wrapping_add(1);
+        if let Some(task) = self.startup_task.as_ref() {
+            task.cancel();
+        }
+    }
+
+    pub fn open(&mut self, input: &str, restore_snapshot: bool) -> Result<(), String> {
         let url = destination(input).ok_or("L’adresse doit être un site HTTP ou HTTPS valide.")?;
-        embed::executable()?;
-        self.requested_url = url.clone();
+        self.clear_error_feedback();
         if self.closing_started.is_some() {
+            self.startup_retry_used = false;
+            self.advance_session_generation();
+            self.closing_error = None;
+            if self.startup_pages.is_empty() {
+                self.startup_pages = vec![url.clone()];
+                self.startup_active_index = 0;
+            } else if let Some(current) = self.startup_pages.get_mut(self.startup_active_index) {
+                *current = url.clone();
+            }
+            self.requested_url = url;
+            self.pending_open = true;
             return Ok(());
         }
-        if let Some(session) = &self.session {
-            if session.component.process.is_alive()? {
-                return session.component.send(Command::Navigate { url });
+        if let Some(session) = self.session.as_mut() {
+            if session.component.process_is_alive() {
+                let page_id = session
+                    .component
+                    .active_page_id()
+                    .ok_or("Aucune page active dans le navigateur.")?;
+                self.requested_url = url.clone();
+                return session.component.navigate(page_id, url);
             }
             self.controller.take();
             self.session.take();
         }
+        self.startup_retry_used = false;
+        self.advance_session_generation();
+        self.requested_url = url.clone();
+        self.startup_pages = vec![url];
+        self.startup_active_index = 0;
         self.pending_open = true;
-        self.status = "Ouverture du navigateur intégré…".into();
+        self.snapshot_restore_generation = None;
+        if matches!(
+            self.pending_snapshot_io,
+            Some(SnapshotIoRequest::Load { .. })
+        ) {
+            self.pending_snapshot_io = None;
+        }
+        if restore_snapshot && self.restore_on_next_open {
+            self.restore_on_next_open = false;
+            if self.restore_tabs_enabled {
+                self.snapshot_restore_generation = Some(self.session_generation);
+                self.pending_snapshot_io = Some(SnapshotIoRequest::Load {
+                    generation: self.session_generation,
+                });
+            }
+        }
+        self.set_status("Ouverture du navigateur intégré…");
         Ok(())
     }
 
-    fn start(
+    fn start_session_worker(
         &mut self,
+        ctx: &egui::Context,
         frame: &Frame,
         rect: egui::Rect,
         pixels_per_point: f32,
     ) -> Result<(), String> {
-        let profile = profile()?;
-        fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(profile.join("session.lock"))
-            .map_err(|e| e.to_string())?;
-        lock.try_lock().map_err(|_| {
-            "Le profil navigateur est déjà utilisé par une autre fenêtre Track Content.".to_owned()
-        })?;
-        let record_path = profile.join("session.json");
-        if let Some(record) = read_record(&record_path)?
-            && let Some(process) =
-                windows::BrowserProcess::open(record.process_id, &record.executable)?
-            && process.created_at == record.process_created_at
-        {
-            return Err("Le précédent composant navigateur ferme encore son profil; réessaie dans un instant.".into());
-        }
-        match fs::remove_file(profile.join("DevToolsActivePort")) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string()),
-        }
-        let parent = windows::owner_window(frame)?;
-        let component = Component::start(
-            parent,
-            rect,
-            pixels_per_point,
-            profile,
-            self.requested_url.clone(),
-            self.controlled,
-        )?;
-        let record = SessionRecord {
-            schema_version: 4,
-            executable: component.executable.clone(),
-            process_id: component.process.pid,
-            process_created_at: component.process.created_at,
-            window: None,
-            parent_window: parent as u64,
-            controlled: self.controlled,
-            requested_bounds: Some(component.requested_bounds()),
+        let status: String = if self.startup_retry_used {
+            "Relance unique du navigateur Chromium…".into()
+        } else {
+            "Démarrage du processus Chromium…".into()
         };
-        write_record(&record_path, &record)?;
-        self.session = Some(FlowSession {
-            component,
-            record,
-            record_path,
-            _profile_lock: lock,
-            started_at: Instant::now(),
-        });
-        self.pending_open = false;
+        self.set_status(status);
+        let parent = windows::owner_window(frame)?;
+        let initial_bounds = embed::initial_bounds(parent, rect, pixels_per_point)?;
+        let request = SessionStartRequest {
+            generation: self.session_generation,
+            parent_window: parent as u64,
+            initial_bounds,
+            startup_pages: if self.startup_pages.is_empty() {
+                vec![self.requested_url.clone()]
+            } else {
+                self.startup_pages.clone()
+            },
+            active_index: self.startup_active_index,
+            controlled: self.controlled,
+        };
+        self.startup_task = Some(SessionStartTask::spawn(request, ctx.clone())?);
         Ok(())
+    }
+
+    fn poll_session_start(&mut self, visible: bool, ctx: &egui::Context) -> Result<(), String> {
+        if !visible
+            && let Some(task) = self.startup_task.as_ref()
+            && task.generation == self.session_generation
+        {
+            self.advance_session_generation();
+        }
+        let completed = match self
+            .startup_task
+            .as_mut()
+            .map(SessionStartTask::try_take)
+            .transpose()
+        {
+            Ok(completed) => completed,
+            Err(error) => {
+                let generation = self
+                    .startup_task
+                    .take()
+                    .map(|task| task.generation)
+                    .unwrap_or_default();
+                if generation == self.session_generation {
+                    self.pending_open = false;
+                    self.snapshot_restore_generation = None;
+                    self.set_error_feedback(error);
+                }
+                return Ok(());
+            }
+        };
+        let Some(Some(result)) = completed else {
+            return Ok(());
+        };
+        let task_generation = self
+            .startup_task
+            .take()
+            .map(|task| task.generation)
+            .unwrap_or_default();
+        let mut terminal_error = None;
+        match result {
+            Err(error) => {
+                if task_generation == self.session_generation {
+                    self.snapshot_restore_generation = None;
+                    if self.schedule_startup_retry() {
+                        self.set_error_feedback(format!(
+                            "Échec du démarrage Chromium · nouvelle tentative après libération du profil : {error}"
+                        ));
+                    } else {
+                        self.pending_open = false;
+                        self.set_error_feedback(error.clone());
+                        terminal_error = Some(error);
+                    }
+                }
+            }
+            Ok(result) => {
+                let result_error = result.error;
+                let current = session_start_is_current(
+                    result.generation,
+                    task_generation,
+                    self.session_generation,
+                    visible,
+                    self.session.is_some(),
+                );
+                if let Some(session) = result.session {
+                    if current {
+                        if let Some(error) = result_error {
+                            let _ = session.component.send(Command::Close);
+                            self.controller.take();
+                            self.closing_started = Some(Instant::now());
+                            if self.schedule_startup_retry() {
+                                self.closing_error = None;
+                                self.set_error_feedback(format!(
+                                    "Échec du démarrage Chromium · fermeture confirmée avant relance : {error}"
+                                ));
+                            } else {
+                                self.pending_open = false;
+                                self.closing_error = Some(error.clone());
+                                self.set_error_feedback(error.clone());
+                                terminal_error = Some(error);
+                            }
+                            self.session = Some(session);
+                        } else {
+                            let status: String = if self.controlled {
+                                "Ouverture du navigateur intégré…"
+                            } else {
+                                "Ouverture du navigateur manuel…"
+                            }
+                            .into();
+                            self.set_status(status);
+                            self.pending_open = false;
+                            self.session = Some(session);
+                        }
+                    } else {
+                        let _ = session.component.send(Command::Close);
+                        self.session = Some(session);
+                        self.closing_started = Some(Instant::now());
+                        self.pending_open = true;
+                        self.closing_error = None;
+                        if let Some(error) = result_error {
+                            self.set_error_feedback(format!(
+                                "Démarrage CEF périmé en fermeture après une erreur · attente de sortie avant reprise : {error}"
+                            ));
+                        } else {
+                            self.set_status(
+                                "Démarrage CEF périmé · fermeture confirmée avant reprise.",
+                            );
+                        }
+                    }
+                } else if task_generation == self.session_generation {
+                    if let Some(error) = result_error {
+                        if self.schedule_startup_retry() {
+                            self.set_error_feedback(format!(
+                                "Échec du démarrage Chromium · nouvelle tentative après libération du profil : {error}"
+                            ));
+                        } else {
+                            self.pending_open = false;
+                            self.set_error_feedback(error.clone());
+                            terminal_error = Some(error);
+                        }
+                    } else {
+                        self.set_status(
+                            "Démarrage du navigateur annulé; la demande reste en attente.",
+                        );
+                    }
+                }
+            }
+        }
+        ctx.request_repaint();
+        terminal_error.map_or(Ok(()), Err)
+    }
+
+    fn poll_session_worker_events(&mut self) {
+        let mut status = None;
+        if let Some(session) = self.session.as_mut() {
+            let events = session.worker_events.try_iter().take(8).collect::<Vec<_>>();
+            for event in events {
+                match event {
+                    SessionWorkerEvent::RecordWritten { sequence, result } => {
+                        if session.record_in_flight != Some(sequence) {
+                            continue;
+                        }
+                        session.record_in_flight = None;
+                        match result {
+                            Ok(()) => session.record_retry_at = None,
+                            Err(error) => {
+                                if sequence == session.record_sequence {
+                                    session.pending_record =
+                                        session.record.clone().map(|record| (sequence, record));
+                                    session.record_retry_at =
+                                        Some(Instant::now() + Duration::from_secs(2));
+                                    status = Some(error);
+                                }
+                            }
+                        }
+                    }
+                    SessionWorkerEvent::Error(error) => status = Some(error),
+                    SessionWorkerEvent::Exited => {}
+                }
+            }
+        }
+        if let Some(status) = status {
+            self.set_error_feedback(status);
+        }
+    }
+
+    fn flush_session_record(&mut self) {
+        let mut status: Option<String> = None;
+        if let Some(session) = self.session.as_mut() {
+            if session.record_in_flight.is_some()
+                || session
+                    .record_flush_at
+                    .is_some_and(|flush_at| Instant::now() < flush_at)
+                || session
+                    .record_retry_at
+                    .is_some_and(|retry_at| Instant::now() < retry_at)
+            {
+                return;
+            }
+            let Some((sequence, record)) = session.pending_record.clone() else {
+                return;
+            };
+            match session
+                .worker_sender
+                .try_send(SessionWorkerCommand::WriteRecord { sequence, record })
+            {
+                Ok(()) => {
+                    session.pending_record = None;
+                    session.record_in_flight = Some(sequence);
+                    session.record_flush_at = None;
+                }
+                Err(TrySendError::Full(SessionWorkerCommand::WriteRecord { sequence, record })) => {
+                    session.pending_record = Some((sequence, record));
+                }
+                Err(TrySendError::Disconnected(_)) => {
+                    status = Some(
+                        "Le superviseur CEF n’accepte plus les mises à jour de session.".into(),
+                    );
+                }
+            }
+        }
+        if let Some(status) = status {
+            self.set_error_feedback(status);
+        }
     }
 
     pub fn sync(
@@ -434,16 +1584,47 @@ impl FlowBrowser {
         visible: bool,
         rect: Option<egui::Rect>,
     ) -> Result<(), String> {
-        let result = self.sync_session(ctx, frame, visible, rect);
-        if let Err(error) = &result {
-            self.status = error.clone();
-            self.controller.take();
-            self.session.take();
-            self.pending_open = false;
-            self.closing_started = None;
-            self.resume_picker_after_mode_switch = false;
+        self.poll_snapshot_io(ctx);
+        let startup_result = self.poll_session_start(visible, ctx);
+        if let Err(error) = &startup_result {
+            self.set_error_feedback(error.clone());
+            if let Some(task) = self.startup_task.as_ref() {
+                task.cancel();
+            }
         }
-        result
+        let result = self.sync_session(ctx, frame, visible, rect);
+        if let Err(error) = result {
+            self.set_error_feedback(error.clone());
+            let startup_failure = self
+                .session
+                .as_ref()
+                .is_some_and(|session| !session.view_created);
+            self.controller.take();
+            if let Some(session) = self.session.as_ref() {
+                let _ = session.component.send(Command::Close);
+                self.closing_started.get_or_insert_with(Instant::now);
+            } else {
+                if let Some(task) = self.startup_task.as_ref() {
+                    task.cancel();
+                }
+                self.pending_open = false;
+                self.closing_started = None;
+            }
+            self.resume_picker_after_mode_switch = false;
+            if startup_failure && self.schedule_startup_retry() {
+                ctx.request_repaint();
+                return Ok(());
+            }
+            if startup_failure {
+                self.pending_open = false;
+                self.closing_error = Some(error.clone());
+            }
+            return Err(error);
+        }
+        if let Err(error) = startup_result {
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn sync_session(
@@ -453,25 +1634,43 @@ impl FlowBrowser {
         visible: bool,
         rect: Option<egui::Rect>,
     ) -> Result<(), String> {
+        self.poll_session_worker_events();
+        self.flush_session_record();
         if let Some(started) = self.closing_started {
+            // Continue freeing the bounded transport queue during shutdown; otherwise
+            // a producer blocked on events could not consume the queued Close command.
+            if let Some(session) = self.session.as_mut() {
+                session.component.discard_pending_events();
+            }
             let alive = self
                 .session
                 .as_ref()
-                .map(|s| s.component.process.is_alive())
-                .transpose()?
-                .unwrap_or(false);
+                .is_some_and(|session| session.component.process_is_alive());
             if !alive {
                 // Release the profile lock only after the CEF host process has exited.
                 // A transport reset during this requested close is expected; do not
                 // poll its socket or discard the pending mode/URL/selection intent.
+                let closing_error = self.closing_error.take();
                 self.session.take();
                 self.closing_started = None;
-                self.pending_open = true;
-                self.status =
-                    "Fermeture CEF confirmée · reprise du profil et de la page demandée.".into();
+                if let Some(error) = closing_error.as_ref() {
+                    self.set_error_feedback(error.clone());
+                } else {
+                    let status: String = if self.pending_open {
+                        "Fermeture CEF confirmée · reprise du profil et de la page demandée.".into()
+                    } else {
+                        "Fermeture CEF confirmée.".into()
+                    };
+                    self.set_status(status);
+                }
+                if !self.pending_open
+                    && let Some(error) = closing_error
+                {
+                    return Err(error);
+                }
             } else {
                 if started.elapsed() > STARTUP_TIMEOUT {
-                    self.status = "Le composant CEF n’a pas confirmé sa fermeture après 30 secondes. Réessaie la fermeture ou attends; aucun processus ne sera arrêté de force.".into();
+                    self.set_error_feedback("Le composant CEF n’a pas confirmé sa fermeture après 30 secondes. Réessaie la fermeture ou attends; aucun processus ne sera arrêté de force.");
                 }
                 ctx.request_repaint_after(Duration::from_millis(150));
                 return Ok(());
@@ -480,32 +1679,125 @@ impl FlowBrowser {
         if self.pending_open
             && visible
             && let Some(rect) = rect
+            && self.session.is_none()
+            && self.startup_task.is_none()
+            && self.snapshot_restore_generation.is_none()
         {
-            self.start(frame, rect, ctx.pixels_per_point())?;
+            self.start_session_worker(ctx, frame, rect, ctx.pixels_per_point())?;
         }
-        let Some(session) = self.session.as_mut() else {
-            return Ok(());
-        };
-        if !session.component.process.is_alive()? {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|session| !session.component.process_is_alive())
+        {
             if self.closing_started.is_some() {
                 ctx.request_repaint();
                 return Ok(());
             }
-            return Err(
-                "Le navigateur s’est fermé. Clique sur Ouvrir pour retrouver son profil.".into(),
-            );
+            let startup_failure = self
+                .session
+                .as_ref()
+                .is_some_and(|session| !session.view_created);
+            let ipc_connected = self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.component.ipc_connected());
+            self.controller.take();
+            self.session.take();
+            self.pages.clear();
+            self.active_page_id = None;
+            self.pending_open = false;
+            let error = if startup_failure {
+                if ipc_connected {
+                    "Le composant Chromium s’est fermé après la connexion IPC, avant la création de sa vue. Clique sur Réessayer dans le bandeau d’erreur pour relancer le navigateur.".to_owned()
+                } else {
+                    "Le composant Chromium s’est fermé avant la connexion IPC et la création de sa vue. Clique sur Réessayer dans le bandeau d’erreur pour relancer le navigateur.".to_owned()
+                }
+            } else {
+                "Le navigateur s’est fermé. Clique sur Réessayer dans le bandeau d’erreur pour retrouver son profil.".to_owned()
+            };
+            if startup_failure && self.schedule_startup_retry() {
+                ctx.request_repaint();
+                return Ok(());
+            }
+            self.closing_error = None;
+            return Err(error);
         }
-        session.component.poll()?;
-        if session.record.window != session.component.window.map(|w| w as u64) {
-            session.record.window = session.component.window.map(|w| w as u64);
-            write_record(&session.record_path, &session.record)?;
-            if session.record.window.is_some() && self.closing_started.is_none() {
-                self.status = if self.controlled {
+        let (
+            was_restore_pending,
+            page_state,
+            active_page_id,
+            restore_pending,
+            window,
+            first_view_created,
+        ) = {
+            let Some(session) = self.session.as_mut() else {
+                return Ok(());
+            };
+            let was_restore_pending = session.component.restore_pending();
+            session.component.poll()?;
+            let window = session.component.window;
+            let first_view_created = window.is_some() && !session.view_created;
+            session.view_created |= window.is_some();
+            (
+                was_restore_pending,
+                session.component.pages().to_vec(),
+                session.component.active_page_id(),
+                session.component.restore_pending(),
+                window,
+                first_view_created,
+            )
+        };
+        if first_view_created {
+            self.startup_retry_used = false;
+        }
+        self.pages = page_state;
+        self.active_page_id = active_page_id;
+        if was_restore_pending && !restore_pending {
+            let status: String = if self.controlled {
+                "Navigateur intégré · sélection et import des médias disponibles."
+            } else {
+                "Navigateur intégré · ouvre Flow, puis clique sur Sélectionner les médias."
+            }
+            .into();
+            self.set_status(status);
+        }
+        if window.is_some() && !restore_pending {
+            self.startup_pages.clear();
+            self.startup_active_index = 0;
+        }
+        self.persist_pages(false)?;
+        let Some(session) = self.session.as_mut() else {
+            return Ok(());
+        };
+        if !session.view_created && self.closing_started.is_none() {
+            let status: String = if session.component.ipc_connected() {
+                "Canal IPC connecté · création de la vue Chromium…"
+            } else {
+                "Processus Chromium lancé · attente de la connexion IPC…"
+            }
+            .into();
+            self.status = status;
+            self.error_feedback = None;
+        }
+        let Some(mut record) = session.record.clone() else {
+            return Err("Métadonnées initiales de la session CEF absentes hors fermeture.".into());
+        };
+        let current_window = session.component.window.map(|window| window as u64);
+        if record.window != current_window {
+            record.window = current_window;
+            session.queue_record(record.clone());
+            if current_window.is_some() && self.closing_started.is_none() {
+                let status: String = if restore_pending {
+                    "Restauration des onglets du Navigateur…"
+                } else if self.controlled {
                     "Navigateur intégré · sélection et import des médias disponibles."
                 } else {
                     "Navigateur intégré · ouvre Flow, puis clique sur Sélectionner les médias."
                 }
                 .into();
+                self.status = status;
+                self.error_feedback = None;
                 if self.controlled && self.controller.is_none() {
                     let mut controller = controller::Controller::start(profile()?);
                     controller.send(controller::Command::Project(self.project.clone()))?;
@@ -513,31 +1805,40 @@ impl FlowBrowser {
                 }
             }
         }
-        if session.record.window.is_none()
+        if !session.view_created
             && session.started_at.elapsed() > STARTUP_TIMEOUT
             && self.closing_started.is_none()
         {
-            return Err("Le composant Chromium n’a pas créé sa vue dans le délai prévu.".into());
+            return Err(if session.component.ipc_connected() {
+                "Le canal IPC CEF est connecté, mais le composant Chromium n’a pas créé sa vue dans le délai prévu.".into()
+            } else {
+                "Le composant Chromium n’a pas établi le canal IPC avec le logiciel dans le délai prévu.".into()
+            });
         }
         if session.component.page.contains("accounts.google.com/")
             && session.component.page.contains("/signin/rejected")
         {
-            self.status =
+            let error =
                 "Google refuse la connexion dans ce navigateur. Cette connexion n’est pas validée."
-                    .into();
+                    .to_owned();
+            self.status = error.clone();
+            self.error_feedback = Some(error);
         }
         session
             .component
             .sync(visible, rect, ctx.pixels_per_point())?;
         let requested_bounds = Some(session.component.requested_bounds());
-        if session.record.requested_bounds != requested_bounds {
-            session.record.requested_bounds = requested_bounds;
-            write_record(&session.record_path, &session.record)?;
+        if record.requested_bounds != requested_bounds {
+            record.requested_bounds = requested_bounds;
+            session.queue_record(record);
         }
-        if self.controlled && is_google_login_page(&session.component.page) {
+        let suspend_for_google_login =
+            self.controlled && is_google_login_page(&session.component.page);
+        self.flush_session_record();
+        if suspend_for_google_login {
             self.resume_picker_after_mode_switch = false;
             self.switch_mode(false)?;
-            self.status = "Page de connexion Google détectée · sélection suspendue. Termine la connexion dans cette page, retourne dans Flow, puis clique sur Sélectionner les médias.".to_owned();
+            self.set_error_feedback("Page de connexion Google détectée · sélection suspendue. Termine la connexion dans cette page, retourne dans Flow, puis clique sur Sélectionner les médias.");
             ctx.request_repaint_after(Duration::from_millis(150));
             return Ok(());
         }
@@ -549,7 +1850,7 @@ impl FlowBrowser {
             {
                 Some(Ok(())) => self.resume_picker_after_mode_switch = false,
                 Some(Err(error)) => {
-                    self.status = error;
+                    self.set_error_feedback(error);
                     self.resume_picker_after_mode_switch = false;
                 }
                 None => {}
@@ -557,6 +1858,155 @@ impl FlowBrowser {
         }
         ctx.request_repaint_after(Duration::from_millis(150));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        FlowBrowser, ProjectPollResult, SnapshotIoRequest, SnapshotIoResult, destination,
+        media_import, project_poll_matches_request, session_start_is_current,
+    };
+
+    #[test]
+    fn flow_project_results_are_scoped_to_project_and_generation() {
+        let result = ProjectPollResult {
+            project_id: "project-a".to_owned(),
+            generation: 3,
+            context: Err("fixture result".to_owned()),
+        };
+
+        assert!(project_poll_matches_request(&result, "project-a", 3));
+        assert!(!project_poll_matches_request(&result, "project-a", 4));
+        assert!(!project_poll_matches_request(&result, "project-b", 3));
+    }
+
+    #[test]
+    fn chromium_startup_retry_is_limited_to_one_attempt() {
+        let mut browser = FlowBrowser::default();
+
+        assert!(browser.schedule_startup_retry());
+        assert!(browser.pending_open);
+        assert!(browser.startup_retry_used);
+        assert!(!browser.schedule_startup_retry());
+    }
+
+    #[test]
+    fn manual_browser_retry_is_only_offered_after_automatic_startup_retry_fails() {
+        let mut browser = FlowBrowser::default();
+        browser.set_error_feedback("Flow operation failed");
+        assert!(!browser.can_retry_open());
+
+        assert!(browser.schedule_startup_retry());
+        browser.pending_open = false;
+        browser.set_error_feedback("Chromium startup failed again");
+        assert!(browser.can_retry_open());
+
+        browser.pending_open = true;
+        assert!(!browser.can_retry_open());
+    }
+
+    #[test]
+    fn flow_import_requires_a_verified_context_for_the_active_project() {
+        let mut browser = FlowBrowser::default();
+        browser.active_project_id = "project-a".to_owned();
+        browser.project = Some(media_import::Project {
+            project_id: "project-a".to_owned(),
+            title: "Project A".to_owned(),
+            revision: 4,
+            draft_id: Some("draft-a".to_owned()),
+        });
+        browser.target_project = Some(media_import::ProjectTarget {
+            project_id: "project-a".to_owned(),
+            title: "Project A".to_owned(),
+            import_block_reason: None,
+        });
+        assert!(browser.has_current_project_context());
+
+        browser.project_poll_error = Some("registry unavailable".to_owned());
+        assert!(!browser.has_current_project_context());
+        browser.project_poll_error = None;
+
+        browser.active_project_id = "project-b".to_owned();
+        assert!(!browser.has_current_project_context());
+        browser.active_project_id = "project-a".to_owned();
+
+        browser.target_project.as_mut().unwrap().import_block_reason =
+            Some("business data missing".to_owned());
+        assert!(!browser.has_current_project_context());
+    }
+
+    #[test]
+    fn session_start_is_adopted_only_for_the_current_visible_request() {
+        assert!(session_start_is_current(4, 4, 4, true, false));
+        assert!(!session_start_is_current(3, 3, 4, true, false));
+        assert!(!session_start_is_current(4, 4, 4, false, false));
+        assert!(!session_start_is_current(4, 4, 4, true, true));
+        assert!(!session_start_is_current(5, 4, 4, true, false));
+    }
+
+    #[test]
+    fn failed_snapshot_load_preserves_the_file_and_unblocks_requested_url() {
+        let mut browser = FlowBrowser::default();
+        browser.session_generation = 7;
+        browser.snapshot_restore_generation = Some(7);
+        browser.restore_on_next_open = false;
+        browser.pending_open = true;
+        browser.apply_snapshot_io_result(SnapshotIoResult {
+            request: SnapshotIoRequest::Load { generation: 7 },
+            result: Err("permission denied".into()),
+        });
+
+        assert_eq!(browser.snapshot_restore_generation, None);
+        assert!(browser.pending_open);
+        assert!(browser.restore_on_next_open);
+        assert!(browser.status.contains("sauvegarde est conservée"));
+    }
+
+    #[test]
+    fn explicit_url_does_not_override_or_consume_pending_snapshot_restore() {
+        let mut browser = FlowBrowser::default();
+
+        browser.open("https://example.org/watch", false).unwrap();
+
+        assert_eq!(browser.startup_pages, ["https://example.org/watch"]);
+        assert_eq!(browser.snapshot_restore_generation, None);
+        assert!(browser.restore_on_next_open);
+    }
+
+    #[test]
+    fn blank_open_can_request_saved_tab_restoration() {
+        let mut browser = FlowBrowser::default();
+
+        browser.open("chrome://bookmarks/", true).unwrap();
+
+        assert_eq!(
+            browser.snapshot_restore_generation,
+            Some(browser.session_generation)
+        );
+        assert!(!browser.restore_on_next_open);
+    }
+
+    #[test]
+    fn an_empty_browser_destination_opens_the_native_bookmark_manager() {
+        assert_eq!(destination(""), Some("chrome://bookmarks/".to_owned()));
+        assert_eq!(
+            destination("chrome://bookmarks"),
+            Some("chrome://bookmarks/".to_owned())
+        );
+        assert_eq!(
+            destination("chrome://bookmarks/"),
+            Some("chrome://bookmarks/".to_owned())
+        );
+    }
+
+    #[test]
+    fn unrelated_browser_internal_pages_remain_blocked() {
+        assert_eq!(destination("chrome://settings/"), None);
+        assert_eq!(
+            destination("https://example.org/path"),
+            Some("https://example.org/path".to_owned())
+        );
     }
 }
 

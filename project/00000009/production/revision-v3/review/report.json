@@ -1,0 +1,122 @@
+{
+  "format": "track-content-media-acquisition-v1",
+  "schemaVersion": 1,
+  "scope": "production",
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "topic": "Une minute pour commencer — parcours d’une étudiante qui passe de l’hésitation à l’action",
+  "assets": [
+    {
+      "id": "pexels-cottonbro-4769547",
+      "provider": "pexels",
+      "kind": "video",
+      "title": "A woman sitting in a chair in front of a window",
+      "creator": "cottonbro studio",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-in-a-chair-in-front-of-a-window-4769547/",
+      "downloadUrl": "https://videos.pexels.com/video-files/4769547/4769547-uhd_1440_2732_25fps.mp4",
+      "licenseName": "Pexels License",
+      "licenseUrl": "https://www.pexels.com/license/",
+      "licenseCheckedAt": "2026-10-13",
+      "urlObservedAt": "2026-10-13",
+      "usage": "production_candidate",
+      "localPath": "media/pexels-cottonbro-4769547.mp4",
+      "bytes": 7572553,
+      "mimeType": "video/mp4",
+      "retrievedAt": "2026-10-13T20:46:01.777Z",
+      "acquisitionRoute": "observed_public_url",
+      "sha256": "75544c3b644afe68ad4833b9fe9f66ee50d65c33a0a39244baf2252ca3177799",
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "codec_type": "video",
+            "width": 1440,
+            "height": 2732,
+            "avg_frame_rate": "25/1"
+          }
+        ],
+        "format": {
+          "duration": "11.400000"
+        }
+      },
+      "preview": "review/pexels-cottonbro-4769547.jpg"
+    },
+    {
+      "id": "pexels-cottonbro-4769553",
+      "provider": "pexels",
+      "kind": "video",
+      "title": "A woman sitting at a table writing in a notebook",
+      "creator": "cottonbro studio",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-at-a-table-writing-in-a-notebook-4769553/",
+      "downloadUrl": "https://videos.pexels.com/video-files/4769553/4769553-uhd_1440_2732_25fps.mp4",
+      "licenseName": "Pexels License",
+      "licenseUrl": "https://www.pexels.com/license/",
+      "licenseCheckedAt": "2026-10-13",
+      "urlObservedAt": "2026-10-13",
+      "usage": "production_candidate",
+      "localPath": "media/pexels-cottonbro-4769553.mp4",
+      "bytes": 23086788,
+      "mimeType": "video/mp4",
+      "retrievedAt": "2026-10-13T20:46:11.809Z",
+      "acquisitionRoute": "observed_public_url",
+      "sha256": "5824179637c8696bde5de0f88a87e36347774698ec7325cf26b6443d1e65712d",
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "codec_type": "video",
+            "width": 1440,
+            "height": 2732,
+            "avg_frame_rate": "25/1"
+          }
+        ],
+        "format": {
+          "duration": "38.600000"
+        }
+      },
+      "preview": "review/pexels-cottonbro-4769553.jpg"
+    },
+    {
+      "id": "pexels-cottonbro-4769541",
+      "provider": "pexels",
+      "kind": "video",
+      "title": "A woman studying at a desk in a decorated room",
+      "creator": "cottonbro studio",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-at-a-desk-in-a-room-with-a-lot-of-pictures-4769541/",
+      "downloadUrl": "https://videos.pexels.com/video-files/4769541/4769541-uhd_1440_2732_25fps.mp4",
+      "licenseName": "Pexels License",
+      "licenseUrl": "https://www.pexels.com/license/",
+      "licenseCheckedAt": "2026-10-13",
+      "urlObservedAt": "2026-10-13",
+      "usage": "production_candidate",
+      "localPath": "media/pexels-cottonbro-4769541.mp4",
+      "bytes": 22871884,
+      "mimeType": "video/mp4",
+      "retrievedAt": "2026-10-13T20:46:17.402Z",
+      "acquisitionRoute": "observed_public_url",
+      "sha256": "b6c67d45d169aa938756ed17b17fc5776fb8fcb0e40f710ca488c459d5e1deb3",
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "codec_type": "video",
+            "width": 1440,
+            "height": 2732,
+            "avg_frame_rate": "25/1"
+          }
+        ],
+        "format": {
+          "duration": "33.880000"
+        }
+      },
+      "preview": "review/pexels-cottonbro-4769541.jpg"
+    }
+  ],
+  "transcripts": [],
+  "reviewedAt": "2026-10-13T20:46:18.809Z"
+}

@@ -1,5 +1,7 @@
 # Accueil et onglets multiples du panneau commun — 11 octobre 2026
 
+> Mise à jour du 14 octobre 2026 : la décision utilisateur la plus récente remplace **Accueil seul au démarrage** par **Navigateur** comme onglet initial. Les états et captures ci-dessous restent l’historique du comportement antérieur; voir [la mise à jour actuelle](../work-panel-browser-default-2026-10-14/README.md).
+
 ## Maquette avant code
 
 - [Démarrage : seul Accueil est ouvert](proposed-startup-home.png)

@@ -1,7 +1,6 @@
 use serde_json::{Value, json};
 use std::fs;
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
@@ -82,31 +81,42 @@ fn surface_status(data_dir: &Path, id: &str, profile: &str) -> Value {
 }
 
 fn cdp_endpoint_is_live(port: u16, websocket_path: Option<&str>) -> bool {
-    let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(200)) else {
+    let Some(expected_path) = websocket_path.filter(|path| path.starts_with("/devtools/browser/"))
+    else {
         return false;
     };
-    if stream
-        .set_read_timeout(Some(Duration::from_millis(250)))
-        .is_err()
-        || stream
-            .write_all(
-                b"GET /json/version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
-            )
-            .is_err()
-    {
-        return false;
-    }
-    let mut response = Vec::new();
-    if stream.take(8192).read_to_end(&mut response).is_err() {
-        return false;
-    }
-    let response = String::from_utf8_lossy(&response);
-    let Some((headers, body)) = response.split_once("\r\n\r\n") else {
+    let Ok(client) = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_millis(200))
+        .timeout(Duration::from_millis(700))
+        .build()
+    else {
         return false;
     };
-    let endpoint_is_live = headers.lines().next().is_some_and(|status| {
-        status.starts_with("HTTP/1.1 200") || status.starts_with("HTTP/1.0 200")
-    });
-    endpoint_is_live && websocket_path.is_none_or(|path| !path.is_empty() && body.contains(path))
+    let Ok(response) = client
+        .get(format!("http://127.0.0.1:{port}/json/version"))
+        .send()
+    else {
+        return false;
+    };
+    if !response.status().is_success() {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    if response.take(8193).read_to_end(&mut bytes).is_err() || bytes.len() > 8192 {
+        return false;
+    }
+    let Ok(document) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    let Some(address) = document["webSocketDebuggerUrl"].as_str() else {
+        return false;
+    };
+    let Ok(address) = url::Url::parse(address) else {
+        return false;
+    };
+    address.scheme() == "ws"
+        && address.host_str() == Some("127.0.0.1")
+        && address.port() == Some(port)
+        && address.path() == expected_path
 }

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\170101ded4370d6f0cea0044b1d7eb14f5ad28198b1b644cdeed309ac9089172\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1280,
+    "height": 820
+  },
+  "projectState": "empty",
+  "executableSha256": "170101ded4370d6f0cea0044b1d7eb14f5ad28198b1b644cdeed309ac9089172",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-VrR4ka",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "sites-browser-dock",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\browser-panel-atelier-vertical-responsive-2026-10-14\\post-build-170101d\\generic-1280x820\\sites-browser-dock.png",
+      "sha256": "9afb12431738d04d5144cc0570e016b82dbdbf7276ce2e5afb8796ffbd390d0f",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

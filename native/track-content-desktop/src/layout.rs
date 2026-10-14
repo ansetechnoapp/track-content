@@ -23,6 +23,7 @@ pub enum DockPosition {
 pub enum LayoutSurface {
     Workspace,
     Sites,
+    Browser,
     Tools,
     EditingStudio,
     HyperframesStudio,
@@ -174,11 +175,17 @@ impl LayoutPreferences {
     ) -> EffectiveLayout {
         let navigation_visible = !matches!(
             surface,
-            LayoutSurface::Tools | LayoutSurface::EditingStudio | LayoutSurface::HyperframesStudio
+            LayoutSurface::Browser
+                | LayoutSurface::Tools
+                | LayoutSurface::EditingStudio
+                | LayoutSurface::HyperframesStudio
         ) && self.navigation_visible;
         let rail_width = if matches!(
             surface,
-            LayoutSurface::Tools | LayoutSurface::EditingStudio | LayoutSurface::HyperframesStudio
+            LayoutSurface::Browser
+                | LayoutSurface::Tools
+                | LayoutSurface::EditingStudio
+                | LayoutSurface::HyperframesStudio
         ) {
             0.0
         } else {
@@ -192,7 +199,8 @@ impl LayoutPreferences {
         } else {
             self.panel_dock
         };
-        let panel_right = self.panel_visible && panel_dock == DockPosition::Right;
+        let panel_visible = self.panel_visible && surface != LayoutSurface::Browser;
+        let panel_right = panel_visible && panel_dock == DockPosition::Right;
         let navigation_width = if navigation_visible {
             self.navigation_width
         } else {
@@ -208,7 +216,7 @@ impl LayoutPreferences {
 
         EffectiveLayout {
             navigation_visible,
-            panel_visible: self.panel_visible,
+            panel_visible,
             panel_dock,
             max_right_panel_width: if panel_right {
                 if expanded {

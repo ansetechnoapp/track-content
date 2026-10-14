@@ -15,6 +15,8 @@
     "video:openverse-search": "node tools/openverse-image-search.mjs",
     "video:media-gallery": "node tools/media-research-gallery.mjs",
     "video:canvas-render": "node tools/agent-script-manager.mjs",
+    "video:canvas-styleframe": "node tools/agent-script-manager.mjs",
+    "video:studio-publish": "node tools/agent-script-manager.mjs",
     "capcut:frame-animation": "node tools/agent-script-manager.mjs",
     "capcut:comparison": "node tools/agent-script-manager.mjs",
     "capcut:compilation": "node tools/agent-script-manager.mjs",

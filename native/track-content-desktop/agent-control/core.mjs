@@ -8,8 +8,9 @@ const desktopRoot = fileURLToPath(new URL('../', import.meta.url));
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function findExecutable(explicit) {
+  const injected = process.env.TRACK_CONTENT_DESKTOP_EXECUTABLE || process.env.TRACK_CONTENT_DESKTOP_EXE;
   let update;
-  if (!explicit && !process.env.TRACK_CONTENT_DESKTOP_EXE) {
+  if (!explicit && !injected) {
     try {
       const record = JSON.parse(await readFile(path.join(desktopRoot, 'target/agent-updates/latest.json'), 'utf8'));
       const relative = path.relative(path.join(desktopRoot, 'target/agent-updates'), record.executable);
@@ -17,7 +18,7 @@ export async function findExecutable(explicit) {
       update = record.executable;
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
-  const candidates = explicit ? [explicit] : [process.env.TRACK_CONTENT_DESKTOP_EXE,
+  const candidates = explicit ? [explicit] : [injected,
     update,
     path.join(desktopRoot, 'target/debug/track-content-desktop.exe'), path.join(desktopRoot, 'track-content-desktop.exe'),
     path.join(desktopRoot, '../../track-content-desktop.exe'),
@@ -81,6 +82,9 @@ export async function readJson(file) {
 export async function submit(executable, input, options = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Une demande JSON objet est requise.');
   const session = await selectSession(executable, input.session_id || options.sessionId);
+  if (input.command?.action === 'studio_reveal' && !session.state.studio) {
+    throw new Error('Cette fenêtre doit charger la mise à jour Studio avant sa révélation pilotée; les dépôts métier restent disponibles.');
+  }
   const request = { schema_version: 1, request_id: randomUUID(), timeout_ms: 15_000, agent_id: options.agentId || 'local-agent', ...input, session_id: session.session_id };
   const dataRoot = process.env.TRACK_CONTENT_DESKTOP_DATA_DIR || (process.env.USERPROFILE && path.join(process.env.USERPROFILE, '.track-content/TrackContent/Desktop'));
   if (!dataRoot || !path.isAbsolute(dataRoot)) throw new Error('Profil Desktop local introuvable.');
@@ -94,7 +98,7 @@ export async function submit(executable, input, options = {}) {
   finally { await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw new Error(`${primaryError ? `${primaryError.message}; ` : ''}Nettoyage du fichier de commande ${temporary} : ${error.message}`, { cause: primaryError || error }); }); }
   const deadline = Date.now() + request.timeout_ms + 2_000;
   while (['queued', 'running'].includes(receipt.status)) {
-    if (!receipt.session_live || Date.now() > deadline) {
+    if (Date.now() > deadline) {
       const error = new Error(`Commande ${request.request_id} sans accusé final; relire desktop result avant toute reprise.`);
       error.receipt = receipt; throw error;
     }

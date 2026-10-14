@@ -1,0 +1,185 @@
+{
+  "format": "track-content-studio-review-receipt-v1",
+  "schemaVersion": 1,
+  "status": "in_review",
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "manifestSha256": "7e05775ea2c5a87bf31b89352ece93a724fe3213ac433be9a452bac540d59adf",
+  "inputFingerprint": "fa0cb2babeaa66517a7117083ab2000b53413e8d59548d5d7e994c6a40570f4e",
+  "sceneCount": 5,
+  "videoCount": 5,
+  "boardRevision": 7,
+  "canApprove": true,
+  "approvalCurrent": false,
+  "receipts": [
+    {
+      "key": "plan",
+      "status": "already_current",
+      "boardRevision": 6
+    },
+    {
+      "key": "scene-1",
+      "status": "already_current",
+      "revisionId": "427c6fba-3d9d-463e-a5a0-dcf07cbb08b7"
+    },
+    {
+      "key": "scene-2",
+      "status": "already_current",
+      "revisionId": "d15ee0ff-4bf2-46f3-a012-61bf9c8f791f"
+    },
+    {
+      "key": "scene-3",
+      "status": "already_current",
+      "revisionId": "5912e860-df39-4f5a-a96e-2b035fc1cc3f"
+    },
+    {
+      "key": "scene-4",
+      "status": "already_current",
+      "revisionId": "f00eabbc-939f-4628-ab68-e54fe468a95b"
+    },
+    {
+      "key": "scene-5",
+      "request_id": "f13ae3ef-591a-43f8-a0bc-0531e311037b",
+      "result": {
+        "receipt": {
+          "board_revision": 7,
+          "frame_id": "c8adbe08-8b2c-4f7f-aaf9-833551d08e5e",
+          "presented": true,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "request_id": "f13ae3ef-591a-43f8-a0bc-0531e311037b",
+          "revision": {
+            "agent_id": "codex",
+            "claim_id": null,
+            "created_at_ms": 1791930349603,
+            "decision_status": "proposed",
+            "frame_id": "c8adbe08-8b2c-4f7f-aaf9-833551d08e5e",
+            "height": 1920,
+            "image_available": true,
+            "intent": "Quand elle sera passée, tu auras quelque chose que l’attente ne t’offre jamais : un début. Et demain, recommence. Pas parce que tu te sens prêt. Parce que tu as déjà commencé.",
+            "mime_type": "image/png",
+            "motion_plan": "00:49,755–01:00 : fondu de 0,68 s vers la dernière prise, déplacement discret du cadre et fondu final de 0,72 s après la fin de la voix.",
+            "origin": "agent",
+            "previous_revision_id": "697dfca6-2475-402b-854a-a3eb82fa0fb3",
+            "relative_path": "production/design-frames/c8adbe08-8b2c-4f7f-aaf9-833551d08e5e/f7ccbd2e-75ed-462e-9040-60d3d6b366e0.png",
+            "response_explanation": null,
+            "revision_id": "f7ccbd2e-75ed-462e-9040-60d3d6b366e0",
+            "revision_number": 2,
+            "sha256": "6bcd0b17930fc6ef9b425e7a2797e65b8eef2a0052b3107f7597a00f1c6fda49",
+            "source_path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\project\\00000009\\production\\design-frames\\c8adbe08-8b2c-4f7f-aaf9-833551d08e5e\\f7ccbd2e-75ed-462e-9040-60d3d6b366e0.png",
+            "visual_rationale": "La personne revient dans la même pièce avec une tasse, puis se rapproche du bureau. Ce retour donne une image concrète de « demain, recommence »; le titre rappelle le premier geste déjà accompli.",
+            "width": 1080
+          },
+          "scene_id": "2fb8ae2f-4fe4-49cd-b542-c3d4897c6157",
+          "treated_comment_ids": []
+        },
+        "schema_version": 1
+      }
+    },
+    {
+      "key": "video-1",
+      "status": "already_published",
+      "renderId": "96db5ea8-5f4d-44fe-ad45-cbf42e0f3ace",
+      "versionId": "fdcff047-f3ce-4379-9d37-e83d816923ff"
+    },
+    {
+      "key": "video-2",
+      "status": "already_published",
+      "renderId": "87f2843f-c656-4488-9c2b-8f9fccc6735d",
+      "versionId": "cf826a23-6328-4899-a779-656e00e4a3f6"
+    },
+    {
+      "key": "video-3",
+      "status": "already_published",
+      "renderId": "aca559e6-e33e-4c11-836f-3c2c70bd5c8c",
+      "versionId": "a2566deb-151d-4908-a26e-0c44e1a7d3f0"
+    },
+    {
+      "key": "video-4",
+      "status": "already_published",
+      "renderId": "1df6ab9e-4918-4493-b3b4-4557cea6e8d2",
+      "versionId": "e668f832-26e5-43f8-a12c-0510083a720a"
+    },
+    {
+      "key": "video-5",
+      "status": "already_published",
+      "renderId": "1df6ab9e-4918-4493-b3b4-4557cea6e8d2",
+      "versionId": "1d32837c-18f0-4e47-b64d-47e29644c03f"
+    }
+  ],
+  "reveal": {
+    "completed_at_ms": 1791930353690,
+    "expires_at_ms": 1791930368378,
+    "request_id": "c05f0f26-a3d3-4ec4-91f5-0350fd2a3909",
+    "requested_at_ms": 1791930353378,
+    "result": {
+      "ok": true,
+      "value": {
+        "disposition": "applied",
+        "state": {
+          "browser_discovery": "browser cdp",
+          "business_catalog": "agent capabilities",
+          "conversation_controls": null,
+          "destination": "editing-studio",
+          "draft_id": "94D1C057-99FA-46FE-BF50-E5D052FBC705",
+          "error": null,
+          "live_contract_revision": 1,
+          "media_import_busy": false,
+          "module_id": null,
+          "notice": "Projet actif : Une minute pour commencer · liaison CapCut vérifiée.",
+          "panel": {
+            "dock": "right",
+            "tab": "home",
+            "visible": false
+          },
+          "pending_destination": null,
+          "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+          "project_title": "Une minute pour commencer",
+          "reference_id": null,
+          "screen": "editing-studio",
+          "studio": {
+            "approval_current": false,
+            "board_revision": 6,
+            "design_revision_id": "427c6fba-3d9d-463e-a5a0-dcf07cbb08b7",
+            "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+            "render_id": "1df6ab9e-4918-4493-b3b4-4557cea6e8d2",
+            "version_id": "1d32837c-18f0-4e47-b64d-47e29644c03f",
+            "view": "design"
+          },
+          "tabs": [
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "home"
+            },
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "projects"
+            },
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "production"
+            },
+            {
+              "module_id": null,
+              "reference_id": null,
+              "screen": "editing-studio"
+            }
+          ],
+          "viewport": {
+            "height_points": 820,
+            "pixels_per_point": 1,
+            "width_points": 1280
+          },
+          "worker_active": false
+        }
+      }
+    },
+    "schema_version": 1,
+    "session_id": "ac859277-bedf-4112-b058-bcedf995452f",
+    "session_live": true,
+    "started_at_ms": 1791930353613,
+    "status": "completed"
+  },
+  "completedAt": "2026-10-13T22:25:53.878Z"
+}

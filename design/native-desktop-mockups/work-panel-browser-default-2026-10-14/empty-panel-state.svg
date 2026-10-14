@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="620" viewBox="0 0 900 620">
+  <rect width="900" height="620" fill="#f3f6ef"/>
+  <text x="34" y="42" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700" letter-spacing="1.2" fill="#68883d">MAQUETTE D’ÉTAT · PANNEAU DE TRAVAIL</text>
+  <text x="34" y="73" font-family="Segoe UI, sans-serif" font-size="21" fill="#27342d">Aucun onglet ouvert</text>
+  <text x="34" y="99" font-family="Segoe UI, sans-serif" font-size="13" fill="#73827a">État après fermeture du dernier onglet; le bouton + reste disponible.</text>
+
+  <rect x="34" y="128" width="832" height="460" rx="12" fill="#ffffff" stroke="#cfd9d2"/>
+  <rect x="35" y="129" width="830" height="47" rx="11" fill="#f4f7f1"/>
+  <path d="M35 176.5H865" stroke="#d3ddd5"/>
+
+  <rect x="702" y="136" width="30" height="30" rx="4" fill="#e5e9e5" stroke="#d1d9d2"/>
+  <text x="712" y="157" font-family="Segoe UI, sans-serif" font-size="17" fill="#45534b">+</text>
+  <rect x="745" y="136" width="30" height="30" rx="4" fill="#f4f7f1"/>
+  <path d="M754 146h11v11h-11z M758 142h11v11" fill="none" stroke="#45534b" stroke-width="1.2"/>
+  <rect x="788" y="136" width="30" height="30" rx="4" fill="#f4f7f1"/>
+  <path d="M798 146l10 10 M808 146l-10 10" fill="none" stroke="#45534b" stroke-width="1.3"/>
+
+  <text x="450" y="355" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="18" fill="#45534b">Aucun onglet ouvert.</text>
+  <text x="450" y="382" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="13" fill="#829087">Utilisez + pour ouvrir une vue.</text>
+  <text x="34" y="608" font-family="Segoe UI, sans-serif" font-size="11" fill="#7b8981">Le corps n’affiche aucun contenu tant qu’aucune vue n’est ouverte.</text>
+</svg>

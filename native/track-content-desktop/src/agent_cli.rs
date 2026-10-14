@@ -109,6 +109,76 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         {
             editing_studio::submit(request_path)
         }
+        [command, group, action, project_id]
+            if command == "editing-studio" && group == "design" && action == "board" =>
+        {
+            editing_studio::design_board(project_id)
+        }
+        [command, group, action, project_id]
+            if command == "editing-studio"
+                && group == "design"
+                && action == "require-approved" =>
+        {
+            editing_studio::design_require_approved(project_id)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "design" && action == "plan" =>
+        {
+            editing_studio::design_plan(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio" && group == "design" && action == "present" =>
+        {
+            editing_studio::design_present(request_path)
+        }
+        [command, group, action, project_id, revision_id, offset, limit]
+            if command == "editing-studio" && group == "design" && action == "comments" =>
+        {
+            editing_studio::design_comments(project_id, revision_id, offset, limit)
+        }
+        [command, group, action, project_id, cursor]
+            if command == "editing-studio" && group == "design" && action == "events" =>
+        {
+            editing_studio::design_events(project_id, cursor, "0")
+        }
+        [command, group, action, project_id, cursor, wait_ms]
+            if command == "editing-studio" && group == "design" && action == "events" =>
+        {
+            editing_studio::design_events(project_id, cursor, wait_ms)
+        }
+        [command, group, corrections, action, project_id, claim_flag, agent_id]
+            if command == "editing-studio"
+                && group == "design"
+                && corrections == "corrections"
+                && action == "next"
+                && claim_flag == "--claim" =>
+        {
+            editing_studio::design_claim_next(project_id, agent_id)
+        }
+        [command, group, corrections, action, project_id, claim_id, agent_id]
+            if command == "editing-studio"
+                && group == "design"
+                && corrections == "corrections"
+                && action == "acknowledge" =>
+        {
+            editing_studio::design_acknowledge(project_id, claim_id, agent_id)
+        }
+        [command, group, corrections, action, project_id, claim_id, agent_id]
+            if command == "editing-studio"
+                && group == "design"
+                && corrections == "corrections"
+                && action == "renew" =>
+        {
+            editing_studio::design_renew(project_id, claim_id, agent_id)
+        }
+        [command, group, corrections, action, project_id, claim_id, agent_id]
+            if command == "editing-studio"
+                && group == "design"
+                && corrections == "corrections"
+                && action == "release" =>
+        {
+            editing_studio::design_release(project_id, claim_id, agent_id)
+        }
         [command, action, title] if command == "projects" && action == "preview-create" => {
             projects::preview_create_by_title(title)
         }
@@ -696,6 +766,13 @@ fn print_help() {
          editing-studio corrections renew <project-id> <batch-id> <agent-id>\n\
          editing-studio corrections release <project-id> <batch-id> <agent-id>\n\
          editing-studio corrections submit <result.json>\n\
+         editing-studio design board <project-id>\n\
+         editing-studio design require-approved <project-id>\n\
+         editing-studio design plan|present <request.json>\n\
+         editing-studio design comments <project-id> <revision-id> <offset> <limit>\n\
+         editing-studio design events <project-id> <after-event-id> [wait-ms]\n\
+         editing-studio design corrections next <project-id> --claim <agent-id>\n\
+         editing-studio design corrections acknowledge|renew|release <project-id> <claim-id> <agent-id>\n\
          sites open <provider-id>\n\
          sites preflight <request.json>\n\
          sites submit <request.json>\n\
@@ -768,6 +845,7 @@ fn print_help() {
          Browser surfaces: local Tools and HyperFrames Studio use WebView2 and CDP; HyperFrames Studio is exposed only while its section is open and uses a dedicated profile for http://localhost:3002/. Sites uses an embedded CEF Chrome-style component. `browser cdp` reports chrome_sites only in media mode; manual Google sign-in mode has no CDP. Browser page control needs no separate approval or site allowlist.\n\
          Sites requests use schema_version: 1, request_id, project_id, provider, action, and params. Pexels/Pixabay media.search and media.download need API keys stored in Windows Credential Manager. Meta AI, Flow, and Google Vids generation actions remain unavailable until their signed-in adapters are verified. `sites open` is queued for the Desktop GUI; it does not start another browser or transfer Chrome cookies.\n\
          Studio requests use schema_version: 1 and an explicit project_id. Present requests carry request_id, origin: agent, sha256 and exactly one artifact_id or path. Correction results report each frozen comment revision, explanation and verification frame; agents cannot resolve comments. Claims expire after 15 minutes. Use `agent capabilities editing-studio` for its contract.\n\
+         Design requests use schema_version: 1 and the exact project_id. Plan requests declare ordered scenes against expected_board_revision. Present requests carry a local PNG/JPEG/WebP path, SHA-256, scene/frame identities, intention, visual rationale and motion/transition. Corrections are reserved with `design corrections next`, acknowledged before work appears as in progress, and submitted as a new immutable image revision with the exact comment revision and explanation. Events use a durable project-scoped event_id cursor; only the Desktop user can accept corrections or validate the board.\n\
          Comparison requests use schema_version: 1, project_id, expected_revision, and a comparison document; export writes a manifest and Markdown plan. The inspect request uses schema_version: 1 and media_path for bounded, read-only FFprobe metadata.\n\
          Dynamic-text requests use schema_version: 1, project_id, title, text, template_id, duration_seconds, optional accent_color and show_progress.\n\
          Quiz-video requests use schema_version: 1, project_id, country_id, template_id, title, hook, question, three options, correct_index, explanation, duration_seconds.\n\

@@ -25,6 +25,7 @@ async function run() {
     case 'navigate': if (values.length !== 1) break; return command({ action: 'navigate', destination: values[0] });
     case 'panel': if (values.length !== 1) break; return command({ action: 'panel', tab: values[0] });
     case 'select-project': if (values.length !== 1) break; return command({ action: 'select_project', project_id: values[0] });
+    case 'studio': if (values.length < 1 || values.length > 2) break; return command({ action: 'studio_reveal', project_id: values[0], view: values[1] || 'design' });
     case 'browser': if (values.length !== 1) break; return command({ action: 'browser_navigate', url: values[0] });
     case 'browser-mode': if (values.length !== 1 || !['controlled', 'manual'].includes(values[0])) break; return command({ action: 'browser_mode', controlled: values[0] === 'controlled' });
     case 'message': if (values.length !== 1) break; return command({ action: 'message', text: values[0] });
@@ -34,7 +35,7 @@ async function run() {
     case 'targets': if (values.length !== 1) break; return targets(executable, values[0]);
     case 'cdp': if (values.length !== 1) break; return call(executable, await readJson(values[0]));
     case 'screenshot': if (![2,3].includes(values.length)) break; return screenshot(executable, ...values);
-    case undefined: case 'help': return { schema_version: 1, commands: ['status', 'capabilities', 'call <request.json>', 'result <request_id>', 'cancel <request_id>', 'navigate <destination>', 'panel <tab>', 'select-project <project_id>', 'browser <url>', 'browser-mode controlled|manual', 'message <text>', 'refresh', 'snapshot', 'watch [after_event_id] [--once]', 'targets <surface>', 'cdp <request.json>', 'screenshot <surface> <absolute.png>'], options: ['--agent-id', '--session-id', '--executable'], guide: 'native/track-content-desktop/docs/agent-first/live-control.md' };
+    case undefined: case 'help': return { schema_version: 1, commands: ['status', 'capabilities', 'call <request.json>', 'result <request_id>', 'cancel <request_id>', 'navigate <destination>', 'panel <tab>', 'select-project <project_id>', 'studio <project_id> [design|frame|video|timeline]', 'browser <url>', 'browser-mode controlled|manual', 'message <text>', 'refresh', 'snapshot', 'watch [after_event_id] [--once]', 'targets <surface>', 'cdp <request.json>', 'screenshot <surface> <absolute.png>'], options: ['--agent-id', '--session-id', '--executable'], guide: 'native/track-content-desktop/docs/agent-first/live-control.md' };
   }
   throw new Error('Arguments invalides; consulter agent-control.mjs help.');
 }

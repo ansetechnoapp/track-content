@@ -2,3 +2,9 @@
 # `--target-dir` / `CARGO_TARGET_DIR` (for example `target-sites/`), which the
 # anchored `/target/` rule did not match and which were being staged by `git add -A`.
 /target*/
+
+# Nested Cargo packages, such as browser-runtime, have their own build output.
+**/target/
+
+# Local build caches and diagnostics; these are reproducible and machine-specific.
+.tmp/

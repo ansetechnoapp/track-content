@@ -1123,38 +1123,19 @@ impl TrackContentApp {
             .is_some_and(|image| image.get("available").and_then(Value::as_bool) == Some(true));
         ui.add_space(8.0);
 
-        let width = ui.available_width();
-        if width >= 1060.0 {
-            ui.columns(3, |columns| {
-                self.render_vectorize_resources(
-                    &mut columns[0],
-                    link_ready,
-                    report.as_ref(),
-                    &photos,
-                    600.0,
-                );
-                self.render_vectorize_canvas(&mut columns[1], selected_photo, 600.0);
-                self.render_vectorize_inspector(&mut columns[2], selected_photo_available, 600.0);
-            });
-        } else if width >= 700.0 {
+        self.render_vectorize_resources(ui, link_ready, report.as_ref(), &photos);
+        ui.add_space(8.0);
+        self.render_vectorize_canvas(ui, selected_photo, 0.0);
+        ui.add_space(8.0);
+        if ui.available_width() >= 760.0 {
             ui.columns(2, |columns| {
-                self.render_vectorize_resources(
-                    &mut columns[0],
-                    link_ready,
-                    report.as_ref(),
-                    &photos,
-                    380.0,
-                );
-                self.render_vectorize_canvas(&mut columns[1], selected_photo, 380.0);
+                self.render_vectorize_inspector(&mut columns[0], selected_photo_available, 0.0);
+                self.render_module_action_shortcuts(&mut columns[1], "vectorize");
             });
-            ui.add_space(8.0);
-            self.render_vectorize_inspector(ui, selected_photo_available, 0.0);
         } else {
-            self.render_vectorize_resources(ui, link_ready, report.as_ref(), &photos, 0.0);
-            ui.add_space(8.0);
-            self.render_vectorize_canvas(ui, selected_photo, 0.0);
-            ui.add_space(8.0);
             self.render_vectorize_inspector(ui, selected_photo_available, 0.0);
+            ui.add_space(8.0);
+            self.render_module_action_shortcuts(ui, "vectorize");
         }
 
         self.render_vectorize_feedback(ui);
@@ -1170,25 +1151,27 @@ impl TrackContentApp {
         link_ready: bool,
         report: Option<&Value>,
         photos: &[Value],
-        min_height: f32,
     ) {
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.set_min_height(min_height);
-            ui.label(egui::RichText::new("Ressources").small().strong());
-            ui.heading("Images du brouillon");
-            if ui
-                .add_enabled(
-                    link_ready && !self.vectorize.loading,
-                    egui::Button::new(if self.vectorize.loading {
-                        "Lecture du brouillon…"
-                    } else {
-                        "Actualiser les images CapCut"
-                    }),
-                )
-                .clicked()
-            {
-                self.request_vectorize_sources();
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("RESSOURCES · CAPCUT").small().strong());
+                    ui.heading("Images du brouillon");
+                });
+                if ui
+                    .add_enabled(
+                        link_ready && !self.vectorize.loading,
+                        egui::Button::new(if self.vectorize.loading {
+                            "Lecture du brouillon…"
+                        } else {
+                            "Actualiser les images CapCut"
+                        }),
+                    )
+                    .clicked()
+                {
+                    self.request_vectorize_sources();
+                }
+            });
             if let Some(report) = report {
                 ui.small(format!(
                     "Lecture confirmée : {} · empreinte {}",
@@ -1202,77 +1185,76 @@ impl TrackContentApp {
                         .unwrap_or("—")
                 ));
                 if photos.is_empty() {
-                    ui.add_space(12.0);
                     ui.label("Aucune image n’a été trouvée dans les ressources du brouillon lié.");
                 } else {
-                    egui::ScrollArea::vertical()
-                        .max_height(520.0)
+                    egui::ScrollArea::horizontal()
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            for image in photos {
-                                let media_id = image
-                                    .get("mediaId")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default();
-                                let file_name = image
-                                    .get("fileName")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("Image sans nom");
-                                let available =
-                                    image.get("available").and_then(Value::as_bool) == Some(true);
-                                let dimensions = match (
-                                    image.get("width").and_then(Value::as_u64),
-                                    image.get("height").and_then(Value::as_u64),
-                                ) {
-                                    (Some(width), Some(height)) if width > 0 && height > 0 => {
-                                        format!("{width}×{height}")
-                                    }
-                                    _ => "dimensions inconnues".to_owned(),
-                                };
-                                let label = format!(
-                                    "{file_name} · {dimensions} · {}",
-                                    if available {
-                                        "disponible"
-                                    } else {
-                                        "introuvable"
-                                    }
-                                );
-                                if ui
-                                    .selectable_label(
-                                        self.vectorize.selected_media_id == media_id,
-                                        label,
-                                    )
-                                    .clicked()
-                                    && self.vectorize.selected_media_id != media_id
-                                {
-                                    self.vectorize.selected_media_id = media_id.to_owned();
-                                    self.vectorize.preview = None;
-                                    self.vectorize.error = None;
-                                    self.invalidate_vectorize_preflight();
+                            ui.horizontal(|ui| {
+                                for image in photos {
+                                    let media_id = image
+                                        .get("mediaId")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default();
+                                    let file_name = image
+                                        .get("fileName")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("Image sans nom");
+                                    let available = image.get("available").and_then(Value::as_bool)
+                                        == Some(true);
+                                    let dimensions = match (
+                                        image.get("width").and_then(Value::as_u64),
+                                        image.get("height").and_then(Value::as_u64),
+                                    ) {
+                                        (Some(width), Some(height)) if width > 0 && height > 0 => {
+                                            format!("{width}×{height}")
+                                        }
+                                        _ => "dimensions inconnues".to_owned(),
+                                    };
+                                    ui.vertical(|ui| {
+                                        let response = ui.selectable_label(
+                                            self.vectorize.selected_media_id == media_id,
+                                            egui::RichText::new(file_name).strong(),
+                                        );
+                                        if response.clicked()
+                                            && self.vectorize.selected_media_id != media_id
+                                        {
+                                            self.vectorize.selected_media_id = media_id.to_owned();
+                                            self.vectorize.preview = None;
+                                            self.vectorize.error = None;
+                                            self.invalidate_vectorize_preflight();
+                                        }
+                                        ui.small(format!(
+                                            "{dimensions} · {}",
+                                            if available {
+                                                "disponible"
+                                            } else {
+                                                "introuvable"
+                                            }
+                                        ));
+                                        ui.horizontal(|ui| {
+                                            if ui.small_button("Copier le nom").clicked() {
+                                                ui.ctx().copy_text(file_name.to_owned());
+                                            }
+                                            if ui.small_button("Copier l’identifiant").clicked() {
+                                                ui.ctx().copy_text(media_id.to_owned());
+                                            }
+                                        });
+                                    });
+                                    ui.separator();
                                 }
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui.small_button("Copier le nom").clicked() {
-                                        ui.ctx().copy_text(file_name.to_owned());
-                                    }
-                                    if ui.small_button("Copier l’identifiant").clicked() {
-                                        ui.ctx().copy_text(media_id.to_owned());
-                                    }
-                                });
-                                ui.add_space(3.0);
-                            }
+                            });
                         });
                 }
             } else {
-                ui.add_space(18.0);
                 ui.vertical_centered(|ui| {
-                    ui.heading("Aucune lecture effectuée");
-                    ui.label("Les photos disponibles apparaîtront ici après l’actualisation du brouillon lié.");
+                    ui.add_space(6.0);
+                    ui.label("Aucune lecture effectuée. Les photos disponibles apparaîtront ici après l’actualisation du brouillon lié.");
                     if !link_ready {
                         ui.colored_label(crate::ui_theme::warning(ui), "Choisis un projet lié avant de lire les ressources CapCut.");
                     }
                 });
             }
-            ui.add_space(6.0);
-            ui.small("La source CapCut reste intacte.");
         });
     }
 
@@ -1287,30 +1269,46 @@ impl TrackContentApp {
             self.load_vectorize_preview(&context);
         }
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.set_min_height(min_height);
-            ui.label(egui::RichText::new("Aperçu").small().strong());
-            ui.heading("Source sélectionnée");
+            ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new("ZONE DE TRAVAIL · APERÇU")
+                            .small()
+                            .strong(),
+                    );
+                    ui.heading(
+                        selected
+                            .and_then(|image| image.get("fileName").and_then(Value::as_str))
+                            .unwrap_or("Aperçu de l’illustration"),
+                    );
+                });
+                if let Some(selected) = selected {
+                    ui.small(format!(
+                        "{} × {} px",
+                        selected
+                            .get("width")
+                            .and_then(Value::as_u64)
+                            .map(|value| value.to_string())
+                            .unwrap_or_else(|| "?".to_owned()),
+                        selected
+                            .get("height")
+                            .and_then(Value::as_u64)
+                            .map(|value| value.to_string())
+                            .unwrap_or_else(|| "?".to_owned())
+                    ));
+                }
+            });
             egui::Frame::canvas(ui.style())
-                .inner_margin(egui::Margin::same(14))
+                .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
-                    ui.set_min_height(if min_height > 0.0 {
-                        (min_height - 120.0).max(300.0)
-                    } else {
-                        250.0
-                    });
+                    ui.set_min_height(if min_height > 0.0 { min_height } else { 200.0 });
                     if let Some(selected) = selected {
                         ui.vertical_centered(|ui| {
-                            ui.label(
-                                selected
-                                    .get("fileName")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("Image sélectionnée"),
-                            );
                             if let Some((_, texture)) = &self.vectorize.preview {
                                 ui.add(
                                     egui::Image::new((texture.id(), texture.size_vec2()))
                                         .max_width(ui.available_width())
-                                        .max_height(520.0),
+                                        .max_height(210.0),
                                 );
                             } else if selected.get("available").and_then(Value::as_bool)
                                 != Some(true)
@@ -1319,27 +1317,9 @@ impl TrackContentApp {
                             } else {
                                 ui.label("L’aperçu de l’image n’est pas disponible.");
                             }
-                            ui.small(format!(
-                                "{} × {} px",
-                                selected
-                                    .get("width")
-                                    .and_then(Value::as_u64)
-                                    .map(|value| value.to_string())
-                                    .unwrap_or_else(|| "?".to_owned()),
-                                selected
-                                    .get("height")
-                                    .and_then(Value::as_u64)
-                                    .map(|value| value.to_string())
-                                    .unwrap_or_else(|| "?".to_owned())
-                            ));
                         });
                     } else {
-                        let stage_height = if min_height > 0.0 {
-                            (min_height - 120.0).max(300.0)
-                        } else {
-                            250.0
-                        };
-                        ui.add_space((stage_height * 0.5 - 26.0).max(0.0));
+                        ui.add_space(52.0);
                         ui.vertical_centered(|ui| {
                             ui.heading("Aucune image sélectionnée");
                             ui.label("Actualise les ressources, puis sélectionne une photo disponible pour l’afficher ici.");
@@ -1359,7 +1339,7 @@ impl TrackContentApp {
     ) {
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.set_min_height(min_height);
-            ui.label(egui::RichText::new("Inspecteur").small().strong());
+            ui.label(egui::RichText::new("PARAMÈTRES").small().strong());
             ui.heading("Réglages du traitement");
             let mut settings_changed = false;
             ui.label("Profil");
@@ -1418,7 +1398,6 @@ impl TrackContentApp {
             if !selected_photo_available {
                 ui.colored_label(crate::ui_theme::warning(ui), "Sélectionne une photo disponible du brouillon pour lancer le précontrôle Vectorize.");
             }
-            self.render_module_action_shortcuts(ui, "vectorize");
         });
     }
 

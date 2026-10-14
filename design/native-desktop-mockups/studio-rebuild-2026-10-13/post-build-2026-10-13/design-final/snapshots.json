@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostic",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\.tmp\\bookmarks-build-target\\debug\\track-content-desktop.exe",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-studio-board-zBb8xV",
+  "buildFeature": "gui-diagnostics",
+  "syntheticOnly": true,
+  "productionDataRead": false,
+  "userDecisionsCreated": false,
+  "captures": [
+    {
+      "surface": "editing-studio-design",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-rebuild-2026-10-13\\post-build-2026-10-13\\design-final\\board-1600x1000.png",
+      "sha256": "2571dd024bc653d8af71bfa511ec31887fc8290aeb45db1774843699712c69a0",
+      "width": 1600,
+      "height": 1000,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-design",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-rebuild-2026-10-13\\post-build-2026-10-13\\design-final\\board-980x680.png",
+      "sha256": "a56501ed2e0661b70573d0ed2ce313d1cd26704ab081ac3254e4f2536ae61c97",
+      "width": 980,
+      "height": 680,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-frame",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-rebuild-2026-10-13\\post-build-2026-10-13\\design-final\\frame-1600x1000.png",
+      "sha256": "fd5a1ac9cb22fc9ca7378bbd2a905a09e5c95a6027288e761bcd415f14204b31",
+      "width": 1600,
+      "height": 1000,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-library",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-rebuild-2026-10-13\\post-build-2026-10-13\\design-final\\library-drawer-1600x1000.png",
+      "sha256": "c2fb56a4e2da28433f2be8435456cd64f6d6171a4af6e4078f5d044bcc384221",
+      "width": 1600,
+      "height": 1000,
+      "commandOutput": ""
+    }
+  ],
+  "visualInspectionComplete": false
+}

@@ -2,6 +2,9 @@
 #![cfg(windows)]
 mod host;
 mod ipc;
+mod native_chrome;
+mod native_metrics;
+mod native_viewport;
 mod placement;
 mod protocol;
 

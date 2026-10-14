@@ -16,12 +16,13 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::HWND,
+    Foundation::{HWND, RECT},
     UI::{
         Input::KeyboardAndMouse::GetCapture,
         WindowsAndMessaging::{
-            GetForegroundWindow, PostMessageW, SetForegroundWindow, WM_LBUTTONDOWN, WM_LBUTTONUP,
-            WM_MOUSEMOVE,
+            GA_ROOTOWNER, GetAncestor, GetForegroundWindow, GetSystemMetrics, PostMessageW,
+            SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SetForegroundWindow, SystemParametersInfoW,
+            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
         },
     },
 };
@@ -47,6 +48,7 @@ struct DockCheck {
     stress_moves: u32,
     misplaced_frames: u32,
     foreground_requested: bool,
+    lifecycle_pid: Option<u32>,
 }
 
 fn owner(frame: &Frame) -> Result<HWND, String> {
@@ -58,6 +60,33 @@ fn owner(frame: &Frame) -> Result<HWND, String> {
         RawWindowHandle::Win32(handle) => Ok(handle.hwnd.get() as HWND),
         _ => Err("Diagnostic Windows uniquement.".into()),
     }
+}
+
+fn diagnostic_viewport_size() -> [f32; 2] {
+    let mut work_area = RECT::default();
+    // SAFETY: SPI_GETWORKAREA writes one RECT to the valid mutable pointer; no
+    // other system state is changed.
+    let has_work_area = unsafe {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work_area as *mut RECT).cast(), 0) != 0
+    };
+    let (width, height) = if has_work_area {
+        (
+            work_area.right.saturating_sub(work_area.left).max(1),
+            work_area.bottom.saturating_sub(work_area.top).max(1),
+        )
+    } else {
+        // SAFETY: GetSystemMetrics is a read-only query for primary-screen size.
+        let width = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1);
+        // SAFETY: Same read-only system metric query for screen height.
+        let height = unsafe { GetSystemMetrics(SM_CYSCREEN) }
+            .saturating_sub(160)
+            .max(1);
+        (width, height)
+    };
+    [
+        width.saturating_sub(24).clamp(800, 1600) as f32,
+        height.saturating_sub(48).clamp(600, 1000) as f32,
+    ]
 }
 
 fn post_mouse(
@@ -118,6 +147,22 @@ fn check_geometry(
         }
     }
     Ok(())
+}
+
+fn browser_geometry_matches(state: &Value) -> bool {
+    let browser = &state["browser"];
+    let Some(dpi) = browser["actual"]["dpi"].as_f64() else {
+        return false;
+    };
+    ["x", "y", "width", "height"].into_iter().all(|key| {
+        let (Some(actual), Some(requested)) = (
+            browser["actual"][key].as_f64(),
+            browser["requested"][key].as_f64(),
+        ) else {
+            return false;
+        };
+        (actual - (requested * dpi / 96.0).round()).abs() <= 2.0
+    })
 }
 
 impl DockCheck {
@@ -197,15 +242,27 @@ impl DockCheck {
                 {
                     return Ok(false);
                 }
+                // The native shell can be resized externally before the first
+                // frame (for example by a test runner fitting the window to
+                // the work area). Let the child HWND catch up before treating
+                // its one-frame bounds lag as a placement failure.
+                if check_browser && !browser_geometry_matches(&state) {
+                    return Ok(false);
+                }
                 if check_browser && self.validate_pixels && !self.foreground_requested {
                     // Pixel validation samples the real desktop. Request
                     // foreground once so another application cannot cover
                     // the CEF child at the same screen coordinates.
-                    let foreground =
-                        unsafe { SetForegroundWindow(hwnd) != 0 || GetForegroundWindow() == hwnd };
+                    let foreground = unsafe {
+                        SetForegroundWindow(hwnd) != 0
+                            || GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == hwnd
+                    };
                     self.states
                         .push(json!({"step":"foreground_request","foreground":foreground}));
-                    self.foreground_requested = foreground;
+                    // Windows may deny foreground activation while Codex is
+                    // active. Record that result, then validate the actual
+                    // desktop pixels instead of endlessly retrying activation.
+                    self.foreground_requested = true;
                     self.advanced = Instant::now();
                     return Ok(false);
                 }
@@ -277,7 +334,7 @@ impl DockCheck {
                     ),
                 };
                 let small_size = if self.dock == crate::layout::DockPosition::Right {
-                    500.0
+                    330.0
                 } else {
                     430.0
                 };
@@ -352,7 +409,7 @@ impl DockCheck {
             }
             3 | 7 => {
                 let size = match (self.dock, self.stage) {
-                    (crate::layout::DockPosition::Right, 3) => 500.0,
+                    (crate::layout::DockPosition::Right, 3) => 330.0,
                     (crate::layout::DockPosition::Right, _) => 720.0,
                     (crate::layout::DockPosition::Bottom, 3) => 430.0,
                     (crate::layout::DockPosition::Bottom, _) => 620.0,
@@ -363,13 +420,27 @@ impl DockCheck {
             }
             4 => {
                 let small_size = if self.dock == crate::layout::DockPosition::Right {
-                    500.0
+                    330.0
                 } else {
                     430.0
                 };
                 check_geometry(&state, small_size, self.dock, check_browser)?;
                 if !unsafe { GetCapture() }.is_null() {
                     return Err("Capture non libérée.".into());
+                }
+                let painted = if check_browser && self.validate_pixels {
+                    super::dock_pixels::capture(
+                        hwnd,
+                        &self.output.with_file_name("shrunk.png"),
+                        &state["browser"]["actual"],
+                    )?
+                } else {
+                    true
+                };
+                self.states
+                    .push(json!({"step":"pixels_after_shrink","painted":painted}));
+                if !painted {
+                    return Err("Le contenu Chromium est absent après le rétrécissement.".into());
                 }
                 self.states
                     .push(json!({"step":"released_shrink","state":state}));
@@ -381,22 +452,18 @@ impl DockCheck {
                         egui::pos2(self.grip.x, state["panel"]["y"].as_f64().unwrap() as f32)
                     }
                 };
-                let grow_by = if self.dock == crate::layout::DockPosition::Right {
-                    220.0
-                } else {
-                    190.0
-                };
                 let large_size = if self.dock == crate::layout::DockPosition::Right {
                     720.0
                 } else {
                     620.0
                 };
+                let grow_by = (large_size - small_size) as f32;
                 self.target = match self.dock {
                     crate::layout::DockPosition::Right if check_browser => {
                         self.grip - egui::vec2(grow_by, 0.0)
                     }
                     crate::layout::DockPosition::Right => {
-                        egui::pos2(ctx.viewport_rect().right() - large_size, self.grip.y)
+                        egui::pos2(ctx.viewport_rect().right() - large_size as f32, self.grip.y)
                     }
                     crate::layout::DockPosition::Bottom => self.grip - egui::vec2(0.0, grow_by),
                 };
@@ -504,6 +571,99 @@ impl DockCheck {
                         self.misplaced_frames
                     ));
                 }
+                if check_browser {
+                    self.lifecycle_pid = Some(
+                        state["browser"]["pid"]
+                            .as_u64()
+                            .ok_or("PID CEF absent avant le cycle de visibilité")?
+                            as u32,
+                    );
+                    self.app.diagnostic_close_browser_tab();
+                    self.states
+                        .push(json!({"step":"browser_tab_close_requested","state":state}));
+                    self.stage = 13;
+                    self.advanced = Instant::now();
+                    return Ok(false);
+                }
+                return Ok(true);
+            }
+            13 => {
+                let pid = state["browser"]["pid"]
+                    .as_u64()
+                    .ok_or("CEF absent après la fermeture de l’onglet")?
+                    as u32;
+                if Some(pid) != self.lifecycle_pid
+                    || state["browser_open"] != false
+                    || state["browser_tab_open"] != false
+                    || state["flow_browser"]["flow"]["has_session"] != true
+                {
+                    return Err("La fermeture de l’onglet a perdu la session CEF ou créé un autre processus.".into());
+                }
+                self.states
+                    .push(json!({"step":"browser_tab_closed_session_retained","state":state}));
+                self.app.diagnostic_reopen_browser_tab();
+                self.stage = 14;
+                self.advanced = Instant::now();
+                return Ok(false);
+            }
+            14 => {
+                let pid = state["browser"]["pid"]
+                    .as_u64()
+                    .ok_or("CEF absent après la réouverture de l’onglet")?
+                    as u32;
+                if Some(pid) != self.lifecycle_pid
+                    || state["browser_open"] != true
+                    || state["browser_tab_open"] != true
+                    || state["panel_visible"] != true
+                {
+                    return Err(
+                        "La réouverture de l’onglet n’a pas réutilisé la session CEF.".into(),
+                    );
+                }
+                self.states
+                    .push(json!({"step":"browser_tab_reopened","state":state}));
+                self.app.diagnostic_set_panel_visible(false, ctx);
+                self.stage = 15;
+                self.advanced = Instant::now();
+                return Ok(false);
+            }
+            15 => {
+                let pid = state["browser"]["pid"]
+                    .as_u64()
+                    .ok_or("CEF absent après avoir masqué le panneau")?
+                    as u32;
+                if Some(pid) != self.lifecycle_pid
+                    || state["panel_visible"] != false
+                    || state["browser_open"] != true
+                    || state["browser_tab_open"] != true
+                    || state["flow_browser"]["flow"]["has_session"] != true
+                {
+                    return Err(
+                        "Le panneau masqué a perdu la session CEF ou fermé l’onglet.".into(),
+                    );
+                }
+                self.states
+                    .push(json!({"step":"panel_hidden_session_retained","state":state}));
+                self.app.diagnostic_set_panel_visible(true, ctx);
+                self.stage = 16;
+                self.advanced = Instant::now();
+                return Ok(false);
+            }
+            16 => {
+                let pid = state["browser"]["pid"]
+                    .as_u64()
+                    .ok_or("CEF absent après avoir réaffiché le panneau")?
+                    as u32;
+                if Some(pid) != self.lifecycle_pid
+                    || state["panel_visible"] != true
+                    || state["browser_open"] != true
+                    || state["browser_tab_open"] != true
+                    || state["flow_browser"]["flow"]["has_session"] != true
+                {
+                    return Err("Le panneau réaffiché n’a pas retrouvé la session CEF.".into());
+                }
+                self.states
+                    .push(json!({"step":"panel_reshown_session_retained","state":state}));
                 return Ok(true);
             }
             _ => unreachable!(),
@@ -649,7 +809,9 @@ pub fn run(
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title("Track Content — diagnostic du redimensionnement")
-                .with_inner_size([1600.0, 1000.0]),
+                .with_position(egui::pos2(12.0, 8.0))
+                .with_inner_size(diagnostic_viewport_size()),
+            persist_window: false,
             ..Default::default()
         },
         Box::new(move |_| {
@@ -673,6 +835,7 @@ pub fn run(
                 stress_moves: 0,
                 misplaced_frames: 0,
                 foreground_requested: false,
+                lifecycle_pid: None,
             }))
         }),
     );

@@ -23,6 +23,12 @@ node_modules/
 .DS_Store
 *.pem
 
+# Déchets Windows : métadonnées de dossiers, miniatures et traces de téléchargement
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*:Zone.Identifier
+
 # debug
 npm-debug.log*
 yarn-debug.log*
@@ -45,6 +51,9 @@ yarn-error.log*
 /media/inbox/
 /media/processed/
 /media/export/
+# Zones de téléchargement : dépotoirs locaux, jamais des sources éditées
+/media/Download/
+/media/Download_tiktok/
 /models/
 /tools/whisper/
 /.venv-*/
@@ -59,6 +68,9 @@ ModuleAnalysisCache
 
 # Profils de navigateur et états locaux créés par les outils d'agent
 /.local/
+
+# Identifiant de liaison Freebuff propre à ce checkout
+/.freebuff/
 
 # Scripts temporaires produits par les agents pendant les vérifications
 tools/.codex-temp-*
@@ -107,6 +119,7 @@ tools/.codex-temp-*
 /native/track-content-desktop/dist/
 /native/track-content-desktop/dist-native-*/
 /native/track-content-desktop/**/*.zip
+/native/track-content-desktop/packaging/*.tmp.*
 
 # Caches HyperFrames régénérés à chaque rendu ou chaque run du workflow.
 # Un motif sans slash interne (`.thumbnails/`) matche déjà n'importe quelle profondeur ;
@@ -122,6 +135,21 @@ tools/.codex-temp-*
 # journaux, contact sheets) : régénérées à chaque run, rien d'éditorial à suivre.
 # Un seul motif pour tous les projets, sinon la liste s'allonge d'un chemin à chaque 000000XX.
 **/review-evidence/
+
+# Journaux d'exécution transitoires produits pour chaque frame de revue.
+**/review/frame-runs/
+
+# PNG déposés par l'export Canvas avant remise au Studio. Desktop en publie une copie
+# sous production/design-frames/<frame-id>/<revision-id>.png ; le PNG déposé est le même
+# octet par octet, et chaque réexport crée un nouveau nom UUID qui orpheline le précédent.
+# Les JSON voisins restent suivis : ils portent les empreintes composition/assets/frame.
+**/production/design-frames/canvas-export/*.png
+
+# Chargements de la remise au Studio (plan, scènes, vidéos) regénérés à chaque run et
+# remplis de chemins absolus de cette machine. Le reçu `<manifest>.studio-receipt.json`
+# est conservé, lui : il fixe les révisions exactes et est cité par Info.md, plan.md et
+# quality-review.md.
+*.studio-requests/
 
 # Sorties de runs d'agent et de diagnostic du logiciel natif (captures, logs de tests)
 /native/track-content-desktop/gui-diagnostics-*/

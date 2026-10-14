@@ -440,43 +440,15 @@ impl TrackContentApp {
                             .and_then(|message| serde_json::from_str::<Value>(message.trim()).ok());
                         self.project_catalog.registry_sync_run_id = None;
                         if let Some(receipt) = receipt {
+                            self.project_catalog.registry_sync_receipt = Some(receipt);
+                            self.project_catalog.registry_sync_state =
+                                ProjectRegistrySyncUiState::Running;
+                            self.project_catalog.registry_sync_status =
+                                "Synchronisation terminée; relecture du registre local en cours…"
+                                    .to_owned();
+                            self.project_catalog.next_registry_sync =
+                                Instant::now() + Duration::from_secs(5);
                             self.refresh_projects();
-                            let projected_count = self.project_catalog.registry_projects.len()
-                                + self.project_catalog.archived_registry_projects.len();
-                            let expected_count = receipt
-                                .get("project_count")
-                                .and_then(Value::as_u64)
-                                .unwrap_or_default()
-                                as usize;
-                            if projected_count != expected_count {
-                                self.project_catalog.registry_sync_state =
-                                    ProjectRegistrySyncUiState::Failed;
-                                self.project_catalog.registry_sync_status = format!(
-                                    "Échec de la relecture : {projected_count}/{expected_count} projets visibles; nouvelle tentative automatique dans 30 s."
-                                );
-                                self.project_catalog.next_registry_sync =
-                                    Instant::now() + Duration::from_secs(30);
-                            } else {
-                                self.project_catalog.registry_sync_state =
-                                    ProjectRegistrySyncUiState::Succeeded;
-                                self.project_catalog.registry_sync_status = format!(
-                                    "Synchronisé : {expected_count} projets · {} actifs · {} archivés · {} liaisons à vérifier.",
-                                    receipt
-                                        .get("active_projects")
-                                        .and_then(Value::as_u64)
-                                        .unwrap_or_default(),
-                                    receipt
-                                        .get("archived_projects")
-                                        .and_then(Value::as_u64)
-                                        .unwrap_or_default(),
-                                    receipt
-                                        .get("blocked_links")
-                                        .and_then(Value::as_u64)
-                                        .unwrap_or_default(),
-                                );
-                                self.project_catalog.next_registry_sync =
-                                    Instant::now() + Duration::from_secs(60);
-                            }
                         } else {
                             self.project_catalog.registry_sync_state =
                                 ProjectRegistrySyncUiState::Failed;

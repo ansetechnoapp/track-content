@@ -1,0 +1,55 @@
+{
+  "format": "track-content-media-acquisition-v1",
+  "schemaVersion": 1,
+  "scope": "production",
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "topic": "Une minute pour commencer — parcours d’une étudiante qui passe de l’hésitation à l’action",
+  "assets": [
+    {
+      "id": "pexels-cottonbro-4769547",
+      "provider": "pexels",
+      "kind": "video",
+      "title": "A woman sitting in a chair in front of a window",
+      "creator": "cottonbro studio",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-in-a-chair-in-front-of-a-window-4769547/",
+      "downloadUrl": "https://videos.pexels.com/video-files/4769547/4769547-uhd_1440_2732_25fps.mp4",
+      "licenseName": "Pexels License",
+      "licenseUrl": "https://www.pexels.com/license/",
+      "licenseCheckedAt": "2026-10-13",
+      "urlObservedAt": "2026-10-13",
+      "usage": "production_candidate",
+      "localPath": "media/pexels-cottonbro-4769547.mp4"
+    },
+    {
+      "id": "pexels-cottonbro-4769553",
+      "provider": "pexels",
+      "kind": "video",
+      "title": "A woman sitting at a table writing in a notebook",
+      "creator": "cottonbro studio",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-at-a-table-writing-in-a-notebook-4769553/",
+      "downloadUrl": "https://videos.pexels.com/video-files/4769553/4769553-uhd_1440_2732_25fps.mp4",
+      "licenseName": "Pexels License",
+      "licenseUrl": "https://www.pexels.com/license/",
+      "licenseCheckedAt": "2026-10-13",
+      "urlObservedAt": "2026-10-13",
+      "usage": "production_candidate",
+      "localPath": "media/pexels-cottonbro-4769553.mp4"
+    },
+    {
+      "id": "pexels-cottonbro-4769541",
+      "provider": "pexels",
+      "kind": "video",
+      "title": "A woman studying at a desk in a decorated room",
+      "creator": "cottonbro studio",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-at-a-desk-in-a-room-with-a-lot-of-pictures-4769541/",
+      "downloadUrl": "https://videos.pexels.com/video-files/4769541/4769541-uhd_1440_2732_25fps.mp4",
+      "licenseName": "Pexels License",
+      "licenseUrl": "https://www.pexels.com/license/",
+      "licenseCheckedAt": "2026-10-13",
+      "urlObservedAt": "2026-10-13",
+      "usage": "production_candidate",
+      "localPath": "media/pexels-cottonbro-4769541.mp4"
+    }
+  ],
+  "transcripts": []
+}

@@ -2,7 +2,7 @@
 
 ## Classification et profil de production
 
-- **Statut :** master v2 rendu et contrôlé après le retour de l’utilisateur sur la v1. Le canal reste à confirmer et le format 9:16 reste provisoire.
+- **Statut :** le master v2 reste le dernier rendu terminé. Cinq frames de la v3 avec médias filmés réels sont déposées dans le Studio de montage et attendent la revue humaine avant encodage. Les trois sources et les masters v1/v2 sont dans sa bibliothèque. Le canal reste à confirmer et le format 9:16 reste provisoire.
 - **Type éditorial principal :** vidéo de motivation racontée autour d’un premier petit pas. « Récit fictif / conceptuel » est une piste de classification de travail; le type Studio reste « À préciser » tant qu’une valeur prise en charge n’est pas confirmée.
 - **Approche de production :** création originale, sans vidéo de référence ni média déjà fourni.
 - **Forme narrative :** narration en voix off, explicitement demandée; pas de présentateur prévu à ce stade.
@@ -10,8 +10,8 @@
 - **Approche visuelle v2 réalisée :** chaque passage est porté par une scène dessinée (personne, pièce, carnet, geste d’écriture, respiration, calendrier, seuil), le texte restant secondaire. Le mouvement continue tout au long du film. Aucun média stock n’a été récupéré; les illustrations dessinées ne sont pas qualifiées de médias réels.
 - **Profil retenu :** récit court guidé par la voix, avec des scènes illustrées et des gestes concrets. Le master v1 Canvas 2D + WebCodecs reste historique; ne pas l’utiliser comme livrable v2.
 - **Faits qui justifient ces choix :** durée demandée de 60 secondes, liberté de sujet et ordre imposé texte → audio → recherche de visuels dans `users.md`; priorité donnée au motion design continu.
-- **Ressources présentes :** brief utilisateur; texte v2 raccourci approuvé; audio Vivienne v2 approuvé (59,64 s); illustrations Canvas v2; composition et storyboard v2; master MP4 v2 vérifié; master v1 conservé historiquement.
-- **Ressources manquantes :** médias de stock (précontrôle Sites bloqué); choix du canal/destination et confirmation du format.
+- **Ressources présentes :** brief utilisateur; texte v2 raccourci approuvé; audio Vivienne v2 approuvé (59,64 s); illustrations Canvas v2; master MP4 v2 vérifié; master v1 conservé historiquement; trois plans filmés Pexels; storyboard, composition et cinq PNG v3 visibles dans le Studio.
+- **Décisions manquantes :** revue humaine de la planche v3; choix du canal/destination et confirmation du format.
 - **Décisions de mise en page :** destination de publication absente du brief. Le master et le brouillon CapCut sont en vertical 9:16, 1080 × 1920, 30 i/s; ce format est un choix provisoire de production et le canal n’est pas confirmé.
 
 ## Concept de travail — proposition
@@ -59,7 +59,9 @@ La métaphore peut partir d’un point ou d’un trait isolé qui devient un che
 - Texte v1 et audio source approuvés; master MP4 v1 de 60 s et clip CapCut conservés historiquement. Le retour utilisateur a depuis rejeté ce résultat comme livrable : la parole est de 42,89 s et les visuels sont trop textuels.
 - Révision v2 rendue et contrôlée; le texte raccourci de 185 mots et l’audio Vivienne de 59,64 s ont été approuvés. La narration se termine à 59,376 s; les scènes sont recalées sur les cinq fins de paragraphe.
 - Le moteur générique Canvas 2D + WebCodecs a produit et décodé la composition propre au projet. Les caractéristiques, empreinte, revue visuelle, état CapCut et limites de validation sont dans [quality-review.md](./production/quality-review.md).
-- Le SRT est absent volontairement puisque les repères disponibles ne couvrent pas tous les mots; aucune musique ni média tiers n’a été ajouté.
+- Révision v3 en préparation : trois fichiers verticaux de cottonbro studio, Pexels, ont été récupérés depuis des URLs publiques observées dans les pages sources. Leur licence, titres, attribution, pages, durées, dimensions, reçus et empreintes sont contrôlés dans [le manifeste](./production/revision-v3/media-acquisition.json) et [le rapport média](./production/revision-v3/review/report.json). [Le storyboard](./production/revision-v3/storyboard.md) suit les quatre repères de paragraphe approuvés; [la composition](./production/revision-v3/composition-v3.mjs) et [son manifeste](./production/revision-v3/render-manifest.json) réutilisent le MP3 Vivienne v2 approuvé.
+- Préparation et dépôt v3 terminés : cinq PNG de conception et les trois sources filmées sont dans le Studio; les masters v1/v2 restent disponibles en bibliothèque. Le [reçu de dépôt](./production/revision-v3/studio-review.json.studio-receipt.json) et [le contrôle live](./production/revision-v3/review/studio-live-verification.json) identifient les révisions exactes. La validation humaine de la planche dans le logiciel reste requise avant le MP4 v3. Aucune modification CapCut n’a été faite.
+- Le SRT est absent volontairement puisque les repères disponibles ne couvrent pas tous les mots; aucune musique n’a été ajoutée. Les trois plans Pexels de la v3 sont consignés dans le manifeste d’acquisition.
 - Format provisoire : vertical 9:16; destination/canal non confirmé. Le master MP4 local est livré comme sortie Canvas/WebCodecs, pas comme export natif CapCut.
 - Réparation du registre le 2026-10-12 : titre CapCut réaligné par la commande contrôlée `project:capcut-title`, avec sauvegarde et conservation des identifiants; audit final « synchronisé », projection Desktop vérifiée. Aucun contenu de timeline n’a été modifié.
 - Lire les retours dans [users.md](./users.md) avant chaque nouvelle passe.

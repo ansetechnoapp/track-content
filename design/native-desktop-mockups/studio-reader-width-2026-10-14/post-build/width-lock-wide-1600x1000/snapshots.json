@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\40f259409015007b7168641235b4c89b78e11568073b89aa2064b636fb46684b\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "projectState": "active",
+  "executableSha256": "40f259409015007b7168641235b4c89b78e11568073b89aa2064b636fb46684b",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-Lsd9MR",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-reader-width-2026-10-14\\post-build\\width-lock-wide-1600x1000\\editing-studio-video.png",
+      "sha256": "07bc7f94e71ef32d9a86f9f0d9055936df2cbf4f31903bb63ca8578fde1e0df3",
+      "width": 1600,
+      "height": 1000
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 mod project_revisions;
 
+const CURRENT_SCHEMA_VERSION: i64 = 6;
+
 pub struct Database {
     pub(crate) connection: Connection,
 }
@@ -246,6 +248,14 @@ impl Database {
         connection
             .busy_timeout(std::time::Duration::from_secs(10))
             .map_err(|error| format!("Impossible de configurer l’attente SQLite : {error}"))?;
+        let current_schema_version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|error| format!("Impossible de lire la version du schéma local : {error}"))?;
+        if current_schema_version > CURRENT_SCHEMA_VERSION {
+            return Err(format!(
+                "La version du schéma local ({current_schema_version}) est plus récente que celle prise en charge ({CURRENT_SCHEMA_VERSION}); mettez Desktop à jour avant d’ouvrir cette base."
+            ));
+        }
         connection
             .pragma_update(None, "journal_mode", "WAL")
             .map_err(|error| format!("Impossible d’activer le journal SQLite : {error}"))?;
@@ -501,9 +511,6 @@ impl Database {
         connection
             .execute("CREATE INDEX IF NOT EXISTS runs_project_created ON runs(project_id, created_at_ms DESC)", [])
             .map_err(|error| format!("Impossible d’indexer les plans par projet : {error}"))?;
-        let current_schema_version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|error| format!("Impossible de lire la version du schéma local : {error}"))?;
         if current_schema_version < 4 {
             connection
                 .pragma_update(None, "user_version", 4)
@@ -627,6 +634,124 @@ impl Database {
              COMMIT;",
             )
             .map_err(|error| format!("Impossible de migrer la base de revue du Studio : {error}"))?;
+        }
+        if current_schema_version < 6 {
+            connection.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE IF NOT EXISTS studio_design_boards (
+                   project_id TEXT PRIMARY KEY REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                   revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+                   approved_revision INTEGER,
+                   approved_at_ms INTEGER,
+                   updated_at_ms INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS studio_design_scenes (
+                   scene_id TEXT PRIMARY KEY,
+                   project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                   sequence INTEGER NOT NULL CHECK(sequence > 0),
+                   title TEXT NOT NULL,
+                   state TEXT NOT NULL CHECK(state IN ('preparing','proposal')),
+                   created_at_ms INTEGER NOT NULL,
+                   updated_at_ms INTEGER NOT NULL,
+                   UNIQUE(project_id,sequence)
+                 );
+                 CREATE INDEX IF NOT EXISTS studio_design_scenes_order ON studio_design_scenes(project_id,sequence);
+                 CREATE TABLE IF NOT EXISTS studio_design_frames (
+                   frame_id TEXT PRIMARY KEY,
+                   project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                   scene_id TEXT NOT NULL REFERENCES studio_design_scenes(scene_id) ON DELETE RESTRICT,
+                   sequence INTEGER NOT NULL CHECK(sequence > 0),
+                   created_at_ms INTEGER NOT NULL,
+                   UNIQUE(scene_id,sequence)
+                 );
+                 CREATE INDEX IF NOT EXISTS studio_design_frames_order ON studio_design_frames(scene_id,sequence);
+                 CREATE TABLE IF NOT EXISTS studio_design_revisions (
+                   revision_id TEXT PRIMARY KEY,
+                   project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                   frame_id TEXT NOT NULL REFERENCES studio_design_frames(frame_id) ON DELETE RESTRICT,
+                   revision_number INTEGER NOT NULL CHECK(revision_number > 0),
+                   previous_revision_id TEXT REFERENCES studio_design_revisions(revision_id) ON DELETE RESTRICT,
+                   storage_path TEXT NOT NULL,
+                   sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+                   mime_type TEXT NOT NULL CHECK(mime_type IN ('image/png','image/jpeg','image/webp')),
+                   width INTEGER NOT NULL CHECK(width > 0),
+                   height INTEGER NOT NULL CHECK(height > 0),
+                   intent TEXT NOT NULL,
+                   visual_rationale TEXT NOT NULL,
+                   motion_plan TEXT NOT NULL,
+                   decision_status TEXT NOT NULL CHECK(decision_status IN ('proposed','accepted')),
+                   origin TEXT NOT NULL CHECK(origin IN ('agent','user')),
+                   agent_id TEXT,
+                   request_id TEXT NOT NULL,
+                   request_sha256 TEXT NOT NULL CHECK(length(request_sha256)=64),
+                   claim_id TEXT,
+                   response_explanation TEXT,
+                   created_at_ms INTEGER NOT NULL,
+                   UNIQUE(frame_id,revision_number),
+                   UNIQUE(project_id,request_id)
+                 );
+                 CREATE INDEX IF NOT EXISTS studio_design_revisions_frame ON studio_design_revisions(frame_id,revision_number DESC);
+                 CREATE TABLE IF NOT EXISTS studio_design_comments (
+                   comment_id TEXT PRIMARY KEY,
+                   project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                   revision_id TEXT NOT NULL REFERENCES studio_design_revisions(revision_id) ON DELETE RESTRICT,
+                   kind TEXT NOT NULL CHECK(kind IN ('correct','redo','note')),
+                   anchor_type TEXT NOT NULL CHECK(anchor_type IN ('general','point','region')),
+                   anchor_json TEXT NOT NULL,
+                   body TEXT NOT NULL,
+                   status TEXT NOT NULL CHECK(status IN ('pending','in_progress','to_verify','resolved','blocked','open')),
+                   revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+                   corrected_revision_id TEXT REFERENCES studio_design_revisions(revision_id) ON DELETE RESTRICT,
+                   created_at_ms INTEGER NOT NULL,
+                   updated_at_ms INTEGER NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS studio_design_comments_revision ON studio_design_comments(revision_id,created_at_ms);
+                 CREATE INDEX IF NOT EXISTS studio_design_comments_queue ON studio_design_comments(project_id,status,created_at_ms);
+                 CREATE TABLE IF NOT EXISTS studio_design_comment_revisions (
+                   comment_id TEXT NOT NULL REFERENCES studio_design_comments(comment_id) ON DELETE RESTRICT,
+                   revision INTEGER NOT NULL,
+                   body TEXT NOT NULL,
+                   anchor_json TEXT NOT NULL,
+                   actor TEXT NOT NULL,
+                   created_at_ms INTEGER NOT NULL,
+                   PRIMARY KEY(comment_id,revision)
+                 );
+                 CREATE TABLE IF NOT EXISTS studio_design_claims (
+                   claim_id TEXT PRIMARY KEY,
+                   project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                   comment_id TEXT NOT NULL REFERENCES studio_design_comments(comment_id) ON DELETE RESTRICT,
+                   comment_revision INTEGER NOT NULL,
+                   agent_id TEXT NOT NULL,
+                   status TEXT NOT NULL CHECK(status IN ('claimed','working','submitted','released','expired')),
+                   lease_expires_at_ms INTEGER NOT NULL,
+                   created_at_ms INTEGER NOT NULL,
+                   updated_at_ms INTEGER NOT NULL,
+                   submitted_revision_id TEXT REFERENCES studio_design_revisions(revision_id) ON DELETE RESTRICT
+                 );
+                 CREATE INDEX IF NOT EXISTS studio_design_claim_queue ON studio_design_claims(project_id,status,created_at_ms);
+                 CREATE UNIQUE INDEX IF NOT EXISTS studio_design_one_live_claim ON studio_design_claims(comment_id) WHERE status IN ('claimed','working');
+                 CREATE TABLE IF NOT EXISTS studio_design_drafts (
+                   project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE CASCADE,
+                   revision_id TEXT NOT NULL REFERENCES studio_design_revisions(revision_id) ON DELETE CASCADE,
+                   body TEXT NOT NULL,
+                   kind TEXT NOT NULL CHECK(kind IN ('correct','redo','note')),
+                   anchor_type TEXT NOT NULL CHECK(anchor_type IN ('general','point','region')),
+                   anchor_json TEXT NOT NULL,
+                   updated_at_ms INTEGER NOT NULL,
+                   PRIMARY KEY(project_id,revision_id)
+                 );
+                 CREATE TABLE IF NOT EXISTS studio_design_requests (
+                   project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+                   request_id TEXT NOT NULL,
+                   request_sha256 TEXT NOT NULL CHECK(length(request_sha256)=64),
+                   response_json TEXT NOT NULL,
+                   created_at_ms INTEGER NOT NULL,
+                   PRIMARY KEY(project_id,request_id)
+                 );
+                 PRAGMA user_version = 6;
+                 COMMIT;",
+            )
+            .map_err(|error| format!("Impossible de migrer la planche de conception du Studio : {error}"))?;
         }
 
         Ok(Self { connection })
@@ -3302,25 +3427,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn opening_database_never_downgrades_a_newer_schema_version() {
+    fn opening_database_rejects_a_future_schema_without_mutating_it() {
         let root = std::env::temp_dir().join(format!(
             "track-content-schema-version-test-{}",
             uuid::Uuid::new_v4()
         ));
-        let database = Database::open_at(&root).unwrap();
-        database
-            .connection
-            .pragma_update(None, "user_version", 6)
+        let data_dir = root.join("TrackContent").join("Desktop");
+        fs::create_dir_all(&data_dir).unwrap();
+        let database_path = data_dir.join("track-content.db");
+        let connection = Connection::open(&database_path).unwrap();
+        connection
+            .pragma_update(None, "journal_mode", "DELETE")
             .unwrap();
-        drop(database);
+        connection
+            .execute_batch(
+                "CREATE TABLE future_schema_sentinel(value TEXT NOT NULL);
+                 INSERT INTO future_schema_sentinel(value) VALUES ('preserve me');
+                 PRAGMA user_version = 7;",
+            )
+            .unwrap();
+        drop(connection);
 
-        let database = Database::open_at(&root).unwrap();
-        let version: i64 = database
-            .connection
+        let error = Database::open_at(&root)
+            .err()
+            .expect("future schema must be rejected");
+        assert!(error.contains("version du schéma local (7)"));
+
+        let connection = Connection::open(&database_path).unwrap();
+        let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 6);
-        drop(database);
+        let journal_mode: String = connection
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        let sentinel: String = connection
+            .query_row("SELECT value FROM future_schema_sentinel", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let runs_table_count: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='runs'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, 7);
+        assert_eq!(journal_mode, "delete");
+        assert_eq!(sentinel, "preserve me");
+        assert_eq!(runs_table_count, 0);
+        drop(connection);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -3735,7 +3891,10 @@ mod tests {
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert!(
+            version >= 5,
+            "La migration de liaison projet (v5) doit être appliquée."
+        );
         let historical = database.load_plan("legacy-run").unwrap();
         assert_eq!(historical.project_id, None);
         assert!(

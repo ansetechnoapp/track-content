@@ -1,0 +1,247 @@
+{
+  "observedAt": "2026-10-13T22:31:47.072Z",
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "boardRevision": 7,
+  "approvalCurrent": false,
+  "canApprove": true,
+  "scenes": [
+    {
+      "sceneId": "06b7d0b3-7ecd-45ad-aa4c-c939deec39f7",
+      "title": "Attendre le moment parfait",
+      "frames": [
+        {
+          "id": "d51003d2-46a8-4acc-be55-ea3bf96691a7",
+          "revisionCount": 1,
+          "currentId": "427c6fba-3d9d-463e-a5a0-dcf07cbb08b7",
+          "sha256": "6f2f4badf0d19699c8c251a10cb49c0c3a0a912925f53d0ff9b94f5315088c0f",
+          "imageAvailable": true,
+          "storedFileHashVerified": true
+        }
+      ]
+    },
+    {
+      "sceneId": "aa8a3a6a-3eff-4d43-87d8-735cbcc8a947",
+      "title": "Un premier geste",
+      "frames": [
+        {
+          "id": "8e0e812d-ed46-4ab0-b36a-f61fe7a84d19",
+          "revisionCount": 1,
+          "currentId": "d15ee0ff-4bf2-46f3-a012-61bf9c8f791f",
+          "sha256": "73ab048d97f689e5261a88cf4d14c58bf5726d3ef50b40b0e6549d230a62b296",
+          "imageAvailable": true,
+          "storedFileHashVerified": true
+        }
+      ]
+    },
+    {
+      "sceneId": "2dab02bc-8636-459b-9416-37b95cbcfd1a",
+      "title": "Respirer et avancer",
+      "frames": [
+        {
+          "id": "acd7e653-add9-49f5-b4d2-79e98b359939",
+          "revisionCount": 1,
+          "currentId": "5912e860-df39-4f5a-a96e-2b035fc1cc3f",
+          "sha256": "092067a6d5bf8732db1b8a6a6d98a77ec66e92662dd743b92a79f2efd55dbd9b",
+          "imageAvailable": true,
+          "storedFileHashVerified": true
+        }
+      ]
+    },
+    {
+      "sceneId": "186522d0-9e5b-4ebf-973c-4f01cda772fd",
+      "title": "Choisir la minute",
+      "frames": [
+        {
+          "id": "bc0e5c76-189f-4a0c-b360-04f2024ff9c0",
+          "revisionCount": 1,
+          "currentId": "f00eabbc-939f-4628-ab68-e54fe468a95b",
+          "sha256": "1ca161ee8ee7372f2787e737260a0a8f2efde09c8bb7f55ef08caf8b5be4e69e",
+          "imageAvailable": true,
+          "storedFileHashVerified": true
+        }
+      ]
+    },
+    {
+      "sceneId": "2fb8ae2f-4fe4-49cd-b542-c3d4897c6157",
+      "title": "Un début réel",
+      "frames": [
+        {
+          "id": "c8adbe08-8b2c-4f7f-aaf9-833551d08e5e",
+          "revisionCount": 2,
+          "currentId": "f7ccbd2e-75ed-462e-9040-60d3d6b366e0",
+          "sha256": "6bcd0b17930fc6ef9b425e7a2797e65b8eef2a0052b3107f7597a00f1c6fda49",
+          "imageAvailable": true,
+          "storedFileHashVerified": true
+        }
+      ]
+    }
+  ],
+  "videos": [
+    {
+      "renderId": "1df6ab9e-4918-4493-b3b4-4557cea6e8d2",
+      "name": "Une minute pour commencer · Masters v1 et v2",
+      "versions": [
+        {
+          "id": "1d32837c-18f0-4e47-b64d-47e29644c03f",
+          "number": 2,
+          "sha256": "e6132c02e44e06226e8d50c4f5d35800835a853e153a30af87bcee84f6c2a919",
+          "frameCount": 1800,
+          "durationUs": 60000000
+        },
+        {
+          "id": "e668f832-26e5-43f8-a12c-0510083a720a",
+          "number": 1,
+          "sha256": "d70ea34b83763ab30c828e91db64dcce99db29892650a64e384303a2ba56cac7",
+          "frameCount": 1800,
+          "durationUs": 60000000
+        }
+      ]
+    },
+    {
+      "renderId": "aca559e6-e33e-4c11-836f-3c2c70bd5c8c",
+      "name": "V3 · Source · Travail au bureau",
+      "versions": [
+        {
+          "id": "a2566deb-151d-4908-a26e-0c44e1a7d3f0",
+          "number": 1,
+          "sha256": "b6c67d45d169aa938756ed17b17fc5776fb8fcb0e40f710ca488c459d5e1deb3",
+          "frameCount": 847,
+          "durationUs": 33880000
+        }
+      ]
+    },
+    {
+      "renderId": "87f2843f-c656-4488-9c2b-8f9fccc6735d",
+      "name": "V3 · Source · Écriture",
+      "versions": [
+        {
+          "id": "cf826a23-6328-4899-a779-656e00e4a3f6",
+          "number": 1,
+          "sha256": "5824179637c8696bde5de0f88a87e36347774698ec7325cf26b6443d1e65712d",
+          "frameCount": 965,
+          "durationUs": 38600000
+        }
+      ]
+    },
+    {
+      "renderId": "96db5ea8-5f4d-44fe-ad45-cbf42e0f3ace",
+      "name": "V3 · Source · Hésitation",
+      "versions": [
+        {
+          "id": "fdcff047-f3ce-4379-9d37-e83d816923ff",
+          "number": 1,
+          "sha256": "75544c3b644afe68ad4833b9fe9f66ee50d65c33a0a39244baf2252ca3177799",
+          "frameCount": 285,
+          "durationUs": 11400000
+        }
+      ]
+    }
+  ],
+  "revealStatus": "completed",
+  "runId": "agent-run-a2c4f78e-17da-46ce-ba3a-48298be99967",
+  "binarySha256": "72c741bba29c7cc1ae695ac8f05780360b2ee203f3f442e6eacf20d61372cebf",
+  "previousObservation": {
+    "at": "2026-10-13T22:20:23.347Z",
+    "boardRevision": 6,
+    "sceneRevisionCounts": [
+      1,
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  "videoIdsUnchanged": true,
+  "liveState": {
+    "process_id": 35960,
+    "session_id": "ac859277-bedf-4112-b058-bcedf995452f",
+    "started_at_ms": 1791929746042,
+    "state": {
+      "browser_discovery": "browser cdp",
+      "business_catalog": "agent capabilities",
+      "conversation_controls": null,
+      "destination": "editing-studio",
+      "draft_id": "94D1C057-99FA-46FE-BF50-E5D052FBC705",
+      "error": null,
+      "live_contract_revision": 1,
+      "media_import_busy": false,
+      "module_id": null,
+      "notice": "codex : Proposition v3 prête dans le Studio : 5 images de conception, avec intention et mouvement par scène. Bibliothèque > Rendus contient les 3 prises filmées et les ",
+      "panel": {
+        "dock": "right",
+        "tab": "home",
+        "visible": false
+      },
+      "pending_destination": null,
+      "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+      "project_title": "Une minute pour commencer",
+      "reference_id": null,
+      "screen": "editing-studio",
+      "studio": {
+        "approval_current": false,
+        "board_revision": 7,
+        "design_revision_id": "427c6fba-3d9d-463e-a5a0-dcf07cbb08b7",
+        "project_id": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+        "render_id": "1df6ab9e-4918-4493-b3b4-4557cea6e8d2",
+        "version_id": "1d32837c-18f0-4e47-b64d-47e29644c03f",
+        "view": "design"
+      },
+      "tabs": [
+        {
+          "module_id": null,
+          "reference_id": null,
+          "screen": "home"
+        },
+        {
+          "module_id": null,
+          "reference_id": null,
+          "screen": "projects"
+        },
+        {
+          "module_id": null,
+          "reference_id": null,
+          "screen": "production"
+        },
+        {
+          "module_id": null,
+          "reference_id": null,
+          "screen": "editing-studio"
+        }
+      ],
+      "viewport": {
+        "height_points": 820,
+        "pixels_per_point": 1,
+        "width_points": 1280
+      },
+      "worker_active": false
+    },
+    "updated_at_ms": 1791930708103
+  },
+  "browserSurfaces": [
+    {
+      "id": "tools",
+      "status": "webview_not_started"
+    },
+    {
+      "id": "editing_studio",
+      "status": "available"
+    },
+    {
+      "id": "hyperframes_studio",
+      "status": "webview_not_started"
+    },
+    {
+      "id": "chrome_sites",
+      "status": "browser_not_running",
+      "engine": "CEF Chrome style"
+    }
+  ],
+  "agentMessageRequestId": "36eac3ff-537c-4151-be0d-ba330de882ff",
+  "defaultBuildActivated": true,
+  "captures": [
+    "studio-board-live.png",
+    "studio-frame-live.png",
+    "studio-library-live.png",
+    "studio-video-player-live.png"
+  ]
+}

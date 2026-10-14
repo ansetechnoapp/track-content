@@ -1,5 +1,45 @@
 # Maquettes de Track Content Desktop
 
+## Outils web — panneau partagé masqué — 14 octobre 2026
+
+La [capture comparée, la maquette pré-code et les critères d’implémentation](tools-web-panel-hidden-2026-10-14/README.md) retirent le dock partagé, ses icônes d’ancrage **À droite / En bas** et le bouton **Terminal** de `Screen::Tools`. **Contexte actif** reste visible; la préférence globale du dock est conservée pour les autres écrans.
+
+## Navigateur — afficher directement la page active — 14 octobre 2026
+
+La [maquette, le diagnostic de restauration CEF et la spécification](browser-direct-page-2026-10-14/README.md) gardent le rail vertical, rendent le viewport à la page active et retirent le champ egui de secours, **Aller** et le statut informatif des favoris. L’identité du build de la capture utilisateur est inconnue; la vérification post-correctif est documentée séparément.
+
+## Navigateur — supprimer la bande supérieure — 14 octobre 2026
+
+La [capture du build, la maquette et la vérification post-build](navigateur-entete-compacte-2026-10-14/README.md) retirent la bande vide de `Screen::Browser` et déplacent son icône à droite de **Favoris**, avec une marge et un espacement réservés.
+
+## Retours de problème du Navigateur — 14 octobre 2026
+
+La [comparaison de la capture, les états et la spécification](navigator-error-feedback-2026-10-14/README.md) déplacent les erreurs et avertissements du Navigateur intégré dans un bandeau bas fermable. Le suivi demandé compacte FLOW et le projet cible sur une ligne, retire l’aide générique et déplace aussi le blocage des données métier vers ce bandeau.
+
+## Sélecteur d’espace principal à droite — 14 octobre 2026
+
+La [comparaison capture–maquette et la spécification](primary-section-selector-right-2026-10-14/README.md) déplacent le sélecteur actif vers le bord droit de la barre supérieure; le groupe d’icônes existant se décale à gauche.
+
+## Outils web — sélecteur principal à droite — 14 octobre 2026
+
+La [capture comparée, la maquette pré-code et la spécification](tools-primary-section-selector-2026-10-14/README.md) remplacent les trois boutons de destination par le sélecteur commun, actif sur **Outils web** et aligné au bord droit.
+
+## Navigateur intégré — Atelier avec onglets verticaux adaptatifs — 14 octobre 2026
+
+La [maquette pré-code](browser-panel-atelier-vertical-responsive-2026-10-14/README.md) conserve la direction Atelier retenue comme base de travail et compare le rail compact, resserré et large. Les captures Zen Browser de l’utilisateur servent de référence au redimensionnement; le prototype seul est prêt pour revue, aucune source Rust n’a changé.
+
+## Contexte actif du navigateur Flow — 14 octobre 2026
+
+La [maquette et le diagnostic code–capture](flow-project-context-2026-10-14/README.md) distinguent l’identité active du projet de ses données métier importées dans Desktop. Flow affiche le projet canonique et garde ses commandes d’import désactivées tant que ces données manquent.
+
+La [maquette ciblée du bandeau](flow-project-header-inline-2026-10-14/README.md) déplace le contexte du projet dans la rangée **Navigateur intégré** sur les fenêtres larges. Le suivi [des actions média](flow-media-actions-header-2026-10-14/README.md) déplace aussi les deux boutons à gauche de **Favoris** et **Ouvrir**; la carte compacte reste le repli.
+
+## Alignement du lecteur vidéo — 14 octobre 2026
+
+La [maquette avant code et la spécification](studio-reader-width-2026-10-14/README.md) donnent à la barre de commandes la même largeur et le même axe que le cadre 16:9, aux tailles large et compacte.
+
+Les captures post-build [980 × 680](studio-reader-width-2026-10-14/post-build/verified6-compact-980x680/editing-studio-video.png) et [1600 × 1000](studio-reader-width-2026-10-14/post-build/verified5-wide-1600x1000/editing-studio-video.png) confirment l’alignement et la visibilité du groupe Volume sur les deux formats.
+
 ## Conversation et pilotage des agents — 12–13 octobre 2026
 
 La [maquette et la spécification du panneau Agents](agent-link-2026-10-12/README.md) précèdent l’implémentation. Le canal commun et sa validation sont décrits dans le [guide live](../../native/track-content-desktop/docs/agent-first/live-control.md).
@@ -7,6 +47,34 @@ La [maquette et la spécification du panneau Agents](agent-link-2026-10-12/READM
 ## Sites et médias — navigateur dans le panneau droit — 12 octobre 2026
 
 La [maquette pré-code, la spécification et les captures post-build](sites-browser-to-dock-2026-10-12/README.md) réservent l’écran central à la recherche et aux tâches média; les favoris, l’adresse, le navigateur Sites et la sélection Flow sont dans l’unique onglet Navigateur du panneau droit.
+
+## Navigateur sur toute la surface — 14 octobre 2026
+
+L’[écran Navigateur étendu, sa spécification et les captures pré/post-build](navigateur-ecran-etendu-2026-10-14/README.md) ouvrent le navigateur partagé depuis le sélecteur ou l’icône près de Contexte actif et lui donnent toute la surface de travail native.
+
+À la demande de l’utilisateur, la [correction d’en-tête](navigateur-ecran-etendu-2026-10-14/minimal-shell-implementation-spec.md) retire de cet écran les menus, les onglets d’espace, l’icône **Contexte actif** et les icônes d’ancrage encadrés dans sa capture; le sélecteur et **Navigateur** restent visibles. L’audit post-build a corrigé l’omission initiale de l’icône **Contexte actif**.
+
+La [capture post-audit Navigateur](navigateur-ecran-etendu-2026-10-14/post-audit-browser-minimal-shell-1280x820.png) confirme le masquage de tous les contrôles encadrés, y compris **Contexte actif**; la [capture Accueil](navigateur-ecran-etendu-2026-10-14/post-audit-shell-restored-home-1280x820.png) confirme leur retour hors du Navigateur.
+
+À la demande du 14 octobre, le [bouton permanent Ouvrir](navigateur-ecran-etendu-2026-10-14/open-button-removal-spec.md) est retiré de l’en-tête partagé; l’action **Réessayer** apparaît dans le bandeau d’erreur après un échec de démarrage CEF. La [maquette issue du framebuffer](navigateur-ecran-etendu-2026-10-14/navigateur-sans-bouton-ouvrir.png) et les [captures pré/post-build](navigateur-ecran-etendu-2026-10-14/README.md#retrait-du-bouton-ouvrir--14-octobre-2026) documentent ce delta ciblé.
+
+La demande suivante retire le sélecteur uniquement de `Screen::Browser` et transforme son icône en bascule vers l’onglet précédemment actif. Cette décision remplace le maintien du sélecteur sur cet écran. Voir la [maquette et la spécification de retour](navigateur-ecran-etendu-2026-10-14/toggle-retour-2026-10-14/README.md).
+
+## Onglets verticaux du Navigateur — 13 octobre 2026
+
+La [maquette pré-code, la comparaison avec l’interface existante et les captures post-build](browser-vertical-tabs-2026-10-13/README.md) ajoutent des pages CEF indépendantes au dock Navigateur, avec sélection, fermeture, popups dans un onglet et restauration locale des adresses.
+
+## Favoris natifs Chromium — 13 octobre 2026
+
+La [maquette corrigée, la revue code/capture et les captures runtime](sites-native-bookmarks-2026-10-13/README.md) confient la gestion à `chrome://bookmarks/`, transfèrent une fois l’ancienne liste et gardent un cache persistant pour le diagnostic.
+
+## Barre native des favoris Chromium — audit — 13 octobre 2026
+
+Après clarification, la rangée egui proposée par erreur est retirée. L’[audit du runtime, la référence vidéo et les captures du build](sites-bookmarks-accessibility-2026-10-13/audit-native-toolbar.md) montrent que l’hôte CEF actuel ne rend pas la barre native; son intégration dans le dock exige une évolution de l’hébergement.
+
+## Navigateur intégré — propositions visuelles — 14 octobre 2026
+
+La [V2](browser-panel-redesign-v2-2026-10-14/README.md) présentait deux compositions du dock partagé : **Atelier de repérage** et **Navigation immersive**. L’utilisateur a retenu Atelier comme base pour la proposition verticale en revue. La barre Chromium visible est une intention conceptuelle portée par le chrome CEF, pas une capture du build courant. La première exploration [graphite et sauge](browser-panel-redesign-2026-10-14/README.md) reste archivée après le retour utilisateur. Aucune de ces propositions n’est implémentée.
 
 ## Entrée Sites et médias dans le rail — 12 octobre 2026
 
@@ -220,6 +288,22 @@ La [correction du menu recouvert par le lecteur](studio-project-picker-overlay-2
 
 La comparaison avec les captures HyperFrames et le code du Studio actuel est consignée dans [la proposition Compositions/Assets](studio-de-montage-pro-2026-10-12/README.md). Les maquettes montrent aussi l’état Rendus conservé et la largeur compacte. Les séquences, médias, clips, statuts et remarques sont synthétiques. **Compositions, Assets, montage multipiste et export de timeline sont proposés et non implémentés**; les décisions de données et de moteur figurent dans la [spécification](studio-de-montage-pro-2026-10-12/implementation-spec.md).
 
+## Planche en modal gauche et revue de frame par défaut — 14 octobre 2026
+
+La [proposition, son implémentation, ses captures et la correction d’emprise au-dessus du dock navigateur](studio-design-board-left-modal-2026-10-14/README.md) gardent le contenu de **Frames de conception** dans un modal pleine largeur de la colonne Studio, fermé par clic extérieur. **Frame sélectionnée** devient la vue de départ. Les cartes proposent 1, 6 ou 12 colonnes avec repli responsive. `studio_reveal design` ouvre le modal; `studio_reveal frame` le ferme et affiche la revue.
+
 ## Ancrage du panneau dans les studios — 13 octobre 2026
 
 La [proposition d’état](studio-panel-dock-2026-10-13/README.md) sélectionne l’icône du panneau à droite et désactive l’icône du dock inférieur dans **Studio de montage** et **HyperFrames Studio**. Elle inclut les captures avant/après du build diagnostique et note l’écart entre la capture utilisateur et l’état du code courant.
+
+## Refonte ciblée des écrans natifs — 13 octobre 2026
+
+La refonte initialement inachevée de `refonte-2026-10-08` est reprise avec l’inventaire des fonctionnalités présentes le 13 octobre. Le périmètre comprend **Illustration — Vectoriser une illustration**, **Paramètres et informations** et **Nouvelle production**. La proposition, les correspondances code/capture, le build final et les huit captures de validation à 1600 × 1000 et 980 × 680 sont dans [le dossier de refonte](native-redesign-2026-10-13/README.md). Le rail, les onglets, l’application React et les autres écrans sont hors périmètre.
+
+## Navigateur par défaut dans le panneau — 14 octobre 2026
+
+La [spécification, les maquettes et la capture post-build](work-panel-browser-default-2026-10-14/README.md) retirent l’onglet **Accueil** du dock et ouvrent **Navigateur** comme vue initiale. La capture utilisateur est conservée comme baseline; un état vide est prévu après la fermeture de toutes les vues.
+
+## Page d’accueil du Navigateur — 14 octobre 2026
+
+La [demande et la cible approuvée](browser-homepage-startup-2026-10-14/README.md) remplacent l’écran sans page par une ouverture automatique du Navigateur sur sa page d’accueil. Le panneau Flow et les onglets verticaux restent en place.

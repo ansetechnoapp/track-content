@@ -196,7 +196,7 @@ fn probe_frame_pts(
         "v:0",
         "-show_frames",
         "-show_entries",
-        "frame=best_effort_timestamp",
+        "frame=best_effort_timestamp:frame_side_data=",
         "-of",
         "csv=p=0",
     ]
@@ -228,7 +228,7 @@ fn probe_frame_pts(
                 "Cette version dépasse la limite de deux millions d’images indexées.".into(),
             );
         }
-        let pts = line.trim().parse::<i64>().map_err(
+        let pts = line.trim().split(',').next().unwrap_or_default().parse::<i64>().map_err(
             |_| "Une image n’a pas d’horodatage PTS exact; la revue image par image est refusée.",
         )?;
         let absolute_us = (i128::from(pts) * i128::from(time_base_num) * 1_000_000

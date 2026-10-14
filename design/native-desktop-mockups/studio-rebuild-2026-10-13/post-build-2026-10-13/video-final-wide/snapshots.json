@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\.tmp\\bookmarks-build-target\\debug\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "projectState": "active",
+  "executableSha256": "cab5141c1706c43a9357c57280ef997614abee00bb150b7acd22e65071758c02",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-dnpD4i",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-generated-h264-aac-video-and-frame-review",
+  "studioFixture": "review",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": false,
+  "snapshots": [
+    {
+      "surface": "editing-studio-video",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-rebuild-2026-10-13\\post-build-2026-10-13\\video-final-wide\\editing-studio-video.png",
+      "sha256": "1c75ca52250face7e90b382158217ce63af6c0d002b1f2b206316bd7dfde7c32",
+      "width": 1600,
+      "height": 1000
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

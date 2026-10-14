@@ -201,15 +201,17 @@ pub fn workspace_panel<R>(
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
     let width = ui.available_width().max(0.0);
-    egui::Frame::new()
+    let frame = egui::Frame::new()
         .fill(ui.visuals().window_fill())
         .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
         .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin::symmetric(14, 12))
-        .show(ui, |ui| {
-            ui.set_min_width((width - 28.0).max(0.0));
-            add_contents(ui)
-        })
+        .inner_margin(egui::Margin::symmetric(14, 12));
+    let horizontal_insets =
+        frame.inner_margin.sum().x + frame.outer_margin.sum().x + (frame.stroke.width * 2.0);
+    frame.show(ui, |ui| {
+        ui.set_min_width((width - horizontal_insets).max(0.0));
+        add_contents(ui)
+    })
 }
 
 pub fn media_preview<R>(

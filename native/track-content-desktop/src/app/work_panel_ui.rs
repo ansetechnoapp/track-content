@@ -17,7 +17,10 @@ impl TrackContentApp {
         ctx: &egui::Context,
         sites_browser_rect: &mut Option<egui::Rect>,
     ) -> Option<WorkPanelLayout> {
-        if !self.shell.layout_preferences.panel_visible {
+        // Outils web uses the full work area and leaves shared dock preferences intact.
+        if self.shell.screen == super::Screen::Tools
+            || !self.shell.layout_preferences.panel_visible
+        {
             return None;
         }
 
@@ -261,63 +264,69 @@ impl TrackContentApp {
         }
 
         let active_content = self.workspaces.panel.active_tab;
-        match active_content {
-            RightPanelTab::Home => {
-                self.work_panel_home_contents(ui, open_history, &mut requested_tab);
-            }
-            RightPanelTab::Agents => self.agent_conversation_ui(ui, ctx),
-            RightPanelTab::Terminal => {
-                self.workspaces.panel.terminal.show_in_work_panel(ui, ctx);
-            }
-            RightPanelTab::Journal | RightPanelTab::Ports | RightPanelTab::Output => {
-                *open_history = self.workspaces.panel.utility_views.show(
-                    ui,
-                    ctx,
-                    &mut self.workspaces.tools_web_workspace,
-                    self.scripts.run.as_ref(),
-                    false,
-                    active,
-                );
-            }
-            RightPanelTab::Browser => {
-                if self.shell.screen == super::Screen::Tools
-                    && self.workspaces.panel.pending_tab != Some(RightPanelTab::Browser)
-                {
-                    ui.label("Le navigateur intégré s’affiche dans l’atelier natif après la transition /tools.");
-                } else if self.workspaces.panel.pending_tab == Some(RightPanelTab::Browser)
-                    && self.shell.screen == super::Screen::Tools
-                {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Préparation de /tools avant l’ouverture du navigateur…");
-                    });
-                } else if self.shell.screen == super::Screen::HyperframesStudio {
-                    ui.heading("Navigateur partagé en pause");
-                    ui.small(
-                        "HyperFrames Studio utilise la WebView intégrée. Le navigateur partagé sera disponible après avoir quitté cette section.",
-                    );
-                } else {
-                    ui.heading("Navigateur intégré");
-                    ui.small("Ouvre un favori ou saisis une adresse HTTP/HTTPS. Tous les domaines sont accessibles.");
-                    *sites_browser_rect = self.workspaces.sites_workspace.compact_browser_ui(
+        if self.workspaces.panel.is_tab_open(active_content) {
+            match active_content {
+                RightPanelTab::Home => {
+                    self.work_panel_home_contents(ui, open_history, &mut requested_tab);
+                }
+                RightPanelTab::Agents => self.agent_conversation_ui(ui, ctx),
+                RightPanelTab::Terminal => {
+                    self.workspaces.panel.terminal.show_in_work_panel(ui, ctx);
+                }
+                RightPanelTab::Journal | RightPanelTab::Ports | RightPanelTab::Output => {
+                    *open_history = self.workspaces.panel.utility_views.show(
                         ui,
-                        &mut self.workspaces.webview_host,
-                        Some(self.shell.layout_preferences.panel_dock),
+                        ctx,
+                        &mut self.workspaces.tools_web_workspace,
+                        self.scripts.run.as_ref(),
+                        false,
+                        active,
                     );
                 }
+                RightPanelTab::Browser => {
+                    if self.shell.screen == super::Screen::Tools
+                        && self.workspaces.panel.pending_tab != Some(RightPanelTab::Browser)
+                    {
+                        ui.label("Le navigateur intégré s’affiche dans l’atelier natif après la transition /tools.");
+                    } else if self.workspaces.panel.pending_tab == Some(RightPanelTab::Browser)
+                        && self.shell.screen == super::Screen::Tools
+                    {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Préparation de /tools avant l’ouverture du navigateur…");
+                        });
+                    } else if self.shell.screen == super::Screen::HyperframesStudio {
+                        ui.heading("Navigateur partagé en pause");
+                        ui.small(
+                        "HyperFrames Studio utilise la WebView intégrée. Le navigateur partagé sera disponible après avoir quitté cette section.",
+                    );
+                    } else {
+                        *sites_browser_rect = self.workspaces.sites_workspace.compact_browser_ui(
+                            ui,
+                            &mut self.workspaces.webview_host,
+                            Some(self.shell.layout_preferences.panel_dock),
+                        );
+                    }
+                }
+                RightPanelTab::ArtifactPreview => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("work-panel-artifact-video-preview")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.render_artifact_video_preview(ui));
+                }
+                RightPanelTab::MediaViewer => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("work-panel-media-viewer")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.render_media_viewer(ui));
+                }
             }
-            RightPanelTab::ArtifactPreview => {
-                egui::ScrollArea::vertical()
-                    .id_salt("work-panel-artifact-video-preview")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.render_artifact_video_preview(ui));
-            }
-            RightPanelTab::MediaViewer => {
-                egui::ScrollArea::vertical()
-                    .id_salt("work-panel-media-viewer")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.render_media_viewer(ui));
-            }
+        } else {
+            ui.vertical_centered(|ui| {
+                ui.add_space(28.0);
+                ui.label(egui::RichText::new("Aucun onglet ouvert.").size(18.0));
+                ui.small("Utilisez + pour ouvrir une vue.");
+            });
         }
 
         #[cfg(all(windows, feature = "gui-diagnostics"))]

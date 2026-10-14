@@ -9,6 +9,7 @@ pub enum Icon {
     History,
     Tools,
     Sites,
+    Browser,
     Settings,
     Context,
     RightPanel,
@@ -17,6 +18,7 @@ pub enum Icon {
     RestorePanel,
     Terminal,
     Navigation,
+    Bookmark,
     ChevronUp,
     ChevronDown,
     Back,
@@ -182,6 +184,17 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
                 stroke,
             );
         }
+        Icon::Browser => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.10, 0.14), point(rect, 0.90, 0.86)),
+                stroke,
+            );
+            line(painter, rect, &[(0.12, 0.34), (0.88, 0.34)], stroke);
+            painter.circle_stroke(point(rect, 0.5, 0.61), rect.width() * 0.20, stroke);
+            line(painter, rect, &[(0.30, 0.61), (0.70, 0.61)], stroke);
+            line(painter, rect, &[(0.5, 0.42), (0.5, 0.80)], stroke);
+        }
         Icon::Settings => {
             painter.circle_stroke(point(rect, 0.5, 0.5), rect.width() * 0.23, stroke);
             painter.circle_stroke(point(rect, 0.5, 0.5), rect.width() * 0.09, stroke);
@@ -340,6 +353,21 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
                 painter,
                 rect,
                 &[(0.70, 0.22), (0.83, 0.20), (0.82, 0.36)],
+                stroke,
+            );
+        }
+        Icon::Bookmark => {
+            line(
+                painter,
+                rect,
+                &[
+                    (0.25, 0.12),
+                    (0.75, 0.12),
+                    (0.75, 0.88),
+                    (0.50, 0.70),
+                    (0.25, 0.88),
+                    (0.25, 0.12),
+                ],
                 stroke,
             );
         }

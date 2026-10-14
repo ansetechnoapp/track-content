@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    app_state::{EditingStudioLibraryTab, EditingStudioUiState},
+    app_state::{EditingStudioLibraryTab, EditingStudioUiState, EditingStudioView},
+    editing_studio_design_ui::{board_strip_ui, comments_panel_ui, frame_panel_ui},
     editing_studio_ui::{
         format_timestamp, open_comment_at_playhead, reader_ui, render_list_ui, review_panel_ui,
         timeline_group_window,
@@ -10,17 +11,24 @@ use super::{
 };
 use crate::editing_studio::{Comment, Workspace as StudioWorkspace};
 
-const COMPACT_WIDTH: f32 = 1100.0;
-const MIN_REVIEW_WIDTH: f32 = 320.0;
-const MAX_REVIEW_WIDTH: f32 = 520.0;
-const PANEL_GAP: f32 = 6.0;
-const RESIZE_GRIP: f32 = 6.0;
-
-const PANEL_FILL: egui::Color32 = egui::Color32::from_rgb(250, 251, 250);
-const PANEL_STROKE: egui::Color32 = egui::Color32::from_rgb(216, 224, 220);
+const PANEL_FILL: egui::Color32 = egui::Color32::from_rgb(25, 35, 37);
+const PANEL_STROKE: egui::Color32 = egui::Color32::from_rgb(54, 69, 70);
 const TIMELINE_FILL: egui::Color32 = egui::Color32::from_rgb(22, 30, 33);
 const TIMELINE_CANVAS: egui::Color32 = egui::Color32::from_rgb(15, 22, 24);
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(0, 137, 107);
+const ACCENT: egui::Color32 = egui::Color32::from_rgb(16, 156, 128);
+const TIMELINE_TEXT: egui::Color32 = egui::Color32::from_rgb(226, 236, 233);
+
+pub(super) fn apply_studio_theme(ui: &mut egui::Ui) {
+    let visuals = egui::Visuals::dark();
+    let style = ui.style_mut();
+    style.visuals = visuals;
+    style.visuals.selection.bg_fill = egui::Color32::from_rgb(27, 75, 64);
+    style.visuals.selection.stroke = egui::Stroke::new(1.0, ACCENT);
+    style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(27, 75, 64);
+    style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, TIMELINE_TEXT);
+    style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(35, 52, 51);
+    style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, TIMELINE_TEXT);
+}
 
 pub(super) fn render_editor_workspace(
     ui: &mut egui::Ui,
@@ -28,173 +36,483 @@ pub(super) fn render_editor_workspace(
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
 ) -> (Option<egui::Rect>, bool) {
-    let side_inset = 4.0;
-    let available_size =
-        (ui.available_size() - egui::vec2(side_inset * 2.0, 0.0)).max(egui::vec2(1.0, 1.0));
-    let compact = available_size.x < COMPACT_WIDTH;
-    let review_width = workspace
-        .right_width
-        .clamp(MIN_REVIEW_WIDTH, MAX_REVIEW_WIDTH)
-        .min((available_size.x * 0.43).max(MIN_REVIEW_WIDTH));
-    let library_width = if compact {
-        0.0
-    } else {
-        workspace.left_width.clamp(250.0, 340.0)
-    };
-    let left_gutter = if compact {
-        0.0
-    } else {
-        PANEL_GAP * 2.0 + RESIZE_GRIP
-    };
-    let right_gutter = 3.0 + RESIZE_GRIP;
-    let center_width =
-        (available_size.x - library_width - review_width - left_gutter - right_gutter).max(260.0);
-    let timeline_share = if compact { 0.30 } else { 0.43 };
-    let minimum_timeline_height = if compact { 120.0 } else { 142.0 };
-    let timeline_height = workspace
-        .timeline_height
-        .clamp(190.0, 360.0)
-        .min((available_size.y * timeline_share).max(minimum_timeline_height));
-    let upper_height = (available_size.y - timeline_height - PANEL_GAP).clamp(180.0, 559.0);
+    apply_studio_theme(ui);
+    let studio_rect = ui.clip_rect().intersect(ctx.content_rect());
+    ui.set_max_width(studio_content_width(ui, ctx));
+    ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+    let navigation_rect = render_view_navigation(ui, editor_ui);
+    workspace.set_design_board_mode(editor_ui.design_board_open);
+    workspace.set_design_center_mode(
+        editor_ui.design_board_open || editor_ui.view == EditingStudioView::FrameReview,
+    );
+
+    let mut reader_rect = None;
     let mut add_render_requested = false;
-
-    let (reader_rect, left_delta, right_delta) = ui
-        .horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add_space(side_inset);
-            let mut left_delta = 0.0;
-            if !compact {
-                let add_render = ui
-                    .allocate_ui_with_layout(
-                        egui::vec2(library_width, upper_height),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| library_panel_ui(ui, workspace, editor_ui, Some(upper_height)),
-                    )
-                    .inner;
-                add_render_requested |= add_render;
-                ui.add_space(PANEL_GAP);
-                let grip = resize_grip(ui, upper_height, true);
-                ui.add_space(PANEL_GAP);
-                if grip.dragged() {
-                    left_delta = ui.input(|i| i.pointer.delta().x);
-                }
+    match editor_ui.view {
+        EditingStudioView::FrameReview => {
+            ui.add_space(8.0);
+            frame_review_layout(ui, ctx, workspace);
+        }
+        EditingStudioView::VideoReview => {
+            ui.add_space(8.0);
+            reader_rect = video_review_layout(ui, ctx, workspace, ui.available_height());
+        }
+        EditingStudioView::Timeline => {
+            ui.add_space(8.0);
+            let available_height = ui.available_height();
+            let compact = studio_content_width(ui, ctx) < 1100.0;
+            let timeline_height = workspace
+                .timeline_height
+                .clamp(
+                    if compact { 140.0 } else { 190.0 },
+                    if compact { 250.0 } else { 360.0 },
+                )
+                .min((available_height * if compact { 0.34 } else { 0.43 }).max(120.0));
+            let upper_height = (available_height - timeline_height - 12.0).max(210.0);
+            reader_rect = video_review_layout(ui, ctx, workspace, upper_height);
+            ui.add_space(8.0);
+            let available_width = ui.available_width();
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let grip = ui.allocate_response(egui::vec2(available_width, 6.0), egui::Sense::drag());
+            ui.painter().hline(
+                grip.rect.x_range(),
+                grip.rect.center().y,
+                egui::Stroke::new(
+                    1.0,
+                    if grip.hovered() || grip.dragged() {
+                        ACCENT
+                    } else {
+                        PANEL_STROKE
+                    },
+                ),
+            );
+            if grip.dragged() {
+                workspace.timeline_height = (workspace.timeline_height
+                    - ui.input(|input| input.pointer.delta().y))
+                .clamp(190.0, 360.0);
             }
-
-            let mut reader_rect = None;
-            ui.allocate_ui_with_layout(
-                egui::vec2(center_width, upper_height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    reader_rect = player_panel_ui(ui, workspace, upper_height);
-                },
-            );
-            ui.add_space(1.5);
-            let review_grip = resize_grip(ui, upper_height, false);
-            ui.add_space(1.5);
-            let right_delta = if review_grip.dragged() {
-                ui.input(|i| i.pointer.delta().x)
-            } else {
-                0.0
-            };
-            ui.allocate_ui_with_layout(
-                egui::vec2(review_width, upper_height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    egui::Frame::new()
-                        .fill(PANEL_FILL)
-                        .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
-                        .corner_radius(egui::CornerRadius::same(8))
-                        .inner_margin(egui::Margin::same(12))
-                        .show(ui, |ui| review_panel_ui(ui, workspace, ctx));
-                },
-            );
-            (reader_rect, left_delta, right_delta)
-        })
-        .inner;
-
-    if left_delta != 0.0 && !compact {
-        workspace.left_width = (workspace.left_width + left_delta).clamp(250.0, 340.0);
-    }
-    if right_delta != 0.0 {
-        workspace.right_width =
-            (workspace.right_width - right_delta).clamp(MIN_REVIEW_WIDTH, MAX_REVIEW_WIDTH);
-    }
-
-    if compact && editor_ui.library_drawer_open {
-        if let Some(response) = egui::Window::new("Bibliothèque")
-            .id(egui::Id::new("editing-studio-library-drawer"))
-            .default_pos(egui::pos2(32.0, 150.0))
-            .default_width(286.0)
-            .resizable(true)
-            .show(ctx, |ui| library_panel_ui(ui, workspace, editor_ui, None))
-        {
-            add_render_requested |= response.inner.unwrap_or(false);
+            editor_timeline_ui(ui, ctx, workspace, timeline_height);
         }
     }
 
-    let available_width = ui.available_width();
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let grip = ui.allocate_response(egui::vec2(available_width, 6.0), egui::Sense::drag());
-    ui.painter().hline(
-        grip.rect.x_range(),
-        grip.rect.center().y,
-        egui::Stroke::new(
-            1.0,
-            if grip.hovered() || grip.dragged() {
-                ACCENT
-            } else {
-                PANEL_STROKE
-            },
-        ),
-    );
-    if grip.dragged() {
-        workspace.timeline_height = (workspace.timeline_height
-            - ui.input(|input| input.pointer.delta().y))
-        .clamp(190.0, 360.0);
+    if editor_ui.library_drawer_open {
+        add_render_requested |= library_drawer(ctx, workspace, editor_ui);
     }
-    editor_timeline_ui(ui, ctx, workspace, timeline_height);
+    if editor_ui.design_board_open {
+        design_board_modal(ctx, workspace, editor_ui, navigation_rect, studio_rect);
+        reader_rect = None;
+    }
     (reader_rect, add_render_requested)
 }
 
-fn resize_grip(ui: &mut egui::Ui, height: f32, left: bool) -> egui::Response {
-    let grip = ui.allocate_response(egui::vec2(RESIZE_GRIP, height), egui::Sense::drag());
-    ui.painter().vline(
-        grip.rect.center().x,
-        grip.rect.y_range(),
-        egui::Stroke::new(
-            1.0,
-            if grip.hovered() || grip.dragged() {
-                ACCENT
-            } else {
-                PANEL_STROKE
-            },
-        ),
-    );
-    if left {
-        grip.on_hover_text("Glisser pour redimensionner la bibliothèque")
+fn render_view_navigation(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState) -> egui::Rect {
+    let navigation_width = ui.available_width();
+    egui::Frame::new()
+        .fill(egui::Color32::from_rgb(22, 31, 33))
+        .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_min_width((navigation_width - 16.0).max(0.0));
+            ui.horizontal(|ui| {
+                let board_open = editor_ui.design_board_open;
+                let board_fill = if board_open {
+                    egui::Color32::from_rgb(24, 56, 48)
+                } else {
+                    egui::Color32::TRANSPARENT
+                };
+                let board_color = if board_open {
+                    egui::Color32::from_rgb(200, 239, 226)
+                } else {
+                    egui::Color32::from_rgb(175, 192, 188)
+                };
+                let board_button = ui.add(
+                    egui::Button::new(
+                        egui::RichText::new("Frames de conception")
+                            .color(board_color)
+                            .strong(),
+                    )
+                    .fill(board_fill)
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        if board_open {
+                            ACCENT
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        },
+                    ))
+                    .corner_radius(egui::CornerRadius::same(6))
+                    .min_size(egui::vec2(166.0, 38.0)),
+                );
+                if board_button.clicked() {
+                    editor_ui.design_board_open = !editor_ui.design_board_open;
+                }
+                board_button.on_hover_text("Ouvrir ou fermer la planche en pleine largeur.");
+
+                for (view, label, detail) in [
+                    (
+                        EditingStudioView::FrameReview,
+                        "Frame sélectionnée",
+                        "Direction · commentaires",
+                    ),
+                    (
+                        EditingStudioView::VideoReview,
+                        "Lecteur vidéo",
+                        "Lecture · revue",
+                    ),
+                    (
+                        EditingStudioView::Timeline,
+                        "Timeline",
+                        "Lecture · multipiste",
+                    ),
+                ] {
+                    let selected = editor_ui.view == view;
+                    let fill = if selected {
+                        egui::Color32::from_rgb(27, 75, 64)
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    };
+                    let color = if selected {
+                        egui::Color32::from_rgb(224, 248, 240)
+                    } else {
+                        egui::Color32::from_rgb(175, 192, 188)
+                    };
+                    let response = ui.add(
+                        egui::Button::new(egui::RichText::new(label).color(color).strong())
+                            .fill(fill)
+                            .stroke(egui::Stroke::new(
+                                1.0,
+                                if selected {
+                                    ACCENT
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                },
+                            ))
+                            .corner_radius(egui::CornerRadius::same(6))
+                            .min_size(egui::vec2(166.0, 38.0)),
+                    );
+                    if response.clicked() {
+                        editor_ui.view = view;
+                        editor_ui.design_board_open = false;
+                    }
+                    response.on_hover_text(detail);
+                }
+            });
+        })
+        .response
+        .rect
+}
+
+fn studio_content_width(ui: &egui::Ui, ctx: &egui::Context) -> f32 {
+    ui.available_width()
+        .min((ctx.content_rect().width() - 24.0).max(320.0))
+}
+
+fn frame_review_layout(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut StudioWorkspace) {
+    let available = egui::vec2(studio_content_width(ui, ctx), ui.available_height());
+    let gap = 12.0;
+    let grip_width = 8.0;
+    let inspector_width = (if available.x < 1100.0 {
+        (available.x * 0.42).clamp(320.0, 400.0)
     } else {
-        grip.on_hover_text("Glisser pour redimensionner les commentaires")
+        workspace.right_width.clamp(320.0, 500.0)
+    })
+    .min((available.x - 280.0 - gap - grip_width).max(220.0));
+    let stage_width = (available.x - inspector_width - gap - grip_width).max(260.0);
+    let mut review_delta = 0.0;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.allocate_ui_with_layout(
+            egui::vec2(stage_width, available.y),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgb(20, 29, 31))
+                    .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .inner_margin(egui::Margin::same(16))
+                    .show(ui, |ui| {
+                        frame_panel_ui(ui, ctx, workspace, available.y - 24.0);
+                    });
+            },
+        );
+        ui.add_space(gap);
+        let grip = ui.allocate_response(egui::vec2(grip_width, available.y), egui::Sense::drag());
+        ui.painter().vline(
+            grip.rect.center().x,
+            grip.rect.y_range(),
+            egui::Stroke::new(
+                1.0,
+                if grip.hovered() || grip.dragged() {
+                    ACCENT
+                } else {
+                    PANEL_STROKE
+                },
+            ),
+        );
+        if grip.dragged() {
+            review_delta = ui.input(|input| input.pointer.delta().x);
+        }
+        ui.allocate_ui_with_layout(
+            egui::vec2(inspector_width, available.y),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                egui::Frame::new()
+                    .fill(PANEL_FILL)
+                    .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .inner_margin(egui::Margin::same(14))
+                    .show(ui, |ui| comments_panel_ui(ui, ctx, workspace));
+            },
+        );
+    });
+    if review_delta != 0.0 {
+        workspace.right_width = (workspace.right_width - review_delta).clamp(320.0, 500.0);
     }
 }
 
-fn player_panel_ui(
+fn design_board_modal(
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+    navigation_rect: egui::Rect,
+    studio_rect: egui::Rect,
+) {
+    let screen = ctx.content_rect();
+    let work_area = design_board_work_area(screen, studio_rect, navigation_rect);
+    let id = egui::Id::new("editing-studio-design-board-modal");
+    let margin = 8.0_f32.min(work_area.width() * 0.02);
+    let panel_top = (navigation_rect.bottom() + 8.0).min(work_area.bottom() - 150.0);
+    let panel_bottom = (work_area.bottom() - 8.0).max(panel_top + 120.0);
+    let panel_rect = egui::Rect::from_min_max(
+        egui::pos2(work_area.left() + margin, panel_top),
+        egui::pos2(work_area.right() - margin, panel_bottom),
+    );
+    let backdrop_response = egui::Area::new(id.with("backdrop"))
+        .fixed_pos(work_area.min)
+        .order(egui::Order::Middle)
+        .constrain(false)
+        .movable(false)
+        .interactable(true);
+
+    let mut close_button_clicked = false;
+    let backdrop_response = backdrop_response
+        .show(ctx, |ui| {
+            let (rect, response) = ui.allocate_exact_size(work_area.size(), egui::Sense::click());
+            ui.painter().rect_filled(
+                rect,
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_black_alpha(132),
+            );
+            response
+        })
+        .inner;
+    egui::Area::new(id.with("panel"))
+        .fixed_pos(panel_rect.min)
+        .order(egui::Order::Foreground)
+        .constrain(false)
+        .movable(false)
+        .interactable(true)
+        .show(ctx, |ui| {
+            apply_studio_theme(ui);
+            let inner_width = (panel_rect.width() - 30.0).max(180.0);
+            let inner_height = (panel_rect.height() - 30.0).max(120.0);
+            ui.set_min_size(panel_rect.size());
+            ui.set_max_size(panel_rect.size());
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(20, 29, 31))
+                .stroke(egui::Stroke::new(1.0, ACCENT))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_width(inner_width);
+                    ui.set_min_height(inner_height);
+                    ui.set_max_height(inner_height);
+                    ui.horizontal(|ui| {
+                        ui.heading("Frames de conception");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Fermer").clicked() {
+                                close_button_clicked = true;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    ui.add_space(4.0);
+                    board_strip_ui(
+                        ui,
+                        workspace,
+                        ui.available_height(),
+                        &mut editor_ui.view,
+                        &mut editor_ui.design_board_open,
+                        &mut editor_ui.design_board_columns,
+                    );
+                });
+        });
+    let escape_pressed =
+        ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    if close_button_clicked || backdrop_response.clicked() || escape_pressed {
+        editor_ui.design_board_open = false;
+    }
+}
+
+fn design_board_work_area(
+    screen: egui::Rect,
+    studio_rect: egui::Rect,
+    navigation_rect: egui::Rect,
+) -> egui::Rect {
+    let studio_rect = studio_rect.intersect(screen);
+    let studio_right = navigation_rect.right().min(studio_rect.right());
+    egui::Rect::from_min_max(
+        egui::pos2(studio_rect.left(), screen.top()),
+        egui::pos2(studio_right.max(studio_rect.left()), studio_rect.bottom()),
+    )
+}
+
+fn video_review_layout(
     ui: &mut egui::Ui,
+    ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
     height: f32,
 ) -> Option<egui::Rect> {
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("LECTEUR PROGRAMME").small().strong());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if workspace.frame_index.is_none() && workspace.current_version().is_some() {
-                ui.small("Indexation précise des images…");
-                ui.spinner();
-            } else {
-                ui.label(egui::RichText::new("16:9 · aperçu proposé").small().weak());
-            }
+    let available = egui::vec2(studio_content_width(ui, ctx), ui.available_height());
+    let gap = 12.0;
+    let grip_width = 8.0;
+    let review_width = (if available.x < 1100.0 {
+        (available.x * 0.42).clamp(320.0, 400.0)
+    } else {
+        workspace.right_width.clamp(320.0, 500.0)
+    })
+    .min((available.x - 250.0 - gap - grip_width).max(220.0));
+    let stage_width = (available.x - review_width - gap - grip_width).max(250.0);
+    let mut reader_rect = None;
+    let mut review_delta = 0.0;
+    ui.allocate_ui_with_layout(
+        egui::vec2(available.x, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(stage_width, height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        egui::Frame::new()
+                            .fill(egui::Color32::from_rgb(20, 29, 31))
+                            .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
+                            .corner_radius(egui::CornerRadius::same(10))
+                            .inner_margin(egui::Margin::same(16))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.heading("Lecteur vidéo");
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if workspace.frame_index.is_none()
+                                                && workspace.current_version().is_some()
+                                            {
+                                                ui.spinner();
+                                                ui.small("Indexation des images…");
+                                            } else {
+                                                ui.small("16:9 · aperçu du rendu sélectionné");
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.add_space(8.0);
+                                reader_rect = reader_ui(ui, workspace, height - 24.0);
+                            });
+                    },
+                );
+                ui.add_space(gap);
+                let grip =
+                    ui.allocate_response(egui::vec2(grip_width, height), egui::Sense::drag());
+                ui.painter().vline(
+                    grip.rect.center().x,
+                    grip.rect.y_range(),
+                    egui::Stroke::new(
+                        1.0,
+                        if grip.hovered() || grip.dragged() {
+                            ACCENT
+                        } else {
+                            PANEL_STROKE
+                        },
+                    ),
+                );
+                if grip.dragged() {
+                    review_delta = ui.input(|input| input.pointer.delta().x);
+                }
+                ui.allocate_ui_with_layout(
+                    egui::vec2(review_width, height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        egui::Frame::new()
+                            .fill(PANEL_FILL)
+                            .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
+                            .corner_radius(egui::CornerRadius::same(10))
+                            .inner_margin(egui::Margin::same(14))
+                            .show(ui, |ui| review_panel_ui(ui, workspace, ctx));
+                    },
+                );
+            });
+        },
+    );
+    if review_delta != 0.0 {
+        workspace.right_width = (workspace.right_width - review_delta).clamp(320.0, 500.0);
+    }
+    reader_rect
+}
+
+fn library_drawer(
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    editor_ui: &mut EditingStudioUiState,
+) -> bool {
+    let screen = ctx.content_rect();
+    let overlay = egui::LayerId::new(egui::Order::Middle, egui::Id::new("studio-library-scrim"));
+    ctx.layer_painter(overlay).rect_filled(
+        screen,
+        egui::CornerRadius::ZERO,
+        egui::Color32::from_black_alpha(132),
+    );
+    let mut add_render_requested = false;
+    egui::Area::new(egui::Id::new("editing-studio-library-drawer"))
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-18.0, 92.0))
+        .constrain(true)
+        .show(ctx, |ui| {
+            apply_studio_theme(ui);
+            ui.set_width(
+                workspace
+                    .left_width
+                    .clamp(290.0, 440.0)
+                    .min(screen.width() - 36.0)
+                    .max(290.0),
+            );
+            ui.set_max_height((screen.height() - 116.0).max(220.0));
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(20, 29, 31))
+                .stroke(egui::Stroke::new(1.0, ACCENT))
+                .corner_radius(egui::CornerRadius::same(12))
+                .inner_margin(egui::Margin::same(14))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading("Bibliothèque");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Fermer").clicked() {
+                                editor_ui.library_drawer_open = false;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .id_salt("editing-studio-library-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            add_render_requested = library_panel_ui(ui, workspace, editor_ui, None);
+                        });
+                });
         });
-    });
-    ui.add_space(4.0);
-    reader_ui(ui, workspace, height - 24.0)
+    add_render_requested
 }
 
 fn library_panel_ui(
@@ -278,7 +596,7 @@ fn compositions_tab(ui: &mut egui::Ui) {
     ui.separator();
     ui.add_space(10.0);
     egui::Frame::new()
-        .fill(egui::Color32::from_rgb(244, 247, 245))
+        .fill(egui::Color32::from_rgb(20, 29, 31))
         .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
         .corner_radius(egui::CornerRadius::same(7))
         .inner_margin(egui::Margin::same(14))
@@ -311,7 +629,7 @@ fn assets_tab(ui: &mut egui::Ui) {
     ui.separator();
     ui.add_space(10.0);
     egui::Frame::new()
-        .fill(egui::Color32::from_rgb(244, 247, 245))
+        .fill(egui::Color32::from_rgb(20, 29, 31))
         .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
         .corner_radius(egui::CornerRadius::same(7))
         .inner_margin(egui::Margin::same(14))
@@ -338,7 +656,7 @@ fn editor_timeline_ui(
             ui.spacing_mut().interact_size.y = 27.0;
             let toolbar = ui.horizontal_wrapped(|ui| {
                 ui.heading(
-                    egui::RichText::new("Timeline").color(egui::Color32::from_rgb(233, 239, 237)),
+                    egui::RichText::new("Pistes").color(egui::Color32::from_rgb(233, 239, 237)),
                 );
                 ui.separator();
                 ui.label(
@@ -665,5 +983,27 @@ fn paint_timeline(
         if delta.abs() > 0.0 {
             workspace.zoom_timeline(if delta > 0.0 { 1.12 } else { 1.0 / 1.12 });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{design_board_work_area, egui};
+
+    #[test]
+    fn design_board_backdrop_stays_inside_studio_and_navigation_bounds() {
+        let screen = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1600.0, 1000.0));
+        let studio = egui::Rect::from_min_max(egui::pos2(0.0, 64.0), egui::pos2(1180.0, 920.0));
+        let navigation =
+            egui::Rect::from_min_max(egui::pos2(24.0, 130.0), egui::pos2(1140.0, 184.0));
+
+        let work_area = design_board_work_area(screen, studio, navigation);
+
+        assert_eq!(
+            work_area,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1140.0, 920.0))
+        );
+        assert!(work_area.right() < screen.right());
+        assert!(work_area.bottom() < screen.bottom());
     }
 }

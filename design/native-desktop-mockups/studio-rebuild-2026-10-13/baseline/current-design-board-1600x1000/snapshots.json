@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostic",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\.tmp\\bookmarks-build-target\\debug\\track-content-desktop.exe",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-studio-board-s8KrE2",
+  "buildFeature": "gui-diagnostics",
+  "syntheticOnly": true,
+  "productionDataRead": false,
+  "userDecisionsCreated": false,
+  "requestedViewportPoints": {
+    "width": 1600,
+    "height": 1000
+  },
+  "capture": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-rebuild-2026-10-13\\baseline\\current-design-board-1600x1000\\editing-studio-design.png",
+  "sha256": "757e2b5b4826e3679bfb7a4a3e5a435eab0756845340a24e697cd81d4c4f843a",
+  "visualInspectionComplete": true,
+  "commandOutput": ""
+}

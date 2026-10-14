@@ -73,35 +73,101 @@ impl TrackContentApp {
         });
         ui.add_space(10.0);
 
-        let stages = ["Profil", "Brief et sources", "Plan", "Revue humaine"];
         let plan_exists = self.shell.current_plan.is_some();
-        ui.columns(stages.len(), |columns| {
-            for (index, title) in stages.iter().enumerate() {
-                let enabled = index < 2 || plan_exists;
-                let step_width = columns[index].available_width();
-                if columns[index]
-                    .add_enabled(
-                        enabled,
-                        egui::Button::new(format!("0{}  {title}", index + 1))
-                            .selected(index == self.shell.production_stage)
-                            .min_size(egui::vec2(step_width, 38.0)),
-                    )
-                    .clicked()
-                {
-                    self.shell.production_stage = index;
-                }
-            }
-        });
-        ui.add_space(10.0);
-
-        match self.shell.production_stage {
-            0 => self.render_recipe_catalog(ui, &recipe),
-            1 => self.render_production_brief(
+        let wide_layout = ui.available_width() >= 1120.0;
+        if wide_layout {
+            let width = ui.available_width();
+            let height = ui.available_height().clamp(420.0, 820.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(214.0, height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| self.render_production_step_rail(ui, plan_exists, true),
+                );
+                ui.add_space(16.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2((width - 230.0).max(200.0), height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        self.render_production_stage_content(
+                            ui,
+                            &recipe,
+                            active_project_title.as_deref(),
+                            ready_to_build,
+                            &blockers,
+                        );
+                    },
+                );
+            });
+        } else {
+            self.render_production_step_rail(ui, plan_exists, false);
+            ui.add_space(8.0);
+            self.render_production_stage_content(
                 ui,
                 &recipe,
                 active_project_title.as_deref(),
                 ready_to_build,
                 &blockers,
+            );
+        }
+    }
+
+    fn render_production_step_rail(
+        &mut self,
+        ui: &mut egui::Ui,
+        plan_exists: bool,
+        vertical: bool,
+    ) {
+        let stages = ["Profil", "Brief et sources", "Plan", "Revue humaine"];
+        let available_width = ui.available_width();
+        let compact_button_width = ((available_width - 24.0) / stages.len() as f32).max(116.0);
+        let render_button =
+            |ui: &mut egui::Ui, this: &mut Self, index: usize, title: &str, button_width: f32| {
+                let enabled = index < 2 || plan_exists;
+                if ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(format!("{:02}   {title}", index + 1))
+                            .selected(index == this.shell.production_stage)
+                            .min_size(egui::vec2(button_width, 42.0)),
+                    )
+                    .clicked()
+                {
+                    this.shell.production_stage = index;
+                }
+            };
+        ui.label(egui::RichText::new("ÉTAPES DE PRODUCTION").small().strong());
+        ui.add_space(6.0);
+        if vertical {
+            for (index, title) in stages.iter().enumerate() {
+                render_button(ui, self, index, title, available_width);
+                ui.add_space(5.0);
+            }
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                for (index, title) in stages.iter().enumerate() {
+                    render_button(ui, self, index, title, compact_button_width);
+                }
+            });
+        }
+    }
+
+    fn render_production_stage_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        recipe: &super::RecipeManifest,
+        active_project_title: Option<&str>,
+        ready_to_build: bool,
+        blockers: &[String],
+    ) {
+        match self.shell.production_stage {
+            0 => self.render_recipe_catalog(ui, recipe),
+            1 => self.render_production_brief(
+                ui,
+                recipe,
+                active_project_title,
+                ready_to_build,
+                blockers,
             ),
             2 => {
                 if let Some(plan) = self.shell.current_plan.clone() {
@@ -164,45 +230,47 @@ impl TrackContentApp {
 
     fn render_recipe_catalog(&mut self, ui: &mut egui::Ui, selected: &super::RecipeManifest) {
         let recipes = self.shell.recipes.clone();
-        let width = ui.available_width();
-        if width >= 1120.0 {
-            ui.columns(4, |columns| {
-                for column_index in 0..3 {
-                    columns[column_index].vertical(|ui| {
-                        for (index, recipe) in recipes
-                            .iter()
-                            .enumerate()
-                            .filter(|(index, _)| index % 3 == column_index)
-                        {
-                            self.render_recipe_option(ui, index, recipe);
-                        }
-                    });
-                }
-                self.render_recipe_detail(&mut columns[3], selected);
-            });
-        } else if width >= 720.0 {
-            ui.columns(2, |columns| {
-                egui::ScrollArea::vertical()
-                    .id_salt("production-profile-catalog")
-                    .max_height(680.0)
-                    .show(&mut columns[0], |ui| {
-                        for (index, recipe) in recipes.iter().enumerate() {
-                            self.render_recipe_option(ui, index, recipe);
-                        }
-                    });
-                self.render_recipe_detail(&mut columns[1], selected);
-            });
-        } else {
-            egui::ScrollArea::vertical()
-                .id_salt("production-profile-catalog-narrow")
-                .max_height(420.0)
-                .show(ui, |ui| {
-                    for (index, recipe) in recipes.iter().enumerate() {
-                        self.render_recipe_option(ui, index, recipe);
-                    }
-                });
-            self.render_recipe_detail(ui, selected);
+        ui.label(
+            egui::RichText::new("CHOISIR UN PROFIL NATIF")
+                .small()
+                .strong(),
+        );
+        ui.label(
+            "Les profils déterminent l’approche, les sources et les étapes préparées dans le plan.",
+        );
+        ui.add_space(8.0);
+        let row_width = ui.available_width();
+        let index_width = 28.0;
+        let inner_width = (row_width - 16.0).max(100.0);
+        let title_width = (inner_width * 0.30).clamp(180.0, 300.0);
+        let family_width = (inner_width * 0.23).clamp(140.0, 220.0);
+        let summary_width =
+            (inner_width - index_width - title_width - family_width - 24.0).max(100.0);
+        ui.horizontal_top(|ui| {
+            ui.add_space(8.0);
+            ui.add_sized(
+                [index_width + 8.0, 22.0],
+                egui::Label::new(egui::RichText::new(" ").small()),
+            );
+            ui.add_sized(
+                [title_width, 22.0],
+                egui::Label::new(egui::RichText::new("PROFIL").small().strong()),
+            );
+            ui.add_sized(
+                [family_width, 22.0],
+                egui::Label::new(egui::RichText::new("FAMILLE").small().strong()),
+            );
+            ui.add_sized(
+                [summary_width, 22.0],
+                egui::Label::new(egui::RichText::new("RÉSUMÉ").small().strong()),
+            );
+        });
+        ui.separator();
+        for (index, recipe) in recipes.iter().enumerate() {
+            self.render_recipe_option(ui, index, recipe);
         }
+        ui.add_space(8.0);
+        self.render_recipe_detail(ui, selected);
     }
 
     fn render_recipe_option(
@@ -211,63 +279,99 @@ impl TrackContentApp {
         index: usize,
         recipe: &super::RecipeManifest,
     ) {
-        crate::ui_theme::workspace_panel(ui, |ui| {
-            let is_selected = index == self.shell.selected_recipe;
-            let label = format!("{}\n\n{}", recipe.title, recipe.summary);
-            if ui
-                .add_sized(
-                    [ui.available_width(), 116.0],
-                    egui::Button::new(label).selected(is_selected).wrap(),
-                )
-                .clicked()
-                && !is_selected
-            {
-                self.shell.selected_recipe = index;
-                self.shell.current_plan = None;
-                self.shell.production_stage = 0;
-                self.shell.error = None;
-                self.shell.notice = None;
-                self.shell.input_values.clear();
-            }
-            ui.small(&recipe.content_family);
-        });
-        ui.add_space(5.0);
+        let is_selected = index == self.shell.selected_recipe;
+        let row_width = ui.available_width();
+        let index_width = 28.0;
+        let inner_width = (row_width - 16.0).max(100.0);
+        let title_width = (inner_width * 0.30).clamp(180.0, 300.0);
+        let family_width = (inner_width * 0.23).clamp(140.0, 220.0);
+        let summary_width =
+            (inner_width - index_width - title_width - family_width - 24.0).max(100.0);
+        egui::Frame::new()
+            .fill(if is_selected {
+                ui.visuals().selection.bg_fill
+            } else {
+                ui.visuals().faint_bg_color
+            })
+            .inner_margin(egui::Margin::symmetric(8, 3))
+            .show(ui, |ui| {
+                ui.set_min_width(inner_width);
+                ui.horizontal_top(|ui| {
+                    ui.add_sized(
+                        [index_width, 36.0],
+                        egui::Label::new(
+                            egui::RichText::new(format!("{:02}", index + 1))
+                                .weak()
+                                .small(),
+                        ),
+                    );
+                    let selection = ui.add_sized(
+                        [title_width, 36.0],
+                        egui::Button::new(egui::RichText::new(&recipe.title).strong())
+                            .selected(is_selected)
+                            .frame(false)
+                            .wrap(),
+                    );
+                    if selection.clicked() && !is_selected {
+                        self.shell.selected_recipe = index;
+                        self.shell.current_plan = None;
+                        self.shell.production_stage = 0;
+                        self.shell.error = None;
+                        self.shell.notice = None;
+                        self.shell.input_values.clear();
+                    }
+                    ui.add_sized(
+                        [family_width, 36.0],
+                        egui::Label::new(egui::RichText::new(&recipe.content_family).small())
+                            .wrap(),
+                    );
+                    ui.add_sized(
+                        [summary_width, 36.0],
+                        egui::Label::new(egui::RichText::new(&recipe.summary).small()).wrap(),
+                    );
+                });
+            });
+        ui.add_space(2.0);
     }
 
     fn render_recipe_detail(&mut self, ui: &mut egui::Ui, selected: &super::RecipeManifest) {
         crate::ui_theme::workspace_panel(ui, |ui| {
-            ui.label(egui::RichText::new("FICHE DU PROFIL").small().strong());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("PROFIL SÉLECTIONNÉ").small().strong());
+                ui.label(format!("Version {}", selected.version));
+            });
             ui.heading(&selected.title);
-            ui.label(format!("Version {}", selected.version));
             ui.label(&selected.summary);
             ui.separator();
-            ui.label(egui::RichText::new("APPROCHE").small().strong());
-            ui.label(&selected.production_approach);
+            ui.columns(3, |columns| {
+                columns[0].vertical(|ui| {
+                    ui.label(egui::RichText::new("APPROCHE").small().strong());
+                    ui.label(&selected.production_approach);
+                });
+                columns[1].vertical(|ui| {
+                    ui.label(egui::RichText::new("RÈGLE DES SOURCES").small().strong());
+                    ui.label(selected.media_mode.to_string());
+                });
+                columns[2].vertical(|ui| {
+                    ui.label(egui::RichText::new("PRÉPARATION").small().strong());
+                    ui.label(format!(
+                        "{} étape(s) · {} source(s) requise(s)",
+                        selected.tasks.len(),
+                        selected
+                            .inputs
+                            .iter()
+                            .filter(|input| input.required)
+                            .count()
+                    ));
+                });
+            });
             ui.add_space(10.0);
-            ui.label(egui::RichText::new("RÈGLE DES SOURCES").small().strong());
-            ui.label(selected.media_mode.to_string());
-            ui.add_space(10.0);
-            ui.label(egui::RichText::new("PRÉPARATION").small().strong());
-            ui.label(format!(
-                "{} étape(s) · {} source(s) requise(s)",
-                selected.tasks.len(),
-                selected
-                    .inputs
-                    .iter()
-                    .filter(|input| input.required)
-                    .count()
-            ));
-            ui.add_space(12.0);
-            if ui
-                .add_sized(
-                    [ui.available_width(), 42.0],
-                    egui::Button::new("Continuer vers le brief"),
-                )
-                .clicked()
-            {
-                self.shell.production_stage = 1;
-            }
-            ui.small("Les profils et leurs règles proviennent du catalogue natif.");
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Continuer vers le brief").clicked() {
+                    self.shell.production_stage = 1;
+                }
+                ui.small("Les profils et leurs règles proviennent du catalogue natif.");
+            });
         });
     }
 
@@ -279,16 +383,9 @@ impl TrackContentApp {
         ready_to_build: bool,
         blockers: &[String],
     ) {
-        if ui.available_width() >= 760.0 {
-            ui.columns(2, |columns| {
-                self.render_brief_editor(&mut columns[0], recipe, active_project_title);
-                self.render_source_inputs(&mut columns[1], recipe, blockers);
-            });
-        } else {
-            self.render_brief_editor(ui, recipe, active_project_title);
-            ui.add_space(8.0);
-            self.render_source_inputs(ui, recipe, blockers);
-        }
+        self.render_brief_editor(ui, recipe, active_project_title);
+        ui.add_space(8.0);
+        self.render_source_inputs(ui, recipe, blockers);
         ui.add_space(8.0);
         crate::ui_theme::workspace_panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -438,7 +535,11 @@ impl TrackContentApp {
     }
 
     fn show_plan(&mut self, ui: &mut egui::Ui, plan: &RunPlan) {
-        ui.separator();
+        ui.label(
+            egui::RichText::new("ÉTAPE 03 · EXÉCUTION DU PLAN")
+                .small()
+                .strong(),
+        );
         ui.heading("Plan de production");
         let plan_matches_active = self.plan_matches_active_project(plan);
         if !plan_matches_active {
@@ -447,7 +548,7 @@ impl TrackContentApp {
                 "Lecture seule : ce plan n’est pas lié au projectId actif. Les anciens plans sans projectId ne sont jamais rattachés par titre.",
             );
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(format!(
                 "{} · recette v{}",
                 plan.recipe_id, plan.recipe_version
@@ -459,7 +560,7 @@ impl TrackContentApp {
             ui.label("·");
             ui.label(format!("{} tâches", plan.tasks.len()));
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(format!("État : {}", plan.status));
             if ui.button("Revue humaine").clicked() {
                 self.shell.production_stage = 3;
@@ -498,52 +599,56 @@ impl TrackContentApp {
                 .strong(),
         );
         for task in &plan.tasks {
-            crate::ui_theme::workspace_panel(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
+            ui.horizontal_top(|ui| {
+                ui.vertical_centered(|ui| {
                     ui.label(egui::RichText::new(format!("{:02}", task.sequence)).strong());
+                    ui.small(&task.status);
+                });
+                ui.separator();
+                ui.vertical(|ui| {
                     ui.heading(&task.title);
-                    ui.label(&task.status);
-                });
-                ui.small(format!("{} · {}", task.id, task.executor));
-                if task.depends_on.is_empty() {
-                    ui.small("Étape initiale du graphe");
-                } else {
-                    let dependencies = task.depends_on.join(" · ");
-                    ui.small(format!("Dépend de : {dependencies}"));
-                }
-                ui.horizontal_wrapped(|ui| {
-                    ui.small(format!(
-                        "Verrous : {}",
-                        if task.resource_locks.is_empty() {
-                            "aucun".to_owned()
-                        } else {
-                            task.resource_locks.join(", ")
-                        }
-                    ));
-                    if let Some(estimate) = &task.resource_estimate {
-                        ui.small(format!(
-                            "Budget estimé : {} Mio · {} thread(s)",
-                            estimate.memory_mib, estimate.cpu_threads
-                        ));
+                    ui.small(format!("{} · {}", task.id, task.executor));
+                    if task.depends_on.is_empty() {
+                        ui.small("Étape initiale du graphe");
+                    } else {
+                        let dependencies = task.depends_on.join(" · ");
+                        ui.small(format!("Dépend de : {dependencies}"));
                     }
-                    ui.small(format!(
-                        "Durée : {}",
-                        task.duration_ms
-                            .map(format_duration)
-                            .unwrap_or_else(|| "—".to_owned())
-                    ));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.small(format!(
+                            "Verrous : {}",
+                            if task.resource_locks.is_empty() {
+                                "aucun".to_owned()
+                            } else {
+                                task.resource_locks.join(", ")
+                            }
+                        ));
+                        if let Some(estimate) = &task.resource_estimate {
+                            ui.small(format!(
+                                "Budget estimé : {} Mio · {} thread(s)",
+                                estimate.memory_mib, estimate.cpu_threads
+                            ));
+                        }
+                        ui.small(format!(
+                            "Durée : {}",
+                            task.duration_ms
+                                .map(format_duration)
+                                .unwrap_or_else(|| "—".to_owned())
+                        ));
+                    });
+                    if let Some(operation) = task.local_operation {
+                        ui.small(format!("Contrôle local : {operation}"));
+                    }
+                    if let Some(error) = &task.error {
+                        ui.colored_label(crate::ui_theme::error(ui), error);
+                    }
+                    if task.result.is_some() {
+                        ui.small("Résultat enregistré — détails disponibles ci-dessous");
+                    }
                 });
-                if let Some(operation) = task.local_operation {
-                    ui.small(format!("Contrôle local : {operation}"));
-                }
-                if let Some(error) = &task.error {
-                    ui.colored_label(crate::ui_theme::error(ui), error);
-                }
-                if task.result.is_some() {
-                    ui.small("Résultat enregistré — détails disponibles ci-dessous");
-                }
             });
-            ui.add_space(5.0);
+            ui.separator();
+            ui.add_space(4.0);
         }
         let measured_operations: Vec<u64> = plan
             .tasks

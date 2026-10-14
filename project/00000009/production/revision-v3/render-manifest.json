@@ -1,0 +1,39 @@
+{
+  "format": "track-content-canvas-webcodecs-manifest",
+  "schemaVersion": 1,
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "composition": "production/revision-v3/composition-v3.mjs",
+  "audio": "production/revision-v2/narration-v2-shortened-approved.mp3",
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "durationSeconds": 60
+  },
+  "assets": [
+    {
+      "id": "pexels-cottonbro-4769547",
+      "type": "video",
+      "path": "production/revision-v3/media/pexels-cottonbro-4769547.mp4",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-in-a-chair-in-front-of-a-window-4769547/",
+      "author": "cottonbro studio",
+      "license": "Pexels License — https://www.pexels.com/license/"
+    },
+    {
+      "id": "pexels-cottonbro-4769553",
+      "type": "video",
+      "path": "production/revision-v3/media/pexels-cottonbro-4769553.mp4",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-at-a-table-writing-in-a-notebook-4769553/",
+      "author": "cottonbro studio",
+      "license": "Pexels License — https://www.pexels.com/license/"
+    },
+    {
+      "id": "pexels-cottonbro-4769541",
+      "type": "video",
+      "path": "production/revision-v3/media/pexels-cottonbro-4769541.mp4",
+      "sourceUrl": "https://www.pexels.com/video/a-woman-sitting-at-a-desk-in-a-room-with-a-lot-of-pictures-4769541/",
+      "author": "cottonbro studio",
+      "license": "Pexels License — https://www.pexels.com/license/"
+    }
+  ]
+}

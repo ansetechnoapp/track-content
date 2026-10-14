@@ -36,6 +36,11 @@ pub enum Command {
     SelectProject {
         project_id: String,
     },
+    StudioReveal {
+        project_id: String,
+        #[serde(default = "default_studio_view")]
+        view: String,
+    },
     Panel {
         tab: String,
     },
@@ -60,6 +65,10 @@ pub enum Command {
         #[serde(default = "reveal_default")]
         reveal: bool,
     },
+}
+
+fn default_studio_view() -> String {
+    "design".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -188,6 +197,12 @@ impl Request {
         match &self.command {
             Command::Navigate { destination } => validate_id(destination, "destination")?,
             Command::SelectProject { project_id } => validate_id(project_id, "project_id")?,
+            Command::StudioReveal { project_id, view } => {
+                validate_id(project_id, "project_id")?;
+                if !matches!(view.as_str(), "design" | "frame" | "video" | "timeline") {
+                    return Err("Vue Studio inconnue : design, frame, video ou timeline.".into());
+                }
+            }
             Command::Panel { tab } => validate_id(tab, "tab")?,
             Command::Input {
                 expected_destination,
@@ -241,7 +256,8 @@ pub fn capabilities() -> Value {
     json!({
         "schema_version":1,"protocol":PROTOCOL,"transport":"shared_desktop_sqlite",
         "commands":["desktop status","desktop capabilities","desktop command <request.json>","desktop result <request_id>","desktop cancel <request_id>","desktop events <session_id> <after_event_id> [wait_ms]"],
-        "actions":["navigate","select_project","panel","browser_navigate","browser_mode","refresh","message","input","snapshot"],
+        "actions":["navigate","select_project","studio_reveal","panel","browser_navigate","browser_mode","refresh","message","input","snapshot"],
+        "studio":{"reveal":"project_id canonique; view design|frame|video|timeline","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
         "destinations":["home","projects","production","history","settings","tools","editing-studio","hyperframes-studio","sites","import","module:<module_id>","reference:<reference_id>"],
         "panel_tabs":["home","agents","terminal","journal","ports","output","browser","artifact-preview","media-viewer"],
         "poll_interval_ms":250,"session_ttl_ms":SESSION_TTL_MS,

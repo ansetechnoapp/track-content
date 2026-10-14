@@ -10,11 +10,14 @@ use sha2::{Digest, Sha256};
 const MAX_PREVIEW_BYTES: usize = 48 * 1024 * 1024;
 
 use super::{
-    Comment, CommentDraft, FrameIndex, MediaInfo, Player, PlayerEvent, Render, StudioStore, Version,
+    Comment, CommentDraft, DesignAnchor, DesignBoard, DesignComment, DesignCommentDraft,
+    DesignCommentKind, DesignEventsPage, DesignStore, FrameIndex, MediaInfo, Player, PlayerEvent,
+    Render, StudioStore, Version,
 };
 
 pub struct Workspace {
     pub player: Player,
+    pub design: DesignUiState,
     pub project_id: String,
     pub render_id: String,
     pub version_id: String,
@@ -92,6 +95,91 @@ pub struct Workspace {
     pub export_status: Option<String>,
 }
 
+pub struct DesignUiState {
+    pub board_mode: bool,
+    pub center_mode: bool,
+    pub board: Option<DesignBoard>,
+    pub comments: Vec<DesignComment>,
+    pub selected_revision_id: String,
+    pub selected_comment_id: Option<String>,
+    pub error: Option<String>,
+    pub loading: bool,
+    pub kind: DesignCommentKind,
+    pub anchor: DesignAnchor,
+    pub anchor_tool: DesignAnchorTool,
+    pub draft_text: String,
+    pub rework_text: String,
+    pub rework_comment_id: Option<String>,
+    pub draft_dirty: bool,
+    pub draft_revision: u64,
+    pub draft_saving_revision: Option<u64>,
+    pub draft_save_at: Option<Instant>,
+    pub zoom: f32,
+    pub pan: egui::Vec2,
+    pub compare: bool,
+    pub image_rect: Option<egui::Rect>,
+    pub region_drag_start: Option<egui::Pos2>,
+    pub texture_cache: std::collections::HashMap<(String, u32), egui::TextureHandle>,
+    pub texture_errors: std::collections::HashMap<(String, u32), String>,
+    pub texture_queue: std::collections::VecDeque<(String, String, u32)>,
+    pub texture_pending: std::collections::HashSet<(String, u32)>,
+    pub event_cursor: i64,
+    pub refresh_at: Instant,
+    load_rx: Option<Receiver<DesignLoadResult>>,
+    event_rx: Option<Receiver<Result<DesignEventsPage, String>>>,
+    texture_rx: Option<Receiver<DesignTextureResult>>,
+    draft_save_rx: Option<Receiver<Result<(), String>>>,
+    refresh_after_events: bool,
+}
+
+impl Default for DesignUiState {
+    fn default() -> Self {
+        Self {
+            board_mode: false,
+            center_mode: false,
+            board: None,
+            comments: Vec::new(),
+            selected_revision_id: String::new(),
+            selected_comment_id: None,
+            error: None,
+            loading: false,
+            kind: DesignCommentKind::Correct,
+            anchor: DesignAnchor::General,
+            anchor_tool: DesignAnchorTool::None,
+            draft_text: String::new(),
+            rework_text: String::new(),
+            rework_comment_id: None,
+            draft_dirty: false,
+            draft_revision: 0,
+            draft_saving_revision: None,
+            draft_save_at: None,
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+            compare: false,
+            image_rect: None,
+            region_drag_start: None,
+            texture_cache: std::collections::HashMap::new(),
+            texture_errors: std::collections::HashMap::new(),
+            texture_queue: std::collections::VecDeque::new(),
+            texture_pending: std::collections::HashSet::new(),
+            event_cursor: 0,
+            refresh_at: Instant::now() - Duration::from_secs(10),
+            load_rx: None,
+            event_rx: None,
+            texture_rx: None,
+            draft_save_rx: None,
+            refresh_after_events: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesignAnchorTool {
+    None,
+    Point,
+    Region,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReviewFilter {
     All,
@@ -134,10 +222,33 @@ struct CommentPreviewResult {
     result: Result<egui::ColorImage, String>,
 }
 
+struct DesignLoadResult {
+    project_id: String,
+    requested_revision_id: String,
+    result: Result<
+        (
+            DesignBoard,
+            Option<String>,
+            Vec<DesignComment>,
+            Option<DesignCommentDraft>,
+            i64,
+        ),
+        String,
+    >,
+}
+
+struct DesignTextureResult {
+    project_id: String,
+    revision_id: String,
+    max_dimension: u32,
+    result: Result<egui::ColorImage, String>,
+}
+
 impl Default for Workspace {
     fn default() -> Self {
         Self {
             player: Player::default(),
+            design: DesignUiState::default(),
             project_id: String::new(),
             render_id: String::new(),
             version_id: String::new(),
@@ -218,6 +329,485 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    pub fn set_design_board_mode(&mut self, active: bool) {
+        if self.design.board_mode == active {
+            return;
+        }
+        self.design.board_mode = active;
+        if active {
+            self.design.center_mode = true;
+            self.refresh_design(true);
+        }
+    }
+
+    pub fn set_design_center_mode(&mut self, active: bool) {
+        if self.design.center_mode == active {
+            return;
+        }
+        self.design.center_mode = active;
+        if active {
+            self.refresh_design(true);
+        }
+    }
+
+    pub fn refresh_design(&mut self, force: bool) {
+        if self.project_id.is_empty()
+            || (!self.design.board_mode && !self.design.center_mode)
+            || self.design.load_rx.is_some()
+            || (!force && self.design.refresh_at.elapsed() < Duration::from_secs(4))
+        {
+            return;
+        }
+        self.design.refresh_at = Instant::now();
+        self.design.loading = true;
+        let project_id = self.project_id.clone();
+        let requested_revision_id = self.design.selected_revision_id.clone();
+        let (tx, rx) = mpsc::channel();
+        self.design.load_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = (|| {
+                let store = DesignStore::open()?;
+                let cursor = store.latest_event_id(&project_id)?;
+                let board = store.board(&project_id)?;
+                let selected_revision_id = if requested_revision_id.is_empty()
+                    || !board
+                        .scenes
+                        .iter()
+                        .flat_map(|scene| &scene.frames)
+                        .any(|frame| {
+                            frame
+                                .revisions
+                                .iter()
+                                .any(|revision| revision.revision_id == requested_revision_id)
+                        }) {
+                    board
+                        .scenes
+                        .iter()
+                        .flat_map(|scene| &scene.frames)
+                        .next()
+                        .map(|frame| frame.current.revision_id.clone())
+                } else {
+                    Some(requested_revision_id.clone())
+                };
+                let (comments, draft) = if let Some(revision_id) = &selected_revision_id {
+                    (
+                        store.comments(&project_id, revision_id, 0, 250)?,
+                        store.comment_draft(&project_id, revision_id)?,
+                    )
+                } else {
+                    (Vec::new(), None)
+                };
+                Ok((board, selected_revision_id, comments, draft, cursor))
+            })();
+            let _ = tx.send(DesignLoadResult {
+                project_id,
+                requested_revision_id,
+                result,
+            });
+        });
+    }
+
+    pub fn select_design_revision(&mut self, revision_id: &str) {
+        if self.design.selected_revision_id == revision_id {
+            return;
+        }
+        if self.design.selected_revision_id.is_empty()
+            && self.design.draft_dirty
+            && !self.design.draft_text.trim().is_empty()
+            && self.design.draft_save_rx.is_none()
+        {
+            // A draft entered before the first frame has no persistence key yet.
+            // Bind it to the newly selected revision without clearing the user's text.
+            self.design.selected_revision_id = revision_id.to_owned();
+            self.design.comments.clear();
+            self.design.selected_comment_id = None;
+            self.design.zoom = 1.0;
+            self.design.pan = egui::Vec2::ZERO;
+            self.design.compare = false;
+            self.design.image_rect = None;
+            self.design.error = None;
+            self.refresh_design(true);
+            return;
+        }
+        if let Err(error) = self.persist_design_draft_now_checked() {
+            self.design.error = Some(error);
+            return;
+        }
+        self.design.selected_revision_id = revision_id.to_owned();
+        self.design.comments.clear();
+        self.design.selected_comment_id = None;
+        self.design.draft_text.clear();
+        self.design.draft_dirty = false;
+        self.design.kind = DesignCommentKind::Correct;
+        self.design.anchor = DesignAnchor::General;
+        self.design.anchor_tool = DesignAnchorTool::None;
+        self.design.zoom = 1.0;
+        self.design.pan = egui::Vec2::ZERO;
+        self.design.compare = false;
+        self.design.image_rect = None;
+        self.refresh_design(true);
+    }
+
+    pub fn mark_design_draft_changed(&mut self) {
+        self.design.draft_revision = self.design.draft_revision.wrapping_add(1);
+        self.design.draft_dirty = true;
+        self.design.draft_save_at = Some(Instant::now() + Duration::from_millis(450));
+    }
+
+    pub fn persist_design_draft_now(&mut self) {
+        if let Err(error) = self.persist_design_draft_now_checked() {
+            self.design.error = Some(error);
+        }
+    }
+
+    fn persist_design_draft_now_checked(&mut self) -> Result<(), String> {
+        if !self.design.draft_dirty
+            || (self.design.selected_revision_id.is_empty()
+                && self.design.draft_text.trim().is_empty())
+        {
+            return Ok(());
+        }
+        if self.design.selected_revision_id.is_empty() {
+            return Err(
+                "Le brouillon de commentaire n’a pas de révision cible et ne peut pas être enregistré. \
+                 Le projet reste inchangé et le texte est conservé; crée une frame pour sélectionner une révision, \
+                 ou vide le brouillon avant de réessayer."
+                    .into(),
+            );
+        }
+        if let Some(receiver) = self.design.draft_save_rx.take() {
+            match receiver.try_recv() {
+                Ok(Ok(())) => {
+                    if self.design.draft_saving_revision == Some(self.design.draft_revision) {
+                        self.design.draft_dirty = false;
+                        self.design.draft_save_at = None;
+                    }
+                    self.design.draft_saving_revision = None;
+                }
+                Ok(Err(error)) => {
+                    self.design.draft_saving_revision = None;
+                    self.design.draft_dirty = true;
+                    self.design.draft_save_at = Some(Instant::now() + Duration::from_secs(2));
+                    return Err(format!(
+                        "La sauvegarde du brouillon de frame a échoué : {error}"
+                    ));
+                }
+                Err(TryRecvError::Empty) => {
+                    self.design.draft_save_rx = Some(receiver);
+                    return Err("La sauvegarde du brouillon de frame est encore en cours; le changement de projet attendra sa confirmation.".into());
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.design.draft_saving_revision = None;
+                    self.design.draft_dirty = true;
+                    self.design.draft_save_at = Some(Instant::now() + Duration::from_secs(2));
+                    return Err("La sauvegarde du brouillon de frame s’est interrompue.".into());
+                }
+            }
+        }
+        let draft = DesignCommentDraft {
+            project_id: self.project_id.clone(),
+            revision_id: self.design.selected_revision_id.clone(),
+            body: self.design.draft_text.clone(),
+            kind: self.design.kind,
+            anchor: self.design.anchor.clone(),
+        };
+        match DesignStore::open().and_then(|mut store| store.save_comment_draft(&draft)) {
+            Ok(()) => {
+                self.design.draft_dirty = false;
+                self.design.draft_save_at = None;
+                self.design.draft_saving_revision = None;
+                self.design.error = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.design.error = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    pub fn queue_design_texture(&mut self, revision_id: &str, max_dimension: u32) {
+        let key = (revision_id.to_owned(), max_dimension);
+        if self.design.texture_cache.contains_key(&key)
+            || !self.design.texture_pending.insert(key.clone())
+        {
+            return;
+        }
+        self.design.texture_queue.push_back((
+            self.project_id.clone(),
+            revision_id.to_owned(),
+            max_dimension,
+        ));
+        self.start_next_design_texture();
+    }
+
+    fn start_next_design_texture(&mut self) {
+        if self.design.texture_rx.is_some() {
+            return;
+        }
+        let Some((project_id, revision_id, max_dimension)) = self.design.texture_queue.pop_front()
+        else {
+            return;
+        };
+        let worker_project_id = project_id.clone();
+        let worker_revision_id = revision_id.clone();
+        let (tx, rx) = mpsc::channel();
+        self.design.texture_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = (|| {
+                let store = DesignStore::open()?;
+                let (_revision, bytes) =
+                    store.read_image(&worker_project_id, &worker_revision_id)?;
+                let decoded = image::load_from_memory(&bytes)
+                    .map_err(|error| {
+                        format!("Impossible de décoder l’aperçu de conception : {error}")
+                    })?
+                    .thumbnail(max_dimension, max_dimension)
+                    .to_rgba8();
+                let size = [decoded.width() as usize, decoded.height() as usize];
+                Ok(egui::ColorImage::from_rgba_unmultiplied(
+                    size,
+                    decoded.as_raw(),
+                ))
+            })();
+            let _ = tx.send(DesignTextureResult {
+                project_id,
+                revision_id,
+                max_dimension,
+                result,
+            });
+        });
+    }
+
+    fn start_design_event_poll(&mut self) {
+        if self.design.event_rx.is_some()
+            || self.project_id.is_empty()
+            || (!self.design.board_mode && !self.design.center_mode)
+        {
+            return;
+        }
+        let project_id = self.project_id.clone();
+        let cursor = self.design.event_cursor;
+        let (tx, rx) = mpsc::channel();
+        self.design.event_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result =
+                DesignStore::open().and_then(|store| store.events(&project_id, cursor, 1_500));
+            let _ = tx.send(result);
+        });
+    }
+
+    fn poll_design_workers(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.design.load_rx {
+            match rx.try_recv() {
+                Ok(message) => {
+                    self.design.load_rx = None;
+                    self.design.loading = false;
+                    if message.project_id == self.project_id {
+                        match message.result {
+                            Ok((board, selected_revision_id, comments, draft, cursor)) => {
+                                self.design.board = Some(board.clone());
+                                self.design.error = None;
+                                self.design.event_cursor = cursor.max(self.design.event_cursor);
+                                let current_selection_exists =
+                                    !self.design.selected_revision_id.is_empty()
+                                        && board.scenes.iter().flat_map(|scene| &scene.frames).any(
+                                            |frame| {
+                                                frame.revisions.iter().any(|revision| {
+                                                    revision.revision_id
+                                                        == self.design.selected_revision_id
+                                                })
+                                            },
+                                        );
+                                if !current_selection_exists {
+                                    self.design.selected_revision_id =
+                                        selected_revision_id.clone().unwrap_or_default();
+                                }
+                                if self.design.selected_revision_id
+                                    == selected_revision_id.clone().unwrap_or_default()
+                                    && (message.requested_revision_id.is_empty()
+                                        || message.requested_revision_id
+                                            == self.design.selected_revision_id)
+                                {
+                                    self.design.comments = comments;
+                                    if !self.design.draft_dirty {
+                                        self.design.draft_text = draft
+                                            .as_ref()
+                                            .map_or_else(String::new, |draft| draft.body.clone());
+                                        if let Some(draft) = draft {
+                                            self.design.kind = draft.kind;
+                                            self.design.anchor = draft.anchor;
+                                        }
+                                    }
+                                } else if !self.design.selected_revision_id.is_empty() {
+                                    self.design.refresh_at =
+                                        Instant::now() - Duration::from_secs(5);
+                                }
+                                for revision in board
+                                    .scenes
+                                    .iter()
+                                    .flat_map(|scene| &scene.frames)
+                                    .map(|frame| &frame.current)
+                                {
+                                    self.queue_design_texture(&revision.revision_id, 320);
+                                }
+                                if !self.design.selected_revision_id.is_empty() {
+                                    self.queue_design_texture(
+                                        &self.design.selected_revision_id.clone(),
+                                        1800,
+                                    );
+                                }
+                                if let Some(previous) = self.design_selected_previous_revision() {
+                                    self.queue_design_texture(&previous, 900);
+                                }
+                            }
+                            Err(error) => self.design.error = Some(error),
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.design.load_rx = None;
+                    self.design.loading = false;
+                    self.design.error =
+                        Some("Le chargement de la planche s’est interrompu.".into());
+                }
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(120)),
+            }
+        }
+
+        if let Some(rx) = &self.design.event_rx {
+            match rx.try_recv() {
+                Ok(Ok(page)) => {
+                    self.design.event_rx = None;
+                    self.design.event_cursor = self.design.event_cursor.max(page.next_event_id);
+                    if !page.events.is_empty() {
+                        self.design.refresh_after_events = true;
+                    }
+                    ctx.request_repaint();
+                }
+                Ok(Err(error)) => {
+                    self.design.event_rx = None;
+                    self.design.error = Some(error);
+                }
+                Err(TryRecvError::Disconnected) => self.design.event_rx = None,
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
+            }
+        }
+
+        if let Some(rx) = &self.design.texture_rx {
+            match rx.try_recv() {
+                Ok(message) => {
+                    self.design.texture_rx = None;
+                    let key = (message.revision_id.clone(), message.max_dimension);
+                    self.design.texture_pending.remove(&key);
+                    if message.project_id == self.project_id {
+                        match message.result {
+                            Ok(image) => {
+                                self.design.texture_cache.insert(
+                                    key.clone(),
+                                    ctx.load_texture(
+                                        format!("design-frame-{}-{}", key.0, key.1),
+                                        image,
+                                        egui::TextureOptions::LINEAR,
+                                    ),
+                                );
+                                self.design.texture_errors.remove(&key);
+                            }
+                            Err(error) => {
+                                self.design.texture_errors.insert(key, error.clone());
+                                self.design.error = Some(error);
+                            }
+                        }
+                    }
+                    self.start_next_design_texture();
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.design.texture_rx = None;
+                    self.start_next_design_texture();
+                }
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(180)),
+            }
+        }
+
+        if let Some(rx) = &self.design.draft_save_rx {
+            match rx.try_recv() {
+                Ok(Ok(())) => {
+                    self.design.draft_save_rx = None;
+                    if self.design.draft_saving_revision == Some(self.design.draft_revision) {
+                        self.design.draft_dirty = false;
+                        self.design.draft_save_at = None;
+                    }
+                    self.design.draft_saving_revision = None;
+                }
+                Ok(Err(error)) => {
+                    self.design.draft_save_rx = None;
+                    self.design.draft_saving_revision = None;
+                    self.design.draft_dirty = true;
+                    self.design.draft_save_at = Some(Instant::now() + Duration::from_secs(2));
+                    self.design.error = Some(error);
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.design.draft_save_rx = None;
+                    self.design.draft_saving_revision = None;
+                    self.design.draft_dirty = true;
+                    self.design.draft_save_at = Some(Instant::now() + Duration::from_secs(2));
+                    self.design.error =
+                        Some("La sauvegarde du brouillon de frame s’est interrompue.".into());
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+
+        if self.design.draft_dirty
+            && self.design.draft_save_rx.is_none()
+            && self
+                .design
+                .draft_save_at
+                .is_some_and(|at| Instant::now() >= at)
+            && !self.design.selected_revision_id.is_empty()
+        {
+            let draft = DesignCommentDraft {
+                project_id: self.project_id.clone(),
+                revision_id: self.design.selected_revision_id.clone(),
+                body: self.design.draft_text.clone(),
+                kind: self.design.kind,
+                anchor: self.design.anchor.clone(),
+            };
+            let revision = self.design.draft_revision;
+            self.design.draft_saving_revision = Some(revision);
+            let (tx, rx) = mpsc::channel();
+            self.design.draft_save_rx = Some(rx);
+            std::thread::spawn(move || {
+                let result =
+                    DesignStore::open().and_then(|mut store| store.save_comment_draft(&draft));
+                let _ = tx.send(result);
+            });
+        }
+
+        if self.design.refresh_after_events && self.design.load_rx.is_none() {
+            self.design.refresh_after_events = false;
+            self.refresh_design(true);
+        }
+        self.start_design_event_poll();
+        if self.design.board_mode || self.design.center_mode {
+            self.refresh_design(false);
+        }
+    }
+
+    fn design_selected_previous_revision(&self) -> Option<String> {
+        self.design
+            .board
+            .as_ref()?
+            .scenes
+            .iter()
+            .flat_map(|scene| &scene.frames)
+            .flat_map(|frame| &frame.revisions)
+            .find(|revision| revision.revision_id == self.design.selected_revision_id)
+            .and_then(|revision| revision.previous_revision_id.clone())
+    }
+
     pub fn mark_draft_changed(&mut self) {
         self.draft_revision = self.draft_revision.wrapping_add(1);
         self.draft_dirty = true;
@@ -228,11 +818,28 @@ impl Workspace {
         if self.project_id == project_id {
             return true;
         }
-        if let Err(error) = self.persist_composer_before_navigation() {
+        if let Err(error) = self.prepare_project_change(project_id) {
             self.notice = Some(error);
             return false;
         }
+        self.commit_project_change(project_id);
+        true
+    }
+
+    pub fn prepare_project_change(&mut self, project_id: &str) -> Result<(), String> {
+        if self.project_id == project_id {
+            return Ok(());
+        }
+        self.persist_design_draft_now_checked()?;
+        self.persist_composer_before_navigation()
+    }
+
+    pub fn commit_project_change(&mut self, project_id: &str) {
+        if self.project_id == project_id {
+            return;
+        }
         self.project_id = project_id.to_owned();
+        self.design = DesignUiState::default();
         self.render_id.clear();
         self.version_id.clear();
         self.current_time_seconds = 0.0;
@@ -276,7 +883,6 @@ impl Workspace {
         self.pending_proof_frame_index = None;
         self.proof_loading = false;
         self.proof_rx = None;
-        true
     }
 
     pub fn refresh(&mut self, force: bool) {
@@ -642,7 +1248,7 @@ impl Workspace {
     }
 
     fn persist_composer_before_navigation(&mut self) -> Result<(), String> {
-        if !self.composing {
+        if !self.composing && !self.draft_dirty && self.draft_save_rx.is_none() {
             return Ok(());
         }
         let Some(draft) = self.comment_draft_for_current_state() else {
@@ -796,6 +1402,7 @@ impl Workspace {
     }
 
     pub fn poll_workers(&mut self, ctx: &egui::Context) {
+        self.poll_design_workers(ctx);
         if let Some(rx) = &self.index_rx {
             match rx.try_recv() {
                 Ok(message) => {
@@ -1165,10 +1772,65 @@ mod draft_save_tests {
         assert_eq!(workspace.player_error, None);
         assert_eq!(workspace.pending_seek_after_load, None);
     }
+
+    #[test]
+    fn project_change_preparation_keeps_the_current_identity_until_commit() {
+        let mut workspace = Workspace::default();
+        workspace.project_id = "project-one".into();
+
+        workspace.prepare_project_change("project-two").unwrap();
+        assert_eq!(workspace.project_id, "project-one");
+
+        workspace.commit_project_change("project-two");
+        assert_eq!(workspace.project_id, "project-two");
+    }
+
+    #[test]
+    fn project_change_preserves_unpersistable_design_draft_and_reports_why() {
+        let mut workspace = Workspace::default();
+        workspace.project_id = "project-one".into();
+        workspace.design.draft_text = "Conserver ce commentaire".into();
+        workspace.design.draft_dirty = true;
+
+        let error = workspace
+            .prepare_project_change("project-two")
+            .expect_err("a draft without a revision cannot be persisted");
+
+        assert!(error.contains("n’a pas de révision cible"));
+        assert_eq!(workspace.project_id, "project-one");
+        assert_eq!(workspace.design.draft_text, "Conserver ce commentaire");
+        assert!(workspace.design.draft_dirty);
+    }
+
+    #[test]
+    fn selecting_a_revision_binds_an_unanchored_design_draft_without_clearing_it() {
+        let mut workspace = Workspace::default();
+        workspace.project_id = "project-one".into();
+        workspace.design.draft_text = "Commentaire à conserver".into();
+        workspace.design.draft_dirty = true;
+
+        workspace.select_design_revision("revision-one");
+
+        assert_eq!(workspace.design.selected_revision_id, "revision-one");
+        assert_eq!(workspace.design.draft_text, "Commentaire à conserver");
+        assert!(workspace.design.draft_dirty);
+    }
+
+    #[test]
+    fn empty_unanchored_design_draft_does_not_block_project_change() {
+        let mut workspace = Workspace::default();
+        workspace.project_id = "project-one".into();
+        workspace.design.draft_dirty = true;
+
+        workspace.prepare_project_change("project-two").unwrap();
+
+        assert_eq!(workspace.project_id, "project-one");
+    }
 }
 
 impl Drop for Workspace {
     fn drop(&mut self) {
+        self.persist_design_draft_now();
         if !self.composing {
             return;
         }

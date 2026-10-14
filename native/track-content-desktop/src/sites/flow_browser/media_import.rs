@@ -65,18 +65,86 @@ pub(super) struct Project {
     pub draft_id: Option<String>,
 }
 
-pub(super) fn project(project_id: &str) -> Result<Project, String> {
-    Database::open()?
-        .list_projects()?
+#[derive(Clone, Debug)]
+pub(super) struct ProjectTarget {
+    pub project_id: String,
+    pub title: String,
+    pub import_block_reason: Option<String>,
+}
+
+pub(super) struct ProjectContext {
+    pub target: ProjectTarget,
+    pub import_project: Option<Project>,
+}
+
+pub(super) fn project_context(project_id: &str) -> Result<ProjectContext, String> {
+    let database = Database::open()?;
+    let identity = database
+        .list_project_registry(false)?
         .into_iter()
         .find(|project| project.project_id == project_id)
-        .map(|project| Project {
-            project_id: project.project_id,
-            title: project.title,
-            revision: project.current_revision,
-            draft_id: project.draft_id,
-        })
-        .ok_or_else(|| "Sélectionne un projet actif avant l’import des médias.".to_owned())
+        .ok_or_else(|| {
+            "L’identité du projet actif est absente du registre Desktop synchronisé.".to_owned()
+        })?;
+
+    let mut import_block_reason = if identity.link_status == "verified" {
+        None
+    } else {
+        Some(
+            identity
+                .link_issue
+                .clone()
+                .unwrap_or_else(|| "La liaison CapCut de ce projet n’est pas vérifiée.".to_owned()),
+        )
+    };
+    let import_project = match database.list_projects() {
+        Ok(projects) => match projects
+            .into_iter()
+            .find(|project| project.project_id == identity.project_id)
+        {
+            Some(project)
+                if project.title == identity.title && project.draft_id == identity.draft_id =>
+            {
+                if import_block_reason.is_none() {
+                    Some(Project {
+                        project_id: project.project_id,
+                        title: project.title,
+                        revision: project.current_revision,
+                        draft_id: project.draft_id,
+                    })
+                } else {
+                    None
+                }
+            }
+            Some(_) => {
+                import_block_reason.get_or_insert_with(|| {
+                    "Les données métier Desktop ne correspondent pas au titre ou au draftId du registre canonique.".to_owned()
+                });
+                None
+            }
+            None => {
+                import_block_reason.get_or_insert_with(|| {
+                    "Les données métier de ce projet ne sont pas importées dans Desktop.".to_owned()
+                });
+                None
+            }
+        },
+        Err(error) => {
+            import_block_reason.get_or_insert_with(|| {
+                format!("Lecture des données métier Desktop impossible : {error}")
+            });
+            None
+        }
+    };
+
+    Ok(ProjectContext {
+        target: ProjectTarget {
+            project_id: identity.project_id,
+            title: identity.title,
+            import_block_reason,
+        },
+        import_project,
+    })
 }
 
 pub(super) fn clean_url(input: &str) -> String {

@@ -17,6 +17,13 @@ impl TrackContentApp {
         ui: &mut egui::Ui,
         ctx: &egui::Context,
     ) -> (Option<egui::Rect>, bool) {
+        ui.painter().rect_filled(
+            ui.max_rect(),
+            egui::CornerRadius::ZERO,
+            egui::Color32::from_rgb(14, 20, 22),
+        );
+        super::editing_studio_editor_ui::apply_studio_theme(ui);
+        ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
         self.handle_studio_shortcuts(ctx);
         #[cfg(feature = "gui-diagnostics")]
         let mut force_open_project_picker =
@@ -95,14 +102,15 @@ impl TrackContentApp {
                     egui::RichText::new("ÉDITEUR PROPOSÉ")
                         .small()
                         .strong()
-                        .color(egui::Color32::from_rgb(0, 118, 94)),
+                        .color(egui::Color32::from_rgb(105, 220, 191)),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_enabled(false, egui::Button::new("Exporter la timeline"))
                         .on_hover_text("L’export sera disponible avec le moteur d’édition.");
                     ui.add_enabled(false, egui::Button::new("Importer des médias"))
                         .on_hover_text("L’import sera disponible avec la bibliothèque Assets.");
-                    if ui.small_button("Bibliothèque").clicked() {
+                    if !workspace.project_id.is_empty() && ui.small_button("Bibliothèque").clicked()
+                    {
                         editor_ui.library_drawer_open = !editor_ui.library_drawer_open;
                     }
                 });
@@ -150,17 +158,20 @@ impl TrackContentApp {
                 });
                 ui.add_space(24.0);
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(220, 241, 235))
+                    .fill(egui::Color32::from_rgb(27, 75, 64))
                     .corner_radius(egui::CornerRadius::same(7))
                     .inner_margin(egui::Margin::symmetric(12, 7))
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new("Éditeur proposé")
                                 .strong()
-                                .color(egui::Color32::from_rgb(0, 118, 94)),
+                                .color(egui::Color32::from_rgb(177, 243, 224)),
                         );
                     });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if !workspace.project_id.is_empty() && ui.button("Bibliothèque").clicked() {
+                        editor_ui.library_drawer_open = !editor_ui.library_drawer_open;
+                    }
                     ui.add_enabled(false, egui::Button::new("Exporter la timeline"))
                         .on_hover_text("L’export sera disponible avec le moteur d’édition.");
                     ui.add_enabled(false, egui::Button::new("Importer des médias"))
@@ -172,6 +183,7 @@ impl TrackContentApp {
         ui.separator();
 
         if selected_project != workspace.project_id {
+            editor_ui.library_drawer_open = false;
             if workspace.use_project(&selected_project) {
                 workspace.refresh(true);
             }
@@ -188,11 +200,16 @@ impl TrackContentApp {
             });
         }
         if workspace.project_id.is_empty() {
+            editor_ui.library_drawer_open = false;
             egui::Frame::group(ui.style())
-                .fill(egui::Color32::from_rgb(250, 251, 250))
+                .fill(egui::Color32::from_rgb(22, 31, 33))
+                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(54, 69, 70)))
                 .inner_margin(egui::Margin::same(24))
                 .show(ui, |ui| {
-                    ui.heading("Choisissez un projet existant");
+                    ui.heading(
+                        egui::RichText::new("Choisissez un projet existant")
+                            .color(egui::Color32::from_rgb(231, 239, 236)),
+                    );
                     ui.label("Le Studio reprend les projets du registre canonique.");
                     if ui.button("Ouvrir les projets").clicked() {
                         self.navigate_to_primary(Screen::Projects);
@@ -221,8 +238,10 @@ impl TrackContentApp {
         info_window(ctx, workspace);
         edit_history_window(ctx, workspace);
         workspace.refresh(false);
+        let popup_open =
+            project_picker_open || editor_ui.library_drawer_open || editor_ui.design_board_open;
         self.flush_studio_draft();
-        (reader_rect, project_picker_open)
+        (reader_rect, popup_open)
     }
 
     fn flush_studio_draft(&mut self) {
@@ -505,181 +524,204 @@ pub(super) fn reader_ui(
         );
     }
     let player_available = selected.is_some();
-    egui::Frame::new()
-        .fill(egui::Color32::from_rgb(248, 250, 249))
-        .stroke(egui::Stroke::new(
-            1.0,
-            egui::Color32::from_rgb(215, 223, 220),
-        ))
-        .corner_radius(egui::CornerRadius::same(7))
-        .inner_margin(egui::Margin::symmetric(8, 5))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.spacing_mut().button_padding = egui::vec2(5.0, 2.0);
-            ui.spacing_mut().interact_size.y = 25.0;
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(
-                        player_available,
-                        egui::Button::new(if workspace.is_playing { "Ⅱ" } else { "▶" })
-                            .min_size(egui::vec2(30.0, 26.0)),
-                    )
-                    .on_hover_text("Lecture ou pause · Espace")
-                    .clicked()
-                {
-                    apply_studio_action(workspace, StudioAction::PlayPause);
-                }
-                if ui
-                    .add_enabled(
-                        player_available,
-                        egui::Button::new("|◀").min_size(egui::vec2(32.0, 26.0)),
-                    )
-                    .on_hover_text("Revenir au début · Début")
-                    .clicked()
-                {
-                    workspace.seek_frame(0);
-                }
-                if ui
-                    .add_enabled(
-                        player_available,
-                        egui::Button::new("▶|").min_size(egui::vec2(32.0, 26.0)),
-                    )
-                    .on_hover_text("Aller à la dernière image · Fin")
-                    .clicked()
-                {
-                    if let Some(index) = workspace.frame_index.as_ref() {
-                        workspace.seek_frame(index.points.len().saturating_sub(1) as u64);
-                    }
-                }
-                if ui
-                    .add_enabled(
-                        player_available,
-                        egui::Button::new("‹").min_size(egui::vec2(28.0, 26.0)),
-                    )
-                    .on_hover_text("Image précédente")
-                    .clicked()
-                {
-                    apply_studio_action(workspace, StudioAction::Step(-1));
-                }
-                if ui
-                    .add_enabled(
-                        player_available,
-                        egui::Button::new("›").min_size(egui::vec2(28.0, 26.0)),
-                    )
-                    .on_hover_text("Image suivante")
-                    .clicked()
-                {
-                    apply_studio_action(workspace, StudioAction::Step(1));
-                }
-                if ui
-                    .add_enabled(player_available, egui::Button::new("− 1 s"))
-                    .clicked()
-                {
-                    workspace.seek_seconds(workspace.current_time_seconds - 1.0);
-                }
-                if ui
-                    .add_enabled(player_available, egui::Button::new("＋ 1 s"))
-                    .clicked()
-                {
-                    workspace.seek_seconds(workspace.current_time_seconds + 1.0);
-                }
-                ui.separator();
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} · image {}",
-                        format_timestamp(workspace.current_time_seconds),
-                        workspace.current_frame_index + 1
-                    ))
-                    .monospace()
-                    .small()
-                    .strong(),
-                );
-                ui.add_space(6.0);
-                ui.small("Volume");
-                let volume = ui.add_enabled(
-                    player_available,
-                    egui::Slider::new(&mut workspace.volume, 0.0..=1.0)
-                        .show_value(false)
-                        .max_decimals(1)
-                        .trailing_fill(true)
-                        .clamping(egui::SliderClamping::Always)
-                        .step_by(0.05),
-                );
-                if volume.changed() {
-                    let _ = workspace
-                        .player
-                        .command("volume", Some(workspace.volume as f64));
-                }
-                if ui
-                    .add_enabled(
-                        player_available,
-                        egui::Button::new(if workspace.muted { "Muet" } else { "Son" }),
-                    )
-                    .clicked()
-                {
-                    workspace.muted = !workspace.muted;
-                    let _ = workspace
-                        .player
-                        .command("mute", Some(if workspace.muted { 1.0 } else { 0.0 }));
-                }
-                if ui
-                    .add_enabled(
-                        player_available,
-                        egui::Button::new("Cadre").min_size(egui::vec2(44.0, 26.0)),
-                    )
-                    .on_hover_text("Adapter au cadre")
-                    .clicked()
-                {
-                    let _ = workspace.player.command("fit", None);
-                }
-                if ui
-                    .add_enabled(player_available, egui::Button::new("100 %"))
-                    .clicked()
-                {
-                    let _ = workspace.player.command("actual", None);
-                }
-            });
-            ui.add_space(18.0);
-            ui.horizontal(|ui| {
-                ui.small(format!(
-                    "{} · image {}",
-                    format_timestamp(workspace.current_time_seconds),
-                    workspace.current_frame_index + 1
-                ));
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut workspace.time_entry)
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(96.0)
-                        .hint_text("00:12.433"),
-                );
-                if response.changed() {
-                    workspace.editing_time_entry = true;
-                }
-                if response.lost_focus() {
-                    workspace.editing_time_entry = false;
-                }
-                if ui
-                    .add_enabled(player_available, egui::Button::new("Aller"))
-                    .clicked()
-                {
-                    if let Some(seconds) = parse_timestamp(&workspace.time_entry) {
-                        workspace.seek_seconds(seconds);
-                        workspace.editing_time_entry = false;
-                    } else {
-                        workspace.notice = Some(
-                            "Saisissez un temps en secondes, MM:SS.mmm ou HH:MM:SS.mmm.".into(),
+    let controls_bounds = egui::Rect::from_min_size(
+        egui::pos2(video_rect.left(), ui.next_widget_position().y),
+        egui::vec2(video_width, ui.available_height()),
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(controls_bounds)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+        |ui| {
+            ui.set_width(video_width);
+            ui.set_clip_rect(controls_bounds);
+            let controls_frame = egui::Frame::new()
+                .fill(egui::Color32::from_rgb(25, 35, 37))
+                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(54, 69, 70)))
+                .corner_radius(egui::CornerRadius::same(7))
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().button_padding = egui::vec2(5.0, 2.0);
+                    ui.spacing_mut().interact_size.y = 25.0;
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(
+                                player_available,
+                                egui::Button::new(if workspace.is_playing { "Ⅱ" } else { "▶" })
+                                    .min_size(egui::vec2(30.0, 26.0)),
+                            )
+                            .on_hover_text("Lecture ou pause · Espace")
+                            .clicked()
+                        {
+                            apply_studio_action(workspace, StudioAction::PlayPause);
+                        }
+                        if ui
+                            .add_enabled(
+                                player_available,
+                                egui::Button::new("|◀").min_size(egui::vec2(32.0, 26.0)),
+                            )
+                            .on_hover_text("Revenir au début · Début")
+                            .clicked()
+                        {
+                            workspace.seek_frame(0);
+                        }
+                        if ui
+                            .add_enabled(
+                                player_available,
+                                egui::Button::new("▶|").min_size(egui::vec2(32.0, 26.0)),
+                            )
+                            .on_hover_text("Aller à la dernière image · Fin")
+                            .clicked()
+                        {
+                            if let Some(index) = workspace.frame_index.as_ref() {
+                                workspace.seek_frame(index.points.len().saturating_sub(1) as u64);
+                            }
+                        }
+                        if ui
+                            .add_enabled(
+                                player_available,
+                                egui::Button::new("‹").min_size(egui::vec2(28.0, 26.0)),
+                            )
+                            .on_hover_text("Image précédente")
+                            .clicked()
+                        {
+                            apply_studio_action(workspace, StudioAction::Step(-1));
+                        }
+                        if ui
+                            .add_enabled(
+                                player_available,
+                                egui::Button::new("›").min_size(egui::vec2(28.0, 26.0)),
+                            )
+                            .on_hover_text("Image suivante")
+                            .clicked()
+                        {
+                            apply_studio_action(workspace, StudioAction::Step(1));
+                        }
+                        if ui
+                            .add_enabled(player_available, egui::Button::new("− 1 s"))
+                            .clicked()
+                        {
+                            workspace.seek_seconds(workspace.current_time_seconds - 1.0);
+                        }
+                        if ui
+                            .add_enabled(player_available, egui::Button::new("＋ 1 s"))
+                            .clicked()
+                        {
+                            workspace.seek_seconds(workspace.current_time_seconds + 1.0);
+                        }
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · image {}",
+                                format_timestamp(workspace.current_time_seconds),
+                                workspace.current_frame_index + 1
+                            ))
+                            .monospace()
+                            .small()
+                            .strong(),
                         );
-                    }
-                }
-                ui.add_space(6.0);
-                ui.small("Maj + ←/→ : ± 1 seconde · C : commenter");
-                if workspace.composing {
-                    if ui.small_button("Annuler le commentaire").clicked() {
-                        workspace.cancel_composer();
-                    }
-                }
-            });
-        });
+                    });
+                    ui.add_space(8.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 30.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().slider_width = 82.0;
+                            if ui
+                                .add_enabled(player_available, egui::Button::new("100 %"))
+                                .clicked()
+                            {
+                                let _ = workspace.player.command("actual", None);
+                            }
+                            if ui
+                                .add_enabled(
+                                    player_available,
+                                    egui::Button::new("Cadre").min_size(egui::vec2(44.0, 26.0)),
+                                )
+                                .on_hover_text("Adapter au cadre")
+                                .clicked()
+                            {
+                                let _ = workspace.player.command("fit", None);
+                            }
+                            if ui
+                                .add_enabled(
+                                    player_available,
+                                    egui::Button::new(if workspace.muted { "Muet" } else { "Son" }),
+                                )
+                                .clicked()
+                            {
+                                workspace.muted = !workspace.muted;
+                                let _ = workspace
+                                    .player
+                                    .command("mute", Some(if workspace.muted { 1.0 } else { 0.0 }));
+                            }
+                            let volume = ui.add_enabled(
+                                player_available,
+                                egui::Slider::new(&mut workspace.volume, 0.0..=1.0)
+                                    .show_value(false)
+                                    .max_decimals(1)
+                                    .trailing_fill(true)
+                                    .clamping(egui::SliderClamping::Always)
+                                    .step_by(0.05),
+                            );
+                            if volume.changed() {
+                                let _ = workspace
+                                    .player
+                                    .command("volume", Some(workspace.volume as f64));
+                            }
+                            ui.small("Volume");
+                        },
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut workspace.time_entry)
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width(96.0)
+                                .hint_text("00:12.433"),
+                        );
+                        if response.changed() {
+                            workspace.editing_time_entry = true;
+                        }
+                        if response.lost_focus() {
+                            workspace.editing_time_entry = false;
+                        }
+                        if ui
+                            .add_enabled(player_available, egui::Button::new("Aller"))
+                            .clicked()
+                        {
+                            if let Some(seconds) = parse_timestamp(&workspace.time_entry) {
+                                workspace.seek_seconds(seconds);
+                                workspace.editing_time_entry = false;
+                            } else {
+                                workspace.notice = Some(
+                                    "Saisissez un temps en secondes, MM:SS.mmm ou HH:MM:SS.mmm."
+                                        .into(),
+                                );
+                            }
+                        }
+                        ui.add_space(6.0);
+                        ui.small("Maj + ←/→ : ± 1 seconde · C : commenter");
+                        if workspace.composing {
+                            if ui.small_button("Annuler le commentaire").clicked() {
+                                workspace.cancel_composer();
+                            }
+                        }
+                    });
+                });
+            let visible_controls_rect = egui::Rect::from_min_size(
+                egui::pos2(controls_bounds.left(), controls_frame.response.rect.top()),
+                egui::vec2(video_width, controls_frame.response.rect.height()),
+            );
+            ui.painter().rect_stroke(
+                visible_controls_rect,
+                egui::CornerRadius::same(7),
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(54, 69, 70)),
+                egui::StrokeKind::Inside,
+            );
+        },
+    );
     selected.map(|_| video_rect)
 }
 
@@ -736,7 +778,7 @@ pub(super) fn review_panel_ui(
         ui.heading("Commentaires");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             egui::Frame::new()
-                .fill(egui::Color32::from_rgb(220, 241, 235))
+                .fill(egui::Color32::from_rgb(27, 75, 64))
                 .corner_radius(egui::CornerRadius::same(6))
                 .inner_margin(egui::Margin::symmetric(10, 3))
                 .show(ui, |ui| {
@@ -744,7 +786,7 @@ pub(super) fn review_panel_ui(
                         egui::RichText::new(workspace.comments.len().to_string())
                             .small()
                             .strong()
-                            .color(egui::Color32::from_rgb(0, 118, 94)),
+                            .color(egui::Color32::from_rgb(177, 243, 224)),
                     );
                 });
         });

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostics",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\d3fabb8e113aae9410ab64e6aee23cf92420a80d920cfa63204d4d79f8fb57e8\\track-content-desktop.exe",
+  "requestedViewportPoints": {
+    "width": 1280,
+    "height": 820
+  },
+  "projectState": "empty",
+  "executableSha256": "d3fabb8e113aae9410ab64e6aee23cf92420a80d920cfa63204d4d79f8fb57e8",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-gui-test-GiMGco",
+  "buildFeature": "gui-diagnostics",
+  "releasePackageTested": false,
+  "fixture": "synthetic-project-with-no-media-or-real-draft",
+  "studioFixture": "empty",
+  "humanApprovalTested": false,
+  "actionParityTested": false,
+  "visualInspectionComplete": true,
+  "snapshots": [
+    {
+      "surface": "sites-bookmarks-dock",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\browser-panel-atelier-vertical-responsive-2026-10-14\\post-build-d3fabb8\\compact-tab-1280x820\\sites-bookmarks-dock.png",
+      "sha256": "892c16732430a9b01fe0b3668c798fb9008e780fdab7eb1b7a2008be7c90f909",
+      "width": 1280,
+      "height": 820
+    }
+  ],
+  "fixtureRevisionUnchanged": true,
+  "agentPlansOrHumanDecisionsCreated": false
+}

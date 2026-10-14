@@ -8,8 +8,12 @@ use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+const CONNECT_RETRY_WINDOW: Duration = Duration::from_secs(5);
+const CONNECT_ATTEMPT_TIMEOUT: Duration = Duration::from_millis(250);
+const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 pub fn start(config: &Config) -> mpsc::Sender<Event> {
     let (events, receive) = mpsc::channel();
@@ -25,8 +29,7 @@ pub fn start(config: &Config) -> mpsc::Sender<Event> {
 
 fn communicate(config: Config, events: mpsc::Receiver<Event>) -> Result<(), String> {
     let address = SocketAddr::from(([127, 0, 0, 1], config.port));
-    let mut socket = TcpStream::connect_timeout(&address, Duration::from_secs(5))
-        .map_err(|e| format!("Connexion au logiciel impossible : {e}"))?;
+    let mut socket = connect_with_retry(&address)?;
     socket
         .set_read_timeout(Some(Duration::from_millis(30)))
         .map_err(|e| e.to_string())?;
@@ -82,6 +85,38 @@ fn communicate(config: Config, events: mpsc::Receiver<Event>) -> Result<(), Stri
                 ) => {}
             Err(e) => return Err(e.to_string()),
         }
+    }
+}
+
+fn connect_with_retry(address: &SocketAddr) -> Result<TcpStream, String> {
+    let deadline = Instant::now() + CONNECT_RETRY_WINDOW;
+    let mut last_error = None;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(format!(
+                "Connexion au logiciel impossible après 5 secondes : {}",
+                last_error.unwrap_or_else(|| "délai dépassé".to_owned())
+            ));
+        }
+        match TcpStream::connect_timeout(address, CONNECT_ATTEMPT_TIMEOUT.min(remaining)) {
+            Ok(socket) => return Ok(socket),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::ConnectionRefused
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                last_error = Some(error.to_string());
+            }
+            Err(error) => {
+                return Err(format!("Connexion au logiciel impossible : {error}"));
+            }
+        }
+        std::thread::sleep(CONNECT_RETRY_DELAY.min(remaining));
     }
 }
 

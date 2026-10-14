@@ -1,6 +1,7 @@
 //! Exercise the real dock controls without opening a database or a browser.
 use super::{
-    Workspace, favorites::FavoritesManager, flow_media_controls_inline, navigation_controls_enabled,
+    Workspace, browser_tabs_layout, flow_media_controls_inline, navigation_controls_enabled,
+    reserve_browser_resize_grip,
 };
 use crate::webview_host::EmbeddedWebViewHost;
 use eframe::egui;
@@ -33,8 +34,6 @@ fn draw_with_width(
                 .max_width(840.0)
                 .frame(egui::Frame::new())
                 .show(ctx, |ui| {
-                    ui.heading("Navigateur intégré");
-                    ui.small("Ouvre un favori ou saisis une adresse HTTP/HTTPS. Tous les domaines sont accessibles.");
                     browser = workspace.compact_browser_ui(
                         ui,
                         &mut EmbeddedWebViewHost::default(),
@@ -50,11 +49,51 @@ fn draw_with_width(
 
 fn workspace() -> Workspace {
     Workspace {
-        favorites: FavoritesManager::for_ui_test(),
         address: "https://flow.google.com/".into(),
         #[cfg(windows)]
         flow_mode: true,
         ..Workspace::default()
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn native_browser_commands_wrap_without_widening_the_dock() {
+    for width in [260.0, 330.0, 500.0, 720.0] {
+        let ctx = egui::Context::default();
+        let mut workspace = workspace();
+        workspace.flow_browser.set_ui_test_controlled();
+        let mut panel = egui::Rect::NOTHING;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                panel = egui::SidePanel::right("native-command-row-regression")
+                    .default_width(width)
+                    .min_width(260.0)
+                    .max_width(840.0)
+                    .frame(egui::Frame::new())
+                    .show(ctx, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let _ = ui.button("Favoris");
+                            workspace.flow_browser.media_toolbar_buttons_inline_ui(ui);
+                            workspace.flow_browser.project_controls_ui(ui);
+                        });
+                    })
+                    .response
+                    .rect;
+            },
+        );
+        assert!(
+            panel.width() <= width + 1.0,
+            "Largeur demandée {width}, rendue {}",
+            panel.width()
+        );
     }
 }
 
@@ -86,6 +125,53 @@ fn flow_controls_wrap_only_below_the_available_width_threshold() {
 fn navigation_is_locked_for_the_entire_import_transition() {
     assert!(navigation_controls_enabled(false));
     assert!(!navigation_controls_enabled(true));
+}
+
+#[test]
+fn browser_page_tabs_switch_layout_at_560_points_and_keep_the_viewport_anchored() {
+    for (width, expected_wide, expected_strip) in [
+        (330.0, false, 44.0),
+        (559.0, false, 44.0),
+        (560.0, true, 176.0),
+    ] {
+        let rect = egui::Rect::from_min_size(egui::pos2(24.0, 36.0), egui::vec2(width, 420.0));
+        let (wide, tabs, viewport) = browser_tabs_layout(rect);
+        assert_eq!(wide, expected_wide, "width {width}");
+        assert!(
+            (tabs.width() - expected_strip).abs() < 0.01,
+            "width {width}: {tabs:?}"
+        );
+        assert!(viewport.width() > 0.0, "width {width}: {viewport:?}");
+        assert!((viewport.width() - (width - expected_strip)).abs() < 0.01);
+
+        for dock in [
+            crate::layout::DockPosition::Right,
+            crate::layout::DockPosition::Bottom,
+        ] {
+            let placed = reserve_browser_resize_grip(viewport, dock, 8.0);
+            match dock {
+                crate::layout::DockPosition::Right => {
+                    assert!((placed.min.x - (viewport.min.x + 8.0)).abs() < 0.01);
+                    assert_eq!(placed.min.y, viewport.min.y);
+                }
+                crate::layout::DockPosition::Bottom => {
+                    assert!((placed.min.y - (viewport.min.y + 8.0)).abs() < 0.01);
+                    assert_eq!(placed.min.x, viewport.min.x);
+                }
+            }
+            assert!(placed.width() > 0.0 && placed.height() > 0.0);
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn blank_open_starts_the_homepage_and_requests_saved_tabs() {
+    let mut workspace = Workspace::default();
+    workspace.request_browser_open();
+    assert_eq!(workspace.address, super::BROWSER_HOME_URL);
+    assert!(workspace.open_requested);
+    assert!(workspace.restore_snapshot_requested);
 }
 
 #[test]

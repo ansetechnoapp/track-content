@@ -64,6 +64,18 @@ async function encode() {
   const context = canvas.getContext("2d", { alpha: false, colorSpace: "srgb" });
   if (!context) throw new Error("Canvas 2D sRGB indisponible.");
 
+  if (Number.isInteger(config.styleFrameIndex)) {
+    const frameIndex = config.styleFrameIndex;
+    if (frameIndex < 0 || frameIndex >= config.frames) throw new Error("L’index de frame de conception est hors de la composition.");
+    const timeSeconds = frameIndex / config.fps;
+    await Promise.all(assets.filter((asset) => asset.type === "video").map((asset) => asset.seek(timeSeconds)));
+    await renderFrame(context, frameIndex, timeSeconds, assets, config);
+    const png = await new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Impossible d’encoder la frame en PNG.")), "image/png"));
+    await post("/styleframe", await png.arrayBuffer(), "image/png");
+    document.body.dataset.status = "complete";
+    return;
+  }
+
   const encoderConfig = {
     codec: "avc1.640028",
     width: config.width,
@@ -104,7 +116,7 @@ async function encode() {
     if (encoder.encodeQueueSize > 8) await new Promise((resolve) => encoder.addEventListener("dequeue", resolve, { once: true }));
     if (frameIndex % config.fps === 0) {
       await post("/progress", `${frameIndex + 1}/${config.frames}`);
-      await new Promise(requestAnimationFrame);
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
   }
 

@@ -1,0 +1,76 @@
+{
+  "format": "track-content-studio-review-v1",
+  "schemaVersion": 1,
+  "projectId": "projet-3f424433-6d23-4ac7-8b78-56d34be295d7",
+  "agentId": "codex",
+  "view": "design",
+  "scenes": [
+    {
+      "order": 1,
+      "title": "Attendre le moment parfait",
+      "path": "production/design-frames/canvas-export/frame-000060-ac221b84-62d2-4e04-86ef-ad3c847e0896.png",
+      "sha256": "6f2f4badf0d19699c8c251a10cb49c0c3a0a912925f53d0ff9b94f5315088c0f",
+      "intent": "Tu attends peut-être de te sentir prêt. D’avoir plus d’énergie, plus de temps, moins de doutes. Devant toi, l’écran reste vide; les chaussures attendent près de la porte. La tâche paraît immense. Mais si tu attends que tout soit parfait, tu peux rester immobile longtemps.",
+      "visualRationale": "Plan contemplatif dans la même pièce que les scènes suivantes. Le texte reste dans la partie murale; le personnage et son espace portent l’ouverture.",
+      "motionPlan": "00:00–00:14,375 : ralentissement léger de la prise entière, poussée lente et filet de progression. Le repère de titre quitte l’image après 5,5 s."
+    },
+    {
+      "order": 2,
+      "title": "Un premier geste",
+      "path": "production/design-frames/canvas-export/frame-000480-43399f4b-93b8-40b3-b65d-7f1fc36e3657.png",
+      "sha256": "73ab048d97f689e5261a88cf4d14c58bf5726d3ef50b40b0e6549d230a62b296",
+      "intent": "Aujourd’hui, ne change pas toute ta vie. Regarde autour de toi et choisis une seule chose qui compte. Ouvre le document. Mets tes chaussures. Écris la première phrase. Ce geste devient concret. Commence petit, mais commence pour de vrai.",
+      "visualRationale": "Plan filmé d’écriture. Même personne, même lumière, carnet visible; la voix explique les exemples d’une première action.",
+      "motionPlan": "00:14,375–00:27,746 : fondu de 0,68 s depuis le plan contemplatif, puis progression continue dans la prise d’écriture et recadrage lent."
+    },
+    {
+      "order": 3,
+      "title": "Respirer et avancer",
+      "path": "production/design-frames/canvas-export/frame-000870-aa0fcac0-5a3c-400c-af11-ff42496b36a2.png",
+      "sha256": "092067a6d5bf8732db1b8a6a6d98a77ec66e92662dd743b92a79f2efd55dbd9b",
+      "intent": "Pendant 60 secondes, ne négocie pas avec le résultat. Respire. Sens tes pieds au sol; relâche tes épaules. Fais le premier geste, puis le suivant. Même lentement, tu avances.",
+      "visualRationale": "La prise d’écriture continue dans le temps source. Le repère court rappelle le rythme du geste, tandis que les images restent au premier plan.",
+      "motionPlan": "00:27,746–00:38,909 : continuité de la prise, déplacement lent du cadre, apparition puis disparition du repère « RESPIRER. PUIS AVANCER. »."
+    },
+    {
+      "order": 4,
+      "title": "Choisir la minute",
+      "path": "production/design-frames/canvas-export/frame-001230-a6bd6731-e31e-4065-8bf9-3521d5934130.png",
+      "sha256": "1ca161ee8ee7372f2787e737260a0a8f2efde09c8bb7f55ef08caf8b5be4e69e",
+      "intent": "Tu n’as pas besoin de promettre 6 mois. Observe ce qui a changé devant toi. Tu as seulement besoin de choisir ce que tu feras dans la minute qui vient. Choisis cette minute maintenant, sans exiger que le reste soit réglé.",
+      "visualRationale": "Le travail a commencé et la même prise se poursuit. Les titres sont brefs; la voix porte la décision de la minute qui vient.",
+      "motionPlan": "00:38,909–00:49,755 : poussée lente continue, nouveau repère de titre pendant 5,5 s, progression du filet des 60 secondes."
+    },
+    {
+      "order": 5,
+      "title": "Un début réel",
+      "path": "production/design-frames/canvas-export/frame-001560-093957fc-3fd4-48d6-b4fa-69dc521bf3ea.png",
+      "sha256": "6bcd0b17930fc6ef9b425e7a2797e65b8eef2a0052b3107f7597a00f1c6fda49",
+      "intent": "Quand elle sera passée, tu auras quelque chose que l’attente ne t’offre jamais : un début. Et demain, recommence. Pas parce que tu te sens prêt. Parce que tu as déjà commencé.",
+      "visualRationale": "La personne revient dans la même pièce avec une tasse, puis se rapproche du bureau. Ce retour donne une image concrète de « demain, recommence »; le titre rappelle le premier geste déjà accompli.",
+      "motionPlan": "00:49,755–01:00 : fondu de 0,68 s vers la dernière prise, déplacement discret du cadre et fondu final de 0,72 s après la fin de la voix."
+    }
+  ],
+  "videos": [
+    {
+      "name": "V3 · Source · Hésitation",
+      "path": "production/revision-v3/media/pexels-cottonbro-4769547.mp4"
+    },
+    {
+      "name": "V3 · Source · Écriture",
+      "path": "production/revision-v3/media/pexels-cottonbro-4769553.mp4"
+    },
+    {
+      "name": "V3 · Source · Travail au bureau",
+      "path": "production/revision-v3/media/pexels-cottonbro-4769541.mp4"
+    },
+    {
+      "name": "Une minute pour commencer · Masters v1 et v2",
+      "path": "production/canvas-webcodecs/renders/2d69cffb-82ab-4884-a090-a61b1998784e-final.mp4"
+    },
+    {
+      "name": "Une minute pour commencer · Masters v1 et v2",
+      "path": "production/canvas-webcodecs/renders/8c267d0b-b3f5-4544-bfaa-f8d671604354-final.mp4"
+    }
+  ]
+}

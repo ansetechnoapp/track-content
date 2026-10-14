@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostic",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\.tmp\\bookmarks-build-target\\debug\\track-content-desktop.exe",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-studio-board-xWS2W3",
+  "buildFeature": "gui-diagnostics",
+  "syntheticOnly": true,
+  "productionDataRead": false,
+  "userDecisionsCreated": false,
+  "captures": [
+    {
+      "surface": "editing-studio-design",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-rebuild-2026-10-13\\post-build-2026-10-13\\design-final-v3\\board-1600x1000.png",
+      "sha256": "55b6e8080d881dcc73f37a0bfcdb1aaf534a5d1851b3e8e36bc18dcfd386e534",
+      "width": 1600,
+      "height": 1000,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-design",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-rebuild-2026-10-13\\post-build-2026-10-13\\design-final-v3\\board-980x680.png",
+      "sha256": "8006a70b1fd26bc70bfcbdd759a9669463011c443d276476ce1ca9d9d3ab73ba",
+      "width": 980,
+      "height": 680,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-frame",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-rebuild-2026-10-13\\post-build-2026-10-13\\design-final-v3\\frame-1600x1000.png",
+      "sha256": "6892c961e2a4ca1ae30c9fd8acabd8a03c67a52aa0f087e2c5fb945689fe68c7",
+      "width": 1600,
+      "height": 1000,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-library",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-rebuild-2026-10-13\\post-build-2026-10-13\\design-final-v3\\library-drawer-1600x1000.png",
+      "sha256": "9a301b6d1cb66a6bec98166f2dfd359514b4cf7cb73f696353926567e7a0fa2b",
+      "width": 1600,
+      "height": 1000,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-library",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-rebuild-2026-10-13\\post-build-2026-10-13\\design-final-v3\\library-drawer-980x680.png",
+      "sha256": "066ea8a1b6e01dea8350b176632761a804e026c17d1cc692be0365f03a2acb73",
+      "width": 980,
+      "height": 680,
+      "commandOutput": ""
+    }
+  ],
+  "visualInspectionComplete": false
+}

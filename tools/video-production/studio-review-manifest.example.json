@@ -1,0 +1,23 @@
+{
+  "format": "track-content-studio-review-v1",
+  "schemaVersion": 1,
+  "projectId": "project-id-exact-a-remplacer",
+  "agentId": "agent-local",
+  "view": "design",
+  "scenes": [
+    {
+      "order": 1,
+      "title": "Ouverture",
+      "path": "production/design-frames/scene-01.png",
+      "intent": "Texte ou intention à illustrer.",
+      "visualRationale": "Pourquoi cette image porte le passage.",
+      "motionPlan": "Entrée, maintien, mouvement et raccord vers la scène suivante."
+    }
+  ],
+  "videos": [
+    {
+      "name": "Master de la production",
+      "path": "production/renders/preview.mp4"
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "purpose": "native-read-only-framebuffer-diagnostic",
+  "executable": "C:\\Users\\kevin\\Allproject\\track_content\\native\\track-content-desktop\\target\\agent-updates\\42f7de01706cba812b12584b79e55216804d1241e99c13e55f30d40320bf2990\\track-content-desktop.exe",
+  "profile": "C:\\Users\\kevin\\AppData\\Local\\Temp\\track-native-studio-board-k6mmLm",
+  "buildFeature": "gui-diagnostics",
+  "syntheticOnly": true,
+  "productionDataRead": false,
+  "userDecisionsCreated": false,
+  "captures": [
+    {
+      "surface": "editing-studio-design",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-design-board-left-modal-2026-10-14\\post-build-42f7de0\\board-1600x1000.png",
+      "sha256": "f6dbb03bf76a12351bd546634a396ab0390a63a6830928384be9f5b40f03b12a",
+      "width": 1600,
+      "height": 1000,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-design",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-design-board-left-modal-2026-10-14\\post-build-42f7de0\\board-980x680.png",
+      "sha256": "e8d34641ae0bf668e63e11e297f5958e6a481c5ec70f44d136cdab4ded4626e9",
+      "width": 980,
+      "height": 680,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-frame",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-design-board-left-modal-2026-10-14\\post-build-42f7de0\\frame-1600x1000.png",
+      "sha256": "49559e99be4696bb0246e2ed5744f2a0ec9e281887bd47f4258d4d9ea4823e36",
+      "width": 1600,
+      "height": 1000,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-frame",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-design-board-left-modal-2026-10-14\\post-build-42f7de0\\frame-980x680.png",
+      "sha256": "b7e12b08111eaf15b2a8577df45feb2cb3fb64f7060f3df7acf36b0c68ab1e39",
+      "width": 980,
+      "height": 680,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-library",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-design-board-left-modal-2026-10-14\\post-build-42f7de0\\library-drawer-1600x1000.png",
+      "sha256": "7e6fc03d92418f9bbc5745b6e746c01235fd53b59c99847075b8b3fc73544e6d",
+      "width": 1600,
+      "height": 1000,
+      "commandOutput": ""
+    },
+    {
+      "surface": "editing-studio-library",
+      "path": "C:\\Users\\kevin\\Allproject\\track_content\\design\\native-desktop-mockups\\studio-design-board-left-modal-2026-10-14\\post-build-42f7de0\\library-drawer-980x680.png",
+      "sha256": "1d3ecbab3aeb1a81d9b9aee635d818e9b92b1dd71e8f4059bb6ae3b43ff4f396",
+      "width": 980,
+      "height": 680,
+      "commandOutput": ""
+    }
+  ],
+  "visualInspectionComplete": true
+}

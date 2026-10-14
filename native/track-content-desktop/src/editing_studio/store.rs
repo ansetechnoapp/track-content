@@ -1621,7 +1621,7 @@ impl Drop for StagingPath {
         let _ = std::fs::remove_file(&self.0);
     }
 }
-fn insert_event(
+pub(super) fn insert_event(
     tx: &Transaction<'_>,
     project_id: &str,
     entity_type: &str,

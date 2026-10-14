@@ -1,6 +1,6 @@
 # Composant navigateur Windows
 
-CEF 154.0.34 / Chromium 154.0.8037.98, Windows x64, bindings Rust publics `cef` 154.5.0. L’atelier reste en Rust/egui; les Outils web locaux gardent WebView2. Sites utilise un BrowserView Chrome style créé avec `WindowInfo::set_as_child` dans la fenêtre native.
+CEF 154.0.34 / Chromium 154.0.8037.98, Windows x64, bindings Rust publics `cef` 154.5.0. L’atelier reste en Rust/egui; les Outils web locaux gardent WebView2. Sites utilise l’interface Chrome normale créée par ce composant CEF, hébergée dans son propre conteneur enfant Win32 dans le dock.
 
 ## Construire
 
@@ -10,23 +10,32 @@ Depuis le dépôt existant :
 node native/track-content-desktop/browser-runtime/build.mjs
 ```
 
-Le constructeur vérifie le SDK public, puis prend le bail partagé Cargo (4 096 Mio, deux threads). MSVC, CMake et Ninja des Visual Studio Build Tools sont requis. Le cache généré `.tmp/cef` évite la limite de longueur de chemin MSVC; ce n’est pas une copie du dépôt. Le SDK déjà téléchargé sous `runtime/cef/build` peut être réutilisé.
+Le constructeur vérifie le SDK public, puis prend le bail partagé Cargo (4 096 Mio, deux threads). `--incremental` réutilise le SDK préparé et les dépendances hors ligne avec 1 536 Mio et un thread. Le verrou `native:cef-window-check` évite d’installer le runtime pendant une vérification GUI. MSVC, CMake et Ninja des Visual Studio Build Tools sont requis. Le cache généré `.tmp/cef` évite la limite de longueur de chemin MSVC; ce n’est pas une copie du dépôt. Les fichiers identiques du runtime sont conservés.
 
 La sortie est `../runtime/cef/154.0.34` : bootstrap CEF renommé `track-content-browser.exe`, DLL applicative du même nom, bibliothèques Chromium, locales et `runtime.json` avec versions et empreintes. Le constructeur ne ferme aucune application pour remplacer un fichier chargé. L’assembleur Windows recopie uniquement cette version du runtime, sans les caches de compilation. La signature et la distribution restent à qualifier.
 
 ## Responsabilités
 
-- `host.rs` : initialisation et boucle CEF, création du BrowserView enfant, navigation, dimensions en DIPs, visibilité, fenêtres popup et fermeture.
+- `host.rs` : initialisation et boucle CEF, création et sélection de jusqu’à 32 pages, navigation, dimensions en DIPs, visibilité, fenêtres popup et fermeture. Une seule page est visible dans le rectangle; les popups deviennent des pages du même panneau. Fermer la dernière page la remplace par `about:blank`. Les commandes d’import sont acceptées uniquement sur `chrome://bookmarks/`, sérialisées dans le gestionnaire et utilisent l’API native de favoris Chromium.
+- `native_chrome.rs` : commandes Chrome natives et première activation de sa barre de favoris. Le choix d’affichage ultérieur reste celui de Chromium et de l’utilisateur.
+- `native_viewport.rs` : conteneur enfant CEF, contrôle PID/parent/DPI, découpe physique des onglets horizontaux Chrome et placement sur le thread UI CEF. Seule une fenêtre créée par ce composant est rattachée à son propre conteneur.
+- `native_metrics.rs` : lecture Windows UI Automation en arrière-plan des dimensions réelles de `ToolbarView` et de la présence de `BookmarkBarView`; mesures du renderer pour popups et plein écran. Aucun décalage de toolbar n’est codé en dur.
 - `placement.rs` : validation du HWND enfant et conversion DIP/pixels; position et taille appliquées ensemble sur le thread UI CEF. Le shell ne repositionne plus cette fenêtre en parallèle.
 - `ipc.rs` : liaison loopback privée authentifiée par jeton aléatoire; commandes conservées jusqu’à l’initialisation CEF.
-- `protocol.rs` : contrat JSON borné partagé avec le module natif `sites/flow_browser/embed.rs`.
+- `protocol.rs` : contrat JSON borné partagé avec `sites/flow_browser/embed.rs`; commandes et événements identifient la page, et les métadonnées transmettent titre, adresse et sélection. La restauration envoie les adresses dans des commandes séparées afin de respecter la limite de message; les événements trop grands sont ignorés sans fermer la connexion.
 - `lib.rs` : export `RunWinMain` appelé par le bootstrap officiel, qui fournit le sandbox.
 
-Le composant a un profil persistant propre. Le mode de connexion manuelle ne publie pas CDP. « Activer les médias » ferme normalement puis rouvre le même profil avec CDP loopback pour la sélection et l’import natifs. Les popups conservent leur relation JavaScript avec la page d’origine et restent dans le panneau.
+Le composant a un profil persistant propre. Le mode de connexion manuelle ne publie pas CDP. « Activer les médias » ferme normalement puis rouvre le même profil avec CDP loopback pour la sélection et l’import natifs. Cette transition conserve les pages et la sélection en restaurant leurs adresses, mais le redémarrage CEF ne conserve pas l’historique arrière/avant ni l’état JavaScript des pages. Les popups conservent leur relation JavaScript avec la page d’origine et restent dans le panneau.
 
 Les champs éditables, le focus, l’IME et les commandes de presse-papiers passent par le BrowserView natif de CEF; aucun script ne simule la frappe ou ne remplace le presse-papiers. Le fonctionnement doit être confirmé dans la fenêtre. Aucun transfert de cookies depuis Chrome/Codex, aucun changement de User-Agent, aucun contournement du sandbox et aucun rattachement `SetParent` d’une fenêtre Chrome existante.
 
-Le Chrome runtime CEF expose un sous-ensemble de capacités d’extensions et la page `chrome://extensions` est routée dans la vue intégrée. Les extensions ne sont pas toutes compatibles avec CEF et leur installation, leurs API et l’ouverture effective de cette page restent à qualifier. Les extensions V8 CEF (`CefRegisterExtension`) constituent une API distincte; leur prise en charge est dépréciée dans M154.
+Le Chrome runtime CEF expose un sous-ensemble de capacités d’extensions et les pages `chrome://extensions/` et `chrome://bookmarks/` sont routées dans la vue intégrée. `chrome.bookmarks` et `chrome.bookmarkManagerPrivate` ont été vérifiés sur le gestionnaire M154 du runtime installé; un test isolé a créé, relu puis supprimé un favori via `chrome.bookmarks`. La migration Desktop a ensuite transféré et repris une liste synthétique sans doublons, puis le lecteur a reconnu une suppression et un arbre persistant vide au contrôle suivant. Le cache représente le dernier fichier Chromium enregistré; il ne prétend pas lire un changement qui n’a pas encore atteint `Default/Bookmarks`. Cela ne qualifie pas les extensions tierces ni leurs API générales. Les extensions V8 CEF (`CefRegisterExtension`) constituent une API distincte; leur prise en charge est dépréciée dans M154.
+
+Le dock n’ajoute pas de barre de favoris egui. Le gestionnaire Chromium natif reste accessible via `chrome://bookmarks/`, et le module Desktop synchronise son fichier persistant pour le diagnostic.
+
+La configuration M154 borne la barrière native de démarrage `ImprovedStartupBestEffortDelay` à cinq secondes avec ses paramètres publics. CEF possède sa boucle et ses pages, donc les attentes de session/onglets Chrome ne s’appliquent pas ici. Cela laisse l’écrivain Chromium `BEST_EFFORT` enregistrer les favoris pendant l’exécution; Track Content ne remplace pas cet écrivain. L’essai live observe les mutations sur disque après environ 2,5 secondes, puis la synchronisation périodique. Voir [les résultats et sources exacts](../../../design/native-desktop-mockups/cef-native-bookmark-bar-2026-10-13/validation/README.md).
+
+Le chemin `SetAsChild`, comme le chemin CEF Views avec toolbar explicite, crée un navigateur de type popup qui ne possède pas `BookmarkBarView` dans Chromium 154. Le composant crée donc une interface Chrome de type normal sans parent initial, puis la place dans son propre conteneur enfant. Le type de navigateur normal, les callbacks CEF et le profil restent conservés. La barre d’adresse, l’étoile, les favoris, les dossiers, les menus et leur débordement sont ceux de Chromium. Le conteneur masque physiquement les onglets horizontaux; le rail de pages du dock reste l’accès aux pages. La correction du 13 octobre supprime la bande grise que la découpe par région de fenêtre laissait visible.
 
 ## Qualification
 

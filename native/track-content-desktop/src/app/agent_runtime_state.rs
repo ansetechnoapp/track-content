@@ -1,4 +1,5 @@
 //! Running-window state and command dispatch, separate from presentation.
+use super::app_state::EditingStudioView;
 use super::{RightPanelTab, Screen, TrackContentApp, WorkspaceTab, egui};
 use crate::agent_runtime::{
     Session,
@@ -13,6 +14,7 @@ pub(super) fn screen_key(screen: Screen) -> &'static str {
         Screen::Home => "home",
         Screen::Settings => "settings",
         Screen::Tools => "tools",
+        Screen::Browser => "browser",
         Screen::EditingStudio => "editing-studio",
         Screen::HyperframesStudio => "hyperframes-studio",
         Screen::Sites => "sites",
@@ -44,6 +46,7 @@ fn destination(key: &str) -> Result<WorkspaceTab, String> {
         "home" => Screen::Home,
         "settings" => Screen::Settings,
         "tools" => Screen::Tools,
+        "browser" => Screen::Browser,
         "editing-studio" => Screen::EditingStudio,
         "hyperframes-studio" => Screen::HyperframesStudio,
         "sites" => Screen::Sites,
@@ -86,13 +89,14 @@ impl TrackContentApp {
             "reference_id":if self.shell.screen==Screen::Reference {Some(&self.shell.selected_reference_id)}else{None},
             "project_id":if self.shell.project_id.is_empty(){None}else{Some(&self.shell.project_id)},
             "draft_id":if self.shell.draft_id.is_empty(){None}else{Some(&self.shell.draft_id)},"project_title":self.shell.project_title,
-            "panel":{"visible":self.shell.layout_preferences.panel_visible,"tab":format!("{:?}",self.workspaces.panel.active_tab).to_lowercase(),"dock":format!("{:?}",self.shell.layout_preferences.panel_dock).to_lowercase()},
+            "panel":{"visible":self.shell.layout_preferences.panel_visible && self.shell.screen != Screen::Browser,"tab":format!("{:?}",self.workspaces.panel.active_tab).to_lowercase(),"dock":format!("{:?}",self.shell.layout_preferences.panel_dock).to_lowercase()},
             "tabs":self.shell.open_tabs.iter().map(|tab|json!({"screen":screen_key(tab.screen),"module_id":tab.selected_tool_id,"reference_id":tab.selected_reference_id})).collect::<Vec<_>>(),
             "pending_destination":self.workspaces.pending_screen_after_tools.map(screen_key),
             "worker_active":self.shell.worker_active,"media_import_busy":self.workspaces.sites_workspace.media_import_busy(),
             "error":self.shell.error,"notice":self.shell.notice,"business_catalog":"agent capabilities","browser_discovery":"browser cdp"
             ,"viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
             "conversation_controls":if self.shell.layout_preferences.panel_visible&&self.workspaces.panel.active_tab==RightPanelTab::Agents {Some(json!({"request":self.workspaces.panel.agents.request_rect,"send":self.workspaces.panel.agents.send_rect,"can_send":!self.workspaces.panel.agents.draft.trim().is_empty()}))}else{None}
+            ,"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current)}
         })
     }
 
@@ -236,14 +240,26 @@ impl TrackContentApp {
                 }
             }
             Command::SelectProject { project_id } => {
-                self.refresh_projects();
-                let project=self.project_catalog.projects.iter().find(|p|&p.project_id==project_id).cloned().ok_or("Projet actif absent des données métier natives; lire projects show avant activation.")?;
+                let Some(project) = self
+                    .project_catalog
+                    .registry_projects
+                    .iter()
+                    .find(|project| &project.project_id == project_id && !project.archived)
+                    .cloned()
+                else {
+                    self.refresh_projects();
+                    return Err("Projet actif absent du dernier registre chargé; relecture asynchrone demandée, réessaie après actualisation de la liste.".into());
+                };
                 if self.workspaces.sites_workspace.media_import_busy() {
                     return Err(
                         "Import média en cours; attendre avant de changer de projet.".into(),
                     );
                 }
-                self.activate_project(&project);
+                self.activate_project_identity(
+                    &project.project_id,
+                    &project.title,
+                    project.draft_id.as_deref().unwrap_or_default(),
+                );
                 if &self.shell.project_id != project_id || self.shell.error.is_some() {
                     return Err(self
                         .shell
@@ -252,6 +268,56 @@ impl TrackContentApp {
                         .unwrap_or("Activation du projet refusée.".into()));
                 }
                 "applied"
+            }
+            Command::StudioReveal { project_id, view } => {
+                let Some(project) = self
+                    .project_catalog
+                    .registry_projects
+                    .iter()
+                    .find(|project| &project.project_id == project_id && !project.archived)
+                    .cloned()
+                else {
+                    self.refresh_projects();
+                    return Err("Projet actif absent du dernier registre chargé; relecture asynchrone demandée, réessaie après actualisation de la liste Studio.".into());
+                };
+                let studio_view = match view.as_str() {
+                    "design" | "frame" => EditingStudioView::FrameReview,
+                    "video" => EditingStudioView::VideoReview,
+                    "timeline" => EditingStudioView::Timeline,
+                    _ => return Err("Vue Studio inconnue.".into()),
+                };
+                if self.workspaces.sites_workspace.media_import_busy() {
+                    return Err(
+                        "Import média en cours; attendre avant de changer de projet.".into(),
+                    );
+                }
+                if let Err(error) = self.try_activate_project_identity(
+                    &project.project_id,
+                    &project.title,
+                    project.draft_id.as_deref().unwrap_or_default(),
+                ) {
+                    self.shell.error = Some(error.clone());
+                    return Err(error);
+                }
+                let design_board_open = view == "design";
+                self.workspaces.editing_studio_ui.view = studio_view;
+                self.workspaces.editing_studio_ui.design_board_open = design_board_open;
+                let show_design_preview = design_board_open
+                    || self.workspaces.editing_studio_ui.view == EditingStudioView::FrameReview;
+                self.workspaces
+                    .editing_studio
+                    .set_design_board_mode(design_board_open);
+                self.workspaces
+                    .editing_studio
+                    .set_design_center_mode(show_design_preview);
+                self.workspaces.editing_studio.refresh(true);
+                self.workspaces.editing_studio.refresh_design(true);
+                self.open_or_focus_tab(WorkspaceTab::for_screen(Screen::EditingStudio));
+                if self.workspaces.pending_screen_after_tools.is_some() {
+                    "deferred"
+                } else {
+                    "applied"
+                }
             }
             Command::Panel { tab } => {
                 let tab = panel(tab)?;
@@ -283,7 +349,7 @@ impl TrackContentApp {
                 if let Some(error) = &self.shell.error {
                     return Err(error.clone());
                 }
-                "applied"
+                "deferred"
             }
             Command::Message {
                 text,

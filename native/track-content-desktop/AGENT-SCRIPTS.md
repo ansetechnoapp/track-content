@@ -50,6 +50,23 @@ Si `project_id` est omis, le run est rangé sous `desktop-global`. Les opératio
 
 Cette commande ne rend pas les autres modules `/tools` exécutables à elle seule. Chaque adaptateur reste bloqué tant que ses précontrôles, ses réglages et ses résultats ne sont pas portés et vérifiés dans le catalogue natif.
 
+## Frames de conception et retours du Studio de montage
+
+Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Le [schéma de manifeste et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node native/track-content-desktop/agent-control.mjs studio <project-id> design|frame|video|timeline` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `desktop status` expose aussi `state.studio`.
+
+```powershell
+track-content-desktop.exe editing-studio design board <project-id>
+track-content-desktop.exe editing-studio design plan <request.json>
+track-content-desktop.exe editing-studio design present <request.json>
+track-content-desktop.exe editing-studio design comments <project-id> <revision-id> 0 100
+track-content-desktop.exe editing-studio design events <project-id> <after-event-id> 30000
+track-content-desktop.exe editing-studio design corrections next <project-id> --claim <agent-id>
+track-content-desktop.exe editing-studio design corrections acknowledge <project-id> <claim-id> <agent-id>
+track-content-desktop.exe editing-studio design require-approved <project-id>
+```
+
+Les demandes JSON de plan et de présentation sont limitées à 256 Kio, versionnées et liées au `projectId` actif. L’agent fournit des PNG, JPEG ou WebP locaux, leurs descriptions (`intent`, `visual_rationale`, `motion_plan`) et leur SHA-256; Desktop conserve les versions dans `project/<id>/production/design-frames/`. Les commentaires ciblent une révision d’image, pas un numéro de frame vidéo. Les événements durables reprennent depuis leur curseur SQLite, et l’agent réserve les corrections avec un bail renouvelable avant de les accuser réception. Il remet ensuite une nouvelle révision; seul l’utilisateur accepte ou redemande une correction. `require-approved` revalide la révision exacte et toutes les empreintes des images avant une animation.
+
 ## Synchronisation du registre projet
 
 ```powershell

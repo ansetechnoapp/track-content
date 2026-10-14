@@ -47,10 +47,10 @@ fn is_known_surface(surface: &str) -> bool {
             | "sites"
             | "sites-media-search"
             | "sites-browser-dock"
+            | "sites-browser-tabs-wide-dock"
+            | "sites-bookmarks-dock"
             | "sites-flow-dock"
             | "sites-flow"
-            | "sites-favorites-manager"
-            | "sites-favorites-error"
             | "project-media-gallery"
             | "settings"
             | "tools"
@@ -61,6 +61,12 @@ fn is_known_surface(surface: &str) -> bool {
             | "editing-studio-terminal"
             | "editing-studio-home-panel"
             | "editing-studio-project-picker"
+            | "editing-studio-design"
+            | "editing-studio-frame"
+            | "editing-studio-video"
+            | "editing-studio-timeline"
+            | "editing-studio-library"
+            | "editing-studio-empty"
             | "tools-panel-bottom"
             | "tools-panel-right"
             | "hyperframes-studio"
@@ -277,10 +283,11 @@ mod tests {
         assert!(is_known_surface("work-panel-tabs-compact-right"));
         assert!(is_known_surface("tools"));
         assert!(is_known_surface("sites-flow"));
-        assert!(is_known_surface("sites-favorites-manager"));
-        assert!(is_known_surface("sites-favorites-error"));
+        assert!(is_known_surface("sites-browser-tabs-wide-dock"));
+        assert!(is_known_surface("sites-bookmarks-dock"));
         assert!(is_known_surface("tools-recovery"));
         assert!(is_known_surface("tools-terminal"));
+        assert!(is_known_surface("editing-studio-design"));
         assert!(is_known_surface("tools-panel-bottom"));
         assert!(is_known_surface("tools-panel-right"));
         assert!(!is_known_surface("shell"));
