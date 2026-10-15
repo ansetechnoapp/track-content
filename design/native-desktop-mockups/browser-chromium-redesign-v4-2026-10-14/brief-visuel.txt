@@ -1,0 +1,9 @@
+Brief — version compacte V4
+
+Prolonger la direction visuelle de Browser V3 déjà acceptée. Modifier seulement les deux lignes d’onglet encadrées par l’utilisateur.
+
+À 1280 × 820, conserver le rail clair et le sélecteur Personnel. Remplacer les grandes cartes par des lignes verticales compactes de 38 px, séparées de 2 px, avec une icône de globe de 21 px, le titre Google sur une seule ligne en 12 px et un badge de session P de 10 px. Ne pas répéter Personnel ou l’adresse dans chaque ligne; l’URL reste accessible dans l’info-bulle.
+
+L’onglet actif garde un fond aubergine, un repère corail fin, une ombre légère et les actions menu/fermer. L’onglet inactif reste une ligne sobre, sans carte de fond persistante. Garder l’identité, le haut Flow, l’intégralité du viewport Chromium réel et l’avertissement pleine largeur exactement comme dans la V3.
+
+Contraintes : aucune nouvelle fonctionnalité, aucun changement Rust. Rendre un visuel prêt à valider et attendre le retour sur la densité.

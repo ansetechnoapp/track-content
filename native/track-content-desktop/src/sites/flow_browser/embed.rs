@@ -1,6 +1,7 @@
 //! Owns the authenticated CEF component and its child viewport; no external browser.
 #[path = "../../../browser-runtime/src/protocol.rs"]
-pub(super) mod protocol;
+pub(crate) mod protocol;
+use super::super::browser_tabs::PageState;
 use super::windows;
 use eframe::egui;
 use protocol::{Bounds, Command, Config, Event, MAX_MESSAGE, MAX_PAGES, PageId};
@@ -124,7 +125,7 @@ pub(super) struct Component {
     sender: mpsc::SyncSender<Command>,
     events: mpsc::Receiver<Event>,
     bookmark_import_results: VecDeque<BookmarkImportResult>,
-    restore_plan: Option<(Vec<String>, usize)>,
+    restore_plan: Option<(Vec<PageState>, usize)>,
     restore_sent: bool,
     restore_pending: bool,
     last_bounds: Bounds,
@@ -136,6 +137,7 @@ pub(in crate::sites) struct PageInfo {
     pub id: PageId,
     pub title: String,
     pub url: String,
+    pub session_id: String,
 }
 
 #[derive(Clone, Debug)]
@@ -167,8 +169,10 @@ impl Component {
         bounds: Bounds,
         profile: PathBuf,
         url: String,
+        initial_session_id: String,
+        session_ids: Vec<String>,
         controlled: bool,
-        restore_plan: Option<(Vec<String>, usize)>,
+        restore_plan: Option<(Vec<PageState>, usize)>,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         let executable = executable()?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
@@ -179,7 +183,7 @@ impl Component {
             uuid::Uuid::new_v4().simple()
         );
         let config = Config {
-            schema_version: 1,
+            schema_version: 2,
             parent_window,
             parent_process_id: std::process::id(),
             bounds,
@@ -188,6 +192,8 @@ impl Component {
             port: listener.local_addr().map_err(|e| e.to_string())?.port(),
             token: token.clone(),
             controlled,
+            session_id: initial_session_id,
+            session_ids,
         };
         let config_path = profile.join(format!("component-{}.json", uuid::Uuid::new_v4()));
         let mut file = OpenOptions::new()
@@ -343,11 +349,29 @@ impl Component {
         self.restore_pending
     }
 
-    pub fn new_page(&mut self) -> Result<(), String> {
+    pub fn new_page(&mut self, session_id: &str) -> Result<(), String> {
         if self.pages.len() >= MAX_PAGES {
             return Err("Le navigateur est limité à 32 pages ouvertes.".into());
         }
-        self.send(Command::NewPage)
+        self.send(Command::NewPage {
+            session_id: session_id.to_owned(),
+        })
+    }
+
+    pub fn open_url_in_session(&mut self, url: &str, session_id: &str) -> Result<(), String> {
+        if self.pages.len() >= MAX_PAGES {
+            return Err("Le navigateur est limité à 32 pages ouvertes.".into());
+        }
+        self.send(Command::OpenUrlInSession {
+            url: url.to_owned(),
+            session_id: session_id.to_owned(),
+        })
+    }
+
+    pub fn register_session(&self, session_id: &str) -> Result<(), String> {
+        self.send(Command::RegisterSession {
+            session_id: session_id.to_owned(),
+        })
     }
 
     pub fn activate_page(&mut self, page_id: PageId) -> Result<(), String> {
@@ -365,7 +389,9 @@ impl Component {
     pub fn poll(&mut self) -> Result<(), String> {
         for event in self.events.try_iter().take(128) {
             match event {
-                Event::Created { page_id, window } => {
+                Event::Created {
+                    page_id, window, ..
+                } => {
                     let window = window as usize;
                     if !embedded(window as HWND, self.parent as HWND, self.pid) {
                         return Err("CEF n’a pas créé sa vue dans le panneau du logiciel.".into());
@@ -384,8 +410,12 @@ impl Component {
                                     active_index,
                                     page_count: pages.len(),
                                 })?;
-                                for url in pages.into_iter().skip(1) {
-                                    self.send(Command::RestorePage { url })?;
+                                for (restore_index, page) in pages.into_iter().enumerate().skip(1) {
+                                    self.send(Command::RestorePage {
+                                        url: page.url,
+                                        session_id: page.session_id,
+                                        restore_index,
+                                    })?;
                                 }
                             } else {
                                 self.restore_pending = false;
@@ -396,10 +426,14 @@ impl Component {
                         self.active_page_id = Some(page_id);
                     }
                 }
-                Event::Activated { page_id } => {
+                Event::Activated {
+                    page_id,
+                    session_id,
+                } => {
                     if !self.pages.iter().any(|page| page.id == page_id) {
                         self.pages.push(PageInfo {
                             id: page_id,
+                            session_id: session_id.clone(),
                             ..PageInfo::default()
                         });
                     }
@@ -411,7 +445,7 @@ impl Component {
                         .map(|page| page.url.clone())
                         .unwrap_or_default();
                 }
-                Event::PageClosed { page_id } => {
+                Event::PageClosed { page_id, .. } => {
                     self.pages.retain(|page| page.id != page_id);
                     if self.active_page_id == Some(page_id) {
                         self.active_page_id = self.pages.first().map(|page| page.id);
@@ -422,9 +456,37 @@ impl Component {
                             .unwrap_or_default();
                     }
                 }
-                Event::RestoreComplete => self.restore_pending = false,
+                Event::RestoreComplete {
+                    page_order,
+                    active_page_id,
+                } => {
+                    let mut pages = self
+                        .pages
+                        .drain(..)
+                        .map(|page| (page.id, page))
+                        .collect::<std::collections::HashMap<_, _>>();
+                    let mut ordered = Vec::with_capacity(page_order.len() + pages.len());
+                    let mut seen = std::collections::HashSet::new();
+                    for (page_id, session_id) in page_order {
+                        if !seen.insert(page_id) {
+                            continue;
+                        }
+                        let mut page = pages.remove(&page_id).unwrap_or_else(|| PageInfo {
+                            id: page_id,
+                            session_id: session_id.clone(),
+                            ..PageInfo::default()
+                        });
+                        page.session_id = session_id;
+                        ordered.push(page);
+                    }
+                    ordered.extend(pages.into_values());
+                    self.pages = ordered;
+                    self.active_page_id = active_page_id;
+                    self.restore_pending = false;
+                }
                 Event::Page {
                     page_id,
+                    session_id,
                     title,
                     url,
                 } => {
@@ -435,9 +497,11 @@ impl Component {
                             page.title = "Nouvel onglet".to_owned();
                         }
                         page.url = url;
+                        page.session_id = session_id;
                     } else {
                         self.pages.push(PageInfo {
                             id: page_id,
+                            session_id,
                             title: if title.is_empty() && url == "about:blank" {
                                 "Nouvel onglet".to_owned()
                             } else {
@@ -582,7 +646,7 @@ fn communicate(
                     }
                     hello.push(byte[0]);
                 }
-                if matches!(serde_json::from_slice::<Event>(&hello),Ok(Event::Hello { schema_version:1,token:ref proof,process_id }) if proof == &token && process_id == pid)
+                if matches!(serde_json::from_slice::<Event>(&hello),Ok(Event::Hello { schema_version:2,token:ref proof,process_id }) if proof == &token && process_id == pid)
                 {
                     ipc_connected.store(true, Ordering::Release);
                     if close_requested {
@@ -735,7 +799,7 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(2)))
             .expect("set socket read timeout");
         let hello = serde_json::to_vec(&Event::Hello {
-            schema_version: 1,
+            schema_version: 2,
             token: "test-auth-token".to_owned(),
             process_id: 42,
         })

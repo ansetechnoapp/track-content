@@ -1,5 +1,13 @@
 # Maquettes de Track Content Desktop
 
+## Style du panneau Sessions du Navigateur — 14 octobre 2026
+
+La [maquette, la spécification des contrôles et la comparaison code–capture](browser-session-panel-style-2026-10-14/README.md) resserrent le menu de session, rendent **Renommer** lisible et font remonter **ONGLETS** dans le rail. Le style est implémenté et compilé (SHA-256 `3f3660c0eff079431fc3fd980df94c3ecf2d1e87c10320ae70e1e3c751b2f613`); l’état ouvert reste à confirmer dans une capture native post-build.
+
+## Sessions du navigateur — conserver la page visible — 14 octobre 2026
+
+La [maquette et la spécification](browser-session-menu-visible-2026-10-14/README.md) gardent Chromium visible lorsque le menu de session tient dans le rail large. Le mode compact masque encore temporairement l’enfant CEF quand son menu le recouvre.
+
 ## Outils web — panneau partagé masqué — 14 octobre 2026
 
 La [capture comparée, la maquette pré-code et les critères d’implémentation](tools-web-panel-hidden-2026-10-14/README.md) retirent le dock partagé, ses icônes d’ancrage **À droite / En bas** et le bouton **Terminal** de `Screen::Tools`. **Contexte actif** reste visible; la préférence globale du dock est conservée pour les autres écrans.
@@ -7,6 +15,10 @@ La [capture comparée, la maquette pré-code et les critères d’implémentatio
 ## Navigateur — afficher directement la page active — 14 octobre 2026
 
 La [maquette, le diagnostic de restauration CEF et la spécification](browser-direct-page-2026-10-14/README.md) gardent le rail vertical, rendent le viewport à la page active et retirent le champ egui de secours, **Aller** et le statut informatif des favoris. L’identité du build de la capture utilisateur est inconnue; la vérification post-correctif est documentée séparément.
+
+## Navigateur — marge du rail et relance conditionnelle — 14 octobre 2026
+
+La [maquette, les seuils responsive et les états de favoris](browser-left-rail-spacing-2026-10-14/README.md) ajoutent des insets adaptatifs au Navigateur plein écran et réservent **Réessayer** aux erreurs de synchronisation réellement récupérables.
 
 ## Navigateur — supprimer la bande supérieure — 14 octobre 2026
 
@@ -307,3 +319,39 @@ La [spécification, les maquettes et la capture post-build](work-panel-browser-d
 ## Page d’accueil du Navigateur — 14 octobre 2026
 
 La [demande et la cible approuvée](browser-homepage-startup-2026-10-14/README.md) remplacent l’écran sans page par une ouverture automatique du Navigateur sur sa page d’accueil. Le panneau Flow et les onglets verticaux restent en place.
+
+## Sessions navigateur isolées — proposition pré-code — 14 octobre 2026
+
+La [maquette, le profil historique par défaut et le plan de validation](browser-multi-account-sessions-2026-10-14/README.md) ajoutent des contextes CEF nommés persistants, des pages identifiées par session et une action pour rouvrir la même URL dans un autre compte. Les labels montrés sont synthétiques; la capture compacte reste à confirmer dans une fenêtre CEF.
+
+## Refonte visuelle du Navigateur Chromium — proposition à valider — 14 octobre 2026
+
+La [capture live, la proposition imagegen et la spécification de la refonte](browser-chromium-redesign-2026-10-14/README.md) conservent les contrôles natifs Chromium et l’état réel de Screen::Browser. Seul le chrome Track Content est redessiné; aucune modification Rust n’a été faite avant la validation.
+
+## Refonte visuelle du Navigateur Chromium — V2 — 14 octobre 2026
+
+Après comparaison, la V1 a été jugée insuffisamment distincte : elle conservait le même en-tête horizontal et le même rail sous l’en-tête. La [V2](browser-chromium-redesign-v2-2026-10-14/README.md) déplace l’identité dans un rail pleine hauteur, mais la revue a relevé son rail trop large, l’absence du sélecteur Personnel et un avertissement trop court. Elle est remplacée avant validation.
+
+## Refonte visuelle du Navigateur Chromium — V3 — 14 octobre 2026
+
+La [V3](browser-chromium-redesign-v3-2026-10-14/README.md) part de la capture live et du code actuel : rail lin de 220 px, session Personnel, deux pages Google, nouvelle hiérarchie aubergine/corail, bande Flow dédiée, CEF réel encadré et avertissement pleine largeur. L’utilisateur a accepté cette direction puis demandé des onglets plus compacts. La [V4](browser-chromium-redesign-v4-2026-10-14/README.md) affine leur densité; aucun changement Rust n’a été fait.
+
+## Onglets compacts du Navigateur Chromium — V4 — 14 octobre 2026
+
+Après acceptation de la direction V3, l’utilisateur a demandé des onglets moins volumineux. La [V4](browser-chromium-redesign-v4-2026-10-14/README.md) réduit leur hauteur de 62 à 38 px, supprime l’adresse et la session répétée dans la ligne, et garde le titre, le badge de session et les actions de l’onglet actif. Cette variante pré-code attend la validation de la densité.
+
+## Icônes seules dans le bandeau Flow — 15 octobre 2026
+
+La demande utilisateur remplace **Sélectionner les médias**, **Importer (N)** et **Favoris** par des boutons à icône seule dans le plein écran **Navigateur**. La [capture de référence, la maquette SVG et la spécification](browser-icon-only-media-actions-2026-10-15/README.md) conservent le contexte, l’ordre et les actions. Le compteur exact reste disponible dans l’infobulle d’import; le dock compact et le panneau Sites ne changent pas.
+
+## Raccords plein cadre de la surface Chromium — 15 octobre 2026
+
+La [capture annotée, la maquette déterministe et la spécification](browser-surface-seams-2026-10-15/README.md) documentent le viewport CEF plein cadre du Navigateur. Le premier build diagnostic (`a231f7bb21526598f2e7e81286777f5b5ad508205bf3c7c829f4a166fc8c822a`) avait supprimé les retraits latéraux et inférieur, mais la capture de suivi [montre encore une bande claire de 14 px sous le bandeau](browser-surface-seams-2026-10-15/followup-user-capture-top-gap.png). La hauteur minimale du conteneur egui vide en était la cause. Le correctif conditionne maintenant cette réserve aux statuts visibles; le build diagnostic compile (`53c06ceedb0119e6eed90f225221cd240a5f75b1350bd3d66c2e06f921b83e92`). La maquette [du raccord supérieur](browser-surface-seams-2026-10-15/proposed-top-seam-detail.png) illustre la bande supprimée. Le framebuffer post-build ne contient pas les pixels du navigateur enfant CEF.
+
+## Actions de l’onglet compact — 15 octobre 2026
+
+Le [retour utilisateur, la capture propre et annotée, la maquette avant/après, la capture egui post-build et la spécification](browser-tab-row-actions-2026-10-15/README.md) signalent les commandes `…` et `×` de la page sélectionnée. La proposition augmente leur contraste et leur cible à 25 px, en conservant la ligne compacte et les deux actions existantes.
+
+## Sélecteur de projet Flow — 15 octobre 2026
+
+La [capture annotée, la comparaison avant/après et la spécification](browser-project-picker-contrast-2026-10-15/README.md) ciblent le bouton « Choisir un projet » dans le bandeau sombre. Un fond lin, un libellé aubergine et un contour net rendent son action lisible.

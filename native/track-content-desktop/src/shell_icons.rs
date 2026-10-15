@@ -10,6 +10,7 @@ pub enum Icon {
     Tools,
     Sites,
     Browser,
+    SelectMedia,
     Settings,
     Context,
     RightPanel,
@@ -194,6 +195,28 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui:
             painter.circle_stroke(point(rect, 0.5, 0.61), rect.width() * 0.20, stroke);
             line(painter, rect, &[(0.30, 0.61), (0.70, 0.61)], stroke);
             line(painter, rect, &[(0.5, 0.42), (0.5, 0.80)], stroke);
+        }
+        Icon::SelectMedia => {
+            outline_rect(
+                painter,
+                egui::Rect::from_min_max(point(rect, 0.08, 0.13), point(rect, 0.70, 0.82)),
+                stroke,
+            );
+            painter.circle_filled(point(rect, 0.25, 0.32), rect.width() * 0.045, color);
+            line(
+                painter,
+                rect,
+                &[
+                    (0.14, 0.70),
+                    (0.32, 0.49),
+                    (0.44, 0.61),
+                    (0.54, 0.51),
+                    (0.68, 0.69),
+                ],
+                stroke,
+            );
+            line(painter, rect, &[(0.84, 0.61), (0.84, 0.91)], stroke);
+            line(painter, rect, &[(0.69, 0.76), (0.99, 0.76)], stroke);
         }
         Icon::Settings => {
             painter.circle_stroke(point(rect, 0.5, 0.5), rect.width() * 0.23, stroke);
@@ -545,6 +568,30 @@ pub fn text_icon_button(
         egui::FontId::proportional(13.0),
         color,
     );
+    response.on_hover_text(tooltip)
+}
+
+pub fn toolbar_icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    enabled: bool,
+    accessibility_label: &str,
+    tooltip: &str,
+    size: egui::Vec2,
+    fill: egui::Color32,
+    stroke: egui::Stroke,
+    color: egui::Color32,
+) -> egui::Response {
+    let button = egui::Button::new("")
+        .min_size(size)
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(egui::CornerRadius::same(7));
+    let response = ui.add_enabled(enabled, button);
+    paint(ui.painter(), response.rect.shrink(7.0), icon, color);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, accessibility_label)
+    });
     response.on_hover_text(tooltip)
 }
 

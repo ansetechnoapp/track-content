@@ -10,12 +10,26 @@ const component = path.dirname(fileURLToPath(import.meta.url));
 const desktop = path.dirname(component);
 const workspace = path.resolve(desktop, '../..');
 const runtime = path.join(desktop, 'runtime/cef');
-const output = path.join(runtime, '154.0.34');
+const defaultOutput = path.join(runtime, '154.0.34');
+let output = defaultOutput;
 // MSVC cannot emit a few long CEF wrapper object names in a deeply nested target.
 // This is only a generated Cargo cache inside the existing repository.
 const target = path.join(workspace, '.tmp/cef');
-const incremental = process.argv.includes('--incremental');
-if (process.argv.slice(2).some(arg => arg !== '--incremental')) throw new Error('Option : --incremental.');
+const args = process.argv.slice(2);
+const incremental = args.includes('--incremental');
+for (let index = 0; index < args.length; index += 1) {
+  if (args[index] === '--incremental') continue;
+  if (args[index] !== '--output-dir' || !args[index + 1] || args[index + 1].startsWith('--')) {
+    throw new Error('Options : --incremental, --output-dir <dossier sous target/agent-updates>.');
+  }
+  if (output !== defaultOutput) throw new Error('--output-dir ne peut être fourni qu’une fois.');
+  output = path.resolve(args[index + 1]);
+  index += 1;
+}
+const agentUpdates = path.resolve(desktop, 'target/agent-updates') + path.sep;
+if (output !== defaultOutput && !output.startsWith(agentUpdates)) {
+  throw new Error('--output-dir doit rester sous target/agent-updates/.');
+}
 if (process.platform !== 'win32') throw new Error('Ce composant cible Windows x64.');
 if (process.arch !== 'x64') throw new Error('Runtime CEF x64 requis.');
 const cmakeRoot = 'C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake';

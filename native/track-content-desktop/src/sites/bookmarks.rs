@@ -20,6 +20,7 @@ const MIGRATION_KEY: &str = "sites_browser_bookmarks_migration_v1";
 #[cfg(not(test))]
 const CACHE_KEY: &str = "sites_browser_bookmarks_cache_v1";
 const STATUS_KEY: &str = "sites_browser_bookmarks_sync_status_v1";
+const PROFILE_BOOKMARKS_PENDING: &str = "Favoris de la session d’origine : le fichier Chromium n’existe pas encore; ouvre le Navigateur pour initialiser ce profil.";
 const MAX_FAVORITES: usize = 100;
 const MAX_BOOKMARKS_FILE_BYTES: u64 = 16 * 1024 * 1024;
 #[cfg(not(test))]
@@ -65,6 +66,13 @@ pub struct SyncSnapshot {
     pub last_success_ms: Option<i64>,
     pub last_error: Option<String>,
     pub node_count: usize,
+    pub(super) retry_available: bool,
+}
+
+#[derive(Debug)]
+enum BookmarkReadError {
+    ProfileInitializationPending,
+    Recoverable(String),
 }
 
 impl SyncSnapshot {
@@ -105,6 +113,7 @@ impl Default for SyncController {
                     snapshot.last_error = Some(format!(
                         "Le lecteur des favoris du navigateur n’a pas démarré : {error}"
                     ));
+                    snapshot.retry_available = false;
                 }
             }
         }
@@ -212,16 +221,17 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
             continue;
         }
 
-        if let Ok(mut state) = shared.write()
-            && state.tree.is_none()
-        {
-            state.state = "reading";
-            state.last_error = None;
+        if let Ok(mut state) = shared.write() {
+            state.retry_available = false;
+            if state.tree.is_none() {
+                state.state = "reading";
+                state.last_error = None;
+            }
         }
 
         let result = profile
             .as_ref()
-            .map_err(Clone::clone)
+            .map_err(|error| BookmarkReadError::Recoverable(error.clone()))
             .and_then(|path| read_bookmarks_file(&path.join("Default/Bookmarks")));
         match result {
             Ok(tree) => {
@@ -236,6 +246,7 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
                             } else {
                                 "unavailable"
                             };
+                            state.retry_available = true;
                             state.last_error = Some(error);
                         }
                         continue;
@@ -248,16 +259,25 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
                     state.tree = Some(tree);
                     state.last_success_ms = Some(now);
                     state.last_error = None;
+                    state.retry_available = false;
                 }
             }
             Err(error) => {
                 if let Ok(mut state) = shared.write() {
-                    state.state = if state.tree.is_some() {
+                    let has_valid_snapshot = state.tree.is_some();
+                    state.state = if has_valid_snapshot {
                         "stale"
                     } else {
                         "unavailable"
                     };
-                    state.last_error = Some(error);
+                    let (message, retry_available) = match error {
+                        BookmarkReadError::ProfileInitializationPending => {
+                            (PROFILE_BOOKMARKS_PENDING.to_owned(), false)
+                        }
+                        BookmarkReadError::Recoverable(message) => (message, true),
+                    };
+                    state.retry_available = retry_available;
+                    state.last_error = Some(message);
                 }
             }
         }
@@ -311,24 +331,28 @@ fn restore_cache() -> Result<Option<PersistedCache>, String> {
     Ok(Some(cache))
 }
 
-fn read_bookmarks_file(path: &Path) -> Result<Value, String> {
+fn read_bookmarks_file(path: &Path) -> Result<Value, BookmarkReadError> {
     let metadata = fs::metadata(path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => {
-            "Le fichier des favoris CEF n’existe pas encore; ouvre le navigateur pour initialiser son profil.".to_owned()
-        }
-        _ => format!("Fichier des favoris CEF inaccessible : {error}"),
+        std::io::ErrorKind::NotFound => BookmarkReadError::ProfileInitializationPending,
+        _ => BookmarkReadError::Recoverable(format!(
+            "Fichier des favoris CEF inaccessible : {error}"
+        )),
     })?;
     if metadata.len() > MAX_BOOKMARKS_FILE_BYTES {
-        return Err(
+        return Err(BookmarkReadError::Recoverable(
             "Le fichier des favoris CEF dépasse 16 Mio; le dernier état valide est conservé."
                 .into(),
-        );
+        ));
     }
-    let bytes =
-        fs::read(path).map_err(|error| format!("Lecture des favoris CEF impossible : {error}"))?;
-    let document: Value = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("Le fichier des favoris CEF est illisible : {error}"))?;
-    validate_bookmarks_tree(&document)?;
+    let bytes = fs::read(path).map_err(|error| {
+        BookmarkReadError::Recoverable(format!("Lecture des favoris CEF impossible : {error}"))
+    })?;
+    let document: Value = serde_json::from_slice(&bytes).map_err(|error| {
+        BookmarkReadError::Recoverable(format!(
+            "Le fichier des favoris CEF est illisible : {error}"
+        ))
+    })?;
+    validate_bookmarks_tree(&document).map_err(BookmarkReadError::Recoverable)?;
     Ok(document)
 }
 

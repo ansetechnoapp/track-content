@@ -18,6 +18,9 @@ mod agent_control;
 #[path = "sites/bookmarks.rs"]
 mod bookmarks;
 #[cfg(windows)]
+#[path = "sites/browser_sessions.rs"]
+mod browser_sessions;
+#[cfg(windows)]
 #[path = "sites/browser_tab_rail.rs"]
 mod browser_tab_rail;
 #[cfg(windows)]
@@ -40,6 +43,14 @@ const BROWSER_TABS_COMPACT_RAIL_WIDTH: f32 = 44.0;
 const BROWSER_TABS_WIDE_LIST_WIDTH: f32 = 176.0;
 const BROWSER_TABS_MAX_LIST_WIDTH: f32 = 220.0;
 const BROWSER_TABS_MIN_VIEWPORT_WIDTH: f32 = 250.0;
+const NAVIGATOR_STONE: egui::Color32 = egui::Color32::from_rgb(239, 235, 228);
+const NAVIGATOR_RAIL: egui::Color32 = egui::Color32::from_rgb(246, 242, 236);
+const NAVIGATOR_PLUM: egui::Color32 = egui::Color32::from_rgb(48, 34, 53);
+const NAVIGATOR_PLUM_EDGE: egui::Color32 = egui::Color32::from_rgb(102, 84, 109);
+const NAVIGATOR_PLUM_PILL: egui::Color32 = egui::Color32::from_rgb(69, 53, 75);
+const NAVIGATOR_CORAL: egui::Color32 = egui::Color32::from_rgb(239, 127, 112);
+const NAVIGATOR_TEXT: egui::Color32 = egui::Color32::from_rgb(49, 39, 53);
+const NAVIGATOR_MUTED: egui::Color32 = egui::Color32::from_rgb(112, 101, 114);
 #[cfg(windows)]
 const BROWSER_FLOW_CONTEXT_INLINE_WIDTH: f32 = 1200.0;
 const BROWSER_HEADER_ACTIONS_WITH_FLOW_WIDTH: f32 = 490.0;
@@ -67,6 +78,60 @@ fn flow_media_controls_inline(flow_mode: bool, available_width: f32) -> bool {
 
 fn navigation_controls_enabled(navigation_locked: bool) -> bool {
     !navigation_locked
+}
+
+fn configure_navigator_visuals(ui: &mut egui::Ui) {
+    let visuals = ui.visuals_mut();
+    visuals.dark_mode = false;
+    visuals.window_fill = NAVIGATOR_STONE;
+    visuals.panel_fill = NAVIGATOR_RAIL;
+    visuals.faint_bg_color = egui::Color32::from_rgb(235, 230, 223);
+    visuals.extreme_bg_color = egui::Color32::WHITE;
+    visuals.override_text_color = Some(NAVIGATOR_TEXT);
+    visuals.hyperlink_color = NAVIGATOR_CORAL;
+    visuals.selection.bg_fill = NAVIGATOR_PLUM;
+    visuals.selection.stroke = egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE);
+    visuals.widgets.noninteractive.bg_fill = NAVIGATOR_RAIL;
+    visuals.widgets.noninteractive.bg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(218, 211, 203));
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, NAVIGATOR_MUTED);
+    visuals.widgets.inactive.bg_fill = egui::Color32::WHITE;
+    visuals.widgets.inactive.bg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(218, 211, 203));
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, NAVIGATOR_TEXT);
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(236, 232, 226);
+    visuals.widgets.hovered.bg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(204, 194, 205));
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, NAVIGATOR_TEXT);
+    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(229, 224, 217);
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, NAVIGATOR_TEXT);
+}
+
+#[cfg(windows)]
+fn configure_navigator_toolbar_visuals(ui: &mut egui::Ui) {
+    let visuals = ui.visuals_mut();
+    visuals.override_text_color = Some(egui::Color32::from_rgb(244, 237, 247));
+    visuals.hyperlink_color = egui::Color32::from_rgb(249, 243, 250);
+    visuals.widgets.noninteractive.bg_fill = NAVIGATOR_PLUM;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE);
+    visuals.widgets.noninteractive.fg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(244, 237, 247));
+    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(55, 42, 60);
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE);
+    visuals.widgets.inactive.fg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(231, 222, 235));
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(75, 59, 81);
+    visuals.widgets.hovered.bg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(131, 111, 139));
+    visuals.widgets.hovered.fg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 250, 255));
+    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(83, 66, 90);
+    visuals.widgets.active.bg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(150, 126, 158));
+    visuals.widgets.active.fg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 250, 255));
+    visuals.disabled_alpha = 1.0;
 }
 
 #[cfg(any(not(windows), test))]
@@ -2253,11 +2318,7 @@ impl Workspace {
         egui::TopBottomPanel::bottom("navigator-error-feedback")
             .frame(
                 egui::Frame::new()
-                    .fill(if ctx.style().visuals.dark_mode {
-                        egui::Color32::from_rgb(55, 35, 24)
-                    } else {
-                        egui::Color32::from_rgb(255, 247, 237)
-                    })
+                    .fill(egui::Color32::from_rgb(255, 244, 230))
                     .inner_margin(egui::Margin::symmetric(12, 5)),
             )
             .show(ctx, |ui| {
@@ -2265,14 +2326,30 @@ impl Workspace {
                     #[cfg(windows)]
                     if show_retry_browser {
                         retry_browser = ui
-                            .button("Réessayer")
+                            .add(
+                                egui::Button::new("Réessayer")
+                                    .fill(egui::Color32::WHITE)
+                                    .stroke(egui::Stroke::new(
+                                        1.0,
+                                        egui::Color32::from_rgb(229, 212, 190),
+                                    ))
+                                    .corner_radius(egui::CornerRadius::same(6)),
+                            )
                             .on_hover_text("Relancer le navigateur intégré avec la page demandée.")
                             .clicked();
                         ui.add_space(6.0);
                     }
                     if !visible.is_empty() {
                         dismiss = ui
-                            .button("Fermer")
+                            .add(
+                                egui::Button::new("Fermer")
+                                    .fill(egui::Color32::WHITE)
+                                    .stroke(egui::Stroke::new(
+                                        1.0,
+                                        egui::Color32::from_rgb(229, 212, 190),
+                                    ))
+                                    .corner_radius(egui::CornerRadius::same(6)),
+                            )
                             .on_hover_text(
                                 "Masquer ces messages jusqu’à la disparition du problème.",
                             )
@@ -2281,11 +2358,38 @@ impl Workspace {
                     egui::ScrollArea::vertical()
                         .max_height(80.0)
                         .show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                for message in &visible {
-                                    ui.colored_label(crate::ui_theme::warning(ui), message);
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.horizontal(|row| {
+                                        let (badge, _) = row.allocate_exact_size(
+                                            egui::vec2(20.0, 20.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        row.painter().circle_filled(
+                                            badge.center(),
+                                            10.0,
+                                            egui::Color32::from_rgb(245, 226, 198),
+                                        );
+                                        row.painter().text(
+                                            badge.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            "!",
+                                            egui::FontId::proportional(12.0),
+                                            egui::Color32::from_rgb(165, 106, 42),
+                                        );
+                                        row.add_space(8.0);
+                                        row.vertical(|messages_ui| {
+                                            for message in &visible {
+                                                messages_ui.colored_label(
+                                                    egui::Color32::from_rgb(144, 83, 29),
+                                                    message,
+                                                );
+                                            }
+                                        });
+                                    });
+                                },
+                            );
                         });
                 });
             });
@@ -2616,7 +2720,7 @@ impl Workspace {
         let on_bookmarks_page = matches!(
             self.flow_browser.current_page(),
             Some("chrome://bookmarks/" | "chrome://bookmarks")
-        );
+        ) && self.flow_browser.active_session_id() == Some("default");
         if !on_bookmarks_page {
             return;
         }
@@ -2679,7 +2783,11 @@ impl Workspace {
         }
     }
 
-    fn browser_bookmark_status_ui(&mut self, ui: &mut egui::Ui, move_errors_to_footer: bool) {
+    fn browser_bookmark_status_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        move_errors_to_footer: bool,
+    ) -> bool {
         let snapshot = self.bookmarks_sync.snapshot();
         let label = match snapshot.state {
             "synchronized" => "État persistant des favoris CEF lu",
@@ -2688,21 +2796,24 @@ impl Workspace {
             _ => "Favoris CEF · profil en attente ou indisponible",
         };
         let needs_attention = matches!(snapshot.state, "stale" | "unavailable");
-        if needs_attention {
+        let mut has_visible_status = false;
+        if needs_attention && (!move_errors_to_footer || snapshot.retry_available) {
             ui.horizontal_wrapped(|ui| {
                 if !needs_attention || !move_errors_to_footer {
                     ui.small(label);
                 }
-                if needs_attention && ui.small_button("Réessayer").clicked() {
+                if snapshot.retry_available && ui.small_button("Réessayer").clicked() {
                     self.bookmarks_sync.retry();
                 }
             });
+            has_visible_status = true;
         }
         if !move_errors_to_footer
             && let Some(error) = snapshot.last_error.as_deref()
             && needs_attention
         {
             ui.small(error);
+            has_visible_status = true;
         }
         #[cfg(windows)]
         {
@@ -2714,6 +2825,7 @@ impl Workspace {
                         migration["transferred"].as_u64().unwrap_or(0),
                         migration["total"].as_u64().unwrap_or(0)
                     ));
+                    has_visible_status = true;
                     if !move_errors_to_footer && let Some(error) = migration["error"].as_str() {
                         ui.colored_label(crate::ui_theme::warning(ui), error);
                     }
@@ -2734,10 +2846,12 @@ impl Workspace {
                             Err(error) => self.last_error = Some(error),
                         }
                     }
+                    has_visible_status = true;
                 }
                 _ => {}
             }
         }
+        has_visible_status
     }
 
     fn report_database_error(&mut self, category: &str, error: impl std::fmt::Display) {
@@ -3286,7 +3400,248 @@ impl Workspace {
         host: &mut EmbeddedWebViewHost,
         reserve_resize_grip: Option<crate::layout::DockPosition>,
     ) -> (Option<egui::Rect>, bool) {
-        self.compact_browser_ui_impl(ui, host, reserve_resize_grip, true, true)
+        #[cfg(windows)]
+        {
+            let _ = reserve_resize_grip;
+            self.navigator_browser_screen_ui(ui, host)
+        }
+        #[cfg(not(windows))]
+        {
+            self.compact_browser_ui_impl(ui, host, reserve_resize_grip, true, true)
+        }
+    }
+
+    #[cfg(windows)]
+    fn navigator_browser_screen_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &mut EmbeddedWebViewHost,
+    ) -> (Option<egui::Rect>, bool) {
+        self.ensure_browser_home_on_entry();
+        configure_navigator_visuals(ui);
+
+        let navigation_enabled = self.navigation_controls_enabled();
+        let native_navigation = self.flow_mode && self.flow_browser.native_navigation_ready();
+        let flow_context_enabled = !native_navigation || navigation_enabled;
+        if native_navigation && self.address_focus_requested && !self.pending_address_new_page {
+            if let Err(error) = self.flow_browser.focus_native_address() {
+                self.last_error = Some(error);
+            }
+            self.address_focus_requested = false;
+            self.address_edited = false;
+        }
+        let bounds = ui.max_rect();
+        let _screen_response = ui.allocate_response(bounds.size(), egui::Sense::hover());
+
+        let pages = self.flow_browser.pages().to_vec();
+        let active_page_id = self.flow_browser.active_page_id();
+        self.sync_address_from_active_page(&pages, active_page_id);
+        let tabs_locked = self.flow_browser.tab_actions_locked();
+        let sessions = self.flow_browser.sessions().to_vec();
+        let active_session_id = self.flow_browser.active_session_id().map(str::to_owned);
+        let catalog_needs_retry = self.flow_browser.browser_sessions_need_retry();
+        let catalog_busy = self.flow_browser.browser_sessions_busy();
+        let (main_rect, actions) = self.browser_tab_rail.show_navigator(
+            ui,
+            bounds,
+            &pages,
+            active_page_id,
+            &sessions,
+            active_session_id.as_deref(),
+            catalog_needs_retry,
+            catalog_busy,
+            tabs_locked,
+        );
+        self.apply_browser_tab_actions(actions, &pages, active_page_id, ui.ctx());
+        if let Some(result) = self.flow_browser.take_catalog_action_result() {
+            match result {
+                Ok(result) => {
+                    self.browser_tab_rail.finish_session_edit();
+                    if result.kind == "create" {
+                        if let Err(error) =
+                            self.flow_browser.switch_browser_session(&result.session_id)
+                        {
+                            self.last_error = Some(error);
+                        }
+                    }
+                }
+                Err(error) => self.last_error = Some(error),
+            }
+        }
+
+        let header_rect = egui::Rect::from_min_max(
+            main_rect.left_top(),
+            egui::pos2(
+                main_rect.right(),
+                (main_rect.top() + 66.0).min(main_rect.bottom()),
+            ),
+        );
+        let body_rect = egui::Rect::from_min_max(
+            egui::pos2(main_rect.left(), header_rect.bottom()),
+            main_rect.right_bottom(),
+        );
+        let painter = ui.painter_at(main_rect);
+        painter.rect_filled(main_rect, egui::CornerRadius::ZERO, NAVIGATOR_STONE);
+        ui.painter_at(header_rect).rect_filled(
+            header_rect,
+            egui::CornerRadius::ZERO,
+            NAVIGATOR_PLUM,
+        );
+
+        let mut header = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(header_rect.shrink2(egui::vec2(20.0, 0.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        header.set_clip_rect(header_rect);
+        header.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        configure_navigator_toolbar_visuals(&mut header);
+        let return_to_previous =
+            self.navigator_toolbar_ui(&mut header, navigation_enabled, flow_context_enabled);
+
+        let mut transient = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(body_rect.shrink2(egui::vec2(12.0, 0.0)))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        transient.set_clip_rect(body_rect);
+        let mut has_transient_content = self.browser_bookmark_status_ui(&mut transient, true);
+        if self.flow_mode {
+            has_transient_content |= self
+                .flow_browser
+                .browser_panel_status_ui(&mut transient, true);
+        } else {
+            if !self.browser.status.trim().is_empty() {
+                transient.small(&self.browser.status);
+                has_transient_content = true;
+            }
+            if self.browser.automation_suspended {
+                transient.colored_label(
+                    crate::ui_theme::warning(&transient),
+                    "Navigation de page détectée; le contrôle automatisé est suspendu.",
+                );
+                has_transient_content = true;
+            }
+        }
+        if !native_navigation {
+            transient.add_space(4.0);
+            transient.horizontal_wrapped(|row| {
+                row.add_enabled_ui(navigation_enabled, |row| {
+                    self.browser_navigation_ui(row, host, true)
+                });
+            });
+            has_transient_content = true;
+        }
+        let transient_bottom = if has_transient_content {
+            transient.min_rect().bottom().max(body_rect.top())
+        } else {
+            body_rect.top()
+        };
+        let frame_top = transient_bottom
+            .max(body_rect.top())
+            .min(main_rect.bottom());
+        let frame_rect = egui::Rect::from_min_max(
+            egui::pos2(main_rect.left(), frame_top),
+            main_rect.right_bottom(),
+        );
+        let frame_painter = ui.painter_at(frame_rect);
+        frame_painter.rect_filled(frame_rect, egui::CornerRadius::ZERO, egui::Color32::WHITE);
+        let browser_rect = frame_rect;
+        if !self.flow_browser.has_page_view() {
+            browser_empty_state_ui(ui, browser_rect);
+        }
+        (Some(browser_rect), return_to_previous)
+    }
+
+    #[cfg(windows)]
+    fn navigator_toolbar_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        navigation_enabled: bool,
+        flow_context_enabled: bool,
+    ) -> bool {
+        let (flow_rect, _) = ui.allocate_exact_size(egui::vec2(66.0, 32.0), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(flow_rect, egui::CornerRadius::same(8), NAVIGATOR_PLUM_PILL);
+        ui.painter().rect_stroke(
+            flow_rect,
+            egui::CornerRadius::same(8),
+            egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().circle_filled(
+            egui::pos2(flow_rect.left() + 14.0, flow_rect.center().y),
+            4.0,
+            egui::Color32::from_rgb(99, 196, 141),
+        );
+        ui.painter().text(
+            egui::pos2(flow_rect.left() + 25.0, flow_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            "FLOW",
+            egui::FontId::proportional(9.0),
+            egui::Color32::from_rgb(247, 242, 248),
+        );
+        ui.add_space(24.0);
+        let target_width = ui.available_width().clamp(150.0, 280.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(target_width, 42.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |target| {
+                target.set_clip_rect(target.max_rect());
+                target.visuals_mut().override_text_color =
+                    Some(egui::Color32::from_rgb(247, 242, 248));
+                self.flow_browser.browser_screen_project_target_ui(target);
+            },
+        );
+        let mut return_to_previous = false;
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center),
+            |actions| {
+                let return_button = actions.add(
+                    egui::Button::new("")
+                        .min_size(egui::vec2(32.0, 32.0))
+                        .fill(NAVIGATOR_PLUM)
+                        .stroke(egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE))
+                        .corner_radius(egui::CornerRadius::same(7)),
+                );
+                crate::shell_icons::paint(
+                    actions.painter(),
+                    return_button.rect.shrink(8.0),
+                    crate::shell_icons::Icon::Back,
+                    egui::Color32::from_rgb(245, 237, 247),
+                );
+                return_to_previous = return_button
+                    .on_hover_text("Revenir à l’écran précédent")
+                    .clicked();
+
+                actions.add_space(12.0);
+                let favorites = crate::shell_icons::toolbar_icon_button(
+                    actions,
+                    crate::shell_icons::Icon::Bookmark,
+                    navigation_enabled,
+                    "Favoris",
+                    "Ouvrir les favoris gérés par le navigateur",
+                    egui::vec2(32.0, 32.0),
+                    egui::Color32::WHITE,
+                    egui::Stroke::new(1.0, egui::Color32::from_rgb(229, 223, 231)),
+                    if navigation_enabled {
+                        NAVIGATOR_PLUM
+                    } else {
+                        NAVIGATOR_MUTED
+                    },
+                );
+                if favorites.clicked() {
+                    self.open_native_bookmark_manager();
+                }
+                actions.add_space(12.0);
+                actions.spacing_mut().item_spacing.x = 12.0;
+                actions.add_enabled_ui(flow_context_enabled, |actions| {
+                    self.flow_browser
+                        .browser_screen_media_toolbar_rtl_ui(actions)
+                });
+            },
+        );
+        return_to_previous
     }
 
     fn compact_browser_ui_impl(
@@ -3376,10 +3731,37 @@ impl Workspace {
             let active_page_id = self.flow_browser.active_page_id();
             self.sync_address_from_active_page(&pages, active_page_id);
             let tabs_locked = self.flow_browser.tab_actions_locked();
-            let (rail_viewport_rect, actions) =
-                self.browser_tab_rail
-                    .show(ui, response.rect, &pages, active_page_id, tabs_locked);
-            self.apply_browser_tab_actions(actions, &pages, active_page_id);
+            let sessions = self.flow_browser.sessions().to_vec();
+            let active_session_id = self.flow_browser.active_session_id().map(str::to_owned);
+            let catalog_needs_retry = self.flow_browser.browser_sessions_need_retry();
+            let catalog_busy = self.flow_browser.browser_sessions_busy();
+            let (rail_viewport_rect, actions) = self.browser_tab_rail.show(
+                ui,
+                response.rect,
+                &pages,
+                active_page_id,
+                &sessions,
+                active_session_id.as_deref(),
+                catalog_needs_retry,
+                catalog_busy,
+                tabs_locked,
+            );
+            self.apply_browser_tab_actions(actions, &pages, active_page_id, ui.ctx());
+            if let Some(result) = self.flow_browser.take_catalog_action_result() {
+                match result {
+                    Ok(result) => {
+                        self.browser_tab_rail.finish_session_edit();
+                        if result.kind == "create" {
+                            if let Err(error) =
+                                self.flow_browser.switch_browser_session(&result.session_id)
+                            {
+                                self.last_error = Some(error);
+                            }
+                        }
+                    }
+                    Err(error) => self.last_error = Some(error),
+                }
+            }
             let painter = ui.painter_at(rail_viewport_rect);
             painter.rect_filled(rail_viewport_rect, 0.0, ui.visuals().faint_bg_color);
             painter.rect_stroke(
@@ -3436,7 +3818,41 @@ impl Workspace {
         actions: browser_tab_rail::Actions,
         pages: &[flow_browser::PageInfo],
         active_page_id: Option<i32>,
+        ctx: &egui::Context,
     ) {
+        if actions.retry_catalog {
+            self.flow_browser.retry_browser_sessions_catalog();
+        }
+        if actions.select_session.is_some()
+            || actions.create_session_name.is_some()
+            || actions.rename_session.is_some()
+            || actions.open_page_in_session.is_some()
+        {
+            self.flow_mode = true;
+        }
+        if let Some(session_id) = actions.select_session {
+            if let Err(error) = self.flow_browser.switch_browser_session(&session_id) {
+                self.last_error = Some(error);
+            }
+        }
+        if let Some(name) = actions.create_session_name {
+            if let Err(error) = self.flow_browser.create_browser_session(&name, ctx) {
+                self.last_error = Some(error);
+            }
+        }
+        if let Some((session_id, name)) = actions.rename_session {
+            if let Err(error) = self
+                .flow_browser
+                .rename_browser_session(&session_id, &name, ctx)
+            {
+                self.last_error = Some(error);
+            }
+        }
+        if let Some((url, session_id)) = actions.open_page_in_session {
+            if let Err(error) = self.flow_browser.open_page_in_session(&url, &session_id) {
+                self.last_error = Some(error);
+            }
+        }
         if actions.create_page {
             self.flow_mode = true;
             self.address.clear();
@@ -3820,10 +4236,14 @@ impl Workspace {
         }
         let popup_open = egui::Popup::is_any_open(ctx)
             || ctx.memory(|memory| memory.top_modal_layer().is_some());
-        if let Err(error) = self
-            .flow_browser
-            .sync(ctx, frame, self.flow_mode && !popup_open, rect)
-        {
+        if let Err(error) = self.flow_browser.sync(
+            ctx,
+            frame,
+            self.flow_mode
+                && !popup_open
+                && !self.browser_tab_rail.should_hide_viewport_for_overlay(),
+            rect,
+        ) {
             self.last_error = Some(error);
         }
         if self.flow_mode {

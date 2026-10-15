@@ -4,7 +4,7 @@ mod cdp;
 #[path = "flow_browser/controller.rs"]
 mod controller;
 #[path = "flow_browser/embed.rs"]
-mod embed;
+pub(super) mod embed;
 #[path = "flow_browser/media_import.rs"]
 mod media_import;
 #[path = "flow_browser/session_worker.rs"]
@@ -15,6 +15,8 @@ mod status;
 mod ui;
 #[path = "flow_browser/windows.rs"]
 mod windows;
+use super::browser_sessions::{self, BrowserSession, Catalog, DEFAULT_SESSION_ID};
+use super::browser_tabs::PageState;
 use super::browser_tabs::{self, Snapshot};
 use eframe::{Frame, egui};
 pub(super) use embed::PageInfo;
@@ -86,7 +88,10 @@ pub(super) fn saved_page_url(input: &str) -> Option<String> {
 }
 
 fn profile() -> Result<PathBuf, String> {
-    Ok(crate::desktop_data::root()?.join("cef-browser/profile"))
+    let path = crate::desktop_data::root()?
+        .join("cef-browser")
+        .join("profile");
+    Ok(path.components().collect())
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -186,7 +191,8 @@ struct SessionStartRequest {
     generation: u64,
     parent_window: u64,
     initial_bounds: Bounds,
-    startup_pages: Vec<String>,
+    startup_pages: Vec<PageState>,
+    session_ids: Vec<String>,
     active_index: usize,
     controlled: bool,
 }
@@ -266,14 +272,44 @@ impl FlowSession {
 
 #[derive(Clone)]
 enum SnapshotIoRequest {
-    Load { generation: u64 },
-    Save { sequence: u64, snapshot: Snapshot },
-    Clear { sequence: u64 },
+    Load {
+        generation: u64,
+    },
+    Save {
+        sequence: u64,
+        snapshot: Snapshot,
+    },
+    Clear {
+        sequence: u64,
+        session_ids: Vec<String>,
+    },
 }
 
 struct SnapshotIoResult {
     request: SnapshotIoRequest,
     result: Result<Option<Snapshot>, String>,
+}
+
+#[derive(Clone)]
+enum CatalogIoOperation {
+    Load,
+    Save { action: Option<CatalogAction> },
+}
+
+#[derive(Clone)]
+enum CatalogAction {
+    Create(String),
+    Rename(String),
+}
+
+pub(super) struct CatalogActionResult {
+    pub kind: &'static str,
+    pub session_id: String,
+}
+
+struct CatalogIoResult {
+    operation: CatalogIoOperation,
+    result: Result<Catalog, String>,
 }
 
 struct ProjectPollResult {
@@ -319,8 +355,16 @@ pub(super) struct FlowBrowser {
     controller: Option<controller::Controller>,
     requested_url: String,
     pages: Vec<PageInfo>,
+    last_page_by_session: std::collections::HashMap<String, PageId>,
+    controller_page_binding: Option<(PageId, String)>,
+    session_catalog: Option<Catalog>,
+    catalog_io_task: Option<super::jobs_poll::Task<CatalogIoResult>>,
+    catalog_io_operation: Option<CatalogIoOperation>,
+    catalog_action_result: Option<Result<CatalogActionResult, String>>,
+    catalog_write_blocked: bool,
+    snapshot_write_blocked: bool,
     active_page_id: Option<PageId>,
-    startup_pages: Vec<String>,
+    startup_pages: Vec<PageState>,
     startup_active_index: usize,
     restore_tabs_enabled: bool,
     restore_on_next_open: bool,
@@ -366,6 +410,14 @@ impl Default for FlowBrowser {
             controller: None,
             requested_url: String::new(),
             pages: Vec::new(),
+            last_page_by_session: std::collections::HashMap::new(),
+            controller_page_binding: None,
+            session_catalog: None,
+            catalog_io_task: None,
+            catalog_io_operation: None,
+            catalog_action_result: None,
+            catalog_write_blocked: false,
+            snapshot_write_blocked: false,
             active_page_id: None,
             startup_pages: Vec::new(),
             startup_active_index: 0,
@@ -405,7 +457,332 @@ fn tabs_snapshot_path() -> Result<PathBuf, String> {
     Ok(directory.join("browser-tabs.json"))
 }
 
+fn sessions_catalog_path() -> Result<PathBuf, String> {
+    let profile = profile()?;
+    let directory = profile
+        .parent()
+        .ok_or("Dossier local du navigateur indisponible.")?;
+    Ok(directory.join("browser-sessions.json"))
+}
+
 impl FlowBrowser {
+    fn poll_catalog_io(&mut self, ctx: &egui::Context) {
+        if let Some(task) = self.catalog_io_task.as_mut() {
+            match task.try_take() {
+                Ok(Some(Ok(result))) => {
+                    self.catalog_io_task = None;
+                    self.catalog_io_operation = None;
+                    match result.operation {
+                        CatalogIoOperation::Load => match result.result {
+                            Ok(catalog) => {
+                                let mut registration_error = None;
+                                if let Some(session) = &self.session {
+                                    for browser_session in catalog.sessions() {
+                                        if browser_session.id == DEFAULT_SESSION_ID {
+                                            continue;
+                                        }
+                                        if let Err(error) =
+                                            session.component.register_session(&browser_session.id)
+                                        {
+                                            registration_error = Some(error);
+                                            break;
+                                        }
+                                    }
+                                }
+                                if let Some(error) = registration_error {
+                                    self.catalog_write_blocked = true;
+                                    self.set_error_feedback(format!(
+                                        "Impossible d’enregistrer les sessions rechargées dans Chromium : {error}"
+                                    ));
+                                } else {
+                                    self.session_catalog = Some(catalog);
+                                }
+                            }
+                            Err(error) => {
+                                self.catalog_write_blocked = true;
+                                self.set_error_feedback(format!("{error} · catalogue conservé."));
+                            }
+                        },
+                        CatalogIoOperation::Save { action } => match result.result {
+                            Ok(saved) => {
+                                self.session_catalog = Some(saved);
+                                if let Some(action) = action {
+                                    let (kind, session_id) = match action {
+                                        CatalogAction::Create(id) => ("create", id),
+                                        CatalogAction::Rename(id) => ("rename", id),
+                                    };
+                                    let mut action_error = None;
+                                    if kind == "create" {
+                                        if let Some(session) = &self.session {
+                                            if let Err(error) =
+                                                session.component.register_session(&session_id)
+                                            {
+                                                action_error = Some(error);
+                                            }
+                                        }
+                                    }
+                                    self.catalog_action_result = Some(match action_error {
+                                        Some(error) => Err(error),
+                                        None => Ok(CatalogActionResult { kind, session_id }),
+                                    });
+                                }
+                            }
+                            Err(error) => {
+                                if error.starts_with("Le catalogue a changé dans une autre fenêtre")
+                                {
+                                    self.catalog_write_blocked = true;
+                                    self.session_catalog = None;
+                                }
+                                self.catalog_action_result = Some(Err(error.clone()));
+                                self.set_error_feedback(error);
+                            }
+                        },
+                    }
+                }
+                Ok(Some(Err(error))) | Err(error) => {
+                    self.catalog_io_task = None;
+                    self.catalog_write_blocked =
+                        matches!(self.catalog_io_operation, Some(CatalogIoOperation::Load));
+                    self.catalog_io_operation = None;
+                    self.catalog_action_result = Some(Err(error.clone()));
+                    self.set_error_feedback(format!("Worker du catalogue interrompu : {error}"));
+                }
+                Ok(None) => {}
+            }
+        }
+        if self.catalog_io_task.is_none()
+            && self.session_catalog.is_none()
+            && !self.catalog_write_blocked
+        {
+            match sessions_catalog_path() {
+                Ok(path) => match super::jobs_poll::Task::spawn(
+                    "sites-browser-sessions-load",
+                    ctx.clone(),
+                    move || {
+                        let result = browser_sessions::load(&path);
+                        Ok(CatalogIoResult {
+                            operation: CatalogIoOperation::Load,
+                            result,
+                        })
+                    },
+                ) {
+                    Ok(task) => {
+                        self.catalog_io_operation = Some(CatalogIoOperation::Load);
+                        self.catalog_io_task = Some(task);
+                    }
+                    Err(error) => {
+                        self.catalog_write_blocked = true;
+                        self.set_error_feedback(format!(
+                            "Impossible de démarrer la lecture du catalogue : {error}"
+                        ));
+                    }
+                },
+                Err(error) => {
+                    self.catalog_write_blocked = true;
+                    self.set_error_feedback(format!("Chemin du catalogue indisponible : {error}"));
+                }
+            }
+        }
+        if self.catalog_io_task.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn schedule_catalog_save(
+        &mut self,
+        expected: Catalog,
+        catalog: Catalog,
+        action: Option<CatalogAction>,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        if self.catalog_write_blocked {
+            return Err("Le catalogue invalide ou inconnu est conservé; aucune modification ne sera écrite.".into());
+        }
+        if self.catalog_io_task.is_some() {
+            return Err("La sauvegarde des sessions est déjà en cours.".into());
+        }
+        let path = sessions_catalog_path()?;
+        let expected_catalog = expected.clone();
+        let operation_catalog = catalog.clone();
+        let operation = CatalogIoOperation::Save {
+            action: action.clone(),
+        };
+        let task =
+            super::jobs_poll::Task::spawn("sites-browser-sessions-save", ctx.clone(), move || {
+                let result =
+                    browser_sessions::save_if_current(&path, &expected_catalog, &operation_catalog)
+                        .map(|()| operation_catalog);
+                Ok(CatalogIoResult {
+                    operation: CatalogIoOperation::Save { action },
+                    result,
+                })
+            })?;
+        self.catalog_io_operation = Some(operation);
+        self.catalog_io_task = Some(task);
+        self.catalog_action_result = None;
+        Ok(())
+    }
+
+    pub fn create_browser_session(
+        &mut self,
+        name: &str,
+        ctx: &egui::Context,
+    ) -> Result<String, String> {
+        let expected = self
+            .session_catalog
+            .clone()
+            .ok_or("Chargement du catalogue de sessions en cours.")?;
+        let mut catalog = expected.clone();
+        let session = catalog.create(name)?;
+        let id = session.id.clone();
+        self.schedule_catalog_save(
+            expected,
+            catalog,
+            Some(CatalogAction::Create(id.clone())),
+            ctx,
+        )?;
+        Ok(id)
+    }
+
+    pub fn rename_browser_session(
+        &mut self,
+        id: &str,
+        name: &str,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        let expected = self
+            .session_catalog
+            .clone()
+            .ok_or("Chargement du catalogue de sessions en cours.")?;
+        let mut catalog = expected.clone();
+        catalog.rename(id, name)?;
+        self.schedule_catalog_save(
+            expected,
+            catalog,
+            Some(CatalogAction::Rename(id.to_owned())),
+            ctx,
+        )
+    }
+
+    pub fn take_catalog_action_result(&mut self) -> Option<Result<CatalogActionResult, String>> {
+        self.catalog_action_result.take()
+    }
+
+    pub fn retry_browser_sessions_catalog(&mut self) {
+        if self.catalog_io_task.is_none() {
+            self.session_catalog = None;
+            self.catalog_write_blocked = false;
+            self.error_feedback = None;
+        }
+    }
+
+    pub fn browser_sessions_need_retry(&self) -> bool {
+        self.catalog_write_blocked && self.catalog_io_task.is_none()
+    }
+
+    pub fn browser_sessions_busy(&self) -> bool {
+        self.catalog_io_task.is_some()
+    }
+
+    pub fn sessions(&self) -> &[BrowserSession] {
+        self.session_catalog
+            .as_ref()
+            .map(Catalog::sessions)
+            .unwrap_or(&[])
+    }
+
+    pub fn page_session_id(&self, page_id: PageId) -> Option<&str> {
+        self.pages
+            .iter()
+            .find(|page| page.id == page_id)
+            .map(|page| page.session_id.as_str())
+    }
+
+    pub fn active_session_id(&self) -> Option<&str> {
+        let active = self.active_page_id?;
+        self.page_session_id(active)
+    }
+
+    pub fn switch_browser_session(&mut self, session_id: &str) -> Result<(), String> {
+        if self.tab_actions_locked() {
+            return Err("Termine l’action en cours avant de changer de session.".into());
+        }
+        if !self
+            .session_catalog
+            .as_ref()
+            .is_some_and(|catalog| catalog.contains(session_id))
+        {
+            return Err("Session navigateur inconnue; aucune page n’a été ouverte.".into());
+        }
+        let last_used = self
+            .last_page_by_session
+            .get(session_id)
+            .copied()
+            .filter(|page_id| {
+                self.pages
+                    .iter()
+                    .any(|page| page.id == *page_id && page.session_id == session_id)
+            });
+        if let Some(page_id) = last_used.or_else(|| {
+            self.pages
+                .iter()
+                .rev()
+                .find(|page| page.session_id == session_id)
+                .map(|page| page.id)
+        }) {
+            self.last_page_by_session
+                .insert(session_id.to_owned(), page_id);
+            return self.activate_page(page_id);
+        }
+        if let Some(session) = self.session.as_mut() {
+            return session
+                .component
+                .open_url_in_session(BROWSER_HOME_URL, session_id);
+        }
+        self.startup_retry_used = false;
+        self.advance_session_generation();
+        self.startup_pages = vec![PageState {
+            url: BROWSER_HOME_URL.to_owned(),
+            session_id: session_id.to_owned(),
+        }];
+        self.startup_active_index = 0;
+        self.requested_url = BROWSER_HOME_URL.to_owned();
+        self.pending_open = true;
+        self.restore_on_next_open = false;
+        self.snapshot_restore_generation = None;
+        Ok(())
+    }
+
+    pub fn open_page_in_session(&mut self, url: &str, session_id: &str) -> Result<(), String> {
+        if self.tab_actions_locked() {
+            return Err(
+                "Termine l’action en cours avant d’ouvrir une page dans une autre session.".into(),
+            );
+        }
+        if !self
+            .session_catalog
+            .as_ref()
+            .is_some_and(|catalog| catalog.contains(session_id))
+        {
+            return Err("Session navigateur inconnue; aucune page n’a été ouverte.".into());
+        }
+        if let Some(session) = self.session.as_mut() {
+            return session.component.open_url_in_session(url, session_id);
+        }
+        self.startup_retry_used = false;
+        self.advance_session_generation();
+        self.startup_pages = vec![PageState {
+            url: url.to_owned(),
+            session_id: session_id.to_owned(),
+        }];
+        self.startup_active_index = 0;
+        self.requested_url = url.to_owned();
+        self.pending_open = true;
+        self.restore_on_next_open = false;
+        self.snapshot_restore_generation = None;
+        Ok(())
+    }
+
     #[cfg(feature = "gui-diagnostics")]
     pub fn diagnostic_placement(&self) -> Result<Option<serde_json::Value>, String> {
         let Some(session) = &self.session else {
@@ -825,8 +1202,20 @@ impl FlowBrowser {
 
     fn queue_snapshot_clear(&mut self) {
         self.snapshot_io_sequence = self.snapshot_io_sequence.wrapping_add(1);
+        let session_ids = self
+            .session_catalog
+            .as_ref()
+            .map(|catalog| {
+                catalog
+                    .sessions()
+                    .iter()
+                    .map(|session| session.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         self.pending_snapshot_io = Some(SnapshotIoRequest::Clear {
             sequence: self.snapshot_io_sequence,
+            session_ids,
         });
         self.snapshot_retry_at = None;
     }
@@ -875,7 +1264,9 @@ impl FlowBrowser {
                 SnapshotIoRequest::Save { snapshot, .. } => {
                     browser_tabs::save(&path, snapshot).map(|()| None)
                 }
-                SnapshotIoRequest::Clear { .. } => browser_tabs::clear(&path).map(|()| None),
+                SnapshotIoRequest::Clear { session_ids, .. } => {
+                    browser_tabs::clear_validated(&path, session_ids).map(|()| None)
+                }
             });
             Ok(SnapshotIoResult {
                 request: worker_request,
@@ -905,22 +1296,33 @@ impl FlowBrowser {
                 self.snapshot_restore_generation = None;
                 match result.result {
                     Ok(Some(snapshot)) => {
+                        if snapshot.pages.iter().any(|page| {
+                            !self
+                                .session_catalog
+                                .as_ref()
+                                .is_some_and(|catalog| catalog.contains(&page.session_id))
+                        }) {
+                            self.snapshot_write_blocked = true;
+                            self.set_error_feedback("Le snapshot référence une session absente du catalogue; sauvegarde conservée et restauration refusée.");
+                            return;
+                        }
                         self.startup_pages = snapshot
                             .pages
                             .iter()
-                            .map(|url| {
-                                if url == "about:blank" {
+                            .map(|page| PageState {
+                                url: if page.url == "about:blank" {
                                     BROWSER_HOME_URL.to_owned()
                                 } else {
-                                    url.clone()
-                                }
+                                    page.url.clone()
+                                },
+                                session_id: page.session_id.clone(),
                             })
                             .collect();
                         self.startup_active_index = snapshot.active_index;
                         self.requested_url = self
                             .startup_pages
                             .first()
-                            .cloned()
+                            .map(|page| page.url.clone())
                             .unwrap_or_else(|| BROWSER_HOME_URL.to_owned());
                         self.last_saved_snapshot = Some(snapshot);
                         self.pending_snapshot = None;
@@ -928,6 +1330,7 @@ impl FlowBrowser {
                     }
                     Ok(None) => {}
                     Err(error) => {
+                        self.snapshot_write_blocked = true;
                         self.restore_on_next_open = self.restore_tabs_enabled;
                         self.set_error_feedback(format!(
                             "{error} · la sauvegarde est conservée; ouverture de l’adresse demandée."
@@ -955,7 +1358,7 @@ impl FlowBrowser {
                     }
                 }
             },
-            SnapshotIoRequest::Clear { sequence } => match result.result {
+            SnapshotIoRequest::Clear { sequence, .. } => match result.result {
                 Ok(_) => {
                     if sequence == self.snapshot_io_sequence {
                         self.last_saved_snapshot = None;
@@ -966,8 +1369,7 @@ impl FlowBrowser {
                 Err(error) => {
                     if sequence == self.snapshot_io_sequence {
                         self.set_error_feedback(error);
-                        self.pending_snapshot_io = Some(SnapshotIoRequest::Clear { sequence });
-                        self.snapshot_retry_at = Some(Instant::now() + Duration::from_secs(2));
+                        self.snapshot_write_blocked = true;
                     }
                 }
             },
@@ -995,8 +1397,14 @@ impl FlowBrowser {
                 self.pending_snapshot_io = Some(SnapshotIoRequest::Save { sequence, snapshot });
                 self.snapshot_retry_at = Some(Instant::now() + Duration::from_secs(2));
             }
-            SnapshotIoRequest::Clear { sequence } if sequence == self.snapshot_io_sequence => {
-                self.pending_snapshot_io = Some(SnapshotIoRequest::Clear { sequence });
+            SnapshotIoRequest::Clear {
+                sequence,
+                session_ids,
+            } if sequence == self.snapshot_io_sequence => {
+                self.pending_snapshot_io = Some(SnapshotIoRequest::Clear {
+                    sequence,
+                    session_ids,
+                });
                 self.snapshot_retry_at = Some(Instant::now() + Duration::from_secs(2));
             }
             _ => {}
@@ -1004,10 +1412,16 @@ impl FlowBrowser {
     }
 
     pub fn set_restore_tabs_enabled(&mut self, enabled: bool) -> Result<(), String> {
+        if self.snapshot_write_blocked {
+            return Err("La sauvegarde actuelle est invalide ou d’une version inconnue; elle est conservée.".into());
+        }
         if enabled == self.restore_tabs_enabled {
             return Ok(());
         }
         if !enabled {
+            if self.session_catalog.is_none() {
+                return Err("Le catalogue des sessions est encore en cours de lecture; réessaie avant de désactiver la restauration.".into());
+            }
             self.queue_snapshot_clear();
             self.last_saved_snapshot = None;
             self.pending_snapshot = None;
@@ -1044,13 +1458,21 @@ impl FlowBrowser {
             return Err("Termine la sélection ou l’import Flow avant de changer de page.".into());
         }
         if let Some(session) = self.session.as_mut() {
-            return session.component.new_page();
+            let session_id = self
+                .active_page_id
+                .and_then(|id| self.pages.iter().find(|page| page.id == id))
+                .map(|page| page.session_id.clone())
+                .unwrap_or_else(|| DEFAULT_SESSION_ID.to_owned());
+            return session.component.new_page(&session_id);
         }
         self.startup_retry_used = false;
         self.restore_on_next_open = false;
         self.advance_session_generation();
         self.snapshot_restore_generation = None;
-        self.startup_pages = vec![BROWSER_HOME_URL.to_owned()];
+        self.startup_pages = vec![PageState {
+            url: BROWSER_HOME_URL.to_owned(),
+            session_id: DEFAULT_SESSION_ID.to_owned(),
+        }];
         self.startup_active_index = 0;
         self.requested_url = BROWSER_HOME_URL.to_owned();
         self.pending_open = true;
@@ -1081,7 +1503,10 @@ impl FlowBrowser {
     }
 
     fn persist_pages(&mut self, force: bool) -> Result<(), String> {
-        if !self.restore_tabs_enabled || self.restore_on_next_open || !self.startup_pages.is_empty()
+        if self.snapshot_write_blocked
+            || !self.restore_tabs_enabled
+            || self.restore_on_next_open
+            || !self.startup_pages.is_empty()
         {
             return Ok(());
         }
@@ -1102,12 +1527,15 @@ impl FlowBrowser {
         if self.pages.iter().any(|page| page.url.is_empty()) {
             return Ok(());
         }
-        let urls = self
+        let pages = self
             .pages
             .iter()
-            .map(|page| saved_page_url(&page.url).unwrap_or_else(|| page.url.clone()))
+            .map(|page| PageState {
+                url: saved_page_url(&page.url).unwrap_or_else(|| page.url.clone()),
+                session_id: page.session_id.clone(),
+            })
             .collect::<Vec<_>>();
-        let snapshot = match Snapshot::new(urls, active_index) {
+        let snapshot = match Snapshot::new(pages, active_index) {
             Ok(snapshot) => snapshot,
             Err(_) => {
                 let current_pages = self.pages.iter().map(|page| page.url.clone()).collect();
@@ -1195,6 +1623,9 @@ impl FlowBrowser {
             .component
             .active_page_id()
             .ok_or("Aucune page active dans le navigateur.")?;
+        if self.page_session_id(page_id) != Some(DEFAULT_SESSION_ID) {
+            return Err("Les favoris Chromium natifs appartiennent à la session d’origine; ouvre son gestionnaire avant le transfert.".into());
+        }
         if !matches!(
             session.component.page.as_str(),
             "chrome://bookmarks/" | "chrome://bookmarks"
@@ -1236,17 +1667,28 @@ impl FlowBrowser {
                 if Some(page.id) == active_page_id {
                     self.startup_active_index = self.startup_pages.len();
                 }
-                self.startup_pages.push(url);
+                self.startup_pages.push(PageState {
+                    url,
+                    session_id: page.session_id.clone(),
+                });
             }
         }
         if self.startup_pages.is_empty()
             && let Some(page) = self.current_page()
             && let Some(page) = saved_page_url(page)
         {
-            self.startup_pages.push(page);
+            let session_id = self
+                .active_page_id
+                .and_then(|id| self.pages.iter().find(|page| page.id == id))
+                .map(|page| page.session_id.clone())
+                .unwrap_or_else(|| DEFAULT_SESSION_ID.to_owned());
+            self.startup_pages.push(PageState {
+                url: page,
+                session_id,
+            });
         }
         if let Some(page) = self.startup_pages.get(self.startup_active_index) {
-            self.requested_url = page.clone();
+            self.requested_url = page.url.clone();
         }
         self.controlled = controlled;
         if let Some(session) = &self.session {
@@ -1296,10 +1738,13 @@ impl FlowBrowser {
             self.advance_session_generation();
             self.closing_error = None;
             if self.startup_pages.is_empty() {
-                self.startup_pages = vec![url.clone()];
+                self.startup_pages = vec![PageState {
+                    url: url.clone(),
+                    session_id: DEFAULT_SESSION_ID.to_owned(),
+                }];
                 self.startup_active_index = 0;
             } else if let Some(current) = self.startup_pages.get_mut(self.startup_active_index) {
-                *current = url.clone();
+                current.url = url.clone();
             }
             self.requested_url = url;
             self.pending_open = true;
@@ -1320,7 +1765,10 @@ impl FlowBrowser {
         self.startup_retry_used = false;
         self.advance_session_generation();
         self.requested_url = url.clone();
-        self.startup_pages = vec![url];
+        self.startup_pages = vec![PageState {
+            url,
+            session_id: DEFAULT_SESSION_ID.to_owned(),
+        }];
         self.startup_active_index = 0;
         self.pending_open = true;
         self.snapshot_restore_generation = None;
@@ -1350,6 +1798,13 @@ impl FlowBrowser {
         rect: egui::Rect,
         pixels_per_point: f32,
     ) -> Result<(), String> {
+        if self.catalog_write_blocked {
+            return Err("Le catalogue des sessions est invalide ou inconnu; il est conservé et le navigateur n’ouvrira pas de session par défaut à sa place.".into());
+        }
+        if self.session_catalog.is_none() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            return Ok(());
+        }
         let status: String = if self.startup_retry_used {
             "Relance unique du navigateur Chromium…".into()
         } else {
@@ -1363,11 +1818,25 @@ impl FlowBrowser {
             parent_window: parent as u64,
             initial_bounds,
             startup_pages: if self.startup_pages.is_empty() {
-                vec![self.requested_url.clone()]
+                vec![PageState {
+                    url: self.requested_url.clone(),
+                    session_id: DEFAULT_SESSION_ID.to_owned(),
+                }]
             } else {
                 self.startup_pages.clone()
             },
             active_index: self.startup_active_index,
+            session_ids: self
+                .session_catalog
+                .as_ref()
+                .map(|catalog| {
+                    catalog
+                        .sessions()
+                        .iter()
+                        .map(|session| session.id.clone())
+                        .collect()
+                })
+                .unwrap_or_else(|| vec![DEFAULT_SESSION_ID.to_owned()]),
             controlled: self.controlled,
         };
         self.startup_task = Some(SessionStartTask::spawn(request, ctx.clone())?);
@@ -1584,7 +2053,10 @@ impl FlowBrowser {
         visible: bool,
         rect: Option<egui::Rect>,
     ) -> Result<(), String> {
-        self.poll_snapshot_io(ctx);
+        self.poll_catalog_io(ctx);
+        if self.session_catalog.is_some() {
+            self.poll_snapshot_io(ctx);
+        }
         let startup_result = self.poll_session_start(visible, ctx);
         if let Err(error) = &startup_result {
             self.set_error_feedback(error.clone());
@@ -1705,6 +2177,8 @@ impl FlowBrowser {
             self.controller.take();
             self.session.take();
             self.pages.clear();
+            self.last_page_by_session.clear();
+            self.controller_page_binding = None;
             self.active_page_id = None;
             self.pending_open = false;
             let error = if startup_failure {
@@ -1753,6 +2227,31 @@ impl FlowBrowser {
         }
         self.pages = page_state;
         self.active_page_id = active_page_id;
+        self.last_page_by_session
+            .retain(|_, page_id| self.pages.iter().any(|page| page.id == *page_id));
+        if let Some(active) = self
+            .active_page_id
+            .and_then(|id| self.pages.iter().find(|page| page.id == id))
+        {
+            self.last_page_by_session
+                .insert(active.session_id.clone(), active.id);
+        }
+        let active_binding = self.active_page_id.and_then(|id| {
+            self.pages
+                .iter()
+                .find(|page| page.id == id)
+                .map(|page| (page.id, page.session_id.clone()))
+        });
+        if self.controller_page_binding != active_binding {
+            self.controller_page_binding = active_binding;
+            let previous = self.controller.take();
+            if previous.is_some() && self.controlled && window.is_some() {
+                let mut controller = controller::Controller::start(profile()?);
+                controller.send(controller::Command::Project(self.project.clone()))?;
+                self.controller = Some(controller);
+            }
+            drop(previous);
+        }
         if was_restore_pending && !restore_pending {
             let status: String = if self.controlled {
                 "Navigateur intégré · sélection et import des médias disponibles."
@@ -1969,9 +2468,24 @@ mod tests {
 
         browser.open("https://example.org/watch", false).unwrap();
 
-        assert_eq!(browser.startup_pages, ["https://example.org/watch"]);
+        assert_eq!(
+            browser
+                .startup_pages
+                .iter()
+                .map(|page| page.url.as_str())
+                .collect::<Vec<_>>(),
+            ["https://example.org/watch"]
+        );
         assert_eq!(browser.snapshot_restore_generation, None);
         assert!(browser.restore_on_next_open);
+    }
+
+    #[test]
+    fn disabling_restore_before_catalog_load_does_not_queue_snapshot_deletion() {
+        let mut browser = FlowBrowser::default();
+        assert!(browser.set_restore_tabs_enabled(false).is_err());
+        assert!(browser.restore_tabs_enabled());
+        assert!(browser.pending_snapshot_io.is_none());
     }
 
     #[test]

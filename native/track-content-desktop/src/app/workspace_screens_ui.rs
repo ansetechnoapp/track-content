@@ -7,10 +7,17 @@ use super::{
 
 impl TrackContentApp {
     pub(super) fn browser_screen(&mut self, ui: &mut egui::Ui) -> Option<egui::Rect> {
-        let (browser_rect, return_to_previous) = self
-            .workspaces
-            .sites_workspace
-            .navigator_browser_ui(ui, &mut self.workspaces.webview_host, None);
+        let (horizontal, vertical) = browser_screen_insets(ui.available_size());
+        let mut browser_rect = None;
+        let mut return_to_previous = false;
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(horizontal, vertical))
+            .show(ui, |ui| {
+                (browser_rect, return_to_previous) = self
+                    .workspaces
+                    .sites_workspace
+                    .navigator_browser_ui(ui, &mut self.workspaces.webview_host, None);
+            });
         if return_to_previous {
             self.toggle_browser_screen();
             None
@@ -1035,4 +1042,10 @@ impl TrackContentApp {
         self.stickman.stickman_player.external_duration_ms = None;
         self.video_preview_controls(ui, "Aperçu vidéo intégré", STICKMAN_PREVIEW_DURATION_MS);
     }
+}
+
+fn browser_screen_insets(_size: egui::Vec2) -> (i8, i8) {
+    // The browser screen owns the full content canvas. Its rail, toolbar, and
+    // framed CEF surface provide their own deliberate insets.
+    (0, 0)
 }

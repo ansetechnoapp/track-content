@@ -5,30 +5,50 @@ use std::path::Path;
 
 pub(super) const MAX_PAGES: usize = 32;
 const MAX_PAGE_URL_BYTES: usize = 8192;
-const MAX_SNAPSHOT_BYTES: u64 = (MAX_PAGES * MAX_PAGE_URL_BYTES + 4096) as u64;
+const MAX_SESSION_ID_BYTES: usize = 64;
+const MAX_SNAPSHOT_BYTES: u64 =
+    (MAX_PAGES * (MAX_PAGE_URL_BYTES + MAX_SESSION_ID_BYTES) + 4096) as u64;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PageState {
+    pub url: String,
+    pub session_id: String,
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Snapshot {
     schema_version: u32,
-    pub pages: Vec<String>,
+    pub pages: Vec<PageState>,
     pub active_index: usize,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacySnapshotV1 {
+    schema_version: u32,
+    pages: Vec<String>,
+    active_index: usize,
+}
+
 impl Snapshot {
-    pub fn new(pages: Vec<String>, active_index: usize) -> Result<Self, String> {
+    pub fn new(pages: Vec<PageState>, active_index: usize) -> Result<Self, String> {
         if pages.is_empty() || pages.len() > MAX_PAGES || active_index >= pages.len() {
             return Err(
                 "La sauvegarde doit contenir de 1 à 32 pages et une sélection valide.".into(),
             );
         }
-        if pages.iter().any(|url| {
-            url.len() > MAX_PAGE_URL_BYTES || super::flow_browser::saved_page_url(url).is_none()
+        if pages.iter().any(|page| {
+            page.url.len() > MAX_PAGE_URL_BYTES
+                || page.session_id.len() > MAX_SESSION_ID_BYTES
+                || !super::browser_sessions::valid_session_id(&page.session_id)
+                || super::flow_browser::saved_page_url(&page.url).is_none()
         }) {
-            return Err("La sauvegarde contient une adresse de page refusée.".into());
+            return Err("La sauvegarde contient une adresse ou une session refusée.".into());
         }
         Ok(Self {
-            schema_version: 1,
+            schema_version: 2,
             pages,
             active_index,
         })
@@ -50,14 +70,51 @@ pub(super) fn load(path: &Path) -> Result<Option<Snapshot>, String> {
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
     if bytes.len() as u64 > MAX_SNAPSHOT_BYTES {
-        return Err("Sauvegarde des onglets du Navigateur trop volumineuse.".into());
+        return Err(
+            "Sauvegarde des onglets du Navigateur trop volumineuse; fichier conservé.".into(),
+        );
     }
-    let snapshot: Snapshot = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("Sauvegarde des onglets du Navigateur illisible : {error}"))?;
-    if snapshot.schema_version != 1 {
-        return Err("Version de sauvegarde des onglets du Navigateur inconnue.".into());
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
+        format!("Sauvegarde des onglets du Navigateur illisible; fichier conservé : {error}")
+    })?;
+    let version = value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("Version de sauvegarde des onglets du Navigateur absente; fichier conservé.")?;
+    match version {
+        1 => {
+            let legacy: LegacySnapshotV1 = serde_json::from_value(value).map_err(|error| {
+                format!("Ancienne sauvegarde des onglets illisible; fichier conservé : {error}")
+            })?;
+            if legacy.schema_version != 1 {
+                return Err(
+                    "Version de sauvegarde des onglets du Navigateur inconnue; fichier conservé."
+                        .into(),
+                );
+            }
+            let pages = legacy
+                .pages
+                .into_iter()
+                .map(|url| PageState {
+                    url,
+                    session_id: super::browser_sessions::DEFAULT_SESSION_ID.to_owned(),
+                })
+                .collect();
+            Snapshot::new(pages, legacy.active_index).map(Some)
+        }
+        2 => {
+            let snapshot: Snapshot = serde_json::from_value(value).map_err(|error| {
+                format!(
+                    "Sauvegarde des onglets du Navigateur illisible; fichier conservé : {error}"
+                )
+            })?;
+            Snapshot::new(snapshot.pages, snapshot.active_index).map(Some)
+        }
+        _ => Err(
+            "Version de sauvegarde des onglets du Navigateur future ou inconnue; fichier conservé."
+                .into(),
+        ),
     }
-    Snapshot::new(snapshot.pages, snapshot.active_index).map(Some)
 }
 
 pub(super) fn save(path: &Path, snapshot: &Snapshot) -> Result<(), String> {
@@ -100,17 +157,40 @@ pub(super) fn clear(path: &Path) -> Result<(), String> {
     }
 }
 
+pub(super) fn clear_validated(path: &Path, session_ids: &[String]) -> Result<(), String> {
+    if let Some(snapshot) = load(path)? {
+        if snapshot
+            .pages
+            .iter()
+            .any(|page| !session_ids.iter().any(|id| id == &page.session_id))
+        {
+            return Err(
+                "La sauvegarde référence une session absente du catalogue; fichier conservé."
+                    .into(),
+            );
+        }
+    }
+    clear(path)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Snapshot, clear, load, save};
+    use super::{MAX_PAGES, PageState, Snapshot, clear, clear_validated, load, save};
+    use crate::sites::browser_sessions::DEFAULT_SESSION_ID;
+
+    fn page(url: &str, session_id: &str) -> PageState {
+        PageState {
+            url: url.into(),
+            session_id: session_id.into(),
+        }
+    }
 
     #[test]
-    fn snapshot_keeps_page_order_and_selected_index() {
+    fn snapshot_keeps_page_order_sessions_and_selected_index() {
         let snapshot = Snapshot::new(
             vec![
-                "https://example.org/one".into(),
-                "about:blank".into(),
-                "chrome://bookmarks/".into(),
+                page("https://example.org/one", DEFAULT_SESSION_ID),
+                page("about:blank", "e77b1d4e-e305-4cae-8ec4-0d76ba24aa11"),
             ],
             1,
         )
@@ -125,34 +205,74 @@ mod tests {
     }
 
     #[test]
-    fn invalid_snapshot_is_rejected_instead_of_partially_restored() {
-        let invalid = Snapshot {
-            schema_version: 1,
-            pages: vec!["javascript:alert(1)".into()],
-            active_index: 0,
-        };
-        assert!(Snapshot::new(invalid.pages, invalid.active_index).is_err());
-        assert!(Snapshot::new(vec!["about:blank".into()], 1).is_err());
+    fn schema_one_migrates_all_pages_to_default() {
+        let root = std::env::temp_dir().join(format!("browser-tabs-v1-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("snapshot.json");
+        std::fs::write(&path, br#"{"schema_version":1,"pages":["https://example.org/a","https://example.org/b"],"active_index":1}"#).unwrap();
+        let migrated = load(&path).unwrap().unwrap();
+        assert_eq!(
+            migrated
+                .pages
+                .iter()
+                .map(|page| page.session_id.as_str())
+                .collect::<Vec<_>>(),
+            [DEFAULT_SESSION_ID, DEFAULT_SESSION_ID]
+        );
+        assert_eq!(migrated.active_index, 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn invalid_unknown_session_and_future_version_are_refused_without_rewrite() {
+        assert!(Snapshot::new(vec![page("javascript:alert(1)", DEFAULT_SESSION_ID)], 0).is_err());
+        assert!(Snapshot::new(vec![page("https://example.org", "unknown")], 0).is_err());
+        let root =
+            std::env::temp_dir().join(format!("browser-tabs-invalid-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("snapshot.json");
+        let future = br#"{"schema_version":99,"pages":[],"active_index":0}"#;
+        std::fs::write(&path, future).unwrap();
+        assert!(load(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), future);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn snapshot_rejects_empty_oversized_and_invalid_selection() {
         assert!(Snapshot::new(Vec::new(), 0).is_err());
-        assert!(Snapshot::new(vec!["about:blank".into(); 33], 0).is_err());
+        let pages = (0..=MAX_PAGES)
+            .map(|index| page(&format!("https://example.org/{index}"), DEFAULT_SESSION_ID))
+            .collect();
+        assert!(Snapshot::new(pages, 0).is_err());
         assert!(
-            Snapshot::new(vec![format!("https://example.org/{}", "x".repeat(8192))], 0).is_err()
+            Snapshot::new(vec![page("https://example.org/one", DEFAULT_SESSION_ID)], 1).is_err()
+        );
+        let valid = (0..MAX_PAGES)
+            .map(|index| page(&format!("https://example.org/{index}"), DEFAULT_SESSION_ID))
+            .collect();
+        assert_eq!(
+            Snapshot::new(valid, MAX_PAGES - 1).unwrap().pages.len(),
+            MAX_PAGES
         );
     }
 
     #[test]
-    fn unreadable_snapshot_is_rejected_before_restore() {
+    fn clear_refuses_future_and_unknown_session_snapshots_without_removing_bytes() {
         let root =
-            std::env::temp_dir().join(format!("browser-tabs-invalid-{}", uuid::Uuid::new_v4()));
-        let path = root.join("snapshot.json");
+            std::env::temp_dir().join(format!("browser-tabs-clear-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(
-            &path,
-            br#"{"schema_version":99,"pages":["javascript:alert(1)"],"active_index":0}"#,
-        )
-        .unwrap();
-        assert!(load(&path).is_err());
-        clear(&path).unwrap();
+        let path = root.join("snapshot.json");
+        let allowed = vec![DEFAULT_SESSION_ID.to_owned()];
+        let future = br#"{"schema_version":99,"pages":[],"active_index":0}"#;
+        std::fs::write(&path, future).unwrap();
+        assert!(clear_validated(&path, &allowed).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), future);
+
+        std::fs::write(&path, br#"{"schema_version":2,"pages":[{"url":"https://example.org","session_id":"e77b1d4e-e305-4cae-8ec4-0d76ba24aa11"}],"active_index":0}"#).unwrap();
+        let unknown = std::fs::read(&path).unwrap();
+        assert!(clear_validated(&path, &allowed).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), unknown);
         let _ = std::fs::remove_dir_all(root);
     }
 }

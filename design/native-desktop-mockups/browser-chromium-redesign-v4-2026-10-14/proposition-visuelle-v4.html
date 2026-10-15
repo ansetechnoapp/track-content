@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Track Content Desktop — Navigateur — proposition V4 compacte</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      color-scheme: light;
+      font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      font-synthesis: none;
+      --plum-950: #211722;
+      --plum-900: #302235;
+      --plum-800: #4b3b4d;
+      --plum-700: #665668;
+      --plum-300: #bcadbe;
+      --paper: #eee9e2;
+      --paper-bright: #fcfaf6;
+      --ink: #29232b;
+      --muted: #817981;
+      --line: #e4ded7;
+      --coral: #f17c61;
+      --lime: #b6d879;
+      --amber: #fff4e7;
+      --amber-ink: #865a2b;
+    }
+    html, body { margin: 0; width: 1280px; height: 820px; overflow: hidden; background: #eae8e4; }
+    body { display: grid; place-items: center; }
+    .window {
+      width: 1280px; height: 820px; overflow: hidden; background: var(--paper);
+      border: 1px solid #cbc8c5; box-shadow: 0 16px 48px #1b172219;
+    }
+    .titlebar {
+      height: 34px; display: flex; align-items: center; background: #fbfaf8;
+      border-bottom: 1px solid #e7e5e2; color: #28262a; font-size: 12px;
+    }
+    .app-mark { width: 16px; height: 16px; border-radius: 4px; margin: 0 9px 0 10px; display: grid; place-items: center; background: #29232b; color: white; font-size: 10px; font-weight: 700; }
+    .window-title { flex: 1; }
+    .window-buttons { align-self: stretch; display: flex; }
+    .window-buttons span { width: 46px; display: grid; place-items: center; color: #625e61; font-size: 12px; }
+    .window-buttons span:last-child { color: #4a4145; }
+    .layout {
+      height: 786px; display: grid; grid-template-columns: 220px 1fr; grid-template-rows: 66px 1fr 58px;
+      grid-template-areas: "rail top" "rail browser" "warning warning";
+    }
+    .rail {
+      grid-area: rail; min-width: 0; position: relative; overflow: hidden;
+      background: linear-gradient(180deg, #f5f1eb, #ede7df 92%); color: var(--ink);
+      border-right: 1px solid #ded6ce;
+    }
+    .resize-grip { position: absolute; z-index: 2; top: 50%; right: -1px; width: 2px; height: 40px; transform: translateY(-50%); border-radius: 2px; background: #9e9296; }
+    .identity { display: flex; align-items: center; gap: 11px; padding: 18px 16px 15px; }
+    .identity-mark { height: 34px; width: 34px; flex: 0 0 34px; display: grid; place-items: center; border-radius: 11px; background: #496e3d; color: #fffefb; box-shadow: inset 0 0 0 1px #ffffff35; }
+    .identity-mark svg { width: 19px; height: 19px; }
+    .eyebrow { margin: 0 0 3px; color: #8c8188; font-size: 9px; font-weight: 650; letter-spacing: .13em; text-transform: uppercase; }
+    .identity h1 { margin: 0; color: var(--plum-900); font-size: 15px; line-height: 1.15; font-weight: 680; letter-spacing: -.02em; }
+    .rail-rule { height: 1px; margin: 0 15px; background: #ddd5cd; }
+    .session { padding: 17px 14px 15px; }
+    .section-label { color: #827780; font-size: 9px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+    .session-select { height: 35px; margin-top: 7px; padding: 0 10px; display: flex; align-items: center; gap: 9px; border: 1px solid #ded6ce; border-radius: 8px; background: #fffdfa; color: #302630; font-size: 12px; box-shadow: 0 1px 2px #241d240a; }
+    .session-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 3px #b6d87922; }
+    .session-name { flex: 1; font-weight: 570; }
+    .chevron { color: #786e77; font-size: 11px; }
+    .tabs { padding: 1px 12px 0; }
+    .tabs-head { display: flex; align-items: center; padding: 0 2px 10px; }
+    .count { margin-left: auto; margin-right: 8px; padding: 3px 7px; border-radius: 20px; background: #e1d8d1; color: #5e515d; font-size: 10px; font-variant-numeric: tabular-nums; }
+    .new-tab { width: 26px; height: 26px; display: grid; place-items: center; border: 1px solid #d7cec7; border-radius: 7px; background: #fffdfa; color: var(--plum-900); font-size: 19px; line-height: 1; font-weight: 350; }
+    .tab-list { display: grid; gap: 2px; }
+    .tab {
+      height: 38px; min-width: 0; position: relative; display: flex; align-items: center; gap: 6px;
+      padding: 0 6px 0 9px; border-radius: 7px; border: 1px solid transparent;
+    }
+    .tab.selected { background: var(--plum-900); border-color: #423147; color: #fffaf6; box-shadow: 0 2px 7px #2b1d2b1b; }
+    .tab.selected::before { content: ""; position: absolute; left: -1px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--coral); }
+    .tab:not(.selected) { border-color: transparent; background: transparent; color: #362d35; }
+    .tab:not(.selected):hover { background: #fffdfa; }
+    .favicon { width: 21px; height: 21px; flex: 0 0 21px; position: relative; display: grid; place-items: center; border-radius: 6px; background: #e9e2eb; color: #614f66; }
+    .selected .favicon { background: #49354f; color: #f4eaf5; }
+    .favicon svg { width: 13px; height: 13px; }
+    .session-badge { position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; display: grid; place-items: center; border: 1.3px solid var(--plum-900); border-radius: 50%; background: #72c2a4; color: #183329; font-size: 6px; font-weight: 800; }
+    .selected .session-badge { border-color: var(--paper-bright); }
+    .tab-text { min-width: 0; flex: 1; }
+    .tab-title { overflow: hidden; color: inherit; font-size: 12px; line-height: 16px; font-weight: 650; white-space: nowrap; text-overflow: ellipsis; }
+    .tab-actions { display: flex; align-items: center; gap: 1px; }
+    .tab-action { width: 15px; height: 20px; display: grid; place-items: center; color: #f3e9f1; font-family: inherit; font-size: 13px; line-height: 1; }
+    .tab-action.close { width: 16px; height: 16px; border-radius: 4px; background: #49354f; color: #fff8f5; font-size: 11px; }
+    .topbar { grid-area: top; min-width: 0; display: flex; align-items: center; gap: 13px; padding: 0 18px 0 20px; background: var(--plum-900); border-bottom: 1px solid #241927; }
+    .flow-pill { height: 31px; display: flex; align-items: center; gap: 7px; padding: 0 10px; border: 1px solid #ffffff35; border-radius: 8px; background: #ffffff0c; color: #fff8f4; font-size: 10px; font-weight: 720; letter-spacing: .06em; }
+    .flow-dot { width: 7px; height: 7px; border-radius: 50%; background: #6db58a; box-shadow: 0 0 0 3px #6db58a1f; }
+    .target { min-width: 194px; display: grid; gap: 1px; padding-left: 11px; border-left: 1px solid #ffffff35; }
+    .target-label { color: #c3b3c3; font-size: 8px; font-weight: 680; letter-spacing: .12em; }
+    .target-value { overflow: hidden; color: #fffaf6; font-size: 12px; line-height: 17px; font-weight: 610; white-space: nowrap; text-overflow: ellipsis; }
+    .top-spacer { flex: 1; }
+    .control { height: 32px; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 0 10px; border: 1px solid #ffffff32; border-radius: 8px; background: #ffffff0d; color: #fff9f4; font-size: 10px; white-space: nowrap; }
+    .control.disabled { color: #a99eaa; background: #ffffff08; border-color: #ffffff1b; }
+    .control.favorites { min-width: 84px; border-color: #e7ddd3; background: #fffaf4; color: #423941; font-size: 11px; }
+    .control.return { width: 32px; padding: 0; color: #fff8f4; font-size: 17px; }
+    .browser { grid-area: browser; min-width: 0; min-height: 0; padding: 10px 12px 12px; overflow: hidden; background: #e9e3dc; }
+    .browser-window { width: 100%; height: 100%; overflow: hidden; border: 1px solid #d1c8c0; background: #fff; box-shadow: 0 3px 12px #30223514; }
+    .browser img { display: block; width: 100%; height: 100%; object-fit: fill; }
+    .warning { grid-area: warning; display: flex; align-items: center; gap: 12px; padding: 0 15px 0 17px; border-top: 1px solid #f0dfc8; background: var(--amber); color: var(--amber-ink); }
+    .warning-mark { width: 20px; height: 20px; flex: 0 0 20px; display: grid; place-items: center; border-radius: 50%; background: #f4e1c6; color: #92622f; font-size: 12px; font-weight: 700; }
+    .warning-copy { min-width: 0; flex: 1; display: grid; gap: 2px; font-size: 10px; line-height: 14px; }
+    .warning-copy span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .dismiss { height: 29px; min-width: 59px; border: 1px solid #e6d7c2; border-radius: 7px; background: #fffaf4; color: #6a5848; font-family: inherit; font-size: 10px; }
+  </style>
+</head>
+<body>
+  <div class="window" role="img" aria-label="Proposition de refonte de l’écran Navigateur Chromium">
+    <div class="titlebar">
+      <div class="app-mark">e</div>
+      <div class="window-title">Track Content Desktop</div>
+      <div class="window-buttons" aria-hidden="true"><span>—</span><span>□</span><span>×</span></div>
+    </div>
+    <div class="layout">
+      <aside class="rail">
+        <div class="identity">
+          <div class="identity-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.1"/><path d="M4.4 9h15.2M4.4 15h15.2M12 3.9c2.1 2.1 3.2 4.8 3.2 8.1s-1.1 6-3.2 8.1c-2.1-2.1-3.2-4.8-3.2-8.1S9.9 6 12 3.9Z"/></svg>
+          </div>
+          <div><p class="eyebrow">Sources</p><h1>Navigateur intégré</h1></div>
+        </div>
+        <div class="rail-rule"></div>
+        <section class="session">
+          <div class="section-label">Session</div>
+          <div class="session-select"><span class="session-dot"></span><span class="session-name">Personnel</span><span class="chevron">▾</span></div>
+        </section>
+        <section class="tabs">
+          <div class="tabs-head">
+            <span class="section-label">Onglets</span><span class="count">02</span><button class="new-tab" aria-label="Nouvel onglet">+</button>
+          </div>
+          <div class="tab-list">
+            <article class="tab selected">
+              <div class="favicon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8.4"/><path d="M3.9 9h16.2M3.9 15h16.2M12 3.6c2.2 2.2 3.3 5 3.3 8.4s-1.1 6.2-3.3 8.4C9.8 18.2 8.7 15.4 8.7 12S9.8 5.8 12 3.6Z"/></svg><span class="session-badge">P</span>
+              </div>
+              <div class="tab-text"><div class="tab-title">Google</div></div>
+              <div class="tab-actions"><span class="tab-action" aria-label="Actions de l’onglet">…</span><span class="tab-action close" aria-label="Fermer l’onglet">×</span></div>
+            </article>
+            <article class="tab">
+              <div class="favicon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8.4"/><path d="M3.9 9h16.2M3.9 15h16.2M12 3.6c2.2 2.2 3.3 5 3.3 8.4s-1.1 6.2-3.3 8.4C9.8 18.2 8.7 15.4 8.7 12S9.8 5.8 12 3.6Z"/></svg><span class="session-badge">P</span>
+              </div>
+              <div class="tab-text"><div class="tab-title">Google</div></div>
+            </article>
+          </div>
+        </section>
+        <div class="resize-grip" aria-hidden="true"></div>
+      </aside>
+      <header class="topbar">
+        <div class="flow-pill"><span class="flow-dot"></span>FLOW</div>
+        <div class="target"><span class="target-label">PROJET CIBLE</span><span class="target-value">Une minute pour commencer</span></div>
+        <div class="top-spacer"></div>
+        <button class="control disabled" disabled>Sélectionner les médias</button>
+        <button class="control disabled" disabled>Importer (0)</button>
+        <button class="control favorites"><span aria-hidden="true">☆</span>Favoris</button>
+        <button class="control return" aria-label="Retour à l’écran précédent">‹</button>
+      </header>
+      <main class="browser"><div class="browser-window"><img src="baseline-current-browser-region.png" alt="Page Google réelle et barre de commandes Chromium issues de la capture de référence"></div></main>
+      <footer class="warning">
+        <div class="warning-mark" aria-hidden="true">!</div>
+        <div class="warning-copy">
+          <span>Plusieurs pages du navigateur sont actives. Termine la fenêtre de connexion avant de sélectionner les médias.</span>
+          <span>Les données métier de ce projet ne sont pas importées dans Desktop.</span>
+        </div>
+        <button class="dismiss">Fermer</button>
+      </footer>
+    </div>
+  </div>
+</body>
+</html>

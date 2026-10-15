@@ -1,0 +1,137 @@
+"""Render deterministic multi-session browser mockups over the current CEF capture."""
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+BASELINE = ROOT / "work/gui-diagnostics/multi-account-browser-baseline-2026-10-14/initial.png"
+FONT = Path("C:/Windows/Fonts/segoeui.ttf")
+FONT_BOLD = Path("C:/Windows/Fonts/segoeuib.ttf")
+
+def font(size: int, bold: bool = False):
+    return ImageFont.truetype(str(FONT_BOLD if bold else FONT), size)
+
+def text(draw, pos, value, size=12, fill="#26342a", bold=False):
+    draw.text(pos, value, font=font(size, bold), fill=fill)
+
+def wide():
+    image = Image.open(BASELINE).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    # The active session selector stays inside the existing egui page rail,
+    # above CEF's child HWND; menus therefore do not cover the Chromium view.
+    draw.rounded_rectangle((807, 397, 967, 435), 7, fill="#f5f7f1", outline="#c6d1bd", width=1)
+    text(draw, (815, 400), "SESSION ACTIVE", 8, "#74806e", True)
+    text(draw, (815, 414), "Personnel", 13, "#233a28", True)
+    draw.polygon([(899, 419), (907, 419), (903, 424)], fill="#617357")
+    draw.rounded_rectangle((936, 405, 960, 429), 5, fill="#e6eddd")
+    text(draw, (942, 407), "...", 12, "#4e6d39", True)
+    # Move the current tabs header down one row to leave room for the session.
+    draw.rectangle((801, 438, 975, 464), fill="#f8faf6")
+    text(draw, (808, 444), "ONGLETS", 9, "#737d71", True)
+    draw.rounded_rectangle((916, 440, 942, 464), 4, fill="#edf2e8", outline="#d6dfd0")
+    text(draw, (924, 440), "+", 16, "#526c3d")
+    text(draw, (950, 447), "02", 9, "#778071")
+    # Two tabs intentionally use the same synthetic site URL, one in each session.
+    draw.rounded_rectangle((807, 471, 961, 522), 8, fill="#e7efdc")
+    draw.rounded_rectangle((807, 480, 811, 513), 2, fill="#6c8d3a")
+    draw.ellipse((817, 484, 837, 504), fill="#d5e4c4")
+    text(draw, (822, 486), "P", 11, "#426128", True)
+    text(draw, (843, 479), "Exemple Service", 11, "#334235", True)
+    text(draw, (843, 497), "Personnel · 127.0.0.1", 9, "#657160")
+    text(draw, (942, 484), "×", 13, "#55634e")
+    draw.rounded_rectangle((807, 528, 961, 579), 8, fill="#f3f6f0", outline="#e0e6db")
+    draw.ellipse((817, 541, 837, 561), fill="#dce7f2")
+    text(draw, (822, 543), "T", 11, "#31587e", True)
+    text(draw, (843, 536), "Exemple Service", 11, "#334235", True)
+    text(draw, (843, 554), "Travail · 127.0.0.1", 9, "#657160")
+    text(draw, (942, 541), "×", 13, "#55634e")
+    # Open selector menu to document session switching, creation, and rename.
+    draw.rounded_rectangle((808, 435, 967, 564), 8, fill="#ffffff", outline="#c5d0be", width=1)
+    draw.rounded_rectangle((814, 441, 961, 477), 5, fill="#edf3e5")
+    draw.ellipse((821, 450, 838, 467), fill="#d5e4c4")
+    text(draw, (826, 451), "P", 10, "#426128", True)
+    text(draw, (844, 445), "Personnel", 11, "#2b3b2b", True)
+    text(draw, (844, 461), "1 onglet · actif", 9, "#697563")
+    draw.ellipse((821, 486, 838, 503), fill="#dce7f2")
+    text(draw, (826, 487), "T", 10, "#31587e", True)
+    text(draw, (844, 482), "Travail", 11, "#2b3b2b", True)
+    text(draw, (844, 498), "1 onglet", 9, "#697563")
+    draw.line((815, 510, 960, 510), fill="#e5e9e1", width=1)
+    text(draw, (821, 517), "+  Nouvelle session", 10, "#3f6429", True)
+    text(draw, (821, 539), "Renommer « Personnel »…", 9, "#586253")
+    image.save(HERE / "proposed-wide-session-menu.png")
+
+    # Closed picker state makes the per-tab session badges visible.
+    closed = Image.open(BASELINE).convert("RGB")
+    draw = ImageDraw.Draw(closed)
+    draw.rounded_rectangle((807, 397, 967, 435), 7, fill="#f5f7f1", outline="#c6d1bd", width=1)
+    text(draw, (815, 400), "SESSION ACTIVE", 8, "#74806e", True)
+    text(draw, (815, 414), "Personnel", 13, "#233a28", True)
+    draw.polygon([(899, 419), (907, 419), (903, 424)], fill="#617357")
+    draw.rounded_rectangle((936, 405, 960, 429), 5, fill="#e6eddd")
+    text(draw, (942, 407), "...", 12, "#4e6d39", True)
+    draw.rectangle((801, 438, 975, 464), fill="#f8faf6")
+    text(draw, (808, 444), "ONGLETS", 9, "#737d71", True)
+    draw.rounded_rectangle((916, 440, 942, 464), 4, fill="#edf2e8", outline="#d6dfd0")
+    text(draw, (924, 440), "+", 16, "#526c3d")
+    text(draw, (950, 447), "02", 9, "#778071")
+    draw.rounded_rectangle((807, 471, 961, 522), 8, fill="#e7efdc")
+    draw.rounded_rectangle((807, 480, 811, 513), 2, fill="#6c8d3a")
+    draw.ellipse((817, 484, 837, 504), fill="#d5e4c4")
+    text(draw, (822, 486), "P", 11, "#426128", True)
+    text(draw, (843, 479), "Exemple Service", 11, "#334235", True)
+    text(draw, (843, 497), "Personnel · 127.0.0.1", 9, "#657160")
+    text(draw, (942, 484), "×", 13, "#55634e")
+    draw.rounded_rectangle((807, 528, 961, 579), 8, fill="#f3f6f0", outline="#e0e6db")
+    draw.ellipse((817, 541, 837, 561), fill="#dce7f2")
+    text(draw, (822, 543), "T", 11, "#31587e", True)
+    text(draw, (843, 536), "Exemple Service", 11, "#334235", True)
+    text(draw, (843, 554), "Travail · 127.0.0.1", 9, "#657160")
+    text(draw, (942, 541), "×", 13, "#55634e")
+    closed.save(HERE / "proposed-wide-session-closed.png")
+
+def compact():
+    image = Image.new("RGB", (680, 500), "#f7f8f5")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, 679, 40), fill="#eef2e9")
+    text(draw, (16, 12), "ÉTAT COMPACT PROPOSÉ · viewport 980 × 680", 12, "#53624d", True)
+    # Proposed 44 pt tab rail: a persistent two-letter badge identifies the
+    # active session without consuming room needed by the narrow page viewport.
+    draw.rectangle((0, 41, 67, 499), fill="#f1f4ed")
+    draw.rounded_rectangle((10, 56, 57, 101), 9, fill="#e3ecd8", outline="#c5d4b8")
+    text(draw, (19, 63), "PE", 14, "#426128", True)
+    draw.polygon([(27, 113), (41, 113), (34, 119)], fill="#617357")
+    draw.line((9, 133, 58, 133), fill="#d9dfd4", width=1)
+    draw.rounded_rectangle((12, 151, 55, 194), 8, fill="#dce8cf")
+    draw.ellipse((23, 160, 44, 181), fill="#c9dcb6")
+    text(draw, (29, 162), "P", 12, "#426128", True)
+    draw.rounded_rectangle((12, 204, 55, 247), 8, fill="#f5f6f3")
+    draw.ellipse((23, 213, 44, 234), fill="#dce7f2")
+    text(draw, (29, 215), "T", 12, "#31587e", True)
+    draw.rounded_rectangle((15, 267, 52, 304), 8, fill="#edf2e8", outline="#d6dfd0")
+    text(draw, (27, 268), "+", 19, "#526c3d")
+    # Native browser viewport remains adjacent and retains its own Chrome UI.
+    draw.rectangle((68, 41, 679, 499), fill="#ffffff", outline="#d4dbd0")
+    draw.rectangle((68, 41, 679, 79), fill="#f6f8f4")
+    text(draw, (84, 53), "Session active : Personnel", 13, "#2d442e", True)
+    draw.polygon([(253, 59), (261, 59), (257, 64)], fill="#617357")
+    draw.rounded_rectangle((84, 100, 663, 331), 8, fill="#ffffff", outline="#c5d0be")
+    text(draw, (101, 112), "CHOISIR UNE SESSION", 9, "#74806e", True)
+    text(draw, (101, 131), "Le contenu du site est temporairement masqué.", 10, "#6d7769")
+    draw.rounded_rectangle((93, 155, 654, 197), 6, fill="#edf3e5")
+    draw.ellipse((105, 165, 125, 185), fill="#d5e4c4")
+    text(draw, (111, 167), "P", 11, "#426128", True)
+    text(draw, (137, 160), "Personnel", 12, "#2b3b2b", True)
+    text(draw, (137, 178), "1 onglet · session active", 9, "#697563")
+    draw.ellipse((105, 208, 125, 228), fill="#dce7f2")
+    text(draw, (111, 210), "T", 11, "#31587e", True)
+    text(draw, (137, 203), "Travail", 12, "#2b3b2b")
+    text(draw, (137, 221), "1 onglet · ouvrir le dernier onglet", 9, "#697563")
+    draw.line((97, 243, 650, 243), fill="#e5e9e1", width=1)
+    text(draw, (105, 257), "+ Nouvelle session", 11, "#3f6429", True)
+    text(draw, (105, 283), "Renommer la session active…", 11, "#586253")
+    image.save(HERE / "proposed-compact-session-state.png")
+
+wide()
+compact()
+print(f"Mockups écrits dans {HERE}")

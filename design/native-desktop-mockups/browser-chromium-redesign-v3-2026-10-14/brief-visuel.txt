@@ -1,0 +1,11 @@
+Brief de conception — prototype navigateur Chromium V3
+
+Ce fichier est le brief du prototype HTML/CSS, pas un prompt ImageGen. L’outil ImageGen intégré n’était pas disponible dans cette session; le skill interdit de passer au CLI/API sans demande explicite.
+
+Objectif : proposer une refonte clairement différente de l’écran Browser réel et des V1/V2, puis attendre la validation avant tout changement Rust.
+
+Référence d’état : capture live de Track Content Desktop, 1280 × 820 points, deux onglets Google dans la session Personnel, premier actif, cible Flow « Une minute pour commencer », actions média désactivées, favoris/retour visibles, avertissement complet au pied de la fenêtre. Utiliser le recadrage `baseline-current-browser-region.png` pour afficher les vrais pixels CEF.
+
+Direction : rail de navigation couleur lin et texte aubergine; marque existante sur fond vert; session Personnel visible avant la liste; deux rangées Google avec badges P; actif aubergine, repère corail et commandes ellipsis/fermer; inactif clair; bouton plus compact et compte 02; barre Flow sombre limitée à la colonne de travail; page CEF dans un cadre rectangulaire avec marge pierre; avertissement pleine largeur.
+
+Contraintes : rail ≤ 220 px; conserver les libellés, les deux onglets, leur ordre, la session, les états désactivés et les actions existantes; aucun groupe, épingle, recherche, favicon de site ou nouveau parcours; ne pas redessiner la page Web ni prétendre avoir validé les interactions.

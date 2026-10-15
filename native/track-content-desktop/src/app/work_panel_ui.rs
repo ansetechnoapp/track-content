@@ -18,8 +18,7 @@ impl TrackContentApp {
         sites_browser_rect: &mut Option<egui::Rect>,
     ) -> Option<WorkPanelLayout> {
         // Outils web uses the full work area and leaves shared dock preferences intact.
-        if self.shell.screen == super::Screen::Tools
-            || !self.shell.layout_preferences.panel_visible
+        if self.shell.screen == super::Screen::Tools || !self.shell.layout_preferences.panel_visible
         {
             return None;
         }

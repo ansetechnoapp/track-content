@@ -7,6 +7,24 @@ pub const MAX_PAGES: usize = 32;
 pub const DEFAULT_HOME_URL: &str = "https://www.google.com/";
 pub type PageId = i32;
 
+/// Accept only the stable profile key or a canonical lowercase UUID.
+/// This is shared by the shell and the runtime so both reject ambiguous paths.
+pub fn valid_session_id(id: &str) -> bool {
+    if id == "default" {
+        return true;
+    }
+    let bytes = id.as_bytes();
+    bytes.len() == 36
+        && [8, 13, 18, 23].iter().all(|&index| bytes[index] == b'-')
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            if [8, 13, 18, 23].contains(&index) {
+                true
+            } else {
+                byte.is_ascii_digit() || (b'a'..=b'f').contains(byte)
+            }
+        })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bounds {
@@ -28,6 +46,8 @@ pub struct Config {
     pub port: u16,
     pub token: String,
     pub controlled: bool,
+    pub session_id: String,
+    pub session_ids: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -39,8 +59,19 @@ pub enum Command {
     },
     RestorePage {
         url: String,
+        session_id: String,
+        restore_index: usize,
     },
-    NewPage,
+    RegisterSession {
+        session_id: String,
+    },
+    NewPage {
+        session_id: String,
+    },
+    OpenUrlInSession {
+        url: String,
+        session_id: String,
+    },
     FocusAddress,
     ActivatePage {
         page_id: PageId,
@@ -86,16 +117,23 @@ pub enum Event {
     Created {
         page_id: PageId,
         window: u64,
+        session_id: String,
     },
     Activated {
         page_id: PageId,
+        session_id: String,
     },
     PageClosed {
         page_id: PageId,
+        session_id: String,
     },
-    RestoreComplete,
+    RestoreComplete {
+        page_order: Vec<(PageId, String)>,
+        active_page_id: Option<PageId>,
+    },
     Page {
         page_id: PageId,
+        session_id: String,
         title: String,
         url: String,
     },

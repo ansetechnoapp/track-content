@@ -7,14 +7,58 @@ fn select_media_button(
     ready: bool,
     has_project: bool,
     picking: bool,
+    selected: usize,
     recovery_pending: bool,
+    browser_screen_toolbar: bool,
 ) -> bool {
-    ui.add_enabled(
-        ready && has_project && !recovery_pending,
-        egui::Button::new("Sélectionner les médias")
-            .small()
-            .selected(picking),
-    )
+    let enabled = ready && has_project && !recovery_pending;
+    if browser_screen_toolbar {
+        let tooltip = if recovery_pending {
+            "La sélection est suspendue pendant la vérification de l’import.".to_owned()
+        } else if picking {
+            format!(
+                "Mettre en pause la sélection; les {selected} média(s) retenu(s) seront conservés."
+            )
+        } else {
+            "Sélectionner les médias dans Flow pour les importer dans le projet cible.".to_owned()
+        };
+        let fill = if picking {
+            egui::Color32::from_rgb(77, 60, 84)
+        } else {
+            super::super::NAVIGATOR_PLUM_PILL
+        };
+        let stroke = egui::Stroke::new(
+            1.0,
+            if picking {
+                super::super::NAVIGATOR_CORAL
+            } else {
+                super::super::NAVIGATOR_PLUM_EDGE
+            },
+        );
+        return crate::shell_icons::toolbar_icon_button(
+            ui,
+            crate::shell_icons::Icon::SelectMedia,
+            enabled,
+            if picking {
+                "Mettre en pause la sélection"
+            } else {
+                "Sélectionner les médias"
+            },
+            &tooltip,
+            egui::vec2(32.0, 32.0),
+            fill,
+            stroke,
+            if enabled {
+                egui::Color32::from_rgb(237, 230, 240)
+            } else {
+                egui::Color32::from_rgb(169, 156, 175)
+            },
+        )
+        .clicked();
+    }
+
+    let text = egui::RichText::new("Sélectionner les médias");
+    ui.add_enabled(enabled, egui::Button::new(text).small())
         .on_hover_text(
             if picking {
                 "La sélection est active. Clique à nouveau pour la mettre en pause; les médias retenus seront conservés."
@@ -31,22 +75,60 @@ fn import_media_button(
     selected: usize,
     has_project: bool,
     recovery_pending: bool,
+    browser_screen_toolbar: bool,
 ) -> bool {
-    ui.add_enabled(
-        ready && (selected > 0 || recovery_pending) && has_project,
-        egui::Button::new(if recovery_pending {
-            "Vérifier l’import".to_owned()
+    let enabled = ready && (selected > 0 || recovery_pending) && has_project;
+    if browser_screen_toolbar {
+        let (icon, accessibility_label, tooltip) = if recovery_pending {
+            (
+                crate::shell_icons::Icon::Refresh,
+                "Reprendre la vérification de l’import",
+                "Reprendre la vérification et le rattachement du même identifiant d’import."
+                    .to_owned(),
+            )
         } else {
-            format!("Importer ({selected})")
-        })
-        .small(),
-    )
-    .on_hover_text(if recovery_pending {
-        "Reprend la vérification et le rattachement du même identifiant d’import."
+            let tooltip = match selected {
+                0 => "Aucun média sélectionné. Sélectionner des médias dans Flow avant l’import."
+                    .to_owned(),
+                1 => "Importer le média sélectionné dans le projet cible.".to_owned(),
+                count => format!("Importer les {count} médias sélectionnés dans le projet cible."),
+            };
+            (
+                crate::shell_icons::Icon::Download,
+                "Importer les médias",
+                tooltip,
+            )
+        };
+        return crate::shell_icons::toolbar_icon_button(
+            ui,
+            icon,
+            enabled,
+            accessibility_label,
+            &tooltip,
+            egui::vec2(32.0, 32.0),
+            super::super::NAVIGATOR_PLUM_PILL,
+            egui::Stroke::new(1.0, super::super::NAVIGATOR_PLUM_EDGE),
+            if enabled {
+                egui::Color32::from_rgb(237, 230, 240)
+            } else {
+                egui::Color32::from_rgb(169, 156, 175)
+            },
+        )
+        .clicked();
+    }
+
+    let label = if recovery_pending {
+        "Vérifier l’import".to_owned()
     } else {
-        "Enregistre les médias sélectionnés dans le projet cible."
-    })
-    .clicked()
+        format!("Importer ({selected})")
+    };
+    ui.add_enabled(enabled, egui::Button::new(label).small())
+        .on_hover_text(if recovery_pending {
+            "Reprend la vérification et le rattachement du même identifiant d’import."
+        } else {
+            "Enregistre les médias sélectionnés dans le projet cible."
+        })
+        .clicked()
 }
 
 impl FlowBrowser {
@@ -72,17 +154,22 @@ impl FlowBrowser {
     /// address row: Importer, then Sélectionner, so they read left-to-right
     /// after Aller.
     pub fn media_toolbar_buttons_rtl_ui(&mut self, ui: &mut egui::Ui) {
-        self.media_buttons_ui(ui, true);
+        self.media_buttons_ui(ui, true, false);
+    }
+
+    /// Keep media actions legible against the full-screen plum toolbar.
+    pub fn browser_screen_media_toolbar_rtl_ui(&mut self, ui: &mut egui::Ui) {
+        self.media_buttons_ui(ui, true, true);
     }
 
     /// Keep the Flow commands in their existing order when they share the wide header.
     pub fn media_toolbar_buttons_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| self.media_buttons_ui(ui, false));
+        ui.horizontal(|ui| self.media_buttons_ui(ui, false, false));
     }
 
     /// Use the caller's wrapped layout so each command can fit a compact dock.
     pub fn media_toolbar_buttons_inline_ui(&mut self, ui: &mut egui::Ui) {
-        self.media_buttons_ui(ui, false);
+        self.media_buttons_ui(ui, false, false);
     }
 
     pub fn controls_ui(&mut self, ui: &mut egui::Ui) {
@@ -102,6 +189,19 @@ impl FlowBrowser {
     /// can host it while compact docks keep it in the media panel.
     pub fn browser_panel_project_context_ui(&mut self, ui: &mut egui::Ui, show_problem_text: bool) {
         self.project_context_ui(ui, true, show_problem_text);
+    }
+
+    /// Render only the target label used by the full-screen browser toolbar.
+    pub fn browser_screen_project_target_ui(&mut self, ui: &mut egui::Ui) {
+        ui.vertical(|context| {
+            context.label(
+                egui::RichText::new("PROJET CIBLE")
+                    .size(8.0)
+                    .strong()
+                    .color(egui::Color32::from_rgb(210, 194, 216)),
+            );
+            context.horizontal(|row| self.project_identity_ui(row, true, false, true));
+        });
     }
 
     fn project_context_ui(
@@ -139,8 +239,9 @@ impl FlowBrowser {
             });
 
             context.add_space(4.0);
-            context
-                .horizontal_wrapped(|row| self.project_identity_ui(row, false, show_problem_text));
+            context.horizontal_wrapped(|row| {
+                self.project_identity_ui(row, false, show_problem_text, false)
+            });
             if show_problem_text {
                 self.project_import_block_ui(context);
                 self.project_context_warnings_ui(context);
@@ -191,7 +292,7 @@ impl FlowBrowser {
                                 .color(muted),
                         );
                         chip.separator();
-                        self.project_identity_ui(chip, true, show_problem_text);
+                        self.project_identity_ui(chip, true, show_problem_text, false);
                     });
                 });
         });
@@ -209,6 +310,7 @@ impl FlowBrowser {
         row: &mut egui::Ui,
         truncate_title: bool,
         show_problem_text: bool,
+        dark_toolbar: bool,
     ) {
         if let Some(target) = self.target_project.clone() {
             let title = egui::RichText::new(&target.title).strong();
@@ -242,8 +344,22 @@ impl FlowBrowser {
             } else if show_problem_text {
                 row.label("Projet actif indisponible");
             }
+            let choose_project_button = if dark_toolbar {
+                egui::Button::new(
+                    egui::RichText::new("Choisir un projet")
+                        .size(11.0)
+                        .strong()
+                        .color(super::super::NAVIGATOR_PLUM),
+                )
+                .min_size(egui::vec2(0.0, 28.0))
+                .fill(super::super::NAVIGATOR_RAIL)
+                .stroke(egui::Stroke::new(1.0, super::super::NAVIGATOR_PLUM_EDGE))
+                .corner_radius(egui::CornerRadius::same(6))
+            } else {
+                egui::Button::new("Choisir un projet")
+            };
             if row
-                .button("Choisir un projet")
+                .add(choose_project_button)
                 .on_hover_text("Les médias seront rattachés au projet actif dans Track Content.")
                 .clicked()
             {
@@ -290,23 +406,29 @@ impl FlowBrowser {
             panel.add_space(5.0);
             panel.separator();
             panel.add_space(5.0);
-            panel.horizontal_wrapped(|row| self.media_buttons_ui(row, false));
+            panel.horizontal_wrapped(|row| self.media_buttons_ui(row, false, false));
         });
     }
 
-    pub fn browser_panel_status_ui(&mut self, ui: &mut egui::Ui, move_errors_to_footer: bool) {
+    pub fn browser_panel_status_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        move_errors_to_footer: bool,
+    ) -> bool {
         if !move_errors_to_footer {
             self.status_ui(ui, false);
-            return;
+            return true;
         }
-        if self
+        let show_close_retry = self
             .closing_started
-            .is_some_and(|started| started.elapsed() > super::STARTUP_TIMEOUT)
+            .is_some_and(|started| started.elapsed() > super::STARTUP_TIMEOUT);
+        if show_close_retry
             && ui.button("Réessayer la fermeture CEF").clicked()
             && let Err(error) = self.retry_close_transition()
         {
             self.set_error_feedback(error);
         }
+        let mut has_visible_status = show_close_retry;
         if let Some(controller) = &self.controller {
             let report_failure_is_current = !controller.state.phase.busy()
                 && controller
@@ -316,10 +438,19 @@ impl FlowBrowser {
                     .is_some_and(|report| !report.verified || report.failed_count > 0);
             if !report_failure_is_current && !controller.state.notice.is_empty() {
                 ui.small(&controller.state.notice);
+                has_visible_status = true;
             }
         }
+        let has_pending_import = self.controller.as_ref().is_some_and(|controller| {
+            !controller.state.phase.import_in_progress()
+                && controller.state.pending_import.is_some()
+        });
+        let has_import_report = self.controller.as_ref().is_some_and(|controller| {
+            !controller.state.phase.busy() && controller.state.import_report.is_some()
+        });
         self.pending_import_ui(ui, true);
         self.import_report_ui(ui, true);
+        has_visible_status || has_pending_import || has_import_report
     }
 
     pub fn project_controls_ui(&mut self, ui: &mut egui::Ui) {
@@ -705,7 +836,12 @@ impl FlowBrowser {
         });
     }
 
-    fn media_buttons_ui(&mut self, ui: &mut egui::Ui, right_to_left: bool) {
+    fn media_buttons_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        right_to_left: bool,
+        browser_screen_toolbar: bool,
+    ) {
         let switching = self.closing_started.is_some() || self.resume_picker_after_mode_switch;
         let manual_can_start = !self.controlled && !switching && self.session.is_some();
         let ready =
@@ -730,16 +866,42 @@ impl FlowBrowser {
             });
         let has_project = self.has_current_project_context();
         let (selection_clicked, import_clicked) = if right_to_left {
-            let import_clicked =
-                import_media_button(ui, ready, selected, has_project, pending_import);
-            let selection_clicked =
-                select_media_button(ui, ready, has_project, picking, pending_import);
+            let import_clicked = import_media_button(
+                ui,
+                ready,
+                selected,
+                has_project,
+                pending_import,
+                browser_screen_toolbar,
+            );
+            let selection_clicked = select_media_button(
+                ui,
+                ready,
+                has_project,
+                picking,
+                selected,
+                pending_import,
+                browser_screen_toolbar,
+            );
             (selection_clicked, import_clicked)
         } else {
-            let selection_clicked =
-                select_media_button(ui, ready, has_project, picking, pending_import);
-            let import_clicked =
-                import_media_button(ui, ready, selected, has_project, pending_import);
+            let selection_clicked = select_media_button(
+                ui,
+                ready,
+                has_project,
+                picking,
+                selected,
+                pending_import,
+                browser_screen_toolbar,
+            );
+            let import_clicked = import_media_button(
+                ui,
+                ready,
+                selected,
+                has_project,
+                pending_import,
+                browser_screen_toolbar,
+            );
             (selection_clicked, import_clicked)
         };
 

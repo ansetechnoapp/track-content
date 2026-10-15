@@ -164,11 +164,14 @@ pub(super) fn run_session_worker(
     }
 
     let startup_pages = if request.startup_pages.is_empty() {
-        vec!["about:blank".to_owned()]
+        vec![super::super::browser_tabs::PageState {
+            url: "about:blank".to_owned(),
+            session_id: super::super::browser_sessions::DEFAULT_SESSION_ID.to_owned(),
+        }]
     } else {
         request.startup_pages
     };
-    let Some(initial_url) = startup_pages.first().cloned() else {
+    let Some(initial_page) = startup_pages.first().cloned() else {
         drop(lock);
         send_start_result(
             &start_sender,
@@ -183,7 +186,9 @@ pub(super) fn run_session_worker(
         request.parent_window,
         request.initial_bounds,
         profile.clone(),
-        initial_url,
+        initial_page.url,
+        initial_page.session_id,
+        request.session_ids,
         request.controlled,
         restore_plan,
     ) {

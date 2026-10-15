@@ -7,6 +7,7 @@ mod native_metrics;
 mod native_viewport;
 mod placement;
 mod protocol;
+mod session_contexts;
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn RunWinMain(
