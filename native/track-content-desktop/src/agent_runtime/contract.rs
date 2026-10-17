@@ -47,6 +47,10 @@ pub enum Command {
     BrowserNavigate {
         url: String,
     },
+    BrowserNavigateInSession {
+        url: String,
+        browser_session_id: String,
+    },
     BrowserMode {
         controlled: bool,
     },
@@ -214,6 +218,13 @@ impl Request {
             Command::BrowserNavigate { url } => {
                 validate_url(url)?;
             }
+            Command::BrowserNavigateInSession {
+                url,
+                browser_session_id,
+            } => {
+                validate_url(url)?;
+                validate_id(browser_session_id, "browser_session_id")?;
+            }
             Command::Message {
                 text,
                 project_id,
@@ -256,7 +267,7 @@ pub fn capabilities() -> Value {
     json!({
         "schema_version":1,"protocol":PROTOCOL,"transport":"shared_desktop_sqlite",
         "commands":["desktop status","desktop capabilities","desktop command <request.json>","desktop result <request_id>","desktop cancel <request_id>","desktop events <session_id> <after_event_id> [wait_ms]"],
-        "actions":["navigate","select_project","studio_reveal","panel","browser_navigate","browser_mode","refresh","message","input","snapshot"],
+        "actions":["navigate","select_project","studio_reveal","panel","browser_navigate","browser_navigate_in_session","browser_mode","refresh","message","input","snapshot"],
         "studio":{"reveal":"project_id canonique; view design|frame|video|timeline","publish":"editing-studio design plan/present et editing-studio present; fenêtre ouverte autorisée","approval":"Décision humaine dans le Studio, après dépôt"},
         "destinations":["home","projects","production","history","settings","tools","editing-studio","hyperframes-studio","sites","import","module:<module_id>","reference:<reference_id>"],
         "panel_tabs":["home","agents","terminal","journal","ports","output","browser","artifact-preview","media-viewer"],

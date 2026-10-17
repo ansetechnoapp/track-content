@@ -33,6 +33,20 @@ La commande prend le bail Cargo partagé, construit la cible `track-content-desk
 
 `status` donne `session_id`, PID, destination, module, contexte projet, onglets, panneaux, erreurs et viewport. Chaque ouverture crée un nouveau `session_id`. Le helper choisit la seule fenêtre vivante; en présence de plusieurs fenêtres, fournir `--session-id`. Le heartbeat expire après cinq secondes sans traitement GUI.
 
+`state.browser_profiles.runtime` décrit le navigateur natif en mémoire : état `starting/running/closing/open_requested/stopped`, mode contrôlé, PID, connexion IPC, vue attachée, activité de l’espace, visibilité du viewport, onglets et identifiants de profils, raisons du verrouillage et reprise disponible. Un menu peut masquer le viewport pendant que l’espace reste actif : cela ne doit pas annuler son démarrage. Après interruption, les URL/profils des onglets conservés permettent leur réouverture; leurs anciens identifiants ne sont jamais transmis au nouveau processus CEF.
+
+## Contrôle du cycle de fenêtres CEF
+
+Sous Windows interactif, depuis le dépôt existant :
+
+```powershell
+node native/track-content-desktop/tests/browser-embedding-smoke.mjs <exe-absolu> <dossier-de-rapport-neuf>
+```
+
+Ce harnais prend les verrous GUI/CEF partagés, ouvre une vraie fenêtre dans un profil synthétique sous `work/`, puis vérifie le démarrage, un popup Web, les profils Personnel/Travail, les modes manuel/piloté, le masquage, la réduction, la fermeture et la relance. Un moniteur WinEvent et des lectures périodiques consignent parent, propriétaire, visibilité et éligibilité à la barre des tâches; `PrintWindow` capture le HWND CEF réellement hébergé. L’absence d’exposition observée ne garantit pas l’absence mathématique d’un flash entre deux observations. Les captures CDP restent séparées.
+
+Le rapport conserve les empreintes des exécutables, chaque vérification et les événements. Le nettoyage se limite aux processus du fixture vérifiés par naissance et ascendance. Aucun compte réel, projet de production ou cookie d’un autre navigateur n’est utilisé. Les commandes natives et la connexion Google exigent leurs propres essais; un popup déclenché avec `Runtime.evaluate` et `userGesture:true` n’est pas une entrée physique ni une autorisation humaine.
+
 ## Conversation
 
 Ouvrir **Agents** depuis le menu `+` ou la carte du panneau partagé. **Envoyer** enregistre un événement `user.message` avec texte original, `message_id`, projet et état de la fenêtre. Le panneau reprend les cent messages les plus récents après relance. « Fenêtre accessible » qualifie le canal, pas la présence d’un agent en écoute.
@@ -74,6 +88,7 @@ Le helper prépare version, identifiant de demande et session, puis attend le re
 | `studio_reveal` | `project_id` exact du registre canonique, `view`: `design`, `frame`, `video` ou `timeline`; `design` ouvre la planche en modal à gauche sur `Frame sélectionnée`, `frame` ferme le modal; conserve les commentaires avant navigation et recharge le Studio |
 | `panel` | `tab`: `agents`, `browser`, `terminal`, `journal`, `ports`, `output`, `home`, `artifact-preview`, `media-viewer` |
 | `browser_navigate` | `url` HTTP/HTTPS; ouvre le navigateur en mode CDP |
+| `browser_navigate_in_session` | `url` HTTP/HTTPS et `browser_session_id` exact; ouvre la page dans le profil CEF choisi |
 | `browser_mode` | `controlled:true` pour CDP, `false` pour la connexion manuelle |
 | `refresh` | Recharge projets, opérations et résultats |
 | `message` | `text`, `project_id` facultatif, `links`, `reveal` |
@@ -87,6 +102,8 @@ Le reçu distingue `queued/running/completed/failed` et les heures de demande/d�
 `node $Control cancel <request_id>` ou `desktop cancel <request_id>` annule une commande encore `queued`, avec reçu `cancelled`; une commande commencée conserve son résultat. Cela permet de libérer une file sans simuler une exécution.
 
 ## Contrôles natifs sans équivalent CLI
+
+Lorsqu’une page de vérification de sécurité connue est détectée, Sites passe au mode manuel dans le même profil, sans CDP ni reprise automatique de la sélection. Le helper renvoie alors `BROWSER_MANUAL_HANDOFF` et une navigation B-roll peut retourner `human_verification_required`. Laisser l’humain terminer la vérification; reprendre explicitement le pilotage après son succès et redécouvrir les `target_id`, qui changent au redémarrage. Pour un CAPTCHA intégré à une page au titre ordinaire, demander le mode manuel avec `browser-mode manual`. Voir [le diagnostic et les limites](../sites-integration.md#vérification-humaine-et-captcha--15-octobre-2026).
 
 Préférer la commande métier quand elle existe. Sinon, prendre `snapshot`, lire `state.destination/viewport`, puis utiliser `input`. Les coordonnées sont des **points egui**, à convertir depuis le PNG avec `pixels_per_point`; l’entrée reste dans cette fenêtre. Les pages embarquées se pilotent par CDP.
 
@@ -102,10 +119,19 @@ La capture décrit le framebuffer egui. Les fenêtres enfants CEF/WebView2 ont u
 
 ```powershell
 node $Control browser 'https://example.com/'
+node $Control --window-session-id <desktop-session-id> broll-search pexels 'forest sunrise wide shot'
+node $Control --window-session-id <desktop-session-id> --orientation horizontal broll-search pexels 'forest sunrise wide shot'
+node $Control --window-session-id <desktop-session-id> --resolution 4k broll-search pexels 'forest sunrise wide shot'
+node $Control --window-session-id <desktop-session-id> --resolution 4k broll-search pixabay 'forest sunrise wide shot'
 node $Control targets chrome_sites
+node $Control --limit 20 broll-results pixabay <target_id>
 node $Control cdp .\cdp-request.json
 node $Control screenshot chrome_sites 'C:\chemin\capture.png'
 ```
+
+`broll-search` construit la route observée, cible le profil CEF **Recherche B-roll**, puis vérifie le chargement sur CDP pendant au plus 20 secondes. `page_load` vaut `loaded`, `challenge`, `login_required`, `not_found`, `navigation_rejected` ou `not_confirmed`; seul `loaded` confirme la page. `--window-session-id` désigne la fenêtre Track Content; `--browser-profile` désigne le profil navigateur et vaut `Recherche B-roll` par défaut. L’outil échoue si le catalogue ou le profil manque; il ne retombe jamais sur **Personnel**. Sources : Pexels et Pixabay vidéo, Mixkit vidéo, Coverr vidéo, Openverse image. Le paramètre d’orientation Pexels a été observé en paysage (`orientation=landscape`); le 4K a été observé sur Pexels (`resolution_name=4K`) et Pixabay (`resolution_4k=1`). Le helper accepte aussi vertical et carré sur Pexels, à confirmer par clic dans le site. Les autres filtres se règlent dans la page. Mixkit doit être ouvert par sa route discover `/free-stock-video/discover/<slug>/`, obtenue par son formulaire; `/search/?s=` en accès direct renvoie une 404.
+
+`broll-results <site> [target_id]` lit jusqu’à 30 cartes par défaut, déjà présentes dans les résultats Pexels, Pixabay, Mixkit ou Coverr. `--limit` accepte 1 à 50 éléments. La sortie donne titre, lien, vignette, aperçu et texte visible; elle relève les indices sponsorisé, premium et IA que la carte expose. Pour éviter une mauvaise page quand plusieurs recherches d’un site sont ouvertes, reprendre le `target_id` depuis `targets chrome_sites`. Le helper n’ouvre pas de fiches, ne télécharge pas et ne remplace pas la vérification de licence. Si `broll-search` renvoie `challenge`, laisser l’utilisateur agir dans le navigateur intégré puis reprendre `targets`/`broll-results`; ne pas automatiser le défi.
 
 ```json
 {"surface":"chrome_sites","method":"Runtime.evaluate","params":{"expression":"document.title","returnByValue":true}}

@@ -18,6 +18,7 @@
         {"type": "object", "additionalProperties": false, "required": ["action", "project_id"], "properties": {"action": {"const": "select_project"}, "project_id": {"$ref": "#/$defs/id"}}},
         {"type": "object", "additionalProperties": false, "required": ["action", "tab"], "properties": {"action": {"const": "panel"}, "tab": {"$ref": "#/$defs/id"}}},
         {"type": "object", "additionalProperties": false, "required": ["action", "url"], "properties": {"action": {"const": "browser_navigate"}, "url": {"type": "string", "pattern": "^https?://"}}},
+        {"type": "object", "additionalProperties": false, "required": ["action", "url", "browser_session_id"], "properties": {"action": {"const": "browser_navigate_in_session"}, "url": {"type": "string", "pattern": "^https?://"}, "browser_session_id": {"$ref": "#/$defs/id"}}},
         {"type": "object", "additionalProperties": false, "required": ["action", "controlled"], "properties": {"action": {"const": "browser_mode"}, "controlled": {"type": "boolean"}}},
         {"type": "object", "additionalProperties": false, "required": ["action"], "properties": {"action": {"const": "refresh"}}},
         {"type": "object", "additionalProperties": false, "required": ["action"], "properties": {"action": {"const": "snapshot"}}},

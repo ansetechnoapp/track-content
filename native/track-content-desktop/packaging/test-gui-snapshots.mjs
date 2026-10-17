@@ -23,8 +23,22 @@ await stat(cwd);
 const profile = await mkdtemp(path.join(os.tmpdir(), "track-native-gui-test-"));
 const local = path.join(profile, "LocalAppData");
 const data = path.join(local, "TrackContent/Desktop");
+const canonicalProjectRoot = path.join(profile, "canonical-projects");
+const canonicalProjectId = "00000099";
+const canonicalProject = path.join(canonicalProjectRoot, canonicalProjectId);
 await mkdir(data, { recursive: true });
-const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data };
+await mkdir(canonicalProject, { recursive: true });
+await writeFile(path.join(canonicalProjectRoot, "AGENTS.md"), "# Registre synthétique de diagnostic\n", "utf8");
+await writeFile(path.join(canonicalProjectRoot, "Index.md"), "# Projets synthétiques\n", "utf8");
+await writeFile(path.join(canonicalProject, "Info.md"), [
+  "# Informations du projet synthétique",
+  "",
+  `- Identifiant local du dossier : \`${canonicalProjectId}\``,
+  "- Titre exact du projet : `Diagnostic natif — fixture synthétique`",
+  "- Identifiant Studio (`projectId`) : `gui-fixture`",
+  "",
+].join("\n"), "utf8");
+const additionalEnv = { LOCALAPPDATA: local, APPDATA: path.join(profile, "Roaming"), TRACK_CONTENT_DESKTOP_DATA_DIR: data, TRACK_CONTENT_PROJECT_ROOT: canonicalProjectRoot };
 const run = (args) => runLocalCommand(executable, args, { cwd, additionalEnv,
   resources: { profile: "light", memoryMiB: 1024, cpuThreads: 1, locks: ["native-gui-diagnostic", "native:editing-studio-media"] }, timeoutMs: 60_000, maxStdoutBytes: 2 * 1024 * 1024 });
 const initialized = await run(["operations", "gui-fixture"]);
@@ -32,7 +46,7 @@ if (initialized.code !== 0) throw new Error(initialized.stderr);
 const catalog = await run(["tools"]);
 if (catalog.code !== 0) throw new Error(catalog.stderr);
 const tools = JSON.parse(catalog.stdout);
-const surfaces = ["home", "primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-flow-dock", "settings", "tools", "tools-recovery", "tools-terminal", "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
+const surfaces = ["home", "primary-section-open", "work-panel-bottom", "work-panel-right", "work-panel-home-bottom", "work-panel-home-right", "work-panel-home-compact-right", "work-panel-agents-right", "work-panel-agents-bottom", "work-panel-tabs-bottom", "work-panel-tabs-right", "work-panel-tabs-compact-right", "projects", "history", "production", "production-brief", "import", "sites", "sites-media-search", "sites-browser-dock", "sites-bookmarks-dock", "sites-browser-tabs-wide-dock", "sites-browser-tabs-wide-dock-overlay", "sites-flow-dock", "settings", "tools", "tools-recovery", "tools-terminal", "editing-studio", "editing-studio-compact", "editing-studio-terminal", "editing-studio-home-panel", "editing-studio-project-picker", "editing-studio-design", "editing-studio-frame", "motion-templates", ...tools.modules.map((module) => module.id), ...tools.reference_pages.map((reference) => reference.id)];
 const requestedSurface = values.get("--surface");
 if (requestedSurface && !surfaces.includes(requestedSurface)) throw new Error("Surface absente du catalogue.");
 const requestedSize = values.get("--size") || "1280x820";
@@ -51,7 +65,7 @@ const title = "Diagnostic natif — fixture synthétique";
 db.prepare("INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?,?,1,'native',?,?)").run("gui-fixture", title, now, now);
 db.prepare("INSERT INTO project_revisions(project_id,revision,title,content_json,source,created_at_ms) VALUES(?,1,?,?,'native',?)").run("gui-fixture", title, JSON.stringify({ media: [] }), now);
 db.prepare("INSERT INTO capcut_links(project_id,draft_id,studio_title,capcut_title,linked_at_ms) VALUES(?,?,?,?,?)").run("gui-fixture", "GUI-FIXTURE-DRAFT", title, title, now);
-db.prepare("INSERT OR IGNORE INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,observed_capcut_title,link_issue,source_fingerprint,updated_at_ms) VALUES(?,?,?, ?,0,'missing',NULL,NULL,?,?)").run("gui-fixture-folder", "gui-fixture", title, "GUI-FIXTURE-DRAFT", "gui-fixture-source", now);
+db.prepare("INSERT OR IGNORE INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,observed_capcut_title,link_issue,source_fingerprint,updated_at_ms) VALUES(?,?,?, ?,0,'missing',NULL,NULL,?,?)").run(canonicalProjectId, "gui-fixture", title, "GUI-FIXTURE-DRAFT", "gui-fixture-source", now);
 if (projectState === "active") {
   db.prepare("INSERT INTO app_settings(setting_key,value_json,updated_at_ms) VALUES('active_project_id',?,?)").run(JSON.stringify("gui-fixture"), now);
 }

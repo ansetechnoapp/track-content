@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "project_folder_id": "00000010",
+  "samples": [
+    {
+      "id": "ouverture",
+      "label": "Ouverture du script",
+      "textFile": "voice-audition/ouverture.txt"
+    },
+    {
+      "id": "chiffres",
+      "label": "Passage avec les nombres",
+      "textFile": "voice-audition/chiffres.txt"
+    }
+  ]
+}

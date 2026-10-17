@@ -121,15 +121,17 @@ pub(super) fn run_session_worker(
         }
     };
     if let Some(record) = prior_record
-        && let Some(process) =
-            match windows::BrowserProcess::open(record.process_id, &record.executable) {
-                Ok(process) => process,
-                Err(error) => {
-                    drop(lock);
-                    send_start_result(&start_sender, &ctx, Err(error));
-                    return;
-                }
+        && let Some(process) = match windows::BrowserProcess::open_after_profile_lock(
+            record.process_id,
+            &record.executable,
+        ) {
+            Ok(process) => process,
+            Err(error) => {
+                drop(lock);
+                send_start_result(&start_sender, &ctx, Err(error));
+                return;
             }
+        }
         && process.created_at == record.process_created_at
     {
         drop(lock);

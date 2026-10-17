@@ -5,6 +5,8 @@ pub const DEFAULT_NAVIGATION_WIDTH: f32 = 270.0;
 pub const DEFAULT_PANEL_WIDTH: f32 = 500.0;
 pub const DEFAULT_PANEL_HEIGHT: f32 = 300.0;
 pub const MIN_CENTER_WIDTH: f32 = 420.0;
+/// Keeps the Studio's editor navigation and review columns inside the main pane.
+pub const MIN_EDITING_STUDIO_CENTER_WIDTH: f32 = 760.0;
 pub const MIN_PANEL_WIDTH: f32 = 330.0;
 pub const MAX_RIGHT_PANEL_WIDTH: f32 = 840.0;
 pub const MIN_PANEL_HEIGHT: f32 = 170.0;
@@ -207,10 +209,15 @@ impl LayoutPreferences {
             0.0
         };
         let content_width = (available_width.max(0.0) - rail_width - navigation_width).max(0.0);
-        let center_minimum = if content_width >= MIN_CENTER_WIDTH + MIN_PANEL_WIDTH {
-            MIN_CENTER_WIDTH
+        let surface_center_minimum = if surface == LayoutSurface::EditingStudio {
+            MIN_EDITING_STUDIO_CENTER_WIDTH
         } else {
-            (content_width * 0.4).min(MIN_CENTER_WIDTH)
+            MIN_CENTER_WIDTH
+        };
+        let center_minimum = if content_width >= surface_center_minimum + MIN_PANEL_WIDTH {
+            surface_center_minimum
+        } else {
+            (content_width * 0.4).min(surface_center_minimum)
         };
         let max_right_width = (content_width - center_minimum).clamp(0.0, MAX_RIGHT_PANEL_WIDTH);
 

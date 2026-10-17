@@ -31,6 +31,9 @@ mod browser_tabs;
 mod dock_ui_tests;
 #[path = "sites/jobs_poll.rs"]
 mod jobs_poll;
+#[cfg(windows)]
+#[path = "sites/navigator_error_feedback.rs"]
+mod navigator_error_feedback;
 use bookmarks::normalize_navigation_url;
 #[cfg(windows)]
 #[path = "sites/flow_browser.rs"]
@@ -40,6 +43,7 @@ const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024;
 const BROWSER_TABS_WIDE_WIDTH: f32 = 560.0;
 const BROWSER_TABS_COMPACT_RAIL_WIDTH: f32 = 44.0;
+#[cfg(any(not(windows), test))]
 const BROWSER_TABS_WIDE_LIST_WIDTH: f32 = 176.0;
 const BROWSER_TABS_MAX_LIST_WIDTH: f32 = 220.0;
 const BROWSER_TABS_MIN_VIEWPORT_WIDTH: f32 = 250.0;
@@ -64,6 +68,7 @@ fn append_unique_browser_error(messages: &mut Vec<String>, message: &str) {
         messages.push(message.to_owned());
     }
 }
+
 #[cfg(windows)]
 const BROWSER_HOME_URL: &str = flow_browser::BROWSER_HOME_URL;
 #[cfg(not(windows))]
@@ -2293,9 +2298,7 @@ impl Workspace {
         messages
     }
 
-    /// Shows Navigator problems in a dismissible footer that also reserves
-    /// space below the native CEF child window.
-    pub fn browser_error_panel_ui(&mut self, ctx: &egui::Context) {
+    fn visible_browser_error_messages(&mut self) -> (Vec<String>, bool) {
         let messages = self.browser_error_messages();
         self.dismissed_browser_errors
             .retain(|dismissed| messages.contains(dismissed));
@@ -2304,10 +2307,30 @@ impl Workspace {
             .filter(|message| !self.dismissed_browser_errors.contains(message))
             .collect::<Vec<_>>();
         #[cfg(windows)]
-        let can_retry_browser = self.flow_browser.can_retry_open();
+        let show_retry_browser = self.flow_browser.can_retry_open() && !visible.is_empty();
         #[cfg(not(windows))]
-        let can_retry_browser = false;
-        let show_retry_browser = can_retry_browser && !visible.is_empty();
+        let show_retry_browser = false;
+        (visible, show_retry_browser)
+    }
+
+    #[cfg(windows)]
+    fn retry_browser_after_feedback(&mut self) {
+        let flow_errors = self.flow_browser.error_feedback_messages();
+        if self
+            .last_error
+            .as_ref()
+            .is_some_and(|error| flow_errors.iter().any(|flow_error| flow_error == error))
+        {
+            self.last_error = None;
+        }
+        self.dismissed_browser_errors.clear();
+        self.request_browser_open();
+    }
+
+    /// Shows Navigator problems in a dismissible footer that also reserves
+    /// space below the native CEF child window.
+    pub fn browser_error_panel_ui(&mut self, ctx: &egui::Context) {
+        let (visible, show_retry_browser) = self.visible_browser_error_messages();
         if visible.is_empty() && !show_retry_browser {
             return;
         }
@@ -2398,16 +2421,7 @@ impl Workspace {
         }
         #[cfg(windows)]
         if retry_browser {
-            let flow_errors = self.flow_browser.error_feedback_messages();
-            if self
-                .last_error
-                .as_ref()
-                .is_some_and(|error| flow_errors.iter().any(|flow_error| flow_error == error))
-            {
-                self.last_error = None;
-            }
-            self.dismissed_browser_errors.clear();
-            self.request_browser_open();
+            self.retry_browser_after_feedback();
         }
     }
 
@@ -2467,9 +2481,9 @@ impl Workspace {
             self.pending_address_new_page = true;
             self.pending_address_page_selection = None;
             self.pending_address_navigation = None;
-            if let Err(error) = self.flow_browser.new_page() {
+            self.last_error = self.flow_browser.new_page().err();
+            if self.last_error.is_some() {
                 self.pending_address_new_page = false;
-                self.last_error = Some(error);
             }
         }
     }
@@ -2587,6 +2601,11 @@ impl Workspace {
         self.flow_browser.prepare_diagnostic_controlled();
         self.address = url.to_owned();
         self.request_browser_open();
+    }
+
+    #[cfg(all(windows, feature = "gui-diagnostics"))]
+    pub fn prepare_diagnostic_dock_overlay(&mut self) {
+        self.browser_tab_rail.prepare_diagnostic_dock_overlay();
     }
 
     #[cfg(all(windows, feature = "gui-diagnostics"))]
@@ -3417,6 +3436,29 @@ impl Workspace {
         ui: &mut egui::Ui,
         host: &mut EmbeddedWebViewHost,
     ) -> (Option<egui::Rect>, bool) {
+        self.navigator_browser_layout_ui(ui, host, true, None, false)
+    }
+
+    #[cfg(windows)]
+    fn navigator_browser_dock_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &mut EmbeddedWebViewHost,
+        reserve_resize_grip: Option<crate::layout::DockPosition>,
+    ) -> Option<egui::Rect> {
+        self.navigator_browser_layout_ui(ui, host, false, reserve_resize_grip, true)
+            .0
+    }
+
+    #[cfg(windows)]
+    fn navigator_browser_layout_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &mut EmbeddedWebViewHost,
+        show_return_to_previous: bool,
+        reserve_resize_grip: Option<crate::layout::DockPosition>,
+        show_dock_error_footer: bool,
+    ) -> (Option<egui::Rect>, bool) {
         self.ensure_browser_home_on_entry();
         configure_navigator_visuals(ui);
 
@@ -3430,8 +3472,29 @@ impl Workspace {
             self.address_focus_requested = false;
             self.address_edited = false;
         }
-        let bounds = ui.max_rect();
-        let _screen_response = ui.allocate_response(bounds.size(), egui::Sense::hover());
+        let full_bounds = ui.max_rect();
+        let (dock_errors, show_retry_browser) = if show_dock_error_footer {
+            self.visible_browser_error_messages()
+        } else {
+            (Vec::new(), false)
+        };
+        let footer_height = if show_dock_error_footer {
+            navigator_error_feedback::footer_height(
+                full_bounds.width(),
+                &dock_errors,
+                show_retry_browser,
+            )
+        } else {
+            0.0
+        };
+        let bounds = egui::Rect::from_min_max(
+            full_bounds.min,
+            egui::pos2(
+                full_bounds.right(),
+                (full_bounds.bottom() - footer_height).max(full_bounds.top()),
+            ),
+        );
+        let _screen_response = ui.allocate_response(full_bounds.size(), egui::Sense::hover());
 
         let pages = self.flow_browser.pages().to_vec();
         let active_page_id = self.flow_browser.active_page_id();
@@ -3441,17 +3504,31 @@ impl Workspace {
         let active_session_id = self.flow_browser.active_session_id().map(str::to_owned);
         let catalog_needs_retry = self.flow_browser.browser_sessions_need_retry();
         let catalog_busy = self.flow_browser.browser_sessions_busy();
-        let (main_rect, actions) = self.browser_tab_rail.show_navigator(
-            ui,
-            bounds,
-            &pages,
-            active_page_id,
-            &sessions,
-            active_session_id.as_deref(),
-            catalog_needs_retry,
-            catalog_busy,
-            tabs_locked,
-        );
+        let (main_rect, actions) = if show_dock_error_footer {
+            self.browser_tab_rail.show_navigator_dock(
+                ui,
+                bounds,
+                &pages,
+                active_page_id,
+                &sessions,
+                active_session_id.as_deref(),
+                catalog_needs_retry,
+                catalog_busy,
+                tabs_locked,
+            )
+        } else {
+            self.browser_tab_rail.show_navigator(
+                ui,
+                bounds,
+                &pages,
+                active_page_id,
+                &sessions,
+                active_session_id.as_deref(),
+                catalog_needs_retry,
+                catalog_busy,
+                tabs_locked,
+            )
+        };
         self.apply_browser_tab_actions(actions, &pages, active_page_id, ui.ctx());
         if let Some(result) = self.flow_browser.take_catalog_action_result() {
             match result {
@@ -3496,8 +3573,12 @@ impl Workspace {
         header.set_clip_rect(header_rect);
         header.spacing_mut().item_spacing = egui::Vec2::ZERO;
         configure_navigator_toolbar_visuals(&mut header);
-        let return_to_previous =
-            self.navigator_toolbar_ui(&mut header, navigation_enabled, flow_context_enabled);
+        let return_to_previous = self.navigator_toolbar_ui(
+            &mut header,
+            navigation_enabled,
+            flow_context_enabled,
+            show_return_to_previous,
+        );
 
         let mut transient = ui.new_child(
             egui::UiBuilder::new()
@@ -3537,18 +3618,37 @@ impl Workspace {
         } else {
             body_rect.top()
         };
-        let frame_top = transient_bottom
-            .max(body_rect.top())
-            .min(main_rect.bottom());
+        let frame_top = transient_bottom.max(body_rect.top()).min(bounds.bottom());
         let frame_rect = egui::Rect::from_min_max(
             egui::pos2(main_rect.left(), frame_top),
-            main_rect.right_bottom(),
+            egui::pos2(main_rect.right(), bounds.bottom()),
         );
         let frame_painter = ui.painter_at(frame_rect);
         frame_painter.rect_filled(frame_rect, egui::CornerRadius::ZERO, egui::Color32::WHITE);
         let browser_rect = frame_rect;
         if !self.flow_browser.has_page_view() {
             browser_empty_state_ui(ui, browser_rect);
+        }
+        let browser_rect = if let Some(dock) = reserve_resize_grip {
+            let inset = ui.style().interaction.resize_grab_radius_side + 2.0;
+            reserve_browser_resize_grip(browser_rect, dock, inset)
+        } else {
+            browser_rect
+        };
+        if footer_height > 0.0 {
+            let footer_rect = egui::Rect::from_min_max(
+                egui::pos2(full_bounds.left(), bounds.bottom()),
+                full_bounds.right_bottom(),
+            );
+            let (dismiss, retry) =
+                navigator_error_feedback::show(ui, footer_rect, &dock_errors, show_retry_browser);
+            if dismiss {
+                self.dismissed_browser_errors
+                    .extend(dock_errors.iter().cloned());
+            }
+            if retry {
+                self.retry_browser_after_feedback();
+            }
         }
         (Some(browser_rect), return_to_previous)
     }
@@ -3559,6 +3659,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         navigation_enabled: bool,
         flow_context_enabled: bool,
+        show_return_to_previous: bool,
     ) -> bool {
         let (flow_rect, _) = ui.allocate_exact_size(egui::vec2(66.0, 32.0), egui::Sense::hover());
         ui.painter()
@@ -3582,7 +3683,13 @@ impl Workspace {
             egui::Color32::from_rgb(247, 242, 248),
         );
         ui.add_space(24.0);
-        let target_width = ui.available_width().clamp(150.0, 280.0);
+        let action_width = if show_return_to_previous {
+            164.0
+        } else {
+            120.0
+        };
+        let minimum_target_width = if show_return_to_previous { 150.0 } else { 64.0 };
+        let target_width = (ui.available_width() - action_width).clamp(minimum_target_width, 280.0);
         ui.allocate_ui_with_layout(
             egui::vec2(target_width, 42.0),
             egui::Layout::left_to_right(egui::Align::Center),
@@ -3594,27 +3701,65 @@ impl Workspace {
             },
         );
         let mut return_to_previous = false;
+        let dock_overlay_open =
+            !show_return_to_previous && self.browser_tab_rail.dock_overlay_is_open();
         ui.with_layout(
             egui::Layout::right_to_left(egui::Align::Center),
             |actions| {
-                let return_button = actions.add(
-                    egui::Button::new("")
-                        .min_size(egui::vec2(32.0, 32.0))
-                        .fill(NAVIGATOR_PLUM)
-                        .stroke(egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE))
-                        .corner_radius(egui::CornerRadius::same(7)),
-                );
-                crate::shell_icons::paint(
-                    actions.painter(),
-                    return_button.rect.shrink(8.0),
-                    crate::shell_icons::Icon::Back,
-                    egui::Color32::from_rgb(245, 237, 247),
-                );
-                return_to_previous = return_button
-                    .on_hover_text("Revenir à l’écran précédent")
-                    .clicked();
-
-                actions.add_space(12.0);
+                if show_return_to_previous {
+                    let return_button = actions.add(
+                        egui::Button::new("")
+                            .min_size(egui::vec2(32.0, 32.0))
+                            .fill(NAVIGATOR_PLUM)
+                            .stroke(egui::Stroke::new(1.0, NAVIGATOR_PLUM_EDGE))
+                            .corner_radius(egui::CornerRadius::same(7)),
+                    );
+                    crate::shell_icons::paint(
+                        actions.painter(),
+                        return_button.rect.shrink(8.0),
+                        crate::shell_icons::Icon::Back,
+                        egui::Color32::from_rgb(245, 237, 247),
+                    );
+                    return_to_previous = return_button
+                        .on_hover_text("Revenir à l’écran précédent")
+                        .clicked();
+                    actions.add_space(12.0);
+                } else {
+                    let sessions_and_tabs = crate::shell_icons::toolbar_icon_button(
+                        actions,
+                        crate::shell_icons::Icon::Navigation,
+                        true,
+                        "Sessions et onglets",
+                        if dock_overlay_open {
+                            "Fermer les sessions et onglets"
+                        } else {
+                            "Afficher les sessions et onglets"
+                        },
+                        egui::vec2(32.0, 32.0),
+                        if dock_overlay_open {
+                            egui::Color32::WHITE
+                        } else {
+                            NAVIGATOR_PLUM
+                        },
+                        egui::Stroke::new(
+                            1.0,
+                            if dock_overlay_open {
+                                egui::Color32::from_rgb(229, 223, 231)
+                            } else {
+                                NAVIGATOR_PLUM_EDGE
+                            },
+                        ),
+                        if dock_overlay_open {
+                            NAVIGATOR_PLUM
+                        } else {
+                            egui::Color32::from_rgb(245, 237, 247)
+                        },
+                    );
+                    if sessions_and_tabs.clicked() {
+                        self.browser_tab_rail.toggle_dock_overlay();
+                    }
+                    actions.add_space(12.0);
+                }
                 let favorites = crate::shell_icons::toolbar_icon_button(
                     actions,
                     crate::shell_icons::Icon::Bookmark,
@@ -3652,6 +3797,13 @@ impl Workspace {
         move_errors_to_footer: bool,
         show_return_to_previous: bool,
     ) -> (Option<egui::Rect>, bool) {
+        #[cfg(windows)]
+        if !move_errors_to_footer && !show_return_to_previous {
+            return (
+                self.navigator_browser_dock_ui(ui, host, reserve_resize_grip),
+                false,
+            );
+        }
         #[cfg(windows)]
         self.ensure_browser_home_on_entry();
         let navigation_enabled = self.navigation_controls_enabled();
@@ -3820,6 +3972,15 @@ impl Workspace {
         active_page_id: Option<i32>,
         ctx: &egui::Context,
     ) {
+        let close_dock_overlay = actions.cancel_session_edit
+            || actions.retry_catalog
+            || actions.select_session.is_some()
+            || actions.create_session_name.is_some()
+            || actions.rename_session.is_some()
+            || actions.open_page_in_session.is_some()
+            || actions.create_page
+            || actions.activate_page.is_some()
+            || actions.close_page.is_some();
         if actions.retry_catalog {
             self.flow_browser.retry_browser_sessions_catalog();
         }
@@ -3877,12 +4038,15 @@ impl Workspace {
                 };
                 self.address_edited = false;
             }
-            self.pending_address_page_selection = Some(page_id);
+            // A restarted CEF process assigns new IDs. Only wait for this ID
+            // when switching an existing live view, not when reopening its URL.
+            self.pending_address_page_selection =
+                self.flow_browser.has_page_view().then_some(page_id);
             self.pending_address_new_page = false;
             self.pending_address_navigation = None;
-            if let Err(error) = self.flow_browser.activate_page(page_id) {
+            self.last_error = self.flow_browser.activate_page(page_id).err();
+            if self.last_error.is_some() {
                 self.pending_address_page_selection = None;
-                self.last_error = Some(error);
             }
         }
         if let Some(page_id) = actions.close_page {
@@ -3892,6 +4056,9 @@ impl Workspace {
             if let Err(error) = self.flow_browser.close_page(page_id) {
                 self.last_error = Some(error);
             }
+        }
+        if close_dock_overlay {
+            self.browser_tab_rail.close_dock_overlay();
         }
     }
 
@@ -4146,15 +4313,40 @@ impl Workspace {
             return;
         }
         self.browser_was_visible = true;
+        self.request_browser_home_if_missing();
+    }
+
+    #[cfg(windows)]
+    fn should_request_initial_browser_home(&self) -> bool {
         if self.browser.was_opened
             || !self.flow_browser.pages().is_empty()
             || self.flow_browser.has_page_view()
-            || self.open_requested
+            || self.flow_browser.has_pending_startup_contents()
+            || self.pending_navigation.is_some()
+        {
+            return false;
+        }
+        true
+    }
+
+    #[cfg(windows)]
+    fn request_browser_home_if_missing(&mut self) {
+        if self.browser.was_opened
+            || !self.flow_browser.pages().is_empty()
+            || self.flow_browser.has_page_view()
             || self.pending_navigation.is_some()
         {
             return;
         }
-
+        if self.open_requested {
+            if !self.address_edited
+                && (self.address.trim().is_empty() || self.address == BROWSER_HOME_URL)
+                && self.flow_browser.restore_tabs_enabled()
+            {
+                self.restore_snapshot_requested = true;
+            }
+            return;
+        }
         self.flow_mode = true;
         if self.address_edited && !self.address.trim().is_empty() {
             self.restore_snapshot_requested = false;
@@ -4177,8 +4369,8 @@ impl Workspace {
     ) {
         if !visible {
             self.browser_was_visible = false;
-            self.browser.sync(false, None, host);
-            if let Err(error) = self.flow_browser.sync(ctx, frame, false, None) {
+            self.browser.sync(false, None, host, false);
+            if let Err(error) = self.flow_browser.sync(ctx, frame, false, false, None) {
                 self.last_error = Some(error);
             }
             return;
@@ -4236,18 +4428,18 @@ impl Workspace {
         }
         let popup_open = egui::Popup::is_any_open(ctx)
             || ctx.memory(|memory| memory.top_modal_layer().is_some());
+        let hide_viewport_for_overlay = self.browser_tab_rail.should_hide_viewport_for_overlay();
         if let Err(error) = self.flow_browser.sync(
             ctx,
             frame,
-            self.flow_mode
-                && !popup_open
-                && !self.browser_tab_rail.should_hide_viewport_for_overlay(),
+            self.flow_mode,
+            self.flow_mode && !popup_open && !hide_viewport_for_overlay,
             rect,
         ) {
             self.last_error = Some(error);
         }
         if self.flow_mode {
-            self.browser.sync(false, None, host);
+            self.browser.sync(false, None, host, false);
             if self.last_error != previous_error {
                 ctx.request_repaint();
             }
@@ -4302,7 +4494,12 @@ impl Workspace {
                     Some("La zone de la vue intégrée n’a pas pu être calculée.".to_owned());
             }
         }
-        self.browser.sync(true, rect, host);
+        self.browser.sync(
+            !hide_viewport_for_overlay,
+            rect,
+            host,
+            hide_viewport_for_overlay,
+        );
         if !self.address_edited && !self.browser.current_url.is_empty() {
             self.address = self.browser.current_url.clone();
         }
@@ -4539,6 +4736,7 @@ impl EmbeddedBrowser {
         visible: bool,
         rect: Option<egui::Rect>,
         host: &mut EmbeddedWebViewHost,
+        preserve_hidden_view: bool,
     ) {
         if !visible {
             if let Some(view) = host.view(Surface::Sites) {
@@ -4550,8 +4748,16 @@ impl EmbeddedBrowser {
                         ))
                     }
                 }
-                host.suspend(Surface::Sites);
-                self.automation_suspended = true;
+                if preserve_hidden_view {
+                    if let Err(error) = view.set_visible(false) {
+                        self.set_problem_status(format!(
+                            "Impossible de masquer la WebView Sites sous l’overlay : {error}"
+                        ));
+                    }
+                } else {
+                    host.suspend(Surface::Sites);
+                    self.automation_suspended = true;
+                }
             }
         } else if let Some(view) = host.view(Surface::Sites) {
             let geometry_ready = if let Some(rect) = rect {

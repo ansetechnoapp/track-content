@@ -4,7 +4,7 @@ pub(crate) mod protocol;
 use super::super::browser_tabs::PageState;
 use super::windows;
 use eframe::egui;
-use protocol::{Bounds, Command, Config, Event, MAX_MESSAGE, MAX_PAGES, PageId};
+use protocol::{Bounds, Command, Config, Event, MAX_MESSAGE, MAX_PAGES, PageId, StartupRestore};
 use std::{
     collections::VecDeque,
     fs::{self, File, OpenOptions},
@@ -194,6 +194,15 @@ impl Component {
             controlled,
             session_id: initial_session_id,
             session_ids,
+            startup_restore: restore_plan
+                .as_ref()
+                .filter(|(pages, active_index)| {
+                    (2..=MAX_PAGES).contains(&pages.len()) && *active_index < pages.len()
+                })
+                .map(|(pages, active_index)| StartupRestore {
+                    page_count: pages.len(),
+                    active_index: *active_index,
+                }),
         };
         let config_path = profile.join(format!("component-{}.json", uuid::Uuid::new_v4()));
         let mut file = OpenOptions::new()
@@ -267,7 +276,9 @@ impl Component {
                 restore_sent: false,
                 restore_pending: false,
                 last_bounds: bounds,
-                visible: true,
+                // The runtime also starts hidden. Only a Bounds command from
+                // the adopting GUI may expose it in the current viewport.
+                visible: false,
             },
             child,
             executable,

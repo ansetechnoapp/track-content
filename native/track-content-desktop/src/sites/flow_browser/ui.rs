@@ -1,4 +1,6 @@
 //! Small browser controls in the existing Sites toolbar.
+#[cfg(test)]
+use super::BROWSER_HOME_URL;
 use super::{FlowBrowser, controller};
 use eframe::egui;
 
@@ -148,6 +150,12 @@ impl FlowBrowser {
     #[cfg(test)]
     pub(in crate::sites) fn set_ui_test_controlled(&mut self) {
         self.controlled = true;
+    }
+
+    #[cfg(test)]
+    pub(in crate::sites) fn set_ui_test_pending_home_open(&mut self) {
+        self.pending_open = true;
+        self.requested_url = BROWSER_HOME_URL.to_owned();
     }
 
     /// Add the media buttons in right-to-left order inside the compact dock's

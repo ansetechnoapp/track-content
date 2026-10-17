@@ -1,5 +1,13 @@
 # Maquettes de Track Content Desktop
 
+## Décision actuelle — Sessions et onglets en overlay dans le Navigateur docké — 15 octobre 2026
+
+La [maquette ciblée, la spécification et les captures post-build](right-dock-navigator-overlay-2026-10-15/README.md) gardent le Navigateur sur toute la largeur du dock et ouvrent **Sessions et onglets** en overlay. Cette décision remplace la proposition de rail permanent archivée dans [la refonte précédente](right-dock-navigator-redesign-2026-10-15/README.md); le rail latéral de l’écran Navigateur plein écran reste inchangé.
+
+## Proposition précédente — rail permanent du Navigateur docké — 15 octobre 2026
+
+Cette maquette a précédé la décision overlay et ne décrit plus le dock actuel. Ses observations et captures restent conservées pour l’historique; elles ne justifient pas le retour au rail permanent.
+
 ## Style du panneau Sessions du Navigateur — 14 octobre 2026
 
 La [maquette, la spécification des contrôles et la comparaison code–capture](browser-session-panel-style-2026-10-14/README.md) resserrent le menu de session, rendent **Renommer** lisible et font remonter **ONGLETS** dans le rail. Le style est implémenté et compilé (SHA-256 `3f3660c0eff079431fc3fd980df94c3ecf2d1e87c10320ae70e1e3c751b2f613`); l’état ouvert reste à confirmer dans une capture native post-build.
@@ -355,3 +363,15 @@ Le [retour utilisateur, la capture propre et annotée, la maquette avant/après,
 ## Sélecteur de projet Flow — 15 octobre 2026
 
 La [capture annotée, la comparaison avant/après et la spécification](browser-project-picker-contrast-2026-10-15/README.md) ciblent le bouton « Choisir un projet » dans le bandeau sombre. Un fond lin, un libellé aubergine et un contour net rendent son action lisible.
+
+## Rail Navigateur en overlay dans le panneau droit — 15 octobre 2026
+
+La [maquette pré-code, la spécification, le build et les captures de l’overlay](right-dock-navigator-overlay-2026-10-15/README.md) gardent Sessions et Onglets derrière une icône du bandeau Flow. Le dock fermé donne toute la largeur au navigateur; l’overlay masque le moteur navigateur actif (CEF ou WebView2 classique) et se ferme après une action de sélection ou d’onglet.
+
+## Raccord du Studio de montage et du Navigateur — 16 octobre 2026
+
+La [revue, les maquettes, la spécification, le build et les captures post-build](editing-studio-divider-2026-10-16/README.md) documentent le raccord du Studio de montage et du dock Navigateur. Le Studio couvre maintenant ses marges extérieures supérieure, gauche et inférieure ainsi que la marge du séparateur; un filet unique délimite le panneau et garde le retour teal au redimensionnement.
+
+## Parcours de validation et commentaires facultatifs — 16 octobre 2026
+
+La [revue du parcours, les deux états de maquette, l’implémentation et les captures](studio-flow-guidance-2026-10-16/README.md) expliquent ce que fait l’approbation de la planche et offrent un passage direct vers la conversation **Agents**. Le retour sur une frame est explicitement facultatif; le bouton de continuation n’envoie pas de commentaire et ne lance pas le rendu.

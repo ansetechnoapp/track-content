@@ -50,6 +50,24 @@ Si `project_id` est omis, le run est rangé sous `desktop-global`. Les opératio
 
 Cette commande ne rend pas les autres modules `/tools` exécutables à elle seule. Chaque adaptateur reste bloqué tant que ses précontrôles, ses réglages et ses résultats ne sont pas portés et vérifiés dans le catalogue natif.
 
+## Recherche B-roll dans le navigateur intégré
+
+`agent-control.mjs broll-search` ouvre les recherches publiques Pexels, Pixabay, Mixkit, Coverr et Openverse dans le profil CEF isolé **Recherche B-roll**. Il attend une confirmation CDP de la page avant de répondre `loaded`; un défi anti-bot, une connexion, une 404 ou un délai est rendu comme un état distinct, jamais comme une page chargée. `--window-session-id` choisit la fenêtre Desktop et `--browser-profile` le profil; la commande s’arrête si le profil manque et ne bascule pas vers **Personnel**. Les filtres URL observés sont l’orientation paysage et le 4K sur Pexels, et le 4K sur Pixabay. Le formulaire Mixkit transforme la recherche en `/free-stock-video/discover/<slug>/`; sa route `/search/?s=` directe renvoie une 404.
+
+`broll-results` lit les cartes déjà présentes dans une page de recherche Pexels, Pixabay, Mixkit ou Coverr. Il renvoie le titre, le lien, la vignette, l’aperçu et le texte visible, avec des indicateurs sponsorisé/premium/IA quand la carte les expose; il n’ouvre pas les fiches et ne télécharge rien. Si plusieurs onglets du même site sont ouverts, fournir le `target_id` affiché par `targets chrome_sites`. Le résultat est limité aux éléments déjà chargés dans la page.
+
+```powershell
+$Control = 'C:\Users\kevin\Allproject\track_content\native\track-content-desktop\agent-control.mjs'
+node $Control status
+node $Control --window-session-id <desktop-session-id> --orientation horizontal broll-search pexels 'forest sunrise wide shot'
+node $Control --window-session-id <desktop-session-id> --resolution 4k broll-search pexels 'forest sunrise wide shot'
+node $Control --window-session-id <desktop-session-id> --resolution 4k broll-search pixabay 'forest sunrise wide shot'
+node $Control targets chrome_sites
+node $Control --limit 20 broll-results coverr <target_id>
+```
+
+Lire [le guide des sites, licences et méthodes B-roll](../../memory/agents/10-recherche-medias-broll.md) pour les sources adaptées, les règles de sélection et le parcours d’acquisition. Lire [le guide live](docs/agent-first/live-control.md#contrôle-général-du-navigateur) pour le contrat fenêtre/profil et CDP. Openverse sert aux images fixes; YouTube et Clip.Cafe sont des outils de référence, pas des sources de B-roll publiable sans droits établis. Les filtres et les routes changent avec les sites; les nouvelles options ne deviennent automatisables qu’après observation dans le navigateur intégré.
+
 ## Frames de conception et retours du Studio de montage
 
 Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Le [schéma de manifeste et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node native/track-content-desktop/agent-control.mjs studio <project-id> design|frame|video|timeline` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `desktop status` expose aussi `state.studio`.

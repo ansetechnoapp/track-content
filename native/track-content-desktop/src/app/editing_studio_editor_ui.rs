@@ -12,10 +12,10 @@ use super::{
 use crate::editing_studio::{Comment, Workspace as StudioWorkspace};
 
 const PANEL_FILL: egui::Color32 = egui::Color32::from_rgb(25, 35, 37);
-const PANEL_STROKE: egui::Color32 = egui::Color32::from_rgb(54, 69, 70);
+const PANEL_STROKE: egui::Color32 = super::editing_studio_ui::STUDIO_BORDER;
 const TIMELINE_FILL: egui::Color32 = egui::Color32::from_rgb(22, 30, 33);
 const TIMELINE_CANVAS: egui::Color32 = egui::Color32::from_rgb(15, 22, 24);
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(16, 156, 128);
+const ACCENT: egui::Color32 = super::editing_studio_ui::STUDIO_ACCENT;
 const TIMELINE_TEXT: egui::Color32 = egui::Color32::from_rgb(226, 236, 233);
 
 pub(super) fn apply_studio_theme(ui: &mut egui::Ui) {
@@ -35,7 +35,7 @@ pub(super) fn render_editor_workspace(
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
     editor_ui: &mut EditingStudioUiState,
-) -> (Option<egui::Rect>, bool) {
+) -> (Option<egui::Rect>, bool, bool) {
     apply_studio_theme(ui);
     let studio_rect = ui.clip_rect().intersect(ctx.content_rect());
     ui.set_max_width(studio_content_width(ui, ctx));
@@ -48,10 +48,11 @@ pub(super) fn render_editor_workspace(
 
     let mut reader_rect = None;
     let mut add_render_requested = false;
+    let mut continue_to_agents = false;
     match editor_ui.view {
         EditingStudioView::FrameReview => {
             ui.add_space(8.0);
-            frame_review_layout(ui, ctx, workspace);
+            frame_review_layout(ui, ctx, workspace, &mut continue_to_agents);
         }
         EditingStudioView::VideoReview => {
             ui.add_space(8.0);
@@ -99,10 +100,17 @@ pub(super) fn render_editor_workspace(
         add_render_requested |= library_drawer(ctx, workspace, editor_ui);
     }
     if editor_ui.design_board_open {
-        design_board_modal(ctx, workspace, editor_ui, navigation_rect, studio_rect);
+        design_board_modal(
+            ctx,
+            workspace,
+            editor_ui,
+            navigation_rect,
+            studio_rect,
+            &mut continue_to_agents,
+        );
         reader_rect = None;
     }
-    (reader_rect, add_render_requested)
+    (reader_rect, add_render_requested, continue_to_agents)
 }
 
 fn render_view_navigation(ui: &mut egui::Ui, editor_ui: &mut EditingStudioUiState) -> egui::Rect {
@@ -208,7 +216,12 @@ fn studio_content_width(ui: &egui::Ui, ctx: &egui::Context) -> f32 {
         .min((ctx.content_rect().width() - 24.0).max(320.0))
 }
 
-fn frame_review_layout(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut StudioWorkspace) {
+fn frame_review_layout(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    workspace: &mut StudioWorkspace,
+    continue_to_agents: &mut bool,
+) {
     let available = egui::vec2(studio_content_width(ui, ctx), ui.available_height());
     let gap = 12.0;
     let grip_width = 8.0;
@@ -262,7 +275,9 @@ fn frame_review_layout(ui: &mut egui::Ui, ctx: &egui::Context, workspace: &mut S
                     .stroke(egui::Stroke::new(1.0, PANEL_STROKE))
                     .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(egui::Margin::same(14))
-                    .show(ui, |ui| comments_panel_ui(ui, ctx, workspace));
+                    .show(ui, |ui| {
+                        comments_panel_ui(ui, ctx, workspace, continue_to_agents)
+                    });
             },
         );
     });
@@ -277,6 +292,7 @@ fn design_board_modal(
     editor_ui: &mut EditingStudioUiState,
     navigation_rect: egui::Rect,
     studio_rect: egui::Rect,
+    continue_to_agents: &mut bool,
 ) {
     let screen = ctx.content_rect();
     let work_area = design_board_work_area(screen, studio_rect, navigation_rect);
@@ -345,6 +361,7 @@ fn design_board_modal(
                         &mut editor_ui.view,
                         &mut editor_ui.design_board_open,
                         &mut editor_ui.design_board_columns,
+                        continue_to_agents,
                     );
                 });
         });

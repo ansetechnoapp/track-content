@@ -5,9 +5,10 @@
 
 use super::{
     Arc, ArtifactAction, ArtifactRecord, AtomicBool, ComparisonImportMessage,
-    ComparisonProbeMessage, ComparisonProbeTarget, Database, OperationRecord, Ordering, PathBuf,
-    Screen, SystemTime, TrackContentApp, TryRecvError, UNIX_EPOCH, Value, comparison_pick_file,
-    egui, json, local_desktop_artifact_path, mpsc, project_tool_artifacts, worker,
+    ComparisonLoadMessage, ComparisonProbeMessage, ComparisonProbeTarget, Database,
+    OperationRecord, Ordering, PathBuf, Screen, SystemTime, TrackContentApp, TryRecvError,
+    UNIX_EPOCH, Value, comparison_pick_file, egui, json, local_desktop_artifact_path, mpsc,
+    project_tool_artifacts, worker,
 };
 
 #[derive(Debug)]
@@ -711,42 +712,107 @@ impl TrackContentApp {
             return;
         }
         let project_id = self.shell.project_id.clone();
-        let loaded = Database::open().and_then(|database| {
-            let (revision, content) = database.load_project_revision(&project_id)?;
-            let artifacts = database.list_artifacts(&project_id)?;
-            Ok((revision, content, artifacts))
+        if self
+            .workspaces
+            .comparison_tasks
+            .loading_project_id
+            .as_deref()
+            == Some(&project_id)
+            || self
+                .workspaces
+                .comparison_tasks
+                .load_failed_project_id
+                .as_deref()
+                == Some(&project_id)
+        {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.workspaces.comparison_tasks.loading_project_id = Some(project_id.clone());
+        self.workspaces.comparison_tasks.load_failed_project_id = None;
+        self.workspaces.comparison_tasks.load_rx = Some(receiver);
+        self.workspaces.comparison.notice = Some(format!(
+            "Chargement de la comparaison du projet {project_id}…"
+        ));
+        self.workspaces.comparison.error = None;
+        std::thread::spawn(move || {
+            let result = Database::open().and_then(|database| {
+                let (revision, content) = database.load_project_revision(&project_id)?;
+                let artifacts = database.list_artifacts(&project_id)?;
+                Ok((revision, content, artifacts))
+            });
+            let _ = sender.send(ComparisonLoadMessage::Finished { project_id, result });
         });
-        match loaded {
-            Ok((revision, content, artifacts)) => {
-                let draft = match content.get("comparison").filter(|value| value.is_object()) {
-                    Some(value) => {
-                        match serde_json::from_value::<crate::comparison::Draft>(value.clone()) {
-                            Ok(draft) => draft,
-                            Err(error) => {
-                                self.workspaces.comparison.error = Some(format!(
-                                    "La fiche de comparaison existante est illisible et reste intacte : {error}"
-                                ));
-                                return;
+    }
+
+    pub(super) fn poll_comparison_load(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.workspaces.comparison_tasks.load_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(ComparisonLoadMessage::Finished { project_id, result }) => {
+                self.workspaces.comparison_tasks.loading_project_id = None;
+                if project_id != self.shell.project_id {
+                    return;
+                }
+                match result {
+                    Ok((revision, content, artifacts)) => {
+                        let draft = match content
+                            .get("comparison")
+                            .filter(|value| value.is_object())
+                        {
+                            Some(value) => {
+                                match serde_json::from_value::<crate::comparison::Draft>(
+                                    value.clone(),
+                                ) {
+                                    Ok(draft) => draft,
+                                    Err(error) => {
+                                        self.workspaces.comparison_tasks.load_failed_project_id =
+                                            Some(project_id);
+                                        self.workspaces.comparison.error = Some(format!(
+                                            "La fiche de comparaison existante est illisible et reste intacte : {error}"
+                                        ));
+                                        return;
+                                    }
+                                }
                             }
-                        }
+                            _ => crate::comparison::Draft::default(),
+                        };
+                        self.workspaces.comparison_tasks.load_failed_project_id = None;
+                        self.workspaces.comparison = crate::comparison::Workspace {
+                            draft,
+                            loaded_project_id: project_id,
+                            loaded_revision: revision,
+                            dirty: false,
+                            error: None,
+                            notice: Some(format!("Fiche chargée depuis la révision {revision}.")),
+                            artifacts: artifacts
+                                .into_iter()
+                                .filter(|artifact| artifact.tool_id == "comparison")
+                                .collect(),
+                            preview: None,
+                        };
                     }
-                    _ => crate::comparison::Draft::default(),
-                };
-                self.workspaces.comparison = crate::comparison::Workspace {
-                    draft,
-                    loaded_project_id: project_id,
-                    loaded_revision: revision,
-                    dirty: false,
-                    error: None,
-                    notice: Some(format!("Fiche chargée depuis la révision {revision}.")),
-                    artifacts: artifacts
-                        .into_iter()
-                        .filter(|artifact| artifact.tool_id == "comparison")
-                        .collect(),
-                    preview: None,
-                };
+                    Err(error) => {
+                        self.workspaces.comparison_tasks.load_failed_project_id = Some(project_id);
+                        self.workspaces.comparison.error = Some(error);
+                    }
+                }
             }
-            Err(error) => self.workspaces.comparison.error = Some(error),
+            Err(TryRecvError::Empty) => {
+                self.workspaces.comparison_tasks.load_rx = Some(receiver);
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            Err(TryRecvError::Disconnected) => {
+                if let Some(project_id) = self.workspaces.comparison_tasks.loading_project_id.take()
+                    && project_id == self.shell.project_id
+                {
+                    self.workspaces.comparison_tasks.load_failed_project_id = Some(project_id);
+                    self.workspaces.comparison.error = Some(
+                        "Le chargement du projet s’est interrompu avant son résultat.".to_owned(),
+                    );
+                }
+            }
         }
     }
 
@@ -1886,6 +1952,43 @@ impl TrackContentApp {
                 self.shell.screen = Screen::Projects;
             }
         });
+        if self
+            .workspaces
+            .comparison_tasks
+            .loading_project_id
+            .as_deref()
+            == Some(self.shell.project_id.as_str())
+            && self.workspaces.comparison.loaded_project_id != self.shell.project_id
+        {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.spinner();
+                ui.label("Chargement du brouillon et des artefacts du projet…");
+            });
+            return;
+        }
+        if self
+            .workspaces
+            .comparison_tasks
+            .load_failed_project_id
+            .as_deref()
+            == Some(self.shell.project_id.as_str())
+            && self.workspaces.comparison.loaded_project_id != self.shell.project_id
+        {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.colored_label(
+                    crate::ui_theme::error(ui),
+                    self.workspaces.comparison.error.as_deref().unwrap_or(
+                        "Le chargement a échoué. Réessaie après avoir vérifié le stockage Desktop.",
+                    ),
+                );
+                if ui.button("Réessayer le chargement").clicked() {
+                    self.workspaces.comparison_tasks.load_failed_project_id = None;
+                    self.workspaces.comparison.error = None;
+                    self.ensure_comparison_loaded();
+                }
+            });
+            return;
+        }
         if self.workspaces.comparison.loaded_project_id.is_empty() {
             crate::ui_theme::workspace_panel(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -1951,6 +2054,7 @@ impl TrackContentApp {
                 .clicked()
             {
                 self.workspaces.comparison = crate::comparison::Workspace::default();
+                self.workspaces.comparison_tasks.load_failed_project_id = None;
                 self.ensure_comparison_loaded();
             }
             ui.label(format!(

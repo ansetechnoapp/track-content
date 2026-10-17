@@ -17,6 +17,9 @@ struct State {
     config: Config,
     events: mpsc::Sender<Event>,
     browsers: Vec<Browser>,
+    // CEF shutdown must also await rejected/restored browsers that never join
+    // the shell's admitted pages or session catalogue.
+    live_browsers: HashMap<i32, Browser>,
     page_order: Vec<i32>,
     page_sessions: HashMap<i32, String>,
     contexts: crate::session_contexts::SessionContexts,
@@ -29,11 +32,100 @@ struct State {
 }
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BeginRestoreOutcome {
     Started,
     Duplicate,
     Rejected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BrowserAdmission {
+    RestoreSlot(usize),
+    NewPage,
+    IgnoreUnrequested,
+    Reject,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RestoreProgress {
+    Pending,
+    Complete,
+}
+
+fn begin_restore(
+    restore_plan: &mut Option<(usize, usize)>,
+    restore_target: &mut Option<(usize, usize)>,
+    restore_slots: &mut Option<Vec<Option<i32>>>,
+    page_order: &[i32],
+    browser_count: usize,
+    plan: (usize, usize),
+) -> BeginRestoreOutcome {
+    let (active_index, page_count) = plan;
+    if !(2..=MAX_PAGES).contains(&page_count) || active_index >= page_count {
+        return BeginRestoreOutcome::Rejected;
+    }
+    if *restore_plan == Some(plan) {
+        return BeginRestoreOutcome::Duplicate;
+    }
+    if restore_plan.is_some() || restore_target.is_some() || browser_count != 1 {
+        return BeginRestoreOutcome::Rejected;
+    }
+    *restore_plan = Some(plan);
+    *restore_target = Some(plan);
+    let mut slots = vec![None; page_count];
+    if let Some(first) = page_order.first().copied() {
+        slots[0] = Some(first);
+    }
+    *restore_slots = Some(slots);
+    BeginRestoreOutcome::Started
+}
+
+fn assign_restore_slot(
+    restore_target: &mut Option<(usize, usize)>,
+    restore_slots: &mut Option<Vec<Option<i32>>>,
+    page_order: &mut Vec<i32>,
+    active_page_id: &mut Option<i32>,
+    index: usize,
+    page_id: i32,
+) -> Option<RestoreProgress> {
+    let (active_index, expected) = (*restore_target)?;
+    let slots = restore_slots.as_mut()?;
+    if index >= expected || index >= slots.len() || slots[index].is_some() {
+        return None;
+    }
+    slots[index] = Some(page_id);
+    if index == 0 && active_page_id.is_none() {
+        *active_page_id = Some(page_id);
+    }
+    if !slots.iter().all(Option::is_some) {
+        return Some(RestoreProgress::Pending);
+    }
+    *page_order = slots
+        .iter()
+        .map(|id| id.expect("checked filled restore slot"))
+        .collect();
+    *active_page_id = page_order.get(active_index).copied();
+    *restore_target = None;
+    Some(RestoreProgress::Complete)
+}
+
+fn classify_browser_creation(
+    explicit_creation: bool,
+    restore_index: Option<usize>,
+    restore_target: Option<(usize, usize)>,
+    restore_slot_available: bool,
+) -> BrowserAdmission {
+    if !explicit_creation && restore_index.is_none() {
+        return BrowserAdmission::IgnoreUnrequested;
+    }
+    match (restore_target, restore_index) {
+        (Some((_, expected)), Some(index)) if index < expected && restore_slot_available => {
+            BrowserAdmission::RestoreSlot(index)
+        }
+        (Some(_), _) | (None, Some(_)) => BrowserAdmission::Reject,
+        (None, None) => BrowserAdmission::NewPage,
+    }
 }
 
 pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, String> {
@@ -92,6 +184,15 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
     if !valid_url(&config.url) {
         return Err("Destination refusée par le routeur CEF.".into());
     }
+    if config
+        .startup_restore
+        .is_some_and(|restore| !restore.is_valid())
+    {
+        return Err("Plan de restauration initiale CEF invalide.".into());
+    }
+    let startup_restore = config
+        .startup_restore
+        .map(|restore| (restore.active_index, restore.page_count));
     std::fs::create_dir_all(&config.profile).map_err(|e| e.to_string())?;
     let events = ipc::start(&config);
     STATE.with(|state| {
@@ -99,14 +200,15 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
             config: config.clone(),
             events,
             browsers: Vec::new(),
+            live_browsers: HashMap::new(),
             page_order: Vec::new(),
             page_sessions: HashMap::new(),
             contexts: crate::session_contexts::SessionContexts::default(),
             active_page_id: None,
-            restore_target: None,
-            restore_plan: None,
-            restore_slots: None,
-            visible: true,
+            restore_target: startup_restore,
+            restore_plan: startup_restore,
+            restore_slots: startup_restore.map(|(_, page_count)| vec![None; page_count]),
+            visible: false,
             closing: false,
         })
     });
@@ -117,6 +219,16 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
         persist_session_cookies: 1,
         log_file: CefString::from(config.profile.join("cef.log").to_string_lossy().as_ref()),
         ..Default::default()
+    };
+    // Keep this thread's guard installed through CEF shutdown. Chrome may show
+    // its root HWND before a posted WindowReady task can attach it to Desktop.
+    let _window_guard = if crate::native_chrome::enabled() {
+        Some(crate::native_window_guard::Guard::install(
+            config.parent_window as _,
+            config.parent_process_id,
+        )?)
+    } else {
+        None
     };
     let mut app = BrowserApp::new(config.controlled);
     if initialize(
@@ -218,6 +330,39 @@ fn browsers() -> Vec<Browser> {
     })
 }
 
+fn live_browsers() -> Vec<Browser> {
+    STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .map(|state| state.live_browsers.values().cloned().collect())
+            .unwrap_or_default()
+    })
+}
+
+fn close_runtime(force: bool) {
+    STATE.with(|state| {
+        if let Some(state) = state.borrow_mut().as_mut() {
+            state.closing = true;
+            state.visible = false;
+        }
+    });
+    let pages = live_browsers();
+    if pages.is_empty() {
+        emit(Event::Closed);
+        quit_message_loop();
+        return;
+    }
+    for browser in pages {
+        if let Some(host) = browser.host() {
+            if crate::native_chrome::enabled() {
+                crate::native_window_guard::suspend(host.window_handle().0 as _);
+            }
+            host.close_browser(i32::from(force));
+        }
+    }
+}
+
 fn ensure_request_context(session_id: &str) -> Result<(), String> {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
@@ -274,6 +419,15 @@ fn emit_restore_complete() {
 }
 
 fn create_browser(url: &str, session_id: &str, restore_index: Option<usize>) -> bool {
+    create_browser_with_focus(url, session_id, restore_index, false)
+}
+
+fn create_browser_with_focus(
+    url: &str,
+    session_id: &str,
+    restore_index: Option<usize>,
+    focus_address: bool,
+) -> bool {
     let Some(config) = STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone())) else {
         return false;
     };
@@ -303,17 +457,14 @@ fn create_browser(url: &str, session_id: &str, restore_index: Option<usize>) -> 
         ..Default::default()
     };
     let window = if crate::native_chrome::enabled() {
-        WindowInfo {
-            bounds: rect(config.bounds),
-            ..window.set_as_popup(sys::HWND(std::ptr::null_mut()), "Track Content")
-        }
+        crate::native_chrome::window_info(config.bounds)
     } else {
         window.set_as_child(
             sys::HWND(config.parent_window as *mut _),
             &rect(config.bounds),
         )
     };
-    let mut client = BrowserClient::new(true, restore_index);
+    let mut client = BrowserClient::new(true, true, restore_index, focus_address);
     let created = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let Some(state) = state.as_mut() else {
@@ -338,6 +489,63 @@ fn create_browser(url: &str, session_id: &str, restore_index: Option<usize>) -> 
         return false;
     }
     true
+}
+
+pub(crate) fn command_error(message: &str) {
+    emit(Event::Error {
+        message: message.into(),
+    });
+}
+
+pub(crate) fn open_chrome_page(source: Option<i32>, url: &str, focus_address: bool) {
+    let Some(session_id) = source.and_then(page_session_id) else {
+        command_error("La commande Chromium ne désigne aucune session connue.");
+        return;
+    };
+    let unavailable = STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .is_none_or(|state| state.closing || state.restore_target.is_some())
+    });
+    if unavailable {
+        command_error("Le navigateur termine son initialisation ou sa fermeture.");
+        return;
+    }
+    if url.starts_with("chrome://") {
+        let existing = browsers().into_iter().find(|browser| {
+            page_session_id(browser.identifier()).as_deref() == Some(session_id.as_str())
+                && browser.main_frame().is_some_and(|frame| {
+                    CefString::from(&frame.url())
+                        .to_string()
+                        .trim_end_matches('/')
+                        == url.trim_end_matches('/')
+                })
+        });
+        if let Some(existing) = existing {
+            activate_page(existing.identifier());
+            return;
+        }
+    }
+    if browsers().len() >= MAX_PAGES {
+        command_error("Le navigateur est limité à 32 pages ouvertes.");
+        return;
+    }
+    let _ = create_browser_with_focus(url, &session_id, None, focus_address);
+}
+
+pub(crate) fn select_chrome_page(selection: crate::native_commands::Selection) {
+    let target = STATE.with(|state| {
+        let state = state.borrow();
+        let state = state.as_ref()?;
+        if state.closing || state.restore_target.is_some() {
+            return None;
+        }
+        crate::native_commands::selected_page(&state.page_order, state.active_page_id, selection)
+    });
+    if let Some(target) = target {
+        activate_page(target);
+    }
 }
 
 fn show_active(bounds: Bounds, visible: bool) {
@@ -391,16 +599,7 @@ fn update_view(mut browser: Browser, bounds: Bounds, visible: bool) {
                 crate::native_chrome::display(parent as _, parent_pid, child, bounds, visible)
             {
                 emit(Event::Error { message });
-                STATE.with(|s| {
-                    if let Some(state) = s.borrow_mut().as_mut() {
-                        state.closing = true;
-                    }
-                });
-                for page in browsers() {
-                    if let Some(host) = page.host() {
-                        host.close_browser(1);
-                    }
-                }
+                close_runtime(true);
             }
         }
         return;
@@ -497,12 +696,12 @@ fn activate_page(identifier: i32) {
                 session_id,
             });
         }
-        let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(identifier)));
+        let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(identifier, false)));
     }
 }
 
 wrap_task! {
-    struct WindowReady { identifier: i32 }
+    struct WindowReady { identifier: i32, focus_address: bool }
     impl Task {
         fn execute(&self) {
             let browser = browsers().into_iter().find(|b| b.identifier() == self.identifier);
@@ -512,7 +711,7 @@ wrap_task! {
             // Chrome style calls OnAfterCreated before the BrowserView joins its
             // native child Widget. Wait for CEF to finish that construction.
             if window.is_null() {
-                let _ = post_delayed_task(ThreadId::UI, Some(&mut WindowReady::new(self.identifier)), 10);
+                let _ = post_delayed_task(ThreadId::UI, Some(&mut WindowReady::new(self.identifier, self.focus_address)), 10);
                 return;
             }
             if browser.is_popup()!=0 {crate::native_metrics::register_popup(window as _);}
@@ -523,7 +722,7 @@ wrap_task! {
             });
             show_active(bounds, visible);
             if crate::native_chrome::enabled() && crate::native_metrics::get(window as _).is_none() && !closing {
-                let _ = post_delayed_task(ThreadId::UI, Some(&mut WindowReady::new(self.identifier)), 16);
+                let _ = post_delayed_task(ThreadId::UI, Some(&mut WindowReady::new(self.identifier, self.focus_address)), 16);
                 return;
             }
             if is_active {
@@ -534,6 +733,12 @@ wrap_task! {
         }
             }
             emit_page_metadata(&browser, None);
+            if is_active && visible && !closing && self.focus_address {
+                let command = unsafe { sys::cef_id_for_command_id_name(c"IDC_FOCUS_LOCATION".as_ptr()) };
+                if command >= 0 && host.can_execute_chrome_command(command) != 0 {
+                    host.execute_chrome_command(command, WindowOpenDisposition::CURRENT_TAB);
+                }
+            }
             if closing { host.close_browser(0); }
         }
     }
@@ -545,10 +750,7 @@ wrap_task! {
         fn execute(&self) {
             match &self.command {
                 Command::Close => {
-                    STATE.with(|s| { if let Some(s) = s.borrow_mut().as_mut() { s.closing = true; } });
-                    let all = browsers();
-                    if all.is_empty() { quit_message_loop(); }
-                    for browser in all { if let Some(host) = browser.host() { host.close_browser(0); } }
+                    close_runtime(false);
                 }
                 Command::Bounds { bounds, visible } => {
                     STATE.with(|s| { if let Some(s) = s.borrow_mut().as_mut() { s.config.bounds = *bounds; s.visible = *visible; } });
@@ -572,32 +774,17 @@ wrap_task! {
                     }
                 }
                 Command::BeginRestore { page_count, active_index } => {
-                    let valid = (2..=MAX_PAGES).contains(page_count)
-                        && *active_index < *page_count;
                     let outcome = STATE.with(|state| {
                         let mut state = state.borrow_mut();
                         let Some(state) = state.as_mut() else { return BeginRestoreOutcome::Rejected; };
-                        if !valid {
-                            return BeginRestoreOutcome::Rejected;
-                        }
-                        let plan = (*active_index, *page_count);
-                        if state.restore_plan == Some(plan) {
-                            return BeginRestoreOutcome::Duplicate;
-                        }
-                        if state.restore_plan.is_some()
-                            || state.restore_target.is_some()
-                            || state.browsers.len() != 1
-                        {
-                            return BeginRestoreOutcome::Rejected;
-                        }
-                        state.restore_plan = Some(plan);
-                        state.restore_target = Some(plan);
-                        let mut slots = vec![None; *page_count];
-                        if let Some(first) = state.page_order.first().copied() {
-                            slots[0] = Some(first);
-                        }
-                        state.restore_slots = Some(slots);
-                        BeginRestoreOutcome::Started
+                        begin_restore(
+                            &mut state.restore_plan,
+                            &mut state.restore_target,
+                            &mut state.restore_slots,
+                            &state.page_order,
+                            state.browsers.len(),
+                            (*active_index, *page_count),
+                        )
                     });
                     match outcome {
                         BeginRestoreOutcome::Started => {}
@@ -755,8 +942,7 @@ wrap_task! {
         fn execute(&self) {
             let alive = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| parent_alive(&s.config)));
             if !alive {
-                STATE.with(|state| {if let Some(state)=state.borrow_mut().as_mut(){state.closing=true;}});
-                for browser in browsers() { if let Some(host) = browser.host() { host.close_browser(1); } }
+                close_runtime(true);
             } else {
                 if crate::native_chrome::enabled() {
                     let config = STATE.with(|s| s.borrow().as_ref().map(|s| (s.config.bounds, s.visible)));
@@ -791,7 +977,7 @@ wrap_browser_process_handler! {
     struct ProcessHandler;
     impl BrowserProcessHandler {
         fn default_client(&self) -> Option<Client> {
-            crate::native_chrome::enabled().then(|| BrowserClient::new(false, None))
+            crate::native_chrome::enabled().then(|| BrowserClient::new(false, false, None, false))
         }
         fn on_context_initialized(&self) {
             let config = STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone()));
@@ -799,18 +985,20 @@ wrap_browser_process_handler! {
             for session_id in &config.session_ids {
                 if let Err(message) = ensure_request_context(session_id) {
                     emit(Event::Error { message });
-                    quit_message_loop();
+                    close_runtime(true);
                     return;
                 }
             }
             if let Err(message) = ensure_request_context(&config.session_id) {
                 emit(Event::Error { message });
-                quit_message_loop();
+                close_runtime(true);
                 return;
             }
-            if !create_browser(&config.url, &config.session_id, None) {
+            // Assign restore slot zero before CEF can replay another profile page.
+            let initial_restore_index = config.startup_restore.map(|_| 0);
+            if !create_browser(&config.url, &config.session_id, initial_restore_index) {
                 emit(Event::Error { message: "Création du composant Chromium impossible.".into() });
-                quit_message_loop();
+                close_runtime(true);
             }
             let _ = post_delayed_task(ThreadId::UI, Some(&mut ParentWatch::new()), 500);
         }
@@ -818,11 +1006,13 @@ wrap_browser_process_handler! {
 }
 
 wrap_client! {
-    struct BrowserClient { select_new: bool, restore_index: Option<usize> }
+    struct BrowserClient { select_new: bool, explicit_creation: bool, restore_index: Option<usize>, focus_address: bool }
     impl Client {
-        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lifetime::new(self.select_new, self.restore_index)) }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lifetime::new(self.select_new, self.explicit_creation, self.restore_index, self.focus_address)) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Display::new()) }
         fn focus_handler(&self) -> Option<FocusHandler> { Some(PageFocus::new()) }
+        fn command_handler(&self) -> Option<CommandHandler> { Some(crate::native_commands::Commands::new()) }
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(crate::native_commands::ContextCommands::new()) }
     }
 }
 
@@ -841,7 +1031,14 @@ wrap_display_handler! {
     struct Display;
     impl DisplayHandler {
         fn on_fullscreen_mode_change(&self, browser:Option<&mut Browser>,fullscreen:i32) {
-            if let Some(host)=browser.and_then(|browser|browser.host()) {crate::native_metrics::fullscreen(host.window_handle().0 as _,fullscreen!=0);}
+            if let Some(host)=browser.and_then(|browser|browser.host()) {
+                crate::native_metrics::fullscreen(host.window_handle().0 as _,false);
+                if fullscreen != 0 {
+                    // Page fullscreen stays inside Desktop's child hierarchy.
+                    // Exit it rather than let Chrome replace the shell frame.
+                    host.exit_fullscreen(1);
+                }
+            }
         }
         fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
             if frame.is_some_and(|f| f.is_main() != 0)
@@ -925,7 +1122,7 @@ fn bookmark_import_script(
 }
 
 wrap_life_span_handler! {
-    struct Lifetime { select_new: bool, restore_index: Option<usize> }
+    struct Lifetime { select_new: bool, explicit_creation: bool, restore_index: Option<usize>, focus_address: bool }
     impl LifeSpanHandler {
         fn on_before_popup(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _popup_id: i32,
             target_url: Option<&CefString>, _target_frame_name: Option<&CefString>, _target_disposition: WindowOpenDisposition,
@@ -942,52 +1139,93 @@ wrap_life_span_handler! {
             }
             if let Some(client) = client {
                 // A popup is a new top-level page, not the restore slot of its opener.
-                *client = Some(BrowserClient::new(true, None));
+                *client = Some(BrowserClient::new(true, true, None, false));
             }
             // Preserve real popup/opener semantics, but create its page inside the same viewport.
             if let (Some(info), Some(config)) = (window_info, STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone()))) {
                 let native = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..Default::default() };
                 *info = if crate::native_chrome::enabled() {
-                    WindowInfo { bounds: rect(config.bounds), ..native.set_as_popup(sys::HWND(std::ptr::null_mut()), "Track Content") }
+                    crate::native_chrome::window_info(config.bounds)
                 } else { native.set_as_child(sys::HWND(config.parent_window as *mut _), &rect(config.bounds)) };
             }
             0
         }
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return; };
+            let closing = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let Some(state) = state.as_mut() else { return true; };
+                state.live_browsers.insert(browser.identifier(), browser.clone());
+                state.closing
+            });
+            if closing {
+                if let Some(host) = browser.host() { host.close_browser(1); }
+                return;
+            }
             if browsers().len() >= MAX_PAGES {
                 if let Some(host) = browser.host() { host.close_browser(1); }
                 return;
             }
             let identifier = browser.identifier();
-            let request_context = browser.host().and_then(|host| host.request_context());
-            let session_id = request_context.and_then(|mut context| request_context_session_id(&mut context));
+            let admission = STATE.with(|state| {
+                let state = state.borrow();
+                let Some(state) = state.as_ref() else { return BrowserAdmission::Reject; };
+                let slot_available = self.restore_index.is_some_and(|index| {
+                    state.restore_slots.as_ref()
+                        .and_then(|slots| slots.get(index))
+                        .is_some_and(Option::is_none)
+                });
+                classify_browser_creation(
+                    self.explicit_creation,
+                    self.restore_index,
+                    state.restore_target,
+                    slot_available,
+                )
+            });
+            if admission == BrowserAdmission::IgnoreUnrequested {
+                // The shell owns tab restoration. Do not expose Chromium's
+                // independent profile restore as an extra browser tab.
+                if let Some(host) = browser.host() { host.close_browser(1); }
+                return;
+            }
+            let mut request_context = browser.host().and_then(|host| host.request_context());
+            let session_id = request_context
+                .as_mut()
+                .and_then(request_context_session_id);
             let Some(session_id) = session_id else {
                 emit(Event::Error { message: "La page Chromium a un contexte de session inconnu; aucune session par défaut ne sera supposée.".into() });
                 if let Some(host) = browser.host() { host.close_browser(1); }
                 return;
             };
-            let (selected, restore_complete, bounds, visible, accepted, restore_order) = STATE.with(|s| {
+            let (selected, restore_complete, bounds, visible, accepted, reject_silently, restore_order) = STATE.with(|s| {
                 let mut s = s.borrow_mut(); let s = s.as_mut().expect("CEF initialized state");
                 let mut restore_complete = false;
                 let mut accepted = true;
-                if let Some((active_index, _expected)) = s.restore_target {
-                    if let (Some(index), Some(slots)) = (self.restore_index, s.restore_slots.as_mut()) {
-                        if index < slots.len() && slots[index].is_none() {
-                            slots[index] = Some(identifier);
-                            if slots.iter().all(Option::is_some) {
-                                s.page_order = slots.iter().map(|id| id.expect("checked filled slot")).collect();
-                                s.active_page_id = s.page_order.get(active_index).copied();
-                                s.restore_target = None;
-                                restore_complete = true;
-                            }
-                        } else { accepted = false; }
-                    } else { accepted = false; }
-                } else if self.restore_index.is_some() {
-                    accepted = false;
-                } else {
+                let mut reject_silently = false;
+                match (admission, s.restore_target) {
+                    (BrowserAdmission::RestoreSlot(index), Some(_)) => {
+                        match assign_restore_slot(
+                            &mut s.restore_target,
+                            &mut s.restore_slots,
+                            &mut s.page_order,
+                            &mut s.active_page_id,
+                            index,
+                            identifier,
+                        ) {
+                            Some(RestoreProgress::Pending) => {}
+                            Some(RestoreProgress::Complete) => restore_complete = true,
+                            None => accepted = false,
+                        }
+                    }
+                    (BrowserAdmission::NewPage, None) => {
                     s.page_order.push(identifier);
                     if self.select_new || s.active_page_id.is_none() { s.active_page_id = Some(identifier); }
+                    }
+                    (BrowserAdmission::IgnoreUnrequested, _) => {
+                        accepted = false;
+                        reject_silently = true;
+                    }
+                    _ => accepted = false,
                 }
                 if accepted {
                     s.browsers.push(browser.clone());
@@ -996,18 +1234,20 @@ wrap_life_span_handler! {
                 let restore_order = if restore_complete {
                     s.page_order.iter().filter_map(|id| s.page_sessions.get(id).map(|session_id| (*id, session_id.clone()))).collect()
                 } else { Vec::new() };
-                (s.active_page_id, restore_complete, s.config.bounds, s.visible, accepted, restore_order)
+                (s.active_page_id, restore_complete, s.config.bounds, s.visible, accepted, reject_silently, restore_order)
             });
             if !accepted {
-                emit(Event::Error { message: "Index de restauration CEF dupliqué ou inattendu; cette page est refusée.".into() });
+                if !reject_silently {
+                    emit(Event::Error { message: "Index de restauration CEF dupliqué ou inattendu; cette page est refusée.".into() });
+                }
                 if let Some(host) = browser.host() { host.close_browser(1); }
                 return;
             }
-            let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(identifier)));
+            let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(identifier, self.focus_address)));
             if let Some(selected) = selected {
                 if selected != identifier || restore_complete {
                     show_active(bounds, visible);
-                    let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(selected)));
+                    let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(selected, false)));
                 }
                 if let Some(session_id) = page_session_id(selected) {
                     emit(Event::Activated { page_id: selected, session_id });
@@ -1025,8 +1265,16 @@ wrap_life_span_handler! {
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return; };
             let identifier = browser.identifier();
+            let runtime_closed = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let Some(state) = state.as_mut() else { return false; };
+                state.live_browsers.remove(&identifier);
+                if !parent_alive(&state.config) { state.closing = true; }
+                state.closing && state.live_browsers.is_empty()
+            });
             let Some(closed_session) = page_session_id(identifier) else {
                 // A rejected/unknown browser must not perturb the accepted page set.
+                if runtime_closed { emit(Event::Closed); quit_message_loop(); }
                 return;
             };
             let (next, bounds, visible, closing) = STATE.with(|s| {
@@ -1048,19 +1296,142 @@ wrap_life_span_handler! {
             STATE.with(|state| { if let Some(state) = state.borrow_mut().as_mut() { state.page_sessions.remove(&identifier); } });
             emit(Event::PageClosed { page_id: identifier, session_id: closed_session.clone() });
             if closing {
-                if browsers().is_empty() {emit(Event::Closed);quit_message_loop();}
+                if runtime_closed {emit(Event::Closed);quit_message_loop();}
             } else if let Some(next) = next {
                 show_active(bounds, visible);
-                let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(next.identifier())));
+                let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(next.identifier(), false)));
                 if let Some(session_id) = page_session_id(next.identifier()) {
                     emit(Event::Activated { page_id: next.identifier(), session_id });
                 }
                 emit_page_metadata(&next, None);
             } else if !create_browser(DEFAULT_HOME_URL, &closed_session, None) {
                 emit(Event::Error { message: "Impossible de conserver une page d’accueil active.".into() });
-                emit(Event::Closed);
-                quit_message_loop();
+                close_runtime(true);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        BeginRestoreOutcome, BrowserAdmission, RestoreProgress, assign_restore_slot, begin_restore,
+        classify_browser_creation,
+    };
+
+    #[test]
+    fn prearmed_restore_ignores_cef_profile_pages_before_the_shell_snapshot() {
+        assert_eq!(
+            classify_browser_creation(false, None, Some((1, 3)), false),
+            BrowserAdmission::IgnoreUnrequested,
+        );
+    }
+
+    #[test]
+    fn restore_accepts_only_explicit_pages_with_open_slots() {
+        assert_eq!(
+            classify_browser_creation(true, Some(0), Some((1, 3)), true),
+            BrowserAdmission::RestoreSlot(0),
+        );
+        assert_eq!(
+            classify_browser_creation(true, None, Some((1, 3)), false),
+            BrowserAdmission::Reject,
+        );
+        assert_eq!(
+            classify_browser_creation(true, Some(3), Some((1, 3)), true),
+            BrowserAdmission::Reject,
+        );
+    }
+
+    #[test]
+    fn normal_explicit_tabs_remain_available_after_restore() {
+        assert_eq!(
+            classify_browser_creation(true, None, None, false),
+            BrowserAdmission::NewPage,
+        );
+        assert_eq!(
+            classify_browser_creation(false, None, None, false),
+            BrowserAdmission::IgnoreUnrequested,
+        );
+    }
+
+    #[test]
+    fn prearmed_restore_rejects_an_unindexed_popup_then_finishes_in_snapshot_order() {
+        let plan = (1, 2);
+        let mut restore_plan = Some(plan);
+        let mut restore_target = Some(plan);
+        let mut restore_slots = Some(vec![None, None]);
+        let mut page_order = Vec::new();
+        let mut active_page_id = None;
+
+        assert_eq!(
+            classify_browser_creation(true, Some(0), restore_target, true),
+            BrowserAdmission::RestoreSlot(0),
+        );
+        assert_eq!(
+            assign_restore_slot(
+                &mut restore_target,
+                &mut restore_slots,
+                &mut page_order,
+                &mut active_page_id,
+                0,
+                101,
+            ),
+            Some(RestoreProgress::Pending),
+        );
+
+        let before_unindexed = (
+            restore_plan,
+            restore_target,
+            restore_slots.clone(),
+            page_order.clone(),
+            active_page_id,
+        );
+        assert_eq!(
+            classify_browser_creation(true, None, restore_target, false),
+            BrowserAdmission::Reject,
+        );
+        assert_eq!(
+            (
+                restore_plan,
+                restore_target,
+                restore_slots.clone(),
+                page_order.clone(),
+                active_page_id,
+            ),
+            before_unindexed,
+        );
+
+        assert_eq!(
+            begin_restore(
+                &mut restore_plan,
+                &mut restore_target,
+                &mut restore_slots,
+                &page_order,
+                2,
+                plan,
+            ),
+            BeginRestoreOutcome::Duplicate,
+        );
+        assert_eq!(restore_slots, Some(vec![Some(101), None]));
+
+        assert_eq!(
+            classify_browser_creation(true, Some(1), restore_target, true),
+            BrowserAdmission::RestoreSlot(1),
+        );
+        assert_eq!(
+            assign_restore_slot(
+                &mut restore_target,
+                &mut restore_slots,
+                &mut page_order,
+                &mut active_page_id,
+                1,
+                202,
+            ),
+            Some(RestoreProgress::Complete),
+        );
+        assert_eq!(page_order, vec![101, 202]);
+        assert_eq!(active_page_id, Some(202));
+        assert_eq!(restore_target, None);
     }
 }

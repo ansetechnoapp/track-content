@@ -12,6 +12,7 @@
     "video:server": "node tools/video-render-server.mjs",
     "video:contact-sheets": "node tools/contact-sheet-native-runner.mjs",
     "video:media-research": "node tools/media-research-review.mjs",
+    "video:broll-browser": "node native/track-content-desktop/agent-control.mjs",
     "video:openverse-search": "node tools/openverse-image-search.mjs",
     "video:media-gallery": "node tools/media-research-gallery.mjs",
     "video:canvas-render": "node tools/agent-script-manager.mjs",

@@ -174,6 +174,36 @@ fn blank_open_starts_the_homepage_and_requests_saved_tabs() {
     assert!(workspace.restore_snapshot_requested);
 }
 
+#[cfg(windows)]
+#[test]
+fn selecting_browser_mode_before_first_open_keeps_saved_tab_restoration() {
+    let mut workspace = Workspace::default();
+    workspace.address = super::BROWSER_HOME_URL.to_owned();
+    workspace.open_requested = true;
+
+    workspace.agent_browser_mode(true).unwrap();
+    workspace.ensure_browser_home_on_entry();
+
+    assert!(workspace.flow_mode);
+    assert_eq!(workspace.address, super::BROWSER_HOME_URL);
+    assert!(workspace.open_requested);
+    assert!(workspace.restore_snapshot_requested);
+}
+
+#[cfg(windows)]
+#[test]
+fn generic_pending_home_open_does_not_suppress_saved_tab_restoration() {
+    let mut workspace = Workspace::default();
+    workspace.flow_browser.set_ui_test_pending_home_open();
+
+    workspace.agent_browser_mode(true).unwrap();
+
+    assert!(workspace.flow_mode);
+    assert_eq!(workspace.address, super::BROWSER_HOME_URL);
+    assert!(workspace.open_requested);
+    assert!(workspace.restore_snapshot_requested);
+}
+
 #[test]
 fn controlled_toolbar_keeps_the_browser_viewport_visible() {
     for width in [260.0, 520.0, 840.0] {

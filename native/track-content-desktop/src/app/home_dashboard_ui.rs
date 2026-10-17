@@ -18,6 +18,14 @@ impl TrackContentApp {
             .iter()
             .find(|project| project.project_id == self.shell.project_id)
             .cloned();
+        // Registry identities can be selected before their business rows are
+        // imported; show that selection without unlocking project operations.
+        let active_registry_project = self
+            .project_catalog
+            .registry_projects
+            .iter()
+            .find(|project| project.project_id == self.shell.project_id)
+            .cloned();
         let is_diagnostic_fixture = active_project.as_ref().is_some_and(|active| {
             active.project_id == "gui-fixture"
                 && active.draft_id.as_deref() == Some("GUI-FIXTURE-DRAFT")
@@ -74,6 +82,8 @@ impl TrackContentApp {
                             "DÉMONSTRATION"
                         } else if active_project.is_some() {
                             "PROJET ACTIF"
+                        } else if active_registry_project.is_some() {
+                            "PROJET SÉLECTIONNÉ"
                         } else {
                             "PROJET REQUIS"
                         };
@@ -85,6 +95,30 @@ impl TrackContentApp {
                         );
                         if let Some(project) = &active_project {
                             ui.label(egui::RichText::new(&project.title).size(19.0).strong());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "projectId · {}",
+                                        project.project_id
+                                    ))
+                                    .size(11.5)
+                                    .color(ui.visuals().weak_text_color()),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "draftId CapCut · {}",
+                                        project.draft_id.as_deref().unwrap_or("aucune liaison")
+                                    ))
+                                    .size(11.5)
+                                    .color(ui.visuals().weak_text_color()),
+                                );
+                            });
+                        } else if let Some(project) = &active_registry_project {
+                            ui.label(egui::RichText::new(&project.title).size(19.0).strong());
+                            ui.colored_label(
+                                crate::ui_theme::warning(ui),
+                                "Identité synchronisée · données métier non importées dans Desktop.",
+                            );
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(
                                     egui::RichText::new(format!(

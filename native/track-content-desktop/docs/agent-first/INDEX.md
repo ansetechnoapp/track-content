@@ -25,6 +25,7 @@ Pour travailler avec la fenêtre ouverte, commencer par le [pilotage live et la 
 | Importer les données métier D1 dans Desktop | `import-d1-preview`, puis `import-d1-apply <source.sqlite> <source_fingerprint> --confirm`; procédure et garde d’empreinte dans le [guide CLI](../agent-first-cli.md#import-métier-d1) |
 | Traiter une erreur ou une acceptation | JSON structuré sur stderr ou stdout; schémas [erreur CLI](../../schemas/agent-cli-error.v1.schema.json) et [tâche acceptée](../../schemas/agent-task-accepted.v1.schema.json) |
 | Vérifier la parité et les validations réelles | [Matrice des 18 modules](../tool-parity.md) et [intégration Sites](../sites-integration.md) |
+| Chercher et lire les résultats B-roll dans le navigateur intégré | [`agent-control.mjs broll-search` / `broll-results`](live-control.md#contrôle-général-du-navigateur), [sites, licences et méthode de recherche](../../../../memory/agents/10-recherche-medias-broll.md) |
 | Comprendre le moteur de composition vidéo officiel | [Décision Canvas 2D + WebCodecs et état de migration](../../../../memory/2026-10-09/canvas-webcodecs-engine-decision.md); le catalogue natif ci-dessous décrit les points d’entrée HyperFrames encore présents dans le binaire |
 | Comprendre l’intégration `/tools` et le mode quotidien | [Plan Desktop à deux interfaces](../desktop-hybrid-plan.md) et [rapport de validation](../desktop-hybrid-validation.md) : première tranche de code, contrôles et essais encore requis; aucune nouvelle commande agent n’est ajoutée par la WebView |
 

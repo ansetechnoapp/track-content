@@ -23,7 +23,10 @@ impl Store {
     pub(super) fn from_database(database: Database) -> Result<Self, String> {
         database
             .connection
-            .busy_timeout(std::time::Duration::from_millis(250))
+            // GUI heartbeats and the short-lived CLI share this WAL database.
+            // Give a concurrent commit time to finish instead of returning a
+            // transient "database is locked" during a browser transition.
+            .busy_timeout(std::time::Duration::from_secs(2))
             .map_err(|e| e.to_string())?;
         database.connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS desktop_agent_sessions(

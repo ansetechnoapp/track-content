@@ -6,11 +6,34 @@ pub fn enabled() -> bool {
     std::env::var_os("TRACK_CONTENT_CEF_LEGACY_CHILD").is_none_or(|value| value != "1")
 }
 
+pub fn window_info(bounds: Bounds) -> cef::WindowInfo {
+    use cef::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WS_EX_TOOLWINDOW, WS_VISIBLE};
+    let mut info = WindowInfo {
+        runtime_style: RuntimeStyle::CHROME,
+        ..Default::default()
+    }
+    .set_as_popup(sys::HWND(std::ptr::null_mut()), "Track Content");
+    // A null CEF parent preserves normal Chrome UI (including bookmarks). Its
+    // actual HWND is hidden and owned before first show by native_window_guard.
+    info.style &= !WS_VISIBLE;
+    info.ex_style = WS_EX_TOOLWINDOW;
+    info.bounds = Rect {
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+    };
+    info
+}
+
 pub fn configure_startup(line: &mut cef::CommandLine) {
     use cef::*;
     // CEF owns the run loop rather than Chrome's first-idle/session-restore
     // milestones. Bound M154's native startup fence so its BEST_EFFORT bookmark
     // writer can run while the component is alive. Keep Chromium's own writer.
+    // Chrome runtime's native occlusion tracker can leave a hosted browser
+    // permanently blank after a workspace visibility change on Windows.
     let name = CefString::from("enable-features");
     let current = CefString::from(&line.switch_value(Some(&name))).to_string();
     let mut features: Vec<&str> = current
@@ -18,6 +41,18 @@ pub fn configure_startup(line: &mut cef::CommandLine) {
         .filter(|value| !value.is_empty() && !value.starts_with("ImprovedStartupBestEffortDelay"))
         .collect();
     features.push("ImprovedStartupBestEffortDelay:StartupDelayFailsafeTimeout/5s/StartupDelayVisibleTabTimeout/0s/StartupDelayIncludesSessionRestore/false");
+    line.append_switch_with_value(
+        Some(&name),
+        Some(&CefString::from(features.join(",").as_str())),
+    );
+
+    let name = CefString::from("disable-features");
+    let current = CefString::from(&line.switch_value(Some(&name))).to_string();
+    let mut features: Vec<&str> = current
+        .split(',')
+        .filter(|value| !value.is_empty() && *value != "CalculateNativeWinOcclusion")
+        .collect();
+    features.push("CalculateNativeWinOcclusion");
     line.append_switch_with_value(
         Some(&name),
         Some(&CefString::from(features.join(",").as_str())),

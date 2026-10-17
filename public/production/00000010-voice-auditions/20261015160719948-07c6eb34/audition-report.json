@@ -1,0 +1,61 @@
+{
+  "batchId": "20261015160719948-07c6eb34",
+  "projectFolderId": "00000010",
+  "projectId": "projet-caa5e6a8-846d-4cde-973d-711446f8faae",
+  "profile": "natural",
+  "voices": [
+    "male",
+    "female",
+    "henri"
+  ],
+  "results": [
+    {
+      "artifactId": "voice-audition-9d18aa3f-3159-4bd9-a77a-89ad5eb96619",
+      "sample": "Ouverture du script",
+      "voice": "Voix masculine · Rémy",
+      "profile": "natural",
+      "durationSeconds": 15,
+      "audioUrl": "/production/00000010-voice-auditions/20261015160719948-07c6eb34/ouverture-male-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-40ef73fe-6f69-4b57-87f2-dbbe35bd59c1",
+      "sample": "Ouverture du script",
+      "voice": "Voix féminine · Vivienne",
+      "profile": "natural",
+      "durationSeconds": 13.8,
+      "audioUrl": "/production/00000010-voice-auditions/20261015160719948-07c6eb34/ouverture-female-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-33c945b6-3857-4e8d-8541-db1c66123a83",
+      "sample": "Ouverture du script",
+      "voice": "Voix masculine · Henri",
+      "profile": "natural",
+      "durationSeconds": 16.2,
+      "audioUrl": "/production/00000010-voice-auditions/20261015160719948-07c6eb34/ouverture-henri-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-abc5ebd0-302a-496c-8018-ab6481c30db4",
+      "sample": "Passage avec les nombres",
+      "voice": "Voix masculine · Rémy",
+      "profile": "natural",
+      "durationSeconds": 18.26,
+      "audioUrl": "/production/00000010-voice-auditions/20261015160719948-07c6eb34/chiffres-male-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-0399a802-e1a8-48bc-8050-355d629b9ef6",
+      "sample": "Passage avec les nombres",
+      "voice": "Voix féminine · Vivienne",
+      "profile": "natural",
+      "durationSeconds": 16.44,
+      "audioUrl": "/production/00000010-voice-auditions/20261015160719948-07c6eb34/chiffres-female-natural.mp3"
+    },
+    {
+      "artifactId": "voice-audition-937cd6ae-f7f2-4eae-bd27-05c94414eb41",
+      "sample": "Passage avec les nombres",
+      "voice": "Voix masculine · Henri",
+      "profile": "natural",
+      "durationSeconds": 19.78,
+      "audioUrl": "/production/00000010-voice-auditions/20261015160719948-07c6eb34/chiffres-henri-natural.mp3"
+    }
+  ]
+}

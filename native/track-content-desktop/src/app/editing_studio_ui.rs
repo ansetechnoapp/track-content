@@ -11,17 +11,21 @@ use crate::editing_studio::{
 
 const COMPACT_WIDTH: f32 = 1100.0;
 
+pub(super) const STUDIO_CANVAS: egui::Color32 = egui::Color32::from_rgb(14, 20, 22);
+pub(super) const STUDIO_BORDER: egui::Color32 = egui::Color32::from_rgb(54, 69, 70);
+pub(super) const STUDIO_ACCENT: egui::Color32 = egui::Color32::from_rgb(16, 156, 128);
+
 impl TrackContentApp {
     pub(super) fn editing_studio_screen(
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-    ) -> (Option<egui::Rect>, bool) {
-        ui.painter().rect_filled(
-            ui.max_rect(),
-            egui::CornerRadius::ZERO,
-            egui::Color32::from_rgb(14, 20, 22),
-        );
+    ) -> (Option<egui::Rect>, bool, bool) {
+        let studio_content_rect = ui.max_rect();
+        let central_panel_rect =
+            egui::Frame::central_panel(&ui.style()).outer_rect(studio_content_rect);
+        ui.painter()
+            .rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, STUDIO_CANVAS);
         super::editing_studio_editor_ui::apply_studio_theme(ui);
         ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
         self.handle_studio_shortcuts(ctx);
@@ -215,10 +219,10 @@ impl TrackContentApp {
                         self.navigate_to_primary(Screen::Projects);
                     }
                 });
-            return (None, project_picker_open);
+            return (None, project_picker_open, false);
         }
 
-        let (reader_rect, choose_file) =
+        let (reader_rect, choose_file, continue_to_agents) =
             super::editing_studio_editor_ui::render_editor_workspace(ui, ctx, workspace, editor_ui);
         if choose_file {
             if let Some(path) = rfd::FileDialog::new()
@@ -241,7 +245,17 @@ impl TrackContentApp {
         let popup_open =
             project_picker_open || editor_ui.library_drawer_open || editor_ui.design_board_open;
         self.flush_studio_draft();
-        (reader_rect, popup_open)
+        if self.shell.layout_preferences.panel_visible {
+            let right_margin = egui::Rect::from_min_max(
+                egui::pos2(studio_content_rect.right(), central_panel_rect.top()),
+                central_panel_rect.right_bottom(),
+            );
+            if right_margin.is_positive() {
+                ui.painter()
+                    .rect_filled(right_margin, egui::CornerRadius::ZERO, STUDIO_CANVAS);
+            }
+        }
+        (reader_rect, popup_open, continue_to_agents)
     }
 
     fn flush_studio_draft(&mut self) {

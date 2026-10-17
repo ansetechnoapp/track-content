@@ -4,8 +4,8 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, GetLastError, HANDLE, HWND, POINT, RECT,
-    WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, GetLastError, HANDLE,
+    HWND, POINT, RECT, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Graphics::Gdi::MapWindowPoints;
 use windows_sys::Win32::System::Threading::{
@@ -114,6 +114,21 @@ pub(super) struct BrowserProcess {
 
 impl BrowserProcess {
     pub fn open(pid: u32, executable: &Path) -> Result<Option<Self>, String> {
+        Self::open_inner(pid, executable, false)
+    }
+
+    /// The caller holds the profile's exclusive startup lock. If Windows
+    /// denies inspection of a stale PID, the lock proves that it cannot be an
+    /// older component still using this browser profile.
+    pub fn open_after_profile_lock(pid: u32, executable: &Path) -> Result<Option<Self>, String> {
+        Self::open_inner(pid, executable, true)
+    }
+
+    fn open_inner(
+        pid: u32,
+        executable: &Path,
+        profile_lock_held: bool,
+    ) -> Result<Option<Self>, String> {
         // SAFETY: OpenProcess receives an OS PID and only query/synchronize rights.
         let handle = unsafe {
             OpenProcess(
@@ -124,7 +139,10 @@ impl BrowserProcess {
         };
         if handle.is_null() {
             // SAFETY: Read this thread's error immediately after OpenProcess.
-            if unsafe { GetLastError() } == ERROR_INVALID_PARAMETER {
+            let error = unsafe { GetLastError() };
+            if error == ERROR_INVALID_PARAMETER
+                || (profile_lock_held && error == ERROR_ACCESS_DENIED)
+            {
                 return Ok(None);
             }
             return Err(last_error(
@@ -147,6 +165,10 @@ impl BrowserProcess {
         if unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) }
             == 0
         {
+            // SAFETY: Read this thread's error immediately after GetProcessTimes.
+            if profile_lock_held && unsafe { GetLastError() } == ERROR_ACCESS_DENIED {
+                return Ok(None);
+            }
             return Err(last_error(
                 "Impossible de vérifier l’identité du processus Flow",
             ));
@@ -157,6 +179,10 @@ impl BrowserProcess {
         let mut length = image.len() as u32;
         // SAFETY: The writable UTF-16 buffer has the capacity declared by length.
         if unsafe { QueryFullProcessImageNameW(handle, 0, image.as_mut_ptr(), &mut length) } == 0 {
+            // SAFETY: Read this thread's error immediately after QueryFullProcessImageNameW.
+            if profile_lock_held && unsafe { GetLastError() } == ERROR_ACCESS_DENIED {
+                return Ok(None);
+            }
             return Err(last_error("Impossible de vérifier l’exécutable Flow"));
         }
         let image = PathBuf::from(OsString::from_wide(&image[..length as usize]));

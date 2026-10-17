@@ -1,15 +1,40 @@
 //! Media catalog and media module UI.
 
 use super::{
-    Database, OperationRecord, Screen, TrackContentApp, Value, egui, json, media_detail_label,
-    media_filter_combo,
+    ArtifactRecord, Database, OperationRecord, Screen, TrackContentApp, TryRecvError, Value, egui,
+    json, media_detail_label, media_filter_combo, mpsc,
 };
+
+pub(super) enum MediaLoadMessage {
+    Finished {
+        project_id: String,
+        result: Result<
+            (
+                i64,
+                Vec<crate::media::ContentMediaRecord>,
+                Vec<OperationRecord>,
+            ),
+            String,
+        >,
+    },
+}
 
 impl TrackContentApp {
     pub(super) fn ensure_media_catalog_loaded(&mut self) {
         if self.shell.project_id.trim().is_empty() {
+            if self.media.dirty && !self.media.loaded_project_id.is_empty() {
+                self.media.error = Some(format!(
+                    "Le catalogue non enregistré appartient à {}; reviens à ce projet pour l’enregistrer ou le recharger.",
+                    self.media.loaded_project_id
+                ));
+                return;
+            }
             self.media.records.clear();
             self.media.loaded_project_id.clear();
+            self.media.loaded_revision = 0;
+            self.media.load_rx = None;
+            self.media.loading_project_id = None;
+            self.media.load_failed_project_id = None;
             self.media.error =
                 Some("Sélectionne un projet natif avant de classifier ses médias.".to_owned());
             return;
@@ -17,38 +42,95 @@ impl TrackContentApp {
         if self.media.loaded_project_id == self.shell.project_id {
             return;
         }
+        if self.media.dirty && !self.media.loaded_project_id.is_empty() {
+            self.media.error = Some(format!(
+                "Le catalogue non enregistré appartient à {}; enregistre-le ou recharge explicitement ce projet avant d’en changer.",
+                self.media.loaded_project_id
+            ));
+            return;
+        }
         let project_id = self.shell.project_id.clone();
-        let result = Database::open().and_then(|database| {
-            let (revision, content) = database.load_project_revision(&project_id)?;
-            let artifacts = database.list_artifacts(&project_id)?;
-            let desktop_assets = database.list_project_media_assets(&project_id)?;
-            let operations = database.list_operations(&project_id)?;
-            Ok((revision, content, artifacts, desktop_assets, operations))
-        });
-        match result {
-            Ok((revision, content, artifacts, desktop_assets, operations)) => {
-                let now = crate::media::now_iso8601();
+        if self.media.loading_project_id.as_deref() == Some(&project_id)
+            || self.media.load_failed_project_id.as_deref() == Some(&project_id)
+        {
+            return;
+        }
+        self.media.records.clear();
+        self.media.loaded_project_id.clear();
+        self.media.loaded_revision = 0;
+        self.media.dirty = false;
+        let (sender, receiver) = mpsc::channel();
+        self.media.loading_project_id = Some(project_id.clone());
+        self.media.load_failed_project_id = None;
+        self.media.load_rx = Some(receiver);
+        self.media.error = None;
+        self.media.notice = Some(format!("Chargement du catalogue du projet {project_id}…"));
+        std::thread::spawn(move || {
+            let result = Database::open().and_then(|database| {
+                let (revision, content) = database.load_project_revision(&project_id)?;
+                let artifacts: Vec<ArtifactRecord> = database.list_artifacts(&project_id)?;
+                let desktop_assets = database.list_project_media_assets(&project_id)?;
+                let operations = database.list_operations(&project_id)?;
                 let artifact_values = crate::media::artifact_values(&artifacts);
                 let desktop_asset_values = crate::media::media_asset_values(&desktop_assets);
-                self.media.records = crate::media::reconcile_catalog(
+                let records = crate::media::reconcile_catalog(
                     &content,
                     &artifact_values,
                     &desktop_asset_values,
                     None,
-                    &now,
+                    &crate::media::now_iso8601(),
                 );
-                self.media.loaded_revision = revision;
-                self.media.loaded_project_id = project_id;
-                self.media.dirty = false;
-                self.shell.operations = operations;
-                self.media.error = None;
-                self.media.notice = Some(format!(
-                    "Catalogue chargé depuis la révision {revision} du projet."
-                ));
+                Ok((revision, records, operations))
+            });
+            let _ = sender.send(MediaLoadMessage::Finished { project_id, result });
+        });
+    }
+
+    pub(super) fn poll_media_catalog_load(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.media.load_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(MediaLoadMessage::Finished { project_id, result }) => {
+                self.media.loading_project_id = None;
+                if project_id != self.shell.project_id {
+                    return;
+                }
+                match result {
+                    Ok((revision, records, operations)) => {
+                        self.media.records = records;
+                        self.media.loaded_revision = revision;
+                        self.media.loaded_project_id = project_id;
+                        self.media.dirty = false;
+                        self.media.load_failed_project_id = None;
+                        self.shell.operations = operations;
+                        self.media.error = None;
+                        self.media.notice = Some(format!(
+                            "Catalogue chargé depuis la révision {revision} du projet."
+                        ));
+                    }
+                    Err(error) => {
+                        self.media.load_failed_project_id = Some(project_id);
+                        self.media.error = Some(error);
+                        self.media.notice = None;
+                    }
+                }
             }
-            Err(error) => {
-                self.media.records.clear();
-                self.media.error = Some(error);
+            Err(TryRecvError::Empty) => {
+                self.media.load_rx = Some(receiver);
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            Err(TryRecvError::Disconnected) => {
+                if let Some(project_id) = self.media.loading_project_id.take()
+                    && project_id == self.shell.project_id
+                {
+                    self.media.load_failed_project_id = Some(project_id);
+                    self.media.error = Some(
+                        "Le chargement du catalogue s’est interrompu avant son résultat."
+                            .to_owned(),
+                    );
+                    self.media.notice = None;
+                }
             }
         }
     }
@@ -239,6 +321,46 @@ impl TrackContentApp {
             return;
         }
 
+        if self.media.dirty
+            && !self.media.loaded_project_id.is_empty()
+            && self.media.loaded_project_id != self.shell.project_id
+        {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.colored_label(
+                    crate::ui_theme::warning(ui),
+                    self.media
+                        .error
+                        .as_deref()
+                        .unwrap_or("Le catalogue non enregistré appartient à un autre projet."),
+                );
+                ui.label("Reviens au projet propriétaire pour enregistrer ses changements ou le recharger explicitement.");
+            });
+            return;
+        }
+        if self.media.loading_project_id.as_deref() == Some(self.shell.project_id.as_str()) {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.spinner();
+                ui.label("Chargement des révisions, médias et opérations du projet…");
+            });
+            return;
+        }
+        if self.media.load_failed_project_id.as_deref() == Some(self.shell.project_id.as_str()) {
+            crate::ui_theme::workspace_panel(ui, |ui| {
+                ui.colored_label(
+                    crate::ui_theme::error(ui),
+                    self.media.error.as_deref().unwrap_or(
+                        "Le catalogue n’a pas pu être chargé depuis le stockage Desktop.",
+                    ),
+                );
+                if ui.button("Réessayer le chargement du catalogue").clicked() {
+                    self.media.load_failed_project_id = None;
+                    self.media.error = None;
+                    self.ensure_media_catalog_loaded();
+                }
+            });
+            return;
+        }
+
         let summary = crate::media::summarize(&self.media.records);
         let (stages, voice) = crate::media::workflow_requirements(&self.media.records);
         crate::ui_theme::workspace_panel(ui, |ui| {
@@ -271,6 +393,7 @@ impl TrackContentApp {
                 .clicked()
             {
                 self.media.loaded_project_id.clear();
+                self.media.load_failed_project_id = None;
                 self.media.error = None;
                 self.ensure_media_catalog_loaded();
             }

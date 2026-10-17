@@ -4,7 +4,10 @@ use cef::{
     CefString, ImplRequestContext, RequestContext, RequestContextSettings,
     request_context_create_context, request_context_get_global_context,
 };
-use std::{collections::HashMap, path::{Path, PathBuf}};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 const MAX_SESSIONS: usize = 32;
 
@@ -60,25 +63,44 @@ impl SessionContexts {
         self.contexts.get_mut(session_id)
     }
 
-    /// Refuses zero or multiple context matches; never guess an account.
+    /// Uses a unique context identity or cache path; never guess an account.
     pub(crate) fn identify(&mut self, context: &mut RequestContext) -> Option<String> {
-        let actual_path = CefString::from(&context.cache_path()).to_string();
-        if actual_path.is_empty() {
-            return None;
-        }
-        let actual_key = canonical_cache_key(Path::new(&actual_path))?;
-        let matches = self
-            .cache_paths
-            .iter()
-            .filter_map(|(session_id, path)| {
-                (canonical_cache_key(path).as_deref() == Some(actual_key.as_str()))
-                    .then(|| session_id.clone())
+        let same_contexts = self
+            .contexts
+            .iter_mut()
+            .filter_map(|(session_id, registered)| {
+                (context.is_same(Some(registered)) != 0).then(|| session_id.clone())
             })
             .collect::<Vec<_>>();
-        if matches.len() != 1 {
-            return None;
-        }
-        Some(matches[0].clone())
+        let actual_path = CefString::from(&context.cache_path()).to_string();
+        let path_matches = if actual_path.is_empty() {
+            Vec::new()
+        } else if let Some(actual_key) = canonical_cache_key(Path::new(&actual_path)) {
+            self.cache_paths
+                .iter()
+                .filter_map(|(session_id, path)| {
+                    (canonical_cache_key(path).as_deref() == Some(actual_key.as_str()))
+                        .then(|| session_id.clone())
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+
+        let resolved = match (same_contexts.as_slice(), path_matches.as_slice()) {
+            // An exact, unique profile path can disambiguate contexts when CEF
+            // reports more than one IsSame match.
+            (same, [session_id]) if same.is_empty() || same.contains(session_id) => {
+                Some(session_id.clone())
+            }
+            // Fall back to object identity when a path is absent or ambiguous.
+            ([session_id], paths) if paths.is_empty() || paths.contains(session_id) => {
+                Some(session_id.clone())
+            }
+            _ => None,
+        };
+
+        resolved
     }
 }
 
@@ -107,6 +129,9 @@ mod tests {
         let root = Path::new(r"C:\TrackContent\cef\profile");
         let path = session_cache_path(root, "731f4165-c4b5-488e-9d15-3fda5023c183");
         assert_eq!(path.parent(), Some(root));
-        assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("731f4165-c4b5-488e-9d15-3fda5023c183"));
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("731f4165-c4b5-488e-9d15-3fda5023c183")
+        );
     }
 }

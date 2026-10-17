@@ -26,6 +26,8 @@ Cette section définit la direction du produit de bureau : conserver l’interfa
 
 ### Développement et usage quotidiens
 
+- Une page Chromium ne doit jamais exposer une fenêtre autonome ou une entrée distincte dans la barre des tâches pendant sa création, sa reprise ou un changement de mode. Son affichage dépend de l’hôte Desktop vérifié dès la création Win32. Les menus, bulles d’authentification et dialogues transitoires gardent leur comportement Chromium quand le panneau est actif, mais leur visibilité suit celle du panneau navigateur : les masquer avec la surface puis ne les restaurer qu’après son réaffichage. Vérifier le démarrage, le masquage/retour et les fenêtres secondaires, pas seulement la parenté finale. Le contrat et ses preuves sont dans [Sites et médias](../../native/track-content-desktop/docs/sites-integration.md).
+
 - Pour tout changement de code natif, appliquer aussi les règles générales de [modularité](./09-modularite.md) et poursuivre le plan de réforme Rust dans [`native/track-content-desktop/docs/rust-quality-reform.md`](../../native/track-content-desktop/docs/rust-quality-reform.md). `src/app.rs` est une façade d’application, pas le lieu par défaut de toutes les nouvelles interfaces et opérations de domaine.
 
 - Travailler et valider depuis le dossier unique défini dans [Budget, espace de travail et automatisation](./02-budget-automatisation.md); réutiliser les runtimes, dépendances et caches présents. Le lancement quotidien ne doit créer ni copie des sources, ni staging de compilation à partir d’un second arbre source, ni ZIP, ni réinstallation systématique.

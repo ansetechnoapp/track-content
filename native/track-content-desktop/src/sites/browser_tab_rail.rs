@@ -4,9 +4,9 @@ use super::flow_browser::PageInfo;
 use eframe::egui;
 use std::sync::Arc;
 
-const DEFAULT_WIDTH: f32 = super::BROWSER_TABS_WIDE_LIST_WIDTH;
 const MIN_WIDTH: f32 = super::BROWSER_TABS_COMPACT_RAIL_WIDTH;
 const MAX_WIDTH: f32 = super::BROWSER_TABS_MAX_LIST_WIDTH;
+const DEFAULT_WIDTH: f32 = MAX_WIDTH;
 const VIEWPORT_MIN_WIDTH: f32 = super::BROWSER_TABS_MIN_VIEWPORT_WIDTH;
 const SPLITTER_WIDTH: f32 = 8.0;
 const ICONS_ONLY_BREAKPOINT: f32 = 106.0;
@@ -26,6 +26,7 @@ pub(super) struct Actions {
     pub rename_session: Option<(String, String)>,
     pub open_page_in_session: Option<(String, String)>,
     pub retry_catalog: bool,
+    pub cancel_session_edit: bool,
 }
 
 pub(super) struct BrowserTabRail {
@@ -35,6 +36,7 @@ pub(super) struct BrowserTabRail {
     name_editor: Option<(Option<String>, String)>,
     open_page_menu: Option<i32>,
     hide_viewport_for_overlay: bool,
+    dock_overlay_open: bool,
 }
 
 impl Default for BrowserTabRail {
@@ -46,6 +48,7 @@ impl Default for BrowserTabRail {
             name_editor: None,
             open_page_menu: None,
             hide_viewport_for_overlay: false,
+            dock_overlay_open: false,
         }
     }
 }
@@ -63,6 +66,9 @@ impl BrowserTabRail {
         catalog_busy: bool,
         locked: bool,
     ) -> (egui::Rect, Actions) {
+        if self.dock_overlay_open {
+            self.close_dock_overlay();
+        }
         self.show_impl(
             ui,
             bounds,
@@ -73,6 +79,8 @@ impl BrowserTabRail {
             catalog_needs_retry,
             catalog_busy,
             locked,
+            false,
+            false,
             false,
         )
     }
@@ -89,6 +97,9 @@ impl BrowserTabRail {
         catalog_busy: bool,
         locked: bool,
     ) -> (egui::Rect, Actions) {
+        if self.dock_overlay_open {
+            self.close_dock_overlay();
+        }
         self.show_impl(
             ui,
             bounds,
@@ -100,7 +111,131 @@ impl BrowserTabRail {
             catalog_busy,
             locked,
             true,
+            true,
+            false,
         )
+    }
+
+    pub(super) fn show_navigator_dock(
+        &mut self,
+        ui: &mut egui::Ui,
+        bounds: egui::Rect,
+        pages: &[PageInfo],
+        active_page_id: Option<i32>,
+        sessions: &[BrowserSession],
+        active_session_id: Option<&str>,
+        catalog_needs_retry: bool,
+        catalog_busy: bool,
+        locked: bool,
+    ) -> (egui::Rect, Actions) {
+        if !self.dock_overlay_open {
+            self.hide_viewport_for_overlay = false;
+            return (bounds, Actions::default());
+        }
+
+        let ctx = ui.ctx().clone();
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.close_dock_overlay();
+            return (bounds, Actions::default());
+        }
+
+        let backdrop_response =
+            egui::Area::new(egui::Id::new("sites-browser-dock-overlay-backdrop"))
+                .fixed_pos(bounds.min)
+                .order(egui::Order::Middle)
+                .constrain(false)
+                .movable(false)
+                .interactable(true)
+                .show(&ctx, |backdrop| {
+                    backdrop.set_min_size(bounds.size());
+                    backdrop.set_max_size(bounds.size());
+                    let (rect, response) =
+                        backdrop.allocate_exact_size(bounds.size(), egui::Sense::click());
+                    backdrop.painter().rect_filled(
+                        rect,
+                        egui::CornerRadius::ZERO,
+                        egui::Color32::from_black_alpha(88),
+                    );
+                    response
+                })
+                .inner;
+        if backdrop_response.clicked() {
+            self.close_dock_overlay();
+            return (bounds, Actions::default());
+        }
+
+        let drawer_width = bounds.width().min(NAVIGATOR_SCREEN_WIDTH);
+        let mut actions = Actions::default();
+        let mut close_clicked = false;
+        egui::Area::new(egui::Id::new("sites-browser-dock-overlay-panel"))
+            .fixed_pos(bounds.min)
+            .order(egui::Order::Foreground)
+            .constrain(false)
+            .movable(false)
+            .interactable(true)
+            .show(&ctx, |panel| {
+                panel.set_min_size(egui::vec2(drawer_width, bounds.height()));
+                panel.set_max_size(egui::vec2(drawer_width, bounds.height()));
+                let drawer_rect = egui::Rect::from_min_size(
+                    bounds.min,
+                    egui::vec2(drawer_width, bounds.height()),
+                );
+                panel.painter().rect_filled(
+                    drawer_rect.translate(egui::vec2(4.0, 0.0)),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_black_alpha(36),
+                );
+                let (_, collected_actions) = self.show_impl(
+                    panel,
+                    bounds,
+                    pages,
+                    active_page_id,
+                    sessions,
+                    active_session_id,
+                    catalog_needs_retry,
+                    catalog_busy,
+                    locked,
+                    true,
+                    true,
+                    true,
+                );
+                actions = collected_actions;
+
+                let close_rect = egui::Rect::from_min_size(
+                    egui::pos2(drawer_rect.right() - 34.0, drawer_rect.top() + 10.0),
+                    egui::vec2(24.0, 24.0),
+                );
+                let close = panel
+                    .put(
+                        close_rect,
+                        egui::Button::new("")
+                            .fill(egui::Color32::WHITE)
+                            .stroke(egui::Stroke::new(
+                                1.0,
+                                egui::Color32::from_rgb(218, 211, 202),
+                            ))
+                            .corner_radius(egui::CornerRadius::same(5)),
+                    )
+                    .on_hover_text("Fermer les sessions et onglets");
+                close.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        true,
+                        "Fermer les sessions et onglets",
+                    )
+                });
+                crate::shell_icons::paint(
+                    panel.painter(),
+                    close.rect.shrink(6.0),
+                    crate::shell_icons::Icon::Close,
+                    egui::Color32::from_rgb(92, 83, 94),
+                );
+                close_clicked = close.clicked();
+            });
+        if close_clicked {
+            self.close_dock_overlay();
+        }
+        (bounds, actions)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -116,13 +251,23 @@ impl BrowserTabRail {
         catalog_busy: bool,
         locked: bool,
         navigator_screen: bool,
+        navigator_identity: bool,
+        dock_overlay: bool,
     ) -> (egui::Rect, Actions) {
         let layout_width = if navigator_screen {
             NAVIGATOR_SCREEN_WIDTH
         } else {
             self.width
         };
-        let (wide_dock, rail_rect, _) = super::browser_tabs_layout_for_width(bounds, layout_width);
+        let (wide_dock, rail_rect, _) = if dock_overlay {
+            let rail_rect = egui::Rect::from_min_size(
+                bounds.min,
+                egui::vec2(bounds.width().min(NAVIGATOR_SCREEN_WIDTH), bounds.height()),
+            );
+            (true, rail_rect, bounds)
+        } else {
+            super::browser_tabs_layout_for_width(bounds, layout_width)
+        };
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.session_menu_open = false;
             self.name_editor = None;
@@ -133,17 +278,20 @@ impl BrowserTabRail {
         } else {
             rail_rect.right()
         };
-        let outside_click = ui.interact(
-            bounds,
-            ui.id().with("browser-session-menu-outside"),
-            egui::Sense::click(),
-        );
+        let outside_click = (!dock_overlay).then(|| {
+            ui.interact(
+                bounds,
+                ui.id().with("browser-session-menu-outside"),
+                egui::Sense::click(),
+            )
+        });
         let overlay_open =
             self.session_menu_open || self.name_editor.is_some() || self.open_page_menu.is_some();
+        let labeled_rail = wide_dock && rail_rect.width() >= ICONS_ONLY_BREAKPOINT;
         // Wide rails can contain these menus without crossing the native CEF child.
         // Compact rails still use a flyout, so their overlapping viewport is masked.
         let overlay_right = if overlay_open {
-            if wide_dock {
+            if labeled_rail {
                 content_right
             } else {
                 (rail_rect.left() + 236.0).min(bounds.right())
@@ -155,7 +303,7 @@ impl BrowserTabRail {
             rail_rect.left_top(),
             egui::pos2(overlay_right, rail_rect.bottom()),
         );
-        if outside_click.clicked()
+        if outside_click.is_some_and(|response| response.clicked())
             && ui
                 .input(|input| input.pointer.interact_pos())
                 .is_some_and(|position| !interactive_rail_rect.contains(position))
@@ -221,12 +369,15 @@ impl BrowserTabRail {
             splitter_response = Some(response);
         }
 
-        let (wide_dock, rail_rect, viewport_rect) =
-            super::browser_tabs_layout_for_width(bounds, layout_width);
-        let show_tab_labels =
-            wide_dock && (navigator_screen || rail_rect.width() >= ICONS_ONLY_BREAKPOINT);
+        let (wide_dock, rail_rect, viewport_rect) = if dock_overlay {
+            (true, rail_rect, bounds)
+        } else {
+            super::browser_tabs_layout_for_width(bounds, layout_width)
+        };
+        let show_tab_labels = wide_dock && rail_rect.width() >= ICONS_ONLY_BREAKPOINT;
         let show_subtitles = show_tab_labels && rail_rect.width() >= SUBTITLE_BREAKPOINT;
         let icons_only = !show_tab_labels;
+        let navigator_wide_rail = navigator_identity && show_tab_labels;
         let visuals = ui.visuals().clone();
         let painter = ui.painter();
         painter.rect_filled(rail_rect, egui::CornerRadius::ZERO, visuals.panel_fill);
@@ -251,7 +402,7 @@ impl BrowserTabRail {
             painter.rect_filled(grip_rect, egui::CornerRadius::same(1), grip_color);
         }
 
-        let horizontal_inset = (if navigator_screen {
+        let horizontal_inset = (if navigator_wide_rail {
             12.0_f32
         } else if show_tab_labels {
             8.0_f32
@@ -259,7 +410,7 @@ impl BrowserTabRail {
             4.0_f32
         })
         .min((content_right - rail_rect.left()).max(0.0_f32) * 0.5_f32);
-        let vertical_inset = (if navigator_screen {
+        let vertical_inset = (if navigator_wide_rail {
             18.0_f32
         } else if show_tab_labels {
             10.0_f32
@@ -285,7 +436,7 @@ impl BrowserTabRail {
         rail.set_clip_rect(content_rect);
         rail.spacing_mut().item_spacing = egui::vec2(
             0.0,
-            if navigator_screen {
+            if navigator_wide_rail {
                 2.0
             } else if show_tab_labels {
                 8.0
@@ -295,7 +446,7 @@ impl BrowserTabRail {
         );
 
         let mut actions = Actions::default();
-        if navigator_screen && wide_dock {
+        if navigator_wide_rail {
             navigator_identity_header(&mut rail);
             rail.add_space(12.0);
             rail.separator();
@@ -371,7 +522,7 @@ impl BrowserTabRail {
                                     .find(|session| session.id == page.session_id)
                                     .map(|session| session.name.as_str())
                                     .unwrap_or("Session"),
-                                true,
+                                navigator_identity,
                             );
                             if open_menu {
                                 self.open_page_menu =
@@ -543,9 +694,10 @@ impl BrowserTabRail {
         if actions.open_page_in_session.is_some() {
             self.open_page_menu = None;
         }
-        self.hide_viewport_for_overlay =
-            self.session_menu_open || self.name_editor.is_some() || self.open_page_menu.is_some();
-        self.hide_viewport_for_overlay &= !wide_dock;
+        self.hide_viewport_for_overlay = dock_overlay && self.dock_overlay_open;
+        self.hide_viewport_for_overlay |=
+            (self.session_menu_open || self.name_editor.is_some() || self.open_page_menu.is_some())
+                && !wide_dock;
         (viewport_rect, actions)
     }
 
@@ -803,6 +955,7 @@ impl BrowserTabRail {
                     }
                     if row.add(egui::Button::new("Annuler").small()).clicked() {
                         cancel_editor = true;
+                        actions.cancel_session_edit = true;
                     }
                 });
             }
@@ -815,6 +968,32 @@ impl BrowserTabRail {
     pub(super) fn finish_session_edit(&mut self) {
         self.name_editor = None;
         self.session_menu_open = false;
+    }
+
+    pub(super) fn dock_overlay_is_open(&self) -> bool {
+        self.dock_overlay_open
+    }
+
+    pub(super) fn toggle_dock_overlay(&mut self) {
+        if self.dock_overlay_open {
+            self.close_dock_overlay();
+        } else {
+            self.dock_overlay_open = true;
+        }
+    }
+
+    pub(super) fn close_dock_overlay(&mut self) {
+        self.dock_overlay_open = false;
+        self.session_menu_open = false;
+        self.name_editor = None;
+        self.open_page_menu = None;
+        // Keep the embedded child hidden for the close frame; the next closed-dock
+        // frame clears this after the overlay has stopped being painted.
+    }
+
+    #[cfg(feature = "gui-diagnostics")]
+    pub(super) fn prepare_diagnostic_dock_overlay(&mut self) {
+        self.dock_overlay_open = true;
     }
 
     pub(super) fn should_hide_viewport_for_overlay(&self) -> bool {

@@ -151,6 +151,13 @@ enum ComparisonProbeMessage {
     ),
 }
 
+enum ComparisonLoadMessage {
+    Finished {
+        project_id: String,
+        result: Result<(i64, Value, Vec<ArtifactRecord>), String>,
+    },
+}
+
 enum ComparisonImportMessage {
     Progress {
         copied_bytes: u64,
@@ -171,6 +178,9 @@ enum ComparisonImportMessage {
 
 #[derive(Default)]
 struct ComparisonTaskState {
+    load_rx: Option<Receiver<ComparisonLoadMessage>>,
+    loading_project_id: Option<String>,
+    load_failed_project_id: Option<String>,
     audio_preview_project_id: String,
     audio_preview_ref: Option<String>,
     audio_preview_sha256: Option<String>,
@@ -3372,8 +3382,10 @@ impl eframe::App for TrackContentApp {
         self.poll_project_media_gallery(ctx);
         self.poll_voice_comparison(ctx);
         self.poll_audacity_comparison(ctx);
+        self.poll_comparison_load(ctx);
         self.poll_comparison_probe();
         self.poll_comparison_import();
+        self.poll_media_catalog_load(ctx);
         self.poll_dossier_import();
         if let Some(provider) = self
             .workspaces
@@ -3614,6 +3626,7 @@ impl eframe::App for TrackContentApp {
         let mut studio_player_rect = None;
         let mut hyperframes_browser_rect = None;
         let mut studio_project_picker_open = false;
+        let mut studio_continue_to_agents = false;
         if self.shell.screen != Screen::Browser {
             if let Some(panel) = self.render_work_panel(ctx, &mut sites_browser_rect) {
                 if let Some(width) = panel.resized_width {
@@ -3637,6 +3650,9 @@ impl eframe::App for TrackContentApp {
                 Screen::Tools => egui::Frame::new()
                     .fill(ctx.style().visuals.panel_fill)
                     .inner_margin(egui::Margin::symmetric(16, 13)),
+                Screen::EditingStudio => egui::Frame::new()
+                    .fill(editing_studio_ui::STUDIO_CANVAS)
+                    .inner_margin(8),
                 _ => egui::Frame::central_panel(&ctx.style()),
             };
             egui::CentralPanel::default()
@@ -3658,8 +3674,11 @@ impl eframe::App for TrackContentApp {
                         sites_browser_rect = self.browser_screen(ui);
                     }
                     Screen::EditingStudio => {
-                        (studio_player_rect, studio_project_picker_open) =
-                            self.editing_studio_screen(ui, ctx);
+                        (
+                            studio_player_rect,
+                            studio_project_picker_open,
+                            studio_continue_to_agents,
+                        ) = self.editing_studio_screen(ui, ctx);
                     }
                     Screen::HyperframesStudio => {
                         hyperframes_browser_rect = self.workspaces.hyperframes_studio.ui(ui);
@@ -3701,6 +3720,9 @@ impl eframe::App for TrackContentApp {
                             .show(ui, |ui| self.import_screen(ui));
                     }
                 });
+        }
+        if studio_continue_to_agents {
+            self.choose_right_panel_tab(RightPanelTab::Agents, ctx);
         }
         if let Ok(desktop_root) = crate::desktop_data::root() {
             let workspace = &mut self.workspaces.editing_studio;

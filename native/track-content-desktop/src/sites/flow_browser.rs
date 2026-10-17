@@ -5,8 +5,14 @@ mod cdp;
 mod controller;
 #[path = "flow_browser/embed.rs"]
 pub(super) mod embed;
+#[path = "flow_browser/human_verification.rs"]
+mod human_verification;
+#[path = "flow_browser/lifecycle.rs"]
+mod lifecycle;
 #[path = "flow_browser/media_import.rs"]
 mod media_import;
+#[path = "flow_browser/page_recovery.rs"]
+mod page_recovery;
 #[path = "flow_browser/session_worker.rs"]
 mod session_worker;
 #[path = "flow_browser/status.rs"]
@@ -340,6 +346,7 @@ fn session_start_is_current(
 }
 
 pub(super) struct FlowBrowser {
+    presentation: lifecycle::Presentation,
     session: Option<FlowSession>,
     startup_task: Option<SessionStartTask>,
     session_generation: u64,
@@ -395,6 +402,7 @@ pub(super) struct FlowBrowser {
 impl Default for FlowBrowser {
     fn default() -> Self {
         Self {
+            presentation: lifecycle::Presentation::default(),
             session: None,
             startup_task: None,
             session_generation: 0,
@@ -739,18 +747,7 @@ impl FlowBrowser {
                 .component
                 .open_url_in_session(BROWSER_HOME_URL, session_id);
         }
-        self.startup_retry_used = false;
-        self.advance_session_generation();
-        self.startup_pages = vec![PageState {
-            url: BROWSER_HOME_URL.to_owned(),
-            session_id: session_id.to_owned(),
-        }];
-        self.startup_active_index = 0;
-        self.requested_url = BROWSER_HOME_URL.to_owned();
-        self.pending_open = true;
-        self.restore_on_next_open = false;
-        self.snapshot_restore_generation = None;
-        Ok(())
+        self.reopen_cached_page_in_session(BROWSER_HOME_URL, session_id)
     }
 
     pub fn open_page_in_session(&mut self, url: &str, session_id: &str) -> Result<(), String> {
@@ -769,18 +766,7 @@ impl FlowBrowser {
         if let Some(session) = self.session.as_mut() {
             return session.component.open_url_in_session(url, session_id);
         }
-        self.startup_retry_used = false;
-        self.advance_session_generation();
-        self.startup_pages = vec![PageState {
-            url: url.to_owned(),
-            session_id: session_id.to_owned(),
-        }];
-        self.startup_active_index = 0;
-        self.requested_url = url.to_owned();
-        self.pending_open = true;
-        self.restore_on_next_open = false;
-        self.snapshot_restore_generation = None;
-        Ok(())
+        self.reopen_cached_page_in_session(url, session_id)
     }
 
     #[cfg(feature = "gui-diagnostics")]
@@ -1174,6 +1160,10 @@ impl FlowBrowser {
             .is_some_and(|session| session.component.window.is_some())
     }
 
+    pub(super) fn has_pending_startup_contents(&self) -> bool {
+        !self.startup_pages.is_empty() || self.snapshot_restore_generation.is_some()
+    }
+
     /// Offers a manual retry only after startup has stopped and no CEF view remains.
     pub fn can_retry_open(&self) -> bool {
         !self.has_page_view()
@@ -1181,7 +1171,7 @@ impl FlowBrowser {
             && self.startup_task.is_none()
             && !self.pending_open
             && self.closing_started.is_none()
-            && self.startup_retry_used
+            && (self.startup_retry_used || !self.pages.is_empty())
             && (self.error_feedback.is_some() || self.closing_error.is_some())
     }
 
@@ -1465,30 +1455,17 @@ impl FlowBrowser {
                 .unwrap_or_else(|| DEFAULT_SESSION_ID.to_owned());
             return session.component.new_page(&session_id);
         }
-        self.startup_retry_used = false;
-        self.restore_on_next_open = false;
-        self.advance_session_generation();
-        self.snapshot_restore_generation = None;
-        self.startup_pages = vec![PageState {
-            url: BROWSER_HOME_URL.to_owned(),
-            session_id: DEFAULT_SESSION_ID.to_owned(),
-        }];
-        self.startup_active_index = 0;
-        self.requested_url = BROWSER_HOME_URL.to_owned();
-        self.pending_open = true;
-        self.set_status("Ouverture de la page d’accueil…");
-        Ok(())
+        self.reopen_cached_pages(None)
     }
 
     pub fn activate_page(&mut self, page_id: PageId) -> Result<(), String> {
         if self.tab_actions_locked() {
             return Err("Termine la sélection ou l’import Flow avant de changer de page.".into());
         }
-        let session = self
-            .session
-            .as_mut()
-            .ok_or("Ouvre d’abord le navigateur intégré.")?;
-        session.component.activate_page(page_id)
+        if let Some(session) = self.session.as_mut() {
+            return session.component.activate_page(page_id);
+        }
+        self.reopen_cached_pages(Some(page_id))
     }
 
     pub fn close_page(&mut self, page_id: PageId) -> Result<(), String> {
@@ -1654,38 +1631,65 @@ impl FlowBrowser {
             return Err("Attends la fin de l’import avant de changer de mode.".into());
         }
         if self.closing_started.is_some() {
+            // The next process has not started yet. Honour a manual handoff
+            // received during shutdown instead of acknowledging and losing it.
+            self.controlled = controlled;
+            if !controlled {
+                self.resume_picker_after_mode_switch = false;
+            }
+            self.pending_open = true;
             return Ok(());
         }
+        let snapshot_restore_pending = self.snapshot_restore_generation.is_some();
+        let requested_url = self.requested_url.clone();
+        let pending_startup_pages = self.startup_pages.clone();
+        let pending_startup_active_index = self.startup_active_index;
+        let preserve_pending_startup = self.pages.is_empty() && !pending_startup_pages.is_empty();
         self.startup_retry_used = false;
-        self.advance_session_generation();
-        self.snapshot_restore_generation = None;
-        self.startup_pages.clear();
-        self.startup_active_index = 0;
-        let active_page_id = self.active_page_id;
-        for page in &self.pages {
-            if let Some(url) = saved_page_url(&page.url) {
-                if Some(page.id) == active_page_id {
-                    self.startup_active_index = self.startup_pages.len();
+        if snapshot_restore_pending {
+            // Keep the disk snapshot request alive when the mode changes while
+            // its asynchronous load is pending.
+            self.queue_snapshot_restore(&requested_url);
+        } else {
+            self.advance_session_generation();
+            if preserve_pending_startup {
+                // CEF may be starting or connected before it reports its first
+                // page. Reuse the startup plan instead of rebuilding it from
+                // the still-empty live page list.
+                self.startup_pages = pending_startup_pages;
+                self.startup_active_index =
+                    pending_startup_active_index.min(self.startup_pages.len().saturating_sub(1));
+            } else {
+                self.snapshot_restore_generation = None;
+                self.startup_pages.clear();
+                self.startup_active_index = 0;
+                let active_page_id = self.active_page_id;
+                for page in &self.pages {
+                    if let Some(url) = saved_page_url(&page.url) {
+                        if Some(page.id) == active_page_id {
+                            self.startup_active_index = self.startup_pages.len();
+                        }
+                        self.startup_pages.push(PageState {
+                            url,
+                            session_id: page.session_id.clone(),
+                        });
+                    }
                 }
-                self.startup_pages.push(PageState {
-                    url,
-                    session_id: page.session_id.clone(),
-                });
+                if self.startup_pages.is_empty()
+                    && let Some(page) = self.current_page()
+                    && let Some(page) = saved_page_url(page)
+                {
+                    let session_id = self
+                        .active_page_id
+                        .and_then(|id| self.pages.iter().find(|page| page.id == id))
+                        .map(|page| page.session_id.clone())
+                        .unwrap_or_else(|| DEFAULT_SESSION_ID.to_owned());
+                    self.startup_pages.push(PageState {
+                        url: page,
+                        session_id,
+                    });
+                }
             }
-        }
-        if self.startup_pages.is_empty()
-            && let Some(page) = self.current_page()
-            && let Some(page) = saved_page_url(page)
-        {
-            let session_id = self
-                .active_page_id
-                .and_then(|id| self.pages.iter().find(|page| page.id == id))
-                .map(|page| page.session_id.clone())
-                .unwrap_or_else(|| DEFAULT_SESSION_ID.to_owned());
-            self.startup_pages.push(PageState {
-                url: page,
-                session_id,
-            });
         }
         if let Some(page) = self.startup_pages.get(self.startup_active_index) {
             self.requested_url = page.url.clone();
@@ -1730,10 +1734,36 @@ impl FlowBrowser {
         }
     }
 
+    fn queue_snapshot_restore(&mut self, url: &str) {
+        self.startup_retry_used = false;
+        self.advance_session_generation();
+        self.requested_url = url.to_owned();
+        self.startup_pages = vec![PageState {
+            url: url.to_owned(),
+            session_id: DEFAULT_SESSION_ID.to_owned(),
+        }];
+        self.startup_active_index = 0;
+        self.pending_open = true;
+        self.restore_on_next_open = false;
+        self.snapshot_restore_generation = Some(self.session_generation);
+        self.pending_snapshot_io = Some(SnapshotIoRequest::Load {
+            generation: self.session_generation,
+        });
+    }
+
+    fn should_restore_snapshot(&self, restore_snapshot: bool) -> bool {
+        restore_snapshot && self.restore_on_next_open && self.restore_tabs_enabled
+    }
+
     pub fn open(&mut self, input: &str, restore_snapshot: bool) -> Result<(), String> {
         let url = destination(input).ok_or("L’adresse doit être un site HTTP ou HTTPS valide.")?;
         self.clear_error_feedback();
         if self.closing_started.is_some() {
+            if self.should_restore_snapshot(restore_snapshot) {
+                self.closing_error = None;
+                self.queue_snapshot_restore(&url);
+                return Ok(());
+            }
             self.startup_retry_used = false;
             self.advance_session_generation();
             self.closing_error = None;
@@ -1750,17 +1780,45 @@ impl FlowBrowser {
             self.pending_open = true;
             return Ok(());
         }
-        if let Some(session) = self.session.as_mut() {
-            if session.component.process_is_alive() {
-                let page_id = session
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.component.process_is_alive())
+        {
+            if self.should_restore_snapshot(restore_snapshot) {
+                self.queue_snapshot_restore(&url);
+                self.session
+                    .as_ref()
+                    .expect("the active CEF session remains until shutdown is confirmed")
                     .component
-                    .active_page_id()
-                    .ok_or("Aucune page active dans le navigateur.")?;
-                self.requested_url = url.clone();
-                return session.component.navigate(page_id, url);
+                    .send(Command::Close)?;
+                self.controller.take();
+                self.closing_started = Some(Instant::now());
+                self.set_status("Restauration des onglets · fermeture du navigateur actuel…");
+                return Ok(());
             }
+            let session = self
+                .session
+                .as_mut()
+                .expect("the active CEF session was checked above");
+            let page_id = session
+                .component
+                .active_page_id()
+                .ok_or("Aucune page active dans le navigateur.")?;
+            self.requested_url = url.clone();
+            return session.component.navigate(page_id, url);
+        }
+        if self.session.is_some() {
             self.controller.take();
             self.session.take();
+        }
+        if let Some(page_id) = self.active_page_id
+            && self.pages.iter().any(|page| page.id == page_id)
+        {
+            self.reopen_cached_pages(Some(page_id))?;
+            self.startup_pages[self.startup_active_index].url = url.clone();
+            self.requested_url = url;
+            return Ok(());
         }
         self.startup_retry_used = false;
         self.advance_session_generation();
@@ -2050,21 +2108,24 @@ impl FlowBrowser {
         &mut self,
         ctx: &egui::Context,
         frame: &Frame,
-        visible: bool,
+        workspace_active: bool,
+        viewport_visible: bool,
         rect: Option<egui::Rect>,
     ) -> Result<(), String> {
+        let presentation = lifecycle::Presentation::new(workspace_active, viewport_visible);
+        self.presentation = presentation;
         self.poll_catalog_io(ctx);
         if self.session_catalog.is_some() {
             self.poll_snapshot_io(ctx);
         }
-        let startup_result = self.poll_session_start(visible, ctx);
+        let startup_result = self.poll_session_start(presentation.workspace_active, ctx);
         if let Err(error) = &startup_result {
             self.set_error_feedback(error.clone());
             if let Some(task) = self.startup_task.as_ref() {
                 task.cancel();
             }
         }
-        let result = self.sync_session(ctx, frame, visible, rect);
+        let result = self.sync_session(ctx, frame, presentation.viewport_visible, rect);
         if let Err(error) = result {
             self.set_error_feedback(error.clone());
             let startup_failure = self
@@ -2089,8 +2150,10 @@ impl FlowBrowser {
             }
             if startup_failure {
                 self.pending_open = false;
-                self.closing_error = Some(error.clone());
             }
+            // Preserve the failure through confirmed shutdown. Otherwise the
+            // closing status clears it and the manual retry becomes unavailable.
+            self.closing_error = Some(error.clone());
             return Err(error);
         }
         if let Err(error) = startup_result {
@@ -2176,10 +2239,9 @@ impl FlowBrowser {
                 .is_some_and(|session| session.component.ipc_connected());
             self.controller.take();
             self.session.take();
-            self.pages.clear();
-            self.last_page_by_session.clear();
+            // Keep the visible page URLs and profiles as recovery intent. CEF IDs
+            // are replaced by the next startup; clicks reopen the cached URLs.
             self.controller_page_binding = None;
-            self.active_page_id = None;
             self.pending_open = false;
             let error = if startup_failure {
                 if ipc_connected {
@@ -2331,13 +2393,8 @@ impl FlowBrowser {
             record.requested_bounds = requested_bounds;
             session.queue_record(record);
         }
-        let suspend_for_google_login =
-            self.controlled && is_google_login_page(&session.component.page);
         self.flush_session_record();
-        if suspend_for_google_login {
-            self.resume_picker_after_mode_switch = false;
-            self.switch_mode(false)?;
-            self.set_error_feedback("Page de connexion Google détectée · sélection suspendue. Termine la connexion dans cette page, retourne dans Flow, puis clique sur Sélectionner les médias.");
+        if self.suspend_for_human_verification()? {
             ctx.request_repaint_after(Duration::from_millis(150));
             return Ok(());
         }
@@ -2363,8 +2420,9 @@ impl FlowBrowser {
 #[cfg(test)]
 mod tests {
     use super::{
-        FlowBrowser, ProjectPollResult, SnapshotIoRequest, SnapshotIoResult, destination,
-        media_import, project_poll_matches_request, session_start_is_current,
+        DEFAULT_SESSION_ID, FlowBrowser, PageState, ProjectPollResult, SnapshotIoRequest,
+        SnapshotIoResult, destination, media_import, project_poll_matches_request,
+        session_start_is_current,
     };
 
     #[test]
@@ -2502,6 +2560,81 @@ mod tests {
     }
 
     #[test]
+    fn active_browser_restore_restarts_after_reading_the_saved_tabs() {
+        let mut browser = FlowBrowser::default();
+
+        assert!(browser.should_restore_snapshot(true));
+        browser.queue_snapshot_restore("https://www.google.com/");
+
+        assert!(browser.pending_open);
+        assert_eq!(browser.startup_pages.len(), 1);
+        assert_eq!(browser.startup_pages[0].url, "https://www.google.com/");
+        assert_eq!(
+            browser.snapshot_restore_generation,
+            Some(browser.session_generation)
+        );
+        assert!(matches!(
+            browser.pending_snapshot_io,
+            Some(SnapshotIoRequest::Load { generation }) if generation == browser.session_generation
+        ));
+        assert!(!browser.restore_on_next_open);
+    }
+
+    #[test]
+    fn mode_change_during_startup_preserves_restored_tabs_until_cef_reports_pages() {
+        let mut browser = FlowBrowser::default();
+        browser.pending_open = true;
+        browser.requested_url = "https://example.org/active".to_owned();
+        browser.startup_pages = vec![
+            PageState {
+                url: "https://example.org/first".to_owned(),
+                session_id: DEFAULT_SESSION_ID.to_owned(),
+            },
+            PageState {
+                url: "https://example.org/second".to_owned(),
+                session_id: DEFAULT_SESSION_ID.to_owned(),
+            },
+            PageState {
+                url: "https://example.org/active".to_owned(),
+                session_id: "work".to_owned(),
+            },
+        ];
+        browser.startup_active_index = 2;
+
+        browser.switch_mode(true).unwrap();
+
+        assert!(browser.controlled);
+        assert!(browser.pending_open);
+        assert_eq!(browser.startup_active_index, 2);
+        assert_eq!(browser.startup_pages.len(), 3);
+        assert_eq!(browser.startup_pages[2].url, "https://example.org/active");
+        assert_eq!(browser.startup_pages[2].session_id, "work");
+    }
+
+    #[test]
+    fn mode_change_during_snapshot_load_requeues_restore_for_new_generation() {
+        let mut browser = FlowBrowser::default();
+        browser.pending_open = true;
+        browser.snapshot_restore_generation = Some(browser.session_generation);
+        browser.pending_snapshot_io = Some(SnapshotIoRequest::Load {
+            generation: browser.session_generation,
+        });
+
+        browser.switch_mode(true).unwrap();
+
+        assert!(browser.controlled);
+        assert!(browser.pending_open);
+        assert_eq!(
+            browser.snapshot_restore_generation,
+            Some(browser.session_generation)
+        );
+        assert!(matches!(
+            browser.pending_snapshot_io,
+            Some(SnapshotIoRequest::Load { generation }) if generation == browser.session_generation
+        ));
+    }
+
+    #[test]
     fn an_empty_browser_destination_opens_the_native_bookmark_manager() {
         assert_eq!(destination(""), Some("chrome://bookmarks/".to_owned()));
         assert_eq!(
@@ -2522,11 +2655,4 @@ mod tests {
             Some("https://example.org/path".to_owned())
         );
     }
-}
-
-fn is_google_login_page(page: &str) -> bool {
-    url::Url::parse(page).ok().is_some_and(|url| {
-        url.host_str()
-            .is_some_and(|host| host.eq_ignore_ascii_case("accounts.google.com"))
-    })
 }

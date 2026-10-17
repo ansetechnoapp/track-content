@@ -379,12 +379,24 @@ pub(super) fn comments_panel_ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     workspace: &mut StudioWorkspace,
+    continue_to_agents: &mut bool,
 ) {
     workspace.refresh_design(false);
     let selected = workspace.design.selected_revision_id.clone();
     let revision = find_revision(workspace.design.board.as_ref(), &selected).cloned();
+    let approval_current = workspace
+        .design
+        .board
+        .as_ref()
+        .is_some_and(|board| board.approval_current);
     ui.horizontal(|ui| {
         ui.heading("Commentaires");
+        ui.label(
+            egui::RichText::new("FACULTATIF")
+                .small()
+                .strong()
+                .color(TEAL),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(egui::RichText::new(workspace.design.comments.len().to_string()).color(TEAL));
         });
@@ -404,7 +416,7 @@ pub(super) fn comments_panel_ui(
         }
     });
     ui.add_space(7.0);
-    let list_height = (ui.available_height() - 232.0).max(100.0);
+    let list_height = (ui.available_height() - 320.0).max(100.0);
     egui::ScrollArea::vertical()
         .id_salt("design-comments")
         .max_height(list_height)
@@ -420,6 +432,23 @@ pub(super) fn comments_panel_ui(
             for comment in comments {
                 comment_card(ui, workspace, &comment);
             }
+        });
+    egui::Frame::new()
+        .fill(egui::Color32::from_rgb(20, 47, 43))
+        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(45, 103, 88)))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.strong(if approval_current {
+                "Aucun retour n’est nécessaire pour continuer."
+            } else {
+                "Le retour est facultatif."
+            });
+            ui.small(if approval_current {
+                "Laisse le champ vide, puis ouvre la conversation Agents pour continuer."
+            } else {
+                "Valide d’abord la planche; le retour reste facultatif."
+            });
         });
     ui.separator();
     ui.label(
@@ -519,6 +548,20 @@ pub(super) fn comments_panel_ui(
                 }
             }
         });
+    });
+    ui.add_space(5.0);
+    let continue_response = ui.add_enabled(
+        approval_current,
+        egui::Button::new("Ouvrir la conversation Agents")
+            .min_size(egui::vec2(ui.available_width(), 36.0)),
+    );
+    if continue_response.clicked() {
+        *continue_to_agents = true;
+    }
+    continue_response.on_hover_text(if approval_current {
+        "Ouvrir la conversation Agents et demander la préparation de l’animation."
+    } else {
+        "Valide d’abord la planche; aucun commentaire n’est obligatoire."
     });
     let _ = ctx;
 }
@@ -649,6 +692,7 @@ pub(super) fn board_strip_ui(
     view: &mut EditingStudioView,
     board_open: &mut bool,
     columns: &mut DesignBoardColumns,
+    continue_to_agents: &mut bool,
 ) {
     workspace.refresh_design(false);
     let board_snapshot = workspace.design.board.clone();
@@ -675,32 +719,39 @@ pub(super) fn board_strip_ui(
     });
     if let Some(board) = &board_snapshot {
         ui.horizontal_wrapped(|ui| {
-            let enabled = board.can_approve;
-            let button = ui.add_enabled(
-                enabled,
-                egui::Button::new("Valider la planche et autoriser l’animation"),
-            );
-            if button.clicked() {
-                match DesignStore::open()
-                    .and_then(|mut store| store.approve_board(&workspace.project_id))
-                {
-                    Ok(receipt) => {
-                        workspace.design.error = None;
-                        workspace.refresh_design(true);
-                        workspace.notice = Some(format!(
-                            "Planche r{} validée; l’animation peut commencer.",
-                            receipt.board_revision
-                        ));
+            if board.approval_current {
+                ui.label(
+                    egui::RichText::new(format!("Planche validée · révision {}", board.revision))
+                        .strong()
+                        .color(TEAL),
+                );
+            } else {
+                let button = ui.add_enabled(
+                    board.can_approve,
+                    egui::Button::new("Valider la planche et autoriser l’animation"),
+                );
+                if button.clicked() {
+                    match DesignStore::open()
+                        .and_then(|mut store| store.approve_board(&workspace.project_id))
+                    {
+                        Ok(receipt) => {
+                            workspace.design.error = None;
+                            workspace.refresh_design(true);
+                            workspace.notice = Some(format!(
+                                "Planche r{} validée · étape suivante : Agents.",
+                                receipt.board_revision
+                            ));
+                        }
+                        Err(error) => workspace.design.error = Some(error),
                     }
-                    Err(error) => workspace.design.error = Some(error),
                 }
+                button.on_hover_text(
+                    board
+                        .block_reason
+                        .as_deref()
+                        .unwrap_or("Valider les images courantes de toutes les scènes."),
+                );
             }
-            button.on_hover_text(
-                board
-                    .block_reason
-                    .as_deref()
-                    .unwrap_or("Valider les images courantes de toutes les scènes."),
-            );
             if ui.button("Actualiser la planche").clicked() {
                 workspace.refresh_design(true);
             }
@@ -748,6 +799,42 @@ pub(super) fn board_strip_ui(
                 ui.spinner();
             }
         });
+        if board.approval_current {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(21, 39, 38))
+                .stroke(egui::Stroke::new(1.0, TEAL))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new("ÉTAPE SUIVANTE")
+                                    .small()
+                                    .strong()
+                                    .color(TEAL),
+                            );
+                            ui.strong(format!("La planche r{} est validée.", board.revision));
+                            ui.small(
+                                "Dans Agents, demande la préparation de l’animation. Le rendu ne démarre pas automatiquement.",
+                            );
+                        });
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui
+                                    .button("Ouvrir la conversation Agents")
+                                    .clicked()
+                                {
+                                    *board_open = false;
+                                    *continue_to_agents = true;
+                                }
+                            },
+                        );
+                    });
+                });
+            ui.add_space(4.0);
+        }
     }
     if let Some(error) = &workspace.design.error {
         ui.colored_label(egui::Color32::from_rgb(230, 142, 116), error);

@@ -73,6 +73,10 @@ fn panel(key: &str) -> Result<RightPanelTab, String> {
     })
 }
 
+fn panel_is_visible(screen: Screen, preference_visible: bool) -> bool {
+    preference_visible && !matches!(screen, Screen::Tools | Screen::Browser)
+}
+
 impl TrackContentApp {
     pub(super) fn agent_destination(&self) -> String {
         match self.shell.screen {
@@ -82,6 +86,10 @@ impl TrackContentApp {
         }
     }
     pub(super) fn agent_window_state(&self) -> Value {
+        let panel_visible = panel_is_visible(
+            self.shell.screen,
+            self.shell.layout_preferences.panel_visible,
+        );
         json!({
             "live_contract_revision":1,
             "destination":self.agent_destination(),
@@ -89,13 +97,14 @@ impl TrackContentApp {
             "reference_id":if self.shell.screen==Screen::Reference {Some(&self.shell.selected_reference_id)}else{None},
             "project_id":if self.shell.project_id.is_empty(){None}else{Some(&self.shell.project_id)},
             "draft_id":if self.shell.draft_id.is_empty(){None}else{Some(&self.shell.draft_id)},"project_title":self.shell.project_title,
-            "panel":{"visible":self.shell.layout_preferences.panel_visible && self.shell.screen != Screen::Browser,"tab":format!("{:?}",self.workspaces.panel.active_tab).to_lowercase(),"dock":format!("{:?}",self.shell.layout_preferences.panel_dock).to_lowercase()},
+            "panel":{"visible":panel_visible,"tab":format!("{:?}",self.workspaces.panel.active_tab).to_lowercase(),"dock":format!("{:?}",self.shell.layout_preferences.panel_dock).to_lowercase()},
             "tabs":self.shell.open_tabs.iter().map(|tab|json!({"screen":screen_key(tab.screen),"module_id":tab.selected_tool_id,"reference_id":tab.selected_reference_id})).collect::<Vec<_>>(),
             "pending_destination":self.workspaces.pending_screen_after_tools.map(screen_key),
             "worker_active":self.shell.worker_active,"media_import_busy":self.workspaces.sites_workspace.media_import_busy(),
             "error":self.shell.error,"notice":self.shell.notice,"business_catalog":"agent capabilities","browser_discovery":"browser cdp"
+            ,"browser_profiles":self.workspaces.sites_workspace.agent_browser_session_catalog()
             ,"viewport":{"width_points":self.workspaces.panel.agents.viewport[0],"height_points":self.workspaces.panel.agents.viewport[1],"pixels_per_point":self.workspaces.panel.agents.viewport[2]},
-            "conversation_controls":if self.shell.layout_preferences.panel_visible&&self.workspaces.panel.active_tab==RightPanelTab::Agents {Some(json!({"request":self.workspaces.panel.agents.request_rect,"send":self.workspaces.panel.agents.send_rect,"can_send":!self.workspaces.panel.agents.draft.trim().is_empty()}))}else{None}
+            "conversation_controls":if panel_visible&&self.workspaces.panel.active_tab==RightPanelTab::Agents {Some(json!({"request":self.workspaces.panel.agents.request_rect,"send":self.workspaces.panel.agents.send_rect,"can_send":!self.workspaces.panel.agents.draft.trim().is_empty()}))}else{None}
             ,"studio":{"project_id":self.workspaces.editing_studio.project_id,"view":if self.workspaces.editing_studio_ui.design_board_open {"design"} else {match self.workspaces.editing_studio_ui.view {EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline"}},"main_view":match self.workspaces.editing_studio_ui.view {EditingStudioView::FrameReview=>"frame",EditingStudioView::VideoReview=>"video",EditingStudioView::Timeline=>"timeline"},"design_board_open":self.workspaces.editing_studio_ui.design_board_open,"design_board_columns":self.workspaces.editing_studio_ui.design_board_columns.count(),"render_id":self.workspaces.editing_studio.render_id,"version_id":self.workspaces.editing_studio.version_id,"design_revision_id":self.workspaces.editing_studio.design.selected_revision_id,"board_revision":self.workspaces.editing_studio.design.board.as_ref().map(|board|board.revision),"approval_current":self.workspaces.editing_studio.design.board.as_ref().is_some_and(|board|board.approval_current)}
         })
     }
@@ -337,6 +346,13 @@ impl TrackContentApp {
                 self.agent_browser_navigate(url, ctx)?;
                 "deferred"
             }
+            Command::BrowserNavigateInSession {
+                url,
+                browser_session_id,
+            } => {
+                self.agent_browser_navigate_in_session(url, browser_session_id)?;
+                "deferred"
+            }
             Command::BrowserMode { controlled } => {
                 self.workspaces
                     .sites_workspace
@@ -410,5 +426,30 @@ impl TrackContentApp {
         self.workspaces.panel.agents.messages = session.store.recent_messages()?;
         self.workspaces.panel.agents.draft.clear();
         Ok(())
+    }
+
+    pub(super) fn agent_browser_navigate_in_session(
+        &mut self,
+        url: &str,
+        browser_session_id: &str,
+    ) -> Result<(), String> {
+        crate::agent_runtime::contract::validate_url(url)?;
+        crate::agent_runtime::contract::validate_id(browser_session_id, "browser_session_id")?;
+        self.workspaces
+            .sites_workspace
+            .agent_browser_navigate_in_session(url, browser_session_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Screen, panel_is_visible};
+
+    #[test]
+    fn panel_visibility_matches_screens_that_render_the_shared_panel() {
+        assert!(!panel_is_visible(Screen::Tools, true));
+        assert!(!panel_is_visible(Screen::Browser, true));
+        assert!(panel_is_visible(Screen::Home, true));
+        assert!(!panel_is_visible(Screen::Home, false));
     }
 }

@@ -464,6 +464,9 @@ pub(super) struct MediaUiState {
     pub(super) records: Vec<crate::media::ContentMediaRecord>,
     pub(super) loaded_project_id: String,
     pub(super) loaded_revision: i64,
+    pub(super) load_rx: Option<Receiver<super::media_ui::MediaLoadMessage>>,
+    pub(super) loading_project_id: Option<String>,
+    pub(super) load_failed_project_id: Option<String>,
     pub(super) dirty: bool,
     pub(super) error: Option<String>,
     pub(super) notice: Option<String>,
@@ -563,8 +566,8 @@ impl TrackContentApp {
                     recipes: recipes,
                     selected_recipe: 0,
                     production_stage: 0,
-                    screen: Screen::Home,
-                    last_native_screen: Screen::Home,
+                    screen: Screen::EditingStudio,
+                    last_native_screen: Screen::EditingStudio,
                     browser_return_tab: None,
                     ui_density: crate::ui_theme::Density::Standard,
                     ui_appearance: crate::ui_theme::Appearance::Auto,
@@ -584,9 +587,9 @@ impl TrackContentApp {
                     context_hover_until: None,
                     context_popup_rect: None,
                     open_tabs: vec![
+                        WorkspaceTab::for_screen(Screen::EditingStudio),
                         WorkspaceTab::for_screen(Screen::Home),
-                        WorkspaceTab::for_screen(Screen::Projects),
-                        WorkspaceTab::for_screen(Screen::Production),
+                        WorkspaceTab::for_screen(Screen::Browser),
                     ],
                     active_tab_index: 0,
                     selected_tool_id: "speech".to_owned(),
@@ -961,6 +964,9 @@ impl TrackContentApp {
                     records: Vec::new(),
                     loaded_project_id: String::new(),
                     loaded_revision: 0,
+                    load_rx: None,
+                    loading_project_id: None,
+                    load_failed_project_id: None,
                     dirty: false,
                     error: None,
                     notice: None,
@@ -1013,8 +1019,8 @@ impl TrackContentApp {
                     recipes: Vec::new(),
                     selected_recipe: 0,
                     production_stage: 0,
-                    screen: Screen::Home,
-                    last_native_screen: Screen::Home,
+                    screen: Screen::EditingStudio,
+                    last_native_screen: Screen::EditingStudio,
                     browser_return_tab: None,
                     ui_density: crate::ui_theme::Density::Standard,
                     ui_appearance: crate::ui_theme::Appearance::Auto,
@@ -1034,9 +1040,9 @@ impl TrackContentApp {
                     context_hover_until: None,
                     context_popup_rect: None,
                     open_tabs: vec![
+                        WorkspaceTab::for_screen(Screen::EditingStudio),
                         WorkspaceTab::for_screen(Screen::Home),
-                        WorkspaceTab::for_screen(Screen::Projects),
-                        WorkspaceTab::for_screen(Screen::Production),
+                        WorkspaceTab::for_screen(Screen::Browser),
                     ],
                     active_tab_index: 0,
                     selected_tool_id: "speech".to_owned(),
@@ -1411,6 +1417,9 @@ impl TrackContentApp {
                     records: Vec::new(),
                     loaded_project_id: String::new(),
                     loaded_revision: 0,
+                    load_rx: None,
+                    loading_project_id: None,
+                    load_failed_project_id: None,
                     dirty: false,
                     error: None,
                     notice: None,
@@ -1561,9 +1570,13 @@ impl TrackContentApp {
         {
             app.shell.settings_feedback = Some(error);
         }
-        app.workspaces
-            .panel
-            .set_visible(app.shell.layout_preferences.panel_visible);
+        let startup_panel_layout_changed = !app.shell.layout_preferences.panel_visible
+            || app.shell.layout_preferences.panel_dock != crate::layout::DockPosition::Right;
+        app.shell.layout_preferences.panel_visible = true;
+        app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Right;
+        app.shell.layout_preferences_dirty |= startup_panel_layout_changed;
+        app.workspaces.panel.select(crate::work_panel::Tab::Browser);
+        app.workspaces.panel.set_visible(true);
         match crate::script_bridge::ScriptBridge::start() {
             Ok(bridge) => {
                 app.scripts.bridge = Some(bridge);
@@ -1584,6 +1597,18 @@ impl TrackContentApp {
     #[cfg(feature = "gui-diagnostics")]
     pub fn diagnostic_surface(surface: &str) -> Result<Self, String> {
         let mut app = Self::new();
+        // Diagnostic pages start from fixture defaults, not the normal startup workspace.
+        app.shell.screen = Screen::Home;
+        app.shell.last_native_screen = Screen::Home;
+        app.shell.open_tabs = vec![
+            WorkspaceTab::for_screen(Screen::Home),
+            WorkspaceTab::for_screen(Screen::Projects),
+            WorkspaceTab::for_screen(Screen::Production),
+        ];
+        app.shell.active_tab_index = 0;
+        app.shell.layout_preferences = crate::layout::LayoutPreferences::default();
+        app.shell.layout_preferences_dirty = false;
+        app.workspaces.panel = crate::work_panel::Workspace::default();
         // A framebuffer fixture must not launch the normal project-registry
         // worker under the diagnostic-only resource lease.
         app.project_catalog.next_registry_sync =
@@ -1706,6 +1731,7 @@ impl TrackContentApp {
             | "sites-media-search"
             | "sites-browser-dock"
             | "sites-browser-tabs-wide-dock"
+            | "sites-browser-tabs-wide-dock-overlay"
             | "sites-bookmarks-dock"
             | "sites-flow-dock"
             | "sites-flow" => Screen::Sites,
@@ -1893,6 +1919,7 @@ impl TrackContentApp {
             "sites-media-search"
                 | "sites-browser-dock"
                 | "sites-browser-tabs-wide-dock"
+                | "sites-browser-tabs-wide-dock-overlay"
                 | "sites-bookmarks-dock"
                 | "sites-flow-dock"
         ) {
@@ -1904,15 +1931,18 @@ impl TrackContentApp {
                     | "sites-bookmarks-dock"
                     | "sites-flow-dock"
                     | "sites-browser-tabs-wide-dock"
+                    | "sites-browser-tabs-wide-dock-overlay"
             ) {
                 app.shell.layout_preferences.panel_visible = true;
                 app.shell.layout_preferences.panel_dock = crate::layout::DockPosition::Right;
-                app.shell.layout_preferences.panel_width =
-                    if surface == "sites-browser-tabs-wide-dock" {
-                        720.0
-                    } else {
-                        500.0
-                    };
+                app.shell.layout_preferences.panel_width = if matches!(
+                    surface,
+                    "sites-browser-tabs-wide-dock" | "sites-browser-tabs-wide-dock-overlay"
+                ) {
+                    720.0
+                } else {
+                    500.0
+                };
                 app.workspaces.panel.set_visible(true);
                 app.workspaces
                     .panel
@@ -1929,7 +1959,9 @@ impl TrackContentApp {
             }
             if matches!(
                 surface,
-                "sites-bookmarks-dock" | "sites-browser-tabs-wide-dock"
+                "sites-bookmarks-dock"
+                    | "sites-browser-tabs-wide-dock"
+                    | "sites-browser-tabs-wide-dock-overlay"
             ) {
                 #[cfg(windows)]
                 app.workspaces
@@ -1937,6 +1969,16 @@ impl TrackContentApp {
                     .prepare_diagnostic_browser("chrome://bookmarks/");
                 #[cfg(not(windows))]
                 return Err("Le gestionnaire CEF est disponible dans la cible Windows.".to_owned());
+            }
+            if surface == "sites-browser-tabs-wide-dock-overlay" {
+                #[cfg(windows)]
+                app.workspaces
+                    .sites_workspace
+                    .prepare_diagnostic_dock_overlay();
+                #[cfg(not(windows))]
+                return Err(
+                    "La modal du Navigateur docké est disponible dans la cible Windows.".to_owned(),
+                );
             }
         }
         Ok(app)

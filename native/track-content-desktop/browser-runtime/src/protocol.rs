@@ -48,6 +48,68 @@ pub struct Config {
     pub controlled: bool,
     pub session_id: String,
     pub session_ids: Vec<String>,
+    #[serde(default)]
+    pub startup_restore: Option<StartupRestore>,
+}
+
+/// Arms a multi-page restore before CEF creates the first Browser. Page URLs
+/// continue to arrive over the authenticated IPC channel after its native view
+/// is ready; this summary closes the startup race without duplicating them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartupRestore {
+    pub page_count: usize,
+    pub active_index: usize,
+}
+
+impl StartupRestore {
+    pub fn is_valid(self) -> bool {
+        (2..=MAX_PAGES).contains(&self.page_count) && self.active_index < self.page_count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StartupRestore;
+
+    #[test]
+    fn startup_restore_accepts_only_a_valid_multi_page_selection() {
+        assert!(
+            StartupRestore {
+                page_count: 2,
+                active_index: 1,
+            }
+            .is_valid()
+        );
+        assert!(
+            StartupRestore {
+                page_count: 32,
+                active_index: 0,
+            }
+            .is_valid()
+        );
+        assert!(
+            !StartupRestore {
+                page_count: 1,
+                active_index: 0,
+            }
+            .is_valid()
+        );
+        assert!(
+            !StartupRestore {
+                page_count: 33,
+                active_index: 0,
+            }
+            .is_valid()
+        );
+        assert!(
+            !StartupRestore {
+                page_count: 2,
+                active_index: 2,
+            }
+            .is_valid()
+        );
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]

@@ -1,0 +1,19 @@
+Il existe un poisson qui fabrique de la foudre. Pas une étincelle de laboratoire : une décharge capable de vous clouer sur place. Et lui vit dans son propre courant, sans broncher. On répète partout 860 volts. Ce chiffre est mal attribué.
+
+Comment un animal produit-il une tension de centrale électrique, pourquoi ne se tue-t-il pas avec, et à quoi ça sert ?
+
+Trois questions, trois preuves : d’où vient la tension, pourquoi elle ne se tue pas, et comment elle s’en sert pour chasser.
+
+Commençons par la pile. L’anguille électrique n’est pas une anguille : c’est un gymnote d’Amazonie, qui respire l’air. Son corps empile des cellules spécialisées, les électroplaques. Environ 6 000, branchées en série. Chacune donne quinze centièmes de volt. Mais 6 000 fois quinze centièmes, cela fait 900 volts. C’est une pile de lampe de poche, répétée 6 000 fois. Volta appelait sa batterie un organe électrique artificiel : il l’avait copiée sur ce poisson.
+
+Et voici l’idée reçue. En 2019, des ichthyologistes ont montré qu’il n’existe pas une espèce d’anguille électrique, mais trois. Le record de 860 volts a été mesuré sur l’une des nouvelles, Electrophorus voltai, un individu de 1,22 mètre, dans la rivière Tapajós, au Brésil. Une mesure, un poisson. La classique Electrophorus electricus, elle, s’arrête à 480 volts. Le chiffre vedette appartient donc à une espèce décrite il y a six ans.
+
+Deuxième question : pourquoi ne se tue-t-elle pas ? Parce qu’une fois sortie du corps, l’électricité choisit le chemin le plus facile, et ce chemin, c’est l’eau. Le corps de l’anguille, lui, oppose une résistance interne. Les organes vitaux ne sont pas dans la pile : ils sont serrés derrière la tête, qui laisse toute la longueur aux organes électriques. Et chaque impulsion dure environ une milliseconde. Trop court pour désorganiser un nerf ou un cœur, largement assez pour figer ceux d’une proie.
+
+Preuve par le cas inverse. Quand elle jaillit hors de l’eau, le retour par son corps devient plus difficile, et le courant part dans la cible. Sur un bras humain, on a mesuré des pointes autour de 43 milliampères. Même décharge, circuit différent. Reste honnête : personne n’a la réponse complète, et les spécialistes parlent d’un mystère à moitié élucidé.
+
+Troisième question : à quoi sert la décharge. Pas au hasard. D’abord une basse tension, 10 à 20 impulsions par seconde, pour localiser. Puis deux impulsions de haute tension, séparées de 2 millisecondes : la proie tressaute, et l’anguille charge là où ça a bougé. La salve monte jusqu’à 500 impulsions par seconde. En 3 à 4 millisecondes, tous les muscles se figent. Elle ne tue pas d’abord, elle immobilise. Et contre une proie coriace, une écrevisse, elle s’enroule, la queue contre la tête, pour placer les deux pôles de part et d’autre. Ce geste double le champ électrique à travers la proie.
+
+Et ce geste est toute la leçon. L’anguille ne peut pas augmenter sa puissance : chaque cellule tire à chaque salve, point final. Elle ne crée pas plus d’énergie, elle la concentre. Sa force n’est pas dans le voltage, elle est dans le contrôle du chemin.
+
+Un poisson de 1,22 mètre, 860 volts, vivant dans son propre courant. Si ce genre de mécanisme vous parle, abonnez-vous : la prochaine vidéo casse une autre idée reçue, encore plus têtue.

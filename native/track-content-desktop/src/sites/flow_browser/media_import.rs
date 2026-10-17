@@ -679,12 +679,40 @@ impl Batch {
                 self.project.revision,
             )
         };
-        persist.map_err(|error| {
-            format!(
-                "{error} Le rattachement au projet n’est pas confirmé; fichiers et reçu conservés dans {}.",
-                self.directory.display()
+        if let Err(error) = persist {
+            let failed_at = now_ms();
+            operation.status = "failed".to_owned();
+            operation.error = Some(error.clone());
+            operation.completed_at_ms = Some(failed_at);
+            operation.duration_ms = Some(failed_at.saturating_sub(self.started_at));
+            report.failed_count = report.failed_count.saturating_add(1);
+            report.failures.push(ImportFailure {
+                selection_index: 0,
+                name: "Rattachement au projet".to_owned(),
+                reason: error.clone(),
+            });
+            report.completed_at_ms = failed_at;
+            operation.outputs = serde_json::to_value(&report).map_err(|serialize_error| {
+                format!("{error}; reçu d’échec illisible : {serialize_error}")
+            })?;
+            write_receipt(
+                &receipt_path,
+                &operation,
+                &self.artifacts,
+                self.project.revision,
+                &report,
             )
-        })?;
+            .map_err(|receipt_error| {
+                format!(
+                    "{error} Le reçu d’échec n’a pas pu être actualisé : {receipt_error}. Fichiers conservés dans {}.",
+                    self.directory.display()
+                )
+            })?;
+            return Err(format!(
+                "{error} Le rattachement au projet n’est pas confirmé; fichiers et reçu d’échec conservés dans {}.",
+                self.directory.display()
+            ));
+        }
 
         let fresh = Database::open()?;
         let database_artifacts = fresh.list_artifacts(&self.project.project_id)?;
@@ -839,6 +867,15 @@ impl Batch {
             .list_operations(&self.project.project_id)?
             .into_iter()
             .find(|operation| operation.operation_id == self.operation_id);
+        if stored_operation.is_none()
+            && receipt.artifacts.is_empty()
+            && receipt.operation.status == "failed"
+        {
+            return Err(receipt.operation.error.unwrap_or_else(|| {
+                "L’opération a échoué avant son enregistrement; aucun média n’a été rattaché."
+                    .to_owned()
+            }));
+        }
         report.artifacts.clear();
         report.failed_count = report.failures.len();
         for artifact in &receipt.artifacts {
@@ -1015,24 +1052,66 @@ fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     unsafe extern "system" {
         fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
     }
+    fn extended_path(path: &Path) -> std::io::Result<Vec<u16>> {
+        let parent = path.parent().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Dossier parent du reçu absent : {}", path.display()),
+            )
+        })?;
+        let filename = path.file_name().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Nom de fichier du reçu absent : {}", path.display()),
+            )
+        })?;
+        // Windows canonicalize supplies the extended path prefix. Resolve only
+        // the existing directory: the destination file may not exist, and a
+        // destination link must be replaced rather than followed.
+        let parent = parent.canonicalize().map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!(
+                    "Dossier parent du reçu inaccessible {} : {error}",
+                    parent.display()
+                ),
+            )
+        })?;
+        let resolved = parent.join(filename);
+        let mut encoded: Vec<u16> = resolved.as_os_str().encode_wide().collect();
+        if encoded.contains(&0) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Chemin du reçu contenant un NUL : {}", path.display()),
+            ));
+        }
+        encoded.push(0);
+        Ok(encoded)
+    }
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
     const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
-    let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-    let destination: Vec<u16> = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect();
-    // SAFETY: Both paths are NUL-terminated and remain alive for this call.
+    let existing = extended_path(source)?;
+    let replacement = extended_path(destination)?;
+    // SAFETY: Both extended Win32 paths contain exactly one terminal NUL and
+    // remain alive for this synchronous call. Only the final directory entries
+    // are replaced, retaining atomic replacement and write-through behavior.
     if unsafe {
         MoveFileExW(
-            source.as_ptr(),
-            destination.as_ptr(),
+            existing.as_ptr(),
+            replacement.as_ptr(),
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
         )
     } == 0
     {
-        Err(std::io::Error::last_os_error())
+        let error = std::io::Error::last_os_error();
+        Err(std::io::Error::new(
+            error.kind(),
+            format!(
+                "Remplacement du reçu {} par {} impossible : {error}",
+                destination.display(),
+                source.display()
+            ),
+        ))
     } else {
         Ok(())
     }
@@ -1379,5 +1458,173 @@ mod tests {
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
 
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    #[ignore = "fixture locale isolée : fournir TRACK_CONTENT_DESKTOP_DATA_DIR et LOCALAPPDATA sous work/"]
+    fn isolated_synthetic_import_is_project_scoped_durable_and_idempotent() {
+        use std::io::Cursor;
+
+        let data_root = std::env::var_os("TRACK_CONTENT_DESKTOP_DATA_DIR")
+            .map(PathBuf::from)
+            .expect("la fixture doit définir TRACK_CONTENT_DESKTOP_DATA_DIR");
+        let local_app_data = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .expect("la fixture doit définir LOCALAPPDATA");
+        let work = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../work");
+        let canonical_work = work.canonicalize().unwrap();
+        let canonical_data = data_root.canonicalize().unwrap();
+        let canonical_local = local_app_data.canonicalize().unwrap();
+        assert!(canonical_data.starts_with(&canonical_work));
+        assert!(canonical_local.starts_with(&canonical_work));
+        assert_eq!(canonical_data, canonical_local.join("TrackContent/Desktop"));
+        assert!(!canonical_data.join("track-content.db").exists());
+
+        let project_id = "fixture-sites-media-2026-10-15";
+        let project_title = "Fixture locale — import média";
+        let draft_id = "fixture-only-no-capcut-session";
+        let content = json!({
+            "projectId": project_id,
+            "title": project_title,
+            "capcutDrafts": [{"draftId": draft_id, "label": project_title}]
+        });
+        let mut database = Database::open().unwrap();
+        database
+            .create_native_project_with_capcut(
+                project_id,
+                project_title,
+                draft_id,
+                project_title,
+                &content,
+                "fixture://capcut-draft-never-opened",
+                "fixture-only-test-approval",
+            )
+            .unwrap();
+        drop(database);
+
+        let project = Project {
+            project_id: project_id.to_owned(),
+            title: project_title.to_owned(),
+            revision: 1,
+            draft_id: Some(draft_id.to_owned()),
+        };
+        let page = "http://127.0.0.1:43123/fixture";
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let expected_hash = format!("{:x}", Sha256::digest(&png));
+        let mut batch = Batch::new(project.clone(), page, "displayed_source").unwrap();
+        batch.set_requested_count(1);
+        batch
+            .stage(
+                Cursor::new(&png),
+                "flow-fixture-image.png",
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+            .expect("le PNG synthétique doit être accepté");
+        let operation_id = batch.operation_id().to_owned();
+        let receipt_path = batch.directory().join("import-receipt.json");
+
+        let imported = batch.commit().unwrap();
+        assert_eq!(imported.project_id, project_id);
+        assert!(imported.verified);
+        assert_eq!(imported.saved_count, 1);
+        assert_eq!(imported.artifacts[0].artifact.sha256, expected_hash);
+        assert!(imported.artifacts[0].verification.hash_matches);
+        assert!(imported.artifacts[0].verification.project_reference_matches);
+        assert!(receipt_path.is_file(), "le reçu doit être durable");
+
+        let durable: Receipt = serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
+        assert_eq!(durable.operation.project_id, project_id);
+        assert_eq!(durable.artifacts.len(), 1);
+        assert_eq!(durable.artifacts[0].sha256, expected_hash);
+
+        let recovered = Batch::reverify(project.clone(), page, &operation_id).unwrap();
+        assert!(
+            recovered.verified,
+            "la reprise doit relire et revérifier le reçu"
+        );
+        assert_eq!(recovered.project_id, project_id);
+        assert_eq!(recovered.artifacts.len(), 1);
+        let fresh = Database::open().unwrap();
+        let artifacts = fresh.list_artifacts(project_id).unwrap();
+        let operations = fresh.list_operations(project_id).unwrap();
+        assert_eq!(artifacts.len(), 1, "la reprise ne duplique pas le média");
+        assert_eq!(artifacts[0].project_id, project_id);
+        assert_eq!(artifacts[0].sha256, expected_hash);
+        assert_eq!(
+            operations
+                .iter()
+                .filter(|operation| operation.tool_id == TOOL_ID)
+                .count(),
+            1,
+            "la reprise ne duplique pas l’opération Sites"
+        );
+
+        let stale_project = Project {
+            revision: project.revision + 1,
+            ..project.clone()
+        };
+        let stale_batch = Batch::new(stale_project.clone(), page, "displayed_source").unwrap();
+        let stale_operation_id = stale_batch.operation_id().to_owned();
+        let stale_receipt_path = stale_batch.directory().join("import-receipt.json");
+        let stale_error = stale_batch.commit().unwrap_err();
+        assert!(stale_error.contains("Révision du projet périmée"));
+        let stale_receipt: Receipt =
+            serde_json::from_slice(&fs::read(&stale_receipt_path).unwrap()).unwrap();
+        assert_eq!(stale_receipt.operation.status, "failed");
+        assert!(
+            stale_receipt
+                .operation
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("Révision du projet périmée"))
+        );
+        assert!(
+            Batch::reverify(stale_project, page, &stale_operation_id)
+                .unwrap_err()
+                .contains("Révision du projet périmée")
+        );
+
+        let invalid_project = Project {
+            project_id: "fixture-sites-media-invalid-target".to_owned(),
+            title: "Cible absente".to_owned(),
+            revision: 1,
+            draft_id: None,
+        };
+        let invalid_batch = Batch::new(invalid_project.clone(), page, "displayed_source").unwrap();
+        let invalid_operation_id = invalid_batch.operation_id().to_owned();
+        let invalid_receipt_path = invalid_batch.directory().join("import-receipt.json");
+        let invalid_error = invalid_batch.commit().unwrap_err();
+        assert!(
+            invalid_error.contains("projet") || invalid_error.contains("project"),
+            "le refus de cible doit être explicite : {invalid_error}"
+        );
+        let invalid_receipt: Receipt =
+            serde_json::from_slice(&fs::read(&invalid_receipt_path).unwrap()).unwrap();
+        assert_eq!(invalid_receipt.operation.status, "failed");
+        assert!(invalid_receipt.operation.error.is_some());
+        assert!(
+            Batch::reverify(invalid_project, page, &invalid_operation_id)
+                .unwrap_err()
+                .contains("projet absent ou archivé")
+        );
+
+        let final_database = Database::open().unwrap();
+        assert_eq!(final_database.list_artifacts(project_id).unwrap().len(), 1);
+        assert!(
+            final_database
+                .list_artifacts("fixture-sites-media-invalid-target")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            final_database
+                .list_operations("fixture-sites-media-invalid-target")
+                .unwrap()
+                .is_empty()
+        );
     }
 }

@@ -48,6 +48,7 @@ fn is_known_surface(surface: &str) -> bool {
             | "sites-media-search"
             | "sites-browser-dock"
             | "sites-browser-tabs-wide-dock"
+            | "sites-browser-tabs-wide-dock-overlay"
             | "sites-bookmarks-dock"
             | "sites-flow-dock"
             | "sites-flow"

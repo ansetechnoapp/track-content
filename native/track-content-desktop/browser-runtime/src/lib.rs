@@ -3,8 +3,10 @@
 mod host;
 mod ipc;
 mod native_chrome;
+mod native_commands;
 mod native_metrics;
 mod native_viewport;
+mod native_window_guard;
 mod placement;
 mod protocol;
 mod session_contexts;

@@ -45,6 +45,26 @@ pub fn display(
     bounds: Bounds,
     visible: bool,
 ) -> Result<HWND, String> {
+    let result = display_inner(parent, parent_pid, chrome, bounds, visible);
+    if result.is_err() {
+        crate::native_window_guard::suspend(chrome);
+        if let Some(viewport) = window(chrome) {
+            // SAFETY: This is the CEF-owned viewport, on its owning UI thread.
+            unsafe {
+                ShowWindow(viewport, SW_HIDE);
+            }
+        }
+    }
+    result
+}
+
+fn display_inner(
+    parent: HWND,
+    parent_pid: u32,
+    chrome: HWND,
+    bounds: Bounds,
+    visible: bool,
+) -> Result<HWND, String> {
     // SAFETY: Only windows created by this component are mutated. The supplied
     // host's process identity and both DPI contexts are checked before attachment.
     unsafe {
@@ -116,7 +136,8 @@ pub fn display(
             let mut original_rect = windows_sys::Win32::Foundation::RECT::default();
             GetWindowRect(chrome, &mut original_rect);
             let style = (original as u32
-                & !(WS_POPUP
+                & !(WS_VISIBLE
+                    | WS_POPUP
                     | WS_CAPTION
                     | WS_THICKFRAME
                     | WS_SYSMENU
@@ -166,6 +187,13 @@ pub fn display(
             .map(|value| (value as f64 * dpi as f64 / 96.0).round() as i32);
         let visible = visible && IsWindowVisible(parent) != 0 && IsIconic(parent) == 0;
         place(viewport, x, y, width.max(1), height.max(1))?;
+        crate::native_window_guard::bind(chrome, viewport, parent, parent_pid, visible)?;
+        // Chrome's creation style is hidden. It may become visible only as a
+        // verified child, after the viewport has received its current bounds.
+        let chrome_visible = GetWindowLongPtrW(chrome, GWL_STYLE) as u32 & WS_VISIBLE != 0;
+        if chrome_visible != visible {
+            ShowWindow(chrome, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
         if (IsWindowVisible(viewport) != 0) != visible {
             ShowWindow(viewport, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
@@ -182,6 +210,9 @@ pub fn display(
             }
         } else if native_metrics::timed_out(chrome) {
             return Err("Les dimensions des commandes natives CEF sont indisponibles via l’accessibilité Windows.".into());
+        }
+        if visible {
+            crate::native_window_guard::resume_transients(chrome);
         }
         Ok(viewport)
     }

@@ -44,21 +44,77 @@ impl TrackContentApp {
                 } else {
                     crate::layout::MIN_PANEL_WIDTH.min(width)
                 };
+                // SidePanel keeps its own last rect, which may have been clamped by a narrow
+                // viewport. Re-seed that width from LayoutPreferences so widening the window
+                // can restore the user's preferred dock width. Drag changes are copied back to
+                // LayoutPreferences immediately after this panel is rendered.
+                let panel_state_id = egui::Id::new(panel_id);
+                if let Some(mut panel_state) =
+                    egui::containers::panel::PanelState::load(ctx, panel_state_id)
+                {
+                    let min = panel_state.rect.min;
+                    let max_y = panel_state.rect.max.y;
+                    panel_state.rect =
+                        egui::Rect::from_min_max(min, egui::Pos2::new(min.x + width, max_y));
+                    ctx.data_mut(|data| data.insert_persisted(panel_state_id, panel_state));
+                }
+                let studio_dock = self.shell.screen == super::Screen::EditingStudio;
                 let output = egui::SidePanel::right(panel_id)
                     .default_width(width)
                     .min_width(min_width)
                     .max_width(max_width)
                     .resizable(!self.workspaces.panel.expanded)
-                    .frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill))
+                    .show_separator_line(!studio_dock)
+                    .frame(egui::Frame::new().fill(if studio_dock {
+                        super::editing_studio_ui::STUDIO_CANVAS
+                    } else {
+                        ctx.style().visuals.panel_fill
+                    }))
                     .show(ctx, |ui| {
                         ui.take_available_space();
                         self.work_panel_contents(ui, ctx, sites_browser_rect, &mut open_history);
+                        if studio_dock {
+                            if let Some(browser_rect) = *sites_browser_rect {
+                                let panel_rect = ui.max_rect();
+                                let gutter_right = browser_rect
+                                    .left()
+                                    .clamp(panel_rect.left(), panel_rect.right());
+                                if gutter_right > panel_rect.left() {
+                                    let gutter_rect = egui::Rect::from_min_max(
+                                        panel_rect.left_top(),
+                                        egui::pos2(gutter_right, panel_rect.bottom()),
+                                    );
+                                    ui.painter().rect_filled(
+                                        gutter_rect,
+                                        egui::CornerRadius::ZERO,
+                                        super::editing_studio_ui::STUDIO_CANVAS,
+                                    );
+                                }
+                            }
+                        }
                     });
                 let actual = output.response.rect.width();
-                let dragging = !self.workspaces.panel.expanded
-                    && ctx
-                        .read_response(egui::Id::new(panel_id).with("__resize"))
-                        .is_some_and(|response| response.dragged());
+                let resize_response = (!self.workspaces.panel.expanded)
+                    .then(|| ctx.read_response(egui::Id::new(panel_id).with("__resize")))
+                    .flatten();
+                let dragging = resize_response
+                    .as_ref()
+                    .is_some_and(|response| response.dragged());
+                if studio_dock {
+                    let edge_color = if resize_response
+                        .as_ref()
+                        .is_some_and(|response| response.hovered() || response.dragged())
+                    {
+                        super::editing_studio_ui::STUDIO_ACCENT
+                    } else {
+                        super::editing_studio_ui::STUDIO_BORDER
+                    };
+                    ctx.layer_painter(egui::LayerId::background()).vline(
+                        output.response.rect.left() + 0.5,
+                        output.response.rect.y_range(),
+                        egui::Stroke::new(1.0, edge_color),
+                    );
+                }
                 WorkPanelLayout {
                     resized_width: (dragging && (actual - width).abs() > 1.0).then_some(actual),
                     resized_height: None,
